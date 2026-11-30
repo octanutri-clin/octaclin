@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "repositorio": "octanutri-clin/octaclin",
-  "commitBase": "60bbe01f944d3c14a3dd30210bb4843b4187e356",
-  "capturadoEm": "2026-11-21T10:29:37.744Z",
+  "commitBase": "e43107dbb278eba345d41399dd3fc2d29f015923",
+  "capturadoEm": "2026-11-30T14:07:01.097Z",
   "snapshot": {
     "codeScanning": {
-      "total": 253,
+      "total": 274,
       "alertas": [
         {
           "numero": 154,
@@ -207,7 +207,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -219,7 +219,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -231,7 +231,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -243,7 +243,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -255,7 +255,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -267,7 +267,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -279,7 +279,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -291,7 +291,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -387,7 +387,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -399,7 +399,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -411,7 +411,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -423,7 +423,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -435,7 +435,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -447,7 +447,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -459,7 +459,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -471,7 +471,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -483,7 +483,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -579,7 +579,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -848,18 +848,6 @@
           "severidadeQualidade": "note"
         },
         {
-          "numero": 238,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-40228",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libsystemd0",
-          "versaoInstalada": "257.13-1~deb13u1",
-          "versaoCorrigida": null,
-          "severidade": "low",
-          "severidadeQualidade": "note"
-        },
-        {
           "numero": 239,
           "ferramenta": "Trivy",
           "regra": "CVE-2025-69720",
@@ -947,18 +935,6 @@
           "numero": 246,
           "ferramenta": "Trivy",
           "regra": "CVE-2023-31439",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libudev1",
-          "versaoInstalada": "257.13-1~deb13u1",
-          "versaoCorrigida": null,
-          "severidade": "low",
-          "severidadeQualidade": "note"
-        },
-        {
-          "numero": 247,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-40228",
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libudev1",
@@ -1731,7 +1707,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -1743,7 +1719,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -1755,7 +1731,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -1767,7 +1743,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -1791,7 +1767,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -1803,7 +1779,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -1815,7 +1791,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -1827,7 +1803,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "medium",
           "severidadeQualidade": "warning"
         },
@@ -1839,7 +1815,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "low",
           "severidadeQualidade": "note"
         },
@@ -1851,7 +1827,7 @@
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
-          "versaoCorrigida": null,
+          "versaoCorrigida": "2.41-12+deb13u5",
           "severidade": "low",
           "severidadeQualidade": "note"
         },
@@ -2272,8 +2248,8 @@
           "pacote": "libssl3t64",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 593,
@@ -2284,8 +2260,8 @@
           "pacote": "libssl3t64",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 594,
@@ -2332,8 +2308,8 @@
           "pacote": "openssl",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 598,
@@ -2344,8 +2320,8 @@
           "pacote": "openssl",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 599,
@@ -2392,8 +2368,8 @@
           "pacote": "openssl-provider-legacy",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 603,
@@ -2404,8 +2380,8 @@
           "pacote": "openssl-provider-legacy",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 604,
@@ -2536,8 +2512,8 @@
           "pacote": "libssl3t64",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 619,
@@ -2548,8 +2524,8 @@
           "pacote": "libssl3t64",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "high",
+          "severidadeQualidade": "error"
         },
         {
           "numero": 620,
@@ -2572,8 +2548,8 @@
           "pacote": "openssl",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 622,
@@ -2584,8 +2560,8 @@
           "pacote": "openssl",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "high",
+          "severidadeQualidade": "error"
         },
         {
           "numero": 623,
@@ -2608,8 +2584,8 @@
           "pacote": "openssl-provider-legacy",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 625,
@@ -2620,8 +2596,8 @@
           "pacote": "openssl-provider-legacy",
           "versaoInstalada": "3.5.7-1~deb13u3",
           "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "high",
+          "severidadeQualidade": "error"
         },
         {
           "numero": 626,
@@ -2644,8 +2620,8 @@
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
           "versaoCorrigida": null,
-          "severidade": "none",
-          "severidadeQualidade": "note"
+          "severidade": "medium",
+          "severidadeQualidade": "warning"
         },
         {
           "numero": 629,
@@ -2680,8 +2656,8 @@
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
           "versaoCorrigida": null,
-          "severidade": "none",
-          "severidadeQualidade": "note"
+          "severidade": "medium",
+          "severidadeQualidade": "warning"
         },
         {
           "numero": 632,
@@ -2800,8 +2776,8 @@
           "pacote": "libcrypto3",
           "versaoInstalada": "3.5.9-r0",
           "versaoCorrigida": "3.5.9-r1",
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 642,
@@ -2812,8 +2788,8 @@
           "pacote": "libcrypto3",
           "versaoInstalada": "3.5.9-r0",
           "versaoCorrigida": "3.5.9-r1",
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 643,
@@ -2860,8 +2836,8 @@
           "pacote": "libssl3",
           "versaoInstalada": "3.5.9-r0",
           "versaoCorrigida": "3.5.9-r1",
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 647,
@@ -2872,8 +2848,8 @@
           "pacote": "libssl3",
           "versaoInstalada": "3.5.9-r0",
           "versaoCorrigida": "3.5.9-r1",
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 648,
@@ -2920,8 +2896,8 @@
           "pacote": "libcrypto3",
           "versaoInstalada": "3.5.9-r0",
           "versaoCorrigida": "3.5.9-r1",
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 652,
@@ -2932,8 +2908,8 @@
           "pacote": "libcrypto3",
           "versaoInstalada": "3.5.9-r0",
           "versaoCorrigida": "3.5.9-r1",
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 653,
@@ -2980,8 +2956,8 @@
           "pacote": "libssl3",
           "versaoInstalada": "3.5.9-r0",
           "versaoCorrigida": "3.5.9-r1",
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 657,
@@ -2992,8 +2968,8 @@
           "pacote": "libssl3",
           "versaoInstalada": "3.5.9-r0",
           "versaoCorrigida": "3.5.9-r1",
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
+          "severidade": "low",
+          "severidadeQualidade": "note"
         },
         {
           "numero": 658,
@@ -3028,7 +3004,7 @@
           "pacote": "libc-bin",
           "versaoInstalada": "2.41-12+deb13u4",
           "versaoCorrigida": null,
-          "severidade": "none",
+          "severidade": "low",
           "severidadeQualidade": "note"
         },
         {
@@ -3040,13 +3016,289 @@
           "pacote": "libc6",
           "versaoInstalada": "2.41-12+deb13u4",
           "versaoCorrigida": null,
+          "severidade": "low",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 662,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-121482",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libssl3t64",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "medium",
+          "severidadeQualidade": "warning"
+        },
+        {
+          "numero": 663,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-121481",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libssl3t64",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "low",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 664,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-121482",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "openssl",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "medium",
+          "severidadeQualidade": "warning"
+        },
+        {
+          "numero": 665,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-121481",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "openssl",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "low",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 666,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-121482",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "openssl-provider-legacy",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "medium",
+          "severidadeQualidade": "warning"
+        },
+        {
+          "numero": 667,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-121481",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "openssl-provider-legacy",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "low",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 668,
+          "ferramenta": "Trivy",
+          "regra": "TEMP-0000000-402D17",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libseccomp2",
+          "versaoInstalada": "2.6.0-2",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 669,
+          "ferramenta": "Trivy",
+          "regra": "TEMP-0000000-414660",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libseccomp2",
+          "versaoInstalada": "2.6.0-2",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 670,
+          "ferramenta": "Trivy",
+          "regra": "TEMP-0000000-43231F",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libseccomp2",
+          "versaoInstalada": "2.6.0-2",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 671,
+          "ferramenta": "Trivy",
+          "regra": "TEMP-0000000-AE2C66",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libseccomp2",
+          "versaoInstalada": "2.6.0-2",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 672,
+          "ferramenta": "Trivy",
+          "regra": "TEMP-0000000-ED49F3",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libseccomp2",
+          "versaoInstalada": "2.6.0-2",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 673,
+          "ferramenta": "Trivy",
+          "regra": "TEMP-0000000-F88C7E",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libseccomp2",
+          "versaoInstalada": "2.6.0-2",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 674,
+          "ferramenta": "Trivy",
+          "regra": "TEMP-0000000-FCA4C0",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libseccomp2",
+          "versaoInstalada": "2.6.0-2",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 675,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-107494",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libssl3t64",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "high",
+          "severidadeQualidade": "error"
+        },
+        {
+          "numero": 677,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-107494",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "openssl",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "high",
+          "severidadeQualidade": "error"
+        },
+        {
+          "numero": 678,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-107494",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "openssl-provider-legacy",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "high",
+          "severidadeQualidade": "error"
+        },
+        {
+          "numero": 680,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-84785",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libssl3t64",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "medium",
+          "severidadeQualidade": "warning"
+        },
+        {
+          "numero": 681,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-124851",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libzstd1",
+          "versaoInstalada": "1.5.7+dfsg-1",
+          "versaoCorrigida": "1.5.7+dfsg-1+deb13u1",
+          "severidade": "high",
+          "severidadeQualidade": "error"
+        },
+        {
+          "numero": 682,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-135901",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "login.defs",
+          "versaoInstalada": "1:4.17.4-2",
+          "versaoCorrigida": "1:4.17.4-2+deb13u1",
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 683,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-84785",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "openssl",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "medium",
+          "severidadeQualidade": "warning"
+        },
+        {
+          "numero": 684,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-84785",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "openssl-provider-legacy",
+          "versaoInstalada": "3.5.7-1~deb13u3",
+          "versaoCorrigida": null,
+          "severidade": "medium",
+          "severidadeQualidade": "warning"
+        },
+        {
+          "numero": 685,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-135901",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "passwd",
+          "versaoInstalada": "1:4.17.4-2",
+          "versaoCorrigida": "1:4.17.4-2+deb13u1",
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 686,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-40558",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "perl-base",
+          "versaoInstalada": "5.40.1-6+deb13u1",
+          "versaoCorrigida": null,
           "severidade": "none",
           "severidadeQualidade": "note"
         }
       ],
       "porFerramenta": {
         "Semgrep OSS": 1,
-        "Trivy": 252
+        "Trivy": 273
       }
     },
     "dependabot": {
@@ -3097,14 +3349,6 @@
         "code-scanning:169",
         "code-scanning:170",
         "code-scanning:171",
-        "code-scanning:172",
-        "code-scanning:173",
-        "code-scanning:174",
-        "code-scanning:177",
-        "code-scanning:178",
-        "code-scanning:179",
-        "code-scanning:180",
-        "code-scanning:181",
         "code-scanning:182",
         "code-scanning:183",
         "code-scanning:184",
@@ -3112,15 +3356,6 @@
         "code-scanning:186",
         "code-scanning:187",
         "code-scanning:188",
-        "code-scanning:189",
-        "code-scanning:190",
-        "code-scanning:191",
-        "code-scanning:192",
-        "code-scanning:195",
-        "code-scanning:196",
-        "code-scanning:197",
-        "code-scanning:198",
-        "code-scanning:199",
         "code-scanning:200",
         "code-scanning:201",
         "code-scanning:202",
@@ -3128,7 +3363,6 @@
         "code-scanning:204",
         "code-scanning:205",
         "code-scanning:206",
-        "code-scanning:207",
         "code-scanning:208",
         "code-scanning:209",
         "code-scanning:210",
@@ -3151,7 +3385,6 @@
         "code-scanning:235",
         "code-scanning:236",
         "code-scanning:237",
-        "code-scanning:238",
         "code-scanning:239",
         "code-scanning:240",
         "code-scanning:241",
@@ -3160,7 +3393,6 @@
         "code-scanning:244",
         "code-scanning:245",
         "code-scanning:246",
-        "code-scanning:247",
         "code-scanning:248",
         "code-scanning:249",
         "code-scanning:250",
@@ -3224,17 +3456,7 @@
         "code-scanning:394",
         "code-scanning:395",
         "code-scanning:396",
-        "code-scanning:415",
-        "code-scanning:416",
-        "code-scanning:423",
-        "code-scanning:424",
         "code-scanning:425",
-        "code-scanning:426",
-        "code-scanning:427",
-        "code-scanning:428",
-        "code-scanning:429",
-        "code-scanning:433",
-        "code-scanning:434",
         "code-scanning:480",
         "code-scanning:481",
         "code-scanning:485",
@@ -3312,12 +3534,32 @@
         "code-scanning:638",
         "code-scanning:639",
         "code-scanning:660",
-        "code-scanning:661"
+        "code-scanning:661",
+        "code-scanning:662",
+        "code-scanning:663",
+        "code-scanning:664",
+        "code-scanning:665",
+        "code-scanning:666",
+        "code-scanning:667",
+        "code-scanning:668",
+        "code-scanning:669",
+        "code-scanning:670",
+        "code-scanning:671",
+        "code-scanning:672",
+        "code-scanning:673",
+        "code-scanning:674",
+        "code-scanning:675",
+        "code-scanning:677",
+        "code-scanning:678",
+        "code-scanning:680",
+        "code-scanning:683",
+        "code-scanning:684",
+        "code-scanning:686"
       ],
       "disposicao": "aguardando_upstream",
       "severidadeContextual": "critical",
       "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "revisarEm": "2026-11-28",
+      "revisarEm": "2026-12-14",
       "ondaDestino": "SQ-1A",
       "evidencia": [
         "Recaptura da main 98b6e5f em 2026-09-08: 173 alertas Trivy na imagem final library/octaclin-ia-service; 3 critical, 51 high, 57 medium, 57 low e 5 none.",
@@ -3345,7 +3587,9 @@
         "Trivy #576 (apt) e #577 (libapt-pkg7.0): 3.0.3 instalado, versao corrigida 3.0.4, CVE-2026-109518, high. Entram nesta causa por serem pacotes Debian da imagem IA; a correcao e a atualizacao do digest da base. A base atual e a linha python 3.15 (#481); o digest nao foi inspecionado nesta sessao.",
         "Captura autenticada da main 5ced18e637a4b5e028ce81b3be5fa34536e91c79 em 2026-11-11T21:27:26.287Z, run 43103169438 (workflow_dispatch); SHA-256 a16c1dabe55bbe834871476cc919cb7db67f96c05faeb8a6c18eb6c9077b4b38, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (26 partes, 56847 bytes): 207 Code Scanning, 3 Dependabot e zero Secret Scanning (201 e 3 na captura de 2026-11-09T23:56:51Z). Bytes em docs/governance/evidencias/2026-11-11/inventario-capturado.json. Novos #591 a #605: CVE-2026-107496, 88822, 88823, 95691 e 95692 em libssl3t64, openssl e openssl-provider-legacy 3.5.7-1~deb13u3, severidade none, sem versao corrigida. Entram nesta causa por serem pacotes Debian da imagem IA; nao ha correcao disponivel alem de uma base nova. #576 e #577 (apt 3.0.4) continuam abertos: o digest da base nao foi atualizado.",
         "Recaptura da main d84b0f119068277d2a8179c50363e4a26fbe81b8 em 2026-11-11T22:17:29.136Z, run 43110480135 (workflow_dispatch), depois do merge da #520 (base python:3.15.2-slim, digest 65a65fc7b30b) e do Trivy da main concluido com sucesso; SHA-256 6a5228d66d78a3f5b022f1564bcabc4b4717df94e616f1d3621f351611d3b6e5, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (26 partes, 56323 bytes): 205 Code Scanning, 3 Dependabot e zero Secret Scanning. Fecharam #576 e #577 (apt e libapt-pkg7.0 3.0.4, high), como previsto pela leitura da camada base da imagem; nenhum alerta novo. Bytes em docs/governance/evidencias/2026-11-11/inventario-capturado-pos-520.json. Permanecem abertos com versao corrigida os tres alertas de zlib1g (#289, #400 e #578): a camada base da 3.15.2 traz 1:1.3.dfsg+really1.3.1-1+b1, e a correcao esta em 1:1.3.dfsg+really1.3.1-1+deb13u1.",
-        "RATIFICACAO DO PROPRIETARIO em 21/11/2026 (mensagem \"Pode seguir, estamos em sol medio\", apos proposta explicita ate 28/11): captura autenticada da main 60bbe01f em 2026-11-21T10:29:37.744Z, run 44894581678, job Capturar snapshot PASS; 232 alertas Trivy IA, sem versaoCorrigida informada. Os zlib1g #289/#400/#578 sairam da lista de abertos. Severidade contextual critical preservada. Bytes e SHA-256 na revisao 2026-11-21; prazo de revisao ratificado ate 28/11, sem reduzir a severidade ou encerrar alertas."
+        "RATIFICACAO DO PROPRIETARIO em 21/11/2026 (mensagem \"Pode seguir, estamos em sol medio\", apos proposta explicita ate 28/11): captura autenticada da main 60bbe01f em 2026-11-21T10:29:37.744Z, run 44894581678, job Capturar snapshot PASS; 232 alertas Trivy IA, sem versaoCorrigida informada. Os zlib1g #289/#400/#578 sairam da lista de abertos. Severidade contextual critical preservada. Bytes e SHA-256 na revisao 2026-11-21; prazo de revisao ratificado ate 28/11, sem reduzir a severidade ou encerrar alertas.",
+        "Captura autenticada da main e43107dbb278eba345d41399dd3fc2d29f015923 em 2026-11-30T14:07:01.097Z, run 46435352304 (workflow_dispatch), job Capturar snapshot PASS; SHA-256 dc9878288bbf07ffd6d8dbba2a265d39192cebe2161bf244ad52350702f60640, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (34 partes, 74969 bytes): 274 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-11-30/inventario-capturado.json. Imagem IA: 253 alertas Trivy abertos {'high': 54, 'low': 79, 'medium': 105, 'none': 15}. Sairam da lista de abertos #238 e #247 (libsystemd0/libudev1, CVE-2026-40228, low), sem alegacao de correcao tecnica. Entram 23 novos, todos pacotes Debian da imagem IA: #662 a #667, #675, #677, #678, #680, #683 e #684 (OpenSSL 3.5.7-1~deb13u3: CVE-2026-107494 high, 121482 e 84785 medium, 121481 low; sem versao corrigida), #668 a #674 (libseccomp2, none, sem versao corrigida), #681 (libzstd1, high, corrigida em 1.5.7+dfsg-1+deb13u1), #682 e #685 (login.defs/passwd, none, corrigida em 1:4.17.4-2+deb13u1) e #686 (perl-base, none). Os tres com versao corrigida (#681, #682 e #685) foram separados na SQ-2026-260 (corrigir), para esta causa continuar so com o que aguarda upstream.",
+        "RATIFICACAO DO PROPRIETARIO em 30/11/2026 (resposta explicita \"Ratifico ate 14/12\" a proposta apresentada nesta sessao): reconciliacao da captura de 2026-11-30T14:07:01.097Z aplicada; revisao ate 14/12/2026 dentro do SLA contado do snapshot. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-11-30.md."
       ],
       "preCondicoes": [
         "A exploracao depende do pacote Debian estar alcancavel pelo fluxo do servico; ausencia de patch nao demonstra falso positivo.",
@@ -3355,7 +3599,7 @@
         "Runtime final executado como usuario nao-root octaclin; dependencias da aplicacao permanecem travadas por hash. A remocao do pip global regrediu depois da #481, foi corrigida na #500 e confirmada na recaptura de 2026-11-11 (SQ-2026-257 aposentada).",
         "A integracao de IA e opcional e exige IA_SERVICE_URL e IA_SERVICE_TOKEN em conjunto; configuracao parcial degrada de forma visivel sem expor token."
       ],
-      "impacto": "232 alertas Debian da imagem IA abertos: {'low': 67, 'medium': 109, 'high': 47, 'none': 9}. Nenhuma versao corrigida informada no snapshot atual; isso nao prova ausencia de vulnerabilidade ou seguranca de producao. Critical contextual preservado; nao se aplica aos vinte alertas Alpine tratados separadamente.",
+      "impacto": "222 alertas Debian da imagem IA abertos, todos sem versao corrigida informada no scanner: {'high': 53, 'low': 77, 'medium': 79, 'none': 13}. Isso nao prova ausencia de vulnerabilidade ou seguranca de producao. Critical contextual preservado. Os alertas com correcao publicada estao na SQ-2026-260 e os vinte Alpine na SQ-2026-259.",
       "condicaoSaida": "Reavaliar patches oficiais e digest suportado; testar compatibilidade, runtime, SBOM e Trivy em PR propria; recapturar a main apos integracao autorizada e reconciliar o fechamento. Nao usar base alpha nem atualizar producao automaticamente."
     },
     {
@@ -3437,10 +3681,12 @@
       "disposicao": "corrigir",
       "severidadeContextual": "medium",
       "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "revisarEm": "2026-11-28",
+      "revisarEm": "2026-12-14",
       "ondaDestino": "SQ-1A",
       "evidencia": [
-        "Captura autenticada 2026-11-21T10:29:37.744Z, main 60bbe01f, run 44894581678: vinte alertas Trivy medium #640 a #659 em libcrypto3/libssl3 3.5.9-r0; scanner informa correcao 3.5.9-r1, dez no backend e dez na Web. Nenhum alerta foi dispensado ou encerrado."
+        "Captura autenticada 2026-11-21T10:29:37.744Z, main 60bbe01f, run 44894581678: vinte alertas Trivy medium #640 a #659 em libcrypto3/libssl3 3.5.9-r0; scanner informa correcao 3.5.9-r1, dez no backend e dez na Web. Nenhum alerta foi dispensado ou encerrado.",
+        "Captura autenticada da main e43107dbb278eba345d41399dd3fc2d29f015923 em 2026-11-30T14:07:01.097Z, run 46435352304 (workflow_dispatch), job Capturar snapshot PASS; SHA-256 dc9878288bbf07ffd6d8dbba2a265d39192cebe2161bf244ad52350702f60640, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (34 partes, 74969 bytes): 274 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-11-30/inventario-capturado.json. Os vinte alertas #640 a #659 (libcrypto3/libssl3 3.5.9-r0, correcao 3.5.9-r1) continuam abertos. As PRs do Dependabot #576 e #578 (node 22.23.5-alpine3.24, digest novo) nao rodaram Trivy na PR (job pulado); o efeito so se comprova na varredura da main apos o merge.",
+        "RATIFICACAO DO PROPRIETARIO em 30/11/2026 (resposta explicita \"Ratifico ate 14/12\" a proposta apresentada nesta sessao): reconciliacao da captura de 2026-11-30T14:07:01.097Z aplicada; revisao ate 14/12/2026 dentro do SLA contado do snapshot. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-11-30.md."
       ],
       "preCondicoes": [
         "Comprovar pacote e camada da imagem final e a disponibilidade do patch no repositorio oficial antes de alterar o Dockerfile."
@@ -3450,6 +3696,61 @@
       ],
       "impacto": "Vinte alertas medium com correcao disponivel em imagens da main; nao classificar como aguardando_upstream nem como corrigidos sem imagem validada.",
       "condicaoSaida": "PR propria: corrigir pacote/base de forma reproduzivel, testar imagens, runtime, SBOM e Trivy e recapturar a main apos integracao autorizada. Sem deploy nesta revisao."
+    },
+    {
+      "id": "SQ-2026-260",
+      "titulo": "Pacotes Debian com correcao publicada na imagem do servico IA (glibc, libzstd1 e shadow)",
+      "alertas": [
+        "code-scanning:172",
+        "code-scanning:173",
+        "code-scanning:174",
+        "code-scanning:177",
+        "code-scanning:178",
+        "code-scanning:179",
+        "code-scanning:180",
+        "code-scanning:181",
+        "code-scanning:189",
+        "code-scanning:190",
+        "code-scanning:191",
+        "code-scanning:192",
+        "code-scanning:195",
+        "code-scanning:196",
+        "code-scanning:197",
+        "code-scanning:198",
+        "code-scanning:199",
+        "code-scanning:207",
+        "code-scanning:415",
+        "code-scanning:416",
+        "code-scanning:423",
+        "code-scanning:424",
+        "code-scanning:426",
+        "code-scanning:427",
+        "code-scanning:428",
+        "code-scanning:429",
+        "code-scanning:433",
+        "code-scanning:434",
+        "code-scanning:681",
+        "code-scanning:682",
+        "code-scanning:685"
+      ],
+      "disposicao": "corrigir",
+      "severidadeContextual": "high",
+      "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
+      "revisarEm": "2026-12-14",
+      "ondaDestino": "SQ-1A",
+      "evidencia": [
+        "Captura autenticada da main e43107db em 2026-11-30T14:07:01.097Z, run 46435352304; SHA-256 dc9878288bbf07ffd6d8dbba2a265d39192cebe2161bf244ad52350702f60640 (bytes em docs/governance/evidencias/2026-11-30/inventario-capturado.json). 31 alertas Trivy da imagem final library/octaclin-ia-service agora informam versao corrigida: libc-bin -> 2.41-12+deb13u5 (14), libc6 -> 2.41-12+deb13u5 (14), libzstd1 -> 1.5.7+dfsg-1+deb13u1 (1), login.defs -> 1:4.17.4-2+deb13u1 (1), passwd -> 1:4.17.4-2+deb13u1 (1); severidades {'high': 1, 'low': 2, 'medium': 26, 'none': 2}. Os 28 de glibc (libc6/libc-bin) ja estavam na SQ-2026-004 e nao informavam correcao na captura de 2026-11-21; #681, #682 e #685 sao novos. Saem da SQ-2026-004 porque deixaram de aguardar upstream. Base python:3.15.2-slim por digest.",
+        "RATIFICACAO DO PROPRIETARIO em 30/11/2026 (resposta explicita \"Ratifico ate 14/12\" a proposta apresentada nesta sessao): reconciliacao da captura de 2026-11-30T14:07:01.097Z aplicada; revisao ate 14/12/2026 dentro do SLA contado do snapshot. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-11-30.md."
+      ],
+      "preCondicoes": [
+        "Comprovar pacote e camada da imagem final e a disponibilidade do patch no repositorio Debian oficial antes de alterar o Dockerfile.",
+        "Preservar a base fixada por digest, o lock por hash, o usuario nao-root e a remocao do pip global."
+      ],
+      "mitigacoes": [
+        "Runtime final executado como usuario nao-root octaclin; a integracao de IA e opcional e exige IA_SERVICE_URL e IA_SERVICE_TOKEN em conjunto."
+      ],
+      "impacto": "31 alertas da imagem IA com correcao publicada no Debian ({'high': 1, 'low': 2, 'medium': 26, 'none': 2}); nao classificar como aguardando upstream nem como corrigidos sem imagem validada.",
+      "condicaoSaida": "PR propria de imagem: atualizar glibc, libzstd1 e shadow de forma reproduzivel (como o zlib1g ja atualizado no estagio base, ou por digest novo da base), testar build, runtime, SBOM e Trivy e recapturar a main apos integracao autorizada. Sem deploy nesta revisao."
     }
   ]
 }
