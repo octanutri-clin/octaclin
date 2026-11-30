@@ -812,9 +812,11 @@ test('QST10-01 apresenta variação factual sem cores de julgamento clínico', a
     ].map(indicador => ({ ...indicador, pacienteId: 'paciente-a', questionarioId: 'q-1', questionarioTitulo: 'Retorno sintético', tipo: 'metrica', historico: [], atual: { ...indicador.atual, finalizadoEm: '2026-11-23T08:00:00Z' } }))
   } }));
   await page.getByRole('button', { name: 'Atualizar matriz', exact: true }).click();
-  for (const [titulo, texto] of [['Indicador subiu', 'Aumentou: +2'], ['Indicador desceu', 'Diminuiu: -2'], ['Indicador estável', 'Sem alteração: 0'], ['Indicador inicial', 'Sem comparação']]) {
+  // Sem leitura anterior, "Sem comparação" aparece no selo e no campo "Anterior" do mesmo cartão.
+  for (const [titulo, texto, ocorrencias] of [['Indicador subiu', 'Aumentou: +2', 1], ['Indicador desceu', 'Diminuiu: -2', 1], ['Indicador estável', 'Sem alteração: 0', 1], ['Indicador inicial', 'Sem comparação', 2]]) {
     const card = page.locator('article').filter({ has: page.getByText(titulo, { exact: true }) });
-    await expect(card.getByText(texto, { exact: true })).toBeVisible();
+    await expect(card.getByText(texto, { exact: true })).toHaveCount(ocorrencias);
+    for (const item of await card.getByText(texto, { exact: true }).all()) await expect(item).toBeVisible();
     await expect(card.locator('.text-sucesso-forte, .text-perigo')).toHaveCount(0);
   }
   const zero = page.locator('article').filter({ has: page.getByText('Indicador estável', { exact: true }) });
