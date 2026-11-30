@@ -8,6 +8,13 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    groups:
+      # As acoes do CodeQL (init, analyze, upload-sarif) precisam da mesma versao
+      # em todo o workflow: separadas, o CodeQL reprova ("Loaded a configuration
+      # file for version X, but running version Y"). Visto em #600 a #602.
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
 
   - package-ecosystem: npm
     directory: /octaclin-backend
