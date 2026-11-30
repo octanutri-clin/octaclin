@@ -228,8 +228,8 @@ test('rejeita campos incompletos ou com tipo errado em Dependabot', () => {
 const INVENTARIO_REAL = new URL('../docs/governance/inventario-security-quality.json', import.meta.url);
 
 test('snapshot revisado preserva byte e cobertura da captura autenticada', () => {
-  const bytes = readFileSync(new URL('../docs/governance/evidencias/2026-11-21-qst01/inventario-capturado.json', import.meta.url));
-  assert.equal(createHash('sha256').update(bytes).digest('hex'), 'd77758aa9defaffd7ab09ae21042cf8459bffc1c7845d8aca1e8dc81f87b554a');
+  const bytes = readFileSync(new URL('../docs/governance/evidencias/2026-11-30/inventario-capturado.json', import.meta.url));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), 'dc9878288bbf07ffd6d8dbba2a265d39192cebe2161bf244ad52350702f60640');
   const captura = JSON.parse(bytes);
   const inventario = JSON.parse(readFileSync(INVENTARIO_REAL, 'utf8'));
   assert.equal(inventario.commitBase, captura.commitBase);
@@ -239,29 +239,31 @@ test('snapshot revisado preserva byte e cobertura da captura autenticada', () =>
 
 test('valida estrutura e cobertura do inventario real na data da captura', () => {
   const inventario = JSON.parse(readFileSync(INVENTARIO_REAL, 'utf8'));
-  // Captura autenticada de 21/11: 232 IA, 20 Alpine corrigiveis,
-  // 2 Dependabot e 1 Semgrep. Prazo ratificado pelo proprietario ate 28/11.
+  // Captura autenticada de 30/11: 222 IA sem correcao publicada, 31 IA com
+  // correcao (glibc, libzstd1, shadow), 20 Alpine corrigiveis, 2 Dependabot e
+  // 1 Semgrep. Prazos ratificados pelo proprietario ate 14/12.
   assert.equal(inventario.gateEncerramentoSq4, undefined);
   assert.deepEqual(inventario.causas.map(({ id }) => id), [
-    'SQ-2026-004', 'SQ-2026-255', 'SQ-2026-258', 'SQ-2026-259',
+    'SQ-2026-004', 'SQ-2026-255', 'SQ-2026-258', 'SQ-2026-259', 'SQ-2026-260',
   ]);
-  assert.deepEqual(inventario.causas.map(({ alertas }) => alertas.length), [232, 2, 1, 20]);
+  assert.deepEqual(inventario.causas.map(({ alertas }) => alertas.length), [222, 2, 1, 20, 31]);
   assert.deepEqual(inventario.causas.map(({ disposicao }) => disposicao), [
     'aguardando_upstream',
     'aguardando_upstream',
     'falso_positivo',
     'corrigir',
+    'corrigir',
   ]);
-  assert.match(carregarEValidarInventario(undefined, { hoje: new Date(inventario.capturadoEm) }), /255 alertas cobertos/);
+  assert.match(carregarEValidarInventario(undefined, { hoje: new Date(inventario.capturadoEm) }), /276 alertas cobertos/);
 });
 
-// Fronteira ancorada no `revisarEm` mais proximo (SQ-2026-004, 2026-11-28): a data
+// Fronteira ancorada no `revisarEm` mais proximo (SQ-2026-255, 2026-12-09): a data
 // de revisao ainda vale durante todo o dia; no dia seguinte reprova. Ao renovar
 // a data na causa, mova estes casos junto para provar que a CLI aplica o relogio.
 for (const [data, status, mensagem] of [
-  ['2026-11-27T23:59:59.999Z', 0, /255 alertas cobertos/],
-  ['2026-11-28T00:00:00.000Z', 0, /255 alertas cobertos/],
-  ['2026-11-29T00:00:00.000Z', 1, /SQ-2026-004 esta com revisao vencida/],
+  ['2026-12-08T23:59:59.999Z', 0, /276 alertas cobertos/],
+  ['2026-12-09T00:00:00.000Z', 0, /276 alertas cobertos/],
+  ['2026-12-10T00:00:00.000Z', 1, /SQ-2026-255 esta com revisao vencida/],
 ]) {
   test(`CLI do gate de CI aplica o relogio corrente em ${data}`, () => {
     const pacote = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
