@@ -2,7 +2,7 @@
   "$schema": "./excecoes-supply-chain.schema.md",
   "versao": 1,
   "descricao": "Fonte canonica de excecoes de supply chain do OctaClin. Toda excecao precisa de motivo, owner e expiracao. Excecao vencida quebra o gate pnpm test:excecoes-supply-chain.",
-  "revisadoEm": "2026-09-15",
+  "revisadoEm": "2026-12-01",
   "excecoes": [
     {
       "id": "SC-2026-001",
@@ -12,7 +12,7 @@
       "version": "4.0.3",
       "motivo": "Versao publicada em 2024-12-18, antes de o mantenedor adotar provenance; chokidar@5.0.0 (2025-11-25) ja publica atestado SLSA. O trustPolicy no-downgrade sinaliza a ausencia de atestado como downgrade. Nao ha indicio de takeover: mesmo mantenedor (paulmillr) e mesma linha de publicacao.",
       "severidade": "media",
-      "reachability": "build-time apenas; cadeia devDependency @nestjs/cli > @angular-devkit/schematics > @angular-devkit/core. Nao entra no artefato de producao e nao executa lifecycle script (negado por strictDepBuilds).",
+      "reachability": "build-time apenas; na main de 2026-12-01 a chokidar 4.0.3 vem de fork-ts-checker-webpack-plugin@9.1.0, puxado pelo @nestjs/cli (devDependency). Nao entra no artefato de producao e nao executa lifecycle script (negado por strictDepBuilds).",
       "controlesCompensatorios": [
         "strictDepBuilds: true nega lifecycle script do pacote",
         "verifyStoreIntegrity e strictStorePkgContentCheck ativos",
@@ -20,10 +20,10 @@
         "workflows com permissions contents: read"
       ],
       "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "createdAt": "2026-09-01",
-      "expiresAt": "2026-12-01",
-      "approvedBy": "PR 49 da governanca de seguranca",
-      "source": "docs/governance/RELATORIO_SEGURANCA_PR49_2026-09-01.md",
+      "createdAt": "2026-12-01",
+      "expiresAt": "2027-03-01",
+      "approvedBy": "Proprietario do repositorio em 2026-12-01 (renovacao por 90 dias com nova analise; original: PR 49 da governanca de seguranca)",
+      "source": "docs/governance/REVISAO_EXCECOES_SUPPLY_CHAIN_2026-12-01.md",
       "condicaoDeRemocao": "Remover quando @nestjs/cli resolver chokidar em versao com atestado de provenance."
     },
     {
@@ -34,17 +34,17 @@
       "version": "6.3.1",
       "motivo": "Versao publicada em 2023-07-10, anterior a adocao de provenance no npm; semver@7.8.5 ja publica atestado SLSA. A linha 6.x esta congelada e nao recebera republicacao com atestado.",
       "severidade": "media",
-      "reachability": "build-time apenas; cadeia transitiva de @babel/core e eslint-plugin-import. Nao executa lifecycle script.",
+      "reachability": "build-time apenas; na main de 2026-12-01 a semver 6.3.1 vem de @babel/core e @babel/helper-compilation-targets (backend, web e mobile) e, na web, tambem de eslint-plugin-import, eslint-plugin-react e node-exports-info. Nao executa lifecycle script.",
       "controlesCompensatorios": [
         "strictDepBuilds: true nega lifecycle script do pacote",
         "verifyStoreIntegrity e strictStorePkgContentCheck ativos",
         "lockfile congelado em CI impede troca silenciosa de versao"
       ],
       "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "createdAt": "2026-09-01",
-      "expiresAt": "2026-12-01",
-      "approvedBy": "PR 49 da governanca de seguranca",
-      "source": "docs/governance/RELATORIO_SEGURANCA_PR49_2026-09-01.md",
+      "createdAt": "2026-12-01",
+      "expiresAt": "2027-03-01",
+      "approvedBy": "Proprietario do repositorio em 2026-12-01 (renovacao por 90 dias com nova analise; original: PR 49 da governanca de seguranca)",
+      "source": "docs/governance/REVISAO_EXCECOES_SUPPLY_CHAIN_2026-12-01.md",
       "condicaoDeRemocao": "Remover quando as cadeias de @babel/core e eslint-plugin-import deixarem de exigir semver 6.x."
     },
     {
@@ -55,17 +55,17 @@
       "version": "3.10.1",
       "motivo": "Versao publicada em 2025-04-21 sem atestado; a linha 4.x (4.4.5, 2026-06-01) ja publica provenance. A versao 3.x e fixada pela cadeia do eslint-config-next e nao esta sob controle direto do repositorio.",
       "severidade": "media",
-      "reachability": "lint apenas; cadeia devDependency eslint-config-next > eslint-plugin-import > eslint-module-utils. Nao entra no bundle da web.",
+      "reachability": "lint apenas; na main de 2026-12-01 vem de eslint-config-next@16.4.5 e eslint-module-utils@2.14.0 (devDependency). A #603 (eslint-config-next 16.4.6) mantem a mesma versao. Nao entra no bundle da web.",
       "controlesCompensatorios": [
         "strictDepBuilds: true nega lifecycle script do pacote",
         "verifyStoreIntegrity e strictStorePkgContentCheck ativos",
         "lockfile congelado em CI impede troca silenciosa de versao"
       ],
       "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "createdAt": "2026-09-01",
-      "expiresAt": "2026-12-01",
-      "approvedBy": "PR 49 da governanca de seguranca",
-      "source": "docs/governance/RELATORIO_SEGURANCA_PR49_2026-09-01.md",
+      "createdAt": "2026-12-01",
+      "expiresAt": "2027-03-01",
+      "approvedBy": "Proprietario do repositorio em 2026-12-01 (renovacao por 90 dias com nova analise; original: PR 49 da governanca de seguranca)",
+      "source": "docs/governance/REVISAO_EXCECOES_SUPPLY_CHAIN_2026-12-01.md",
       "condicaoDeRemocao": "Remover quando eslint-config-next resolver o resolver TypeScript na linha 4.x."
     },
     {
@@ -76,17 +76,17 @@
       "version": "1.0.41",
       "motivo": "Versao publicada em 2025-08-19 sem atestado; ua-parser-js@2.0.10 (2026-05-21) ja publica provenance. A linha 1.x e fixada por fbjs dentro de react-native-web.",
       "severidade": "media",
-      "reachability": "cadeia react-native-web > fbjs no aplicativo mobile, que permanece NO-GO para distribuicao. Nao executa lifecycle script.",
+      "reachability": "na main de 2026-12-01 vem de fbjs@3.0.5 (cadeia react-native-web) no aplicativo mobile, que permanece NO-GO para distribuicao. Nao executa lifecycle script.",
       "controlesCompensatorios": [
         "strictDepBuilds: true nega lifecycle script do pacote",
         "mobile permanece bloqueado para distribuicao",
         "lockfile congelado em CI impede troca silenciosa de versao"
       ],
       "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "createdAt": "2026-09-01",
-      "expiresAt": "2026-12-01",
-      "approvedBy": "PR 49 da governanca de seguranca",
-      "source": "docs/governance/RELATORIO_SEGURANCA_PR49_2026-09-01.md",
+      "createdAt": "2026-12-01",
+      "expiresAt": "2027-03-01",
+      "approvedBy": "Proprietario do repositorio em 2026-12-01 (renovacao por 90 dias com nova analise; original: PR 49 da governanca de seguranca)",
+      "source": "docs/governance/REVISAO_EXCECOES_SUPPLY_CHAIN_2026-12-01.md",
       "condicaoDeRemocao": "Remover quando react-native-web/fbjs resolver ua-parser-js na linha 2.x."
     }
   ]
