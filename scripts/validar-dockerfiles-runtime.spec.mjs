@@ -8,10 +8,13 @@ const dockerfiles = [
   'octaclin-ai-service/Dockerfile',
 ];
 
-test('Node usa uma base compartilhada com zlib corrigida antes dos estagios de aplicacao', () => {
+// SQ-2026-259 (2026-12-01): a base node 22.23.5-alpine3.24 ainda traz libssl3/libcrypto3 3.5.9-r0;
+// o Alpine v3.24/main publica a correcao (3.5.9-r1 em diante). Versao minima, sem pin exato: o build
+// falha se o repositorio nao entregar a correcao e vira no-op quando a base ja a trouxer.
+test('Node usa uma base compartilhada com zlib e OpenSSL corrigidos antes dos estagios de aplicacao', () => {
   for (const caminho of dockerfiles.slice(0, 2)) {
     const conteudo = readFileSync(caminho, 'utf8');
-    assert.match(conteudo, /^FROM node:[^\n]+ AS base\nRUN apk add --no-cache --upgrade zlib=1\.4-r0$/m);
+    assert.match(conteudo, /^FROM node:[^\n]+ AS base\nRUN apk add --no-cache --upgrade zlib=1\.4-r0 'libssl3>=3\.5\.9-r1' 'libcrypto3>=3\.5\.9-r1'$/m);
     assert.equal((conteudo.match(/^FROM .+ AS base$/gm) ?? []).length, 1);
     for (const estagio of ['deps', 'build', 'deps-prod', 'runtime']) {
       assert.match(conteudo, new RegExp(`^FROM base AS ${estagio}$`, 'm'));
@@ -307,8 +310,19 @@ test('servico de IA atualiza o zlib1g na base compartilhada e falha fechado abai
   const base = dockerfile.match(/^FROM python:[^\n]+ AS base\n(?:RUN[\s\S]*?)(?=\n\n|\nFROM |(?![\s\S]))/m)?.[0] ?? '';
   assert.notEqual(base, '', 'base compartilhada com o passo de zlib1g ausente');
   assert.equal((dockerfile.match(/^FROM .+ AS base$/gm) ?? []).length, 1);
-  assert.match(base, /apt-get install -y --no-install-recommends --only-upgrade zlib1g(?!=)/, 'atualiza apenas o zlib1g, sem pin exato');
-  assert.match(base, /dpkg --compare-versions "\$\(dpkg-query -W -f='\$\{Version\}' zlib1g\)" ge '1:1\.3\.dfsg\+really1\.3\.1-1\+deb13u1'/, 'reprova se a versao ficar abaixo da corrigida');
+  // SQ-2026-260 (2026-12-01): glibc, libzstd1 e shadow (passwd, login.defs) tambem tem correcao no Debian.
+  assert.match(base, /apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libc6 libc-bin passwd login\.defs(?!=)/, 'atualiza so os pacotes com correcao, sem pin exato');
+  for (const [pacote, versao] of [
+    ['zlib1g', '1:1.3.dfsg+really1.3.1-1+deb13u1'],
+    ['libzstd1', '1.5.7+dfsg-1+deb13u1'],
+    ['libc6', '2.41-12+deb13u5'],
+    ['libc-bin', '2.41-12+deb13u5'],
+    ['passwd', '1:4.17.4-2+deb13u1'],
+    ['login.defs', '1:4.17.4-2+deb13u1'],
+  ]) {
+    const esperado = `dpkg --compare-versions "$(dpkg-query -W -f='\${Version}' ${pacote})" ge '${versao}'`;
+    assert.ok(base.includes(esperado), `reprova se ${pacote} ficar abaixo de ${versao}`);
+  }
   assert.match(base, /rm -rf \/var\/lib\/apt\/lists\/\*/, 'nao deixa o indice do apt na imagem');
   assert.doesNotMatch(base, /apt-get (upgrade|dist-upgrade)/, 'nao atualiza o sistema inteiro');
   // Os estagios de aplicacao derivam da base; nenhum repete a atualizacao nem usa outra imagem.

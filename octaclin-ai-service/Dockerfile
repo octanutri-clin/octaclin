@@ -16,10 +16,17 @@
 # 1:1.3.dfsg+really1.3.1-1+deb13u1 (trixie-security). Atualiza so o zlib1g e reprova o build
 # se a versao final ficar abaixo da corrigida. Sem pin exato: quando a base ja trouxer a
 # correcao (ou uma posterior) o passo vira no-op em vez de quebrar.
+# SQ-2026-260 (2026-12-01): mesma regra para glibc (libc6, libc-bin), libzstd1 e shadow (passwd,
+# login.defs), que ganharam correcao no Debian; cada um reprova o build abaixo da versao corrigida.
 FROM python:3.15.2-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS base
 RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade zlib1g \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libc6 libc-bin passwd login.defs \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge '1:1.3.dfsg+really1.3.1-1+deb13u1' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libzstd1)" ge '1.5.7+dfsg-1+deb13u1' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge '2.41-12+deb13u5' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc-bin)" ge '2.41-12+deb13u5' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge '1:4.17.4-2+deb13u1' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' login.defs)" ge '1:4.17.4-2+deb13u1' \
     && rm -rf /var/lib/apt/lists/*
 
 FROM base AS build
