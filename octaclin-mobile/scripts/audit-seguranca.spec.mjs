@@ -6,13 +6,16 @@ import { avaliarAuditoria } from './audit-seguranca-lib.mjs';
 
 const totaisZerados = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
 
-test('lockfile Expo resolve releases upstream corrigidos para node-forge, glob e minimatch', () => {
+test('lockfile Expo resolve releases upstream corrigidos para node-forge, glob, minimatch e cross-spawn', () => {
   const lock = readFileSync(new URL('../pnpm-lock.yaml', import.meta.url), 'utf8');
   assert.ok(/^  node-forge@1\.4\.(?:[3-9]|[1-9][0-9]+):/m.test(lock), 'node-forge upstream corrigido (>=1.4.3) deve estar no lockfile');
-  assert.ok(/^  glob@14\.0\.2:/m.test(lock), 'glob upstream corrigido deve estar no lockfile');
+  // GHSA-qxr8-q827-836c: glob vulneravel de 13.0.5 a 14.0.5, corrigido em 14.0.6.
+  assert.ok(/^  glob@14\.0\.(?:[6-9]|[1-9][0-9]+):/m.test(lock), 'glob upstream corrigido (>=14.0.6) deve estar no lockfile');
   assert.ok(/^  minimatch@11\.0\.[1-9][0-9]*:/m.test(lock), 'minimatch upstream corrigido deve estar no lockfile');
+  // GHSA-ghv9-86vm-4v8m: cross-spawn vulneravel de 7.0.0 a 7.0.x, corrigido em 7.1.0.
+  assert.ok(/^  cross-spawn@7\.(?:[1-9]|[1-9][0-9]+)\.\d+:/m.test(lock), 'cross-spawn upstream corrigido (>=7.1.0) deve estar no lockfile');
   assert.ok(
-    !/node-forge@1\.[0-3]\.|node-forge@1\.4\.[0-2]\b|glob@13\.0\.6|minimatch@10\.2\.6|deepmerge@4\.3\.1/.test(lock),
+    !/node-forge@1\.[0-3]\.|node-forge@1\.4\.[0-2]\b|glob@13\.0\.(?:[5-9]|[1-9][0-9]+)\b|glob@14\.0\.[0-5]\b|cross-spawn@7\.0\.|minimatch@10\.2\.6|deepmerge@4\.3\.1/.test(lock),
     'lockfile nao deve incluir releases vulneraveis nem deepmerge removido do consumidor Expo',
   );
 });

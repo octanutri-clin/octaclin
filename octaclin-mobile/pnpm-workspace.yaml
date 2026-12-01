@@ -27,8 +27,9 @@ overrides:
   # (<=1.4.2) corrigidos em 1.4.3, publicada em 2026-11-04 (fora da janela de maturacao
   # de 24h). Chega transitivo por @expo/cli > @expo/code-signing-certificates.
   node-forge@<1.4.3: 1.4.3
-  # glob 14.0.2 corrige cancelamento e usa minimatch 11 corrigido.
-  glob@>=13.0.0 <14.0.2: 14.0.2
+  # glob 14.0.6 corrige GHSA-qxr8-q827-836c (vulneravel de 13.0.5 a 14.0.5);
+  # 14.0.2 ja corrigia cancelamento e usa minimatch 11 corrigido.
+  glob@>=13.0.0 <14.0.6: 14.0.6
   # O patch versionado de @expo/config remove deepmerge do consumidor; manter
   # a aresta removida tambem no grafo que o pnpm gera a partir do registry.
   '@expo/config@57.0.9>deepmerge': '-'
