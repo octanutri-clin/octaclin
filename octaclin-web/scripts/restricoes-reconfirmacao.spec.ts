@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as nextHeaders from "next/headers";
 import {
+  alteracaoSemRegistro,
   montarReconfirmacao,
+  projetarAvaliacaoProntuario,
   opcoesReconfirmacaoGlobal,
   prazoAvaliacao,
   projetarReconfirmacao,
@@ -194,4 +196,43 @@ test("BFF reconfirmar: caminho e corpo exatos; resposta conferida; erro do backe
       assert.doesNotMatch(await r.text(), /CANARIO/);
     });
   }
+});
+
+// ---------------------------------------------------------------- P3-4c (NUX-01c)
+const AVAL = { id: AVALIACAO, revisao: 4, situacao: "nao_informado", confirmadoEm: null, venceEm: null };
+test("P3-4c projeção: última reconfirmação geral só com resultado do contrato e data; ausente vira null; resto falha fechado", () => {
+  const u = { resultado: "alteracao_informada", registradaEm: "2026-11-30T14:00:00.000Z" };
+  assert.deepEqual(projetarAvaliacaoProntuario({ avaliacao: { ...AVAL, ultimaReconfirmacaoGeral: { ...u, meio: "CANARIO" } } }),
+    { avaliacao: { ...AVAL, ultimaReconfirmacaoGeral: u } });
+  // Backend anterior à P3-4c (sem o campo): a aba continua funcionando, sem a marca.
+  assert.deepEqual(projetarAvaliacaoProntuario({ avaliacao: AVAL }), { avaliacao: { ...AVAL, ultimaReconfirmacaoGeral: null } });
+  for (const ruim of [{ resultado: "CANARIO", registradaEm: u.registradaEm }, { resultado: u.resultado, registradaEm: "ontem" }, { resultado: u.resultado }, "CANARIO", []])
+    assert.equal(projetarAvaliacaoProntuario({ avaliacao: { ...AVAL, ultimaReconfirmacaoGeral: ruim } }), null);
+});
+
+const item = (criadoEm: string, confirmacao = "pendente", natureza = "clinica") => ({ criadoEm, confirmacao, conteudo: { natureza } } as unknown as Parameters<typeof alteracaoSemRegistro>[1][number]);
+test("P3-4c regra: marca só quando a última conferência geral foi 'alteração informada' e nada foi registrado depois", () => {
+  const alt = { ultimaReconfirmacaoGeral: { resultado: "alteracao_informada" as const, registradaEm: "2026-11-30T14:00:00.000Z" } };
+  assert.equal(alteracaoSemRegistro(alt, []), "2026-11-30T14:00:00.000Z");
+  assert.equal(alteracaoSemRegistro(alt, [item("2026-11-30T13:59:59.000Z", "confirmada")]), "2026-11-30T14:00:00.000Z");
+  // Registrar depois apaga a marca, mesmo pendente; registro rejeitado depois não conta como tratado.
+  assert.equal(alteracaoSemRegistro(alt, [item("2026-11-30T14:00:01.000Z")]), null);
+  assert.equal(alteracaoSemRegistro(alt, [item("2026-12-01T10:00:00.000Z", "rejeitada")]), "2026-11-30T14:00:00.000Z");
+  // Revisão R4 (B2): preferência registrada depois não apaga a marca; escolha alimentar e declaração pelo portal apagam.
+  assert.equal(alteracaoSemRegistro(alt, [item("2026-12-01T10:00:00.000Z", "pendente", "preferencia")]), "2026-11-30T14:00:00.000Z");
+  assert.equal(alteracaoSemRegistro(alt, [item("2026-12-01T10:00:00.000Z", "pendente", "escolha")]), null);
+  for (const resultado of ["sem_alteracao", "pendencia_mantida", "sem_restricoes_declaradas"] as const)
+    assert.equal(alteracaoSemRegistro({ ultimaReconfirmacaoGeral: { resultado, registradaEm: alt.ultimaReconfirmacaoGeral.registradaEm } }, []), null);
+  assert.equal(alteracaoSemRegistro({ ultimaReconfirmacaoGeral: null }, []), null);
+});
+
+test("P3-4c texto: diz a data, o que falta e a saída quando já foi tratado; sem jargão", () => {
+  const t = T.alteracaoSemRegistro("2026-11-30T14:00:00.000Z");
+  assert.match(t, /30\/11\/2026/);
+  assert.match(t, /nenhuma restrição foi registrada depois/);
+  assert.match(t, /Se você já inativou ou corrigiu a restrição, registre uma nova reconfirmação\./);
+  // UX B NUX-01: a saída usa o mesmo termo do botão "Registrar reconfirmação".
+  assert.match(T.botaoReconfirmar, /Registrar reconfirmação/);
+  assert.doesNotMatch(t, /_|uuid|409|seguro|liberad/i);
+  assert.match(T.botaoRegistrarRelatada, /Registrar/);
 });

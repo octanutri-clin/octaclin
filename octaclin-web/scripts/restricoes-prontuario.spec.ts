@@ -71,7 +71,7 @@ test("separação: pendentes primeiro, depois confirmadas, em reavaliação, e r
 test("avaliação: null é válida; vencimento coerente com a situação; quem confirmou nunca passa", () => {
   assert.deepEqual(projetarAvaliacaoProntuario({ avaliacao: null }), { avaliacao: null });
   const a = { id: A, revisao: 3, situacao: "restricoes_registradas", confirmadoEm: ISO, venceEm: "2027-05-09T10:00:00.000Z", confirmadoPor: "CANARIO" };
-  assert.deepEqual(projetarAvaliacaoProntuario({ avaliacao: a }), { avaliacao: { id: A, revisao: 3, situacao: "restricoes_registradas", confirmadoEm: ISO, venceEm: "2027-05-09T10:00:00.000Z" } });
+  assert.deepEqual(projetarAvaliacaoProntuario({ avaliacao: a }), { avaliacao: { id: A, revisao: 3, situacao: "restricoes_registradas", confirmadoEm: ISO, venceEm: "2027-05-09T10:00:00.000Z", ultimaReconfirmacaoGeral: null } });
   assert.equal(projetarAvaliacaoProntuario({ avaliacao: { ...a, situacao: "CANARIO" } }), null);
   assert.equal(projetarAvaliacaoProntuario({}), null);
   assert.deepEqual(projetarAvaliacaoInicial({ id: A, revisao: 1, situacao: "nao_informado", x: "CANARIO" }), { id: A, revisao: 1, situacao: "nao_informado" });

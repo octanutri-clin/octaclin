@@ -622,3 +622,40 @@ test.describe('FOOD06 P3-4b — reconfirmação de 180 dias', () => {
     await expect(aba(page).getByRole('button', { name: /Reconfirm|Registrar reconfirmação/ })).toHaveCount(0);
   });
 });
+
+// FOOD06 P3-4c (NUX-01c): a alteração informada que ainda não virou registro fica marcada na conferência geral.
+const comUltima = (resultado, registradaEm) => () => ({ avaliacao: { id: AVALIACAO, revisao: 3, situacao: 'nao_informado', confirmadoEm: null, venceEm: null,
+  ultimaReconfirmacaoGeral: { resultado, registradaEm } } });
+
+test.describe('FOOD06 P3-4c — alteração informada sem registro', () => {
+  test('marca com a data e a saída; o botão leva ao formulário; acessível', async ({ page }) => {
+    await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: comUltima('alteracao_informada', '2026-11-30T14:00:00.000Z') });
+    await abrirAba(page);
+    const marca = aba(page).locator('[data-alteracao-pendente]');
+    await expect(marca).toContainText('Em 30/11/2026, foi informada uma alteração nas restrições e nenhuma restrição foi registrada depois.');
+    await expect(marca).toContainText('Se você já inativou ou corrigiu a restrição, registre uma nova reconfirmação.');
+    await expect(marca).not.toContainText(/CANARIO|_|presencial/i);
+    await semViolacoes(page, '[data-alteracao-pendente]');
+    await marca.getByRole('button', { name: 'Registrar restrição relatada' }).click();
+    await expect(aba(page).getByLabel('Tipo', { exact: true })).toBeFocused();
+  });
+
+  test('some quando há registro depois, quando a última conferência não foi alteração, e sem conferência', async ({ page }) => {
+    const comNova = () => { const l = listaSemPendentes(); return { ...l, itens: [...l.itens, { ...l.itens[0], id: '88888888-8888-4888-8888-888888888888',
+      confirmacao: 'pendente', revisao: 1, criadoEm: '2026-12-01T09:00:00.000Z' }] }; };
+    for (const [lista, avaliacao] of [[comNova, comUltima('alteracao_informada', '2026-11-30T14:00:00.000Z')],
+      [listaSemPendentes, comUltima('pendencia_mantida', '2026-11-30T14:00:00.000Z')], [listaSemPendentes, avaliacaoDe('restricoes_registradas', 90)]]) {
+      await prepararAbaRestricoes(page, { lista, avaliacao });
+      await abrirAba(page);
+      await expect(aba(page).getByText('Conferência geral', { exact: false }).first()).toBeVisible();
+      await expect(aba(page).locator('[data-alteracao-pendente]')).toHaveCount(0);
+    }
+  });
+
+  test('colaborador (escopo de autoria) não vê a marca nem a conferência', async ({ page }) => {
+    await prepararAbaRestricoes(page, { papel: 'Collaborator', lista: () => ({ ...listaSemPendentes(), escopo: 'autoria' }),
+      avaliacao: comUltima('alteracao_informada', '2026-11-30T14:00:00.000Z') });
+    await abrirAba(page);
+    await expect(aba(page).locator('[data-alteracao-pendente]')).toHaveCount(0);
+  });
+});

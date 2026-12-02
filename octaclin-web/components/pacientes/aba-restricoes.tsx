@@ -6,6 +6,7 @@ import { AreaTexto, Rotulo } from '@/components/ui/campo';
 import { Esqueleto } from '@/components/ui/feedback';
 import { Modal, ModalConfirmacao } from '@/components/ui/modal';
 import {
+  alteracaoSemRegistro,
   descricaoRestricao,
   contarParaReconfirmacao,
   prazoAvaliacao,
@@ -330,6 +331,7 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
         </div>
       );
     }
+    const irParaRegistro = () => { const alvo = document.getElementById(idTipoRegistro); alvo?.scrollIntoView({ block: 'center' }); alvo?.focus(); };
     const completo = estado.escopo === 'completo';
     const decide = completo && papel === 'Professional' && podeGerenciar;
     const s = separarRestricoesProntuario(estado.itens);
@@ -338,13 +340,15 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
         {podeRegistrar ? (
           <p className="text-sm">
             <a href={`#${idTipoRegistro}`} className="font-medium text-primaria-forte underline underline-offset-2"
-              onClick={(e) => { e.preventDefault(); const alvo = document.getElementById(idTipoRegistro); alvo?.scrollIntoView({ block: 'center' }); alvo?.focus(); }}>
+              onClick={(e) => { e.preventDefault(); irParaRegistro(); }}>
               {T.linkRegistrar}
             </a>
           </p>
         ) : null}
         {completo ? <BlocoAvaliacao avaliacao={estado.avaliacao} pendentes={s.pendentes.length} podeIniciar={decide} enviando={enviando} aoIniciar={() => void iniciarAvaliacao()}
-          aoReconfirmar={decide ? () => setReconfirmando({}) : undefined} /> : (
+          aoReconfirmar={decide ? () => setReconfirmando({}) : undefined}
+          alteracaoPendente={estado.avaliacao && estado.avaliacao !== 'indisponivel' ? alteracaoSemRegistro(estado.avaliacao, estado.itens) : null}
+          aoRegistrarRelatada={podeRegistrar ? irParaRegistro : undefined} /> : (
           <p className="text-sm text-texto-suave">{colaborador ? T.vazioAutoria : T.avisoAutoria}</p>
         )}
         {s.pendentes.length + s.confirmadas.length + s.emReavaliacao.length + s.recolhidas.length === 0 ? (
@@ -443,9 +447,9 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
   );
 }
 
-function BlocoAvaliacao({ avaliacao, pendentes, podeIniciar, enviando, aoIniciar, aoReconfirmar }: {
+function BlocoAvaliacao({ avaliacao, pendentes, podeIniciar, enviando, aoIniciar, aoReconfirmar, alteracaoPendente, aoRegistrarRelatada }: {
   avaliacao: AvaliacaoProntuario | null | 'indisponivel'; pendentes: number; podeIniciar: boolean; enviando: boolean; aoIniciar: () => void;
-  aoReconfirmar?: () => void;
+  aoReconfirmar?: () => void; alteracaoPendente: string | null; aoRegistrarRelatada?: () => void;
 }) {
   if (avaliacao === 'indisponivel') return null;
   return (
@@ -461,6 +465,15 @@ function BlocoAvaliacao({ avaliacao, pendentes, podeIniciar, enviando, aoIniciar
             <p className="rounded-md border border-linha bg-superficie-hover px-3 py-2 text-sm font-medium text-tinta">
               {textoPrazoAvaliacao(prazoAvaliacao(avaliacao), avaliacao.venceEm)}
             </p>
+          ) : null}
+          {/* P3-4c (NUX-01c): a alteração relatada não some quando o profissional sai da tela sem registrar. */}
+          {alteracaoPendente ? (
+            <div className="grid gap-2 rounded-md border border-linha bg-superficie-hover px-3 py-2" data-alteracao-pendente>
+              <p className="text-sm font-medium text-tinta">{T.alteracaoSemRegistro(alteracaoPendente)}</p>
+              {aoRegistrarRelatada ? (
+                <div><Botao type="button" variante="secundario" onClick={aoRegistrarRelatada}>{T.botaoRegistrarRelatada}</Botao></div>
+              ) : null}
+            </div>
           ) : null}
           {aoReconfirmar ? (
             <div><Botao type="button" variante="secundario" disabled={enviando} onClick={aoReconfirmar}>{T.botaoReconfirmar}</Botao></div>
