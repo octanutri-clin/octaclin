@@ -27,11 +27,13 @@ independentes do coordenador; sem pessoas, sem leitor de tela real. Não é vali
 O portal mostra só a data da "Última confirmação pela equipe" e a lista vigente; não mostra situação, prazo nem "sem
 restrições". A lista vazia já diz "Isso não quer dizer que você não tenha restrições". PUX-04 e PUX-05: N/A nesta fase.
 
-## Decisão do proprietário
+## Decisão do proprietário (2026-12-02)
 
-- **PUX-02:** registrar quem respondeu (paciente, responsável ou ambos). Exige campo novo no contrato e no backend.
-- **NUX-01 (c):** pendência explícita "alteração informada sem restrição registrada" no cartão. Exige leitura nova da última
-  reconfirmação.
+- **NUX-01 (c): aprovada como fatia própria, P3-4c** (backend + web, R4, sem migration). A leitura da avaliação passa a devolver
+  a última reconfirmação (resultado e data; o resultado já é gravado cifrado) e o cartão mostra a alteração informada ainda sem
+  restrição registrada depois dela.
+- **PUX-02: BACKLOG**, ligado às telas de representantes (P3-6). Registrar quem respondeu exige coluna nova (migration fora de
+  banda); revisitar quando houver tela de representante e decidir junto da próxima janela de migration.
 
 ## BACKLOG
 

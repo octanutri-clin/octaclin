@@ -55,6 +55,10 @@
 
 ## Fora desta fatia
 
+- **P3-4c (aprovada em 2026-12-02):** NUX-01 (c), marca no cartão de "alteração informada" ainda sem restrição registrada,
+  com leitura nova da última reconfirmação no backend (sem migration).
+- **PUX-02 (BACKLOG, 2026-12-02):** registrar quem respondeu; exige migration, revisitar com a P3-6.
+
 - **P3-5:** solicitações do paciente.
 - **Histórico de reconfirmações:** a tela não lista as reconfirmações anteriores; a API não tem leitura delas.
 - **Separar as causas do 409:** "mudou" e "limite" seguem indistintos (F6).
