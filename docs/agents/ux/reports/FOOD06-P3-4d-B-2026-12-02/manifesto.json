@@ -1,0 +1,22 @@
+{
+  "etapa": "B (P3-4d)",
+  "base": "b466597f",
+  "data": "2026-12-02",
+  "modalidade": "um subagente distinto do runtime desta sessão, lendo só o papel da nutricionista e o brief; paciente N/A; síntese editorial do coordenador",
+  "instancias": "IDs internos do runtime não copiados para o repositório; constam na trilha da sessão",
+  "entrada": "brief.md (corrigido depois da leitura; ver consolidado)",
+  "papeis_toml_sha256": {
+    "octaclin-nutricionista-ux.toml": "6259b40a98e2c49053cbc6adbc0c59d0312b14e191b228ab73de2f2eac53af6d"
+  },
+  "ferramentas_do_revisor": [
+    "leitura do papel",
+    "leitura do brief"
+  ],
+  "ferramentas_observacao": "o runtime reportou 2 chamadas de ferramenta (leituras)",
+  "limitacoes": "sem leitor de tela real, sem pessoas, não independente do coordenador; não é validação clínica, jurídica nem R4",
+  "sha256": {
+    "brief.md": "ababa4700a96d6f2c5f817afed89d4d44addd96e02da13fc043342b3c4a2ac55",
+    "nutricionista.md": "ea2e592befa9e192568953c2bb203ce356bf1e2d34b2f71023950152adcc5d2e",
+    "consolidado.md": "84f778ac33af7db8a2c8380c83d235d84df5c8a6cae1f85661b1eeb106b33bf3"
+  }
+}

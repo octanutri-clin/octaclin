@@ -244,5 +244,8 @@ test("P3-4d texto: orientação depois de tratar a alteração usa os rótulos r
   assert.ok(t.includes(`"${rotuloResultadoReconfirmacao("sem_alteracao")}"`));
   assert.ok(t.includes(`"${rotuloResultadoReconfirmacao("sem_restricoes_declaradas")}"`));
   assert.match(t, /lista agora/);
+  // UX B (NUX-01): cobre o caso ainda não tratado, apontando o botão "Voltar" (e não um resultado que apagaria a marca).
+  assert.match(t, /Se ainda não tratou, volte e trate antes de registrar\.$/);
+  assert.equal(T.manter, "Voltar");
   assert.doesNotMatch(t, /_|uuid|409|seguro|liberad/i);
 });

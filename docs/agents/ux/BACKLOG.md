@@ -92,3 +92,7 @@ Reconfirmação de 180 dias (global e individual) e aviso de prazo. Sem P0. Corr
 ## FOOD06 P3-4c — revisão B, 2026-12-02
 
 Marca "alteração informada sem restrição registrada" na conferência geral. Sem P0 nem P1. Paciente N/A (portal inalterado). Corrigidos: NUX-01 (mesmo termo do botão), NUX-02 (texto para remoção/correção), NUX-03 (instantes, nas duas ordens) e NUX-06 (foco e axe; leitor de tela real em ATV-7). Decisão do proprietário: NUX-02 (desfecho da nova reconfirmação depois de inativar ou corrigir). BACKLOG: NUX-04 (lembrete de várias alterações) e NUX-05 (marca fora da aba, com o NUX-08 da P3). [Relatórios e limites](reports/FOOD06-P3-4c-B-2026-12-02/consolidado.md).
+
+## FOOD06 P3-4d — revisão B, 2026-12-02
+
+Orientação na reconfirmação geral depois de tratar a alteração relatada (decisão do proprietário sobre o NUX-02 da P3-4c). Sem P0 nem P1. Paciente N/A. Corrigido: NUX-01 (caso ainda não tratado: "volte e trate antes de registrar"). Decisão do proprietário: persistência da marca com "Pendência mantida" e rótulo "Lista atual correta" (NUX-03). BACKLOG: NUX-02 (data e meio da reconfirmação de origem, com o NUX-10 da P3-4b). [Relatórios e limites](reports/FOOD06-P3-4d-B-2026-12-02/consolidado.md).
