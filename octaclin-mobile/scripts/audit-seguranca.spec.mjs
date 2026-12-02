@@ -6,16 +6,22 @@ import { avaliarAuditoria } from './audit-seguranca-lib.mjs';
 
 const totaisZerados = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
 
-test('lockfile Expo resolve releases upstream corrigidos para node-forge, glob, minimatch e cross-spawn', () => {
+test('lockfile Expo resolve releases upstream corrigidos para node-forge, glob, minimatch, cross-spawn, ws e terser', () => {
   const lock = readFileSync(new URL('../pnpm-lock.yaml', import.meta.url), 'utf8');
-  assert.ok(/^  node-forge@1\.4\.(?:[3-9]|[1-9][0-9]+):/m.test(lock), 'node-forge upstream corrigido (>=1.4.3) deve estar no lockfile');
+  // GHSA-w73w-hhm4-q25p: node-forge vulneravel ate 1.4.3, corrigido em 1.4.4.
+  assert.ok(/^  node-forge@1\.4\.(?:[4-9]|[1-9][0-9]+):/m.test(lock), 'node-forge upstream corrigido (>=1.4.4) deve estar no lockfile');
   // GHSA-qxr8-q827-836c: glob vulneravel de 13.0.5 a 14.0.5, corrigido em 14.0.6.
   assert.ok(/^  glob@14\.0\.(?:[6-9]|[1-9][0-9]+):/m.test(lock), 'glob upstream corrigido (>=14.0.6) deve estar no lockfile');
-  assert.ok(/^  minimatch@11\.0\.[1-9][0-9]*:/m.test(lock), 'minimatch upstream corrigido deve estar no lockfile');
+  // GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 e GHSA-hqmv-qgp3-jx75: minimatch 11 corrigido em 11.0.8.
+  assert.ok(/^  minimatch@11\.0\.(?:[8-9]|[1-9][0-9]+):/m.test(lock), 'minimatch upstream corrigido (>=11.0.8) deve estar no lockfile');
+  // GHSA-37g9-w4hg-h9qr: ws corrigido em 8.23.0 (linha 8) e 7.5.14 (linha 7).
+  assert.ok(/^  ws@8\.(?:2[3-9]|[3-9][0-9])\.\d+:/m.test(lock), 'ws 8 corrigido (>=8.23.0) deve estar no lockfile');
+  // GHSA-6jpm-p5cq-9q44: terser corrigido em 5.51.3.
+  assert.ok(/^  terser@5\.(?:51\.(?:[3-9]|[1-9][0-9]+)|5[2-9]\.\d+|[6-9][0-9]\.\d+):/m.test(lock), 'terser corrigido (>=5.51.3) deve estar no lockfile');
   // GHSA-ghv9-86vm-4v8m: cross-spawn vulneravel de 7.0.0 a 7.0.x, corrigido em 7.1.0.
   assert.ok(/^  cross-spawn@7\.(?:[1-9]|[1-9][0-9]+)\.\d+:/m.test(lock), 'cross-spawn upstream corrigido (>=7.1.0) deve estar no lockfile');
   assert.ok(
-    !/node-forge@1\.[0-3]\.|node-forge@1\.4\.[0-2]\b|glob@13\.0\.(?:[5-9]|[1-9][0-9]+)\b|glob@14\.0\.[0-5]\b|cross-spawn@7\.0\.|minimatch@10\.2\.6|deepmerge@4\.3\.1/.test(lock),
+    !/node-forge@1\.[0-3]\.|node-forge@1\.4\.[0-2]\b|glob@13\.0\.(?:[5-9]|[1-9][0-9]+)\b|glob@14\.0\.[0-5]\b|cross-spawn@7\.0\.|minimatch@10\.2\.6|minimatch@11\.0\.[0-7]\b|node-forge@1\.4\.3\b|ws@8\.(?:[0-9]|1[0-9]|2[0-2])\.\d+\b|ws@7\.(?:[0-4]\.\d+|5\.(?:[0-9]|1[0-3]))\b|terser@5\.(?:[0-9]|[1-4][0-9]|50)\.\d+\b|terser@5\.51\.[0-2]\b|deepmerge@4\.3\.1/.test(lock),
     'lockfile nao deve incluir releases vulneraveis nem deepmerge removido do consumidor Expo',
   );
 });

@@ -26,7 +26,8 @@ overrides:
   # GHSA-6889-vf6x-f3g5, GHSA-w4xr-hqv8-ch44, GHSA-6cv4-p8m7-4r25 e GHSA-j8rw-jp99-435v
   # (<=1.4.2) corrigidos em 1.4.3, publicada em 2026-11-04 (fora da janela de maturacao
   # de 24h). Chega transitivo por @expo/cli > @expo/code-signing-certificates.
-  node-forge@<1.4.3: 1.4.3
+  # GHSA-w73w-hhm4-q25p (2026-12-01): node-forge corrigido em 1.4.4.
+  node-forge@<1.4.4: 1.4.4
   # glob 14.0.6 corrige GHSA-qxr8-q827-836c (vulneravel de 13.0.5 a 14.0.5);
   # 14.0.2 ja corrigia cancelamento e usa minimatch 11 corrigido.
   glob@>=13.0.0 <14.0.6: 14.0.6
@@ -35,7 +36,14 @@ overrides:
   '@expo/config@57.0.9>deepmerge': '-'
   # GHSA-g3hv-75wg-m249: a versao do Expo fingerprint declara minimatch 10,
   # mas o caminho precisa da correcao publicada em 11.0.1 ou superior.
-  '@expo/fingerprint@0.20.13>minimatch': 11.0.4
+  '@expo/fingerprint@0.20.13>minimatch': 11.0.9
+  # Seguranca (2026-12-01): minimatch 11 (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
+  # GHSA-hqmv-qgp3-jx75) corrigido em 11.0.8; ws (GHSA-37g9-w4hg-h9qr) em 8.23.0 e
+  # 7.5.14; terser (GHSA-6jpm-p5cq-9q44) em 5.51.3. Todos no toolchain Expo/Metro.
+  minimatch@>=11.0.0 <11.0.8: 11.0.9
+  ws@>=8.0.0 <8.23.0: 8.23.0
+  ws@>=7.0.0 <7.5.14: 7.5.14
+  terser@>=5.0.0 <5.51.3: 5.51.3
   # GHSA-mrhx-c7xc-m3w5: Zod 3 nao tem backport upstream. Limitar o override
   # aos dois consumidores de schemas da CLI Expo 57; testes reais de plugin,
   # parametros MCP e curto-circuito de colecoes comprovam a compatibilidade.
