@@ -14,6 +14,7 @@ import {
   OPCOES_RESULTADO_RECONFIRMACAO,
   TEXTOS_RESTRICOES_PRONTUARIO as T,
   textoPrazoAvaliacao,
+  textoSituacaoAvaliacao,
 } from "../lib/textos-restricoes-prontuario";
 
 /** FOOD06 P3-4b: reconfirmação de 180 dias (Q10), global e individual. Dados sintéticos; canários provam o que não passa. */
@@ -78,6 +79,11 @@ test("prazo: vencida, vence em até 30 dias, em dia e sem prazo (contagem em dia
   assert.match(textoPrazoAvaliacao({ tipo: "vence_em_breve", dias: 1 }, "2026-12-03T10:00:00.000Z"), /vence em 1 dia \(03\/12\/2026\)/);
   assert.match(textoPrazoAvaliacao({ tipo: "vence_em_breve", dias: 12 }, "2026-12-14T10:00:00.000Z"), /vence em 12 dias/);
   assert.equal(textoPrazoAvaliacao({ tipo: "em_dia", dias: 40 }, "2027-01-11T10:00:00.000Z"), "");
+  // NUX-02/03 (etapa B): o dia-limite diz "vence hoje"; vencida reforça que as restrições confirmadas continuam valendo.
+  assert.deepEqual(prazoAvaliacao({ venceEm: "2026-12-02T20:00:00.000Z" }, agora), { tipo: "vence_em_breve", dias: 0 });
+  assert.match(textoPrazoAvaliacao({ tipo: "vence_em_breve", dias: 0 }, "2026-12-02T20:00:00.000Z"), /vence hoje \(02\/12\/2026\)/);
+  assert.match(textoPrazoAvaliacao({ tipo: "vencida", dias: 1 }, "2026-12-01T10:00:00.000Z"), /restrições confirmadas continuam valendo/);
+  assert.match(textoSituacaoAvaliacao({ situacao: "nao_informado", confirmadoEm: null, venceEm: null }), /restrições confirmadas continuam valendo/);
 });
 
 test("opções globais espelham o backend: sem alteração, ausência e efeito sobre a conferência, com motivo quando indisponível", () => {
@@ -112,6 +118,10 @@ test("textos: meios e resultados humanos; atestação, ausência explícita e ef
   assert.match(T.atestacao, /perguntei/);
   assert.match(T.confirmacaoAusencia, /não ter/);
   assert.match(T.individualNaoRenova, /não renova a conferência geral/);
+  // PUX-03: a atestação individual nomeia a restrição e não afirma que todas foram perguntadas.
+  assert.equal(T.atestacaoIndividual("alergia alimentar: Amendoim"), "Confirmo que perguntei ao paciente ou responsável sobre alergia alimentar: Amendoim por este meio.");
+  assert.doesNotMatch(T.atestacaoIndividual("x"), /intolerâncias e outras/);
+  assert.match(T.reconfirmadoAlteracao, /Registre ou corrija agora/);
   for (const t of [T.ajudaReconfirmar, T.atestacao, T.confirmacaoAusencia, T.individualNaoRenova, T.avisoInvalidaConferencia])
     assert.doesNotMatch(t, /_|uuid|revis[aã]o \d|409|seguro|liberad/i);
 });

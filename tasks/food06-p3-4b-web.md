@@ -40,6 +40,19 @@
 - **Matriz de acessibilidade:** gate `web-food06-restricoes-prontuario`, com a descrição atualizada.
 - **UX B:** `docs/agents/ux/reports/FOOD06-P3-4b-B-2026-12-02/`.
 
+## Revisão R4 (`tenant-security-reviewer`, mesmo modelo, não independente)
+
+- **Resultado:** nenhum achado ALTA. Tenancy e autorização OK: o tenant vem do usuário autenticado, as buscas são filtradas por
+  tenant sob lock, e a carteira e a concessão são checadas na transação. O montador e a projeção batem com o controlador. Se a tela
+  divergir na contagem de restrições, o backend reconta e recusa, então isso nunca vira declaração de ausência.
+- **MÉDIA (corrigida, com teste):** depois de um resultado incerto, mudar a resposta com a mesma chave levava a um 409 permanente.
+  Agora as respostas ficam travadas depois de "incerto" (só dá para repetir igual), e um 409 gera chave nova e libera as respostas.
+- **BAIXA corrigidas:**
+  - o texto de "incerto" avisa que fechar pode registrar duas vezes;
+  - uma restrição individual que mudou fica indisponível no diálogo, em vez de entrar em laço de 409;
+  - o diálogo fecha de vez quando a conferência deixa de ser válida.
+- **Lacuna fora do escopo web:** teste negativo cross-tenant da rota `reconfirmar` no backend. A rota é da P2 e não mudou aqui.
+
 ## Fora desta fatia
 
 - **P3-5:** solicitações do paciente.

@@ -83,6 +83,7 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
   // P3-4b: reconfirmação global (`alvo` ausente) ou de uma restrição confirmada.
   const [reconfirmando, setReconfirmando] = useState<{ alvo?: RestricaoProntuario } | null>(null);
   // Última versão carregada: o diálogo de reconfirmação continua montado durante a recarga (409) e usa a revisão atual.
+  const focarRegistro = useRef(false);
   const [ultimaVersao, setUltimaVersao] = useState<{ itens: RestricaoProntuario[]; avaliacao: AvaliacaoProntuario | null | 'indisponivel' } | null>(null);
   const idTipoRegistro = useId();
   const [enviando, setEnviando] = useState(false);
@@ -112,6 +113,8 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
       if (atual()) {
         setEstado({ fase: 'pronto', escopo: lista.escopo, itens: lista.itens, avaliacao });
         setUltimaVersao({ itens: lista.itens, avaliacao });
+        // R4 (BAIXA): sem conferência válida, o diálogo de reconfirmação fecha de vez (não reaparece sozinho).
+        if (!avaliacao || avaliacao === 'indisponivel') setReconfirmando(null);
       }
       return lista.itens;
     } catch (falha) {
@@ -120,6 +123,15 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
       return null;
     }
   }, [pacienteId, colaborador]);
+
+  // PUX-01: aplica o foco pedido depois que a lista recarregada já está na tela (o formulário volta a existir).
+  useEffect(() => {
+    if (!focarRegistro.current || estado.fase !== 'pronto') return;
+    focarRegistro.current = false;
+    const campo = document.getElementById(idTipoRegistro);
+    campo?.scrollIntoView({ block: 'center' });
+    campo?.focus();
+  }, [estado, idTipoRegistro]);
 
   useEffect(() => {
     const controle = new AbortController();
@@ -416,9 +428,16 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
         <DialogoReconfirmacao key={reconfirmando.alvo?.id ?? 'global'} pacienteId={pacienteId} avaliacao={ultimaVersao.avaliacao}
           contagem={contarParaReconfirmacao(ultimaVersao.itens)}
           alvo={reconfirmando.alvo ? (ultimaVersao.itens.find((x) => x.id === reconfirmando.alvo?.id && aceitaAcaoProtegida(x)) ?? reconfirmando.alvo) : undefined}
+          alvoIndisponivel={Boolean(reconfirmando.alvo && !ultimaVersao.itens.some((x) => x.id === reconfirmando.alvo?.id && aceitaAcaoProtegida(x)))}
           descricaoAlvo={reconfirmando.alvo ? descricao(reconfirmando.alvo) : undefined}
           recarregar={() => carregar()} aoFechar={() => { setReconfirmando(null); titulo.current?.focus(); }}
-          aoConcluir={(texto) => { setReconfirmando(null); void depoisDaEscrita(texto); titulo.current?.focus(); }} />
+          aoConcluir={(texto, resultado) => {
+            setReconfirmando(null);
+            // PUX-01: depois de "Alteração informada", o próximo passo é registrar o que mudou (foco depois da recarga).
+            focarRegistro.current = resultado === 'alteracao_informada';
+            void depoisDaEscrita(texto);
+            if (!focarRegistro.current) titulo.current?.focus();
+          }} />
       ) : null}
     </section>
   );
