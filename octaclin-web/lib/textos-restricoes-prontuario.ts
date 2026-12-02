@@ -130,7 +130,7 @@ export const TEXTOS_RESTRICOES_PRONTUARIO = Object.freeze({
   // PUX-01 (etapa B): a alteração relatada precisa virar registro; o foco vai para o formulário.
   // P3-4c (NUX-01c): pendência explícita de alteração informada ainda sem registro.
   alteracaoSemRegistro: (iso: string) =>
-    `Em ${data(iso)}, foi informada uma alteração nas restrições e nenhuma restrição foi registrada depois. Registre o que o paciente relatou ou, se a alteração já foi tratada de outra forma, faça uma nova conferência.`,
+    `Em ${data(iso)}, foi informada uma alteração nas restrições e nenhuma restrição foi registrada depois. Registre o que o paciente relatou. Se você já inativou ou corrigiu a restrição, registre uma nova reconfirmação.`,
   botaoRegistrarRelatada: "Registrar restrição relatada",
   reconfirmadoAlteracao: "Reconfirmação registrada: Alteração informada. Registre ou corrija agora, no formulário, o que o paciente informou.",
   // Avaliação

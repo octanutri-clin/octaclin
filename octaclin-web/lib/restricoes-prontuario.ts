@@ -43,7 +43,7 @@ export interface RestricaoProntuario {
 }
 export interface ListaProntuario { escopo: "completo" | "autoria"; itens: RestricaoProntuario[] }
 /** P3-4c (NUX-01c): resultado e data da última reconfirmação GERAL; nunca quem atestou nem o meio. */
-export interface UltimaReconfirmacaoGeral { resultado: ResultadoReconfirmacao; atestadoEm: string }
+export interface UltimaReconfirmacaoGeral { resultado: ResultadoReconfirmacao; registradaEm: string }
 export interface AvaliacaoProntuario {
   id: string; revisao: number; situacao: (typeof SITUACOES)[number]; confirmadoEm: string | null; venceEm: string | null;
   ultimaReconfirmacaoGeral: UltimaReconfirmacaoGeral | null;
@@ -111,8 +111,8 @@ export function projetarAvaliacaoProntuario(v: unknown): { avaliacao: AvaliacaoP
   const u = a.ultimaReconfirmacaoGeral;
   let ultima: UltimaReconfirmacaoGeral | null = null;
   if (u !== undefined && u !== null) {
-    if (!objeto(u) || !em(RESULTADOS_RECONFIRMACAO, u.resultado) || typeof u.atestadoEm !== "string" || !ISO.test(u.atestadoEm)) return null;
-    ultima = { resultado: u.resultado, atestadoEm: u.atestadoEm };
+    if (!objeto(u) || !em(RESULTADOS_RECONFIRMACAO, u.resultado) || typeof u.registradaEm !== "string" || !ISO.test(u.registradaEm)) return null;
+    ultima = { resultado: u.resultado, registradaEm: u.registradaEm };
   }
   return { avaliacao: { id: a.id, revisao: a.revisao, situacao: a.situacao, confirmadoEm: a.confirmadoEm as string | null, venceEm: a.venceEm as string | null,
     ultimaReconfirmacaoGeral: ultima } };
@@ -281,15 +281,17 @@ export function prazoAvaliacao(a: { venceEm: string | null }, agora: Date = new 
 
 /**
  * P3-4c (NUX-01c): quando a última conferência geral foi "Alteração informada" e nenhuma restrição foi registrada depois,
- * devolve a data dessa conferência para a tela marcar a pendência. Registro rejeitado não conta como tratado. Só orienta:
+ * devolve a data dessa conferência para a tela marcar a pendência. Registro rejeitado ou preferência não conta como tratado;
+ * qualquer outra origem conta (inclusive declaração pelo portal, que é o próprio relato registrado). Datas do banco. Só orienta:
  * se a alteração foi tratada de outra forma (inativar, corrigir), uma nova conferência geral apaga a marca.
  */
 export function alteracaoSemRegistro(a: { ultimaReconfirmacaoGeral: UltimaReconfirmacaoGeral | null },
-  itens: Array<Pick<RestricaoProntuario, "criadoEm" | "confirmacao">>): string | null {
+  itens: Array<Pick<RestricaoProntuario, "criadoEm" | "confirmacao"> & { conteudo: Pick<RestricaoProntuario["conteudo"], "natureza"> }>): string | null {
   const u = a.ultimaReconfirmacaoGeral;
   if (!u || u.resultado !== "alteracao_informada") return null;
-  const desde = Date.parse(u.atestadoEm);
-  return itens.some((i) => i.confirmacao !== "rejeitada" && Date.parse(i.criadoEm) > desde) ? null : u.atestadoEm;
+  const desde = Date.parse(u.registradaEm);
+  // Revisão R4 (B2): preferência não conta como registro do que foi relatado (mesma contagem da reconfirmação).
+  return itens.some((i) => i.confirmacao !== "rejeitada" && i.conteudo.natureza !== "preferencia" && Date.parse(i.criadoEm) > desde) ? null : u.registradaEm;
 }
 
 /** Contagem igual à do backend: ativas ou em reavaliação, sem preferência; pendentes à parte. */

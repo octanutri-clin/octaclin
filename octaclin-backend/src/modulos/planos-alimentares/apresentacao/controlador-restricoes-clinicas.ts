@@ -120,9 +120,9 @@ function projetarAvaliacao(entrada: unknown): Record<string, unknown> {
   const u = a.ultimaReconfirmacaoGeral as Record<string, unknown> | null | undefined;
   if (u !== null && (!u || typeof u !== 'object' || Array.isArray(u) ||
     !['pendencia_mantida', 'alteracao_informada', 'sem_alteracao', 'sem_restricoes_declaradas'].includes(u.resultado as string) ||
-    typeof u.atestadoEm !== 'string' || !data(u.atestadoEm))) throw new InternalServerErrorException('Operação indisponível.');
+    typeof u.registradaEm !== 'string' || !data(u.registradaEm))) throw new InternalServerErrorException('Operação indisponível.');
   return { avaliacao: { id: a.id, revisao: a.revisao, situacao: a.situacao, confirmadoEm: a.confirmadoEm, venceEm: a.venceEm,
-    ultimaReconfirmacaoGeral: u ? { resultado: u.resultado, atestadoEm: u.atestadoEm } : null } };
+    ultimaReconfirmacaoGeral: u ? { resultado: u.resultado, registradaEm: u.registradaEm } : null } };
 }
 
 const exigirCorpoVazio = (dados: unknown) => {

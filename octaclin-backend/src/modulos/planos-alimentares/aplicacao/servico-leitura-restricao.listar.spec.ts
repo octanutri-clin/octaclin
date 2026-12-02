@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, InternalServerErrorException } from '@nestjs/common';
 import { inspect } from 'node:util';
 import { ServicoLeituraRestricao } from './servico-leitura-restricao';
 import { autorizarRestricaoClinica } from './autorizacao-restricao-clinica';
@@ -145,27 +145,30 @@ describe('consultar avaliação (P3-0a)', () => {
   it('P3-4c (NUX-01c): devolve só resultado e data da última reconfirmação GERAL desta avaliação; nunca quem, meio ou chave', async () => {
     const c = preparar();
     const id = '99999999-9999-4999-8999-999999999999';
-    c.reconfirmacoes.findOne.mockResolvedValueOnce({ id, atestadoEm: new Date('2026-11-30T14:00:00Z'), resultadoCriptografado: Buffer.from('cifra'),
+    c.reconfirmacoes.findOne.mockResolvedValueOnce({ id, criadoEm: new Date('2026-11-30T14:00:00Z'), atestadoEm: new Date('2026-11-30T13:59:00Z'), resultadoCriptografado: Buffer.from('cifra'),
       atestadoPorUsuarioId: 'NAO_RETORNAR', meio: 'NAO_RETORNAR', chaveIdempotencia: 'NAO_RETORNAR' });
     const r = await c.servico.consultarAvaliacao(profissional as never, paciente) as { avaliacao: Record<string, unknown> };
-    expect(r.avaliacao.ultimaReconfirmacaoGeral).toEqual({ resultado: 'alteracao_informada', atestadoEm: '2026-11-30T14:00:00.000Z' });
+    expect(r.avaliacao.ultimaReconfirmacaoGeral).toEqual({ resultado: 'alteracao_informada', registradaEm: '2026-11-30T14:00:00.000Z' });
     expect(inspect(r)).not.toContain('NAO_RETORNAR');
     const consulta = c.reconfirmacoes.findOne.mock.calls[0] as unknown as [{ where: Record<string, unknown>; order: Record<string, string> }];
     expect(consulta[0].where).toEqual({ tenantId: profissional.tenantId, pacienteId: paciente, avaliacaoId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', restricaoId: IsNull() });
-    expect(consulta[0].order).toEqual({ atestadoEm: 'DESC', criadoEm: 'DESC', id: 'DESC' });
+    expect(consulta[0].order).toEqual({ criadoEm: 'DESC', atestadoEm: 'DESC', id: 'DESC' });
     expect(decifrarCampo).toHaveBeenCalledWith(expect.anything(), 'reconfirmacoes_restricoes.resultado_criptografado', expect.any(Buffer),
       { tenantId: profissional.tenantId, pacienteId: paciente, registroId: id, revisao: 1 });
   });
 
   it('P3-4c: resultado decifrado fora do contrato falha fechado, sem devolver a avaliação', async () => {
     const c = preparar();
-    c.reconfirmacoes.findOne.mockResolvedValue({ id: '99999999-9999-4999-8999-999999999999', atestadoEm: new Date('2026-11-30T14:00:00Z'), resultadoCriptografado: Buffer.from('x') });
+    c.reconfirmacoes.findOne.mockResolvedValue({ id: '99999999-9999-4999-8999-999999999999', criadoEm: new Date('2026-11-30T14:00:00Z'), resultadoCriptografado: Buffer.from('x') });
     for (const ruim of [{ resultado: 'CANARIO' }, { resultado: 'sem_alteracao', extra: 1 }, null]) {
       jest.mocked(decifrarCampo).mockReturnValueOnce(ruim);
       await expect(c.servico.consultarAvaliacao(profissional as never, paciente)).rejects.toBeInstanceOf(ConflictException);
     }
-    jest.mocked(decifrarCampo).mockImplementationOnce(() => { throw new Error('ilegivel'); });
-    await expect(c.servico.consultarAvaliacao(profissional as never, paciente)).rejects.not.toBeInstanceOf(ConflictException);
+    // Revisão R4 (L3): cifra ilegível vira 500 com mensagem fixa, sem a mensagem original.
+    jest.mocked(decifrarCampo).mockImplementationOnce(() => { throw new Error('CANARIO_ILEGIVEL'); });
+    const falha = await c.servico.consultarAvaliacao(profissional as never, paciente).catch((e: unknown) => e);
+    expect(falha).toBeInstanceOf(InternalServerErrorException);
+    expect(inspect(falha)).not.toContain('CANARIO_ILEGIVEL');
   });
 
   it('P3-4c: sem avaliação, nem procura reconfirmação', async () => {

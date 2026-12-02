@@ -40,7 +40,7 @@ const item = { id: restricao, revisao: 2, origem: 'declaracao_paciente', estado:
 const listar = jest.fn(async (): Promise<unknown> => ({ escopo: 'completo', itens: [item] }));
 const consultarAvaliacao = jest.fn(async (): Promise<unknown> => ({ avaliacao: { id: avaliacaoId, revisao: 3, situacao: 'restricoes_registradas',
   confirmadoEm: '2026-09-12T10:00:00.000Z', venceEm: '2027-03-11T10:00:00.000Z', confirmadoPorUsuarioId: 'CANARIO_INTERNO',
-  ultimaReconfirmacaoGeral: { resultado: 'sem_alteracao', atestadoEm: '2026-09-12T10:00:00.000Z', meio: 'CANARIO_INTERNO' } } }));
+  ultimaReconfirmacaoGeral: { resultado: 'sem_alteracao', registradaEm: '2026-09-12T10:00:00.000Z', meio: 'CANARIO_INTERNO' } } }));
 const sessoes = { estaAtiva: jest.fn(async () => true) };
 let flagLigada = true;
 const flags = { habilitada: jest.fn(async (_t: string, chave: string) => chave === 'restricoes.clinicas' && flagLigada) };
@@ -123,7 +123,7 @@ describe('listagem, avaliação e disponibilidade com guardas reais (P3-0a)', ()
     const r = await post(`pacientes/${paciente}/restricoes/avaliacao/consultar`, 'Professional');
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ avaliacao: { id: avaliacaoId, revisao: 3, situacao: 'restricoes_registradas', confirmadoEm: '2026-09-12T10:00:00.000Z', venceEm: '2027-03-11T10:00:00.000Z',
-      ultimaReconfirmacaoGeral: { resultado: 'sem_alteracao', atestadoEm: '2026-09-12T10:00:00.000Z' } } });
+      ultimaReconfirmacaoGeral: { resultado: 'sem_alteracao', registradaEm: '2026-09-12T10:00:00.000Z' } } });
     consultarAvaliacao.mockResolvedValueOnce({ avaliacao: null });
     expect(await (await post(`pacientes/${paciente}/restricoes/avaliacao/consultar`, 'Professional')).json()).toEqual({ avaliacao: null });
   });
@@ -136,7 +136,7 @@ describe('listagem, avaliação e disponibilidade com guardas reais (P3-0a)', ()
     expect((await post(`pacientes/${paciente}/restricoes/avaliacao/consultar`, 'Professional')).status).toBe(500);
     // P3-4c: a última reconfirmação geral só passa com resultado do contrato e data; ausente também é malformado.
     const base = { id: avaliacaoId, revisao: 2, situacao: 'nao_informado', confirmadoEm: null, venceEm: null };
-    for (const ultima of [{ resultado: 'CANARIO_RUIM', atestadoEm: '2026-11-30T14:00:00.000Z' }, { resultado: 'alteracao_informada', atestadoEm: 'ontem' },
+    for (const ultima of [{ resultado: 'CANARIO_RUIM', registradaEm: '2026-11-30T14:00:00.000Z' }, { resultado: 'alteracao_informada', registradaEm: 'ontem' },
       { resultado: 'alteracao_informada' }, 'CANARIO_RUIM', undefined]) {
       consultarAvaliacao.mockResolvedValueOnce({ avaliacao: { ...base, ultimaReconfirmacaoGeral: ultima } });
       const ruim = await post(`pacientes/${paciente}/restricoes/avaliacao/consultar`, 'Professional');

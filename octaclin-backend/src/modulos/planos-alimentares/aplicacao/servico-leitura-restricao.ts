@@ -127,17 +127,19 @@ export class ServicoLeituraRestricao {
         acao: 'restricoes.avaliacao_consultar', recursoTipo: 'avaliacao_restricoes', recursoId: avaliacao.id, metadados: {} });
       // P3-4c (NUX-01c): só resultado e data da última reconfirmação GERAL desta avaliação, para a tela marcar uma alteração
       // informada que ainda não virou registro. Quem atestou, meio e chave nunca saem; cifra fora do contrato falha fechado.
+      // A data é o `criado_em` do banco (revisão R4, B1): mesmo relógio do `criado_em` das restrições com que a tela compara.
+      // Uma reconfirmação ilegível esconde a conferência inteira (B3): falha fechada, como `exigirHistoricoConsistente`.
       const ultima = await g.getRepository(ReconfirmacaoRestricoesOrm).findOne({
         where: { tenantId: usuario.tenantId, pacienteId, avaliacaoId: avaliacao.id, restricaoId: IsNull() },
-        order: { atestadoEm: 'DESC', criadoEm: 'DESC', id: 'DESC' },
-        select: { id: true, atestadoEm: true, resultadoCriptografado: true } });
-      let ultimaReconfirmacaoGeral: { resultado: string; atestadoEm: string } | null = null;
+        order: { criadoEm: 'DESC', atestadoEm: 'DESC', id: 'DESC' },
+        select: { id: true, criadoEm: true, resultadoCriptografado: true } });
+      let ultimaReconfirmacaoGeral: { resultado: string; registradaEm: string } | null = null;
       if (ultima) {
         const valor = decifrarCampo(this.cripto, 'reconfirmacoes_restricoes.resultado_criptografado', ultima.resultadoCriptografado,
           { tenantId: usuario.tenantId, pacienteId, registroId: ultima.id, revisao: 1 }) as { resultado?: unknown } | null;
         if (!valor || typeof valor !== 'object' || Object.keys(valor).join(',') !== 'resultado' ||
           !RESULTADOS_RECONFIRMACAO.includes(valor.resultado as string)) throw new ConflictException('Avaliação indisponível.');
-        ultimaReconfirmacaoGeral = { resultado: valor.resultado as string, atestadoEm: ultima.atestadoEm.toISOString() };
+        ultimaReconfirmacaoGeral = { resultado: valor.resultado as string, registradaEm: ultima.criadoEm.toISOString() };
       }
       return { avaliacao: { id: avaliacao.id, revisao: avaliacao.revisao, situacao: avaliacao.situacao,
         confirmadoEm: avaliacao.confirmadoEm ? avaliacao.confirmadoEm.toISOString() : null,

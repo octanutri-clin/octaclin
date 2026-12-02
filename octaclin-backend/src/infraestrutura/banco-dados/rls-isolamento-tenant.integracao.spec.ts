@@ -3406,16 +3406,26 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect((await leitura.consultarAvaliacao(titular, dados.pacienteId) as { avaliacao: { revisao: number } }).avaliacao.revisao).toBe(final.avaliacao.revisao);
     // P3-4c (NUX-01c): a leitura traz só resultado e data da última reconfirmação GERAL; a individual não a substitui.
     expect((await leitura.consultarAvaliacao(titular, dados.pacienteId) as { avaliacao: { ultimaReconfirmacaoGeral: unknown } }).avaliacao.ultimaReconfirmacaoGeral)
-      .toEqual({ resultado: 'sem_alteracao', atestadoEm: expect.any(String) });
+      .toEqual({ resultado: 'sem_alteracao', registradaEm: expect.any(String) });
     await reconfirmar.registrarAlteracaoInformada(titular, dados.pacienteId, pedido(final.avaliacao.revisao));
-    const alterada = await leitura.consultarAvaliacao(titular, dados.pacienteId) as { avaliacao: { situacao: string; revisao: number; ultimaReconfirmacaoGeral: { resultado: string; atestadoEm: string } } };
-    expect(alterada.avaliacao).toEqual(expect.objectContaining({ situacao: 'nao_informado', ultimaReconfirmacaoGeral: { resultado: 'alteracao_informada', atestadoEm: expect.any(String) } }));
-    expect(Object.keys(alterada.avaliacao.ultimaReconfirmacaoGeral).sort()).toEqual(['atestadoEm', 'resultado']);
+    const alterada = await leitura.consultarAvaliacao(titular, dados.pacienteId) as { avaliacao: { situacao: string; revisao: number; ultimaReconfirmacaoGeral: { resultado: string; registradaEm: string } } };
+    expect(alterada.avaliacao).toEqual(expect.objectContaining({ situacao: 'nao_informado', ultimaReconfirmacaoGeral: { resultado: 'alteracao_informada', registradaEm: expect.any(String) } }));
+    expect(Object.keys(alterada.avaliacao.ultimaReconfirmacaoGeral).sort()).toEqual(['registradaEm', 'resultado']);
     const confirmadaAtual = (await leitura.listar(titular, dados.pacienteId) as { itens: Array<{ id: string; revisao: number }> }).itens.find(i => i.id === doTitular.id)!;
     await reconfirmar.registrarSemAlteracaoIndividual(titular, dados.pacienteId, { ...pedido(alterada.avaliacao.revisao), restricaoId: doTitular.id, revisaoRestricao: confirmadaAtual.revisao });
     expect((await leitura.consultarAvaliacao(titular, dados.pacienteId) as { avaliacao: { ultimaReconfirmacaoGeral: unknown } }).avaliacao.ultimaReconfirmacaoGeral)
       .toEqual(alterada.avaliacao.ultimaReconfirmacaoGeral);
     await expect(leitura.consultarAvaliacao({ ...titular, tenantId: tenantB }, dados.pacienteId)).rejects.toMatchObject({ status: 403 });
+    // Revisão R4 (L1): a data vem do relógio do banco e é anterior a uma restrição registrada depois; RLS por SQL: o tenant B não vê
+    // nenhuma reconfirmação do paciente do tenant A.
+    const novaDepois = await registro.registrar(titular, dados.pacienteId, { chaveCriacao: randomUUID(), conteudo: { schemaVersao: 1, natureza: 'clinica',
+      subtipoClinico: 'alergia_alimentar', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: 'Kiwi sintético', gravidade: 'moderada' } }) as { id: string };
+    const listaDepois = await leitura.listar(titular, dados.pacienteId) as { itens: Array<{ id: string; criadoEm: Date }> };
+    // O serviço devolve Date (a projeção HTTP converte para ISO com milissegundos); compara instantes, não `toString()`.
+    expect(new Date(listaDepois.itens.find(i => i.id === novaDepois.id)!.criadoEm).getTime()).toBeGreaterThan(new Date(alterada.avaliacao.ultimaReconfirmacaoGeral.registradaEm).getTime());
+    await comoTenant(tenantB);
+    expect((await cliente.query('select id from reconfirmacoes_restricoes where paciente_id=$1', [dados.pacienteId])).rows).toEqual([]);
+    await comoTenant(tenant);
     // Sem a concessão, nem a avaliação é criada (o caso "nada confirmado" fica no unitário da reconfirmação).
     await expect(reconfirmar.garantirAvaliacaoInicial(semConcessao, outro.pacienteId)).rejects.toMatchObject({ status: 403 });
     // RLS por SQL direto: outro tenant não vê a avaliação.

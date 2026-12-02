@@ -624,8 +624,8 @@ test.describe('FOOD06 P3-4b — reconfirmação de 180 dias', () => {
 });
 
 // FOOD06 P3-4c (NUX-01c): a alteração informada que ainda não virou registro fica marcada na conferência geral.
-const comUltima = (resultado, atestadoEm) => () => ({ avaliacao: { id: AVALIACAO, revisao: 3, situacao: 'nao_informado', confirmadoEm: null, venceEm: null,
-  ultimaReconfirmacaoGeral: { resultado, atestadoEm } } });
+const comUltima = (resultado, registradaEm) => () => ({ avaliacao: { id: AVALIACAO, revisao: 3, situacao: 'nao_informado', confirmadoEm: null, venceEm: null,
+  ultimaReconfirmacaoGeral: { resultado, registradaEm } } });
 
 test.describe('FOOD06 P3-4c — alteração informada sem registro', () => {
   test('marca com a data e a saída; o botão leva ao formulário; acessível', async ({ page }) => {
@@ -633,7 +633,7 @@ test.describe('FOOD06 P3-4c — alteração informada sem registro', () => {
     await abrirAba(page);
     const marca = aba(page).locator('[data-alteracao-pendente]');
     await expect(marca).toContainText('Em 30/11/2026, foi informada uma alteração nas restrições e nenhuma restrição foi registrada depois.');
-    await expect(marca).toContainText('faça uma nova conferência');
+    await expect(marca).toContainText('Se você já inativou ou corrigiu a restrição, registre uma nova reconfirmação.');
     await expect(marca).not.toContainText(/CANARIO|_|presencial/i);
     await semViolacoes(page, '[data-alteracao-pendente]');
     await marca.getByRole('button', { name: 'Registrar restrição relatada' }).click();
