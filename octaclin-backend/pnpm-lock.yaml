@@ -11,6 +11,7 @@ overrides:
   cross-spawn@<7.1.0: 7.1.2
   glob@>=10.0.0 <14.0.6: 14.0.6
   minimatch@>=9.0.0 <11.0.1: 11.0.9
+  terser@>=5.0.0 <5.51.3: 5.51.3
   body-parser@2: 2.4.0
   fast-uri@3: 3.1.9
   js-yaml@3: 3.15.2
@@ -3263,8 +3264,8 @@ packages:
       uglify-js:
         optional: true
 
-  terser@5.49.0:
-    resolution: {integrity: sha512-SNiDnXyHSrxVcIOtVbULzcTmniUiwcV7Nwdyj1twVubeTmbjoa8p69KKDpfkdoOavuM4/GRm1+ykI8qqnavHoA==}
+  terser@5.51.3:
+    resolution: {integrity: sha512-j5jPZZ6Sz0Eg2unusKhdRzUhUlHXJ3Bw2AkIXyJ6AqajWwihUlZOdJS+KSnZzmtVk6mFGdm3hHg0+M2sgyEz5Q==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -7165,13 +7166,13 @@ snapshots:
       '@jridgewell/trace-mapping': 0.3.31
       jest-worker: 27.5.1
       schema-utils: 4.3.3
-      terser: 5.49.0
+      terser: 5.51.3
       webpack: 5.106.2(uglify-js@3.19.3)
     optionalDependencies:
       uglify-js: 3.19.3
     optional: true
 
-  terser@5.49.0:
+  terser@5.51.3:
     dependencies:
       '@jridgewell/source-map': 0.3.11
       acorn: 8.17.0
