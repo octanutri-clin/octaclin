@@ -7,6 +7,8 @@ import { Esqueleto } from '@/components/ui/feedback';
 import { Modal, ModalConfirmacao } from '@/components/ui/modal';
 import {
   descricaoRestricao,
+  contarParaReconfirmacao,
+  prazoAvaliacao,
   separarRestricoesProntuario,
   type AvaliacaoProntuario,
   type RestricaoProntuario
@@ -29,9 +31,11 @@ import {
   rotuloGravidade,
   rotuloOrigem,
   rotuloTipoRestricao,
+  textoPrazoAvaliacao,
   textoSituacaoAvaliacao
 } from '@/lib/textos-restricoes-prontuario';
 import { DialogoCorrecao, InativacaoEmDoisPassos, aceitaAcaoProtegida, aceitaCorrecao } from './acoes-restricao-confirmada';
+import { DialogoReconfirmacao } from './reconfirmacao-restricoes';
 import { FormularioRegistro, mensagemFalhaProntuario } from './formulario-registro-restricao';
 
 type Estado =
@@ -76,6 +80,11 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
   const [inativando, setInativando] = useState<RestricaoProntuario | null>(null);
   const [erroInativar, setErroInativar] = useState('');
   const [corrigindo, setCorrigindo] = useState<RestricaoProntuario | null>(null);
+  // P3-4b: reconfirmação global (`alvo` ausente) ou de uma restrição confirmada.
+  const [reconfirmando, setReconfirmando] = useState<{ alvo?: RestricaoProntuario } | null>(null);
+  // Última versão carregada: o diálogo de reconfirmação continua montado durante a recarga (409) e usa a revisão atual.
+  const focarRegistro = useRef(false);
+  const [ultimaVersao, setUltimaVersao] = useState<{ itens: RestricaoProntuario[]; avaliacao: AvaliacaoProntuario | null | 'indisponivel' } | null>(null);
   const idTipoRegistro = useId();
   const [enviando, setEnviando] = useState(false);
   const titulo = useRef<HTMLHeadingElement>(null);
@@ -101,7 +110,12 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
         }
       }
       if (signal?.aborted) return null;
-      if (atual()) setEstado({ fase: 'pronto', escopo: lista.escopo, itens: lista.itens, avaliacao });
+      if (atual()) {
+        setEstado({ fase: 'pronto', escopo: lista.escopo, itens: lista.itens, avaliacao });
+        setUltimaVersao({ itens: lista.itens, avaliacao });
+        // R4 (BAIXA): sem conferência válida, o diálogo de reconfirmação fecha de vez (não reaparece sozinho).
+        if (!avaliacao || avaliacao === 'indisponivel') setReconfirmando(null);
+      }
       return lista.itens;
     } catch (falha) {
       if (signal?.aborted) return null;
@@ -109,6 +123,15 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
       return null;
     }
   }, [pacienteId, colaborador]);
+
+  // PUX-01: aplica o foco pedido depois que a lista recarregada já está na tela (o formulário volta a existir).
+  useEffect(() => {
+    if (!focarRegistro.current || estado.fase !== 'pronto') return;
+    focarRegistro.current = false;
+    const campo = document.getElementById(idTipoRegistro);
+    campo?.scrollIntoView({ block: 'center' });
+    campo?.focus();
+  }, [estado, idTipoRegistro]);
 
   useEffect(() => {
     const controle = new AbortController();
@@ -280,6 +303,11 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
           <Botao type="button" tamanho="sm" variante="secundario" aria-label={`${T.botaoInativar}: ${descricao(i)}`} onClick={() => { setErroInativar(''); setInativando(i); }}>
             {T.botaoInativar}
           </Botao>
+          {estado.fase === 'pronto' && estado.avaliacao && estado.avaliacao !== 'indisponivel' ? (
+            <Botao type="button" tamanho="sm" variante="secundario" aria-label={`${T.botaoReconfirmarIndividual}: ${descricao(i)}`} onClick={() => setReconfirmando({ alvo: i })}>
+              {T.botaoReconfirmarIndividual}
+            </Botao>
+          ) : null}
         </div>
       ) : null}
     </li>
@@ -315,7 +343,8 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
             </a>
           </p>
         ) : null}
-        {completo ? <BlocoAvaliacao avaliacao={estado.avaliacao} pendentes={s.pendentes.length} podeIniciar={decide} enviando={enviando} aoIniciar={() => void iniciarAvaliacao()} /> : (
+        {completo ? <BlocoAvaliacao avaliacao={estado.avaliacao} pendentes={s.pendentes.length} podeIniciar={decide} enviando={enviando} aoIniciar={() => void iniciarAvaliacao()}
+          aoReconfirmar={decide ? () => setReconfirmando({}) : undefined} /> : (
           <p className="text-sm text-texto-suave">{colaborador ? T.vazioAutoria : T.avisoAutoria}</p>
         )}
         {s.pendentes.length + s.confirmadas.length + s.emReavaliacao.length + s.recolhidas.length === 0 ? (
@@ -395,12 +424,28 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
           descricaoAntiga={descricao(corrigindo)} recarregar={() => carregar()} invalidaConferencia={conferenciaEmDia}
           aoFechar={(texto) => { setCorrigindo(null); setAviso(texto); titulo.current?.focus(); }} />
       ) : null}
+      {reconfirmando && ultimaVersao?.avaliacao && ultimaVersao.avaliacao !== 'indisponivel' ? (
+        <DialogoReconfirmacao key={reconfirmando.alvo?.id ?? 'global'} pacienteId={pacienteId} avaliacao={ultimaVersao.avaliacao}
+          contagem={contarParaReconfirmacao(ultimaVersao.itens)}
+          alvo={reconfirmando.alvo ? (ultimaVersao.itens.find((x) => x.id === reconfirmando.alvo?.id && aceitaAcaoProtegida(x)) ?? reconfirmando.alvo) : undefined}
+          alvoIndisponivel={Boolean(reconfirmando.alvo && !ultimaVersao.itens.some((x) => x.id === reconfirmando.alvo?.id && aceitaAcaoProtegida(x)))}
+          descricaoAlvo={reconfirmando.alvo ? descricao(reconfirmando.alvo) : undefined}
+          recarregar={() => carregar()} aoFechar={() => { setReconfirmando(null); titulo.current?.focus(); }}
+          aoConcluir={(texto, resultado) => {
+            setReconfirmando(null);
+            // PUX-01: depois de "Alteração informada", o próximo passo é registrar o que mudou (foco depois da recarga).
+            focarRegistro.current = resultado === 'alteracao_informada';
+            void depoisDaEscrita(texto);
+            if (!focarRegistro.current) titulo.current?.focus();
+          }} />
+      ) : null}
     </section>
   );
 }
 
-function BlocoAvaliacao({ avaliacao, pendentes, podeIniciar, enviando, aoIniciar }: {
+function BlocoAvaliacao({ avaliacao, pendentes, podeIniciar, enviando, aoIniciar, aoReconfirmar }: {
   avaliacao: AvaliacaoProntuario | null | 'indisponivel'; pendentes: number; podeIniciar: boolean; enviando: boolean; aoIniciar: () => void;
+  aoReconfirmar?: () => void;
 }) {
   if (avaliacao === 'indisponivel') return null;
   return (
@@ -408,7 +453,20 @@ function BlocoAvaliacao({ avaliacao, pendentes, podeIniciar, enviando, aoIniciar
       <h3 id="restricoes-avaliacao" className="text-sm font-semibold text-tinta">{T.tituloAvaliacao}</h3>
       {/* NUX-03 (etapa B): "conferidas" nunca aparece sozinho quando há registros esperando conferência. */}
       {pendentes > 0 ? <p className="text-sm font-medium text-tinta">{T.pendentesNaConferencia(pendentes)}</p> : null}
-      {avaliacao ? <p className="text-sm text-tinta">{textoSituacaoAvaliacao(avaliacao)}</p> : (
+      {avaliacao ? (
+        <>
+          <p className="text-sm text-tinta">{textoSituacaoAvaliacao(avaliacao)}</p>
+          {/* P3-4b (Q2): aviso só vencida ou a 30 dias ou menos; vencer nunca transforma restrição em ausência. */}
+          {textoPrazoAvaliacao(prazoAvaliacao(avaliacao), avaliacao.venceEm) ? (
+            <p className="rounded-md border border-linha bg-superficie-hover px-3 py-2 text-sm font-medium text-tinta">
+              {textoPrazoAvaliacao(prazoAvaliacao(avaliacao), avaliacao.venceEm)}
+            </p>
+          ) : null}
+          {aoReconfirmar ? (
+            <div><Botao type="button" variante="secundario" disabled={enviando} onClick={aoReconfirmar}>{T.botaoReconfirmar}</Botao></div>
+          ) : null}
+        </>
+      ) : (
         <>
           <p className="text-sm text-tinta">{T.avaliacaoAusente}</p>
           {podeIniciar ? (

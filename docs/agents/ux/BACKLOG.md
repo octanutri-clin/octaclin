@@ -84,3 +84,7 @@ BACKLOG P3: avaliar redação mais específica da confirmação condicional, sem
 defeito comprovado ou mudança automática. AVALIAR P2: leitor de tela manual
 para espera/resultado, não executado; reaproveitar validação das jornadas de auth.
 [Relatórios e limites](reports/C2-F03-ABC-2026-11-25/consolidado.md).
+
+## FOOD06 P3-4b — revisão B, 2026-12-02
+
+Reconfirmação de 180 dias (global e individual) e aviso de prazo. Sem P0. Corrigidos: NUX-01/PUX-01 (P1, alteração informada leva ao registro), PUX-03 (atestação individual nomeia a restrição), NUX-02, NUX-03 ("vence hoje"), NUX-04, NUX-05, NUX-06, NUX-08, NUX-09, NUX-11 (a) e PUX-06; NUX-07 já atendido. PUX-04 e PUX-05: N/A nesta fase (o portal só mostra a data da última confirmação). Decisões do proprietário (2026-12-02): NUX-01 (c) aprovada como P3-4c (pendência explícita de alteração sem registro, sem migration); PUX-02 (registrar quem respondeu) no BACKLOG, ligado à P3-6. BACKLOG: PUX-02, NUX-03 (fuso da clínica), NUX-10 (autor, meio e resultado da última conferência), NUX-11 (b), aviso de prazo fora da aba e histórico de reconfirmações. [Relatórios e limites](reports/FOOD06-P3-4b-B-2026-12-02/consolidado.md).

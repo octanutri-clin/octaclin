@@ -4,6 +4,8 @@
  * lock); o `escopo` da lista só orienta a tela ("completo" = vê tudo e pode decidir; "autoria" = só os próprios).
  * Qualquer item fora do formato derruba a lista (falha fechado), para nunca esconder uma restrição.
  */
+import { TEXTOS_RESTRICOES_PRONTUARIO } from "./textos-restricoes-prontuario";
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
 const ID_CATALOGO = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/;
@@ -207,3 +209,92 @@ export function formularioCorrecao(i: RestricaoProntuario): { tipo: string; alim
   const tipo = c.classificacaoPeloPaciente === "nao_sabe" ? "" : c.natureza === "escolha" ? "escolha" : TIPO_DO_SUBTIPO[c.subtipoClinico ?? ""] ?? "";
   return { tipo, alimento: c.alvoDeclarado ?? "", gravidade: c.gravidade ?? "nao_informada", observacao: c.observacao ?? "" };
 }
+
+// ---------------------------------------------------------------- P3-4b: reconfirmação de 180 dias (Q10)
+const MEIOS_RECONFIRMACAO = ["presencial", "teleconsulta", "portal", "contato_documentado"] as const;
+const RESULTADOS_RECONFIRMACAO = ["pendencia_mantida", "alteracao_informada", "sem_alteracao", "sem_restricoes_declaradas"] as const;
+export type ResultadoReconfirmacao = (typeof RESULTADOS_RECONFIRMACAO)[number];
+export interface CorpoReconfirmacao {
+  avaliacaoId: string; revisaoAvaliacao: number; chaveIdempotencia: string; meio: string; atestacao: true; resultado: ResultadoReconfirmacao;
+  restricaoId?: string; revisaoRestricao?: number; confirmacaoExplicitaAusencia?: true;
+}
+
+/**
+ * Reconfirmação (Q10): é uma atestação, que o sistema não verifica. Espelha o controlador do backend: avaliação e revisão
+ * sempre; restrição individual opcional, sempre com a revisão; a ausência exige confirmação explícita e nunca é individual;
+ * a confirmação explícita só vale para a ausência. Quem pode reconfirmar e se o estado permite é decidido no backend.
+ */
+export function montarReconfirmacao(v: unknown): CorpoReconfirmacao | null {
+  if (!objeto(v)) return null;
+  const permitidas = ["avaliacaoId", "revisaoAvaliacao", "chaveIdempotencia", "meio", "atestacao", "resultado", "restricaoId", "revisaoRestricao", "confirmacaoExplicitaAusencia"];
+  if (Object.keys(v).some((k) => !permitidas.includes(k))) return null;
+  if (typeof v.avaliacaoId !== "string" || !UUID.test(v.avaliacaoId) || !revisao(v.revisaoAvaliacao) || typeof v.chaveIdempotencia !== "string" ||
+    !UUID.test(v.chaveIdempotencia) || !em(MEIOS_RECONFIRMACAO, v.meio) || v.atestacao !== true || !em(RESULTADOS_RECONFIRMACAO, v.resultado)) return null;
+  const temRestricao = v.restricaoId !== undefined || v.revisaoRestricao !== undefined;
+  if (temRestricao && (typeof v.restricaoId !== "string" || !UUID.test(v.restricaoId) || !revisao(v.revisaoRestricao))) return null;
+  const ausencia = v.resultado === "sem_restricoes_declaradas";
+  if (ausencia && (temRestricao || v.confirmacaoExplicitaAusencia !== true)) return null;
+  if (!ausencia && v.confirmacaoExplicitaAusencia !== undefined) return null;
+  return {
+    avaliacaoId: v.avaliacaoId.toLowerCase(), revisaoAvaliacao: v.revisaoAvaliacao, chaveIdempotencia: v.chaveIdempotencia.toLowerCase(), meio: v.meio,
+    atestacao: true, resultado: v.resultado,
+    ...(temRestricao ? { restricaoId: (v.restricaoId as string).toLowerCase(), revisaoRestricao: v.revisaoRestricao as number } : {}),
+    ...(ausencia ? { confirmacaoExplicitaAusencia: true as const } : {}),
+  };
+}
+
+/** Confere a resposta contra o pedido: mesmo resultado; individual com escopo e as mesmas revisões; global sem escopo. */
+export function projetarReconfirmacao(v: unknown, enviado: CorpoReconfirmacao): { id: string; resultado: ResultadoReconfirmacao; escopo?: "restricao_individual" } | null {
+  if (!objeto(v) || typeof v.id !== "string" || !UUID.test(v.id) || v.resultado !== enviado.resultado) return null;
+  if (enviado.restricaoId) {
+    if (v.escopo !== "restricao_individual" || v.revisaoAvaliacao !== enviado.revisaoAvaliacao || v.revisaoRestricao !== enviado.revisaoRestricao) return null;
+    return { id: v.id, resultado: enviado.resultado, escopo: "restricao_individual" };
+  }
+  return v.escopo === undefined ? { id: v.id, resultado: enviado.resultado } : null;
+}
+
+const DIA_MS = 86_400_000;
+const diaUtc = (d: Date) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+export type PrazoAvaliacao = { tipo: "vencida" | "vence_em_breve" | "em_dia"; dias: number } | { tipo: "sem_prazo"; dias: null };
+/** Aviso de reconfirmação (Q2/Q10): vencida, vence em até 30 dias, em dia, ou sem prazo. Dias de calendário em UTC. */
+export function prazoAvaliacao(a: { venceEm: string | null }, agora: Date = new Date()): PrazoAvaliacao {
+  if (!a.venceEm) return { tipo: "sem_prazo", dias: null };
+  const vence = new Date(a.venceEm);
+  if (Number.isNaN(vence.getTime())) return { tipo: "sem_prazo", dias: null };
+  const dias = Math.round((diaUtc(vence) - diaUtc(agora)) / DIA_MS);
+  if (vence.getTime() <= agora.getTime()) return { tipo: "vencida", dias: Math.max(0, -dias) };
+  return { tipo: dias <= 30 ? "vence_em_breve" : "em_dia", dias };
+}
+
+/** Contagem igual à do backend: ativas ou em reavaliação, sem preferência; pendentes à parte. */
+export function contarParaReconfirmacao(itens: RestricaoProntuario[]): { confirmadas: number; pendentes: number } {
+  const vigentes = itens.filter((i) => (i.estado === "ativa" || i.estado === "em_reavaliacao") && i.conteudo.natureza !== "preferencia");
+  return { confirmadas: vigentes.filter((i) => i.confirmacao === "confirmada").length, pendentes: vigentes.filter((i) => i.confirmacao === "pendente").length };
+}
+
+export interface OpcaoReconfirmacao { resultado: ResultadoReconfirmacao; disponivel: boolean; motivo?: string; invalidaConferencia: boolean }
+/**
+ * Quais resultados globais o backend aceitaria no estado atual, com o motivo de cada opção indisponível (NUX-09). Só orienta
+ * a tela: o backend reconfere tudo sob lock e responde 409 se o estado mudou.
+ */
+export function opcoesReconfirmacaoGlobal(a: { situacao: string }, c: { confirmadas: number; pendentes: number },
+  motivos = MOTIVOS_PADRAO): OpcaoReconfirmacao[] {
+  const semAlteracao = c.pendentes > 0 ? motivos.pendentes
+    : a.situacao === "sem_restricoes_confirmadas" ? (c.confirmadas > 0 ? motivos.semAlteracaoComConfirmadas : undefined)
+      : c.confirmadas === 0 ? motivos.semAlteracaoSemConfirmadas : undefined;
+  const ausencia = c.pendentes > 0 ? motivos.pendentes : c.confirmadas > 0 ? motivos.ausenciaComConfirmadas : undefined;
+  const invalida = a.situacao !== "nao_informado";
+  return [
+    { resultado: "sem_alteracao", disponivel: !semAlteracao, ...(semAlteracao ? { motivo: semAlteracao } : {}), invalidaConferencia: false },
+    { resultado: "alteracao_informada", disponivel: true, invalidaConferencia: invalida },
+    { resultado: "pendencia_mantida", disponivel: true, invalidaConferencia: invalida },
+    { resultado: "sem_restricoes_declaradas", disponivel: !ausencia, ...(ausencia ? { motivo: ausencia } : {}), invalidaConferencia: false },
+  ];
+}
+
+const MOTIVOS_PADRAO = {
+  pendentes: TEXTOS_RESTRICOES_PRONTUARIO.motivoPendentes,
+  semAlteracaoSemConfirmadas: TEXTOS_RESTRICOES_PRONTUARIO.motivoSemAlteracaoSemConfirmadas,
+  semAlteracaoComConfirmadas: TEXTOS_RESTRICOES_PRONTUARIO.motivoSemAlteracaoComConfirmadas,
+  ausenciaComConfirmadas: TEXTOS_RESTRICOES_PRONTUARIO.motivoAusenciaComConfirmadas,
+};

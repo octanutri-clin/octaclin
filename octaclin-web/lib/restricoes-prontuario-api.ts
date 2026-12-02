@@ -62,3 +62,6 @@ export const inativarRestricaoProntuario = (pacienteId: string, restricaoId: str
     { revisao, motivo, justificativa, confirmacaoEmDoisPassos: true }, true);
 export const reavaliarRestricaoProntuario = (pacienteId: string, restricaoId: string, revisao: number, destino: "ativa" | "em_reavaliacao") =>
   pedir<{ id: string; revisao: number }>(`${base(pacienteId, false)}/${encodeURIComponent(restricaoId)}/reavaliar`, { revisao, destino }, true);
+// P3-4b: reconfirmação (Q10). A chave de idempotência acompanha o diálogo: repetir depois de um resultado incerto não duplica.
+export const reconfirmarRestricoesProntuario = (pacienteId: string, corpo: Record<string, unknown>) =>
+  pedir<{ id: string; resultado: string }>(`${base(pacienteId, false)}/reconfirmar`, corpo, true);
