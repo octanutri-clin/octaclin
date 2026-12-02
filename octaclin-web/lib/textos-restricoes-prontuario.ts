@@ -94,6 +94,32 @@ export const TEXTOS_RESTRICOES_PRONTUARIO = Object.freeze({
   avisoPortalCorrecao: "No portal, o paciente deixa de ver a anterior e passa a ver a corrigida, sem aviso automático. Combine como avisá-lo.",
   justificativaCorrecao: (descricao: string) => `Substituída por registro corrigido de ${descricao}.`,
   fecharCorrecao: "Parar a correção aqui",
+  // P3-4b: reconfirmação de 180 dias (Q10). É uma atestação: o sistema não verifica que a pergunta ocorreu.
+  botaoReconfirmar: "Registrar reconfirmação",
+  tituloReconfirmar: "Reconfirmar as restrições com o paciente",
+  ajudaReconfirmar: "Registre o que o paciente ou responsável disse ao ser perguntado. Só \"Sem alteração\" e \"Sem restrições declaradas\" renovam a conferência por 180 dias.",
+  rotuloMeio: "Como foi a conversa",
+  escolhaMeio: "Escolha como foi",
+  erroMeio: "Escolha como foi a conversa.",
+  rotuloResultado: "O que o paciente ou responsável disse",
+  erroResultado: "Escolha o resultado.",
+  atestacao: "Confirmo que perguntei ao paciente ou responsável sobre alergias, intolerâncias e outras restrições alimentares por este meio.",
+  erroAtestacao: "Marque a confirmação para registrar.",
+  confirmacaoAusencia: "Confirmo que o paciente ou responsável declarou não ter alergias, intolerâncias nem outras restrições alimentares.",
+  erroConfirmacaoAusencia: "Marque a confirmação da declaração de ausência.",
+  avisoInvalidaConferencia: "Este registro faz a conferência geral voltar para \"não conferida\" até uma nova reconfirmação sem alteração.",
+  avisoAlteracaoInformada: "Depois, registre ou corrija as restrições informadas.",
+  motivoPendentes: "Indisponível: há registros esperando conferência. Confirme ou rejeite antes.",
+  motivoSemAlteracaoSemConfirmadas: "Indisponível: não há restrição confirmada. Se o paciente não tem restrições, use \"Sem restrições declaradas\".",
+  motivoSemAlteracaoComConfirmadas: "Indisponível: a conferência anterior registrou ausência, mas agora há restrição confirmada.",
+  motivoAusenciaComConfirmadas: "Indisponível: há restrição confirmada. Para registrar ausência, inative-a antes.",
+  botaoRegistrarReconfirmacao: "Registrar",
+  reconfirmado: (resultado: string) => `Reconfirmação registrada: ${resultado}.`,
+  avaliacaoNecessaria: "Inicie a conferência geral para poder reconfirmar.",
+  // Individual
+  botaoReconfirmarIndividual: "Reconfirmar com o paciente",
+  tituloReconfirmarIndividual: (descricao: string) => `Reconfirmar ${descricao}`,
+  individualNaoRenova: "A reconfirmação de uma restrição não renova a conferência geral.",
   // Avaliação
   tituloAvaliacao: "Conferência geral das restrições",
   avaliacaoAusente: "A conferência geral das restrições deste paciente ainda não foi iniciada.",
@@ -134,6 +160,21 @@ export const OPCOES_MOTIVO_INATIVACAO = Object.freeze([
   { valor: "solicitacao_fundamentada", rotulo: "Solicitação fundamentada do paciente" },
   { valor: "outro", rotulo: "Outro" },
 ] as const);
+
+export const OPCOES_MEIO_RECONFIRMACAO = Object.freeze([
+  { valor: "presencial", rotulo: "Presencial" },
+  { valor: "teleconsulta", rotulo: "Teleconsulta" },
+  { valor: "portal", rotulo: "Pelo portal" },
+  { valor: "contato_documentado", rotulo: "Contato documentado" },
+] as const);
+
+export const OPCOES_RESULTADO_RECONFIRMACAO = Object.freeze([
+  { valor: "sem_alteracao", rotulo: "Sem alteração" },
+  { valor: "alteracao_informada", rotulo: "Alteração informada" },
+  { valor: "pendencia_mantida", rotulo: "Pendência mantida (não foi possível confirmar)" },
+  { valor: "sem_restricoes_declaradas", rotulo: "Sem restrições declaradas" },
+] as const);
+export const rotuloResultadoReconfirmacao = (r: string) => OPCOES_RESULTADO_RECONFIRMACAO.find((o) => o.valor === r)?.rotulo ?? "Resultado não reconhecido";
 
 export const OPCOES_GRAVIDADE = Object.freeze([
   { valor: "nao_informada", rotulo: "Não informada" },
@@ -180,4 +221,11 @@ export function textoSituacaoAvaliacao(a: { situacao: string; confirmadoEm: stri
   if (a.situacao === "restricoes_registradas") return `Restrições conferidas em ${data(a.confirmadoEm)}. Reconferir até ${data(a.venceEm)}.`;
   if (a.situacao === "sem_restricoes_confirmadas") return `Paciente sem restrições declaradas, conferido em ${data(a.confirmadoEm)}. Reconferir até ${data(a.venceEm)}.`;
   return "Restrições ainda não conferidas com o paciente.";
+}
+
+/** Aviso do prazo de reconfirmação (Q2): só aparece vencida ou a 30 dias ou menos do vencimento. */
+export function textoPrazoAvaliacao(p: { tipo: string; dias: number | null }, venceEm: string | null): string {
+  if (p.tipo === "vencida") return `A conferência geral venceu em ${data(venceEm)}. Reconfira as restrições com o paciente.`;
+  if (p.tipo === "vence_em_breve") return `A conferência geral vence em ${p.dias} ${p.dias === 1 ? "dia" : "dias"} (${data(venceEm)}).`;
+  return "";
 }

@@ -37,7 +37,9 @@ export async function prepararAbaRestricoes(page, cenario = {}) {
     confirmar = (corpo, id) => ({ id, revisao: corpo.revisao + 1, confirmacao: 'confirmada' }),
     rejeitar = (corpo, id) => ({ id, revisao: corpo.revisao + 1, confirmacao: 'rejeitada' }),
     inativar = (corpo, id) => ({ id, revisao: corpo.revisao + 1, estado: 'inativa' }),
-    reavaliar = (corpo, id) => ({ id, revisao: corpo.revisao + 1, estado: corpo.destino })
+    reavaliar = (corpo, id) => ({ id, revisao: corpo.revisao + 1, estado: corpo.destino }),
+    reconfirmar = (corpo) => ({ id: '77777777-7777-4777-8777-777777777777', resultado: corpo.resultado,
+      ...(corpo.restricaoId ? { escopo: 'restricao_individual', revisaoAvaliacao: corpo.revisaoAvaliacao, revisaoRestricao: corpo.revisaoRestricao } : {}) })
   } = cenario;
   await prepararConsole(page);
   if (papel !== 'Professional') {
@@ -56,7 +58,7 @@ export async function prepararAbaRestricoes(page, cenario = {}) {
     const id = caminho.match(/restricoes\/([0-9a-f-]{36})\//)?.[1];
     const gerar = caminho.endsWith('/listar') ? lista : caminho.endsWith('/avaliacao') ? avaliacao : caminho.endsWith('/avaliacao/iniciar') ? iniciar
       : caminho.endsWith('/registrar') ? registrar : caminho.endsWith('/confirmar') ? confirmar : caminho.endsWith('/inativar') ? inativar
-      : caminho.endsWith('/reavaliar') ? reavaliar : rejeitar;
+      : caminho.endsWith('/reavaliar') ? reavaliar : caminho.endsWith('/reconfirmar') ? reconfirmar : rejeitar;
     const r = gerar(corpo, id);
     return typeof r === 'number' ? json(route, r, { mensagem: 'CANARIO_PRIVADO' }) : json(route, 200, r);
   });

@@ -2,12 +2,15 @@ import {
   montarConfirmacaoRestricao,
   montarInativacaoRestricao,
   montarReavaliacaoRestricao,
+  montarReconfirmacao,
   montarRegistroProntuario,
   montarRejeicaoRestricao,
   projetarAcaoRestricao,
   projetarAvaliacaoInicial,
   projetarAvaliacaoProntuario,
   projetarEstadoRestricao,
+  projetarReconfirmacao,
+  type CorpoReconfirmacao,
   projetarListaProntuario,
   projetarRegistroProntuario,
 } from "../restricoes-prontuario";
@@ -93,3 +96,14 @@ async function mudarEstado(request: Request, pacienteId: string, restricaoId: st
 
 export const tratarInativarRestricao = (request: Request, pacienteId: string, restricaoId: string) => mudarEstado(request, pacienteId, restricaoId, "inativar");
 export const tratarReavaliarRestricao = (request: Request, pacienteId: string, restricaoId: string) => mudarEstado(request, pacienteId, restricaoId, "reavaliar");
+
+/**
+ * P3-4b: reconfirmação de 180 dias (Q10), global ou de uma restrição. Mesma permissão grossa das escritas; se o estado
+ * permite o resultado, a carteira e a concessão `restricoes.confirmar` são decididos pelo backend, sob lock. A resposta
+ * é conferida contra o pedido (resultado, escopo e revisões).
+ */
+export async function tratarReconfirmarRestricoes(request: Request, pacienteId: string): Promise<Response> {
+  let enviado: CorpoReconfirmacao | null = null;
+  const montar = (v: unknown) => (enviado = montarReconfirmacao(v));
+  return paciente(request, pacienteId, "", "reconfirmar", ESCREVER, montar, (v) => (enviado ? projetarReconfirmacao(v, enviado) : null));
+}

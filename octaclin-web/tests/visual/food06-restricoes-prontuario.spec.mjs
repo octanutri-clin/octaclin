@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import { PACIENTE, R_CONFIRMADA, R_PENDENTE, R_DECLARADA, listaExemplo, prepararAbaRestricoes } from './fixtures/food06-restricoes-prontuario.mjs';
+import { PACIENTE, R_CONFIRMADA, R_INATIVA, R_PENDENTE, R_DECLARADA, listaExemplo, prepararAbaRestricoes } from './fixtures/food06-restricoes-prontuario.mjs';
 
 // FOOD06 P3-3: aba "Restrições" do prontuário com dados sintéticos e BFF simulado. Não prova authz, carteira, concessão
 // nem RLS: isso é do backend (P2/P3-0a) e do test:authz. Prova o que a tela mostra, esconde, confirma e anuncia.
@@ -462,5 +462,133 @@ test.describe('FOOD06 P3-4a — reavaliar, inativar e corrigir restrição confi
     await abrirAba(page);
     await expect(aba(page).getByRole('heading', { name: 'Confirmadas (2)' })).toBeVisible();
     for (const nome of [/^Inativar/, /^Corrigir registro/, /^Marcar para reavaliação/]) await expect(aba(page).getByRole('button', { name: nome })).toHaveCount(0);
+  });
+});
+
+// FOOD06 P3-4b: reconfirmação de 180 dias (Q10). Atestação: o sistema não verifica a conversa; a tela exige meio,
+// resultado e a declaração. O backend decide se o estado permite (409 se mudou); a tela só orienta.
+const AVALIACAO = '55555555-5555-4555-8555-555555555555';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const emDias = (dias) => new Date(Date.now() + dias * 86_400_000).toISOString();
+const avaliacaoDe = (situacao, venceEmDias) => () => ({ avaliacao: { id: AVALIACAO, revisao: 2, situacao,
+  confirmadoEm: venceEmDias === null ? null : emDias(venceEmDias - 180), venceEm: venceEmDias === null ? null : emDias(venceEmDias) } });
+/** Só confirmadas e uma inativa: nada pendente, então "Sem alteração" fica disponível. */
+const listaSemPendentes = () => {
+  const l = listaExemplo();
+  return { ...l, itens: l.itens.filter((i) => i.id !== R_DECLARADA).map((i) => (i.id === R_PENDENTE ? { ...i, confirmacao: 'confirmada', revisao: 3 } : i)) };
+};
+/** Nenhuma restrição vigente: só a inativa. Ausência declarável. */
+const listaSemVigentes = () => ({ ...listaExemplo(), itens: listaExemplo().itens.filter((i) => i.id === R_INATIVA) });
+
+test.describe('FOOD06 P3-4b — reconfirmação de 180 dias', () => {
+  test('aviso de prazo: vence em até 30 dias e vencida; em dia não mostra aviso', async ({ page }) => {
+    await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: avaliacaoDe('restricoes_registradas', 12) });
+    await abrirAba(page);
+    await expect(aba(page).getByText(/A conferência geral vence em 1[12] dias/)).toBeVisible();
+    await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: avaliacaoDe('restricoes_registradas', -3) });
+    await abrirAba(page);
+    await expect(aba(page).getByText(/A conferência geral venceu em .*Reconfira as restrições com o paciente\./)).toBeVisible();
+    await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: avaliacaoDe('restricoes_registradas', 90) });
+    await abrirAba(page);
+    await expect(aba(page).getByText(/A conferência geral (vence|venceu)/)).toHaveCount(0);
+  });
+
+  test('global "sem alteração": campos obrigatórios com foco, ausência indisponível com motivo, corpo exato e anúncio', async ({ page }) => {
+    const { pedidos } = await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: avaliacaoDe('restricoes_registradas', 20) });
+    await abrirAba(page);
+    await aba(page).getByRole('button', { name: 'Registrar reconfirmação', exact: true }).click();
+    const dialogo = page.getByRole('dialog', { name: 'Reconfirmar as restrições com o paciente' });
+    await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
+    await expect(dialogo.getByLabel('Como foi a conversa')).toBeFocused();
+    await expect(dialogo.getByText('Escolha como foi a conversa.')).toBeVisible();
+    // Ausência: desabilitada e com o motivo ligado à opção.
+    const ausencia = dialogo.getByRole('radio', { name: 'Sem restrições declaradas' });
+    await expect(ausencia).toBeDisabled();
+    await expect(ausencia).toHaveAccessibleDescription('Indisponível: há restrição confirmada. Para registrar ausência, inative-a antes.');
+    await dialogo.getByLabel('Como foi a conversa').selectOption({ label: 'Teleconsulta' });
+    await dialogo.getByRole('radio', { name: 'Sem alteração' }).check();
+    await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
+    await expect(dialogo.getByText('Marque a confirmação para registrar.')).toBeVisible();
+    expect(pedidos.filter((p) => p.caminho.endsWith('/reconfirmar'))).toEqual([]);
+    await semViolacoes(page, '[role="dialog"]');
+    await dialogo.getByRole('checkbox', { name: /Confirmo que perguntei/ }).check();
+    await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
+    await expect(aba(page).getByRole('status').filter({ hasText: 'Reconfirmação registrada: Sem alteração.' })).toBeVisible();
+    const corpo = pedidos.find((p) => p.caminho.endsWith('/reconfirmar')).corpo;
+    expect(corpo).toMatchObject({ avaliacaoId: AVALIACAO, revisaoAvaliacao: 2, meio: 'teleconsulta', atestacao: true, resultado: 'sem_alteracao' });
+    expect(corpo.chaveIdempotencia).toMatch(UUID_RE);
+    expect(Object.keys(corpo).sort()).toEqual(['atestacao', 'avaliacaoId', 'chaveIdempotencia', 'meio', 'resultado', 'revisaoAvaliacao']);
+  });
+
+  test('ausência declarada exige a confirmação explícita; "sem alteração" fica indisponível sem restrição confirmada', async ({ page }) => {
+    const { pedidos } = await prepararAbaRestricoes(page, { lista: listaSemVigentes, avaliacao: avaliacaoDe('nao_informado', null) });
+    await abrirAba(page);
+    await aba(page).getByRole('button', { name: 'Registrar reconfirmação', exact: true }).click();
+    const dialogo = page.getByRole('dialog', { name: 'Reconfirmar as restrições com o paciente' });
+    await expect(dialogo.getByRole('radio', { name: 'Sem alteração' })).toBeDisabled();
+    await dialogo.getByLabel('Como foi a conversa').selectOption({ label: 'Presencial' });
+    await dialogo.getByRole('radio', { name: 'Sem restrições declaradas' }).check();
+    await dialogo.getByRole('checkbox', { name: /Confirmo que perguntei/ }).check();
+    await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
+    await expect(dialogo.getByText('Marque a confirmação da declaração de ausência.')).toBeVisible();
+    await dialogo.getByRole('checkbox', { name: /declarou não ter alergias/ }).check();
+    await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
+    await expect(aba(page).getByRole('status').filter({ hasText: 'Reconfirmação registrada: Sem restrições declaradas.' })).toBeVisible();
+    expect(pedidos.find((p) => p.caminho.endsWith('/reconfirmar')).corpo).toMatchObject({ resultado: 'sem_restricoes_declaradas', confirmacaoExplicitaAusencia: true, meio: 'presencial' });
+  });
+
+  test('pendência mantida avisa que a conferência volta para "não conferida"; com pendentes, "sem alteração" explica o motivo', async ({ page }) => {
+    await prepararAbaRestricoes(page, { avaliacao: avaliacaoDe('restricoes_registradas', 20) });
+    await abrirAba(page);
+    await aba(page).getByRole('button', { name: 'Registrar reconfirmação', exact: true }).click();
+    const dialogo = page.getByRole('dialog', { name: 'Reconfirmar as restrições com o paciente' });
+    await expect(dialogo.getByRole('radio', { name: 'Sem alteração' })).toHaveAccessibleDescription('Indisponível: há registros esperando conferência. Confirme ou rejeite antes.');
+    await dialogo.getByRole('radio', { name: /Pendência mantida/ }).check();
+    await expect(dialogo.getByText('Este registro faz a conferência geral voltar para "não conferida"', { exact: false })).toBeVisible();
+  });
+
+  test('resultado incerto mantém a mesma chave ao repetir; 409 recarrega e mantém o diálogo', async ({ page }) => {
+    let tentativas = 0;
+    const { pedidos } = await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: avaliacaoDe('restricoes_registradas', 20),
+      reconfirmar: (corpo) => (++tentativas === 1 ? 500 : tentativas === 2 ? 409 : { id: '77777777-7777-4777-8777-777777777777', resultado: corpo.resultado }) });
+    await abrirAba(page);
+    await aba(page).getByRole('button', { name: 'Registrar reconfirmação', exact: true }).click();
+    const dialogo = page.getByRole('dialog', { name: 'Reconfirmar as restrições com o paciente' });
+    await dialogo.getByLabel('Como foi a conversa').selectOption({ label: 'Teleconsulta' });
+    await dialogo.getByRole('radio', { name: 'Sem alteração' }).check();
+    await dialogo.getByRole('checkbox', { name: /Confirmo que perguntei/ }).check();
+    await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
+    await expect(dialogo.getByRole('alert')).toHaveText('Não conseguimos confirmar se a ação foi concluída. Confira a lista antes de tentar de novo.');
+    await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
+    await expect(dialogo.getByRole('alert')).toHaveText('Esta informação mudou ou um limite foi atingido. A lista foi recarregada; confira antes de tentar de novo.');
+    const chaves = pedidos.filter((p) => p.caminho.endsWith('/reconfirmar')).map((p) => p.corpo.chaveIdempotencia);
+    expect(chaves).toHaveLength(2);
+    expect(chaves[0]).toBe(chaves[1]);
+    expect(await page.locator('body').innerText()).not.toMatch(/CANARIO/);
+  });
+
+  test('individual: só em restrição confirmada, diz que não renova a conferência geral, sem ausência, com restrição e revisão', async ({ page }) => {
+    const { pedidos } = await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: avaliacaoDe('restricoes_registradas', 20) });
+    await abrirAba(page);
+    await aba(page).getByRole('button', { name: 'Reconfirmar com o paciente: alergia alimentar: Amendoim' }).click();
+    const dialogo = page.getByRole('dialog', { name: 'Reconfirmar alergia alimentar: Amendoim' });
+    await expect(dialogo.getByText('A reconfirmação de uma restrição não renova a conferência geral.')).toBeVisible();
+    await expect(dialogo.getByRole('radio', { name: 'Sem restrições declaradas' })).toHaveCount(0);
+    await dialogo.getByLabel('Como foi a conversa').selectOption({ label: 'Contato documentado' });
+    await dialogo.getByRole('radio', { name: 'Sem alteração' }).check();
+    await dialogo.getByRole('checkbox', { name: /Confirmo que perguntei/ }).check();
+    await semViolacoes(page, '[role="dialog"]');
+    await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
+    await expect(aba(page).getByRole('status').filter({ hasText: 'Reconfirmação registrada: Sem alteração.' })).toBeVisible();
+    expect(pedidos.find((p) => p.caminho.endsWith('/reconfirmar')).corpo).toMatchObject({ restricaoId: R_PENDENTE, revisaoRestricao: 3, resultado: 'sem_alteracao', meio: 'contato_documentado' });
+  });
+
+  test('sem conferência iniciada, colaborador ou sem a permissão clínica: nenhuma ação de reconfirmação', async ({ page }) => {
+    await prepararAbaRestricoes(page, { lista: listaSemPendentes });
+    await abrirAba(page);
+    await expect(aba(page).getByRole('button', { name: /Reconfirm|Registrar reconfirmação/ })).toHaveCount(0);
+    await prepararAbaRestricoes(page, { papel: 'Collaborator', lista: () => ({ ...listaSemPendentes(), escopo: 'autoria' }), avaliacao: avaliacaoDe('restricoes_registradas', 5) });
+    await abrirAba(page);
+    await expect(aba(page).getByRole('button', { name: /Reconfirm|Registrar reconfirmação/ })).toHaveCount(0);
   });
 });
