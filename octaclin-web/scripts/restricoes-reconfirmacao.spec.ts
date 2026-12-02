@@ -14,6 +14,7 @@ import { salvarSessaoBff } from "../lib/server/sessao-bff";
 import {
   OPCOES_MEIO_RECONFIRMACAO,
   OPCOES_RESULTADO_RECONFIRMACAO,
+  rotuloResultadoReconfirmacao,
   TEXTOS_RESTRICOES_PRONTUARIO as T,
   textoPrazoAvaliacao,
   textoSituacaoAvaliacao,
@@ -235,4 +236,13 @@ test("P3-4c texto: diz a data, o que falta e a saída quando já foi tratado; se
   assert.match(T.botaoReconfirmar, /Registrar reconfirmação/);
   assert.doesNotMatch(t, /_|uuid|409|seguro|liberad/i);
   assert.match(T.botaoRegistrarRelatada, /Registrar/);
+});
+
+test("P3-4d texto: orientação depois de tratar a alteração usa os rótulos reais das opções e descreve a lista atual", () => {
+  const t = T.orientacaoAposTratarAlteracao;
+  assert.match(t, /^Se você já inativou ou corrigiu o que o paciente relatou/);
+  assert.ok(t.includes(`"${rotuloResultadoReconfirmacao("sem_alteracao")}"`));
+  assert.ok(t.includes(`"${rotuloResultadoReconfirmacao("sem_restricoes_declaradas")}"`));
+  assert.match(t, /lista agora/);
+  assert.doesNotMatch(t, /_|uuid|409|seguro|liberad/i);
 });

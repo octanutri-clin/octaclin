@@ -659,3 +659,32 @@ test.describe('FOOD06 P3-4c — alteração informada sem registro', () => {
     await expect(aba(page).locator('[data-alteracao-pendente]')).toHaveCount(0);
   });
 });
+
+// FOOD06 P3-4d: com a marca de alteração sem registro, o diálogo da conferência geral orienta a escolha depois de tratar.
+test.describe('FOOD06 P3-4d — orientação da reconfirmação depois de tratar a alteração', () => {
+  const ORIENTACAO = /Se você já inativou ou corrigiu o que o paciente relatou, escolha o resultado que descreve a lista agora/;
+  test('com a marca: orientação no diálogo geral, ligada ao grupo de resultados; acessível', async ({ page }) => {
+    await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: comUltima('alteracao_informada', '2026-11-30T14:00:00.000Z') });
+    await abrirAba(page);
+    await aba(page).getByRole('button', { name: 'Registrar reconfirmação', exact: true }).click();
+    const dialogo = page.getByRole('dialog', { name: 'Reconfirmar as restrições com o paciente' });
+    const orientacao = dialogo.getByText(ORIENTACAO);
+    await expect(orientacao).toBeVisible();
+    const id = await orientacao.getAttribute('id');
+    expect(await dialogo.locator('fieldset').getAttribute('aria-describedby')).toContain(id);
+    await semViolacoes(page, '[role="dialog"]');
+  });
+
+  test('sem a marca ou na reconfirmação individual: sem orientação', async ({ page }) => {
+    await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: comUltima('sem_alteracao', '2026-11-30T14:00:00.000Z') });
+    await abrirAba(page);
+    await aba(page).getByRole('button', { name: 'Registrar reconfirmação', exact: true }).click();
+    await expect(page.getByRole('dialog').getByText(ORIENTACAO)).toHaveCount(0);
+    await page.getByRole('dialog').getByRole('button', { name: 'Voltar' }).click();
+    await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: comUltima('alteracao_informada', '2026-11-30T14:00:00.000Z') });
+    await abrirAba(page);
+    await aba(page).getByRole('button', { name: 'Reconfirmar com o paciente' }).first().click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.getByRole('dialog').getByText(ORIENTACAO)).toHaveCount(0);
+  });
+});

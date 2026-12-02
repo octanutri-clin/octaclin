@@ -131,6 +131,9 @@ export const TEXTOS_RESTRICOES_PRONTUARIO = Object.freeze({
   // P3-4c (NUX-01c): pendência explícita de alteração informada ainda sem registro.
   alteracaoSemRegistro: (iso: string) =>
     `Em ${data(iso)}, foi informada uma alteração nas restrições e nenhuma restrição foi registrada depois. Registre o que o paciente relatou. Se você já inativou ou corrigiu a restrição, registre uma nova reconfirmação.`,
+  // P3-4d (decisão do proprietário, NUX-02 da P3-4c): o resultado descreve a lista atual, depois de tratar a alteração.
+  orientacaoAposTratarAlteracao:
+    'Se você já inativou ou corrigiu o que o paciente relatou, escolha o resultado que descreve a lista agora: "Sem alteração" se ela está correta, ou "Sem restrições declaradas" se não restou nenhuma.',
   botaoRegistrarRelatada: "Registrar restrição relatada",
   reconfirmadoAlteracao: "Reconfirmação registrada: Alteração informada. Registre ou corrija agora, no formulário, o que o paciente informou.",
   // Avaliação

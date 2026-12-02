@@ -434,6 +434,7 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
           alvo={reconfirmando.alvo ? (ultimaVersao.itens.find((x) => x.id === reconfirmando.alvo?.id && aceitaAcaoProtegida(x)) ?? reconfirmando.alvo) : undefined}
           alvoIndisponivel={Boolean(reconfirmando.alvo && !ultimaVersao.itens.some((x) => x.id === reconfirmando.alvo?.id && aceitaAcaoProtegida(x)))}
           descricaoAlvo={reconfirmando.alvo ? descricao(reconfirmando.alvo) : undefined}
+          alteracaoPendente={Boolean(alteracaoSemRegistro(ultimaVersao.avaliacao, ultimaVersao.itens))}
           recarregar={() => carregar()} aoFechar={() => { setReconfirmando(null); titulo.current?.focus(); }}
           aoConcluir={(texto, resultado) => {
             setReconfirmando(null);
