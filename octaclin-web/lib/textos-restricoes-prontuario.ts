@@ -128,6 +128,10 @@ export const TEXTOS_RESTRICOES_PRONTUARIO = Object.freeze({
   // PUX-03 (etapa B): a individual atesta só a conversa sobre aquela restrição, não sobre todas.
   atestacaoIndividual: (descricao: string) => `Confirmo que perguntei ao paciente ou responsável sobre ${descricao} por este meio.`,
   // PUX-01 (etapa B): a alteração relatada precisa virar registro; o foco vai para o formulário.
+  // P3-4c (NUX-01c): pendência explícita de alteração informada ainda sem registro.
+  alteracaoSemRegistro: (iso: string) =>
+    `Em ${data(iso)}, foi informada uma alteração nas restrições e nenhuma restrição foi registrada depois. Registre o que o paciente relatou ou, se a alteração já foi tratada de outra forma, faça uma nova conferência.`,
+  botaoRegistrarRelatada: "Registrar restrição relatada",
   reconfirmadoAlteracao: "Reconfirmação registrada: Alteração informada. Registre ou corrija agora, no formulário, o que o paciente informou.",
   // Avaliação
   tituloAvaliacao: "Conferência geral das restrições",

@@ -116,7 +116,13 @@ function projetarAvaliacao(entrada: unknown): Record<string, unknown> {
   if (!a || typeof a.id !== 'string' || !isUUID(a.id) || !Number.isSafeInteger(a.revisao) || Number(a.revisao) < 1 ||
     !['nao_informado', 'sem_restricoes_confirmadas', 'restricoes_registradas'].includes(a.situacao as string) ||
     !data(a.confirmadoEm) || !data(a.venceEm) || (a.situacao === 'nao_informado') !== (a.venceEm === null)) throw new InternalServerErrorException('Operação indisponível.');
-  return { avaliacao: { id: a.id, revisao: a.revisao, situacao: a.situacao, confirmadoEm: a.confirmadoEm, venceEm: a.venceEm } };
+  // P3-4c (NUX-01c): última reconfirmação geral, só resultado do contrato e data; nunca quem atestou nem o meio.
+  const u = a.ultimaReconfirmacaoGeral as Record<string, unknown> | null | undefined;
+  if (u !== null && (!u || typeof u !== 'object' || Array.isArray(u) ||
+    !['pendencia_mantida', 'alteracao_informada', 'sem_alteracao', 'sem_restricoes_declaradas'].includes(u.resultado as string) ||
+    typeof u.atestadoEm !== 'string' || !data(u.atestadoEm))) throw new InternalServerErrorException('Operação indisponível.');
+  return { avaliacao: { id: a.id, revisao: a.revisao, situacao: a.situacao, confirmadoEm: a.confirmadoEm, venceEm: a.venceEm,
+    ultimaReconfirmacaoGeral: u ? { resultado: u.resultado, atestadoEm: u.atestadoEm } : null } };
 }
 
 const exigirCorpoVazio = (dados: unknown) => {

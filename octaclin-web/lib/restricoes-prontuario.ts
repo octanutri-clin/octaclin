@@ -42,7 +42,12 @@ export interface RestricaoProntuario {
   conteudo: ConteudoProntuario;
 }
 export interface ListaProntuario { escopo: "completo" | "autoria"; itens: RestricaoProntuario[] }
-export interface AvaliacaoProntuario { id: string; revisao: number; situacao: (typeof SITUACOES)[number]; confirmadoEm: string | null; venceEm: string | null }
+/** P3-4c (NUX-01c): resultado e data da última reconfirmação GERAL; nunca quem atestou nem o meio. */
+export interface UltimaReconfirmacaoGeral { resultado: ResultadoReconfirmacao; atestadoEm: string }
+export interface AvaliacaoProntuario {
+  id: string; revisao: number; situacao: (typeof SITUACOES)[number]; confirmadoEm: string | null; venceEm: string | null;
+  ultimaReconfirmacaoGeral: UltimaReconfirmacaoGeral | null;
+}
 
 const objeto = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const em = <T extends readonly string[]>(lista: T, v: unknown): v is T[number] => typeof v === "string" && (lista as readonly string[]).includes(v);
@@ -102,7 +107,15 @@ export function projetarAvaliacaoProntuario(v: unknown): { avaliacao: AvaliacaoP
   const a = v.avaliacao;
   if (!objeto(a) || typeof a.id !== "string" || !UUID.test(a.id) || !revisao(a.revisao) || !em(SITUACOES, a.situacao) ||
     !dataOuNulo(a.confirmadoEm) || !dataOuNulo(a.venceEm)) return null;
-  return { avaliacao: { id: a.id, revisao: a.revisao, situacao: a.situacao, confirmadoEm: a.confirmadoEm as string | null, venceEm: a.venceEm as string | null } };
+  // P3-4c: ausente (backend anterior) vira null; presente e fora do contrato falha fechado.
+  const u = a.ultimaReconfirmacaoGeral;
+  let ultima: UltimaReconfirmacaoGeral | null = null;
+  if (u !== undefined && u !== null) {
+    if (!objeto(u) || !em(RESULTADOS_RECONFIRMACAO, u.resultado) || typeof u.atestadoEm !== "string" || !ISO.test(u.atestadoEm)) return null;
+    ultima = { resultado: u.resultado, atestadoEm: u.atestadoEm };
+  }
+  return { avaliacao: { id: a.id, revisao: a.revisao, situacao: a.situacao, confirmadoEm: a.confirmadoEm as string | null, venceEm: a.venceEm as string | null,
+    ultimaReconfirmacaoGeral: ultima } };
 }
 
 export function projetarAvaliacaoInicial(v: unknown): { id: string; revisao: number; situacao: AvaliacaoProntuario["situacao"] } | null {
@@ -264,6 +277,19 @@ export function prazoAvaliacao(a: { venceEm: string | null }, agora: Date = new 
   const dias = Math.round((diaUtc(vence) - diaUtc(agora)) / DIA_MS);
   if (vence.getTime() <= agora.getTime()) return { tipo: "vencida", dias: Math.max(0, -dias) };
   return { tipo: dias <= 30 ? "vence_em_breve" : "em_dia", dias };
+}
+
+/**
+ * P3-4c (NUX-01c): quando a última conferência geral foi "Alteração informada" e nenhuma restrição foi registrada depois,
+ * devolve a data dessa conferência para a tela marcar a pendência. Registro rejeitado não conta como tratado. Só orienta:
+ * se a alteração foi tratada de outra forma (inativar, corrigir), uma nova conferência geral apaga a marca.
+ */
+export function alteracaoSemRegistro(a: { ultimaReconfirmacaoGeral: UltimaReconfirmacaoGeral | null },
+  itens: Array<Pick<RestricaoProntuario, "criadoEm" | "confirmacao">>): string | null {
+  const u = a.ultimaReconfirmacaoGeral;
+  if (!u || u.resultado !== "alteracao_informada") return null;
+  const desde = Date.parse(u.atestadoEm);
+  return itens.some((i) => i.confirmacao !== "rejeitada" && Date.parse(i.criadoEm) > desde) ? null : u.atestadoEm;
 }
 
 /** Contagem igual à do backend: ativas ou em reavaliação, sem preferência; pendentes à parte. */

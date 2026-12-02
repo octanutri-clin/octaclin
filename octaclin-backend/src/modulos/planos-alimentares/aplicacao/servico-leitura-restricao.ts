@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { isUUID } from 'class-validator';
-import type { EntityManager } from 'typeorm';
+import { IsNull, type EntityManager } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { registrarAuditoriaNaTransacao } from '../../../infraestrutura/auditoria/servico-auditoria';
@@ -8,7 +8,8 @@ import { ServicoConcessoesPermissao } from '../../auth/aplicacao/servico-concess
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { RestricaoPacienteOrm } from '../infraestrutura/restricao-paciente.orm';
 import { RevisaoRestricaoPacienteOrm } from '../infraestrutura/revisao-restricao-paciente.orm';
-import { decifrarConteudoRestricao } from '../infraestrutura/codec-conteudo-restricao';
+import { decifrarCampo, decifrarConteudoRestricao } from '../infraestrutura/codec-conteudo-restricao';
+import { ReconfirmacaoRestricoesOrm } from '../infraestrutura/reconfirmacao-restricoes.orm';
 import { autorizarRestricaoClinica } from './autorizacao-restricao-clinica';
 import { autorizarPendenciaRestricao } from './autorizacao-pendencia-restricao';
 import { exigirHistoricoConsistente, exigirReadCommitted } from './integridade-avaliacao-restricoes';
@@ -29,6 +30,8 @@ function eventoCoerente(evento: string | undefined, linha: { estado: string; con
 
 /** Teto da listagem do profissional e do colaborador (mesmo do resumo do portal): acima disso, 409 em vez de cortar em silêncio. */
 const LIMITE_LISTAGEM = 200;
+
+const RESULTADOS_RECONFIRMACAO = ['pendencia_mantida', 'alteracao_informada', 'sem_alteracao', 'sem_restricoes_declaradas'];
 
 /** Leitura individual: clínica (Professional com concessão) ou de autoria (Collaborator delegado, P2d-2). */
 @Injectable()
@@ -122,9 +125,23 @@ export class ServicoLeituraRestricao {
       await exigirHistoricoConsistente(g, usuario.tenantId, pacienteId, avaliacao);
       await registrarAuditoriaNaTransacao(g, { tenantId: usuario.tenantId, usuarioId: usuario.usuarioId,
         acao: 'restricoes.avaliacao_consultar', recursoTipo: 'avaliacao_restricoes', recursoId: avaliacao.id, metadados: {} });
+      // P3-4c (NUX-01c): só resultado e data da última reconfirmação GERAL desta avaliação, para a tela marcar uma alteração
+      // informada que ainda não virou registro. Quem atestou, meio e chave nunca saem; cifra fora do contrato falha fechado.
+      const ultima = await g.getRepository(ReconfirmacaoRestricoesOrm).findOne({
+        where: { tenantId: usuario.tenantId, pacienteId, avaliacaoId: avaliacao.id, restricaoId: IsNull() },
+        order: { atestadoEm: 'DESC', criadoEm: 'DESC', id: 'DESC' },
+        select: { id: true, atestadoEm: true, resultadoCriptografado: true } });
+      let ultimaReconfirmacaoGeral: { resultado: string; atestadoEm: string } | null = null;
+      if (ultima) {
+        const valor = decifrarCampo(this.cripto, 'reconfirmacoes_restricoes.resultado_criptografado', ultima.resultadoCriptografado,
+          { tenantId: usuario.tenantId, pacienteId, registroId: ultima.id, revisao: 1 }) as { resultado?: unknown } | null;
+        if (!valor || typeof valor !== 'object' || Object.keys(valor).join(',') !== 'resultado' ||
+          !RESULTADOS_RECONFIRMACAO.includes(valor.resultado as string)) throw new ConflictException('Avaliação indisponível.');
+        ultimaReconfirmacaoGeral = { resultado: valor.resultado as string, atestadoEm: ultima.atestadoEm.toISOString() };
+      }
       return { avaliacao: { id: avaliacao.id, revisao: avaliacao.revisao, situacao: avaliacao.situacao,
         confirmadoEm: avaliacao.confirmadoEm ? avaliacao.confirmadoEm.toISOString() : null,
-        venceEm: avaliacao.venceEm ? avaliacao.venceEm.toISOString() : null } };
+        venceEm: avaliacao.venceEm ? avaliacao.venceEm.toISOString() : null, ultimaReconfirmacaoGeral } };
     }); } catch (erro) { return falharRestricao(erro); }
   }
 
