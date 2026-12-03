@@ -31,4 +31,20 @@ describe('projeção do pedido para o portal', () => {
     'entrada inválida %p falha fechado sem eco', entrada => {
       expect(() => projetarSolicitacaoPortal(entrada as never)).toThrow('Projeção indisponível.');
     });
+  // P3-5c (PUX-01 parte 2, aprovado em 2026-12-03): depois da decisão, o portal liga a resposta à restrição pedida.
+  const decidida = { ...base, estado: 'atendida', decididoEm: '2026-11-11T10:00:00.000Z', explicacaoPaciente: 'Atualizamos.' };
+  const ref = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  it.each(['atendida', 'parcial', 'recusada'])('decidida (%s) com restrição referida devolve só o id dela', estado => {
+    expect(projetarSolicitacaoPortal({ ...decidida, estado, restricaoReferida: ref })).toMatchObject({ restricaoId: ref });
+  });
+  it.each(['criada', 'em_analise', 'cancelada_pelo_paciente'])('não decidida (%s) nunca devolve a restrição referida', estado => {
+    expect(projetarSolicitacaoPortal({ ...base, estado, restricaoReferida: ref })).not.toHaveProperty('restricaoId');
+  });
+  it('decidida sem restrição referida (inclusão) não inventa o campo', () => {
+    expect(projetarSolicitacaoPortal({ ...decidida, restricaoReferida: null })).not.toHaveProperty('restricaoId');
+    expect(projetarSolicitacaoPortal(decidida)).not.toHaveProperty('restricaoId');
+  });
+  it('restrição referida malformada falha fechado sem eco', () => {
+    expect(() => projetarSolicitacaoPortal({ ...decidida, restricaoReferida: 'CANARIO_RESTRICAO' })).toThrow('Projeção indisponível.');
+  });
 });

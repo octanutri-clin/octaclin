@@ -205,7 +205,7 @@ function ResumoPessoa({ pessoa }: { pessoa: PessoaSeletorPortal }) {
               <p className="text-sm text-texto-suave">{T.ultimaConfirmacao(ctx, dataCurta(estado.resumo.ultimaConfirmacaoEm))}</p>
             ) : null}
             <p className="rounded-md border border-linha bg-superficie-hover p-3 text-sm text-tinta">{T.conviteQuestionario}</p>
-            <PedidosPessoa pedidos={estado.pedidos} falha={estado.falhaPedidos} ctx={ctx} pacienteId={pessoa.pacienteId} aoAlterar={aoAlterar} aoTentarNovamente={() => setTentativa((n) => n + 1)} />
+            <PedidosPessoa itensResumo={estado.resumo.itens} pedidos={estado.pedidos} falha={estado.falhaPedidos} ctx={ctx} pacienteId={pessoa.pacienteId} aoAlterar={aoAlterar} aoTentarNovamente={() => setTentativa((n) => n + 1)} />
           </>
         )}
       </CartaoConteudo>
@@ -243,7 +243,7 @@ function ListaRestricoes({ itens, ctx, pacienteId, pedidosNoLimite, aoAlterar }:
   );
 }
 
-function PedidosPessoa({ pedidos, falha, ctx, pacienteId, aoAlterar, aoTentarNovamente }: { pedidos: PedidosPortalTela | null; falha: FalhaRestricoesPortal | null; ctx: ContextoPessoaPortal; pacienteId: string; aoAlterar: (mensagem: string) => void; aoTentarNovamente: () => void }) {
+function PedidosPessoa({ itensResumo, pedidos, falha, ctx, pacienteId, aoAlterar, aoTentarNovamente }: { itensResumo: ItemResumoPortal[]; pedidos: PedidosPortalTela | null; falha: FalhaRestricoesPortal | null; ctx: ContextoPessoaPortal; pacienteId: string; aoAlterar: (mensagem: string) => void; aoTentarNovamente: () => void }) {
   return (
     <section aria-labelledby="titulo-pedidos-restricoes" className="grid gap-2">
       <h3 id="titulo-pedidos-restricoes" className="text-base font-semibold text-tinta">{T.pedidosTitulo(ctx)}</h3>
@@ -263,10 +263,11 @@ function PedidosPessoa({ pedidos, falha, ctx, pacienteId, aoAlterar, aoTentarNov
                 <li key={pedido.id} className="rounded-md border border-linha p-3">
                   <p className="font-medium text-tinta">{texto.titulo}</p>
                   <p className="text-sm text-texto-suave">Enviado em {dataCurta(pedido.criadoEm)}{pedido.decididoEm ? ` · analisado em ${dataCurta(pedido.decididoEm)}` : ''}</p>
-                  {texto.apoio ? <p className="text-sm text-texto-suave">{texto.apoio}</p> : null}
+                  {texto.apoio && !pedido.restricaoId ? <p className="text-sm text-texto-suave">{texto.apoio}</p> : null}
                   {pedido.explicacao ? (
                     <p className="mt-2 text-sm text-tinta"><span className="font-medium">{T.respostaEquipe}:</span> {pedido.explicacao}</p>
                   ) : null}
+                  {pedido.restricaoId ? <SituacaoAtualPedido restricaoId={pedido.restricaoId} itens={itensResumo} ctx={ctx} /> : null}
                   {pedido.podeCancelar ? <BotaoCancelarPedido pacienteId={pacienteId} solicitacaoId={pedido.id} aoCancelar={aoAlterar} /> : null}
                 </li>
               );
@@ -289,4 +290,16 @@ export function LinkRestricoesPortal() {
   }, []);
   if (!habilitada) return null;
   return <Link href="/portal/restricoes" className={classesBotao({ className: 'justify-between' })}>{T.titulo}</Link>;
+}
+
+/** P3-5c (PUX-01): como a restrição pedida está hoje no resumo já carregado; ausente, diz que saiu da lista. */
+function SituacaoAtualPedido({ restricaoId, itens, ctx }: { restricaoId: string; itens: ItemResumoPortal[]; ctx: ContextoPessoaPortal }) {
+  const item = itens.find((i) => i.id === restricaoId);
+  if (!item) return <p className="mt-2 text-sm text-tinta">{T.naoApareceMais(ctx)}</p>;
+  return (
+    <div className="mt-2 text-sm">
+      <p className="text-tinta">{T.hojeNaLista(ctx, item.alimento || T.itemSemNome)}</p>
+      <p className="text-texto-suave">{textoSeloPortal(item.chaveSelo, ctx)}</p>
+    </div>
+  );
 }

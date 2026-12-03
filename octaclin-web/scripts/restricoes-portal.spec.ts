@@ -85,7 +85,8 @@ test("textos decididos pelo proprietário (D7-a, Q11, Q-D1, Q-D2)", () => {
   assert.equal(p("restricoes.solicitacao.enviada", true), "Você pediu uma correção");
   assert.equal(p("restricoes.solicitacao.analisando", true), "Sua solicitação está sendo analisada");
   // P3-5b (PUX-01/PUX-04, aprovados em 2026-12-03): "revisada" não promete a mudança pedida; a lista fica acima dos pedidos.
-  assert.equal(p("restricoes.solicitacao.atendida"), "Sua informação foi revisada e atualizada. Veja na lista acima como ela ficou.");
+  assert.equal(p("restricoes.solicitacao.atendida"), "Sua informação foi revisada e atualizada");
+  assert.equal(textoPedidoPortal({ chaveTexto: "restricoes.solicitacao.atendida", tipo: "correcao", podeCancelar: false }, propria).apoio, "Veja na lista acima como ela ficou.");
   assert.equal(p("restricoes.solicitacao.parcial"), "Sua informação foi atualizada parcialmente");
   assert.equal(p("restricoes.solicitacao.recusada"), "Sua solicitação foi analisada. Sua informação continua como estava.");
   assert.match(TEXTOS_PORTAL_RESTRICOES.ultimaConfirmacao(propria, "12/09/2026"), /ainda não foram confirmados/);
@@ -302,4 +303,38 @@ test("PUX-01/05: selo neutro de informação revisada, com variante do responsá
   assert.ok((CHAVES_SELO_PORTAL as readonly string[]).includes("restricoes.portal.revisada"));
   const r = projetarResumoPortal({ restricoes: [itemBackend({ selo: "restricoes.portal.revisada" })] });
   assert.equal(r!.itens[0].chaveSelo, "restricoes.portal.revisada");
+});
+
+// P3-5c (PUX-01 parte 2, aprovado em 2026-12-03): a resposta mostra como a restrição pedida está agora.
+test("pedido decidido guarda a restrição referida; aberto com ela ou id malformado é descartado", () => {
+  const decidido = { id: UUID_A, tipo: "correcao", chaveTexto: "restricoes.solicitacao.atendida", criadoEm: "2026-11-01T10:00:00.000Z",
+    decididoEm: "2026-11-02T10:00:00.000Z", explicacao: "Atualizamos o registro.", podeCancelar: false };
+  const r = projetarPedidosPortal({
+    itens: [
+      { ...decidido, restricaoId: UUID_B },
+      { ...decidido, id: "33333333-3333-4333-8333-333333333333", restricaoId: "CANARIO_ID" },
+      { id: "44444444-4444-4444-8444-444444444444", tipo: "remocao", chaveTexto: "restricoes.solicitacao.enviada", criadoEm: "2026-11-03T10:00:00.000Z", podeCancelar: true, restricaoId: UUID_B },
+      { ...decidido, id: "55555555-5555-4555-8555-555555555555" },
+    ],
+    maisAntigos: false,
+  });
+  assert.ok(r);
+  assert.deepEqual(r!.itens.map((p) => [p.id, p.restricaoId]), [[UUID_A, UUID_B], ["55555555-5555-4555-8555-555555555555", undefined]]);
+  assert.ok(!JSON.stringify(r).includes("CANARIO"));
+});
+
+test("textos de como a restrição está hoje, para a própria pessoa e para quem representa", () => {
+  assert.equal(TEXTOS_PORTAL_RESTRICOES.hojeNaLista(propria, "Lactose"), "Hoje na sua lista: Lactose");
+  assert.equal(TEXTOS_PORTAL_RESTRICOES.hojeNaLista(representada, "Lactose"), "Hoje na lista de Ana Sintética: Lactose");
+  assert.equal(TEXTOS_PORTAL_RESTRICOES.naoApareceMais(propria), "Esta informação não aparece mais na sua lista. A resposta acima explica o que foi feito.");
+  assert.equal(TEXTOS_PORTAL_RESTRICOES.naoApareceMais(representada), "Esta informação não aparece mais na lista de Ana Sintética. A resposta acima explica o que foi feito.");
+  assert.equal(TEXTOS_PORTAL_RESTRICOES.itemSemNome, "um item da lista");
+});
+
+test("R4 P3-5c (BAIXA-2): ids do resumo e do pedido saem na mesma caixa, para a ligação não depender da grafia", () => {
+  const maiusculo = "ABCDEF01-2345-4678-89AB-CDEF01234567";
+  const resumo = projetarResumoPortal({ restricoes: [itemBackend({ id: maiusculo })] });
+  const pedidos = projetarPedidosPortal({ itens: [{ id: UUID_A, tipo: "correcao", chaveTexto: "restricoes.solicitacao.recusada", criadoEm: "2026-11-01T10:00:00.000Z",
+    decididoEm: "2026-11-02T10:00:00.000Z", explicacao: "Mantivemos.", podeCancelar: false, restricaoId: maiusculo }], maisAntigos: false });
+  assert.equal(resumo!.itens[0].id, pedidos!.itens[0].restricaoId);
 });

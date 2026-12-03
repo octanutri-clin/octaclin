@@ -123,4 +123,19 @@ describe('portal de restrições por paciente com guardas reais (P2d-3b)', () =>
     }
     for (const s of servicos()) expect(s).not.toHaveBeenCalled();
   });
+
+  it('P3-5c: pedido decidido sai com a restrição referida; aberto com ela, ou id malformado, vira 500 sem eco', async () => {
+    const decidido = { ...pedidoPortal, chaveTexto: 'restricoes.solicitacao.atendida', podeCancelar: false, decididoEm: new Date(0).toISOString(),
+      explicacao: 'Resposta sintética', restricaoId: restricao };
+    portal.listarPedidos.mockResolvedValueOnce({ itens: [decidido], maisAntigos: false });
+    const ok = await post('pedidos/listar', 'Patient', {});
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { itens: unknown[] }).itens[0]).toEqual({ id: pedido, tipo: 'correcao', chaveTexto: 'restricoes.solicitacao.atendida', criadoEm: new Date(0).toISOString(),
+      podeCancelar: false, decididoEm: new Date(0).toISOString(), explicacao: 'Resposta sintética', restricaoId: restricao });
+    for (const item of [{ ...pedidoPortal, restricaoId: restricao }, { ...decidido, restricaoId: 'CANARIO_RESTRICAO' }]) {
+      portal.listarPedidos.mockResolvedValueOnce({ itens: [item], maisAntigos: false });
+      const r = await post('pedidos/listar', 'Patient', {});
+      expect(r.status).toBe(500); expect(await r.text()).not.toMatch(/CANARIO_|dddddddd/);
+    }
+  });
 });

@@ -765,7 +765,7 @@ test.describe('FOOD06 P3-5 — solicitações do paciente', () => {
     await expect(dialogo.getByRole('radio', { name: 'Alterei a restrição' })).toBeFocused();
     await expect(dialogo.getByText('Escolha o que foi feito com o pedido.')).toBeVisible();
     await dialogo.getByRole('radio', { name: 'Alterei a restrição' }).check();
-    await expect(previa).toContainText('Sua informação foi revisada e atualizada. Veja na lista acima como ela ficou.');
+    await expect(previa).toContainText('Sua informação foi revisada e atualizada');
     await dialogo.getByRole('button', { name: 'Registrar resposta' }).click();
     const explicacao = dialogo.getByLabel('Resposta ao paciente');
     await expect(explicacao).toBeFocused();
