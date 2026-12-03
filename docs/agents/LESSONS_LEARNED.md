@@ -325,5 +325,5 @@ foi cortada com `tail`, e só o conflito do BACKLOG ficou visível; (2) os gates
 arquivos já commitados passaram). Correção: commit seguinte resolvendo o conflito e as linhas em branco, sem reescrever
 histórico. Como evitar: depois de um merge, conferir `git diff --name-only --diff-filter=U` (ou `git grep` dos marcadores)
 antes de commitar; rodar os gates com `set -e` ou `&&` antes de `git commit` e `git push`; antes do push, rodar
-`git diff --check origin/main HEAD`. Controle: CI (`git diff --check` no job de qualidade) e esta rotina manual. Status do
-controle: manual.
+`git diff --check origin/main HEAD`. Controle: só esta rotina manual e o item do template de PR; nenhum job de CI roda
+`git diff --check` hoje (verificado em `.github/` em 2026-12-03). Status do controle: manual.
