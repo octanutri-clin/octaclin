@@ -293,3 +293,30 @@ test("escrita: 409 (limite, chave reusada ou estado) e 5xx viram mensagens fixas
       assert.ok(!(await r.text()).includes("CANARIO"));
     });
 });
+
+test("portal: disponibilidade exige web E tenant (rota de disponibilidade do backend); falha vira false", async () => {
+  const caminhos = (chamadas: Chamada[]) => chamadas.map((c) => new URL(c.url).pathname);
+  for (const [backend, esperado] of [
+    [() => Response.json({ habilitada: true }), true],
+    [() => Response.json({ habilitada: false }), false],
+    [() => new Response("x", { status: 500 }), false],
+    [() => new Response("x", { status: 403 }), false],
+    [() => Response.json({ habilitada: "true" }), false],
+    [() => new Response("nao-json", { status: 200 }), false],
+  ] as const) {
+    await comBackend(backend, async (chamadas) => {
+      await login();
+      const r = await tratarDisponibilidadeRestricoes();
+      assert.equal(r.status, 200);
+      semCache(r);
+      assert.deepEqual(await json(r), { habilitada: esperado });
+      assert.deepEqual(caminhos(chamadas), ["/restricoes/disponibilidade"]);
+      assert.equal(chamadas[0].init?.method, "POST");
+      assert.equal(chamadas[0].init?.body, "{}");
+    });
+  }
+  await comBackend(() => { throw new Error("rede"); }, async () => {
+    await login();
+    assert.deepEqual(await json(await tratarDisponibilidadeRestricoes()), { habilitada: false });
+  });
+});

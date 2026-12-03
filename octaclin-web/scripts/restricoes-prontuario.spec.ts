@@ -141,3 +141,12 @@ test("R4 (BAIXA): conteúdo espelha as invariantes do backend; preferência é a
   const s = separarRestricoesProntuario(pref!.itens);
   assert.equal([...s.pendentes, ...s.confirmadas, ...s.emReavaliacao, ...s.recolhidas].length, 0);
 });
+
+test("C-01 (UX C final da P3): o aviso da rejeição descreve o que o portal mostra (30 dias como Revisada)", () => {
+  // O portal mostra a rejeitada por 30 dias com o selo "Revisada" (projecao-portal-restricoes.ts, PUX-01/05 de 2026-11-20).
+  assert.equal(
+    T.avisoRejeicaoPaciente,
+    'O paciente não é avisado automaticamente. No portal, ele verá esta informação por 30 dias como "Revisada", sem a sua justificativa. Combine como avisá-lo.',
+  );
+  assert.doesNotMatch(T.avisoRejeicaoPaciente, /deixa de aparecer/);
+});

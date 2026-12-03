@@ -350,7 +350,7 @@ prova que a conta é a do próprio paciente ou de um representante com vínculo 
 
 | BFF | Backend | Observação |
 | --- | --- | --- |
-| `portal/paciente/restricoes/disponibilidade` (GET) | — | Só sessão + flag da **web**; não consulta o tenant (ver pendência no handoff da P3) |
+| `portal/paciente/restricoes/disponibilidade` (GET) | `restricoes/disponibilidade` | Sessão; flag da web **e** do tenant (P3-8); qualquer falha → `false`. Só mostra ou esconde a entrada; a autorização segue no backend |
 | `portal/paciente/restricoes/pacientes` | `portal/restricoes/pacientes/listar` | Seletor de pessoas |
 | `portal/paciente/restricoes/[pacienteId]/resumo` | `.../resumo` | Projeção por allowlist; sem gravidade, observação, justificativa ou autor |
 | `portal/paciente/restricoes/[pacienteId]/declarar` | `.../declarar` | Sem gravidade, observação ou alvo de catálogo |
