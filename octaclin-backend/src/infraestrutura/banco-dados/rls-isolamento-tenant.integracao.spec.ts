@@ -1,5 +1,6 @@
 import { ReceitaNutricionalOrm } from '../../modulos/planos-alimentares/infraestrutura/receita-nutricional.orm';
 import { ServicoReceitasNutricionais } from '../../modulos/planos-alimentares/aplicacao/servico-receitas-nutricionais';
+import { conferenciaPortalDisponivel } from '../../modulos/planos-alimentares/aplicacao/conferencia-portal-disponivel';
 import { porcionarReceita } from '../../modulos/planos-alimentares/dominio/porcionamento-receita';
 import { ServicoEquivalenciasPlano } from '../../modulos/planos-alimentares/aplicacao/servico-equivalencias-plano';
 import { ServicoPreferenciasEquivalencia } from '../../modulos/planos-alimentares/aplicacao/servico-preferencias-equivalencia';
@@ -3598,6 +3599,17 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(portal.criarPedido(paciente, pacienteId, { chaveCriacao: randomUUID(), tipo: 'correcao', restricaoId: alvo.id, itens })).rejects.toMatchObject({ status: 409 });
     expect([await declaracoes(), await pedidos()]).toEqual([0, 0]);
 
+    // R4 MÉDIA-1: a concessão vigente de OUTRO profissional ativo do mesmo tenant não libera; vale só a do responsável.
+    await comoTenant(tenant);
+    const vizinho = (await cliente.query<{ id: string }>(`insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role)
+      values ($1, $2, $3, 'prova-rls-senha', 'Professional') returning id`, [tenant, `prova-p311-viz-${randomUUID()}`, crypto.criptografar(`p311v-${randomUUID()}@example.test`)])).rows[0].id;
+    await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenant, vizinho]);
+    expect((await portal.resumo(paciente, pacienteId)).envioDisponivel).toBe(false);
+    await expect(registro.registrar(paciente, pacienteId, { chaveCriacao: randomUUID(), conteudo: declaracao('Camarão sintético') })).rejects.toMatchObject({ status: 409 });
+    await expect(portal.criarPedido(paciente, pacienteId, { chaveCriacao: randomUUID(), tipo: 'correcao', restricaoId: alvo.id, itens })).rejects.toMatchObject({ status: 409 });
+    expect([await declaracoes(), await pedidos()]).toEqual([0, 0]);
+
     // Com a concessão, o portal aceita e o resumo libera.
     await comoTenant(tenant);
     await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
@@ -3627,10 +3639,22 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await comoTenant(tenant);
     await cliente.query('update profissionais set arquivado_em=now() where tenant_id=$1 and id=$2', [tenant, dados.profissionalId]);
     expect((await portal.resumo(paciente, pacienteId)).envioDisponivel).toBe(false);
+    // R4 BAIXA-2: a escrita também recusa nesse estado, não só o resumo.
+    await expect(registro.registrar(paciente, pacienteId, { chaveCriacao: randomUUID(), conteudo: declaracao('Ovo sintético') })).rejects.toMatchObject({ status: 409 });
     await comoTenant(tenant);
     await cliente.query('update profissionais set arquivado_em=null where tenant_id=$1 and id=$2', [tenant, dados.profissionalId]);
     await cliente.query('update usuarios set ativo=false where tenant_id=$1 and id=$2', [tenant, dados.usuarioId]);
     expect((await portal.resumo(paciente, pacienteId)).envioDisponivel).toBe(false);
+    await expect(portal.criarPedido(paciente, pacienteId, { chaveCriacao: randomUUID(), tipo: 'remocao', restricaoId: alvo.id, itens })).rejects.toMatchObject({ status: 409 });
+    expect([await declaracoes(), await pedidos()]).toEqual([1, 1]);
+
+    // R4 MÉDIA-2: outro tenant. Com o titular de volta e a concessão vigente, a conferência é true no próprio tenant e false
+    // sob a sessão de outro tenant, mesmo passando o tenant e o paciente da prova como parâmetros (RLS real decide).
+    await comoTenant(tenant);
+    await cliente.query('update usuarios set ativo=true where tenant_id=$1 and id=$2', [tenant, dados.usuarioId]);
+    expect(await executorTenant.executar(tenant, (g) => conferenciaPortalDisponivel(g, tenant, pacienteId))).toBe(true);
+    expect(await executorTenant.executar(tenantA, (g) => conferenciaPortalDisponivel(g, tenant, pacienteId))).toBe(false);
+    expect(await executorTenant.executar(tenantA, (g) => conferenciaPortalDisponivel(g, tenantA, pacienteId))).toBe(false);
   }, 120_000);
 
   it('FOOD03 protege favoritos com FORCE RLS e oculta registros ao trocar tenant', async () => {
