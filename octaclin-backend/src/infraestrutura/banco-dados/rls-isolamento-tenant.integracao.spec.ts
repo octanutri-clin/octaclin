@@ -3517,7 +3517,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
 
     const lista = await pendencias.listar(titular);
     expect(lista.maisPacientes).toBe(false);
-    expect(lista.pacientes.map(p => [p.pacienteId, p.nome, p.quantidade])).toEqual([[julia.id, 'Júlia Sintética', 2], [marcos.id, 'Marcos Sintético', 1]]);
+    expect(lista.pacientes.map(p => [p.pacienteId, p.nome, p.informacoes, p.pedidos])).toEqual([[julia.id, 'Júlia Sintética', 2, 0], [marcos.id, 'Marcos Sintético', 0, 1]]);
     expect(Date.parse(lista.pacientes[0].maisAntigaEm)).toBeLessThanOrEqual(Date.parse(lista.pacientes[1].maisAntigaEm));
     expect(JSON.stringify(lista)).not.toMatch(/Lactose|Glúten|Texto sintético|Soja|Ovo|Trigo|Arquivado|Excluído/);
 
@@ -3526,7 +3526,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const cancelado = await portal.criarPedido(comoUsuario(marcos.conta, 'Patient'), marcos.id, { chaveCriacao: randomUUID(), tipo: 'remocao', restricaoId: c2.id, itens }) as { id: string };
     await portal.cancelarPedido(comoUsuario(marcos.conta, 'Patient'), marcos.id, cancelado.id);
     await confirmar.confirmar(titular, julia.id, d1.id, 1);
-    expect((await pendencias.listar(titular)).pacientes.map(p => [p.pacienteId, p.quantidade])).toEqual([[julia.id, 1], [marcos.id, 1]]);
+    expect((await pendencias.listar(titular)).pacientes.map(p => [p.pacienteId, p.informacoes, p.pedidos])).toEqual([[julia.id, 1, 0], [marcos.id, 0, 1]]);
     await confirmar.rejeitar(titular, julia.id, d2.id, 1, { justificativa: 'Justificativa sintética' });
     expect((await pendencias.listar(titular)).pacientes.map(p => p.pacienteId)).toEqual([marcos.id]);
 

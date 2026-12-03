@@ -109,3 +109,12 @@ Nenhum código mudou; backend, web, Playwright e `test:authz` são NA.
   critérios → P4 (painel de leitura, depois consumo e aplicação controlada) → M12 integrada e lacunas da reauditoria → ATV-8 em
   staging, ATV-7 com pessoas, R4 independente e ativação por ambiente. Em paralelo desde já: pacotes para ATV-1, ATV-2 e ATV-3 e
   registro da evidência de B05 e B06.
+
+## Decisões do proprietário sobre a P3-9 (2026-12-03)
+
+- NUX-A3 e NUX-B1: aplicados na P3-10 (`tasks/food06-p3-10.md`).
+- NUX-A4: BACKLOG.
+- NUX-B2: fatia própria **antes de qualquer ativação**. O portal só oferece informar e pedir correção ou remoção quando o
+  titular do paciente tem a concessão `restricoes.confirmar`. Sem ela, o portal mostra a lista só para leitura e orienta a falar
+  com quem faz o acompanhamento, e o backend recusa a escrita. A condição 5 continua valendo como verificação de implantação.
+- Ordem: #632 → P3-10 → fatia do NUX-B2 → reauditoria do painel de maturidade e dos 29 critérios.

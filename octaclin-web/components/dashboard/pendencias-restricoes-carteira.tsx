@@ -14,7 +14,7 @@ type Estado = { tipo: 'carregando' } | { tipo: 'oculto' } | { tipo: 'falha' } | 
 
 /**
  * FOOD06 P3-9 (NUX-26 / NUX-C1): pacientes da carteira com informação do portal esperando conferência ou pedido aberto.
- * Só nome, quantidade e data da mais antiga. Some quando a área está desligada ou quem vê não tem a concessão (o backend
+ * Só nome, quantas informações e quantos pedidos e a data da mais antiga. Some quando a área está desligada ou quem vê não tem a concessão (o backend
  * decide). Relê ao voltar a ser exibido (NUX-A2): troca de aba do navegador e volta pelo histórico. Nada em armazenamento.
  */
 export function PendenciasRestricoesCarteira() {
@@ -73,7 +73,7 @@ export function PendenciasRestricoesCarteira() {
               <li key={p.pacienteId} className="flex min-w-0 flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-tinta">{p.nome}</p>
-                  <p className="text-xs text-texto-suave">{descreverPendencia(p.quantidade, p.maisAntigaEm)}</p>
+                  <p className="text-xs text-texto-suave">{descreverPendencia(p.informacoes, p.pedidos, p.maisAntigaEm)}</p>
                 </div>
                 <Link href={`/pacientes/${encodeURIComponent(p.pacienteId)}?aba=restricoes` as Route} className={classesBotao()}
                   aria-label={`${T.acao} de ${p.nome}`}>{T.acao}</Link>
