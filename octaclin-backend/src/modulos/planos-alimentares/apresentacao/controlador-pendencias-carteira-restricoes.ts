@@ -9,18 +9,19 @@ import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado'
 import { LIMITE_PENDENCIAS_CARTEIRA, ServicoPendenciasCarteiraRestricoes } from '../aplicacao/servico-pendencias-carteira-restricoes';
 import { FiltroRestricoesClinicas } from './controlador-restricoes-clinicas';
 
-/** Allowlist da resposta: só id, nome, quantidade e data da mais antiga de cada paciente, e o aviso de excedente. */
+/** Allowlist da resposta: só id, nome, informações, pedidos e data da mais antiga de cada paciente, e o aviso de excedente. */
 export function projetarPendenciasCarteira(entrada: unknown): { pacientes: unknown[]; maisPacientes: boolean } {
   const falha = () => new InternalServerErrorException('Operação indisponível.');
+  const contagem = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
   const valor = entrada as { pacientes?: unknown; maisPacientes?: unknown } | null;
   if (!valor || !Array.isArray(valor.pacientes) || valor.pacientes.length > LIMITE_PENDENCIAS_CARTEIRA ||
     typeof valor.maisPacientes !== 'boolean') throw falha();
   return { maisPacientes: valor.maisPacientes, pacientes: valor.pacientes.map(item => {
     const p = item as Record<string, unknown> | null;
     if (!p || typeof p.pacienteId !== 'string' || !isUUID(p.pacienteId) || typeof p.nome !== 'string' || p.nome.trim() === '' ||
-      !Number.isSafeInteger(p.quantidade) || (p.quantidade as number) < 1 || typeof p.maisAntigaEm !== 'string' ||
+      !contagem(p.informacoes) || !contagem(p.pedidos) || (p.informacoes as number) + (p.pedidos as number) < 1 || typeof p.maisAntigaEm !== 'string' ||
       Number.isNaN(Date.parse(p.maisAntigaEm))) throw falha();
-    return { pacienteId: p.pacienteId, nome: p.nome, quantidade: p.quantidade, maisAntigaEm: p.maisAntigaEm };
+    return { pacienteId: p.pacienteId, nome: p.nome, informacoes: p.informacoes, pedidos: p.pedidos, maisAntigaEm: p.maisAntigaEm };
   }) };
 }
 

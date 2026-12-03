@@ -120,3 +120,5 @@ Lista de pendências da carteira na página "Hoje" (decisão do proprietário NU
 ## FOOD06 P3-9 — revisão B, 2026-12-03
 
 Bloco "Restrições para conferir" implementado. Sem P0 nem P1. Paciente N/A. Aplicado: NUX-B5 (teste só com teclado, desktop e celular; foco depois do "voltar" vai para o ATV-7). Decisão do proprietário: NUX-B1 (título que cubra também os pedidos, ex.: "Do portal para conferir"). Condição de ativação e pergunta ao proprietário: NUX-B2 (sem a concessão, as pendências do portal daquele titular não aparecem para ninguém, nem na aba; aviso à clínica no BACKLOG). BACKLOG: NUX-B3 ("50 de N"), NUX-B4 (texto sobre pendências da equipe, com o item da revisão A). [Relatórios e limites](reports/FOOD06-P3-9-B-2026-12-03/consolidado.md).
+
+Decisões de 2026-12-03 sobre a P3-9: NUX-A3 e NUX-B1 aprovados e aplicados na P3-10 (`tasks/food06-p3-10.md`): informações e pedidos contados à parte, título "Restrições do portal". NUX-A4 (idade relativa) fica no BACKLOG, para rever no ATV-7. NUX-B2: fatia antes da ativação, na qual o portal só oferece informar e pedir quando o titular tem a concessão; o aviso à clínica fica no BACKLOG.

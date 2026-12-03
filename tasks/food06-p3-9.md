@@ -16,7 +16,8 @@
 - Conta por paciente da carteira (`profissional_responsavel_id`), não arquivado e não excluído (`DELETED`):
   - declarações do portal (`origem = 'declaracao_paciente'`) com `confirmacao = 'pendente'` e estado diferente de `inativa`;
   - pedidos de correção/remoção em `criada` ou `em_analise`.
-- Devolve só `pacienteId`, `nome` (descriptografado), `quantidade` e `maisAntigaEm`, ordenados pela mais antiga e depois pelo id;
+- Devolve só `pacienteId`, `nome` (descriptografado), `quantidade` e `maisAntigaEm` (a P3-10 trocou `quantidade` por
+  `informacoes` e `pedidos`), ordenados pela mais antiga e depois pelo id;
   no máximo 50, com `maisPacientes`. Projeção com allowlist no controller; qualquer linha fora do formato vira 500 genérico.
 - Auditoria `restricoes.pendencias_carteira_listar`, `recursoTipo 'profissional'`, `metadados: {}`.
 - O serviço não lê colunas cifradas de conteúdo nem usa o codec de restrições (guarda nominal nova em

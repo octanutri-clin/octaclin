@@ -13,7 +13,8 @@ import { falharRestricao } from './falha-restricao';
 /** Pacientes mostrados; o excedente vira `maisPacientes` em vez de cortar em silêncio. */
 export const LIMITE_PENDENCIAS_CARTEIRA = 50;
 
-export interface PendenciaCarteira { pacienteId: string; nome: string; quantidade: number; maisAntigaEm: string }
+/** NUX-A3 (P3-10): informações do portal para conferir e pedidos para responder, contados à parte. */
+export interface PendenciaCarteira { pacienteId: string; nome: string; informacoes: number; pedidos: number; maisAntigaEm: string }
 
 /**
  * Pendências: declarações do portal esperando conferência e pedidos não respondidos. Pendências registradas pela equipe
@@ -21,13 +22,16 @@ export interface PendenciaCarteira { pacienteId: string; nome: string; quantidad
  */
 const SQL_PENDENCIAS = `
   with pendencias as (
-    select paciente_id, criado_em from restricoes_pacientes
+    select paciente_id, criado_em, 'informacao' as tipo from restricoes_pacientes
      where tenant_id = $1 and origem = 'declaracao_paciente' and confirmacao = 'pendente' and estado <> 'inativa'
     union all
-    select paciente_id, criado_em from solicitacoes_restricoes_pacientes
+    select paciente_id, criado_em, 'pedido' as tipo from solicitacoes_restricoes_pacientes
      where tenant_id = $1 and estado in ('criada', 'em_analise')
   )
-  select p.id, p.nome_criptografado, count(*)::int as quantidade, min(x.criado_em) as mais_antiga_em
+  select p.id, p.nome_criptografado,
+         count(*) filter (where x.tipo = 'informacao')::int as informacoes,
+         count(*) filter (where x.tipo = 'pedido')::int as pedidos,
+         min(x.criado_em) as mais_antiga_em
     from pacientes p join pendencias x on x.paciente_id = p.id
    where p.tenant_id = $1 and p.profissional_responsavel_id = $2 and p.arquivado_em is null and p.status_ciclo_vida <> 'DELETED'
    group by p.id, p.nome_criptografado
@@ -36,7 +40,7 @@ const SQL_PENDENCIAS = `
 /**
  * FOOD06 P3-9 (NUX-26 / NUX-C1): lista de pendências da carteira do profissional. Só `Professional` com a concessão
  * `restricoes.confirmar`, no próprio tenant e na própria carteira (titular), provados na transação, com o cadastro do
- * profissional sob lock compartilhado. Devolve só id, nome, quantidade e data da mais antiga; nenhum conteúdo clínico.
+ * profissional sob lock compartilhado. Devolve só id, nome, as duas contagens e a data da mais antiga; nenhum conteúdo clínico.
  * Qualquer linha malformada ou nome ilegível falha fechado. Uma auditoria por leitura, sem conteúdo.
  */
 @Injectable()
@@ -65,12 +69,14 @@ export class ServicoPendenciasCarteiraRestricoes {
   }
 
   private projetar(linha: Record<string, unknown>): PendenciaCarteira {
-    const { id, nome_criptografado: cifra, quantidade, mais_antiga_em: data } = linha;
-    if (typeof id !== 'string' || !isUUID(id) || !Buffer.isBuffer(cifra) || !Number.isSafeInteger(quantidade) || (quantidade as number) < 1 ||
+    const { id, nome_criptografado: cifra, informacoes, pedidos, mais_antiga_em: data } = linha;
+    const contagem = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0;
+    if (typeof id !== 'string' || !isUUID(id) || !Buffer.isBuffer(cifra) || !contagem(informacoes) || !contagem(pedidos) ||
+      (informacoes as number) + (pedidos as number) < 1 ||
       !(data instanceof Date) || Number.isNaN(data.getTime())) throw new InternalServerErrorException('Operação indisponível.');
     let nome: string;
     try { nome = this.cripto.descriptografar(cifra); } catch { throw new InternalServerErrorException('Operação indisponível.'); }
     if (typeof nome !== 'string' || nome.trim() === '') throw new InternalServerErrorException('Operação indisponível.');
-    return { pacienteId: id.toLowerCase(), nome, quantidade: quantidade as number, maisAntigaEm: data.toISOString() };
+    return { pacienteId: id.toLowerCase(), nome, informacoes: informacoes as number, pedidos: pedidos as number, maisAntigaEm: data.toISOString() };
   }
 }
