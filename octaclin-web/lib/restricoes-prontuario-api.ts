@@ -3,6 +3,7 @@
  * A rota de colaborador é escolhida pelo papel da sessão só como indicação; o backend decide.
  */
 import type { AvaliacaoProntuario, ListaProntuario } from "./restricoes-prontuario";
+import type { ListaSolicitacoes } from "./restricoes-solicitacoes";
 
 export type FalhaProntuario = "indisponivel" | "sessao" | "semAcesso" | "mudou" | "invalida" | "leitura" | "incerto";
 
@@ -65,3 +66,13 @@ export const reavaliarRestricaoProntuario = (pacienteId: string, restricaoId: st
 // P3-4b: reconfirmação (Q10). A chave de idempotência acompanha o diálogo: repetir depois de um resultado incerto não duplica.
 export const reconfirmarRestricoesProntuario = (pacienteId: string, corpo: Record<string, unknown>) =>
   pedir<{ id: string; resultado: string }>(`${base(pacienteId, false)}/reconfirmar`, corpo, true);
+// P3-5: solicitações do paciente (lado do profissional). O estado final não é enviado: o BFF o deriva dos itens.
+const baseSolicitacoes = (pacienteId: string) => `${base(pacienteId, false)}/solicitacoes`;
+export const listarSolicitacoesProntuario = (pacienteId: string, signal?: AbortSignal) =>
+  pedir<ListaSolicitacoes>(`${baseSolicitacoes(pacienteId)}/listar`, {}, false, signal);
+export const iniciarAnaliseSolicitacaoProntuario = (pacienteId: string, solicitacaoId: string, revisao: number) =>
+  pedir<{ id: string; revisao: number; estado: string }>(`${baseSolicitacoes(pacienteId)}/${encodeURIComponent(solicitacaoId)}/iniciar-analise`, { revisao }, true);
+export const decidirSolicitacaoProntuario = (pacienteId: string, solicitacaoId: string, corpo: {
+  revisao: number; explicacaoPaciente: string; justificativaInterna: string;
+  alterados: Array<{ item: string; restricaoId: string; revisaoResultante: number }>; inalterados: string[];
+}) => pedir<{ id: string; revisao: number; estado: string }>(`${baseSolicitacoes(pacienteId)}/${encodeURIComponent(solicitacaoId)}/decidir`, corpo, true);

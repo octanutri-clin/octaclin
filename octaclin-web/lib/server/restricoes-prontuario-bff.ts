@@ -14,6 +14,13 @@ import {
   projetarListaProntuario,
   projetarRegistroProntuario,
 } from "../restricoes-prontuario";
+import {
+  montarDecisaoSolicitacao,
+  montarInicioAnaliseSolicitacao,
+  projetarAcaoSolicitacao,
+  projetarSolicitacoesProntuario,
+  type EstadoFinalSolicitacao,
+} from "../restricoes-solicitacoes";
 import { restricoesClinicasHabilitadasNaWeb } from "./funcionalidades-web-bff";
 import { UUID_RESTRICOES, erroRestricoes, exigirCorpoVazio, repassarRestricoes } from "./restricoes-bff-comum";
 
@@ -27,11 +34,11 @@ const LER = "pacientes.ler";
 const ESCREVER = ["pacientes.ler", "pacientes.gerenciar"] as const;
 
 async function paciente(request: Request, pacienteId: string, base: "" | "/colaborador", sufixo: string, permissao: string | readonly string[],
-  montarCorpo: (v: unknown) => unknown | null, projetar: (v: unknown) => unknown): Promise<Response> {
+  montarCorpo: (v: unknown) => unknown | null, projetar: (v: unknown) => unknown, limiteResposta?: number): Promise<Response> {
   if (!restricoesClinicasHabilitadasNaWeb()) return erroRestricoes(404);
   if (!UUID_RESTRICOES.test(pacienteId)) return erroRestricoes(400);
   const caminho = `${base}/pacientes/${encodeURIComponent(pacienteId.toLowerCase())}/restricoes/${sufixo}`;
-  return repassarRestricoes(request, { caminho, permissao, montarCorpo, projetar });
+  return repassarRestricoes(request, { caminho, permissao, montarCorpo, projetar, limiteResposta });
 }
 
 export const tratarListarRestricoesProntuario = (request: Request, pacienteId: string) =>
@@ -106,4 +113,46 @@ export async function tratarReconfirmarRestricoes(request: Request, pacienteId: 
   let enviado: CorpoReconfirmacao | null = null;
   const montar = (v: unknown) => (enviado = montarReconfirmacao(v));
   return paciente(request, pacienteId, "", "reconfirmar", ESCREVER, montar, (v) => (enviado ? projetarReconfirmacao(v, enviado) : null));
+}
+
+/**
+ * P3-5: solicitações do paciente (lado do profissional). Ler para listar; ler + gerenciar para iniciar a análise e decidir.
+ * Papel, concessão `restricoes.confirmar`, carteira e a operação clínica citada no desfecho são do backend, sob lock.
+ * O estado final é derivado dos itens pelo montador; a resposta é conferida (mesma solicitação, revisão seguinte, estado).
+ */
+// 100 pedidos com pedido, resposta e anotação em texto acentuado passam de 512 KiB. Os 4 MiB dependem de toda escrita passar
+// por um BFF que corta a entrada em 16 KiB (`restricoes-bff-comum.ts`): ~100 × (16 KiB do pedido + 16 KiB da decisão). Acima disso
+// a lista falha fechado (503) inteira; R4 (BAIXA) da P3-5.
+const LIMITE_LISTA_SOLICITACOES = 4 * 1024 * 1024;
+
+export const tratarListarSolicitacoes = (request: Request, pacienteId: string) =>
+  paciente(request, pacienteId, "", "solicitacoes/listar", LER, exigirCorpoVazio, projetarSolicitacoesProntuario, LIMITE_LISTA_SOLICITACOES);
+
+export async function tratarIniciarAnaliseSolicitacao(request: Request, pacienteId: string, solicitacaoId: string): Promise<Response> {
+  if (!restricoesClinicasHabilitadasNaWeb()) return erroRestricoes(404);
+  if (!UUID_RESTRICOES.test(solicitacaoId)) return erroRestricoes(400);
+  const id = solicitacaoId.toLowerCase();
+  let enviada = 0;
+  const montar = (v: unknown) => {
+    const corpo = montarInicioAnaliseSolicitacao(v);
+    if (corpo) enviada = corpo.revisao;
+    return corpo;
+  };
+  return paciente(request, pacienteId, "", `solicitacoes/${encodeURIComponent(id)}/iniciar-analise`, ESCREVER, montar,
+    (v) => projetarAcaoSolicitacao(v, id, enviada, "em_analise"));
+}
+
+export async function tratarDecidirSolicitacao(request: Request, pacienteId: string, solicitacaoId: string): Promise<Response> {
+  if (!restricoesClinicasHabilitadasNaWeb()) return erroRestricoes(404);
+  if (!UUID_RESTRICOES.test(solicitacaoId)) return erroRestricoes(400);
+  const id = solicitacaoId.toLowerCase();
+  let enviada = 0;
+  let esperado: EstadoFinalSolicitacao = "atendida";
+  const montar = (v: unknown) => {
+    const corpo = montarDecisaoSolicitacao(v);
+    if (corpo) { enviada = corpo.revisao; esperado = corpo.estadoFinal; }
+    return corpo;
+  };
+  return paciente(request, pacienteId, "", `solicitacoes/${encodeURIComponent(id)}/decidir`, ESCREVER, montar,
+    (v) => projetarAcaoSolicitacao(v, id, enviada, esperado));
 }

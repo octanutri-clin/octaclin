@@ -97,7 +97,7 @@ export const TEXTOS_RESTRICOES_PRONTUARIO = Object.freeze({
   // P3-4b: reconfirmação de 180 dias (Q10). É uma atestação: o sistema não verifica que a pergunta ocorreu.
   botaoReconfirmar: "Registrar reconfirmação",
   tituloReconfirmar: "Reconfirmar as restrições com o paciente",
-  ajudaReconfirmar: "Registre o que o paciente ou responsável disse ao ser perguntado. Só \"Sem alteração\" e \"Sem restrições declaradas\" renovam a conferência por 180 dias.",
+  ajudaReconfirmar: "Registre o que o paciente ou responsável disse ao ser perguntado. Só \"Lista atual correta\" e \"Sem restrições declaradas\" renovam a conferência por 180 dias.",
   rotuloMeio: "Como foi a conversa",
   escolhaMeio: "Escolha como foi",
   erroMeio: "Escolha como foi a conversa.",
@@ -133,7 +133,7 @@ export const TEXTOS_RESTRICOES_PRONTUARIO = Object.freeze({
     `Em ${data(iso)}, foi informada uma alteração nas restrições e nenhuma restrição foi registrada depois. Registre o que o paciente relatou. Se você já inativou ou corrigiu a restrição, registre uma nova reconfirmação.`,
   // P3-4d (decisão do proprietário, NUX-02 da P3-4c): o resultado descreve a lista atual, depois de tratar a alteração.
   orientacaoAposTratarAlteracao:
-    'Se você já inativou ou corrigiu o que o paciente relatou, escolha o resultado que descreve a lista agora: "Sem alteração" se ela está correta, ou "Sem restrições declaradas" se não restou nenhuma. Se ainda não tratou, volte e trate antes de registrar.',
+    'Se você já inativou ou corrigiu o que o paciente relatou, escolha o resultado que descreve a lista agora: "Lista atual correta" se ela está correta, ou "Sem restrições declaradas" se não restou nenhuma. Se ainda não tratou, volte e trate antes de registrar.',
   botaoRegistrarRelatada: "Registrar restrição relatada",
   reconfirmadoAlteracao: "Reconfirmação registrada: Alteração informada. Registre ou corrija agora, no formulário, o que o paciente informou.",
   // Avaliação
@@ -185,7 +185,7 @@ export const OPCOES_MEIO_RECONFIRMACAO = Object.freeze([
 ] as const);
 
 export const OPCOES_RESULTADO_RECONFIRMACAO = Object.freeze([
-  { valor: "sem_alteracao", rotulo: "Sem alteração" },
+  { valor: "sem_alteracao", rotulo: "Lista atual correta" },
   { valor: "alteracao_informada", rotulo: "Alteração informada" },
   { valor: "pendencia_mantida", rotulo: "Pendência mantida (não foi possível confirmar ou a resposta não foi clara)" },
   { valor: "sem_restricoes_declaradas", rotulo: "Sem restrições declaradas" },

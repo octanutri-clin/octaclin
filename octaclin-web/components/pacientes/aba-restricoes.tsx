@@ -38,6 +38,7 @@ import {
 import { DialogoCorrecao, InativacaoEmDoisPassos, aceitaAcaoProtegida, aceitaCorrecao } from './acoes-restricao-confirmada';
 import { DialogoReconfirmacao } from './reconfirmacao-restricoes';
 import { FormularioRegistro, mensagemFalhaProntuario } from './formulario-registro-restricao';
+import { SolicitacoesRestricoes } from './solicitacoes-restricoes';
 
 type Estado =
   | { fase: 'carregando' }
@@ -257,8 +258,17 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
     }
   }
 
+  /** P3-5: leva à restrição citada no pedido (abre o grupo recolhido se for preciso) para alterá-la antes de responder. */
+  const irParaRestricao = (restricaoId: string) => {
+    const alvo = document.getElementById(`restricao-${restricaoId}`);
+    const grupoRecolhido = alvo?.closest('details');
+    if (grupoRecolhido) grupoRecolhido.open = true;
+    alvo?.scrollIntoView({ block: 'center' });
+    alvo?.focus();
+  };
+
   const item = (i: RestricaoProntuario, comAcoes: boolean, protegidas = false) => (
-    <li key={i.id} className="grid gap-2 rounded-md border border-linha bg-white p-3">
+    <li key={i.id} id={`restricao-${i.id}`} tabIndex={-1} className="grid gap-2 rounded-md border border-linha bg-white p-3">
       <div className="min-w-0">
         <p className="break-words text-sm font-semibold text-tinta">
           {i.conteudo.alvoDeclarado ?? T.semNomeCatalogo}
@@ -366,6 +376,11 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
             ) : null}
           </div>
         )}
+        {/* P3-5: só quem confere (escopo completo) vê e responde às solicitações do paciente; o backend decide de novo. */}
+        {completo && papel === 'Professional' ? (
+          <SolicitacoesRestricoes pacienteId={pacienteId} restricoes={estado.itens} descricao={descricao} podeResponder={decide}
+            irParaRestricao={irParaRestricao} />
+        ) : null}
         {podeRegistrar ? <FormularioRegistro idTipo={idTipoRegistro} pacienteId={pacienteId} colaborador={colaborador} aoConcluir={(texto) => void depoisDaEscrita(texto)} /> : null}
       </div>
     );

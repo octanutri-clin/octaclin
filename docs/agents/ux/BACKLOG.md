@@ -96,3 +96,7 @@ Marca "alteração informada sem restrição registrada" na conferência geral. 
 ## FOOD06 P3-4d — revisão B, 2026-12-02
 
 Orientação na reconfirmação geral depois de tratar a alteração relatada (decisão do proprietário sobre o NUX-02 da P3-4c). Sem P0 nem P1. Paciente N/A. Corrigido: NUX-01 (caso ainda não tratado: "volte e trate antes de registrar"). Decisão do proprietário: persistência da marca com "Pendência mantida" e rótulo "Lista atual correta" (NUX-03). BACKLOG: NUX-02 (data e meio da reconfirmação de origem, com o NUX-10 da P3-4b). [Relatórios e limites](reports/FOOD06-P3-4d-B-2026-12-02/consolidado.md).
+
+## FOOD06 P3-5 — revisão B, 2026-12-03
+
+Solicitações do paciente na aba "Restrições" e rótulo "Lista atual correta". Sem P0 nem P1. Corrigidos: NUX-01/PUX-01 (situação atual da restrição no diálogo), PUX-02 (coerência título × resposta), NUX-02 ("Ir para a restrição" no diálogo, rascunho mantido), NUX-03 (nomes dos estados), NUX-07; PUX-03 já coberto. Decisão do proprietário: PUX-01 (título e estado atual no portal), PUX-04 (texto de "sem alteração" no portal) e NUX-06 (responder direto de "Novo"). BACKLOG: NUX-04 (autor), NUX-05 (contador fora da seção), NUX-08 (anotação recolhida), PUX-05 (parágrafo no portal) e data da revisão atual na listagem (R4 BAIXA). [Relatórios e limites](reports/FOOD06-P3-5-B-2026-12-03/consolidado.md).
