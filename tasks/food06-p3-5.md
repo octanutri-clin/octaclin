@@ -49,3 +49,13 @@ proprietário: PUX-01 (portal), PUX-04, NUX-06. BACKLOG: NUX-04, NUX-05, NUX-08,
 - Pedidos de inclusão existem no esquema, mas o portal não os cria; a tela só permite "Não alterei" para eles.
 - Quem iniciou a análise e quem respondeu não aparecem (a API não devolve).
 - Leitor de tela real e pessoas: ATV-7, não executado.
+
+## Decisões do proprietário (2026-12-03, após o merge da #627) e P3-5b
+
+- **PUX-01 aceito:** o portal passa a dizer "Sua informação foi revisada e atualizada. Veja na lista acima como ela ficou."
+  Ajuste de redação: o texto aprovado dizia "abaixo", mas no portal a lista de restrições fica **acima** dos pedidos.
+  A segunda parte (mostrar o estado atual do item junto da resposta) depende do backend: o pedido do portal não traz
+  `restricaoId` (`projecao-portal-solicitacao.ts`). Fica como fatia de backend própria, a apresentar antes de fazer.
+- **PUX-04 aceito:** "Sua solicitação foi analisada. Sua informação continua como estava."
+- **NUX-06:** manter "Iniciar análise" explícito; revisitar no ATV-7.
+- "Atualizada parcialmente" não mudou (pedidos do portal têm um item só).

@@ -75,11 +75,13 @@ export function textoPedidoPortal(
     case "restricoes.solicitacao.analisando":
       return { titulo: "Sua solicitação está sendo analisada", apoio: VALE_ATE_CONFERIR };
     case "restricoes.solicitacao.atendida":
-      return { titulo: "Sua informação foi atualizada" };
+      // P3-5b (PUX-01, aprovado em 2026-12-03): uma revisão não prova a mudança pedida; a lista fica acima dos pedidos.
+      return { titulo: "Sua informação foi revisada e atualizada. Veja na lista acima como ela ficou." };
     case "restricoes.solicitacao.parcial":
       return { titulo: "Sua informação foi atualizada parcialmente" };
     case "restricoes.solicitacao.recusada":
-      return { titulo: "Sua solicitação foi analisada e não houve alteração" };
+      // P3-5b (PUX-04, aprovado em 2026-12-03): neutro, sem soar como pedido ignorado.
+      return { titulo: "Sua solicitação foi analisada. Sua informação continua como estava." };
     case "restricoes.solicitacao.cancelada":
       return { titulo: `Pedido de ${nome} cancelado` };
     default:
