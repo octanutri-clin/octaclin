@@ -16,6 +16,7 @@ import {
   XCircle
 } from 'lucide-react';
 import { obterSessao, type SessaoPublica } from '@/lib/auth-api';
+import { PendenciasRestricoesCarteira } from '@/components/dashboard/pendencias-restricoes-carteira';
 import { INTERVALO_ATUALIZACAO_PAINEL_MS, useAtualizacaoPeriodica } from '@/lib/hooks';
 import { listarProfissionais, type ProfissionalResumo } from '@/lib/cadastros-api';
 import {
@@ -264,6 +265,7 @@ export function PainelDashboard() {
 
       <section aria-labelledby="pendentes" className="grid gap-4">
         <h2 id="pendentes" className="text-lg font-semibold text-tinta">Pendentes</h2>
+        {profissional ? <PendenciasRestricoesCarteira /> : null}
         <div className="border-y border-linha py-4">
           <CabecalhoFila titulo="Contatos após falta" detalhe="Aprovação humana necessária antes de oferecer novo horário. Sem disparo retroativo." />
           {pendenciasReagendamento.length ? <div className="divide-y divide-linha">{pendenciasReagendamento.map((item) => <div key={item.consultaId} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="text-sm font-semibold text-tinta">{item.pacienteNome}</p><p className="text-xs text-texto-suave">Falta em {formatarDataHora(item.faltaEm)} · {item.faltasRecentes} faltas em 90 dias · {estadoContatoAposFalta(item.estado, item.motivo)}</p></div>{item.estado === 'pendente' && podeRegistrarDesfecho ? <Botao type="button" onClick={() => setReagendamentoPendente({ consultaId: item.consultaId, pacienteNome: item.pacienteNome })}>Decidir contato</Botao> : null}</div>)}</div> : <EstadoVazio titulo="Nenhum contato pendente" descricao="Não há faltas recentes com fluxo de contato." />}

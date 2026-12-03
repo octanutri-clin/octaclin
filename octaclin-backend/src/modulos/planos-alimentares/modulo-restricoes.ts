@@ -10,6 +10,8 @@ import { ServicoSolicitacoesRestricao } from './aplicacao/servico-solicitacoes-r
 import { ControladorRestricoesClinicas } from './apresentacao/controlador-restricoes-clinicas';
 import { ControladorRestricoesColaborador } from './apresentacao/controlador-restricoes-colaborador';
 import { ControladorDisponibilidadeRestricoes } from './apresentacao/controlador-disponibilidade-restricoes';
+import { ControladorPendenciasCarteiraRestricoes } from './apresentacao/controlador-pendencias-carteira-restricoes';
+import { ServicoPendenciasCarteiraRestricoes } from './aplicacao/servico-pendencias-carteira-restricoes';
 import { ServicoDelegacoesCarteira } from '../profissionais/aplicacao/servico-delegacoes-carteira';
 import { ControladorDelegacoesCarteira } from '../profissionais/apresentacao/controlador-delegacoes-carteira';
 import { ServicoPortalRestricoes } from './aplicacao/servico-portal-restricoes';
@@ -22,9 +24,9 @@ import { ControladorRepresentantesPaciente } from '../pacientes/apresentacao/con
 @Module({
   imports: [ModuloTenancy, ModuloAuth],
   controllers: [ControladorRestricoesClinicas, ControladorRestricoesColaborador, ControladorDelegacoesCarteira,
-    ControladorRepresentantesPaciente, ControladorPortalRestricoes, ControladorPortalRestricoesPaciente, ControladorDisponibilidadeRestricoes],
+    ControladorRepresentantesPaciente, ControladorPortalRestricoes, ControladorPortalRestricoesPaciente, ControladorDisponibilidadeRestricoes, ControladorPendenciasCarteiraRestricoes],
   providers: [CriptografiaDadosSensiveis, ServicoRegistroPendenciaRestricao, ServicoConfirmacaoRestricao,
     ServicoReconfirmacaoRestricao, ServicoLeituraRestricao, ServicoSolicitacoesRestricao, ServicoDelegacoesCarteira,
-    ServicoVinculosRepresentacao, ServicoPortalRestricoes]
+    ServicoVinculosRepresentacao, ServicoPortalRestricoes, ServicoPendenciasCarteiraRestricoes]
 })
 export class ModuloRestricoes {}

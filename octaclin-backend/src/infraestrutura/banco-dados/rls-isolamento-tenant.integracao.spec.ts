@@ -93,6 +93,7 @@ import { VinculoRepresentacaoPacienteOrm } from '../../modulos/pacientes/infraes
 import { revogarVinculosPorAlteracaoAcesso, ServicoVinculosRepresentacao } from '../../modulos/pacientes/aplicacao/servico-vinculos-representacao';
 import { autorizarPacientePortal } from '../../modulos/planos-alimentares/aplicacao/autorizacao-paciente-portal';
 import { ServicoPortalRestricoes } from '../../modulos/planos-alimentares/aplicacao/servico-portal-restricoes';
+import { ServicoPendenciasCarteiraRestricoes } from '../../modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes';
 import { revogarDelegacoesPorAlteracaoAcesso, ServicoDelegacoesCarteira } from '../../modulos/profissionais/aplicacao/servico-delegacoes-carteira';
 import { cifrarConteudoRestricao, decifrarConteudoRestricao, cifrarCampo, decifrarCampo } from '../../modulos/planos-alimentares/infraestrutura/codec-conteudo-restricao';
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
@@ -3448,6 +3449,118 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     // RLS por SQL direto: outro tenant não vê a avaliação.
     await comoTenant(tenantB);
     expect((await cliente.query('select id from avaliacoes_restricoes_pacientes where id=$1', [inicial.id])).rows).toEqual([]);
+  }, 120_000);
+
+  it('P3-9: pendências da carteira só do titular com a concessão, por tenant e carteira, sem arquivados nem itens resolvidos, sob RLS real', async () => {
+    if (!cliente || !executorTenant) throw new Error('ExecutorTenant da prova RLS nao foi inicializado.');
+    const tenant = randomUUID();
+    await cliente.query('insert into tenants (id, nome, slug) values ($1, $2, $3)', [tenant, 'Prova P3-9 sintetica', `prova-p39-${tenant}`]);
+    const dados = await prepararDadosRepresentativos(tenant, `p39-${randomUUID()}`);
+    const outro = await prepararDadosRepresentativos(tenant, `p39-outro-${randomUUID()}`);
+    const crypto = new CriptografiaDadosSensiveis();
+    const criarUsuario = async (role: string, t: string = tenant) => {
+      await comoTenant(t);
+      return (await cliente!.query<{ id: string }>(`insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role)
+        values ($1, $2, $3, 'prova-rls-senha', $4) returning id`, [t, `prova-p39-${randomUUID()}`, crypto.criptografar(`p39-${randomUUID()}@example.test`), role])).rows[0].id;
+    };
+    const novoPaciente = async (profissionalId: string, nome: string, t: string = tenant) => {
+      await comoTenant(t);
+      const conta = await criarUsuario('Patient', t);
+      await comoTenant(t);
+      const id = (await cliente!.query<{ id: string }>(`insert into pacientes (tenant_id, profissional_responsavel_id, nome_criptografado, usuario_id)
+        values ($1, $2, $3, $4) returning id`, [t, profissionalId, crypto.criptografar(nome), conta])).rows[0].id;
+      return { id, conta };
+    };
+    const comoUsuario = (usuarioId: string, papel: UsuarioAutenticado['papel'], t: string = tenant): UsuarioAutenticado => ({ tenantId: t, usuarioId, papel, emailHash: '', permissoes: [] });
+    const titular = comoUsuario(dados.usuarioId, 'Professional'), titularOutro = comoUsuario(outro.usuarioId, 'Professional');
+    const colaboradorId = await criarUsuario('Collaborator');
+    const concessoes = new ServicoConcessoesPermissao(executorTenant);
+    const registro = new ServicoRegistroPendenciaRestricao(executorTenant, crypto);
+    const confirmar = new ServicoConfirmacaoRestricao(executorTenant, crypto, concessoes);
+    const solicitacoes = new ServicoSolicitacoesRestricao(executorTenant, crypto, concessoes);
+    const portal = new ServicoPortalRestricoes(executorTenant, crypto);
+    const pendencias = new ServicoPendenciasCarteiraRestricoes(executorTenant, crypto, concessoes);
+    await comoTenant(tenant);
+    await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenant, dados.usuarioId]);
+    await new ServicoDelegacoesCarteira(executorTenant, new CriptografiaDadosSensiveis()).conceder(titular, colaboradorId);
+    const declaracao = (alvo: string) => ({ schemaVersao: 1, natureza: 'clinica', subtipoClinico: 'intolerancia_alimentar', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: alvo });
+    const alergia = { schemaVersao: 1, natureza: 'clinica', subtipoClinico: 'alergia_alimentar', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: 'Amendoim sintético' };
+
+    // Sem nada do portal: lista vazia, mesmo com pendência registrada pela equipe (fora do escopo da P3-9).
+    const julia = await novoPaciente(dados.profissionalId, 'Júlia Sintética');
+    const marcos = await novoPaciente(dados.profissionalId, 'Marcos Sintético');
+    const arquivado = await novoPaciente(dados.profissionalId, 'Arquivado Sintético');
+    const deOutro = await novoPaciente(outro.profissionalId, 'Paciente de Outro Sintético');
+    const excluido = await novoPaciente(dados.profissionalId, 'Excluído Sintético');
+    await registro.registrar(titular, marcos.id, { chaveCriacao: randomUUID(), conteudo: alergia });
+    await registro.registrar(comoUsuario(colaboradorId, 'Collaborator'), julia.id, { chaveCriacao: randomUUID(), conteudo: alergia });
+    expect(await pendencias.listar(titular)).toEqual({ pacientes: [], maisPacientes: false });
+
+    // Júlia declara duas vezes; Marcos pede correção de uma restrição confirmada; o arquivado declara e é arquivado; outra carteira declara.
+    const d1 = await registro.registrar(comoUsuario(julia.conta, 'Patient'), julia.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Lactose sintética') }) as { id: string };
+    const d2 = await registro.registrar(comoUsuario(julia.conta, 'Patient'), julia.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Glúten sintético') }) as { id: string };
+    const c1 = await registro.registrar(titular, marcos.id, { chaveCriacao: randomUUID(), conteudo: alergia }) as { id: string };
+    await confirmar.confirmar(titular, marcos.id, c1.id, 1);
+    const c2 = await registro.registrar(titular, marcos.id, { chaveCriacao: randomUUID(), conteudo: alergia }) as { id: string };
+    await confirmar.confirmar(titular, marcos.id, c2.id, 1);
+    const itens = [{ item: 'i1', texto: 'Texto sintético do pedido' }];
+    const pedido = await portal.criarPedido(comoUsuario(marcos.conta, 'Patient'), marcos.id, { chaveCriacao: randomUUID(), tipo: 'correcao', restricaoId: c1.id, itens }) as { id: string };
+    await registro.registrar(comoUsuario(arquivado.conta, 'Patient'), arquivado.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Ovo sintético') });
+    await registro.registrar(comoUsuario(deOutro.conta, 'Patient'), deOutro.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Soja sintética') });
+    await comoTenant(tenant);
+    await cliente.query('update pacientes set arquivado_em=now() where id=$1', [arquivado.id]);
+    // Ficha excluída (DELETED) com declaração pendente também fica de fora, como no seletor do portal.
+    await registro.registrar(comoUsuario(excluido.conta, 'Patient'), excluido.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Trigo sintético') });
+    await comoTenant(tenant);
+    await cliente.query("update pacientes set status_ciclo_vida='DELETED' where id=$1", [excluido.id]);
+
+    const lista = await pendencias.listar(titular);
+    expect(lista.maisPacientes).toBe(false);
+    expect(lista.pacientes.map(p => [p.pacienteId, p.nome, p.quantidade])).toEqual([[julia.id, 'Júlia Sintética', 2], [marcos.id, 'Marcos Sintético', 1]]);
+    expect(Date.parse(lista.pacientes[0].maisAntigaEm)).toBeLessThanOrEqual(Date.parse(lista.pacientes[1].maisAntigaEm));
+    expect(JSON.stringify(lista)).not.toMatch(/Lactose|Glúten|Texto sintético|Soja|Ovo|Trigo|Arquivado|Excluído/);
+
+    // Pedido em análise continua; pedido cancelado não conta; declaração confirmada ou rejeitada sai.
+    await solicitacoes.iniciarAnalise(titular, marcos.id, pedido.id, 1);
+    const cancelado = await portal.criarPedido(comoUsuario(marcos.conta, 'Patient'), marcos.id, { chaveCriacao: randomUUID(), tipo: 'remocao', restricaoId: c2.id, itens }) as { id: string };
+    await portal.cancelarPedido(comoUsuario(marcos.conta, 'Patient'), marcos.id, cancelado.id);
+    await confirmar.confirmar(titular, julia.id, d1.id, 1);
+    expect((await pendencias.listar(titular)).pacientes.map(p => [p.pacienteId, p.quantidade])).toEqual([[julia.id, 1], [marcos.id, 1]]);
+    await confirmar.rejeitar(titular, julia.id, d2.id, 1, { justificativa: 'Justificativa sintética' });
+    expect((await pendencias.listar(titular)).pacientes.map(p => p.pacienteId)).toEqual([marcos.id]);
+
+    // Carteira, concessão, papel e tenant: outro profissional sem a concessão 403; com ela, só a própria carteira.
+    await expect(pendencias.listar(titularOutro)).rejects.toMatchObject({ status: 403 });
+    await comoTenant(tenant);
+    await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenant, outro.usuarioId]);
+    expect((await pendencias.listar(titularOutro)).pacientes.map(p => [p.pacienteId, p.nome])).toEqual([[deOutro.id, 'Paciente de Outro Sintético']]);
+    await expect(pendencias.listar(comoUsuario(colaboradorId, 'Collaborator'))).rejects.toMatchObject({ status: 403 });
+    await expect(pendencias.listar(comoUsuario(julia.conta, 'Patient'))).rejects.toMatchObject({ status: 403 });
+    await expect(pendencias.listar({ ...titular, tenantId: tenantB })).rejects.toMatchObject({ status: 403 });
+
+    // Outro tenant com profissional, concessão e pendência próprios: cada um vê só o seu (prova do filtro, não só da concessão).
+    // Tenant próprio da prova (o tenantB compartilhado é contado por PB-26/PB-27).
+    const tenantC = randomUUID();
+    await cliente.query('insert into tenants (id, nome, slug) values ($1, $2, $3)', [tenantC, 'Prova P3-9 sintetica C', `prova-p39-c-${tenantC}`]);
+    const dadosB = await prepararDadosRepresentativos(tenantC, `p39-c-${randomUUID()}`);
+    const pacienteB = await novoPaciente(dadosB.profissionalId, 'Paciente B Sintético', tenantC);
+    await registro.registrar(comoUsuario(pacienteB.conta, 'Patient', tenantC), pacienteB.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Milho sintético') });
+    await comoTenant(tenantC);
+    await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenantC, dadosB.usuarioId]);
+    expect((await pendencias.listar(comoUsuario(dadosB.usuarioId, 'Professional', tenantC))).pacientes.map(p => p.pacienteId)).toEqual([pacienteB.id]);
+    expect((await pendencias.listar(titular)).pacientes.map(p => p.pacienteId)).toEqual([marcos.id]);
+    await expect(pendencias.listar(comoUsuario(dadosB.usuarioId, 'Professional'))).rejects.toMatchObject({ status: 403 });
+
+    // Pedido decidido (recusado) sai da lista.
+    await solicitacoes.decidir(titular, marcos.id, pedido.id, 2, { estadoFinal: 'recusada', explicacaoPaciente: 'Conferimos e mantivemos (sintético).',
+      justificativaInterna: 'Justificativa sintética', alterados: [], inalterados: ['i1'] });
+    expect(await pendencias.listar(titular)).toEqual({ pacientes: [], maisPacientes: false });
+    await comoTenant(tenant);
+    expect((await cliente.query("select count(*)::int n from user_action_logs where acao='restricoes.pendencias_carteira_listar' and usuario_id=$1", [dados.usuarioId])).rows[0].n).toBeGreaterThanOrEqual(4);
+    expect((await cliente.query("select count(*)::int n from user_action_logs where acao='restricoes.pendencias_carteira_listar' and metadados::text <> '{}'")).rows[0].n).toBe(0);
   }, 120_000);
 
   it('FOOD03 protege favoritos com FORCE RLS e oculta registros ao trocar tenant', async () => {

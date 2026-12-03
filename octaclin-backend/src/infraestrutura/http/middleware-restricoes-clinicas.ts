@@ -1,6 +1,7 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 
-const protegido = (path: string): boolean => /^\/pacientes\/[^/]+\/restricoes(?:\/|$)/i.test(path);
+// P3-9: inclui as pendências da carteira do profissional (`/profissional/restricoes/...`).
+const protegido = (path: string): boolean => /^\/(?:pacientes\/[^/]+|profissional)\/restricoes(?:\/|$)/i.test(path);
 
 /** Instalado em main.ts antes do parser JSON (FOOD06 P2b). */
 export const middlewareRestricoesClinicas: RequestHandler = (req, res, next) => {
