@@ -108,7 +108,8 @@ describe('pendências da carteira com guardas reais (P3-9)', () => {
   it('resposta malformada do serviço vira 500 genérico, sem eco', async () => {
     for (const ruim of [{ pacientes: [{ ...item, pacienteId: 'CANARIO_ID' }], maisPacientes: false },
       { pacientes: [{ ...item, informacoes: 0, pedidos: 0 }], maisPacientes: false },
-      { pacientes: [{ ...item, pedidos: -1 }], maisPacientes: false }, { pacientes: [{ ...item, informacoes: '1' }], maisPacientes: false }, { pacientes: [{ ...item, nome: '' }], maisPacientes: false },
+      { pacientes: [{ ...item, pedidos: -1 }], maisPacientes: false }, { pacientes: [{ ...item, pedidos: 1.5 }], maisPacientes: false },
+      { pacientes: [{ ...item, informacoes: undefined, quantidade: 2 }], maisPacientes: false }, { pacientes: [{ ...item, informacoes: '1' }], maisPacientes: false }, { pacientes: [{ ...item, nome: '' }], maisPacientes: false },
       { pacientes: [{ ...item, maisAntigaEm: 'CANARIO_DATA' }], maisPacientes: false }, { pacientes: [item], maisPacientes: 'CANARIO' },
       { pacientes: 'CANARIO' }, null, { pacientes: Array.from({ length: 51 }, () => item), maisPacientes: true }]) {
       listar.mockResolvedValueOnce(ruim);

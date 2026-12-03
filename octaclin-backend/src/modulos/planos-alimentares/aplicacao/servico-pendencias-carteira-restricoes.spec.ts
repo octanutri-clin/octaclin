@@ -32,7 +32,7 @@ function preparar(linhas: unknown[] = [linhaSql(1)], opcoes: { transacao?: boole
 beforeEach(() => jest.clearAllMocks());
 
 describe('pendências da carteira (P3-9)', () => {
-  it('lista nome, quantidade e data da mais antiga, na ordem do banco, com uma auditoria sem conteúdo', async () => {
+  it('lista nome, informações, pedidos e data da mais antiga, na ordem do banco, com uma auditoria sem conteúdo', async () => {
     const c = preparar([linhaSql(1), linhaSql(2, { informacoes: 0, pedidos: 1 })]);
     const r = await c.servico.listar(profissional as never);
     expect(r).toEqual({ pacientes: [
