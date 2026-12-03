@@ -115,3 +115,28 @@ export async function repassarRestricoes(request: Request, { caminho, permissao,
     return erroRestricoes(503);
   }
 }
+
+/**
+ * Disponibilidade da área de restrições: flag da web **e** flag do tenant (rota `restricoes/disponibilidade` do backend,
+ * a única sem a guarda da flag). Exige sessão válida antes (quem chama confere). Qualquer falha, resposta fora de 200 ou
+ * formato inesperado vira `false`: a disponibilidade só esconde ou mostra a entrada; a autorização continua no backend.
+ */
+export async function restricoesDisponiveisParaTenant(): Promise<boolean> {
+  if (!restricoesClinicasHabilitadasNaWeb()) return false;
+  try {
+    const resposta = await requisitarBackendAutenticado("/restricoes/disponibilidade", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (resposta.status !== 200) {
+      await resposta.body?.cancel();
+      return false;
+    }
+    const texto = await lerTextoLimitado(resposta, 1024);
+    const valor = texto ? (JSON.parse(texto) as { habilitada?: unknown } | null) : null;
+    return valor?.habilitada === true;
+  } catch {
+    return false;
+  }
+}

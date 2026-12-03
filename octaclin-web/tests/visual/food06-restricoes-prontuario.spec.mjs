@@ -79,6 +79,8 @@ test.describe('FOOD06 P3-3 — aba Restrições no prontuário', () => {
     const regiao = aba(page);
     await regiao.getByRole('button', { name: 'Rejeitar: restrição de tipo não informado: Leite' }).click();
     const dialogo = page.getByRole('dialog', { name: 'Rejeitar restrição de tipo não informado: Leite?' });
+    // C-01 (UX C final da P3): o aviso descreve o que o portal mostra.
+    await expect(dialogo.getByText('No portal, ele verá esta informação por 30 dias como "Revisada", sem a sua justificativa.', { exact: false })).toBeVisible();
     await dialogo.getByRole('button', { name: 'Rejeitar registro' }).click();
     const campo = dialogo.getByLabel('Justificativa (só a equipe vê)');
     await expect(campo).toHaveAttribute('aria-invalid', 'true');

@@ -53,7 +53,8 @@ provas: `MATRIZ_CONFIABILIDADE_TESTES.md` (seções FOOD06 P2 e P3).
 
 1. **NUX-26:** a escrita do portal só liga com a tela do profissional que mostra as pendências. **Pergunta aberta (UX C, NUX-C1):**
    a aba da ficha basta, ou é preciso uma lista de pendências da carteira?
-2. **Disponibilidade do portal só consulta a flag da web.** `/api/portal/paciente/restricoes/disponibilidade` não pergunta ao
+2. ~~**Disponibilidade do portal só consulta a flag da web.**~~ **Corrigido na P3-8** (`tasks/food06-p3-8.md`): o portal agora
+   exige a flag da web e a do tenant, como a disponibilidade de equipe. Registro original: `/api/portal/paciente/restricoes/disponibilidade` não pergunta ao
    backend pela flag do tenant (a de equipe pergunta). Com a web ligada e o tenant desligado, o link aparece e a página mostra
    "Não foi possível abrir…" (o backend nega; não há vazamento). Corrigir antes de ligar a web em ambiente com tenants mistos.
 3. **Ordem de deploy:** a web com NUX-24 depende do backend da #559 (senão "Não sei dizer" recebe 400). O backend sempre antes.
@@ -91,3 +92,15 @@ Nenhum código mudou; backend, web, Playwright e `test:authz` são NA.
 1. O proprietário responde as três perguntas do consolidado da UX C (`docs/agents/ux/reports/FOOD06-P3-C-2026-12-03/`).
 2. Se aprovado, fatia web curta: texto do diálogo de rejeição (C-01) e disponibilidade do portal consultando o tenant (item 2).
 3. Planejamento da P4 com etapa UX A, começando pela etapa D (este handoff, o consolidado da UX C e o BACKLOG).
+
+## Decisões do proprietário depois da P3-7 (2026-12-03)
+
+- **NUX-26 / NUX-C1:** a escrita do portal só liga com uma **lista de pendências da carteira** (não basta a aba da ficha). Fatia
+  própria, backend e web, R4: pacientes da carteira com informação esperando conferência ou pedido aberto, só nome, quantidade e
+  data da mais antiga, mais antigas primeiro.
+- **C-01:** aprovado o texto novo do diálogo de rejeição; aplicado na P3-8 junto com a disponibilidade do portal.
+- **NUX-C6:** o acesso às restrições a partir do editor de plano entra na P4, como primeira fatia (painel só de leitura).
+- **Ordem aprovada:** P3-8 (fatia curta) → lista de pendências da carteira → reauditoria do painel de maturidade e dos 29
+  critérios → P4 (painel de leitura, depois consumo e aplicação controlada) → M12 integrada e lacunas da reauditoria → ATV-8 em
+  staging, ATV-7 com pessoas, R4 independente e ativação por ambiente. Em paralelo desde já: pacotes para ATV-1, ATV-2 e ATV-3 e
+  registro da evidência de B05 e B06.

@@ -38,7 +38,9 @@ export const TEXTOS_RESTRICOES_PRONTUARIO = Object.freeze({
   confirmarNaoSabe: "O tipo e a gravidade continuam não informados. Depois de confirmar, use \"Corrigir registro\" para informá-los.",
   descricaoNaoSabe: "restrição de tipo não informado",
   linkRegistrar: "Ir para registrar restrição",
-  avisoRejeicaoPaciente: "O paciente não é avisado automaticamente, e a informação deixa de aparecer no portal dele. Combine como avisá-lo.",
+  // C-01 (UX C final da P3, aprovado em 2026-12-03): o portal mostra a rejeitada por 30 dias como "Revisada" (PUX-01/05).
+  avisoRejeicaoPaciente:
+    'O paciente não é avisado automaticamente. No portal, ele verá esta informação por 30 dias como "Revisada", sem a sua justificativa. Combine como avisá-lo.',
   confirmado: (descricao: string) => `${descricao} foi confirmada.`,
   rejeitarTitulo: (descricao: string) => `Rejeitar ${descricao}?`,
   rotuloJustificativa: "Justificativa (só a equipe vê)",

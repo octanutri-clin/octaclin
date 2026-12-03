@@ -10,14 +10,14 @@ import {
   projetarRepresentantes,
 } from "../restricoes-equipe";
 import { restricoesClinicasHabilitadasNaWeb } from "./funcionalidades-web-bff";
-import { obterSessaoValidaBff, requisitarBackendAutenticado } from "./sessao-bff";
+import { obterSessaoValidaBff } from "./sessao-bff";
 import {
   UUID_RESTRICOES,
   erroRestricoes,
   exigirCorpoVazio,
-  lerTextoLimitado,
   repassarRestricoes,
   responderRestricoes,
+  restricoesDisponiveisParaTenant,
 } from "./restricoes-bff-comum";
 
 /**
@@ -90,21 +90,5 @@ export async function tratarDisponibilidadeEquipe(): Promise<Response> {
   } catch {
     return erroRestricoes(401);
   }
-  if (!restricoesClinicasHabilitadasNaWeb()) return responderRestricoes({ habilitada: false });
-  try {
-    const resposta = await requisitarBackendAutenticado("/restricoes/disponibilidade", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    });
-    if (resposta.status !== 200) {
-      await resposta.body?.cancel();
-      return responderRestricoes({ habilitada: false });
-    }
-    const texto = await lerTextoLimitado(resposta, 1024);
-    const valor = texto ? (JSON.parse(texto) as { habilitada?: unknown }) : null;
-    return responderRestricoes({ habilitada: valor?.habilitada === true });
-  } catch {
-    return responderRestricoes({ habilitada: false });
-  }
+  return responderRestricoes({ habilitada: await restricoesDisponiveisParaTenant() });
 }

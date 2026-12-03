@@ -9,7 +9,14 @@ import {
 } from "../restricoes-portal";
 import { restricoesClinicasHabilitadasNaWeb } from "./funcionalidades-web-bff";
 import { obterSessaoValidaBff } from "./sessao-bff";
-import { UUID_RESTRICOES, erroRestricoes, exigirCorpoVazio, repassarRestricoes, responderRestricoes } from "./restricoes-bff-comum";
+import {
+  UUID_RESTRICOES,
+  erroRestricoes,
+  exigirCorpoVazio,
+  repassarRestricoes,
+  responderRestricoes,
+  restricoesDisponiveisParaTenant,
+} from "./restricoes-bff-comum";
 
 /**
  * BFF do portal de restrições (FOOD06 P3-1 leitura, P3-2 escrita).
@@ -72,12 +79,15 @@ export async function tratarCancelarPedidoPortal(request: Request, pacienteId: s
   );
 }
 
-/** Diz à tela se a área existe nesta instalação da web. Exige sessão; não consulta o backend nem dado clínico. */
+/**
+ * Diz à tela se a área existe para esta conta: flag da web **e** do tenant (P3-8; achado MÉDIA da R4 da #555, que faltava no
+ * portal). Exige sessão; nenhum dado clínico. Com a web desligada, responde sem consultar o backend.
+ */
 export async function tratarDisponibilidadeRestricoes(): Promise<Response> {
   try {
     await obterSessaoValidaBff();
   } catch {
     return erro(401);
   }
-  return responder({ habilitada: restricoesClinicasHabilitadasNaWeb() });
+  return responder({ habilitada: await restricoesDisponiveisParaTenant() });
 }
