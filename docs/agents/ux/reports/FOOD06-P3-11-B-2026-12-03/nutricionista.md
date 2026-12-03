@@ -138,4 +138,3 @@
 ## 7. Conclusão
 
 A proposta resolve os pontos P1 da etapa A pelo lado do paciente: esconde em vez de desabilitar, marca os pendentes, segue a pessoa certa na troca e preserva o texto. Não encontrei defeito comprovado, porque não houve tela observada. Recomendo **AVALIAR** NUX-B1 antes de seguir: é um risco plausível P1 que exige um teste de destino do link. Também recomendo anexar evidência para NUX-B3. Os ajustes de texto NUX-B4 e NUX-B5 ficam com o proprietário. NUX-B2 e NUX-B7 vão para **BACKLOG**. Esta avaliação não aprova merge, PR, flags nem gates. Também não substitui a validação clínica de "avise logo", a revisão R4 nem o teste com pessoas reais.
-

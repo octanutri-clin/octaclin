@@ -172,4 +172,3 @@ Do ponto de vista do paciente, **um item deve ser esclarecido antes**: PUX-B1, o
 Na perspectiva simulada do paciente, a etapa B segue bem a direção da etapa A: esconde em vez de desabilitar, orienta para um canal existente, mantém a urgência visível, avisa nos pendentes e preserva o texto após a falha. **Não encontrei P0.** O ponto que merece confirmação antes da PR é PUX-B1. Os demais são refinamentos de texto e semântica compatíveis com os textos provisórios.
 
 Esta avaliação é uma simulação, feita sem tela e sem pessoas reais, por um subagente do mesmo modelo, portanto não independente. Ela não é validação clínica nem revisão R4.
-
