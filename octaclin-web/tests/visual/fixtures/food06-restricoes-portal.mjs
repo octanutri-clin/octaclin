@@ -81,7 +81,8 @@ export async function prepararPortalRestricoes(page, cenario = {}) {
       const atraso = atrasoResumo(id);
       if (atraso) await new Promise((r) => setTimeout(r, atraso));
       const r = resumo(id);
-      return typeof r === 'number' ? json(route, r, { mensagem: 'CANARIO_PRIVADO' }) : json(route, 200, r);
+      // P3-11: o BFF projetado sempre traz `envioDisponivel`; cenários antigos (sem o campo) representam o envio disponível.
+      return typeof r === 'number' ? json(route, r, { mensagem: 'CANARIO_PRIVADO' }) : json(route, 200, { envioDisponivel: true, ...r });
     }
     if (recurso === 'pedidos') {
       const r = pedidos(id);

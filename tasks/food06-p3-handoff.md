@@ -63,7 +63,11 @@ provas: `MATRIZ_CONFIABILIDADE_TESTES.md` (seções FOOD06 P2 e P3).
 5. **NUX-B2 da P3-9 (2026-12-03):** sem a concessão `restricoes.confirmar`, o titular vê na aba só o que ele registrou (Q6), e a
    lista de pendências não aparece; as declarações e os pedidos do portal dos pacientes dele ficam sem ninguém que os veja. Só
    ligar a escrita do portal num tenant em que todo titular com pacientes no portal tenha a concessão (ou depois de um aviso à
-   clínica, no BACKLOG).
+   clínica, no BACKLOG). **Mitigado na P3-11** (`tasks/food06-p3-11.md`): sem a concessão do responsável, o portal não oferece
+   informar nem pedir, mostra o aviso e marca os pendentes; o backend recusa a escrita. A condição continua valendo para que o
+   portal ofereça o envio a todos; se o aviso à clínica vira condição formal de ativação (NUX-A6) é decisão pendente.
+6. **Textos provisórios da P3-11** (aviso, nota dos pendentes, falha ao enviar): aprovação do proprietário antes da ativação;
+   "o quanto antes" depende da validação clínica (ATV-1, ATV-7).
 
 ## Pendências e decisões abertas
 

@@ -44,8 +44,10 @@ function projetarPedido(valor: unknown): Record<string, unknown> {
 /** Allowlist do resumo Q11 (reconfere a projeção do domínio antes de sair). */
 function projetarResumo(valor: unknown): Record<string, unknown> {
   if (!valor || typeof valor !== 'object' || !Array.isArray((valor as { restricoes?: unknown }).restricoes)) return indisponivel();
-  const r = valor as { restricoes: Array<Record<string, unknown>>; ultimaConfirmacaoEm?: unknown };
+  const r = valor as { restricoes: Array<Record<string, unknown>>; ultimaConfirmacaoEm?: unknown; envioDisponivel?: unknown };
   if (r.ultimaConfirmacaoEm !== undefined && !ISO(r.ultimaConfirmacaoEm)) return indisponivel();
+  // P3-11 (NUX-B2): sem o booleano, falha fechado (a tela não pode oferecer envio sem saber se alguém vai conferir).
+  if (typeof r.envioDisponivel !== 'boolean') return indisponivel();
   const restricoes = r.restricoes.map(x => {
     const alvo = x?.alvo as Record<string, unknown> | undefined;
     if (!x || typeof x.id !== 'string' || !isUUID(x.id) || !CHAVES_SELO_PORTAL_RESTRICAO.includes(x.selo as string) || typeof x.natureza !== 'string' ||
@@ -55,7 +57,7 @@ function projetarResumo(valor: unknown): Record<string, unknown> {
       ...(typeof x.alvoDeclarado === 'string' ? { alvoDeclarado: x.alvoDeclarado } : {}),
       ...(typeof x.gravidade === 'string' ? { gravidade: x.gravidade } : {}) };
   });
-  return { restricoes, ...(r.ultimaConfirmacaoEm !== undefined ? { ultimaConfirmacaoEm: r.ultimaConfirmacaoEm } : {}) };
+  return { restricoes, ...(r.ultimaConfirmacaoEm !== undefined ? { ultimaConfirmacaoEm: r.ultimaConfirmacaoEm } : {}), envioDisponivel: r.envioDisponivel };
 }
 
 /**

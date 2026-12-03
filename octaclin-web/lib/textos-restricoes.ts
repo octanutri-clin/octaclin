@@ -185,6 +185,19 @@ export const TEXTOS_PORTAL_RESTRICOES = Object.freeze({
   faltaTexto: "Escreva o que está errado.",
   trocaPessoa: (ctx: ContextoPessoaPortal) => `Mostrando as informações de ${ctx.nome}.`,
   semAcessoCaminho: `Se achar que isso está errado, fale com ${QUEM_ACOMPANHA}.`,
+  // P3-11 (NUX-B2): sem ninguém para conferir o que chega pelo portal, o envio some e este aviso fica no lugar. PROVISÓRIO:
+  // texto pendente do proprietário; "o quanto antes" pendente de validação clínica (ATV-1, ATV-7). Nunca cita o motivo.
+  // "Por esta área" (UX B, PUX-B1): as mensagens do portal são lidas (fila da conversa, sem depender da concessão).
+  envioIndisponivel: (ctx: ContextoPessoaPortal) =>
+    ctx.representante
+      ? `No momento, não é possível enviar informações sobre ${ctx.nome} por esta área. Para informar uma restrição ou pedir uma correção, escreva para quem faz o acompanhamento de ${ctx.nome} ou fale na próxima conversa. Se for uma alergia ou reação nova, escreva o quanto antes, sem esperar a próxima conversa.`
+      : `No momento, não é possível enviar informações por esta área. Para informar uma restrição ou pedir uma correção, escreva para ${QUEM_ACOMPANHA} ou fale na próxima conversa. Se for uma alergia ou reação nova, escreva o quanto antes, sem esperar a próxima conversa.`,
+  // PUX-A1/NUX-A1 (P1): o que já foi enviado e ainda espera conferência. UX B (PUX-B3/NUX-B4): factual, sem "pode". PROVISÓRIO.
+  podeNaoSerConferido: (ctx: ContextoPessoaPortal) =>
+    `Ainda não foi conferido. Para ter certeza, confirme com ${ctx.representante ? `quem faz o acompanhamento de ${ctx.nome}` : QUEM_ACOMPANHA}.`,
+  // PUX-A2/NUX-A2 e PUX-B5/NUX-B5: 409 ao enviar (inclusive quando o envio deixou de estar disponível). O texto digitado fica
+  // só na tela e some ao atualizar; a mensagem diz isso e para onde levar. PROVISÓRIO.
+  envioMudou: `Não foi possível enviar. O que você escreveu continua abaixo. Se quiser guardar, copie antes de atualizar a página, porque ao atualizar o texto some, e envie para ${QUEM_ACOMPANHA}. Depois, atualize a página para ver a situação atual.`,
 });
 
 export const TIPOS_DECLARACAO_PORTAL = Object.freeze([

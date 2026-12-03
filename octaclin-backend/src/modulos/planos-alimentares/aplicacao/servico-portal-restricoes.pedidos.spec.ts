@@ -17,6 +17,9 @@ jest.mock('../infraestrutura/codec-conteudo-restricao', () => ({
     observacao: 'CANARIO_OBSERVACAO' }))
 }));
 jest.mock('../../../infraestrutura/auditoria/servico-auditoria', () => ({ registrarAuditoriaNaTransacao: jest.fn(async () => undefined) }));
+jest.mock('./conferencia-portal-disponivel', () => ({ conferenciaPortalDisponivel: jest.fn(async () => true),
+  exigirConferenciaPortalDisponivel: jest.fn(async () => undefined) }));
+import { conferenciaPortalDisponivel, exigirConferenciaPortalDisponivel } from './conferencia-portal-disponivel';
 
 /** FOOD06 P2d-3b: dados sintéticos; o comportamento real (RLS, locks, triggers) fica na prova PostgreSQL. */
 const tenant = '11111111-1111-4111-8111-111111111111';
@@ -145,18 +148,39 @@ describe('portal do paciente: pedidos (P2d-3b)', () => {
     c.avaliacoes.findOne.mockResolvedValueOnce({ id: 'a', situacao: 'restricoes_registradas', confirmadoEm: new Date('2026-11-01T00:00:00.000Z') });
     const r = await c.s.resumo(ator as never, paciente);
     expect(r).toEqual({ restricoes: [{ id: restricao, selo: 'restricoes.portal.informada_por_voce', natureza: 'clinica', subtipoClinico: 'alergia_alimentar',
-      alvo: { tipo: 'alergeno', id: 'alvo-sintetico' } }], ultimaConfirmacaoEm: '2026-11-01T00:00:00.000Z' });
+      alvo: { tipo: 'alergeno', id: 'alvo-sintetico' } }], ultimaConfirmacaoEm: '2026-11-01T00:00:00.000Z', envioDisponivel: true });
     expect(c.restricoes.find).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ tenantId: tenant, pacienteId: paciente }) }));
     expect(decifrarConteudoRestricao).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ restricaoId: restricao, revisao: 1, finalidade: 'restricao' }));
     expect(inspect(r)).not.toMatch(/CANARIO_/);
     c.restricoes.find.mockResolvedValueOnce([]); c.avaliacoes.findOne.mockResolvedValueOnce({ id: 'a', situacao: 'nao_informado', confirmadoEm: null });
-    await expect(c.s.resumo(ator as never, paciente)).resolves.toEqual({ restricoes: [] });
+    await expect(c.s.resumo(ator as never, paciente)).resolves.toEqual({ restricoes: [], envioDisponivel: true });
   });
   it('lista sinaliza quando há pedidos além dos 100 mais recentes', async () => {
     const c = preparar(); c.solicitacoes.find.mockResolvedValueOnce(Array.from({ length: 101 }, (_x, i) =>
       c.solicitacao({ id: `${String(i % 10).repeat(8)}-0000-4000-8000-${String(i).padStart(12, '0')}` })));
     const r = await c.s.listarPedidos(ator as never, paciente);
     expect(r.itens).toHaveLength(100); expect(r.maisAntigos).toBe(true);
+  });
+  it('P3-11 (NUX-B2): pedido novo exige alguém que possa conferir (409 sem gravar); repetição da mesma chave e cancelamento não', async () => {
+    const c = preparar();
+    jest.mocked(exigirConferenciaPortalDisponivel).mockRejectedValueOnce(new (require('@nestjs/common').ConflictException)('Operação indisponível ou concorrente.'));
+    await expect(c.s.criarPedido(ator as never, paciente, { chaveCriacao: chave, tipo: 'correcao', restricaoId: restricao, itens })).rejects.toMatchObject({ status: 409 });
+    expect(exigirConferenciaPortalDisponivel).toHaveBeenCalledWith(c.g, tenant, paciente);
+    expect(inseriu(c)).toBe(false);
+    jest.mocked(exigirConferenciaPortalDisponivel).mockClear();
+    const d = preparar(); d.solicitacoes.findOne.mockResolvedValueOnce(d.solicitacao({ estado: 'criada' }));
+    jest.mocked(decifrarCampo).mockReturnValueOnce({ itens } as never);
+    await d.s.criarPedido(ator as never, paciente, { chaveCriacao: chave, tipo: 'correcao', restricaoId: restricao, itens });
+    expect(exigirConferenciaPortalDisponivel).not.toHaveBeenCalled();
+  });
+  it('P3-11: resumo diz se o envio está disponível, pela mesma regra, sem dizer o motivo', async () => {
+    const c = preparar();
+    expect((await c.s.resumo(ator as never, paciente)).envioDisponivel).toBe(true);
+    expect(conferenciaPortalDisponivel).toHaveBeenCalledWith(c.g, tenant, paciente);
+    jest.mocked(conferenciaPortalDisponivel).mockResolvedValueOnce(false);
+    const r = await preparar().s.resumo(ator as never, paciente);
+    expect(r.envioDisponivel).toBe(false);
+    expect(JSON.stringify(r)).not.toMatch(/concess|permiss|profissional/i);
   });
   it('teto de 50 pedidos abertos por paciente: 409 sem gravar', async () => {
     const c = preparar(); (c.solicitacoes as unknown as { count: jest.Mock }).count = jest.fn(async () => 50);

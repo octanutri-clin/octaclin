@@ -46,6 +46,8 @@ export interface ItemResumoPortal {
 export interface ResumoPortalTela {
   itens: ItemResumoPortal[];
   ultimaConfirmacaoEm?: string;
+  /** P3-11 (NUX-B2): há quem confira o que chega pelo portal. Só `true` literal liga a escrita; o motivo nunca vem. */
+  envioDisponivel: boolean;
 }
 
 export interface PedidoPortalTela {
@@ -103,7 +105,8 @@ export function projetarResumoPortal(v: unknown): ResumoPortalTela | null {
     });
   }
   const ultimaConfirmacaoEm = data(v.ultimaConfirmacaoEm);
-  return ultimaConfirmacaoEm ? { itens, ultimaConfirmacaoEm } : { itens };
+  const envioDisponivel = v.envioDisponivel === true;
+  return ultimaConfirmacaoEm ? { itens, ultimaConfirmacaoEm, envioDisponivel } : { itens, envioDisponivel };
 }
 
 export function projetarPedidosPortal(v: unknown): PedidosPortalTela | null {

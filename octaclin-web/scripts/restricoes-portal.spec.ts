@@ -144,7 +144,7 @@ test("resumo do portal: só id, grupo, alimento e selo; nunca gravidade, observa
     tenantId: "CANARIO_TENANT",
   });
   assert.ok(r);
-  assert.deepEqual(Object.keys(r!).sort(), ["itens", "ultimaConfirmacaoEm"]);
+  assert.deepEqual(Object.keys(r!).sort(), ["envioDisponivel", "itens", "ultimaConfirmacaoEm"]);
   assert.deepEqual(r!.itens[0], { id: UUID_A, grupo: "alergias", alimento: "Amendoim", chaveSelo: "restricoes.portal.registrada" });
   assert.equal(r!.itens[1].grupo, "escolhas");
   assert.doesNotMatch(r!.itens[1].alimento, /carne\.vermelha/);
@@ -337,4 +337,37 @@ test("R4 P3-5c (BAIXA-2): ids do resumo e do pedido saem na mesma caixa, para a 
   const pedidos = projetarPedidosPortal({ itens: [{ id: UUID_A, tipo: "correcao", chaveTexto: "restricoes.solicitacao.recusada", criadoEm: "2026-11-01T10:00:00.000Z",
     decididoEm: "2026-11-02T10:00:00.000Z", explicacao: "Mantivemos.", podeCancelar: false, restricaoId: maiusculo }], maisAntigos: false });
   assert.equal(resumo!.itens[0].id, pedidos!.itens[0].restricaoId);
+});
+
+// P3-11 (NUX-B2): o envio pelo portal só é oferecido quando o backend diz que há quem confira. Sem o campo booleano
+// (versão misturada ou resposta estranha), a escrita fica escondida e a leitura continua: falha fechado para escrever.
+test("P3-11: envioDisponivel só é true com o booleano true; qualquer outra coisa vira false, sem motivo", () => {
+  const com = projetarResumoPortal({ restricoes: [itemBackend()], envioDisponivel: true, motivo: "CANARIO_MOTIVO" });
+  assert.equal(com!.envioDisponivel, true);
+  assert.ok(!JSON.stringify(com).includes("CANARIO"));
+  assert.deepEqual(Object.keys(com!).sort(), ["envioDisponivel", "itens"]);
+  for (const valor of [false, undefined, "true", 1, null, {}]) {
+    const r = projetarResumoPortal({ restricoes: [], envioDisponivel: valor });
+    assert.ok(r, `resumo legível com ${String(valor)}`);
+    assert.equal(r!.envioDisponivel, false, `com ${String(valor)}`);
+  }
+});
+
+// P3-11 (NUX-B2; UX A: PUX-A1/NUX-A1, PUX-A2/NUX-A2, PUX-A3, NUX-A4/PUX-A5). Textos PROVISÓRIOS, pendentes do proprietário
+// e, na parte "avise logo", da validação clínica (ATV-1/ATV-7). Nunca citam permissão, clínica, profissional ou configuração.
+test("P3-11: aviso de envio indisponível, nota dos pendentes e falha de envio, sem motivo interno", () => {
+  // UX B (PUX-B1/NUX-B1): "por esta área", e não "por aqui", porque o link leva às mensagens, que são lidas.
+  assert.equal(TEXTOS_PORTAL_RESTRICOES.envioIndisponivel(propria),
+    "No momento, não é possível enviar informações por esta área. Para informar uma restrição ou pedir uma correção, escreva para quem faz seu acompanhamento ou fale na próxima conversa. Se for uma alergia ou reação nova, escreva o quanto antes, sem esperar a próxima conversa.");
+  assert.equal(TEXTOS_PORTAL_RESTRICOES.envioIndisponivel(representada),
+    "No momento, não é possível enviar informações sobre Ana Sintética por esta área. Para informar uma restrição ou pedir uma correção, escreva para quem faz o acompanhamento de Ana Sintética ou fale na próxima conversa. Se for uma alergia ou reação nova, escreva o quanto antes, sem esperar a próxima conversa.");
+  // PUX-B3/NUX-B4: factual, sem "pode".
+  assert.equal(TEXTOS_PORTAL_RESTRICOES.podeNaoSerConferido(propria), "Ainda não foi conferido. Para ter certeza, confirme com quem faz seu acompanhamento.");
+  assert.equal(TEXTOS_PORTAL_RESTRICOES.podeNaoSerConferido(representada), "Ainda não foi conferido. Para ter certeza, confirme com quem faz o acompanhamento de Ana Sintética.");
+  // PUX-B5/NUX-B5: avisa que atualizar apaga o texto e diz para onde levar.
+  assert.equal(TEXTOS_PORTAL_RESTRICOES.envioMudou,
+    "Não foi possível enviar. O que você escreveu continua abaixo. Se quiser guardar, copie antes de atualizar a página, porque ao atualizar o texto some, e envie para quem faz seu acompanhamento. Depois, atualize a página para ver a situação atual.");
+  const todos = [TEXTOS_PORTAL_RESTRICOES.envioIndisponivel(propria), TEXTOS_PORTAL_RESTRICOES.envioIndisponivel(representada),
+    TEXTOS_PORTAL_RESTRICOES.podeNaoSerConferido(propria), TEXTOS_PORTAL_RESTRICOES.envioMudou].join(" ");
+  assert.doesNotMatch(todos, /permiss|concess|configura|clínica|profissional|nutricionista|restricoes\.|seguro|liberad|por aqui/i);
 });

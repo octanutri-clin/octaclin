@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { exigirConferenciaPortalDisponivel } from './conferencia-portal-disponivel';
 import { isUUID } from 'class-validator';
 import { randomUUID } from 'node:crypto';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
@@ -59,6 +60,8 @@ export class ServicoRegistroPendenciaRestricao {
         return { id: existente.id, revisao: existente.revisao, confirmacao: existente.confirmacao, estado: existente.estado };
       }
       if (origem === 'declaracao_paciente') {
+        // P3-11 (NUX-B2): sem quem possa conferir, a declaração não entra (ninguém a veria). Depois da repetição idempotente.
+        await exigirConferenciaPortalDisponivel(g, usuario.tenantId, pacienteId);
         // P2d-3b: teto de declarações do portal aguardando conferência (o resumo nunca corta sem aviso). O lock do paciente serializa.
         const abertas: Array<{ total: number }> = await g.query(`select count(*)::int as total from restricoes_pacientes where tenant_id = $1
           and paciente_id = $2 and origem = 'declaracao_paciente' and confirmacao = 'pendente' and estado <> 'inativa'`, [usuario.tenantId, pacienteId]);

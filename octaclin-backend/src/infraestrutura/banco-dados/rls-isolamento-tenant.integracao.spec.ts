@@ -3507,7 +3507,13 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const itens = [{ item: 'i1', texto: 'Texto sintético do pedido' }];
     const pedido = await portal.criarPedido(comoUsuario(marcos.conta, 'Patient'), marcos.id, { chaveCriacao: randomUUID(), tipo: 'correcao', restricaoId: c1.id, itens }) as { id: string };
     await registro.registrar(comoUsuario(arquivado.conta, 'Patient'), arquivado.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Ovo sintético') });
+    // P3-11: o portal só aceita declaração com alguém que possa conferir; a concessão do outro titular vale só para o envio.
+    await comoTenant(tenant);
+    await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenant, outro.usuarioId]);
     await registro.registrar(comoUsuario(deOutro.conta, 'Patient'), deOutro.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Soja sintética') });
+    await comoTenant(tenant);
+    await cliente.query("update concessoes_permissao_usuario set revogada_por=$2, revogada_em=now() where tenant_id=$1 and usuario_id=$2 and revogada_em is null", [tenant, outro.usuarioId]);
     await comoTenant(tenant);
     await cliente.query('update pacientes set arquivado_em=now() where id=$1', [arquivado.id]);
     // Ficha excluída (DELETED) com declaração pendente também fica de fora, como no seletor do portal.
@@ -3546,10 +3552,10 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await cliente.query('insert into tenants (id, nome, slug) values ($1, $2, $3)', [tenantC, 'Prova P3-9 sintetica C', `prova-p39-c-${tenantC}`]);
     const dadosB = await prepararDadosRepresentativos(tenantC, `p39-c-${randomUUID()}`);
     const pacienteB = await novoPaciente(dadosB.profissionalId, 'Paciente B Sintético', tenantC);
-    await registro.registrar(comoUsuario(pacienteB.conta, 'Patient', tenantC), pacienteB.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Milho sintético') });
     await comoTenant(tenantC);
     await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
       values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenantC, dadosB.usuarioId]);
+    await registro.registrar(comoUsuario(pacienteB.conta, 'Patient', tenantC), pacienteB.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Milho sintético') });
     expect((await pendencias.listar(comoUsuario(dadosB.usuarioId, 'Professional', tenantC))).pacientes.map(p => p.pacienteId)).toEqual([pacienteB.id]);
     expect((await pendencias.listar(titular)).pacientes.map(p => p.pacienteId)).toEqual([marcos.id]);
     await expect(pendencias.listar(comoUsuario(dadosB.usuarioId, 'Professional'))).rejects.toMatchObject({ status: 403 });
@@ -3561,6 +3567,70 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await comoTenant(tenant);
     expect((await cliente.query("select count(*)::int n from user_action_logs where acao='restricoes.pendencias_carteira_listar' and usuario_id=$1", [dados.usuarioId])).rows[0].n).toBeGreaterThanOrEqual(4);
     expect((await cliente.query("select count(*)::int n from user_action_logs where acao='restricoes.pendencias_carteira_listar' and metadados::text <> '{}'")).rows[0].n).toBe(0);
+  }, 120_000);
+
+  it('P3-11: o portal só aceita informação ou pedido quando o titular pode conferir; cancelar continua; o resumo diz sem o motivo, sob RLS real', async () => {
+    if (!cliente || !executorTenant) throw new Error('ExecutorTenant da prova RLS nao foi inicializado.');
+    const tenant = randomUUID();
+    await cliente.query('insert into tenants (id, nome, slug) values ($1, $2, $3)', [tenant, 'Prova P3-11 sintetica', `prova-p311-${tenant}`]);
+    const dados = await prepararDadosRepresentativos(tenant, `p311-${randomUUID()}`);
+    const crypto = new CriptografiaDadosSensiveis();
+    await comoTenant(tenant);
+    const conta = (await cliente.query<{ id: string }>(`insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role)
+      values ($1, $2, $3, 'prova-rls-senha', 'Patient') returning id`, [tenant, `prova-p311-${randomUUID()}`, crypto.criptografar(`p311-${randomUUID()}@example.test`)])).rows[0].id;
+    await comoTenant(tenant);
+    const pacienteId = (await cliente.query<{ id: string }>(`insert into pacientes (tenant_id, profissional_responsavel_id, nome_criptografado, usuario_id)
+      values ($1, $2, $3, $4) returning id`, [tenant, dados.profissionalId, crypto.criptografar('Júlia Sintética P3-11'), conta])).rows[0].id;
+    const ator = (usuarioId: string, papel: UsuarioAutenticado['papel']): UsuarioAutenticado => ({ tenantId: tenant, usuarioId, papel, emailHash: '', permissoes: [] });
+    const titular = ator(dados.usuarioId, 'Professional'), paciente = ator(conta, 'Patient');
+    const registro = new ServicoRegistroPendenciaRestricao(executorTenant, crypto);
+    const portal = new ServicoPortalRestricoes(executorTenant, crypto);
+    const declaracao = (alvo: string) => ({ schemaVersao: 1, natureza: 'clinica', subtipoClinico: 'alergia_alimentar', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: alvo });
+    const itens = [{ item: 'i1', texto: 'Texto sintético do pedido' }];
+    const contar = async (sql: string) => { await comoTenant(tenant); return (await cliente!.query<{ n: number }>(sql, [tenant, pacienteId])).rows[0].n; };
+    const declaracoes = () => contar("select count(*)::int n from restricoes_pacientes where tenant_id=$1 and paciente_id=$2 and origem='declaracao_paciente'");
+    const pedidos = () => contar('select count(*)::int n from solicitacoes_restricoes_pacientes where tenant_id=$1 and paciente_id=$2');
+
+    // A equipe registra sem a concessão (Q6), mas o portal não aceita nada: ninguém veria.
+    const alvo = await registro.registrar(titular, pacienteId, { chaveCriacao: randomUUID(), conteudo: declaracao('Amendoim sintético') }) as { id: string };
+    expect((await portal.resumo(paciente, pacienteId)).envioDisponivel).toBe(false);
+    await expect(registro.registrar(paciente, pacienteId, { chaveCriacao: randomUUID(), conteudo: declaracao('Camarão sintético') })).rejects.toMatchObject({ status: 409 });
+    await expect(portal.criarPedido(paciente, pacienteId, { chaveCriacao: randomUUID(), tipo: 'correcao', restricaoId: alvo.id, itens })).rejects.toMatchObject({ status: 409 });
+    expect([await declaracoes(), await pedidos()]).toEqual([0, 0]);
+
+    // Com a concessão, o portal aceita e o resumo libera.
+    await comoTenant(tenant);
+    await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenant, dados.usuarioId]);
+    expect((await portal.resumo(paciente, pacienteId)).envioDisponivel).toBe(true);
+    const chave = randomUUID();
+    await registro.registrar(paciente, pacienteId, { chaveCriacao: chave, conteudo: declaracao('Camarão sintético') });
+    const pedido = await portal.criarPedido(paciente, pacienteId, { chaveCriacao: randomUUID(), tipo: 'correcao', restricaoId: alvo.id, itens }) as { id: string };
+    expect([await declaracoes(), await pedidos()]).toEqual([1, 1]);
+
+    // Revogada: volta a bloquear; repetir a mesma chave devolve o que já existe; cancelar o próprio pedido continua.
+    await comoTenant(tenant);
+    await cliente.query('update concessoes_permissao_usuario set revogada_por=$2, revogada_em=now() where tenant_id=$1 and usuario_id=$2 and revogada_em is null', [tenant, dados.usuarioId]);
+    const resumo = await portal.resumo(paciente, pacienteId);
+    expect(resumo.envioDisponivel).toBe(false);
+    expect(JSON.stringify(resumo)).not.toMatch(/concess|permiss|profissional/i);
+    await expect(registro.registrar(paciente, pacienteId, { chaveCriacao: randomUUID(), conteudo: declaracao('Ovo sintético') })).rejects.toMatchObject({ status: 409 });
+    await registro.registrar(paciente, pacienteId, { chaveCriacao: chave, conteudo: declaracao('Camarão sintético') });
+    await portal.cancelarPedido(paciente, pacienteId, pedido.id);
+    expect([await declaracoes(), await pedidos()]).toEqual([1, 1]);
+
+    // Conta do titular inativa ou cadastro arquivado também bloqueiam, mesmo com concessão vigente.
+    await comoTenant(tenant);
+    await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenant, dados.usuarioId]);
+    expect((await portal.resumo(paciente, pacienteId)).envioDisponivel).toBe(true);
+    await comoTenant(tenant);
+    await cliente.query('update profissionais set arquivado_em=now() where tenant_id=$1 and id=$2', [tenant, dados.profissionalId]);
+    expect((await portal.resumo(paciente, pacienteId)).envioDisponivel).toBe(false);
+    await comoTenant(tenant);
+    await cliente.query('update profissionais set arquivado_em=null where tenant_id=$1 and id=$2', [tenant, dados.profissionalId]);
+    await cliente.query('update usuarios set ativo=false where tenant_id=$1 and id=$2', [tenant, dados.usuarioId]);
+    expect((await portal.resumo(paciente, pacienteId)).envioDisponivel).toBe(false);
   }, 120_000);
 
   it('FOOD03 protege favoritos com FORCE RLS e oculta registros ao trocar tenant', async () => {
