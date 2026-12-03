@@ -100,3 +100,5 @@ Orientação na reconfirmação geral depois de tratar a alteração relatada (d
 ## FOOD06 P3-5 — revisão B, 2026-12-03
 
 Solicitações do paciente na aba "Restrições" e rótulo "Lista atual correta". Sem P0 nem P1. Corrigidos: NUX-01/PUX-01 (situação atual da restrição no diálogo), PUX-02 (coerência título × resposta), NUX-02 ("Ir para a restrição" no diálogo, rascunho mantido), NUX-03 (nomes dos estados), NUX-07; PUX-03 já coberto. Decisão do proprietário: PUX-01 (título e estado atual no portal), PUX-04 (texto de "sem alteração" no portal) e NUX-06 (responder direto de "Novo"). BACKLOG: NUX-04 (autor), NUX-05 (contador fora da seção), NUX-08 (anotação recolhida), PUX-05 (parágrafo no portal) e data da revisão atual na listagem (R4 BAIXA). [Relatórios e limites](reports/FOOD06-P3-5-B-2026-12-03/consolidado.md).
+
+Decisões de 2026-12-03 (P3-5b): PUX-01 e PUX-04 aceitos e aplicados nos textos do portal ("abaixo" virou "na lista acima", pela posição da lista); estado atual do item junto da resposta segue em BACKLOG, depende de backend (o pedido do portal não traz a restrição). NUX-06: manter "Iniciar análise" explícito, revisitar no ATV-7.

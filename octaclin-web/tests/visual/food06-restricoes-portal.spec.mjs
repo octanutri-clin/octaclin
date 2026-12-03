@@ -56,7 +56,7 @@ test.describe('FOOD06 P3 — portal de restrições (leitura)', () => {
     await expect(regiao.getByText('Última conferência geral por quem faz seu acompanhamento: 12/09/2026.')).toBeVisible();
     await expect(regiao.getByText('As respostas antigas não viram restrição automaticamente.', { exact: false })).toBeVisible();
     await expect(regiao.getByText('Você pediu uma correção')).toBeVisible();
-    await expect(regiao.getByText('Sua solicitação foi analisada e não houve alteração')).toBeVisible();
+    await expect(regiao.getByText('Sua solicitação foi analisada. Sua informação continua como estava.')).toBeVisible();
     await expect(regiao.getByText('Conferimos e o registro continua correto.', { exact: false })).toBeVisible();
     const texto = await regiao.innerText();
     for (const proibido of [/CANARIO/, /\bleve\b/i, /gravidade/i, /restricoes\./, /revis[aã]o/i, /seguro|liberad/i])

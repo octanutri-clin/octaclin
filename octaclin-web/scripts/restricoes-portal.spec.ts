@@ -84,9 +84,10 @@ test("textos decididos pelo proprietário (D7-a, Q11, Q-D1, Q-D2)", () => {
     textoPedidoPortal({ chaveTexto, tipo: "correcao", podeCancelar }, propria).titulo;
   assert.equal(p("restricoes.solicitacao.enviada", true), "Você pediu uma correção");
   assert.equal(p("restricoes.solicitacao.analisando", true), "Sua solicitação está sendo analisada");
-  assert.equal(p("restricoes.solicitacao.atendida"), "Sua informação foi atualizada");
+  // P3-5b (PUX-01/PUX-04, aprovados em 2026-12-03): "revisada" não promete a mudança pedida; a lista fica acima dos pedidos.
+  assert.equal(p("restricoes.solicitacao.atendida"), "Sua informação foi revisada e atualizada. Veja na lista acima como ela ficou.");
   assert.equal(p("restricoes.solicitacao.parcial"), "Sua informação foi atualizada parcialmente");
-  assert.equal(p("restricoes.solicitacao.recusada"), "Sua solicitação foi analisada e não houve alteração");
+  assert.equal(p("restricoes.solicitacao.recusada"), "Sua solicitação foi analisada. Sua informação continua como estava.");
   assert.match(TEXTOS_PORTAL_RESTRICOES.ultimaConfirmacao(propria, "12/09/2026"), /ainda não foram confirmados/);
 });
 

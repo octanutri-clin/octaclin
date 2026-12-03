@@ -765,7 +765,7 @@ test.describe('FOOD06 P3-5 — solicitações do paciente', () => {
     await expect(dialogo.getByRole('radio', { name: 'Alterei a restrição' })).toBeFocused();
     await expect(dialogo.getByText('Escolha o que foi feito com o pedido.')).toBeVisible();
     await dialogo.getByRole('radio', { name: 'Alterei a restrição' }).check();
-    await expect(previa).toContainText('Sua informação foi atualizada');
+    await expect(previa).toContainText('Sua informação foi revisada e atualizada. Veja na lista acima como ela ficou.');
     await dialogo.getByRole('button', { name: 'Registrar resposta' }).click();
     const explicacao = dialogo.getByLabel('Resposta ao paciente');
     await expect(explicacao).toBeFocused();
@@ -797,7 +797,7 @@ test.describe('FOOD06 P3-5 — solicitações do paciente', () => {
     await expect(alterei).toBeDisabled();
     await expect(alterei).toHaveAccessibleDescription('Indisponível: altere a restrição na lista antes de registrar que ela foi alterada.');
     await dialogo.getByRole('radio', { name: 'Não alterei' }).check();
-    await expect(dialogo.locator('[data-previa-portal]')).toContainText('Sua solicitação foi analisada e não houve alteração');
+    await expect(dialogo.locator('[data-previa-portal]')).toContainText('Sua solicitação foi analisada. Sua informação continua como estava.');
     await dialogo.getByLabel('Resposta ao paciente').fill('Mantivemos o registro (sintético).');
     await dialogo.getByRole('button', { name: 'Registrar resposta' }).click();
     await expect(regiao(page).getByRole('status')).toHaveText('Resposta registrada. O paciente já pode vê-la no portal.');

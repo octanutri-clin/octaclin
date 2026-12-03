@@ -49,7 +49,7 @@ O critério de cada pergunta está entre parênteses.
 | `portal.informarSucesso` | "E agora, o que acontece?" | A equipe vai conferir | "Já está resolvido" |
 | Vazio ("Isso não quer dizer que você não tenha restrições") | "O que esta tela diz sobre você?" | Ainda não há registro | "Não tenho nenhuma restrição" |
 | Grupo "Outras condições" (NUX-14) | "O que entraria aqui?" | Condições como doença celíaca | Confusão com preferência |
-| Pedido decidido "Sua solicitação foi analisada e não houve alteração" | "O que aconteceu com o seu pedido?" | A equipe analisou e manteve | "Foi ignorado" ou "deu erro" |
+| Pedido decidido "Sua solicitação foi analisada. Sua informação continua como estava." | "O que aconteceu com o seu pedido?" | A equipe analisou e manteve | "Foi ignorado" ou "deu erro" |
 | Inativação sem aviso (NUX-21) | "Um item sumiu da lista. O que você acha que aconteceu?" | Registra a interpretação | Achar que foi erro e reenviar sem falar com a equipe |
 
 ## Critério de aprovação
