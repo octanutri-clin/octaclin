@@ -78,9 +78,11 @@ export interface RepasseRestricoes {
   permissao: string | readonly string[];
   montarCorpo: (valor: unknown) => unknown | null;
   projetar: (valor: unknown) => unknown;
+  /** Limite da resposta do backend; o padrão serve às listas de restrições. */
+  limiteResposta?: number;
 }
 
-export async function repassarRestricoes(request: Request, { caminho, permissao, montarCorpo, projetar }: RepasseRestricoes): Promise<Response> {
+export async function repassarRestricoes(request: Request, { caminho, permissao, montarCorpo, projetar, limiteResposta = LIMITE_CORPO_RESPOSTA }: RepasseRestricoes): Promise<Response> {
   if (!restricoesClinicasHabilitadasNaWeb()) return erroRestricoes(404);
   try {
     if (!origemMutacaoPermitida(request)) return erroRestricoes(403);
@@ -97,7 +99,7 @@ export async function repassarRestricoes(request: Request, { caminho, permissao,
       await resposta.body?.cancel();
       return erroRestricoes(REPASSADOS.includes(resposta.status) ? resposta.status : 503);
     }
-    const texto = await lerTextoLimitado(resposta, LIMITE_CORPO_RESPOSTA);
+    const texto = await lerTextoLimitado(resposta, limiteResposta);
     if (texto === null) return erroRestricoes(503);
     let valor: unknown;
     try {

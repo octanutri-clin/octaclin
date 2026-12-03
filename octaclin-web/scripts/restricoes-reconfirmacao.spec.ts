@@ -249,3 +249,11 @@ test("P3-4d texto: orientação depois de tratar a alteração usa os rótulos r
   assert.equal(T.manter, "Voltar");
   assert.doesNotMatch(t, /_|uuid|409|seguro|liberad/i);
 });
+
+test("P3-5 (decisão do proprietário): o resultado que renova com restrições se chama \"Lista atual correta\" em todos os textos", () => {
+  assert.equal(rotuloResultadoReconfirmacao("sem_alteracao"), "Lista atual correta");
+  for (const t of [T.ajudaReconfirmar, T.orientacaoAposTratarAlteracao]) {
+    assert.ok(t.includes('"Lista atual correta"'));
+    assert.doesNotMatch(t, /Sem alteração/);
+  }
+});

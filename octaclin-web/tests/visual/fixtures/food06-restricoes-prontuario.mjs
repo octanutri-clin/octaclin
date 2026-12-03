@@ -38,6 +38,10 @@ export async function prepararAbaRestricoes(page, cenario = {}) {
     rejeitar = (corpo, id) => ({ id, revisao: corpo.revisao + 1, confirmacao: 'rejeitada' }),
     inativar = (corpo, id) => ({ id, revisao: corpo.revisao + 1, estado: 'inativa' }),
     reavaliar = (corpo, id) => ({ id, revisao: corpo.revisao + 1, estado: corpo.destino }),
+    // P3-5: solicitações do paciente. Padrão: nenhuma, para não mudar os cenários anteriores.
+    solicitacoes = () => ({ itens: [] }),
+    iniciarAnalise = (corpo, id) => ({ id, revisao: corpo.revisao + 1, estado: 'em_analise' }),
+    decidir = (corpo, id) => ({ id, revisao: corpo.revisao + 1, estado: corpo.estadoFinal }),
     reconfirmar = (corpo) => ({ id: '77777777-7777-4777-8777-777777777777', resultado: corpo.resultado,
       ...(corpo.restricaoId ? { escopo: 'restricao_individual', revisaoAvaliacao: corpo.revisaoAvaliacao, revisaoRestricao: corpo.revisaoRestricao } : {}) })
   } = cenario;
@@ -55,6 +59,12 @@ export async function prepararAbaRestricoes(page, cenario = {}) {
     const caminho = new URL(route.request().url()).pathname;
     const corpo = route.request().postDataJSON?.() ?? null;
     pedidos.push({ caminho, corpo });
+    const solicitacao = caminho.match(/restricoes\/solicitacoes\/([0-9a-f-]{36})\//)?.[1];
+    if (caminho.includes('/restricoes/solicitacoes/')) {
+      const g = caminho.endsWith('/solicitacoes/listar') ? solicitacoes : caminho.endsWith('/iniciar-analise') ? iniciarAnalise : decidir;
+      const r = g(corpo, solicitacao);
+      return typeof r === 'number' ? json(route, r, { mensagem: 'CANARIO_PRIVADO' }) : json(route, 200, r);
+    }
     const id = caminho.match(/restricoes\/([0-9a-f-]{36})\//)?.[1];
     const gerar = caminho.endsWith('/listar') ? lista : caminho.endsWith('/avaliacao') ? avaliacao : caminho.endsWith('/avaliacao/iniciar') ? iniciar
       : caminho.endsWith('/registrar') ? registrar : caminho.endsWith('/confirmar') ? confirmar : caminho.endsWith('/inativar') ? inativar
