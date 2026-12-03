@@ -294,3 +294,86 @@ pacienteId, texto livre, URL de provider ou fonte enviada pelo navegador.
 Sem endpoint de confirmar/salvar em prontuário; remoção de chave mantém o caminho
 individual318existente, disponível mesmo com gates desabilitados. Cadastro/chamada
 sintéticos também exigem direitos próprios, desativados por padrão.
+
+## FOOD06 P3 — restrições clínicas (atrás de flag)
+
+**Estado:** todas as rotas abaixo existem na `main`, mas estão **atrás de flag e desligadas**. A web só mostra as telas com
+`OCTACLIN_WEB_RESTRICOES_CLINICAS` igual a `true` literal (lida só no servidor, em
+`octaclin-web/lib/server/funcionalidades-web-bff.ts`). O backend recusa tudo, exceto a disponibilidade, sem a flag
+`restricoes.clinicas` do tenant (`GuardaFeatureFlag` → 403 genérico). A ativação segue bloqueada por ATV-1..9
+(`tasks/food06-m11-restricoes-contrato-v3.md`). Mobile segue NO-GO.
+
+Regras comuns:
+- Todas as rotas de backend são `POST`, respondem 200 e `Cache-Control: private, no-store` (`FiltroRestricoesClinicas`, erro com
+  mensagem fixa e sem eco). Os BFFs também respondem `private, no-store` e nunca repassam o corpo de erro do backend.
+- O BFF exige sessão, `Origin` válido nas mutações e só a **permissão grossa** abaixo. Papel, concessão `restricoes.confirmar`,
+  carteira, delegação e vínculo de representação são decididos pelo **backend**, sob lock e na transação.
+- O tenant vem do JWT; `pacienteId` só no caminho. Corpo com `tenantId`, `pacienteId` ou campo fora da allowlist → 400 no BFF.
+- Recurso inexistente e recurso de outro tenant, carteira ou paciente recebem a mesma resposta (403).
+
+### Prontuário (Professional)
+
+Controller `pacientes/:pacienteId/restricoes` (`@Papeis('Professional')`). BFF em `lib/server/restricoes-prontuario-bff.ts`
+(também as solicitações): leitura exige `pacientes.ler`; escrita exige `pacientes.ler` + `pacientes.gerenciar`.
+
+| BFF (`/api/...`) | Backend | Autorização no backend |
+| --- | --- | --- |
+| `pacientes/[id]/restricoes/listar` | `listar` | `pacientes.ler` e carteira; com concessão vê todas, sem concessão só as que registrou |
+| `pacientes/[id]/restricoes/avaliacao` | `avaliacao/consultar` | `pacientes.ler` + concessão `restricoes.confirmar` e carteira; não cria avaliação |
+| `pacientes/[id]/restricoes/avaliacao/iniciar` | `avaliacao/inicial` | `pacientes.ler` + `pacientes.gerenciar` + concessão e carteira |
+| `pacientes/[id]/restricoes/registrar` | `registrar` | `pacientes.ler` + `pacientes.gerenciar`; registra pendente |
+| `pacientes/[id]/restricoes/reconfirmar` | `reconfirmar` | idem + concessão `restricoes.confirmar`; CAS pela revisão |
+| `pacientes/[id]/restricoes/[restricaoId]/{confirmar,rejeitar,inativar,reavaliar}` | `:restricaoId/{confirmar,rejeitar,inativar,reavaliar}` | idem + concessão `restricoes.confirmar`; CAS pela revisão |
+| `pacientes/[id]/restricoes/solicitacoes/listar` | `solicitacoes/listar` | `pacientes.ler` + concessão e carteira; até 100 |
+| `pacientes/[id]/restricoes/solicitacoes/[solicitacaoId]/iniciar-analise` | `solicitacoes/:solicitacaoId/iniciar-analise` | `pacientes.ler` + `pacientes.gerenciar` + concessão |
+| `pacientes/[id]/restricoes/solicitacoes/[solicitacaoId]/decidir` | `solicitacoes/:solicitacaoId/decidir` | idem; resposta ao paciente e anotação interna em campos separados |
+
+`consultar` (leitura individual) existe no backend, sem BFF.
+
+### Prontuário (Collaborator)
+
+Controller `colaborador/pacientes/:pacienteId/restricoes` (`@Papeis('Collaborator')`, `pacientes.ler`). Só com delegação vigente da
+carteira; vê e registra só as próprias pendências; nunca confirma.
+
+| BFF | Backend |
+| --- | --- |
+| `colaborador/pacientes/[id]/restricoes/listar` | `listar` |
+| `colaborador/pacientes/[id]/restricoes/registrar` | `registrar` |
+
+`consultar` existe no backend, sem BFF.
+
+### Portal (Patient e representante)
+
+Controllers `portal/restricoes` e `portal/pacientes/:pacienteId/restricoes` (`@Papeis('Patient')`, `portal.acessar`). O backend
+prova que a conta é a do próprio paciente ou de um representante com vínculo vigente (`autorizarPacientePortal`). Página
+`/portal/restricoes`. BFF em `lib/server/restricoes-portal-bff.ts` (`portal.acessar`).
+
+| BFF | Backend | Observação |
+| --- | --- | --- |
+| `portal/paciente/restricoes/disponibilidade` (GET) | — | Só sessão + flag da **web**; não consulta o tenant (ver pendência no handoff da P3) |
+| `portal/paciente/restricoes/pacientes` | `portal/restricoes/pacientes/listar` | Seletor de pessoas |
+| `portal/paciente/restricoes/[pacienteId]/resumo` | `.../resumo` | Projeção por allowlist; sem gravidade, observação, justificativa ou autor |
+| `portal/paciente/restricoes/[pacienteId]/declarar` | `.../declarar` | Sem gravidade, observação ou alvo de catálogo |
+| `portal/paciente/restricoes/[pacienteId]/pedidos` | `.../pedidos/listar` | `restricaoId` só em pedido decidido (P3-5c) |
+| `portal/paciente/restricoes/[pacienteId]/pedidos/criar` | `.../pedidos/criar` | Correção ou remoção; chave de criação para repetição segura |
+| `portal/paciente/restricoes/[pacienteId]/pedidos/[solicitacaoId]/cancelar` | `.../pedidos/:solicitacaoId/cancelar` | Só o autor, enquanto aberto |
+
+### Equipe (delegação e representantes)
+
+BFF em `lib/server/restricoes-equipe-bff.ts`. Página `/conta/delegacao` (só o titular) e seção "Quem acompanha pelo portal" na
+ficha do paciente.
+
+| BFF | Backend | Autorização |
+| --- | --- | --- |
+| `restricoes/equipe/disponibilidade` (GET) | `restricoes/disponibilidade` | Flag da web **e** do tenant; qualquer falha → `false`. A rota do backend é a única sem a guarda da flag (Professional, Collaborator, Patient) |
+| `profissional/delegacoes-carteira/listar` | `profissional/delegacoes-carteira/listar` | Professional, `pacientes.ler` |
+| `profissional/delegacoes-carteira/candidatos` | `.../candidatos/listar` | Professional, `pacientes.ler` + `pacientes.gerenciar`; até 200 |
+| `profissional/delegacoes-carteira/conceder` | `.../conceder` | idem; titular ativo, alvo Collaborator ativo do tenant |
+| `profissional/delegacoes-carteira/[delegacaoId]/revogar` | `.../:delegacaoId/revogar` | idem |
+| `pacientes/[id]/representantes/listar` | `pacientes/:pacienteId/representantes/listar` | Professional ou Collaborator, `pacientes.ler`; carteira atual ou delegação vigente |
+| `pacientes/[id]/representantes/buscar` | `.../candidato/buscar` | idem; e-mail exato só no corpo, resposta idêntica para inexistente e inelegível, cota por usuário (429) |
+| `pacientes/[id]/representantes/registrar` | `.../registrar` | idem |
+| `pacientes/[id]/representantes/[vinculoId]/revogar` | `.../:vinculoId/revogar` | idem |
+
+Testes: `octaclin-web/scripts/test-restricoes-bff.mjs` (incluído em `test:authz`) e os specs de controlador `*.jwt.http.spec.ts`
+do backend; detalhes na seção FOOD06 P2/P3 de `MATRIZ_CONFIABILIDADE_TESTES.md`.

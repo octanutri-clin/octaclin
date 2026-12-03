@@ -1,0 +1,24 @@
+{
+  "etapa": "C final (P3, consolidada na P3-7); também D para a P4",
+  "base": "dd6547cc",
+  "data": "2026-12-03",
+  "modalidade": "dois subagentes distintos do runtime desta sessão, cada um lendo só o papel (TOML) e o brief; síntese editorial do coordenador, com verificação no código das hipóteses conferíveis",
+  "instancias": "IDs internos do runtime não copiados para o repositório; constam na trilha da sessão",
+  "entrada": "brief.md (textos exatos do código e descrição das jornadas; sem capturas)",
+  "papeis_toml_sha256": {
+    "octaclin-nutricionista-ux.toml": "6259b40a98e2c49053cbc6adbc0c59d0312b14e191b228ab73de2f2eac53af6d",
+    "octaclin-paciente-ux.toml": "a40b1ded5e47739a2710caa5ec9a9a7871b57be7efc11deefaae0515028ff7d7"
+  },
+  "ferramentas_do_revisor": [
+    "leitura do papel",
+    "leitura do brief"
+  ],
+  "ferramentas_observacao": "o runtime reportou 2 chamadas de ferramenta (leituras) em cada instância",
+  "limitacoes": "sem tela, sem leitor de tela real, sem pessoas, não independentes do coordenador; não é validação clínica, jurídica nem R4; pareceres transcritos com encurtamento editorial",
+  "sha256": {
+    "brief.md": "dbe20ada87bc973531d09dcb967c4772c5f73b2114d86ee15998b7ac785babbd",
+    "nutricionista.md": "06ea48880f248fc3b7d8eb483a865ce69dd3f1a732b66ffacd2334834d17a6ba",
+    "paciente.md": "e6c6d67535fc1ee0fff3cae6892272f3b7f45122aad269a80e494516030d4212",
+    "consolidado.md": "3ac2a1c1d8c1c3795bf9b12d6f6a8d0ee4b0ca651e608e782ba144611f74c1e8"
+  }
+}

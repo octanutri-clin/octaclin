@@ -467,6 +467,45 @@ ausência. Bloqueia merge: estado do banco divergente de `ESTADOS_SOLICITACAO`, 
 R3/R4 da revisão: os 10 campos `bytea` da 1083 passam pelo mesmo codec (`CAMPOS_CIFRADOS`, conferido contra as colunas da migration) com vínculo de campo, tenant, registro, revisão e paciente; a guarda cobre as 7 entidades e as 7 tabelas com listas nominais. Bloqueia merge: coluna cifrada fora do registro ou arquivo fora das listas citando as tabelas.
 Parecer R4 independente (R4-01/R4-02): o `down` exige transação explícita e trava as 7 tabelas em ACCESS EXCLUSIVE antes de checar existência, com prova de duas conexões em PostgreSQL descartável; o codec recusa cifra acima do teto da coluna. Bloqueia merge: `down` sem o lock antes da checagem, `down` aceito fora de READ COMMITTED (snapshot fixo esconde escrita confirmada) ou cifra maior que o `octet_length` da 1083.
 
+### FOOD06 — API de restrições clínicas (P2, R4, atrás da flag)
+
+Serviços, controllers e projeções de `octaclin-backend/src/modulos/planos-alimentares/` (restrições, avaliação, reconfirmação,
+solicitações e portal), delegação de carteira (`modulos/profissionais`) e vínculos de representação (`modulos/pacientes`, migration
+1085). Tudo atrás da flag `restricoes.clinicas` (desligada), exceto `restricoes/disponibilidade`. Handoff em
+`tasks/food06-p2-handoff.md`.
+
+| Risco | Prova automatizada | Bloqueia merge |
+| --- | --- | --- |
+| Isolamento multi-tenant, carteira e paciente | `octaclin-backend/src/infraestrutura/banco-dados/rls-isolamento-tenant.integracao.spec.ts` (blocos P2), `1720000001083-RestricoesAlimentares.integracao.spec.ts`, `1720000001085-DelegacoesCarteiraEVinculosRepresentacao.integracao.spec.ts` (`pnpm -s test:rls:testcontainers`) | Outro tenant, outra carteira ou outro paciente lendo ou escrevendo; resposta diferente para inexistente e não autorizado |
+| Autorização por papel e concessão | `autorizacao-restricao-clinica.spec.ts`, `autorizacao-pendencia-restricao.spec.ts`, `guarda-acesso-delegacoes.spec.ts`, specs `*.jwt.http.spec.ts` dos controllers | Collaborator ou paciente confirmando; Professional sem concessão vendo o que não registrou; papel decidido fora do backend |
+| Portal e representante | `servico-portal-restricoes.spec.ts`, `servico-portal-restricoes.pedidos.spec.ts`, `dominio/projecao-portal-restricoes.spec.ts`, `controlador-portal-restricoes-paciente.jwt.http.spec.ts` | Campo interno (gravidade, observação, justificativa, autor, revisão) no DTO do portal; representante sem vínculo vigente lendo; `restricaoId` em pedido aberto (P3-5c) |
+| Estados, CAS e transições | `dominio/restricoes-alimentares.spec.ts`, `solicitacao-restricao-paciente.spec.ts`, `reconfirmacao-restricao.spec.ts`, `inativacao-restricao-protegida.spec.ts`, `servico-confirmacao-restricao.spec.ts`, `servico-solicitacoes-restricao.spec.ts`, `servico-reconfirmacao-restricao.spec.ts` | Revisão velha aceita; transição fora da matriz; solicitação alterando a restrição |
+| Conteúdo clínico cifrado e erros sem eco | `codec-conteudo-restricao.spec.ts`, `guarda-escrita-restricoes.spec.ts`, `falha-restricao.spec.ts`, `falha-restricao.http.spec.ts`, `modulo-restricoes.spec.ts` | Escrita fora do codec; mensagem do backend com conteúdo clínico; rota nova sem a guarda da flag |
+| Auditoria | `pnpm -s test:redacao-auditoria` | Metadado clínico em auditoria (as rotas usam `metadados: {}`) |
+
+Não prova: aplicação das migrations em staging ou produção (ATV-8), validação clínica (ATV-1), base legal (ATV-2), nem o motor de
+aplicar no plano (inerte; contrato v2/v3).
+
+### FOOD06 — telas web de restrições (P3, R4, atrás da flag)
+
+Telas do portal (`/portal/restricoes`), aba "Restrições" e "Solicitações do paciente" no prontuário, delegação de carteira
+(`/conta/delegacao`) e "Quem acompanha pelo portal". BFFs em `octaclin-web/lib/server/restricoes-*-bff.ts`; rotas e permissões em
+`MAPA_ROTAS_PERMISSOES.md` (seção FOOD06 P3). Flag da web `OCTACLIN_WEB_RESTRICOES_CLINICAS` desligada por padrão. Plano e registros
+por fatia em `tasks/food06-p3-plano.md` e `tasks/food06-p3-*.md`; handoff em `tasks/food06-p3-handoff.md`.
+
+| Risco | Prova automatizada | Bloqueia merge |
+| --- | --- | --- |
+| BFF e sessão (o BFF não decide autorização) | `octaclin-web/scripts/test-restricoes-bff.mjs` com `restricoes-bff.spec.ts`, `restricoes-prontuario-bff.spec.ts`, `restricoes-equipe-bff.spec.ts` (encadeado em `pnpm --dir octaclin-web test:authz`) | Chamada ao backend sem sessão; `Origin` hostil aceito; `tenantId`/`pacienteId` ou campo fora da allowlist no corpo; resposta sem `private, no-store`; corpo de erro do backend repassado (canário); papel decidido no BFF |
+| Projeções e ocultação por papel | `restricoes-portal.spec.ts`, `restricoes-prontuario.spec.ts`, `restricoes-solicitacoes.spec.ts`, `restricoes-equipe.spec.ts` (`pnpm --dir octaclin-web test:restricoes:bff`) | Item malformado aceito em silêncio; campo interno no portal; pedido aberto com `restricaoId` exibido |
+| Ações clínicas em passos | `restricoes-acoes-protegidas.spec.ts`, `restricoes-reconfirmacao.spec.ts` | "Corrigir registro" inativando antes de confirmar a nova; reconfirmação com opção indisponível habilitada |
+| Jornadas, estados e acessibilidade | `octaclin-web/tests/visual/food06-restricoes-portal.spec.mjs`, `food06-restricoes-portal-escrita.spec.mjs`, `food06-restricoes-prontuario.spec.mjs`, `food06-restricoes-equipe.spec.mjs` (desktop e celular; axe por região, teclado, foco devolvido, troca de pessoa com resposta tardia) | Regressão de jornada; violação axe; dado clínico em Web Storage, IndexedDB ou Cache Storage; resposta tardia pintando outra pessoa |
+| Textos sem jargão | `pnpm --dir octaclin-web test:linguagem` | Estado interno, chave técnica ou "seguro/liberado" em texto da tela |
+
+Não prova: compreensão dos textos por pessoas, leitor de tela real (ATV-7, **não executado**; roteiro em
+`docs/agents/ux/atv7-roteiro-restricoes-portal.md`), validação clínica dos textos (ATV-1), comportamento com as flags ligadas em
+ambiente real (ATV-8) nem DAST (HawkScan não executado: sem chave na sessão). UX B por fatia e C final em `docs/agents/ux/reports/`
+(`FOOD06-P3-*`); revisões R4 pelo mesmo modelo, **não independentes** (ATV-9 continua aberto).
+
 ### FOOD06 — matriz global com oráculo decimal independente (T7, M02/M04)
 
 Uma matriz determinística, sem aleatoriedade, compara o encadeamento receita, porção, soma PA06, cobertura M02 e

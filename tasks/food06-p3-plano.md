@@ -307,3 +307,13 @@ fazer as alterações. Efeito no desenho (ainda não implementado):
   - **Achado A, corrigido nesta PR:** depois de um resultado incerto, o conteúdo fica travado e a repetição usa a mesma chave. "Descartar e conferir a lista" recarrega a lista e gera chave nova. Um 409 ou um resultado incerto no cancelamento recarregam a lista.
   - **Achado B, corrigido na #559:** o backend passou a recusar gravidade, observação e alvo de catálogo na declaração do paciente.
 - **NUX-27 incluído na #558:** aviso de urgência, rascunho pendente de validação clínica.
+
+## Execução da P3-7 (2026-12-03)
+
+- Fatias P3-0a a P3-5c mergeadas (#555 a #629; lista em `tasks/food06-p3-handoff.md`).
+- P3-7 (só documentação): seção FOOD06 P3 em `MAPA_ROTAS_PERMISSOES.md`, seções FOOD06 P2 e P3 em `MATRIZ_CONFIABILIDADE_TESTES.md`,
+  UX C final em `docs/agents/ux/reports/FOOD06-P3-C-2026-12-03/`, roteiro do ATV-7 estendido ao prontuário (**não executado**) e
+  handoff P3 → P4 em `tasks/food06-p3-handoff.md`.
+- Decisões do proprietário de 2026-12-03: selo "ainda será conferido" mantido ao lado da resposta (observar no ATV-7); "Hoje na sua
+  lista" em todos os pedidos decididos; NUX-06 explícito (revisitar no ATV-7); PUX-01 e PUX-04 aceitos e aplicados (#628, #629).
+- Perguntas abertas ao proprietário: alcance do NUX-26 (NUX-C1), correção do texto de rejeição (C-01) e editor de plano na P4 (NUX-C6).
