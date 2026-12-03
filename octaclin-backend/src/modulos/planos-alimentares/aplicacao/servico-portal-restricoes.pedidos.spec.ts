@@ -130,8 +130,9 @@ describe('portal do paciente: pedidos (P2d-3b)', () => {
     expect(maisAntigos).toBe(false);
     expect(c.solicitacoes.find).toHaveBeenCalledWith(expect.objectContaining({ take: 101 }));
     expect(r[0]).toEqual({ id: pedidoId, tipo: 'correcao', chaveTexto: 'restricoes.solicitacao.parcial', criadoEm: '2026-11-17T10:00:00.000Z',
-      decididoEm: '2026-11-17T12:00:00.000Z', explicacao: 'Explicação sintética', podeCancelar: false });
+      decididoEm: '2026-11-17T12:00:00.000Z', explicacao: 'Explicação sintética', restricaoId: restricao, podeCancelar: false });
     expect(r[1]).toMatchObject({ chaveTexto: 'restricoes.solicitacao.enviada', podeCancelar: false });
+    expect(r[1]).not.toHaveProperty('restricaoId');
     expect(decifrarCampo).toHaveBeenCalledWith(expect.anything(), 'solicitacoes_restricoes_pacientes.explicacao_paciente_criptografada', expect.anything(),
       expect.objectContaining({ registroId: pedidoId, revisao: 3 }));
     expect(jest.mocked(decifrarCampo).mock.calls.some(([, campo]) => String(campo).includes('justificativa'))).toBe(false);

@@ -76,7 +76,8 @@ export function textoPedidoPortal(
       return { titulo: "Sua solicitação está sendo analisada", apoio: VALE_ATE_CONFERIR };
     case "restricoes.solicitacao.atendida":
       // P3-5b (PUX-01, aprovado em 2026-12-03): uma revisão não prova a mudança pedida; a lista fica acima dos pedidos.
-      return { titulo: "Sua informação foi revisada e atualizada. Veja na lista acima como ela ficou." };
+      // UX B P3-5c (PUX-02): "veja na lista acima" vira apoio; some quando o cartão já mostra a situação de hoje.
+      return { titulo: "Sua informação foi revisada e atualizada", apoio: "Veja na lista acima como ela ficou." };
     case "restricoes.solicitacao.parcial":
       return { titulo: "Sua informação foi atualizada parcialmente" };
     case "restricoes.solicitacao.recusada":
@@ -129,6 +130,13 @@ export const TEXTOS_PORTAL_RESTRICOES = Object.freeze({
   pedidosVazio: "Nenhum pedido de correção ou remoção.",
   pedidosMaisAntigos: "Mostrando os 100 pedidos mais recentes.",
   respostaEquipe: "Resposta de quem faz seu acompanhamento",
+  // P3-5c (PUX-01): como a restrição pedida está agora, pelo próprio resumo.
+  // UX B P3-5c: tempo explícito (PUX-03), selo em linha própria (PUX-06), sem termo interno (PUX-05), motivo na resposta (PUX-04).
+  hojeNaLista: (ctx: ContextoPessoaPortal, alimento: string) =>
+    ctx.representante ? `Hoje na lista de ${ctx.nome}: ${alimento}` : `Hoje na sua lista: ${alimento}`,
+  naoApareceMais: (ctx: ContextoPessoaPortal) =>
+    `${ctx.representante ? `Esta informação não aparece mais na lista de ${ctx.nome}.` : "Esta informação não aparece mais na sua lista."} A resposta acima explica o que foi feito.`,
+  itemSemNome: "um item da lista",
   alimentoSemTexto: `Item que ainda não aparece com nome aqui. Pergunte a ${QUEM_ACOMPANHA}.`,
   excesso: `Há muitas informações para mostrar aqui. Fale com ${QUEM_ACOMPANHA}.`,
   indisponivel: "Esta área ainda não está disponível.",

@@ -55,6 +55,8 @@ export interface PedidoPortalTela {
   criadoEm: string;
   decididoEm?: string;
   explicacao?: string;
+  /** P3-5c: só em pedido decidido; liga a resposta ao item do resumo (nunca é exibido). */
+  restricaoId?: string;
   podeCancelar: boolean;
 }
 
@@ -93,7 +95,8 @@ export function projetarResumoPortal(v: unknown): ResumoPortalTela | null {
     const alvo = objeto(item.alvo) ? item.alvo : {};
     const chaveSelo = (CHAVES_SELO_PORTAL as readonly string[]).includes(item.selo as string) ? (item.selo as string) : "desconhecido";
     itens.push({
-      id: item.id,
+      // R4 P3-5c (BAIXA-2): mesma caixa do `restricaoId` do pedido, para a ligação não falhar por grafia.
+      id: item.id.toLowerCase(),
       grupo: grupoDe(item.natureza, item.subtipoClinico),
       alimento: alvo.tipo === "nao_catalogado" ? (texto(item.alvoDeclarado, 200) ?? "") : "",
       chaveSelo,
@@ -134,6 +137,11 @@ export function projetarPedidoUnicoPortal(item: unknown): PedidoPortalTela | nul
   // A explicação só existe para o paciente depois da decisão.
   const explicacao = CHAVES_DECIDIDAS.has(chaveTexto) ? texto(item.explicacao, 4000) : undefined;
   if (explicacao) pedido.explicacao = explicacao;
+  // P3-5c: a restrição referida só vem com a decisão; aberto com ela ou id malformado descarta o pedido (falha fechada).
+  if (item.restricaoId !== undefined) {
+    if (!decididoEm || typeof item.restricaoId !== "string" || !UUID.test(item.restricaoId)) return null;
+    pedido.restricaoId = item.restricaoId.toLowerCase();
+  }
   return pedido;
 }
 

@@ -50,7 +50,7 @@ test.describe('FOOD06 P3 — portal de restrições (leitura)', () => {
     const alergias = regiao.getByRole('region', { name: 'Alergias' });
     await expect(alergias.getByRole('listitem')).toContainText('Amendoim');
     await expect(alergias.getByRole('listitem')).toContainText('Restrição registrada no seu acompanhamento');
-    await expect(regiao.getByText('Anotado por quem faz seu acompanhamento; ainda será conferido')).toBeVisible();
+    await expect(regiao.getByRole('region', { name: 'Intolerâncias' }).getByText('Anotado por quem faz seu acompanhamento; ainda será conferido', { exact: true })).toBeVisible();
     await expect(regiao.getByText('Informação enviada pelo portal; ainda será conferida')).toBeVisible();
     await expect(regiao.getByText('Item que ainda não aparece com nome aqui. Pergunte a quem faz seu acompanhamento.')).toBeVisible();
     await expect(regiao.getByText('Última conferência geral por quem faz seu acompanhamento: 12/09/2026.')).toBeVisible();
@@ -58,6 +58,16 @@ test.describe('FOOD06 P3 — portal de restrições (leitura)', () => {
     await expect(regiao.getByText('Você pediu uma correção')).toBeVisible();
     await expect(regiao.getByText('Sua solicitação foi analisada. Sua informação continua como estava.')).toBeVisible();
     await expect(regiao.getByText('Conferimos e o registro continua correto.', { exact: false })).toBeVisible();
+    // P3-5c (PUX-01): a resposta mostra como a restrição pedida está hoje, ou que ela saiu da lista.
+    const pedidos = regiao.getByRole('region', { name: 'Seus pedidos' });
+    const mantido = pedidos.getByRole('listitem').filter({ hasText: 'Sua informação continua como estava.' });
+    await expect(mantido).toContainText('Hoje na sua lista: Lactose');
+    await expect(mantido).toContainText('Anotado por quem faz seu acompanhamento; ainda será conferido');
+    const removido = pedidos.getByRole('listitem').filter({ hasText: 'Removemos o registro.' });
+    await expect(removido).toContainText('Sua informação foi revisada e atualizada');
+    await expect(removido).toContainText('Esta informação não aparece mais na sua lista. A resposta acima explica o que foi feito.');
+    // PUX-02: com a situação de hoje no cartão, não manda procurar na lista.
+    await expect(removido).not.toContainText('Veja na lista acima');
     const texto = await regiao.innerText();
     for (const proibido of [/CANARIO/, /\bleve\b/i, /gravidade/i, /restricoes\./, /revis[aã]o/i, /seguro|liberad/i])
       expect(texto).not.toMatch(proibido);

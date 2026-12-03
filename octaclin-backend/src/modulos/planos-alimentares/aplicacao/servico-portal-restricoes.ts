@@ -103,7 +103,7 @@ export class ServicoPortalRestricoes {
       ? decifrarCampo(this.cripto, CAMPO_EXPLICACAO, s.explicacaoPacienteCriptografada, { tenantId: u.tenantId, pacienteId: s.pacienteId, registroId: s.id, revisao: s.revisao })
       : undefined;
     const portal = projetarSolicitacaoPortal({ id: s.id, tipo: s.tipo, estado: s.estado, criadoEm: s.criadoEm?.toISOString?.(),
-      ...(decidida ? { decididoEm: s.decididoEm?.toISOString?.(), explicacaoPaciente: explicacao } : {}) });
+      ...(decidida ? { decididoEm: s.decididoEm?.toISOString?.(), explicacaoPaciente: explicacao, restricaoReferida: s.restricaoId } : {}) });
     return { ...portal, podeCancelar: s.autorUsuarioId === u.usuarioId && CANCELAVEIS.includes(s.estado) };
   }
 

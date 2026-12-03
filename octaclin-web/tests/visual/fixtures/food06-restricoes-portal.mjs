@@ -31,7 +31,9 @@ export const resumoComItens = {
 export const pedidosExemplo = {
   itens: [
     { id: '88888888-8888-4888-8888-888888888888', tipo: 'correcao', chaveTexto: 'restricoes.solicitacao.enviada', criadoEm: '2026-11-10T10:00:00.000Z', podeCancelar: true },
-    { id: '99999999-9999-4999-8999-999999999999', tipo: 'remocao', chaveTexto: 'restricoes.solicitacao.recusada', criadoEm: '2026-10-01T10:00:00.000Z', decididoEm: '2026-10-03T10:00:00.000Z', explicacao: 'Conferimos e o registro continua correto.', podeCancelar: false, justificativaInterna: 'CANARIO_PRIVADO' }
+    { id: '99999999-9999-4999-8999-999999999999', tipo: 'remocao', chaveTexto: 'restricoes.solicitacao.recusada', criadoEm: '2026-10-01T10:00:00.000Z', decididoEm: '2026-10-03T10:00:00.000Z', explicacao: 'Conferimos e o registro continua correto.', podeCancelar: false, justificativaInterna: 'CANARIO_PRIVADO', restricaoId: '55555555-5555-4555-8555-555555555555' },
+    // P3-5c: restrição que não aparece mais no resumo (ex.: inativada a pedido).
+    { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', tipo: 'remocao', chaveTexto: 'restricoes.solicitacao.atendida', criadoEm: '2026-09-01T10:00:00.000Z', decididoEm: '2026-09-02T10:00:00.000Z', explicacao: 'Removemos o registro.', podeCancelar: false, restricaoId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
   ],
   maisAntigos: false
 };

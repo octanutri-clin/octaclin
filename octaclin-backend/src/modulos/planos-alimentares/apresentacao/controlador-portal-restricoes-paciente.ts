@@ -33,9 +33,12 @@ function projetarPedido(valor: unknown): Record<string, unknown> {
   const r = valor as Record<string, unknown>;
   if (typeof r.id !== 'string' || !isUUID(r.id) || !['correcao', 'remocao', 'inclusao'].includes(r.tipo as string) ||
     !CHAVES_TEXTO_PORTAL_SOLICITACAO.includes(r.chaveTexto as string) || !ISO(r.criadoEm) || typeof r.podeCancelar !== 'boolean' ||
-    (r.decididoEm !== undefined && !ISO(r.decididoEm)) || (r.explicacao !== undefined && typeof r.explicacao !== 'string')) return indisponivel();
+    (r.decididoEm !== undefined && !ISO(r.decididoEm)) || (r.explicacao !== undefined && typeof r.explicacao !== 'string') ||
+    // P3-5c: a restrição referida só sai com a decisão.
+    (r.restricaoId !== undefined && (r.decididoEm === undefined || typeof r.restricaoId !== 'string' || !isUUID(r.restricaoId)))) return indisponivel();
   return { id: r.id, tipo: r.tipo, chaveTexto: r.chaveTexto, criadoEm: r.criadoEm, podeCancelar: r.podeCancelar,
-    ...(r.decididoEm !== undefined ? { decididoEm: r.decididoEm, explicacao: r.explicacao } : {}) };
+    ...(r.decididoEm !== undefined ? { decididoEm: r.decididoEm, explicacao: r.explicacao } : {}),
+    ...(r.restricaoId !== undefined ? { restricaoId: r.restricaoId } : {}) };
 }
 
 /** Allowlist do resumo Q11 (reconfere a projeção do domínio antes de sair). */

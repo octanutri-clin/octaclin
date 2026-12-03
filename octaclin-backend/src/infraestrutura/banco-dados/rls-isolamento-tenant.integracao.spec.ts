@@ -3254,6 +3254,23 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect((await cliente.query('select revisao, confirmacao, estado from restricoes_pacientes where id=$1', [confirmada.id])).rows)
       .toEqual([{ revisao: 2, confirmacao: 'confirmada', estado: 'ativa' }]);
 
+    // P3-5c (R4 MÉDIA-1): pedido decidido devolve só a restrição a que se refere, para quem acessa o paciente; nada cruza paciente nem tenant.
+    const pedido3 = await portal.criarPedido(representante, dados.pacienteId, { chaveCriacao: randomUUID(), tipo: 'correcao', restricaoId: confirmada.id, itens });
+    const aberto = (await portal.listarPedidos(contaPaciente, dados.pacienteId)).itens.find(p => p.id === pedido3.id);
+    expect(aberto).toBeDefined(); expect(aberto).not.toHaveProperty('restricaoId');
+    await solicitacoes.iniciarAnalise(titular, dados.pacienteId, pedido3.id, 1);
+    await solicitacoes.decidir(titular, dados.pacienteId, pedido3.id, 2, { estadoFinal: 'recusada', explicacaoPaciente: 'Conferimos e mantivemos (sintético).',
+      justificativaInterna: 'CANARIO_JUSTIFICATIVA_P35C', alterados: [], inalterados: ['i1'] });
+    for (const quem of [contaPaciente, representante]) {
+      const lista = await portal.listarPedidos(quem, dados.pacienteId);
+      expect(lista.itens.find(p => p.id === pedido3.id)).toMatchObject({ chaveTexto: 'restricoes.solicitacao.recusada', restricaoId: confirmada.id });
+      expect(lista.itens.filter(p => p.id !== pedido3.id).every(p => p.restricaoId === undefined)).toBe(true);
+      expect(JSON.stringify(lista)).not.toMatch(/CANARIO_/);
+    }
+    await expect(portal.listarPedidos({ ...contaPaciente, tenantId: tenantB }, dados.pacienteId)).rejects.toMatchObject({ status: 403 });
+    await expect(portal.listarPedidos(contaPaciente, outro.pacienteId)).rejects.toMatchObject({ status: 403 });
+    expect(JSON.stringify(await portal.listarPedidos(representante, outro.pacienteId))).not.toContain(confirmada.id);
+
     // Vínculo revogado: o representante perde o portal daquele paciente com o mesmo token; o outro representado segue.
     const [vinculo] = await vinculos.listar(titular, dados.pacienteId);
     await vinculos.revogar(titular, dados.pacienteId, vinculo.id);
