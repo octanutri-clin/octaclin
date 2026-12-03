@@ -20,6 +20,7 @@ import { ControladorRepresentantesPaciente } from '../pacientes/apresentacao/con
 import { ControladorPortalRestricoes } from './apresentacao/controlador-portal-restricoes';
 import { ControladorPortalRestricoesPaciente } from './apresentacao/controlador-portal-restricoes-paciente';
 import { ControladorDisponibilidadeRestricoes } from './apresentacao/controlador-disponibilidade-restricoes';
+import { ControladorPendenciasCarteiraRestricoes } from './apresentacao/controlador-pendencias-carteira-restricoes';
 import { ServicoFeatureFlags } from '../../infraestrutura/feature-flags/servico-feature-flags';
 import { ServicoVinculosRepresentacao } from '../pacientes/aplicacao/servico-vinculos-representacao';
 import { ServicoPortalRestricoes } from './aplicacao/servico-portal-restricoes';
@@ -44,8 +45,9 @@ class FlagsSintetico {}
 describe('módulo de restrições clínicas', () => {
   it('publica só os controladores clínico, do colaborador e da delegação, todos atrás da flag restricoes.clinicas depois da guarda JWT (P2b/P2d-2)', () => {
     const controladores = [ControladorRestricoesClinicas, ControladorRestricoesColaborador, ControladorDelegacoesCarteira,
-      ControladorRepresentantesPaciente, ControladorPortalRestricoes, ControladorPortalRestricoesPaciente];
-    expect(Reflect.getMetadata('controllers', ModuloRestricoes)).toEqual([...controladores, ControladorDisponibilidadeRestricoes]);
+      ControladorRepresentantesPaciente, ControladorPortalRestricoes, ControladorPortalRestricoesPaciente, ControladorPendenciasCarteiraRestricoes];
+    // P3-9: as pendências da carteira ficam atrás da flag, depois da disponibilidade na ordem de registro.
+    expect(Reflect.getMetadata('controllers', ModuloRestricoes)).toEqual([...controladores.slice(0, 6), ControladorDisponibilidadeRestricoes, ControladorPendenciasCarteiraRestricoes]);
     // Exceção nominal (P3-0a): a disponibilidade responde se a flag está ligada, então não pode ficar atrás dela. Só JWT e papel;
     // depende apenas do serviço de flags (sem leitura clínica).
     expect(Reflect.getMetadata(CHAVE_FEATURE_FLAG, ControladorDisponibilidadeRestricoes)).toBeUndefined();

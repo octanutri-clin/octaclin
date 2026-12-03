@@ -50,8 +50,12 @@ const CONSUMIDORES: Record<string, string> = {
   'modulos/planos-alimentares/aplicacao/integridade-avaliacao-restricoes.ts': 'verificação de isolamento e histórico sem conteúdo clínico',
   'modulos/planos-alimentares/aplicacao/servico-leitura-restricao.ts': 'leitura clínica autorizada, auditada e decifrada pelo codec',
   'modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao.ts': 'análise e decisão de pedidos do paciente com autorização e codec (P2c)',
-  'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts': 'portal do paciente: resumo, pedidos e cancelamento pelo autor, com autorização do portal e codec (P2d-3b)'
+  'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts': 'portal do paciente: resumo, pedidos e cancelamento pelo autor, com autorização do portal e codec (P2d-3b)',
+  'modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts': 'pendências da carteira do titular com a concessão: só contagem e data, sem coluna cifrada de restrição (P3-9)'
 };
+/** Consumidores que só contam linhas: dispensados do codec, mas não podem citar nenhuma coluna cifrada das tabelas de restrições. */
+const CONSUMIDORES_SEM_CONTEUDO = ['modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts'];
+const PADRAO_COLUNA_CIFRADA = /conteudo_?criptografado|conteudoCriptografado|explicacao_?paciente_?criptografada|explicacaoPacienteCriptografada|justificativa_?interna_?criptografada|justificativaInternaCriptografada|desfecho_?criptografado|desfechoCriptografado|resultado_?criptografado|resultadoCriptografado|criacao_?snapshot|decifrar|descriptografarConteudo/i;
 
 const re = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const PADRAO_ENTIDADE = new RegExp(`\\b(${ENTIDADES.join('|')})\\b`);
@@ -87,13 +91,22 @@ describe('FOOD06 R4: guarda de acesso às tabelas de restrições', () => {
   it('as exceções existem de fato e a lista de consumidores é nominal', () => {
     const citamRel = new Set(citam.map(f => f.rel));
     for (const e of Object.keys(INFRAESTRUTURA)) expect(citamRel.has(e)).toBe(true);
-    expect(Object.keys(CONSUMIDORES)).toEqual(['modulos/planos-alimentares/aplicacao/servico-confirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-registro-pendencia-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-reconfirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/integridade-avaliacao-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-leitura-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts']);
+    expect(Object.keys(CONSUMIDORES)).toEqual(['modulos/planos-alimentares/aplicacao/servico-confirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-registro-pendencia-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-reconfirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/integridade-avaliacao-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-leitura-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts']);
     for (const c of Object.keys(CONSUMIDORES)) expect(citamRel.has(c)).toBe(true);
     expect(todos.filter(f => ORM(f.rel))).toHaveLength(7);
   });
   it('consumidor de tabela com campo cifrado importa e usa o codec', () => {
-    const semCodec = citam.filter(f => f.rel in CONSUMIDORES && !citaSoTabelasSemCifra(f.fonte) && !usaCodec(f.fonte)).map(f => f.rel);
+    const semCodec = citam.filter(f => f.rel in CONSUMIDORES && !CONSUMIDORES_SEM_CONTEUDO.includes(f.rel) && !citaSoTabelasSemCifra(f.fonte) && !usaCodec(f.fonte)).map(f => f.rel);
     expect(semCodec).toEqual([]);
+  });
+  it('consumidor só de contagem (P3-9) não cita coluna cifrada nem o codec', () => {
+    for (const rel of CONSUMIDORES_SEM_CONTEUDO) {
+      const fonte = todos.find(f => f.rel === rel)?.fonte ?? '';
+      expect(fonte).not.toBe('');
+      expect(fonte).not.toMatch(PADRAO_COLUNA_CIFRADA); expect(PADRAO_CODEC_IMPORT.test(fonte)).toBe(false);
+    }
+    expect(PADRAO_COLUNA_CIFRADA.test('select conteudo_criptografado from restricoes_pacientes')).toBe(true);
+    expect(PADRAO_COLUNA_CIFRADA.test('select desfecho_criptografado')).toBe(true);
   });
 });
 

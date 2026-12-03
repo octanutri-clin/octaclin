@@ -1,0 +1,22 @@
+{
+  "etapa": "B (P3-9), com a reavaliação de fechamento (C) no consolidado",
+  "base": "548b00b8 + branch local antes do commit",
+  "data": "2026-12-03",
+  "modalidade": "um subagente do runtime desta sessão (nutricionista), lendo só o papel e o brief; paciente N/A justificado",
+  "instancias": "IDs internos do runtime não copiados para o repositório; constam na trilha da sessão",
+  "entrada": "brief.md (descrição textual; sem capturas)",
+  "papeis_toml_sha256": {
+    "octaclin-nutricionista-ux.toml": "6259b40a98e2c49053cbc6adbc0c59d0312b14e191b228ab73de2f2eac53af6d"
+  },
+  "ferramentas_do_revisor": [
+    "leitura do papel",
+    "leitura do brief"
+  ],
+  "ferramentas_observacao": "o runtime reportou 2 chamadas de ferramenta (leituras)",
+  "limitacoes": "sem tela, sem leitor de tela real, sem pessoas, não independente do coordenador; não é validação clínica, jurídica nem R4",
+  "sha256": {
+    "brief.md": "dad1c1ec2d6997e7611567822a68c622a394dfc322a92dfdc1c6b84a4674ad2f",
+    "nutricionista.md": "d74466390905c56a448e6a0996be9a0fb29a2a48297290d475535c1038183c49",
+    "consolidado.md": "fc95d46da33b97521cf43ac1ea7f448154958682687a9ef240340492d94cbe79"
+  }
+}

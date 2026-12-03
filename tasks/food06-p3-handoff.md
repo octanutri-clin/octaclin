@@ -51,14 +51,19 @@ provas: `MATRIZ_CONFIABILIDADE_TESTES.md` (seções FOOD06 P2 e P3).
 
 ## Condições de ativação acumuladas na P3
 
-1. **NUX-26:** a escrita do portal só liga com a tela do profissional que mostra as pendências. **Pergunta aberta (UX C, NUX-C1):**
-   a aba da ficha basta, ou é preciso uma lista de pendências da carteira?
+1. **NUX-26:** a escrita do portal só liga com a tela do profissional que mostra as pendências. Decisão do proprietário
+   (2026-12-03): é preciso a lista de pendências da carteira. **Entregue na P3-9** (`tasks/food06-p3-9.md`), atrás das flags; a
+   condição fica atendida quando a P3-9 for mergeada e implantada junto com a escrita do portal.
 2. ~~**Disponibilidade do portal só consulta a flag da web.**~~ **Corrigido na P3-8** (`tasks/food06-p3-8.md`): o portal agora
    exige a flag da web e a do tenant, como a disponibilidade de equipe. Registro original: `/api/portal/paciente/restricoes/disponibilidade` não pergunta ao
    backend pela flag do tenant (a de equipe pergunta). Com a web ligada e o tenant desligado, o link aparece e a página mostra
    "Não foi possível abrir…" (o backend nega; não há vazamento). Corrigir antes de ligar a web em ambiente com tenants mistos.
 3. **Ordem de deploy:** a web com NUX-24 depende do backend da #559 (senão "Não sei dizer" recebe 400). O backend sempre antes.
 4. HawkScan nunca rodou nas rotas novas (sem `HAWK_API_KEY` na sessão): fazer antes da ativação.
+5. **NUX-B2 da P3-9 (2026-12-03):** sem a concessão `restricoes.confirmar`, o titular vê na aba só o que ele registrou (Q6), e a
+   lista de pendências não aparece; as declarações e os pedidos do portal dos pacientes dele ficam sem ninguém que os veja. Só
+   ligar a escrita do portal num tenant em que todo titular com pacientes no portal tenha a concessão (ou depois de um aviso à
+   clínica, no BACKLOG).
 
 ## Pendências e decisões abertas
 
