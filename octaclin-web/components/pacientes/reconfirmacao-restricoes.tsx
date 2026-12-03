@@ -31,8 +31,10 @@ function opcoesIndividuais(avaliacao: AvaliacaoProntuario): OpcaoReconfirmacao[]
  * que não renova a conferência geral. A chave de idempotência nasce com o diálogo e só muda depois de um envio confirmado.
  * Nada é guardado no navegador.
  */
-export function DialogoReconfirmacao({ pacienteId, avaliacao, contagem, alvo, alvoIndisponivel = false, descricaoAlvo, recarregar, aoConcluir, aoFechar }: {
+export function DialogoReconfirmacao({ pacienteId, avaliacao, contagem, alvo, alvoIndisponivel = false, descricaoAlvo, alteracaoPendente = false, recarregar, aoConcluir, aoFechar }: {
   pacienteId: string; avaliacao: AvaliacaoProntuario; contagem: { confirmadas: number; pendentes: number };
+  /** P3-4d: há alteração informada sem registro; a conferência geral orienta a escolha depois de tratar. */
+  alteracaoPendente?: boolean;
   alvo?: RestricaoProntuario; alvoIndisponivel?: boolean; descricaoAlvo?: string; recarregar: () => Promise<unknown>;
   aoConcluir: (texto: string, resultado: string) => void; aoFechar: () => void;
 }) {
@@ -47,7 +49,8 @@ export function DialogoReconfirmacao({ pacienteId, avaliacao, contagem, alvo, al
   const [erros, setErros] = useState<{ meio?: boolean; resultado?: boolean; atestado?: boolean; ausencia?: boolean }>({});
   const [falha, setFalha] = useState('');
   const [enviando, setEnviando] = useState(false);
-  const ids = { meio: useId(), legenda: useId(), atestado: useId(), ausencia: useId() };
+  const ids = { meio: useId(), legenda: useId(), atestado: useId(), ausencia: useId(), orientacao: useId() };
+  const orientar = alteracaoPendente && !alvo;
   const campoMeio = useRef<HTMLSelectElement>(null);
   const grupo = useRef<HTMLFieldSetElement>(null);
   const opcoes = alvo ? opcoesIndividuais(avaliacao) : opcoesReconfirmacaoGlobal(avaliacao, contagem);
@@ -111,7 +114,9 @@ export function DialogoReconfirmacao({ pacienteId, avaliacao, contagem, alvo, al
           </Selecao>
           {erros.meio ? <p className="text-xs text-tinta">{T.erroMeio}</p> : null}
         </div>
-        <fieldset ref={grupo} disabled={travado} className="grid gap-2" aria-describedby={erros.resultado ? `${ids.legenda}-erro` : undefined}>
+        {orientar ? <p id={ids.orientacao} className="text-sm text-tinta">{T.orientacaoAposTratarAlteracao}</p> : null}
+        <fieldset ref={grupo} disabled={travado} className="grid gap-2"
+          aria-describedby={[orientar ? ids.orientacao : '', erros.resultado ? `${ids.legenda}-erro` : ''].filter(Boolean).join(' ') || undefined}>
           <legend id={ids.legenda} className="text-sm font-medium text-tinta">{T.rotuloResultado}</legend>
           {opcoes.map((o) => {
             const idMotivo = `${ids.legenda}-${o.resultado}`;
