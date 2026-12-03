@@ -4,7 +4,7 @@ import { FILHO, MAE, pedidosExemplo, prepararPortalRestricoes, resumoComItens } 
 
 // FOOD06 P3-11 (NUX-B2): sem ninguém para conferir o que chega pelo portal, o portal não oferece enviar. Dados sintéticos e
 // BFF simulado. Quem decide `envioDisponivel` é o backend (unitário, HTTP e PostgreSQL); aqui se prova o que a tela mostra,
-// esconde e mantém. Textos provisórios, pendentes do proprietário.
+// esconde e mantém. Textos aprovados pelo proprietário em 2026-12-03.
 
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const area = (page) => page.getByRole('region', { name: 'Restrições alimentares' });

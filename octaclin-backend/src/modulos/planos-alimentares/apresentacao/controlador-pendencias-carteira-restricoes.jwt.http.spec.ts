@@ -26,7 +26,7 @@ const tenant = '22222222-2222-4222-8222-222222222222';
 const usuario = '11111111-1111-4111-8111-111111111111';
 const paciente = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const CHAVES = ['APP_AMBIENTE', 'JWT_SEGREDO', 'JWT_REFRESH_SEGREDO', 'JWT_EMISSOR', 'JWT_AUDIENCIA'] as const;
-const item = { pacienteId: paciente, nome: 'Júlia Sintética', quantidade: 2, maisAntigaEm: '2026-11-12T10:00:00.000Z' };
+const item = { pacienteId: paciente, nome: 'Júlia Sintética', informacoes: 1, pedidos: 1, maisAntigaEm: '2026-11-12T10:00:00.000Z' };
 const listar = jest.fn(async (): Promise<unknown> => ({ pacientes: [item], maisPacientes: false }));
 const sessoes = { estaAtiva: jest.fn(async () => true) };
 let flagLigada = true;
@@ -71,7 +71,7 @@ describe('pendências da carteira com guardas reais (P3-9)', () => {
   beforeEach(() => { listar.mockClear(); flags.habilitada.mockClear(); logs.length = 0; flagLigada = true; });
   afterEach(() => { expect(inspect(logs, { depth: 10 })).not.toMatch(/CANARIO_|Júlia/); });
 
-  it('Professional lista com a identidade do token; projeção só com id, nome, quantidade e data; no-store', async () => {
+  it('Professional lista com a identidade do token; projeção só com id, nome, informações, pedidos e data; no-store', async () => {
     listar.mockResolvedValueOnce({ pacientes: [{ ...item, tenantId: 'CANARIO_TENANT', conteudo: 'CANARIO_CONTEUDO' }], maisPacientes: false, extra: 'CANARIO' });
     const r = await post('Professional');
     expect(r.status).toBe(200); expect(r.headers.get('cache-control')).toBe('private, no-store');
@@ -107,7 +107,9 @@ describe('pendências da carteira com guardas reais (P3-9)', () => {
 
   it('resposta malformada do serviço vira 500 genérico, sem eco', async () => {
     for (const ruim of [{ pacientes: [{ ...item, pacienteId: 'CANARIO_ID' }], maisPacientes: false },
-      { pacientes: [{ ...item, quantidade: 0 }], maisPacientes: false }, { pacientes: [{ ...item, nome: '' }], maisPacientes: false },
+      { pacientes: [{ ...item, informacoes: 0, pedidos: 0 }], maisPacientes: false },
+      { pacientes: [{ ...item, pedidos: -1 }], maisPacientes: false }, { pacientes: [{ ...item, pedidos: 1.5 }], maisPacientes: false },
+      { pacientes: [{ ...item, informacoes: undefined, quantidade: 2 }], maisPacientes: false }, { pacientes: [{ ...item, informacoes: '1' }], maisPacientes: false }, { pacientes: [{ ...item, nome: '' }], maisPacientes: false },
       { pacientes: [{ ...item, maisAntigaEm: 'CANARIO_DATA' }], maisPacientes: false }, { pacientes: [item], maisPacientes: 'CANARIO' },
       { pacientes: 'CANARIO' }, null, { pacientes: Array.from({ length: 51 }, () => item), maisPacientes: true }]) {
       listar.mockResolvedValueOnce(ruim);

@@ -14,7 +14,7 @@ const tenant = profissional.tenantId.toLowerCase();
 const profissionalId = '99999999-9999-4999-8999-999999999999';
 const paciente = (n: number) => `cccccccc-cccc-4ccc-8ccc-${String(n).padStart(12, '0')}`;
 const linhaSql = (n: number, extra: Record<string, unknown> = {}) => ({ id: paciente(n), nome_criptografado: Buffer.from(`Paciente ${n}`),
-  quantidade: 2, mais_antiga_em: new Date(`2026-11-${String(10 + n).padStart(2, '0')}T10:00:00Z`), ...extra });
+  informacoes: 1, pedidos: 1, mais_antiga_em: new Date(`2026-11-${String(10 + n).padStart(2, '0')}T10:00:00Z`), ...extra });
 
 function preparar(linhas: unknown[] = [linhaSql(1)], opcoes: { transacao?: boolean; profissional?: unknown } = {}) {
   const profissionais = { findOne: jest.fn(async () => opcoes.profissional === undefined ? { id: profissionalId } : opcoes.profissional) };
@@ -32,12 +32,12 @@ function preparar(linhas: unknown[] = [linhaSql(1)], opcoes: { transacao?: boole
 beforeEach(() => jest.clearAllMocks());
 
 describe('pendências da carteira (P3-9)', () => {
-  it('lista nome, quantidade e data da mais antiga, na ordem do banco, com uma auditoria sem conteúdo', async () => {
-    const c = preparar([linhaSql(1), linhaSql(2, { quantidade: 1 })]);
+  it('lista nome, informações, pedidos e data da mais antiga, na ordem do banco, com uma auditoria sem conteúdo', async () => {
+    const c = preparar([linhaSql(1), linhaSql(2, { informacoes: 0, pedidos: 1 })]);
     const r = await c.servico.listar(profissional as never);
     expect(r).toEqual({ pacientes: [
-      { pacienteId: paciente(1), nome: 'Paciente 1', quantidade: 2, maisAntigaEm: '2026-11-11T10:00:00.000Z' },
-      { pacienteId: paciente(2), nome: 'Paciente 2', quantidade: 1, maisAntigaEm: '2026-11-12T10:00:00.000Z' }
+      { pacienteId: paciente(1), nome: 'Paciente 1', informacoes: 1, pedidos: 1, maisAntigaEm: '2026-11-11T10:00:00.000Z' },
+      { pacienteId: paciente(2), nome: 'Paciente 2', informacoes: 0, pedidos: 1, maisAntigaEm: '2026-11-12T10:00:00.000Z' }
     ], maisPacientes: false });
     expect(c.executor.executar).toHaveBeenCalledWith(tenant, expect.any(Function));
     expect(c.concessoes.exigir).toHaveBeenCalledWith(tenant, profissional.usuarioId, 'restricoes.confirmar', c.g);
@@ -57,6 +57,9 @@ describe('pendências da carteira (P3-9)', () => {
     const normalizado = sql.replace(/\s+/g, ' ');
     expect(normalizado).toContain("origem = 'declaracao_paciente' and confirmacao = 'pendente' and estado <> 'inativa'");
     expect(normalizado).toContain("estado in ('criada', 'em_analise')");
+    // NUX-A3 (P3-10): informações e pedidos contados à parte, no mesmo SQL.
+    expect(normalizado).toContain("count(*) filter (where x.tipo = 'informacao')::int as informacoes");
+    expect(normalizado).toContain("count(*) filter (where x.tipo = 'pedido')::int as pedidos");
     expect(normalizado).toContain("p.tenant_id = $1 and p.profissional_responsavel_id = $2 and p.arquivado_em is null and p.status_ciclo_vida <> 'DELETED'");
     expect(normalizado).toMatch(/order by mais_antiga_em asc, p\.id asc limit \$3/);
     expect(sql).not.toContain(tenant); expect(sql).not.toContain(profissionalId);
@@ -97,7 +100,8 @@ describe('pendências da carteira (P3-9)', () => {
   });
 
   it('linha malformada ou nome ilegível falham fechado (500 genérico), sem lista parcial nem auditoria', async () => {
-    for (const ruim of [linhaSql(1, { id: 'CANARIO_ID' }), linhaSql(1, { quantidade: 0 }), linhaSql(1, { quantidade: '2' }),
+    for (const ruim of [linhaSql(1, { id: 'CANARIO_ID' }), linhaSql(1, { informacoes: 0, pedidos: 0 }), linhaSql(1, { informacoes: '1' }), linhaSql(1, { pedidos: -1 }),
+      linhaSql(1, { pedidos: 1.5 }),
       linhaSql(1, { mais_antiga_em: 'ontem' }), linhaSql(1, { nome_criptografado: null })]) {
       const c = preparar([linhaSql(2), ruim]);
       const erro = await c.servico.listar(profissional as never).catch(e => e);

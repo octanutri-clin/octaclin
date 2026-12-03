@@ -11,7 +11,7 @@ const { __clearCookies } = nextHeaders as typeof nextHeaders & { __clearCookies:
 const P1 = "33333333-3333-4333-8333-333333333333";
 const P2 = "44444444-4444-4444-8444-444444444444";
 const item = (pacienteId = P1, extra: Record<string, unknown> = {}) =>
-  ({ pacienteId, nome: "Júlia Sintética", quantidade: 2, maisAntigaEm: "2026-11-12T10:00:00.000Z", ...extra });
+  ({ pacienteId, nome: "Júlia Sintética", informacoes: 1, pedidos: 1, maisAntigaEm: "2026-11-12T10:00:00.000Z", ...extra });
 const ORIGEM = "http://localhost";
 const req = (body: unknown = {}, origin = ORIGEM) =>
   new Request("http://localhost/api/profissional/restricoes/pendencias", {
@@ -39,31 +39,38 @@ async function comBackend(resposta: (c: Chamada) => Response, corpo: (chamadas: 
 const json = async (r: Response) => JSON.parse(await r.text());
 const semCache = (r: Response) => assert.match(r.headers.get("cache-control") ?? "", /private, no-store/);
 
-test("pendências: projeção só com id, nome, quantidade e data; falha fechado em qualquer item fora do formato", () => {
+test("pendências: projeção só com id, nome, informações, pedidos e data; falha fechado em qualquer item fora do formato", () => {
   assert.deepEqual(projetarPendenciasCarteira({ pacientes: [item(P1, { conteudo: "CANARIO", tenantId: "CANARIO" }), item(P2)], maisPacientes: true, extra: 1 }),
     { pacientes: [item(P1), item(P2)], maisPacientes: true });
   assert.deepEqual(projetarPendenciasCarteira({ pacientes: [], maisPacientes: false }), { pacientes: [], maisPacientes: false });
   for (const ruim of [null, [], { pacientes: "x", maisPacientes: false }, { pacientes: [], maisPacientes: "false" },
     { pacientes: [item(P1, { pacienteId: "CANARIO" })], maisPacientes: false }, { pacientes: [item(P1, { nome: " " })], maisPacientes: false },
-    { pacientes: [item(P1, { nome: 1 })], maisPacientes: false }, { pacientes: [item(P1, { quantidade: 0 })], maisPacientes: false },
-    { pacientes: [item(P1, { quantidade: 1.5 })], maisPacientes: false }, { pacientes: [item(P1, { maisAntigaEm: "ontem" })], maisPacientes: false },
+    { pacientes: [item(P1, { nome: 1 })], maisPacientes: false }, { pacientes: [item(P1, { informacoes: 0, pedidos: 0 })], maisPacientes: false },
+    { pacientes: [item(P1, { pedidos: 1.5 })], maisPacientes: false }, { pacientes: [item(P1, { informacoes: -1 })], maisPacientes: false },
+    { pacientes: [item(P1, { pedidos: "1" })], maisPacientes: false }, { pacientes: [item(P1, { quantidade: 2, informacoes: undefined })], maisPacientes: false }, { pacientes: [item(P1, { maisAntigaEm: "ontem" })], maisPacientes: false },
     { pacientes: [item(P1), item(P1)], maisPacientes: false },
     { pacientes: Array.from({ length: LIMITE_PENDENCIAS_CARTEIRA + 1 }, (_, i) => item(`55555555-5555-4555-8555-${String(i).padStart(12, "0")}`)), maisPacientes: true }]) {
     assert.equal(projetarPendenciasCarteira(ruim), null, JSON.stringify(ruim)?.slice(0, 80));
   }
 });
 
-test("pendências: textos aprovados na etapa A e descrição no singular e no plural", () => {
-  assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.titulo, "Restrições para conferir");
+test("pendências: textos aprovados (etapa A; título NUX-B1) e descrição com informações e pedidos à parte (NUX-A3)", () => {
+  assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.titulo, "Restrições do portal");
   assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.detalhe, "Informações para conferir e pedidos para responder, enviados pelo portal.");
   assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.vazioTitulo, "Nada do portal para conferir");
   assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.vazioDescricao, "Informações e pedidos enviados pelo portal aparecerão aqui.");
-  assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.falha, "Não foi possível carregar as restrições para conferir.");
+  assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.falha, "Não foi possível carregar as restrições do portal.");
   assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.falhaDescricao, "Tente de novo em instantes.");
   assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.acao, "Abrir restrições");
   assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.maisPacientes, "Mostrando os 50 pacientes com pendências mais antigas.");
-  assert.equal(descreverPendencia(2, "2026-11-12T10:00:00.000Z"), "2 itens · o mais antigo chegou em 12/11/2026");
-  assert.equal(descreverPendencia(1, "2026-11-12T23:30:00.000Z"), "1 item · chegou em 12/11/2026");
+  assert.equal(TEXTOS_PENDENCIAS_CARTEIRA.carregando, "Carregando restrições do portal");
+  const d = "2026-11-12T10:00:00.000Z";
+  assert.equal(descreverPendencia(1, 1, d), "1 informação · 1 pedido · o mais antigo chegou em 12/11/2026");
+  assert.equal(descreverPendencia(2, 3, d), "2 informações · 3 pedidos · o mais antigo chegou em 12/11/2026");
+  assert.equal(descreverPendencia(2, 0, d), "2 informações · a mais antiga chegou em 12/11/2026");
+  assert.equal(descreverPendencia(0, 2, d), "2 pedidos · o mais antigo chegou em 12/11/2026");
+  assert.equal(descreverPendencia(1, 0, "2026-11-12T23:30:00.000Z"), "1 informação · chegou em 12/11/2026");
+  assert.equal(descreverPendencia(0, 1, d), "1 pedido · chegou em 12/11/2026");
   for (const t of Object.values(TEXTOS_PENDENCIAS_CARTEIRA)) assert.doesNotMatch(t, /declaracao_paciente|em_analise|criada|pendente|seguro|liberad/i);
 });
 
@@ -104,7 +111,7 @@ test("pendências BFF: repassa {} à rota do backend, projeta a resposta e não 
       assert.doesNotMatch(await r.text(), /CANARIO/);
     });
   }
-  await comBackend(() => Response.json({ pacientes: [item(P1, { quantidade: 0 })], maisPacientes: false }), async () => {
+  await comBackend(() => Response.json({ pacientes: [item(P1, { informacoes: 0, pedidos: 0 })], maisPacientes: false }), async () => {
     await login();
     const r = await tratarListarPendenciasCarteira(req());
     assert.equal(r.status, 503); assert.doesNotMatch(await r.text(), /Júlia/);

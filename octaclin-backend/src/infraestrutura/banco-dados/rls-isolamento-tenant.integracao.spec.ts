@@ -3513,6 +3513,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
       values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenant, outro.usuarioId]);
     await registro.registrar(comoUsuario(deOutro.conta, 'Patient'), deOutro.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Soja sintética') });
+    // Linha mista (P3-10): Marcos também informa pelo portal; a mesma linha conta 1 informação e 1 pedido.
+    const dm = await registro.registrar(comoUsuario(marcos.conta, 'Patient'), marcos.id, { chaveCriacao: randomUUID(), conteudo: declaracao('Aveia sintética') }) as { id: string };
     await comoTenant(tenant);
     await cliente.query("update concessoes_permissao_usuario set revogada_por=$2, revogada_em=now() where tenant_id=$1 and usuario_id=$2 and revogada_em is null", [tenant, outro.usuarioId]);
     await comoTenant(tenant);
@@ -3524,16 +3526,17 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
 
     const lista = await pendencias.listar(titular);
     expect(lista.maisPacientes).toBe(false);
-    expect(lista.pacientes.map(p => [p.pacienteId, p.nome, p.quantidade])).toEqual([[julia.id, 'Júlia Sintética', 2], [marcos.id, 'Marcos Sintético', 1]]);
+    expect(lista.pacientes.map(p => [p.pacienteId, p.nome, p.informacoes, p.pedidos])).toEqual([[julia.id, 'Júlia Sintética', 2, 0], [marcos.id, 'Marcos Sintético', 1, 1]]);
     expect(Date.parse(lista.pacientes[0].maisAntigaEm)).toBeLessThanOrEqual(Date.parse(lista.pacientes[1].maisAntigaEm));
-    expect(JSON.stringify(lista)).not.toMatch(/Lactose|Glúten|Texto sintético|Soja|Ovo|Trigo|Arquivado|Excluído/);
+    expect(JSON.stringify(lista)).not.toMatch(/Lactose|Glúten|Texto sintético|Soja|Ovo|Trigo|Aveia|Arquivado|Excluído/);
 
     // Pedido em análise continua; pedido cancelado não conta; declaração confirmada ou rejeitada sai.
     await solicitacoes.iniciarAnalise(titular, marcos.id, pedido.id, 1);
     const cancelado = await portal.criarPedido(comoUsuario(marcos.conta, 'Patient'), marcos.id, { chaveCriacao: randomUUID(), tipo: 'remocao', restricaoId: c2.id, itens }) as { id: string };
     await portal.cancelarPedido(comoUsuario(marcos.conta, 'Patient'), marcos.id, cancelado.id);
     await confirmar.confirmar(titular, julia.id, d1.id, 1);
-    expect((await pendencias.listar(titular)).pacientes.map(p => [p.pacienteId, p.quantidade])).toEqual([[julia.id, 1], [marcos.id, 1]]);
+    await confirmar.confirmar(titular, marcos.id, dm.id, 1);
+    expect((await pendencias.listar(titular)).pacientes.map(p => [p.pacienteId, p.informacoes, p.pedidos])).toEqual([[julia.id, 1, 0], [marcos.id, 0, 1]]);
     await confirmar.rejeitar(titular, julia.id, d2.id, 1, { justificativa: 'Justificativa sintética' });
     expect((await pendencias.listar(titular)).pacientes.map(p => p.pacienteId)).toEqual([marcos.id]);
 
@@ -3542,7 +3545,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await comoTenant(tenant);
     await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
       values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenant, outro.usuarioId]);
-    expect((await pendencias.listar(titularOutro)).pacientes.map(p => [p.pacienteId, p.nome])).toEqual([[deOutro.id, 'Paciente de Outro Sintético']]);
+    expect((await pendencias.listar(titularOutro)).pacientes.map(p => [p.pacienteId, p.nome, p.informacoes, p.pedidos])).toEqual([[deOutro.id, 'Paciente de Outro Sintético', 1, 0]]);
     await expect(pendencias.listar(comoUsuario(colaboradorId, 'Collaborator'))).rejects.toMatchObject({ status: 403 });
     await expect(pendencias.listar(comoUsuario(julia.conta, 'Patient'))).rejects.toMatchObject({ status: 403 });
     await expect(pendencias.listar({ ...titular, tenantId: tenantB })).rejects.toMatchObject({ status: 403 });

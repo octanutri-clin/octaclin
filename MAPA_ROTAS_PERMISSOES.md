@@ -380,9 +380,9 @@ do backend; detalhes na seção FOOD06 P2/P3 de `MATRIZ_CONFIABILIDADE_TESTES.md
 
 ### Pendências da carteira (P3-9)
 
-BFF em `lib/server/restricoes-pendencias-carteira-bff.ts`. Bloco "Restrições para conferir" no painel "Hoje" (`/dashboard`), só
+BFF em `lib/server/restricoes-pendencias-carteira-bff.ts`. Bloco "Restrições do portal" (título da P3-10) no painel "Hoje" (`/dashboard`), só
 para Professional; some com a área desligada ou com 403.
 
 | BFF | Backend | Autorização |
 | --- | --- | --- |
-| `profissional/restricoes/pendencias` | `profissional/restricoes/pendencias/listar` | Professional, `pacientes.ler`, flag; no serviço, na transação: concessão `restricoes.confirmar`, cadastro de profissional ativo (lock compartilhado) e carteira própria (titular; pacientes não arquivados nem excluídos). Corpo exato `{}`. Devolve só id, nome, quantidade e data da mais antiga; até 50 + `maisPacientes` |
+| `profissional/restricoes/pendencias` | `profissional/restricoes/pendencias/listar` | Professional, `pacientes.ler`, flag; no serviço, na transação: concessão `restricoes.confirmar`, cadastro de profissional ativo (lock compartilhado) e carteira própria (titular; pacientes não arquivados nem excluídos). Corpo exato `{}`. Devolve só id, nome, `informacoes` e `pedidos` (contados à parte desde a P3-10) e data da mais antiga; até 50 + `maisPacientes` |

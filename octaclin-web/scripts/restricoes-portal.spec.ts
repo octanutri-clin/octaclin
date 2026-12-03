@@ -353,8 +353,8 @@ test("P3-11: envioDisponivel só é true com o booleano true; qualquer outra coi
   }
 });
 
-// P3-11 (NUX-B2; UX A: PUX-A1/NUX-A1, PUX-A2/NUX-A2, PUX-A3, NUX-A4/PUX-A5). Textos PROVISÓRIOS, pendentes do proprietário
-// e, na parte "avise logo", da validação clínica (ATV-1/ATV-7). Nunca citam permissão, clínica, profissional ou configuração.
+// P3-11 (NUX-B2; UX A: PUX-A1/NUX-A1, PUX-A2/NUX-A2, PUX-A3, NUX-A4/PUX-A5). Textos aprovados pelo proprietário em 2026-12-03
+// ("o quanto antes" segue sujeito à validação clínica, ATV-1/ATV-7). Nunca citam permissão, clínica, profissional ou configuração.
 test("P3-11: aviso de envio indisponível, nota dos pendentes e falha de envio, sem motivo interno", () => {
   // UX B (PUX-B1/NUX-B1): "por esta área", e não "por aqui", porque o link leva às mensagens, que são lidas.
   assert.equal(TEXTOS_PORTAL_RESTRICOES.envioIndisponivel(propria),
