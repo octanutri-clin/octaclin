@@ -12,6 +12,8 @@ import { ControladorRestricoesColaborador } from './apresentacao/controlador-res
 import { ControladorDisponibilidadeRestricoes } from './apresentacao/controlador-disponibilidade-restricoes';
 import { ControladorPendenciasCarteiraRestricoes } from './apresentacao/controlador-pendencias-carteira-restricoes';
 import { ServicoPendenciasCarteiraRestricoes } from './aplicacao/servico-pendencias-carteira-restricoes';
+import { ConferenciaRestricoesPublicacao } from './aplicacao/conferencia-restricoes-publicacao';
+import { ControladorConferenciaRestricoes } from './apresentacao/controlador-conferencia-restricoes';
 import { ServicoDelegacoesCarteira } from '../profissionais/aplicacao/servico-delegacoes-carteira';
 import { ControladorDelegacoesCarteira } from '../profissionais/apresentacao/controlador-delegacoes-carteira';
 import { ServicoPortalRestricoes } from './aplicacao/servico-portal-restricoes';
@@ -24,9 +26,9 @@ import { ControladorRepresentantesPaciente } from '../pacientes/apresentacao/con
 @Module({
   imports: [ModuloTenancy, ModuloAuth],
   controllers: [ControladorRestricoesClinicas, ControladorRestricoesColaborador, ControladorDelegacoesCarteira,
-    ControladorRepresentantesPaciente, ControladorPortalRestricoes, ControladorPortalRestricoesPaciente, ControladorDisponibilidadeRestricoes, ControladorPendenciasCarteiraRestricoes],
+    ControladorRepresentantesPaciente, ControladorPortalRestricoes, ControladorPortalRestricoesPaciente, ControladorDisponibilidadeRestricoes, ControladorPendenciasCarteiraRestricoes, ControladorConferenciaRestricoes],
   providers: [CriptografiaDadosSensiveis, ServicoRegistroPendenciaRestricao, ServicoConfirmacaoRestricao,
     ServicoReconfirmacaoRestricao, ServicoLeituraRestricao, ServicoSolicitacoesRestricao, ServicoDelegacoesCarteira,
-    ServicoVinculosRepresentacao, ServicoPortalRestricoes, ServicoPendenciasCarteiraRestricoes]
+    ServicoVinculosRepresentacao, ServicoPortalRestricoes, ServicoPendenciasCarteiraRestricoes, ConferenciaRestricoesPublicacao]
 })
 export class ModuloRestricoes {}

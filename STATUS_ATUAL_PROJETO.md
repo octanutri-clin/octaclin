@@ -1,6 +1,12 @@
 # OctaClin - Status atual do projeto
 
-**FOOD06 — vigente: seleção M11 integrada à prévia M04, PR #455 Draft.**
+**FOOD06 — vigente (2026-12-04): restrições clínicas, fase P4.** Restrições estruturadas (P1 a P3) e painel só de
+leitura no editor do plano (P4-1, #636) integrados atrás da flag `restricoes.clinicas`, desligada. Em andamento: P4-2a,
+conferência humana das restrições ao publicar o plano (backend, R4, PR Draft); depois P4-2b (web) e P4-2c (ingredientes da
+receita). O sistema não compara alimentos com restrições (ATV-1). Ativação bloqueada por ATV-1..9; sem migration, deploy ou
+ativação. [Plano e provas](tasks/food06-p4-2.md); [reauditoria dos 29 critérios](tasks/food06-pendencias-por-criterio.md).
+
+**FOOD06 — histórico: seleção M11 integrada à prévia M04, PR #455 Draft.**
 Consulta preenche proposta em gramas, sem alterar plano antes da confirmação.
 46browser/180serviço/150BFF PASS; lint/typecheck/linguagem/buildNode22 PASS.
 R4 estática e UX delimitadas favoráveis. M11 PARCIAL,50%administrativos.
