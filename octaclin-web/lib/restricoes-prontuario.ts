@@ -100,6 +100,35 @@ export function separarRestricoesProntuario(itens: RestricaoProntuario[]) {
   };
 }
 
+/**
+ * FOOD06 P4-1 (NUX-C6): resumo só de leitura para o editor do plano. Usa a mesma separação da aba, para a contagem ser a
+ * mesma. Lista confirmadas e em reavaliação (confirmadas primeiro; dentro, da maior gravidade para a menor; empate mantém a
+ * ordem da API) até `limite`; o que espera conferência só entra na contagem. `vazio` é o mesmo critério do texto de ausência
+ * da aba (nenhum grupo, nem recolhido).
+ */
+export interface ResumoRestricoesPlano {
+  escopo: ListaProntuario["escopo"];
+  linhas: RestricaoProntuario[];
+  restantes: number;
+  paraConferir: number;
+  vazio: boolean;
+}
+const PESO_GRAVIDADE: Readonly<Record<string, number>> = Object.freeze({ grave: 0, moderada: 1, leve: 2 });
+const pesoGravidade = (i: RestricaoProntuario) => PESO_GRAVIDADE[i.conteudo.gravidade ?? ""] ?? 3;
+export function resumirRestricoesPlano(lista: ListaProntuario, limite = 5): ResumoRestricoesPlano {
+  const s = separarRestricoesProntuario(lista.itens);
+  const ordenar = (itens: RestricaoProntuario[]) =>
+    itens.map((i, posicao) => ({ i, posicao })).sort((a, b) => pesoGravidade(a.i) - pesoGravidade(b.i) || a.posicao - b.posicao).map((x) => x.i);
+  const ativas = [...ordenar(s.confirmadas), ...ordenar(s.emReavaliacao)];
+  return {
+    escopo: lista.escopo,
+    linhas: ativas.slice(0, limite),
+    restantes: Math.max(0, ativas.length - limite),
+    paraConferir: s.pendentes.length,
+    vazio: s.pendentes.length + s.confirmadas.length + s.emReavaliacao.length + s.recolhidas.length === 0,
+  };
+}
+
 const dataOuNulo = (v: unknown) => v === null || (typeof v === "string" && ISO.test(v));
 export function projetarAvaliacaoProntuario(v: unknown): { avaliacao: AvaliacaoProntuario | null } | null {
   if (!objeto(v) || !("avaliacao" in v)) return null;

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import type { Route } from 'next';
 import { LinkRepresentantesProntuario, useAreaRestricoesDisponivel } from '@/components/equipe/link-representantes-prontuario';
 import { AbaRestricoes } from '@/components/pacientes/aba-restricoes';
+import { RestricoesNoPlano } from '@/components/pacientes/restricoes-no-plano';
 import { useRouter } from 'next/navigation';
 import { FormEvent, type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -1671,6 +1672,10 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       </section>
       </> : null}
 
+      {/* FOOD06 P4-1 (NUX-C6): restrições só de leitura acima do editor, com a área de restrições ligada. */}
+      {abaAtiva === 'plano_alimentar' && areaRestricoesDisponivel ? (
+        <RestricoesNoPlano key={`restricoes-no-plano-${pacienteId}`} pacienteId={pacienteId} aoAbrirRestricoes={() => solicitarTrocaAba('restricoes')} />
+      ) : null}
       {abaAtiva === 'plano_alimentar' ? (
         <PlanoAlimentarProfissional
           key={pacienteId}
