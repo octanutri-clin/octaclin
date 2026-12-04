@@ -1,3 +1,4 @@
+import { ValidarPreviaEditorDto } from '../aplicacao/dto-validacao-editor';
 import {
   Body,
   Controller,
@@ -26,6 +27,8 @@ import {
   AtualizarQuestionarioDto,
   AtualizarPerguntaDto,
   CriarAgendamentoQuestionarioDto,
+  ListarAgendamentosQuestionarioDto,
+  ComandarAgendamentoQuestionarioDto,
   CriarCategoriaPerguntaDto,
   CriarEnvioQuestionarioManualDto,
   CriarEnviosQuestionarioLoteDto,
@@ -168,6 +171,21 @@ export class ControladorQuestionarios {
       status: dados.status
     });
     return questionario;
+  }
+
+  @Get('questionarios/:id/validacao')
+  @Permissoes('questionarios.gerenciar')
+  @Header('Cache-Control', 'private, no-store')
+  obterVersaoEditor(@UsuarioAtual() usuario: UsuarioAutenticado, @Param('id', ParseUUIDPipe) id: string) {
+    return this.servicoQuestionarios.obterVersaoEditor(usuario.tenantId, id, usuario);
+  }
+
+  @Post('questionarios/:id/validacao')
+  @HttpCode(200)
+  @Permissoes('questionarios.gerenciar')
+  @Header('Cache-Control', 'private, no-store')
+  validarPreviaEditor(@UsuarioAtual() usuario: UsuarioAutenticado, @Param('id', ParseUUIDPipe) id: string, @Body() dados: ValidarPreviaEditorDto) {
+    return this.servicoQuestionarios.validarPreviaEditor(usuario.tenantId, id, dados, usuario);
   }
 
   @Post('questionarios/:id/duplicar')
@@ -332,6 +350,15 @@ export class ControladorQuestionarios {
     return this.servicoQuestionarios.listarRespostasQuestionario(usuario.tenantId, id, usuario);
   }
 
+  @Get('questionarios/:id/respostas/:respostaId/completude')
+  @Header('Cache-Control', 'private, no-store')
+  async obterCompletudeHistorica(@UsuarioAtual() usuario: UsuarioAutenticado, @Req() requisicao: Request,
+    @Param('id', ParseUUIDPipe) id: string, @Param('respostaId', ParseUUIDPipe) respostaId: string) {
+    const detalhe = await this.servicoQuestionarios.obterCompletudeHistorica(usuario.tenantId, id, respostaId, usuario);
+    await this.registrarAuditoria(usuario, requisicao, 'questionarios.resposta.visualizar', 'envio_questionario', detalhe.envioId, {});
+    return detalhe;
+  }
+
   @Get('questionarios/:id/respostas/exportar.csv')
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="octaclin-respostas-formulario.csv"')
@@ -448,13 +475,31 @@ export class ControladorQuestionarios {
     @Req() requisicao: Request,
     @Body() dados: CriarAgendamentoQuestionarioDto
   ) {
-    const agendamento = await this.servicoQuestionarios.criarAgendamento(usuario.tenantId, dados, usuario);
-    await this.registrarAuditoria(usuario, requisicao, 'questionarios.agendamento.criar', 'agendamento_questionario', agendamento.id, {
-      questionarioId: dados.questionarioId,
-      pacienteId: dados.pacienteId,
-      timezone: dados.timezone
-    });
-    return agendamento;
+    return this.servicoQuestionarios.criarAgendamento(usuario.tenantId, dados, usuario);
+  }
+
+  @Get('questionarios/:id/agendamentos')
+  @Header('Cache-Control', 'private, no-store')
+  @Permissoes('questionarios.gerenciar')
+  async listarAgendamentos(
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Param('id',new ParseUUIDPipe()) questionarioId: string,
+    @Query() filtro: ListarAgendamentosQuestionarioDto,
+  ) {
+    return this.servicoQuestionarios.listarAgendamentos(usuario.tenantId,questionarioId,filtro.pacienteId,filtro.pagina,usuario);
+  }
+
+  @Post('questionarios/:id/agendamentos/:agendamentoId/comandos')
+  @Header('Cache-Control', 'private, no-store')
+  @Permissoes('questionarios.gerenciar')
+  async comandarAgendamento(
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Param('id',new ParseUUIDPipe()) questionarioId: string,
+    @Param('agendamentoId',new ParseUUIDPipe()) agendamentoId: string,
+    @Body() dados: ComandarAgendamentoQuestionarioDto,
+  ) {
+    return this.servicoQuestionarios.comandarAgendamento(usuario.tenantId,questionarioId,dados.pacienteId,
+      agendamentoId,dados.acao,dados.revisaoEsperada,dados.confirmar,usuario);
   }
 
   private registrarAuditoria(

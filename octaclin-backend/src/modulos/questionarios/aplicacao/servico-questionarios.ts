@@ -1,9 +1,18 @@
+import { revalidarAtorQuestionarios } from './acesso-questionarios';
+import { autorizarContextoAgendamento, projetarAgendamento } from './acesso-agendamento';
+import { AcaoAgendamento, planejarComandoAgendamento } from '../dominio/estado-agendamento';
+import { registrarAuditoriaNaTransacao } from '../../../infraestrutura/auditoria/servico-auditoria';
+import { resumirRespostas } from './resumo-respostas';
+import { calcularCompletudeHistorica, completudeDesconhecida } from '../dominio/completude-historica';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
+import { ValidarPreviaEditorDto, ProblemaEditor } from './dto-validacao-editor';
 import { BadRequestException, ConflictException, GoneException, Injectable, NotFoundException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
-import { EntityManager, ILike, In, IsNull, LessThanOrEqual } from 'typeorm';
-import { CronExpressionParser } from 'cron-parser';
+import { EntityManager, ILike, In, IsNull, LessThanOrEqual, Not } from 'typeorm';
+import { resolverProximaExecucao } from '../dominio/proxima-execucao';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
-import { montarCsv } from '../../../infraestrutura/exportacao/csv';
+import { formatarCsvRespostas } from './csv-respostas';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { obterSegredoFormularioPublico } from '../../../infraestrutura/seguranca/segredo-formulario-publico';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
@@ -438,6 +447,49 @@ export class ServicoQuestionarios {
     });
   }
 
+  async obterVersaoEditor(tenantId: string, questionarioId: string, usuario: UsuarioAutenticado) {
+    return this.executorTenant.executar(tenantId, async gerenciador => {
+      const q = await this.garantirQuestionarioDoProfissional(gerenciador, tenantId, questionarioId, usuario, 'pessimistic_read');
+      return { versao: q.versao };
+    });
+  }
+
+  async validarPreviaEditor(tenantId: string, questionarioId: string, dados: ValidarPreviaEditorDto, usuario: UsuarioAutenticado) {
+    return this.executorTenant.executar(tenantId, async gerenciador => {
+      // Escritores do questionário usam FOR UPDATE; a prévia mantém a leitura coerente.
+      const q = await this.garantirQuestionarioDoProfissional(gerenciador, tenantId, questionarioId, usuario, 'pessimistic_read');
+      if (q.versao !== dados.versaoEsperada) throw new ConflictException('O questionário mudou. Confira a versão salva novamente, preservando suas edições locais.');
+      const perguntas = await this.listarPerguntasComOpcoesPorQuestionario(gerenciador, tenantId, questionarioId);
+      const edicoes = new Map(dados.perguntas.map(item => [item.id, item.dados]));
+      if (edicoes.size !== dados.perguntas.length || [...edicoes.keys()].some(id => !perguntas.some(p => p.id === id))) {
+        throw new BadRequestException('Uma edição não pertence ao questionário disponível.');
+      }
+      const problemas: ProblemaEditor[] = [];
+      if (!dados.titulo.trim()) problemas.push({ campo: 'titulo', codigo: 'titulo_ausente' });
+      for (const salva of perguntas) {
+        const p = { ...salva, ...(edicoes.get(salva.id) ?? {}) };
+        const adicionar = (campo: ProblemaEditor['campo'], codigo: ProblemaEditor['codigo']) => problemas.push({ perguntaId: salva.id, campo, codigo });
+        if (typeof p.enunciado !== 'string' || !p.enunciado.trim()) adicionar('enunciado', 'enunciado_ausente');
+        const entrada = plainToInstance(AtualizarPerguntaDto, {
+          categoriaId: p.categoriaId, tipo: p.tipo, enunciado: p.enunciado,
+          peso: p.peso === null || p.peso === undefined ? NaN : Number(p.peso),
+          obrigatoria: p.obrigatoria, chaveClinica: p.chaveClinica, visivelBiblioteca: p.visivelBiblioteca,
+          configuracao: p.configuracao, opcoes: (p.opcoes ?? []).map(o => ({ rotulo: o.rotulo, valor: o.valor, imagemUrl: o.imagemUrl }))
+        });
+        for (const erro of validateSync(entrada, { whitelist: true, forbidNonWhitelisted: true })) {
+          const campo = ['peso', 'categoriaId', 'tipo', 'configuracao', 'opcoes'].includes(erro.property) ? erro.property as ProblemaEditor['campo'] : 'dados';
+          adicionar(campo, 'dados_invalidos');
+        }
+        try { this.validarOpcoes(p.tipo, p.opcoes); }
+        catch (erro) { if (!(erro instanceof BadRequestException)) throw erro; adicionar('opcoes', 'opcoes_insuficientes'); }
+        if (p.configuracao === null || typeof p.configuracao !== 'object' || Array.isArray(p.configuracao)) adicionar('configuracao', 'configuracao_invalida');
+        else try { normalizarConfiguracaoPergunta(p.tipo, p.configuracao); }
+        catch (erro) { if (!(erro instanceof BadRequestException)) throw erro; adicionar('configuracao', 'configuracao_invalida'); }
+      }
+      return { versao: q.versao, problemas };
+    });
+  }
+
   async adicionarPergunta(
     tenantId: string,
     questionarioId: string,
@@ -690,33 +742,51 @@ export class ServicoQuestionarios {
     });
   }
 
-  async criarAgendamento(
-    tenantId: string,
-    dados: CriarAgendamentoQuestionarioDto,
-    usuario: UsuarioAutenticado
-  ): Promise<AgendamentoQuestionarioOrm> {
-    if (!dados.regraCron && !dados.dataFixa) {
-      throw new BadRequestException('Informe regraCron ou dataFixa.');
-    }
+  async criarAgendamento(tenantId: string, dados: CriarAgendamentoQuestionarioDto, usuario: UsuarioAutenticado) {
+    if (!dados.regraCron && !dados.dataFixa) throw new BadRequestException('Informe regraCron ou dataFixa.');
+    return this.executarComandoCopia(tenantId, async (m) => {
+      await autorizarContextoAgendamento(m, tenantId, dados.questionarioId, dados.pacienteId, usuario.usuarioId, usuario);
+      // Relógio depois dos locks: nunca iniciar uma execução única já vencida.
+      const agora = new Date();
+      const timezone = dados.timezone ?? 'America/Sao_Paulo';
+      const proximaExecucaoEm = this.calcularProximaExecucao(dados.regraCron, dados.dataFixa, timezone, agora);
+      if (!Number.isFinite(proximaExecucaoEm.getTime()) || proximaExecucaoEm <= agora) throw new BadRequestException('Informe uma ocorrência futura.');
+      const repo = m.getRepository(AgendamentoQuestionarioOrm);
+      const a = await repo.save(repo.create({tenantId,questionarioId:dados.questionarioId,pacienteId:dados.pacienteId,
+        regraCron:dados.regraCron,dataFixa:dados.dataFixa ? new Date(dados.dataFixa) : undefined,
+        timezone,ativo:true,proximaExecucaoEm,revisao:1,autorizadoPorUsuarioId:usuario.usuarioId}));
+      await registrarAuditoriaNaTransacao(m,{tenantId,usuarioId:usuario.usuarioId,acao:'questionarios.agendamento.criar',recursoTipo:'agendamento_questionario',recursoId:a.id});
+      return projetarAgendamento(a);
+    });
+  }
 
-    const proximaExecucaoEm = this.calcularProximaExecucao(dados.regraCron, dados.dataFixa, dados.timezone);
+  async listarAgendamentos(tenantId: string, questionarioId: string, pacienteId: string, pagina: number, usuario: UsuarioAutenticado) {
+    if (!Number.isSafeInteger(pagina) || pagina < 1 || pagina > 10000) throw new BadRequestException('Página inválida.');
+    return this.executarComandoCopia(tenantId, async m => {
+      await autorizarContextoAgendamento(m,tenantId,questionarioId,pacienteId,usuario.usuarioId,usuario);
+      const lista = await m.getRepository(AgendamentoQuestionarioOrm).find({where:{tenantId,questionarioId,pacienteId},
+        order:{criadoEm:'DESC',id:'DESC'},take:26,skip:(pagina-1)*25});
+      return {itens:lista.slice(0,25).map(projetarAgendamento),pagina,temMais:lista.length>25};
+    });
+  }
 
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirQuestionarioDoProfissional(gerenciador, tenantId, dados.questionarioId, usuario);
-      await this.garantirPacienteAtivoDoProfissional(gerenciador, tenantId, dados.pacienteId, usuario);
-
-      return gerenciador.getRepository(AgendamentoQuestionarioOrm).save(
-        gerenciador.getRepository(AgendamentoQuestionarioOrm).create({
-          tenantId,
-          questionarioId: dados.questionarioId,
-          pacienteId: dados.pacienteId,
-          regraCron: dados.regraCron,
-          dataFixa: dados.dataFixa ? new Date(dados.dataFixa) : undefined,
-          timezone: dados.timezone ?? 'America/Sao_Paulo',
-          ativo: true,
-          proximaExecucaoEm
-        })
-      );
+  async comandarAgendamento(tenantId: string, questionarioId: string, pacienteId: string, agendamentoId: string,
+    acao: AcaoAgendamento, revisaoEsperada: number, confirmar: boolean, usuario: UsuarioAutenticado) {
+    if (confirmar !== true) throw new BadRequestException('Confirme explicitamente a operação.');
+    return this.executarComandoCopia(tenantId, async m => {
+      await autorizarContextoAgendamento(m,tenantId,questionarioId,pacienteId,usuario.usuarioId,usuario);
+      const repo=m.getRepository(AgendamentoQuestionarioOrm);
+      const a=await repo.findOne({where:{id:agendamentoId,tenantId,questionarioId,pacienteId},lock:{mode:'pessimistic_write'}});
+      if (!a) throw new NotFoundException('Agendamento não disponível.');
+      const novo=planejarComandoAgendamento(a,acao,revisaoEsperada,usuario.usuarioId,new Date());
+      // A espera pela agenda pode ultrapassar a validade da sessão; não reler fora de ordem.
+      const sessao=await m.getRepository(SessaoUsuarioOrm).findOne({where:{id:usuario.sessaoId,tenantId,usuarioId:usuario.usuarioId},select:{id:true,expiraEm:true}});
+      if (!sessao || sessao.expiraEm.getTime()<=Date.now()) throw new UnauthorizedException('Sessão encerrada.');
+      const {affected}=await repo.update({id:a.id,tenantId,revisao:revisaoEsperada},{ativo:novo.ativo,pausadoEm:novo.pausadoEm,
+        proximaExecucaoEm:novo.proximaExecucaoEm,autorizadoPorUsuarioId:novo.autorizadoPorUsuarioId,revisao:novo.revisao});
+      if(affected!==1)throw new ConflictException('Agendamento alterado. Confira e confirme novamente.');
+      await registrarAuditoriaNaTransacao(m,{tenantId,usuarioId:usuario.usuarioId,acao:`questionarios.agendamento.${acao}`,recursoTipo:'agendamento_questionario',recursoId:a.id});
+      return projetarAgendamento(novo);
     });
   }
 
@@ -871,6 +941,74 @@ export class ServicoQuestionarios {
     });
   }
 
+  async obterCompletudeHistorica(tenantId: string, questionarioId: string, respostaId: string, usuario: UsuarioAutenticado) {
+    return this.executorTenant.executar(tenantId, async gerenciador => {
+      const { resposta, envio, valores } = await this.lerRespostaHistoricaAutorizada(gerenciador, tenantId, questionarioId, respostaId, usuario);
+      let completude = calcularCompletudeHistorica(envio.snapshotEstrutura, valores, valor => this.valorPreenchido(valor));
+      if (completude.estado === 'disponivel') {
+        // Leitura factual de presença, não revalidação clínica de uma submissão antiga.
+        if (!envio.snapshotEstrutura!.perguntas.every(p => validarTipoPergunta(p.tipo))) {
+          completude = completudeDesconhecida('snapshot_invalido');
+        } else if (!valores.every(({ valor }) => valor === null || valor === undefined ||
+          typeof valor === 'string' || typeof valor === 'boolean' ||
+          (typeof valor === 'number' && Number.isFinite(valor)) ||
+          (Array.isArray(valor) && valor.every(item => typeof item === 'string')))) {
+          completude = completudeDesconhecida('respostas_incompativeis');
+        }
+      }
+      return { respostaId: resposta.id, envioId: envio.id, completude };
+    });
+  }
+
+  private async lerRespostaHistoricaAutorizada(gerenciador: EntityManager, tenantId: string, questionarioId: string, respostaId: string, usuario: UsuarioAutenticado) {
+    // Ordem global: questionário → paciente → envio. Autorizar antes do snapshot/valores.
+    await this.garantirQuestionarioDoProfissional(gerenciador, tenantId, questionarioId, usuario, 'pessimistic_read');
+    const resposta = await gerenciador.getRepository(RespostaCheckinOrm).findOne({
+      where: { id: respostaId, tenantId },
+      select: { id: true, pacienteId: true, envioQuestionarioId: true, finalizadoEm: true }
+    });
+    // A data histórica é opcional: a conclusão é comprovada pelo envio respondido abaixo.
+    if (!resposta) throw new NotFoundException('Resposta indisponível.');
+    const paciente = await this.garantirPacienteAtivoDoProfissional(gerenciador, tenantId, resposta.pacienteId, usuario, 'pessimistic_read', true);
+    if (paciente.statusCicloVida === 'DELETED' || paciente.statusCicloVida === 'DELETION_PENDING') throw new NotFoundException('Resposta indisponível.');
+    const envio = await gerenciador.getRepository(EnvioQuestionarioOrm).findOne({
+      where: { id: resposta.envioQuestionarioId, tenantId, questionarioId, pacienteId: paciente.id, status: 'respondido' },
+      select: { id: true, snapshotEstrutura: true }, lock: { mode: 'pessimistic_read' }
+    });
+    if (!envio) throw new NotFoundException('Resposta indisponível.');
+    const valores = await gerenciador.getRepository(RespostaValorOrm).find({
+      where: { tenantId, respostaCheckinId: resposta.id }, select: { perguntaId: true, valor: true }
+    });
+    return { resposta, envio, valores };
+  }
+
+  /** Internal transaction boundary for bounded readers. Authorization is never conveyed by a cursor. */
+  async lerQuestionarioAutorizado<T>(tenantId: string, questionarioId: string, usuario: UsuarioAutenticado,
+    ler: (gerenciador: EntityManager, profissionalId: string | undefined, sessaoExpiraEm?:Date) => Promise<T>, sessaoAtual=false): Promise<T> {
+    return this.executorTenant.executar(tenantId, async gerenciador => {
+      let metadado:Pick<QuestionarioOrm,'id'|'profissionalId'>|null=null;
+      let sessaoExpiraEm:Date|undefined;
+      if(sessaoAtual){
+        // Metadata mínima enquanto espera. Só depois resolver identidade atual e conteúdo.
+        metadado=await gerenciador.getRepository(QuestionarioOrm).findOne({where:{id:questionarioId,tenantId},
+          select:{id:true,profissionalId:true},lock:{mode:'pessimistic_read'}});
+        if(!metadado)throw new NotFoundException('Questionário indisponível.');
+        ({sessaoExpiraEm}=await revalidarAtorQuestionarios(gerenciador,tenantId,usuario.usuarioId,'questionarios.ler',usuario));
+      }else await this.garantirQuestionarioDoProfissional(gerenciador, tenantId, questionarioId, usuario, 'pessimistic_read');
+      const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
+      if (profissionalId) {
+        const profissional = await gerenciador.getRepository(ProfissionalOrm).findOne({
+          where: {id: profissionalId, tenantId, usuarioId: usuario.usuarioId, arquivadoEm: IsNull()},
+          select: {id: true}, lock: {mode: 'pessimistic_read'}
+        });
+        if (!profissional || (metadado && metadado.profissionalId!==profissionalId)) throw new NotFoundException('Questionário indisponível.');
+      }
+      const resultado=await ler(gerenciador, profissionalId,sessaoExpiraEm);
+      if(sessaoExpiraEm&&sessaoExpiraEm.getTime()<=Date.now())throw new UnauthorizedException('Sessão encerrada.');
+      return resultado;
+    });
+  }
+
   async listarRespostasQuestionario(
     tenantId: string,
     questionarioId: string,
@@ -977,30 +1115,7 @@ export class ServicoQuestionarios {
     }
     const respostas = await this.listarRespostasQuestionario(tenantId, questionarioId, usuario, ids);
 
-    const enunciadoPorPergunta = new Map<string, string>();
-    respostas.forEach((resposta) =>
-      resposta.respostas.forEach((item) => {
-        if (!enunciadoPorPergunta.has(item.perguntaId)) enunciadoPorPergunta.set(item.perguntaId, item.enunciado);
-      })
-    );
-    const perguntasIds = [...enunciadoPorPergunta.keys()];
-
-    return montarCsv(
-      ['respostaId', 'pacienteId', 'finalizadoEm', ...perguntasIds.map((id) => enunciadoPorPergunta.get(id) ?? id)],
-      respostas.map((resposta) => {
-        const valores = new Map(resposta.respostas.map((item) => [item.perguntaId, item.valor]));
-        return [
-          resposta.respostaId,
-          resposta.pacienteId,
-          resposta.finalizadoEm?.toISOString() ?? '',
-          ...perguntasIds.map((id) => {
-            const valor = valores.get(id);
-            if (valor === undefined || valor === null) return '';
-            return typeof valor === 'object' ? JSON.stringify(valor) : valor;
-          })
-        ];
-      })
-    );
+    return formatarCsvRespostas(respostas);
   }
 
   async obterLeituraClinicaQuestionario(
@@ -1014,85 +1129,7 @@ export class ServicoQuestionarios {
     const perguntas = await this.executorTenant.executar(tenantId, async (gerenciador) =>
       gerenciador.getRepository(PerguntaOrm).find({ where: { tenantId, questionarioId }, order: { ordem: 'ASC' } })
     );
-    const pacientesPorId = new Map<
-      string,
-      {
-        pacienteId: string;
-        totalRespostas: number;
-        totalValoresRespondidos: number;
-        ultimaRespostaEm?: Date;
-      }
-    >();
-    const valoresPorPergunta = new Map<string, { valor: unknown; finalizadoEm?: Date }[]>();
-    let totalValoresRespondidos = 0;
-
-    respostasFiltradas.forEach((resposta) => {
-      totalValoresRespondidos += resposta.totalRespostas;
-      const paciente = pacientesPorId.get(resposta.pacienteId) ?? {
-        pacienteId: resposta.pacienteId,
-        totalRespostas: 0,
-        totalValoresRespondidos: 0,
-        ultimaRespostaEm: resposta.finalizadoEm
-      };
-      paciente.totalRespostas += 1;
-      paciente.totalValoresRespondidos += resposta.totalRespostas;
-      if ((resposta.finalizadoEm?.getTime() ?? 0) > (paciente.ultimaRespostaEm?.getTime() ?? 0)) {
-        paciente.ultimaRespostaEm = resposta.finalizadoEm;
-      }
-      pacientesPorId.set(resposta.pacienteId, paciente);
-
-      resposta.respostas.forEach((item) => {
-        const valores = valoresPorPergunta.get(item.perguntaId) ?? [];
-        valores.push({ valor: item.valor, finalizadoEm: resposta.finalizadoEm });
-        valoresPorPergunta.set(item.perguntaId, valores);
-      });
-    });
-
-    const pacientes = Array.from(pacientesPorId.values())
-      .sort((a, b) => (b.ultimaRespostaEm?.getTime() ?? 0) - (a.ultimaRespostaEm?.getTime() ?? 0))
-      .map((paciente) => ({
-        ...paciente,
-        mediaRespostasPorEnvio: this.arredondarMedia(paciente.totalValoresRespondidos, paciente.totalRespostas)
-      }));
-
-    const perguntasAgregadas = perguntas.map((pergunta) => {
-      const valores = valoresPorPergunta.get(pergunta.id) ?? [];
-      const permiteMediaNumerica = pergunta.tipo === 'metrica' || pergunta.tipo === 'linear' || pergunta.tipo === 'likert';
-      const numericos = permiteMediaNumerica ? valores.map((item) => Number(item.valor)).filter((valor) => Number.isFinite(valor)) : [];
-      const totalSim = valores.filter((item) => item.valor === true).length;
-      const totalNao = valores.filter((item) => item.valor === false).length;
-
-      return {
-        perguntaId: pergunta.id,
-        enunciado: pergunta.enunciado,
-        tipo: pergunta.tipo,
-        totalRespostas: valores.length,
-        totalSim: pergunta.tipo === 'sim_nao' ? totalSim : undefined,
-        totalNao: pergunta.tipo === 'sim_nao' ? totalNao : undefined,
-        mediaNumerica: numericos.length ? this.arredondarMedia(numericos.reduce((total, valor) => total + valor, 0), numericos.length) : undefined,
-        textosRecentes: valores
-          .filter((item) => typeof item.valor === 'string' && item.valor.trim())
-          .sort((a, b) => (b.finalizadoEm?.getTime() ?? 0) - (a.finalizadoEm?.getTime() ?? 0))
-          .slice(0, 3)
-          .map((item) => String(item.valor)),
-        distribuicao: this.montarDistribuicao(valores.map((item) => item.valor))
-      };
-    });
-
-    return {
-      questionarioId,
-      filtroPacienteId: filtros.pacienteId,
-      resumo: {
-        totalRespostas: respostasFiltradas.length,
-        totalPacientes: pacientes.length,
-        totalPerguntas: perguntas.length,
-        mediaRespostasPorEnvio: this.arredondarMedia(totalValoresRespondidos, respostasFiltradas.length),
-        ultimaRespostaEm: respostasFiltradas[0]?.finalizadoEm
-      },
-      pacientes,
-      perguntas: perguntasAgregadas,
-      respostas: respostasFiltradas
-    };
+    return resumirRespostas(questionarioId, respostasFiltradas, perguntas, filtros.pacienteId);
   }
 
   async obterMatrizLongitudinalRespostas(
@@ -1317,27 +1354,6 @@ export class ServicoQuestionarios {
     return Math.round((total / divisor) * 100) / 100;
   }
 
-  private montarDistribuicao(valores: unknown[]): { valor: string; total: number }[] {
-    const contagem = new Map<string, number>();
-    valores.forEach((valor) => {
-      const itens = Array.isArray(valor) ? valor : [valor];
-      itens.forEach((item) => {
-        const chave = this.valorDistribuicao(item);
-        contagem.set(chave, (contagem.get(chave) ?? 0) + 1);
-      });
-    });
-    return Array.from(contagem.entries())
-      .map(([valor, total]) => ({ valor, total }))
-      .sort((a, b) => b.total - a.total || a.valor.localeCompare(b.valor));
-  }
-
-  private valorDistribuicao(valor: unknown): string {
-    if (valor === true) return 'Sim';
-    if (valor === false) return 'Nao';
-    if (valor === null || valor === undefined || valor === '') return 'Sem resposta';
-    if (typeof valor === 'object') return JSON.stringify(valor);
-    return String(valor);
-  }
 
   gerarTokenFormularioPaciente(tenantId: string, envioId: string): string {
     const assinatura = this.assinarTokenFormulario(tenantId, envioId);
@@ -1535,86 +1551,69 @@ export class ServicoQuestionarios {
   }
 
   async processarAgendamentosVencidos(tenantId: string, agora = new Date()): Promise<number> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const repositorioEnvios = gerenciador.getRepository(EnvioQuestionarioOrm);
-      const enviosExpirados = await repositorioEnvios.find({
-        where: {
-          tenantId,
-          status: In(['pendente', 'enviado']),
-          expiraEm: LessThanOrEqual(agora)
-        }
-      });
-      for (const envio of enviosExpirados) {
-        envio.status = 'expirado';
-        envio.respostasRascunho = undefined;
-        envio.rascunhoAtualizadoEm = undefined;
-        envio.rascunhoVersao = 0;
-      }
-      if (enviosExpirados.length) await repositorioEnvios.save(enviosExpirados);
-
-      const agendamentos = await gerenciador.getRepository(AgendamentoQuestionarioOrm).find({
-        where: {
-          tenantId,
-          ativo: true,
-          proximaExecucaoEm: LessThanOrEqual(agora)
-        }
-      });
-
-      let totalEnvios = 0;
-      agendamentos.sort((a, b) => a.questionarioId < b.questionarioId ? -1 : a.questionarioId > b.questionarioId ? 1 : 0);
-      for (const agendamento of agendamentos) {
-        const questionario = await gerenciador.getRepository(QuestionarioOrm).findOne({
-          where: { id: agendamento.questionarioId, tenantId }, lock: { mode: 'pessimistic_read' }
-        });
-        const snapshotEstrutura = questionario
-          ? await this.capturarSnapshotEstruturaQuestionario(gerenciador, tenantId, questionario)
-          : undefined;
-        const paciente = agendamento.pacienteId
-          ? await gerenciador.getRepository(PacienteOrm).findOne({
-              where: { id: agendamento.pacienteId, tenantId, arquivadoEm: IsNull() }
-            })
-          : null;
-
-        if (paciente) {
-          await gerenciador.getRepository(EnvioQuestionarioOrm).save(
-            gerenciador.getRepository(EnvioQuestionarioOrm).create({
-              tenantId,
-              questionarioId: agendamento.questionarioId,
-              pacienteId: paciente.id,
-              agendamentoId: agendamento.id,
-              status: 'pendente',
-              snapshotEstrutura
-            })
-          );
-          totalEnvios += 1;
-        }
-
-        agendamento.ultimaExecucaoEm = agora;
-        agendamento.proximaExecucaoEm = agendamento.regraCron
-          ? this.calcularProximaExecucao(agendamento.regraCron, undefined, agendamento.timezone, agora)
-          : undefined;
-        agendamento.ativo = Boolean(agendamento.regraCron && paciente);
-        await gerenciador.getRepository(AgendamentoQuestionarioOrm).save(agendamento);
-      }
-
-      return totalEnvios;
+    // Expiração independente: não segurar locks de envios enquanto adquire os de geração.
+    await this.executorTenant.executar(tenantId, async m => {
+      const repo=m.getRepository(EnvioQuestionarioOrm);
+      const expirados=await repo.find({where:{tenantId,status:In(['pendente','enviado']),expiraEm:LessThanOrEqual(agora)}});
+      for(const envio of expirados){envio.status='expirado';envio.respostasRascunho=undefined;envio.rascunhoAtualizadoEm=undefined;envio.rascunhoVersao=0;}
+      if(expirados.length)await repo.save(expirados);
     });
+    const candidatos=await this.executorTenant.executar(tenantId,m=>m.getRepository(AgendamentoQuestionarioOrm).find({
+      where:{tenantId,ativo:true,autorizadoPorUsuarioId:Not(IsNull()),pacienteId:Not(IsNull()),proximaExecucaoEm:LessThanOrEqual(agora)},
+      select:{id:true,questionarioId:true,pacienteId:true,autorizadoPorUsuarioId:true,revisao:true},
+      order:{proximaExecucaoEm:'ASC',id:'ASC'},take:100,
+    }));
+    let total=0;
+    for(const candidato of candidatos){
+      // Legados não têm autoridade presumida. Nenhum envio/link anterior é alterado.
+      if(!candidato.autorizadoPorUsuarioId || !candidato.pacienteId)continue;
+      try{
+        total+=await this.executorTenant.executar(tenantId,async m=>{
+          await autorizarContextoAgendamento(m,tenantId,candidato.questionarioId,candidato.pacienteId!,candidato.autorizadoPorUsuarioId!);
+          const repo=m.getRepository(AgendamentoQuestionarioOrm);
+          const a=await repo.findOne({where:{id:candidato.id,tenantId},lock:{mode:'pessimistic_write'}});
+          // Releitura depois da espera é obrigatória; candidato não é autorização nem reserva.
+          if(!a || a.revisao!==candidato.revisao || a.questionarioId!==candidato.questionarioId || a.pacienteId!==candidato.pacienteId
+            || a.autorizadoPorUsuarioId!==candidato.autorizadoPorUsuarioId || !a.ativo || a.pausadoEm
+            || !a.proximaExecucaoEm || a.proximaExecucaoEm>agora)return 0;
+          if(a.revisao>=2147483647)throw new ConflictException('Revisão de agendamento esgotada.');
+          const q=await m.getRepository(QuestionarioOrm).findOne({where:{id:a.questionarioId,tenantId}});
+          if(!q)return 0;
+          const snapshotEstrutura=await this.capturarSnapshotEstruturaQuestionario(m,tenantId,q);
+          const envios=m.getRepository(EnvioQuestionarioOrm);
+          await envios.save(envios.create({tenantId,questionarioId:a.questionarioId,pacienteId:a.pacienteId,
+            agendamentoId:a.id,status:'pendente',snapshotEstrutura}));
+          const efetivadaEm=new Date(Math.max(agora.getTime(),Date.now()));
+          const proxima=a.regraCron ? this.calcularProximaExecucao(a.regraCron,undefined,a.timezone,efetivadaEm) : null;
+          const {affected}=await repo.update({id:a.id,tenantId,revisao:a.revisao},{ultimaExecucaoEm:efetivadaEm,
+            proximaExecucaoEm:proxima,ativo:!!proxima,revisao:a.revisao+1});
+          if(affected!==1)throw new ConflictException('Agendamento alterado.');
+          await registrarAuditoriaNaTransacao(m,{tenantId,usuarioId:a.autorizadoPorUsuarioId!,acao:'questionarios.agendamento.gerar',recursoTipo:'agendamento_questionario',recursoId:a.id});
+          return 1;
+        });
+      }catch(erro){
+        if(erro instanceof UnauthorizedException || erro instanceof ForbiddenException || erro instanceof NotFoundException){
+          // Invalidar apenas a autorização atual do candidato exato. Evita que agendas
+          // bloqueadas ocupem indefinidamente o lote; uma reconfirmação concorrente vence pelo CAS.
+          await this.executorTenant.executar(tenantId,async m=>{
+            const r=await m.getRepository(AgendamentoQuestionarioOrm).update({id:candidato.id,tenantId,
+              revisao:candidato.revisao,autorizadoPorUsuarioId:candidato.autorizadoPorUsuarioId!},
+              {autorizadoPorUsuarioId:null,revisao:candidato.revisao+1});
+            if(r.affected===1)await registrarAuditoriaNaTransacao(m,{tenantId,acao:'questionarios.agendamento.invalidar_autorizacao',recursoTipo:'agendamento_questionario',recursoId:candidato.id});
+          });
+          continue;
+        }
+        const codigo=(erro as {code?:string;driverError?:{code?:string}})?.driverError?.code??(erro as {code?:string})?.code;
+        // Rollback da ocorrência é integral; não repetir cegamente na mesma execução.
+        if(['40P01','40001','55P03'].includes(codigo??''))continue;
+        throw erro;
+      }
+    }
+    return total;
   }
 
-  private calcularProximaExecucao(
-    regraCron?: string,
-    dataFixa?: string,
-    timezone = 'America/Sao_Paulo',
-    base = new Date()
-  ): Date {
-    if (dataFixa) return new Date(dataFixa);
-    if (!regraCron) throw new BadRequestException('Regra cron ausente.');
-
-    try {
-      return CronExpressionParser.parse(regraCron, { currentDate: base, tz: timezone }).next().toDate();
-    } catch {
-      throw new BadRequestException('Regra cron invalida.');
-    }
+  private calcularProximaExecucao(regraCron?:string,dataFixa?:string,timezone='America/Sao_Paulo',base=new Date()):Date {
+    return resolverProximaExecucao(regraCron,dataFixa,timezone,base);
   }
 
   private validarOpcoes(tipo: TipoPergunta, opcoes?: { rotulo: string; valor: string }[], exigirQuandoMultipla = true) {
@@ -1796,7 +1795,7 @@ export class ServicoQuestionarios {
       opcoesPorPergunta.set(opcao.perguntaId, atuais);
     });
 
-    return perguntas.map((pergunta) => Object.assign(pergunta, { opcoes: opcoesPorPergunta.get(pergunta.id) ?? [] }));
+    return perguntas.map((pergunta) => ({ ...pergunta, opcoes: opcoesPorPergunta.get(pergunta.id) ?? [] }));
   }
 
   private async capturarSnapshotEstruturaQuestionario(
@@ -1838,7 +1837,9 @@ export class ServicoQuestionarios {
     gerenciador: EntityManager,
     tenantId: string,
     pacienteId: string,
-    usuario: UsuarioAutenticado
+    usuario: UsuarioAutenticado,
+    trava?: 'pessimistic_read',
+    somenteAutorizacao = false
   ): Promise<PacienteOrm> {
     const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
@@ -1847,7 +1848,9 @@ export class ServicoQuestionarios {
         tenantId,
         arquivadoEm: IsNull(),
         ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {})
-      }
+      },
+      ...(trava ? { lock: { mode: trava } } : {}),
+      ...(somenteAutorizacao ? { select: { id: true, statusCicloVida: true } } : {})
     });
     if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
     return paciente;
