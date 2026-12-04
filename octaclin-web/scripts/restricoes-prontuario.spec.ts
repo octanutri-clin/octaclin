@@ -9,9 +9,11 @@ import {
   projetarAvaliacaoProntuario,
   projetarListaProntuario,
   projetarRegistroProntuario,
+  resumirRestricoesPlano,
   separarRestricoesProntuario,
 } from "../lib/restricoes-prontuario";
 import {
+  TEXTOS_RESTRICOES_PLANO as TP,
   TEXTOS_RESTRICOES_PRONTUARIO as T,
   rotuloEstadoRestricao,
   rotuloGravidade,
@@ -149,4 +151,69 @@ test("C-01 (UX C final da P3): o aviso da rejeição descreve o que o portal mos
     'O paciente não é avisado automaticamente. No portal, ele verá esta informação por 30 dias como "Revisada", sem a sua justificativa. Combine como avisá-lo.',
   );
   assert.doesNotMatch(T.avisoRejeicaoPaciente, /deixa de aparecer/);
+});
+
+// FOOD06 P4-1 (NUX-C6): bloco só de leitura no editor do plano. Mesma leitura e mesma separação da aba.
+test("P4-1: resumo do plano conta igual à aba, ordena por gravidade e situação, nunca corta grave, limita a 5 e nunca lista o que espera conferência", () => {
+  // IDs sintéticos em UUID (a projeção derruba a lista com id fora do formato); o nome do item fica em `alvoDeclarado`.
+  let n = 0;
+  const uuid = () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
+  const c = (nome: string, gravidade: string, sobre: Record<string, unknown> = {}) =>
+    item({ id: uuid(), confirmacao: "confirmada", conteudo: { ...item().conteudo, alvoDeclarado: nome, gravidade }, ...sobre });
+  const itens = [
+    c("leve1", "leve"),
+    c("reav-grave", "grave", { estado: "em_reavaliacao" }),
+    c("grave1", "grave"),
+    c("moderada1", "moderada"),
+    c("sem-gravidade", "nao_informada"),
+    c("grave2", "grave"),
+    item({ id: uuid() }),
+    item({ id: uuid(), origem: "declaracao_paciente" }),
+    c("inativa", "grave", { estado: "inativa" }),
+    c("rejeitada", "grave", { confirmacao: "rejeitada" }),
+    item({ id: uuid(), confirmacao: "confirmada", conteudo: { schemaVersao: 1, natureza: "preferencia", alvo: { tipo: "nao_catalogado" }, alvoDeclarado: "Coentro" } }),
+  ];
+  const lista = projetarListaProntuario({ escopo: "completo", itens })!;
+  const r = resumirRestricoesPlano(lista);
+  const aba = separarRestricoesProntuario(lista.itens);
+  assert.equal(r.paraConferir, aba.pendentes.length);
+  assert.equal(r.paraConferir, 2);
+  assert.equal(r.linhas.length + r.restantes, aba.confirmadas.length + aba.emReavaliacao.length);
+  // NUX-B1: gravidade antes da situação; graves nunca ficam de fora; o resto completa até 5.
+  assert.deepEqual(r.linhas.map((i) => i.conteudo.alvoDeclarado), ["grave1", "grave2", "reav-grave", "moderada1", "leve1"]);
+  assert.equal(r.restantes, 1);
+  assert.ok(r.linhas.every((i) => i.confirmacao !== "pendente" && i.estado !== "inativa" && i.conteudo.natureza !== "preferencia"));
+  assert.equal(r.vazio, false);
+  assert.equal(r.escopo, "completo");
+  const todas = resumirRestricoesPlano(lista, 99).linhas.map((i) => i.conteudo.alvoDeclarado);
+  assert.equal(todas.at(-1), "sem-gravidade");
+  // Mais graves que o limite: todas as graves aparecem; só as não graves ficam em "restantes".
+  const graves = projetarListaProntuario({ escopo: "completo", itens: [c("leve", "leve"), ...Array.from({ length: 6 }, (_, k) => c(`g${k}`, "grave", k === 5 ? { estado: "em_reavaliacao" } : {}))] })!;
+  const rg = resumirRestricoesPlano(graves);
+  assert.deepEqual(rg.linhas.map((i) => i.conteudo.alvoDeclarado), ["g0", "g1", "g2", "g3", "g4", "g5"]);
+  assert.equal(rg.restantes, 1);
+});
+
+test("P4-1: vazio só quando a aba também não mostra nada; só recolhidas ou só para conferir não é vazio", () => {
+  const vazio = resumirRestricoesPlano({ escopo: "completo", itens: [] });
+  assert.deepEqual([vazio.vazio, vazio.linhas.length, vazio.restantes, vazio.paraConferir], [true, 0, 0, 0]);
+  const soPendente = resumirRestricoesPlano(projetarListaProntuario({ escopo: "completo", itens: [item()] })!);
+  assert.deepEqual([soPendente.vazio, soPendente.linhas.length, soPendente.paraConferir], [false, 0, 1]);
+  const soInativa = resumirRestricoesPlano(projetarListaProntuario({ escopo: "autoria", itens: [item({ estado: "inativa" })] })!);
+  assert.deepEqual([soInativa.vazio, soInativa.linhas.length, soInativa.paraConferir, soInativa.escopo], [false, 0, 0, "autoria"]);
+});
+
+test("P4-1: textos do bloco no editor sem promessa de conferência automática", () => {
+  assert.equal(TP.titulo, "Restrições alimentares");
+  assert.equal(TP.abrir, "Abrir restrições");
+  assert.equal(TP.paraConferir(1), "1 informação para conferir. Ela não aparece nesta lista.");
+  assert.equal(TP.paraConferir(3), "3 informações para conferir. Elas não aparecem nesta lista.");
+  assert.equal(TP.mais(1), "E mais 1 restrição, não grave.");
+  assert.equal(TP.mais(4), "E mais 4 restrições, nenhuma grave.");
+  assert.equal(TP.semAtivas, "Ainda não há restrições confirmadas ou em reavaliação.");
+  assert.equal(TP.carregando, "Carregando restrições…");
+  assert.equal(TP.vazioAutoria, "Você não registrou restrições para este paciente. Pode haver registros de outros profissionais que você não vê.");
+  assert.equal(TP.falha, "Não foi possível carregar as restrições agora. Confira a aba Restrições antes de prescrever.");
+  const todos = [TP.titulo, TP.abrir, TP.carregando, TP.paraConferir(2), TP.mais(2), TP.semAtivas, TP.vazioAutoria, TP.falha].join(" ");
+  assert.doesNotMatch(todos, /compat[ií]vel|\bok\b|verificad|seguro|liberad/i);
 });

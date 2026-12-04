@@ -100,6 +100,39 @@ export function separarRestricoesProntuario(itens: RestricaoProntuario[]) {
   };
 }
 
+/**
+ * FOOD06 P4-1 (NUX-C6): resumo só de leitura para o editor do plano. Usa a mesma separação da aba, para a contagem ser a
+ * mesma. Lista confirmadas e em reavaliação ordenadas por gravidade (grave, moderada, leve, não informada ou escolha), depois
+ * confirmadas antes de em reavaliação, depois a ordem da API. As graves nunca ficam de fora (NUX-B1); as demais completam até
+ * `limite`, e o que sobra (nunca grave) vai para `restantes`. O que espera conferência só entra na contagem. `vazio` é o mesmo
+ * critério do texto de ausência da aba (nenhum grupo, nem recolhido).
+ */
+export interface ResumoRestricoesPlano {
+  escopo: ListaProntuario["escopo"];
+  linhas: RestricaoProntuario[];
+  restantes: number;
+  paraConferir: number;
+  vazio: boolean;
+}
+const PESO_GRAVIDADE: Readonly<Record<string, number>> = Object.freeze({ grave: 0, moderada: 1, leve: 2 });
+const pesoGravidade = (i: RestricaoProntuario) => PESO_GRAVIDADE[i.conteudo.gravidade ?? ""] ?? 3;
+export function resumirRestricoesPlano(lista: ListaProntuario, limite = 5): ResumoRestricoesPlano {
+  const s = separarRestricoesProntuario(lista.itens);
+  const ativas = [...s.confirmadas.map((i) => ({ i, situacao: 0 })), ...s.emReavaliacao.map((i) => ({ i, situacao: 1 }))]
+    .map((x, posicao) => ({ ...x, posicao }))
+    .sort((a, b) => pesoGravidade(a.i) - pesoGravidade(b.i) || a.situacao - b.situacao || a.posicao - b.posicao)
+    .map((x) => x.i);
+  const graves = ativas.filter((i) => pesoGravidade(i) === 0).length;
+  const mostradas = Math.max(limite, graves);
+  return {
+    escopo: lista.escopo,
+    linhas: ativas.slice(0, mostradas),
+    restantes: Math.max(0, ativas.length - mostradas),
+    paraConferir: s.pendentes.length,
+    vazio: s.pendentes.length + s.confirmadas.length + s.emReavaliacao.length + s.recolhidas.length === 0,
+  };
+}
+
 const dataOuNulo = (v: unknown) => v === null || (typeof v === "string" && ISO.test(v));
 export function projetarAvaliacaoProntuario(v: unknown): { avaliacao: AvaliacaoProntuario | null } | null {
   if (!objeto(v) || !("avaliacao" in v)) return null;

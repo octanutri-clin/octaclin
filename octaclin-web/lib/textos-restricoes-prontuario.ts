@@ -249,3 +249,20 @@ export function textoPrazoAvaliacao(p: { tipo: string; dias: number | null }, ve
   if (p.tipo === "vence_em_breve") return `A conferência geral vence em ${p.dias} ${p.dias === 1 ? "dia" : "dias"} (${data(venceEm)}).`;
   return "";
 }
+
+/**
+ * FOOD06 P4-1 (NUX-C6): bloco só de leitura no editor do plano. Textos provisórios (etapa UX A, 2026-12-04), pendentes do
+ * proprietário. Nunca prometem conferência automática nem compatibilidade.
+ */
+export const TEXTOS_RESTRICOES_PLANO = Object.freeze({
+  titulo: "Restrições alimentares",
+  abrir: "Abrir restrições",
+  paraConferir: (n: number) => (n === 1 ? "1 informação para conferir. Ela não aparece nesta lista." : `${n} informações para conferir. Elas não aparecem nesta lista.`),
+  // NUX-B2: as que ficam de fora nunca são graves (resumirRestricoesPlano mostra todas as graves).
+  mais: (n: number) => (n === 1 ? "E mais 1 restrição, não grave." : `E mais ${n} restrições, nenhuma grave.`),
+  // NUX-B3: não começa com "Nenhuma", para não ser lido como ausência.
+  semAtivas: "Ainda não há restrições confirmadas ou em reavaliação.",
+  carregando: "Carregando restrições…",
+  vazioAutoria: "Você não registrou restrições para este paciente. Pode haver registros de outros profissionais que você não vê.",
+  falha: "Não foi possível carregar as restrições agora. Confira a aba Restrições antes de prescrever.",
+});
