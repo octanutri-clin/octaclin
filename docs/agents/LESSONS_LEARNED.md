@@ -315,3 +315,15 @@ aceita só o advisory exato (pacote, faixa e gravidade), sem avisos silenciados 
 **2026-12-18**; o audit imprime `ATENCAO` com o prazo. Publicada a correção, a faixa muda e o gate volta a reprovar,
 exigindo atualizar a dependência; vencido o prazo, também. Exceção nova exige decisão do proprietário, teste e prazo;
 nunca usar `muted` nem afrouxar a regra geral. O app segue NO-GO para distribuição.
+
+## 2026-12-03 — Merge com conflito commitado porque o gate não interrompia o comando
+
+Problema: ao atualizar a branch da P3-11 com a `main`, o conflito em `MATRIZ_CONFIABILIDADE_TESTES.md` foi commitado e enviado
+com os marcadores. `git diff --check` acusou, mas o commit e o push vieram no mesmo comando. Causa: (1) a saída do `git merge`
+foi cortada com `tail`, e só o conflito do BACKLOG ficou visível; (2) os gates eram encadeados com `;`, sem `set -e` nem `&&`;
+(3) `git diff --check` sem argumentos só olha o que não está no índice, e não a branch inteira (linhas em branco no fim de
+arquivos já commitados passaram). Correção: commit seguinte resolvendo o conflito e as linhas em branco, sem reescrever
+histórico. Como evitar: depois de um merge, conferir `git diff --name-only --diff-filter=U` (ou `git grep` dos marcadores)
+antes de commitar; rodar os gates com `set -e` ou `&&` antes de `git commit` e `git push`; antes do push, rodar
+`git diff --check origin/main HEAD`. Controle: só esta rotina manual e o item do template de PR; nenhum job de CI roda
+`git diff --check` hoje (verificado em `.github/` em 2026-12-03). Status do controle: manual.

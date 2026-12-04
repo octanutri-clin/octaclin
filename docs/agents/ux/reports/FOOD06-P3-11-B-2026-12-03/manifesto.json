@@ -1,0 +1,23 @@
+{
+  "etapa": "B (primeira interface utilizável da P3-11)",
+  "base": "41959836 + mudanças não commitadas da branch claude/food06-p3-11-portal-sem-concessao",
+  "data": "2026-12-03",
+  "modalidade": "dois subagentes do runtime desta sessão, um por papel, lendo só o papel (TOML) e o brief",
+  "instancias": "IDs internos do runtime não copiados para o repositório; constam na trilha da sessão",
+  "entrada": "brief.md (descrição textual do comportamento comprovado pelos testes; sem capturas)",
+  "papeis_toml_sha256": {
+    "octaclin-paciente-ux.toml": "a40b1ded5e47739a2710caa5ec9a9a7871b57be7efc11deefaae0515028ff7d7",
+    "octaclin-nutricionista-ux.toml": "6259b40a98e2c49053cbc6adbc0c59d0312b14e191b228ab73de2f2eac53af6d"
+  },
+  "ferramentas_do_revisor": [
+    "leitura do papel",
+    "leitura do brief"
+  ],
+  "limitacoes": "sem tela, sem pessoas, não independente do coordenador; não é validação clínica, jurídica nem R4",
+  "sha256": {
+    "brief.md": "ffc9f6777851fee1ad9fbe54bb0ad7718ac20da8a43c5f5fff43d9f429ad266a",
+    "paciente.md": "9c5fce02d3a3f90de088b290ef752af2f6786bcf64ce4871e78a9e5d35421083",
+    "nutricionista.md": "7a829e7cb5093422fcc84d15c8347b6d6bcebec6d1cbe6465d015cb3debcea24",
+    "consolidado.md": "aeb024e13051cd12dcde76f2eeec11227314e73ada86bd309ce979f286f8059d"
+  }
+}

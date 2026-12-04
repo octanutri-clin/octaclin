@@ -63,7 +63,14 @@ provas: `MATRIZ_CONFIABILIDADE_TESTES.md` (seções FOOD06 P2 e P3).
 5. **NUX-B2 da P3-9 (2026-12-03):** sem a concessão `restricoes.confirmar`, o titular vê na aba só o que ele registrou (Q6), e a
    lista de pendências não aparece; as declarações e os pedidos do portal dos pacientes dele ficam sem ninguém que os veja. Só
    ligar a escrita do portal num tenant em que todo titular com pacientes no portal tenha a concessão (ou depois de um aviso à
-   clínica, no BACKLOG).
+   clínica, no BACKLOG). **Mitigado na P3-11** (`tasks/food06-p3-11.md`): sem a concessão do responsável, o portal não oferece
+   informar nem pedir, mostra o aviso e marca os pendentes; o backend recusa a escrita. A condição continua valendo para que o
+   portal ofereça o envio a todos.
+6. **Aviso à clínica (NUX-A6 da P3-11, aprovado pelo proprietário em 2026-12-03):** antes de ativar, a clínica precisa ser
+   avisada de quais titulares com pacientes no portal estão sem a concessão `restricoes.confirmar` (o aviso em si está no
+   BACKLOG; sem ele, esta condição não está atendida).
+7. **Textos da P3-11** aprovados pelo proprietário em 2026-12-03; "o quanto antes" segue sujeito à validação clínica (ATV-1,
+   ATV-7).
 
 ## Pendências e decisões abertas
 
@@ -118,3 +125,8 @@ Nenhum código mudou; backend, web, Playwright e `test:authz` são NA.
   titular do paciente tem a concessão `restricoes.confirmar`. Sem ela, o portal mostra a lista só para leitura e orienta a falar
   com quem faz o acompanhamento, e o backend recusa a escrita. A condição 5 continua valendo como verificação de implantação.
 - Ordem: #632 → P3-10 → fatia do NUX-B2 → reauditoria do painel de maturidade e dos 29 critérios.
+
+## Decisões do proprietário sobre a P3-11 (2026-12-03)
+
+- Textos do aviso, da nota dos pendentes e da falha ao enviar: aprovados.
+- NUX-A6: aprovado. O aviso à clínica sobre titulares sem a concessão vira condição formal de ativação (condição 6).

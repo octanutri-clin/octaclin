@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, InternalServerErrorException } from '@nestjs/common';
+import { conferenciaPortalDisponivel, exigirConferenciaPortalDisponivel } from './conferencia-portal-disponivel';
 import { isUUID } from 'class-validator';
 import { randomUUID } from 'node:crypto';
 import { In, type EntityManager } from 'typeorm';
@@ -108,7 +109,7 @@ export class ServicoPortalRestricoes {
   }
 
   /** Resumo Q11: restrições visíveis ao paciente (allowlist em `projetarResumoPortal`), sem observação nem dado interno. */
-  async resumo(usuario: UsuarioAutenticado, pacienteId: string): Promise<ResumoPortal> {
+  async resumo(usuario: UsuarioAutenticado, pacienteId: string): Promise<ResumoPortal & { envioDisponivel: boolean }> {
     return this.noPaciente(usuario, [pacienteId], async (g, u, [paciente]) => {
       const linhas = await g.getRepository(RestricaoPacienteOrm).find({
         where: { tenantId: u.tenantId, pacienteId: paciente, estado: In(['ativa', 'em_reavaliacao']), confirmacao: In(['pendente', 'confirmada']) },
@@ -134,9 +135,11 @@ export class ServicoPortalRestricoes {
           conteudo: decifrar(l.id, l.revisao, l.conteudo_criptografado) }))
       ], avaliacao?.situacao === 'sem_restricoes_confirmadas' || avaliacao?.situacao === 'restricoes_registradas'
         ? { confirmadoEm: avaliacao.confirmadoEm ?? null } : null);
+      // P3-11 (NUX-B2): o portal só oferece informar e pedir quando alguém pode conferir; o motivo não vai ao paciente.
+      const envioDisponivel = await conferenciaPortalDisponivel(g, u.tenantId, paciente);
       await registrarAuditoriaNaTransacao(g, { tenantId: u.tenantId, usuarioId: u.usuarioId, acao: 'portal.restricoes.resumo',
         recursoTipo: 'paciente', recursoId: paciente, metadados: {} });
-      return resumo;
+      return { ...resumo, envioDisponivel };
     });
   }
 
@@ -176,6 +179,8 @@ export class ServicoPortalRestricoes {
       const alvo = await g.getRepository(RestricaoPacienteOrm).findOne({ where: { id: restricaoId, tenantId: u.tenantId, pacienteId: paciente,
         estado: In(['ativa', 'em_reavaliacao']), confirmacao: In(['pendente', 'confirmada']) }, select: { id: true } });
       if (!alvo) throw new ForbiddenException('Operação não autorizada.');
+      // P3-11 (NUX-B2): pedido novo só com alguém que possa analisá-lo; a repetição idempotente acima não passa por aqui.
+      await exigirConferenciaPortalDisponivel(g, u.tenantId, paciente);
       // Teto de pedidos abertos por paciente (serializado pelo lock do paciente tomado na autorização).
       const abertos = await repo.count({ where: { tenantId: u.tenantId, pacienteId: paciente, estado: In(CANCELAVEIS as SolicitacaoRestricaoPacienteOrm['estado'][]) } });
       if (abertos >= LIMITE_PEDIDOS_ABERTOS) throw new ConflictException('Operação indisponível ou concorrente.');

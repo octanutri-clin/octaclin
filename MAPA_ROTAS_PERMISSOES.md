@@ -352,10 +352,10 @@ prova que a conta é a do próprio paciente ou de um representante com vínculo 
 | --- | --- | --- |
 | `portal/paciente/restricoes/disponibilidade` (GET) | `restricoes/disponibilidade` | Sessão; flag da web **e** do tenant (P3-8); qualquer falha → `false`. Só mostra ou esconde a entrada; a autorização segue no backend |
 | `portal/paciente/restricoes/pacientes` | `portal/restricoes/pacientes/listar` | Seletor de pessoas |
-| `portal/paciente/restricoes/[pacienteId]/resumo` | `.../resumo` | Projeção por allowlist; sem gravidade, observação, justificativa ou autor |
-| `portal/paciente/restricoes/[pacienteId]/declarar` | `.../declarar` | Sem gravidade, observação ou alvo de catálogo |
+| `portal/paciente/restricoes/[pacienteId]/resumo` | `.../resumo` | Projeção por allowlist; sem gravidade, observação, justificativa ou autor. `envioDisponivel` (P3-11): só `true` literal liga a escrita na tela; sem motivo |
+| `portal/paciente/restricoes/[pacienteId]/declarar` | `.../declarar` | Sem gravidade, observação ou alvo de catálogo. 409 genérico quando o profissional responsável não tem a concessão `restricoes.confirmar` (P3-11, decidido no backend) |
 | `portal/paciente/restricoes/[pacienteId]/pedidos` | `.../pedidos/listar` | `restricaoId` só em pedido decidido (P3-5c) |
-| `portal/paciente/restricoes/[pacienteId]/pedidos/criar` | `.../pedidos/criar` | Correção ou remoção; chave de criação para repetição segura |
+| `portal/paciente/restricoes/[pacienteId]/pedidos/criar` | `.../pedidos/criar` | Correção ou remoção; chave de criação para repetição segura. 409 genérico sem a concessão do responsável (P3-11); cancelar continua permitido |
 | `portal/paciente/restricoes/[pacienteId]/pedidos/[solicitacaoId]/cancelar` | `.../pedidos/:solicitacaoId/cancelar` | Só o autor, enquanto aberto |
 
 ### Equipe (delegação e representantes)

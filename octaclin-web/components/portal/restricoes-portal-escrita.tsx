@@ -35,7 +35,8 @@ function mensagemEscrita(tipo: FalhaRestricoesPortal) {
   if (tipo === 'incerto') return T.incertoEnvio;
   if (tipo === 'sessao') return ERROS_RESTRICOES.sessao;
   if (tipo === 'semAcesso') return `${ERROS_RESTRICOES.semAcesso} ${T.semAcessoCaminho}`;
-  if (tipo === 'mudou') return ERROS_RESTRICOES.mudou;
+  // P3-11 (PUX-A2/NUX-A2): no envio, o 409 também cobre o envio ter deixado de estar disponível; o texto fica na tela.
+  if (tipo === 'mudou') return T.envioMudou;
   if (tipo === 'invalida') return ERROS_RESTRICOES.invalida;
   return ERROS_RESTRICOES.leitura;
 }

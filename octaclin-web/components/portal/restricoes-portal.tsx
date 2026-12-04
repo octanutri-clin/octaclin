@@ -193,19 +193,23 @@ function ResumoPessoa({ pessoa }: { pessoa: PessoaSeletorPortal }) {
             <p className="text-tinta">{T.abertura(ctx)}</p>
             <p role="note" className="rounded-md border border-linha bg-superficie-hover p-3 text-sm text-tinta">{T.planoNaoMuda(ctx)}</p>
             <Link href="/portal/mensagens" className="w-fit text-sm font-medium text-primaria-forte underline underline-offset-2">{T.linkMensagens}</Link>
-            {pedidosAbertos(estado.pedidos) >= LIMITE_ABERTOS ? (
+            {estado.resumo.envioDisponivel && pedidosAbertos(estado.pedidos) >= LIMITE_ABERTOS ? (
               <p className="rounded-md border border-linha p-3 text-sm text-tinta">
                 {T.limitePedidos}{' '}
                 <Link href="/portal/mensagens" className="font-medium text-primaria-forte underline underline-offset-2">{T.linkMensagens}</Link>
               </p>
             ) : null}
-            <ListaRestricoes itens={estado.resumo.itens} ctx={ctx} pacienteId={pessoa.pacienteId} pedidosNoLimite={pedidosAbertos(estado.pedidos) >= LIMITE_ABERTOS} aoAlterar={aoAlterar} />
-            <FormularioInformarRestricao pacienteId={pessoa.pacienteId} ctx={ctx} noLimite={declaracoesAbertas(estado.resumo) >= LIMITE_ABERTOS} aoEnviar={aoAlterar} />
+            <ListaRestricoes itens={estado.resumo.itens} ctx={ctx} pacienteId={pessoa.pacienteId} envioDisponivel={estado.resumo.envioDisponivel} pedidosNoLimite={pedidosAbertos(estado.pedidos) >= LIMITE_ABERTOS} aoAlterar={aoAlterar} />
+            {estado.resumo.envioDisponivel ? (
+              <FormularioInformarRestricao pacienteId={pessoa.pacienteId} ctx={ctx} noLimite={declaracoesAbertas(estado.resumo) >= LIMITE_ABERTOS} aoEnviar={aoAlterar} />
+            ) : (
+              <AvisoEnvioIndisponivel ctx={ctx} />
+            )}
             {estado.resumo.ultimaConfirmacaoEm && dataCurta(estado.resumo.ultimaConfirmacaoEm) ? (
               <p className="text-sm text-texto-suave">{T.ultimaConfirmacao(ctx, dataCurta(estado.resumo.ultimaConfirmacaoEm))}</p>
             ) : null}
             <p className="rounded-md border border-linha bg-superficie-hover p-3 text-sm text-tinta">{T.conviteQuestionario}</p>
-            <PedidosPessoa itensResumo={estado.resumo.itens} pedidos={estado.pedidos} falha={estado.falhaPedidos} ctx={ctx} pacienteId={pessoa.pacienteId} aoAlterar={aoAlterar} aoTentarNovamente={() => setTentativa((n) => n + 1)} />
+            <PedidosPessoa itensResumo={estado.resumo.itens} envioDisponivel={estado.resumo.envioDisponivel} pedidos={estado.pedidos} falha={estado.falhaPedidos} ctx={ctx} pacienteId={pessoa.pacienteId} aoAlterar={aoAlterar} aoTentarNovamente={() => setTentativa((n) => n + 1)} />
           </>
         )}
       </CartaoConteudo>
@@ -213,7 +217,23 @@ function ResumoPessoa({ pessoa }: { pessoa: PessoaSeletorPortal }) {
   );
 }
 
-function ListaRestricoes({ itens, ctx, pacienteId, pedidosNoLimite, aoAlterar }: { itens: ItemResumoPortal[]; ctx: ContextoPessoaPortal; pacienteId: string; pedidosNoLimite: boolean; aoAlterar: (mensagem: string) => void }) {
+/**
+ * P3-11 (NUX-B2): sem ninguém para conferir o que chega pelo portal, o aviso fica no lugar de "Informar uma restrição", com o
+ * caminho para escrever a quem acompanha e o aviso de urgência. O motivo nunca aparece.
+ */
+function AvisoEnvioIndisponivel({ ctx }: { ctx: ContextoPessoaPortal }) {
+  return (
+    <div role="note" aria-label="Envio pelo portal" className="grid gap-2 rounded-md border border-alerta-borda bg-alerta-suave p-3 text-sm text-tinta">
+      <p>{T.envioIndisponivel(ctx)}</p>
+      <p>{T.urgencia(ctx)}</p>
+      <Link href="/portal/mensagens" className="w-fit font-medium text-primaria-forte underline underline-offset-2">{T.linkMensagens}</Link>
+    </div>
+  );
+}
+
+const aguardaConferencia = (chaveTexto: string) => chaveTexto === 'restricoes.solicitacao.enviada' || chaveTexto === 'restricoes.solicitacao.analisando';
+
+function ListaRestricoes({ itens, ctx, pacienteId, envioDisponivel, pedidosNoLimite, aoAlterar }: { itens: ItemResumoPortal[]; ctx: ContextoPessoaPortal; pacienteId: string; envioDisponivel: boolean; pedidosNoLimite: boolean; aoAlterar: (mensagem: string) => void }) {
   if (itens.length === 0) return <EstadoVazio titulo="Nenhuma restrição registrada" descricao={T.vazio(ctx)} />;
   return (
     <div className="grid gap-4">
@@ -228,9 +248,16 @@ function ListaRestricoes({ itens, ctx, pacienteId, pedidosNoLimite, aoAlterar }:
               {doGrupo.map((item) => (
                 <li key={item.id} className="rounded-md border border-linha p-3">
                   <p className="font-medium text-tinta">{item.alimento || T.alimentoSemTexto}</p>
-                  <p className="text-sm text-texto-suave">{textoSeloPortal(item.chaveSelo, ctx)}</p>
+                  {/* PUX-B3: sem quem confira, o selo "ainda será conferida" daria uma promessa falsa; a nota fica no lugar. */}
+                  {envioDisponivel || item.chaveSelo !== 'restricoes.portal.informada_por_voce' ? (
+                    <p className="text-sm text-texto-suave">{textoSeloPortal(item.chaveSelo, ctx)}</p>
+                  ) : null}
                   {/* Item revisado (rejeitado há até 30 dias): o backend não aceita pedido sobre ele; a conversa é com quem acompanha. */}
-                  {item.chaveSelo !== 'restricoes.portal.revisada' ? (
+                  {/* PUX-A1/NUX-A1: o que foi enviado pelo portal e ainda espera conferência pode não ser conferido por aqui. */}
+                  {!envioDisponivel && item.chaveSelo === 'restricoes.portal.informada_por_voce' ? (
+                    <p className="mt-1 text-sm text-tinta">{T.podeNaoSerConferido(ctx)}</p>
+                  ) : null}
+                  {envioDisponivel && item.chaveSelo !== 'restricoes.portal.revisada' ? (
                     <FormularioPedido pacienteId={pacienteId} restricaoId={item.id} alimento={item.alimento || T.alimentoSemTexto} ctx={ctx} noLimite={pedidosNoLimite} aoEnviar={aoAlterar} />
                   ) : null}
                 </li>
@@ -243,7 +270,7 @@ function ListaRestricoes({ itens, ctx, pacienteId, pedidosNoLimite, aoAlterar }:
   );
 }
 
-function PedidosPessoa({ itensResumo, pedidos, falha, ctx, pacienteId, aoAlterar, aoTentarNovamente }: { itensResumo: ItemResumoPortal[]; pedidos: PedidosPortalTela | null; falha: FalhaRestricoesPortal | null; ctx: ContextoPessoaPortal; pacienteId: string; aoAlterar: (mensagem: string) => void; aoTentarNovamente: () => void }) {
+function PedidosPessoa({ itensResumo, envioDisponivel, pedidos, falha, ctx, pacienteId, aoAlterar, aoTentarNovamente }: { itensResumo: ItemResumoPortal[]; envioDisponivel: boolean; pedidos: PedidosPortalTela | null; falha: FalhaRestricoesPortal | null; ctx: ContextoPessoaPortal; pacienteId: string; aoAlterar: (mensagem: string) => void; aoTentarNovamente: () => void }) {
   return (
     <section aria-labelledby="titulo-pedidos-restricoes" className="grid gap-2">
       <h3 id="titulo-pedidos-restricoes" className="text-base font-semibold text-tinta">{T.pedidosTitulo(ctx)}</h3>
@@ -263,11 +290,13 @@ function PedidosPessoa({ itensResumo, pedidos, falha, ctx, pacienteId, aoAlterar
                 <li key={pedido.id} className="rounded-md border border-linha p-3">
                   <p className="font-medium text-tinta">{texto.titulo}</p>
                   <p className="text-sm text-texto-suave">Enviado em {dataCurta(pedido.criadoEm)}{pedido.decididoEm ? ` · analisado em ${dataCurta(pedido.decididoEm)}` : ''}</p>
-                  {texto.apoio && !pedido.restricaoId ? <p className="text-sm text-texto-suave">{texto.apoio}</p> : null}
+                  {/* PUX-B3: "continua valendo até conferir" não aparece quando ninguém vai conferir. */}
+                  {texto.apoio && !pedido.restricaoId && (envioDisponivel || !aguardaConferencia(pedido.chaveTexto)) ? <p className="text-sm text-texto-suave">{texto.apoio}</p> : null}
                   {pedido.explicacao ? (
                     <p className="mt-2 text-sm text-tinta"><span className="font-medium">{T.respostaEquipe}:</span> {pedido.explicacao}</p>
                   ) : null}
                   {pedido.restricaoId ? <SituacaoAtualPedido restricaoId={pedido.restricaoId} itens={itensResumo} ctx={ctx} /> : null}
+                  {!envioDisponivel && aguardaConferencia(pedido.chaveTexto) ? <p className="mt-1 text-sm text-tinta">{T.podeNaoSerConferido(ctx)}</p> : null}
                   {pedido.podeCancelar ? <BotaoCancelarPedido pacienteId={pacienteId} solicitacaoId={pedido.id} aoCancelar={aoAlterar} /> : null}
                 </li>
               );

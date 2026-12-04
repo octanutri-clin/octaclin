@@ -13,6 +13,8 @@ import { RevisaoAvaliacaoRestricoesOrm } from '../infraestrutura/revisao-avaliac
 jest.mock('./autorizacao-pendencia-restricao', () => ({ autorizarPendenciaRestricao: jest.fn(async () => 'profissional') }));
 jest.mock('../infraestrutura/codec-conteudo-restricao', () => ({ cifrarConteudoRestricao: jest.fn(() => Buffer.from('sintetico')), decifrarConteudoRestricao: jest.fn() }));
 jest.mock('../../../infraestrutura/auditoria/servico-auditoria', () => ({ registrarAuditoriaNaTransacao: jest.fn(async () => undefined) }));
+jest.mock('./conferencia-portal-disponivel', () => ({ exigirConferenciaPortalDisponivel: jest.fn(async () => undefined) }));
+import { exigirConferenciaPortalDisponivel } from './conferencia-portal-disponivel';
 const ator = { tenantId: '11111111-1111-4111-8111-111111111111', usuarioId: '22222222-2222-4222-8222-222222222222', papel: 'Professional', emailHash: '', permissoes: [] } as const;
 const pacienteId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const chaveCriacao = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -55,6 +57,19 @@ describe('registro de pendência de restrição', () => {
     await expect(d.registrar({ chaveCriacao, conteudo: declaracao as never })).rejects.toMatchObject({ status: 409 });
     expect(d.atuais.insert).not.toHaveBeenCalled();
     jest.mocked(autorizarPendenciaRestricao).mockResolvedValue('profissional');
+  });
+  it('P3-11 (NUX-B2): declaração do portal exige alguém que possa conferir (409 sem gravar); a equipe não passa por essa regra', async () => {
+    const declaracao = { schemaVersao: 1, natureza: 'clinica', subtipoClinico: 'alergia_alimentar', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: 'Camarão' };
+    const c = preparar(); jest.mocked(autorizarPendenciaRestricao).mockResolvedValue('declaracao_paciente');
+    c.g.query.mockImplementation((async (sql: string) => sql.includes('count(*)::int as total') ? [{ total: 0 }] : []) as never);
+    jest.mocked(exigirConferenciaPortalDisponivel).mockRejectedValueOnce(Object.assign(new (require('@nestjs/common').ConflictException)('Operação indisponível ou concorrente.')));
+    await expect(c.registrar({ chaveCriacao, conteudo: declaracao as never })).rejects.toMatchObject({ status: 409 });
+    expect(exigirConferenciaPortalDisponivel).toHaveBeenCalledWith(c.g, ator.tenantId, pacienteId);
+    expect(c.atuais.insert).not.toHaveBeenCalled(); expect(registrarAuditoriaNaTransacao).not.toHaveBeenCalled();
+    jest.mocked(autorizarPendenciaRestricao).mockResolvedValue('profissional');
+    const e = preparar(); await e.registrar();
+    expect(exigirConferenciaPortalDisponivel).toHaveBeenCalledTimes(1);
+    expect(e.atuais.insert).toHaveBeenCalled();
   });
   it('P3-0a (NUX-24): só a declaração do paciente grava a marca "não sabia classificar"; a equipe recebe 400', async () => {
     const comMarca = { schemaVersao: 1, natureza: 'clinica', subtipoClinico: 'outra_restricao_clinica', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: 'Camarão', classificacaoPeloPaciente: 'nao_sabe' };
