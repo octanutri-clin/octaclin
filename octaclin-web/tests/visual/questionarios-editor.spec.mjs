@@ -581,7 +581,7 @@ test.describe('QST10-09 controle de recorrências',()=>{
       if(d.acao==='retomar')agenda={...agenda,ativo:true,estado:'ativo',pausadoEm:null};
       return route.fulfill({json:agenda});
     });
-    await page.goto('/questionarios');await page.getByRole('tab',{name:'Distribuicoes'}).click();
+    await page.goto('/questionarios');await page.getByRole('tab',{name:'Distribuições'}).click();
     await page.getByLabel('Paciente do retorno de avaliação recorrente').selectOption('paciente-1');
     const regiao=page.getByRole('region',{name:'Gerenciar retornos recorrentes'});
     await regiao.getByRole('button',{name:'Atualizar agendamentos',exact:true}).click();
@@ -645,7 +645,7 @@ test.describe('QST10-09 controle de recorrências',()=>{
       await regiao.getByRole('button',{name:'Pausar',exact:true}).click();await regiao.getByRole('button',{name:'Confirmar alteração'}).click();
       await expect.poll(()=>iniciado).toBe(true);await page.getByRole('tab',{name:'Formulários',exact:true}).click();await page.getByLabel('Selecionar').selectOption('q-2');
       await expect(page.getByLabel('Selecionar')).toHaveValue('q-2');
-      await page.getByRole('tab',{name:'Distribuicoes'}).click();
+      await page.getByRole('tab',{name:'Distribuições'}).click();
       const resposta=page.waitForResponse(r=>r.url().includes('/agendamentos/agenda-1/comandos'));liberar();await resposta;
       await expect(page.getByRole('status').filter({hasText:'Agendamento atualizado.'})).toHaveCount(0);
       await expect(page.getByRole('region',{name:'Gerenciar retornos recorrentes'}).getByRole('article')).toHaveCount(0);
