@@ -147,3 +147,11 @@ E2E_WEB_URL=http://localhost:3336 E2E_REUSE_EXISTING_SERVER=true node node_modul
 não herdar PASS da #596. Manter Draft e a ordem de dependência:integrar F04 por
 autorização própria, depois conferir base/retarget/checks da F05 antes de merge.
 Este incremento não faz nenhuma dessas operações.
+
+## Integração na main
+
+Os commits funcionais da #597 foram reaplicados sobre a main `f8790b27`.
+O manifesto no relatório UX preserva os hashes da entrega original. Para
+conferir o hash histórico de `console-regression.spec.mjs`, use a versão
+`e4c8619a:octaclin-web/tests/visual/console-regression.spec.mjs`. A versão
+integrada também contém regressões da main adicionadas depois da base original.
