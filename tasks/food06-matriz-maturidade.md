@@ -43,3 +43,32 @@ complementar usa os29 IDs oficiais, individualmente no [registro de critérios](
 Não foi atribuído percentual de aprovação por critério: PASS de domínio ou
 incremento não é automaticamente PASS da jornada completa. Mudanças recomendadas
 de status ficam rastreáveis e não sobrescrevem os checkpoints históricos.
+
+## Reauditoria 2026-12-04 (base `b4876b7a`, depois da #634)
+
+Escopo: conferir se o painel acima continua verdadeiro. Evidência deste ciclo: `git log`/`git diff` de `76be85ec` (#528, última
+atualização destes arquivos) até `b4876b7a` e leitura do código citado. Nenhuma suíte foi executada só para esta reauditoria; os
+gates das PRs citadas estão nelas.
+
+- **Código factual de M01–M10 e M12 sem mudança desde a #528.** Todas as PRs FOOD06 mergeadas depois (#536 a #634) são de
+  restrições alimentares (M11-C2) ou de pessoas e permissões que elas usam (concessões, delegação de carteira, representação).
+  `git diff --name-only 76be85ec b4876b7a` nos módulos de planos alimentares só mostra arquivos de restrições e do portal.
+  Por isso os estados de M01–M10 e M12 **não mudam**.
+- **Dependências desatualizadas nesta tabela** (só a coluna; o estado de cada melhoria fica igual):
+  - **B01 encerrado** (2026-11-09, formalizado em 2026-11-12; exceção Tucunduva mantida). Onde a tabela cita B01, ler "encerrado".
+  - **B02 implementado para as referências DRI adultas** nas saídas (T1 a T4b). Continua pendente onde o critério ainda pede:
+    prévia M04, filtros do M06, comparação de versões do M07, M12.
+  - **B05 e B06 encerrados por declaração do proprietário, sem artefato registrado.** Os critérios que dependiam só deles
+    continuam PARCIAL até o registro existir (ver o registro de bloqueios).
+- **M11:** a implementação de restrições estruturadas existe atrás de flags desligadas (backend `restricoes.clinicas`, web
+  `OCTACLIN_WEB_RESTRICOES_CLINICAS`; só o literal `true` liga): tabelas, motor inerte sem regra validada, API do profissional,
+  colaborador e portal, telas web, pendências da carteira e o portal que não oferece envio sem ninguém para conferir (P3-11).
+  **O critério M11-C2 continua não atendido:** o plano alimentar ainda não consome restrições (a consulta do catálogo devolve
+  `individualizacao: bloqueada`, motivo `contrato_restricoes_nao_validado`; a tela do profissional avisa "Estes registros ainda
+  não geram alerta automático no plano alimentar") e a ativação segue bloqueada por ATV-1..9 (`tasks/food06-p3-handoff.md`).
+  Linha corrigida: **M11 — IMPLEMENTADA COM LACUNAS (restrições atrás de flag) / TESTES PARCIAIS / B04 aberto (contrato v3 e
+  P1–P3 entregues; validação ATV-1..5, ATV-7 e consumo no plano, P4, pendentes); B05.**
+- **M12** continua "NÃO INICIADA como jornada integrada" (domínio T5 só em memória). É o passo 6 da ordem aprovada.
+- **Métrica administrativa preservada:** 50,0% / 1 de 12. Nenhuma melhoria fecha nesta reauditoria; as candidatas M01 e M02
+  continuam condicionadas e M03 continua não candidata, pelos mesmos motivos acima.
+- **Não verificado neste ciclo:** B08 (capacidade do executor da época) e o estado dos bancos de staging e produção (B06).

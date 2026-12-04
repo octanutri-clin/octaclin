@@ -23,6 +23,15 @@ para cada melhoria. Riscos indicam consequências possíveis, não incidentes pr
 - **B04 CONTINUA ABERTO.** Contrato v2 (PR #524) e motor de avaliação (PR #526) estão **mergeados**; o proprietário respondeu D7-a e Q1 a Q11 em 2026-11-12 e o **contrato v3** (`tasks/food06-m11-restricoes-contrato-v3.md`) reconcilia essas respostas e separa **bloqueios de desenvolvimento (DEV-1..4)** dos **de ativação (ATV-1..9)**. Faltam validação clínica, jurídica e de privacidade e as fases P1b a P4.
 - B03, B07 e B08: sem mudança de estado nesta atualização.
 
+**Atualização 2026-12-04 (reauditoria, base `b4876b7a`; evidência no Git deste ciclo):**
+
+- **B04 continua aberto**, com a parte de engenharia avançada: motor inerte (P1a), tabelas (P1b), API (P2), telas e pendências
+  (P3-0a a P3-11) mergeados atrás de flags desligadas. Faltam ATV-1..9 (`tasks/food06-p3-handoff.md`) e o consumo pelo plano (P4).
+  A consulta do catálogo ainda devolve `individualizacao: bloqueada` (`contrato_restricoes_nao_validado`).
+- **B05 e B06:** sem artefato novo desde 2026-11-12. B06 depende também das migrations 1083 e 1085, que o handoff da P3 registra
+  como nunca aplicadas em staging nem em produção (ATV-8); não reconsultei os bancos.
+- B01, B02, B03, B07 e B08: sem mudança desde 2026-11-12; B08 não reverificado.
+
 | ID/categoria | Causa e evidência | Afetadas | Responsável sugerido / dependência | Resolução imediata / ação | Risco e critério de encerramento |
 | --- | --- | --- | --- | --- | --- |
 | B01 FONTES/DIREITOS | Parecer DRI ainda possui gates; ratificação CL01–CL08 não libera todo uso/importação. `docs/product/PARECER_FONTES_DRI_FOOD06.md` | M03–M08/M10 e partes científicas M12 | Proprietário + jurídico/fontes | Não por código; consolidar artefatos/atribuições/escopo autorizados | Uso sem direitos ou mistura de referência; encerra com autorização documental aplicável à versão e finalidade exatas |
