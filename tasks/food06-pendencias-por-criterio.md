@@ -33,6 +33,25 @@ saídas e canários (#518) e T7 matriz com oráculo decimal (#523). Bloqueios: v
 
 Nenhuma linha vira PASS por esta atualização: a matriz exige teste e evidência do commit correspondente.
 
+## Reauditoria 2026-12-04 (base `b4876b7a`)
+
+Evidência deste ciclo: `git diff` de `76be85ec` (#528) a `b4876b7a` e leitura do código citado; nenhuma suíte foi executada só
+para esta reauditoria. Detalhe e dependências corrigidas (B01 encerrado, B02 parcial, B05/B06 por declaração sem artefato) em
+[food06-matriz-maturidade.md](food06-matriz-maturidade.md#reauditoria-2026-12-04-base-b4876b7a-depois-da-634).
+
+| Critério | Mudança desde 2026-11-12 | Estado recomendado |
+| --- | --- | --- |
+| M01-C1 a M10-C2 (23 IDs) | Nenhuma no código factual (as PRs #536 a #634 são de restrições, concessões, delegação e representação) | Sem mudança: o estado da tabela de 2026-11-12, ou da tabela por melhoria quando ela não cita o critério |
+| M11-C1, M11-C3 | Nenhuma | Sem mudança (PARCIAL recomendado; oficial ainda PENDENTE) |
+| M11-C2 | Restrições estruturadas implementadas atrás de flags desligadas: tabelas e motor inerte (P1), API (P2), telas do profissional, colaborador, equipe e portal (P3-0a a P3-11). O plano ainda não consome: catálogo com `individualizacao: bloqueada` (`contrato_restricoes_nao_validado`), aviso "ainda não geram alerta automático no plano alimentar". Ativação bloqueada por ATV-1..9 | **BLOQUEADO (B04)**, com implementação parcial. Próximo: P4 (painel de leitura no editor do plano, depois consumo em M04/M12) e ATV-1..9 |
+| M12-C1, M12-C2 | Nenhuma | PARCIAL **só no domínio** |
+| M12-C3 | Nenhuma | PENDENTE |
+
+Cobertura dos 29 IDs: M01 a M10 somam 23 (M01 3, M02 3, M03 2, M04 2, M05 2, M06 2, M07 2, M08 3, M09 2, M10 2), M11 3 e
+M12 3.
+
+Nenhuma linha vira PASS e nenhuma é rebaixada.
+
 ## M01
 
 | Critério oficial / requisito | Implementação / evidência existente | Lacuna / categoria / dependência | Próxima ação / prova necessária | Status recomendado |
