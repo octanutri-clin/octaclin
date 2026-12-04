@@ -67,20 +67,22 @@ test.describe('FOOD06 P4-1 — restrições no editor do plano', () => {
     await expect(page.getByRole('tab', { name: 'Restrições', exact: true })).toHaveAttribute('aria-selected', 'true');
   });
 
-  test('ordem por situação e gravidade, limite de 5 e "E mais N"', async ({ page }) => {
-    const itens = [clinica('Leve A', 'leve'), clinica('Reavaliação grave', 'grave', { estado: 'em_reavaliacao' }), clinica('Grave A', 'grave'),
-      clinica('Moderada A', 'moderada'), clinica('Sem gravidade', 'nao_informada'), clinica('Grave B', 'grave'), clinica('Leve B', 'leve')];
+  test('gravidade antes da situação; grave em reavaliação nunca fica de fora; "E mais N, nenhuma grave" (NUX-B1, NUX-B2)', async ({ page }) => {
+    const escolha = (nome) => clinica(nome, undefined, { conteudo: { natureza: 'escolha', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: nome } });
+    const itens = [escolha('Escolha A'), escolha('Escolha B'), escolha('Escolha C'), clinica('Leve A', 'leve', { conteudo: { natureza: 'clinica',
+      subtipoClinico: 'intolerancia_alimentar', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: 'Leve A', gravidade: 'leve' } }),
+    clinica('Moderada A', 'moderada'), clinica('Camarão', 'grave', { estado: 'em_reavaliacao' })];
     await prepararAbaRestricoes(page, { permissoes: PERMISSOES, lista: () => ({ escopo: 'completo', itens }) });
     await abrirPlano(page);
     const linhas = bloco(page).getByRole('listitem');
     await expect(linhas).toHaveText([
-      'Grave A — Alergia alimentar · Gravidade: Grave · Confirmada',
-      'Grave B — Alergia alimentar · Gravidade: Grave · Confirmada',
+      'Camarão — Alergia alimentar · Gravidade: Grave · Em reavaliação',
       'Moderada A — Alergia alimentar · Gravidade: Moderada · Confirmada',
-      'Leve A — Alergia alimentar · Gravidade: Leve · Confirmada',
-      'Leve B — Alergia alimentar · Gravidade: Leve · Confirmada'
+      'Leve A — Intolerância alimentar · Gravidade: Leve · Confirmada',
+      'Escolha A — Escolha alimentar · Confirmada',
+      'Escolha B — Escolha alimentar · Confirmada'
     ]);
-    await expect(bloco(page).getByText('E mais 2 restrições.')).toBeVisible();
+    await expect(bloco(page).getByText('E mais 1 restrição, não grave.')).toBeVisible();
     await expect(bloco(page).getByText(/para conferir/)).toHaveCount(0);
     await textoSemVazamento(bloco(page));
   });
@@ -96,9 +98,12 @@ test.describe('FOOD06 P4-1 — restrições no editor do plano', () => {
     lista = () => ({ escopo: 'completo', itens: [listaExemplo().itens[0]] });
     await page.getByRole('tab', { name: 'Acompanhamento', exact: true }).click();
     await page.getByRole('tab', { name: 'Plano alimentar', exact: true }).click();
-    await expect(regiao.getByText('Nenhuma restrição confirmada ou em reavaliação.')).toBeVisible();
+    await expect(regiao.getByText('Ainda não há restrições confirmadas ou em reavaliação.')).toBeVisible();
     await expect(regiao.getByText('1 informação para conferir. Ela não aparece nesta lista.')).toBeVisible();
-    await expect(regiao).not.toContainText('Ausência de registro');
+    await expect(regiao).not.toContainText(/Ausência de registro|Nenhuma restrição/);
+    // NUX-B3: depois do aviso fixo, a primeira linha é a contagem.
+    const linhasTexto = (await regiao.innerText()).split('\n').map((l) => l.trim()).filter(Boolean);
+    expect(linhasTexto.slice(linhasTexto.indexOf(AVISO) + 1)[0]).toBe('1 informação para conferir. Ela não aparece nesta lista.');
 
     // Sem a permissão clínica (escopo "autoria") e nada próprio: texto de escopo limitado, nunca o de ausência.
     lista = () => ({ escopo: 'autoria', itens: [] });
@@ -121,6 +126,23 @@ test.describe('FOOD06 P4-1 — restrições no editor do plano', () => {
     lista = listaExemplo;
     await regiao.getByRole('button', { name: 'Tentar novamente' }).click();
     await expect(regiao.getByText('2 informações para conferir. Elas não aparecem nesta lista.')).toBeVisible();
+  });
+
+  test('carregando devagar: nunca mostra ausência nem "nenhuma" antes da resposta (NUX-B4)', async ({ page }) => {
+    let liberar;
+    const espera = new Promise((r) => { liberar = r; });
+    await prepararAbaRestricoes(page, { permissoes: PERMISSOES, lista: () => ({ escopo: 'completo', itens: [] }) });
+    await page.route((url) => url.pathname.endsWith(`/pacientes/${PACIENTE}/restricoes/listar`), async (route) => { await espera; await route.fallback(); });
+    await page.goto(`/pacientes/${PACIENTE}`);
+    await page.getByRole('tab', { name: 'Plano', exact: true }).click();
+    await page.getByRole('tab', { name: 'Plano alimentar', exact: true }).click();
+    const regiao = bloco(page);
+    await expect(regiao.locator('[aria-busy="true"]')).toBeVisible();
+    await expect(regiao.getByRole('note')).toHaveText(AVISO);
+    await expect(regiao).toContainText('Carregando restrições…');
+    await expect(regiao).not.toContainText(/Nenhuma|Ainda não há|Ausência/);
+    liberar();
+    await expect(regiao.getByText('Nenhuma restrição registrada. Ausência de registro não significa ausência de restrição.')).toBeVisible();
   });
 
   test('ida e volta: o bloco relê a lista depois de confirmar na aba (NUX-A7); nada guardado no navegador', async ({ page }) => {

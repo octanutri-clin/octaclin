@@ -258,8 +258,11 @@ export const TEXTOS_RESTRICOES_PLANO = Object.freeze({
   titulo: "Restrições alimentares",
   abrir: "Abrir restrições",
   paraConferir: (n: number) => (n === 1 ? "1 informação para conferir. Ela não aparece nesta lista." : `${n} informações para conferir. Elas não aparecem nesta lista.`),
-  mais: (n: number) => `E mais ${n} ${n === 1 ? "restrição" : "restrições"}.`,
-  semAtivas: "Nenhuma restrição confirmada ou em reavaliação.",
+  // NUX-B2: as que ficam de fora nunca são graves (resumirRestricoesPlano mostra todas as graves).
+  mais: (n: number) => (n === 1 ? "E mais 1 restrição, não grave." : `E mais ${n} restrições, nenhuma grave.`),
+  // NUX-B3: não começa com "Nenhuma", para não ser lido como ausência.
+  semAtivas: "Ainda não há restrições confirmadas ou em reavaliação.",
+  carregando: "Carregando restrições…",
   vazioAutoria: "Você não registrou restrições para este paciente. Pode haver registros de outros profissionais que você não vê.",
   falha: "Não foi possível carregar as restrições agora. Confira a aba Restrições antes de prescrever.",
 });

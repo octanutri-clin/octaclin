@@ -1673,7 +1673,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       </> : null}
 
       {/* FOOD06 P4-1 (NUX-C6): restrições só de leitura acima do editor, com a área de restrições ligada. */}
-      {abaAtiva === 'plano_alimentar' && areaRestricoesDisponivel ? (
+      {abaAtiva === 'plano_alimentar' && areaRestricoesDisponivel && permissoes.includes('pacientes.ler') ? (
         <RestricoesNoPlano key={`restricoes-no-plano-${pacienteId}`} pacienteId={pacienteId} aoAbrirRestricoes={() => solicitarTrocaAba('restricoes')} />
       ) : null}
       {abaAtiva === 'plano_alimentar' ? (

@@ -60,7 +60,8 @@ export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes }: { pacienteI
   );
 
   const corpo = () => {
-    if (estado.fase === 'carregando') return <div aria-busy="true" className="grid gap-2"><Esqueleto className="h-10" /></div>;
+    // NUX-B4: carregando nunca mostra texto de ausência nem de "nenhuma".
+    if (estado.fase === 'carregando') return <div aria-busy="true" className="grid gap-2"><span className="sr-only">{TP.carregando}</span><Esqueleto className="h-10" /></div>;
     if (estado.fase === 'falha') {
       return (
         <div className="grid justify-items-start gap-2">
@@ -78,6 +79,8 @@ export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes }: { pacienteI
           <p className="text-sm text-tinta">{autoria ? TP.vazioAutoria : T.vazioCompleto}</p>
         ) : (
           <>
+            {/* NUX-B3: a contagem do que espera conferência vem antes da lista. */}
+            {r.paraConferir ? <p className="text-sm font-semibold text-tinta">{TP.paraConferir(r.paraConferir)}</p> : null}
             {r.linhas.length ? (
               <ul className="grid gap-1">
                 {r.linhas.map((i) => (
@@ -89,7 +92,6 @@ export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes }: { pacienteI
               </ul>
             ) : <p className="text-sm text-tinta">{TP.semAtivas}</p>}
             {r.restantes ? <p className="text-sm text-tinta">{TP.mais(r.restantes)}</p> : null}
-            {r.paraConferir ? <p className="text-sm font-semibold text-tinta">{TP.paraConferir(r.paraConferir)}</p> : null}
           </>
         )}
       </div>
