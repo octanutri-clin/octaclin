@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { createHash } from 'node:crypto';
 import type { EntityManager } from 'typeorm';
@@ -30,6 +30,8 @@ export interface ConferenciaRestricoes {
   clinicas: ItemConferencia[]; escolhas: ItemConferencia[]; paraConferir: number; impressao: string;
 }
 export type ResultadoConferencia = 'conferida' | 'sem_restricoes_clinicas';
+/** Quem confere, já normalizado e com a concessão resolvida na transação (antes de travar paciente e plano). */
+export interface EscopoConferencia { tenantId: string; usuarioId: string; completo: boolean }
 
 const PESO_GRAVIDADE: Readonly<Record<string, number>> = Object.freeze({ grave: 0, moderada: 1, leve: 2 });
 const vigente = (i: RestricaoVerificada) => i.confirmacao === 'confirmada' && (i.estado === 'ativa' || i.estado === 'em_reavaliacao');
@@ -55,9 +57,12 @@ export function resumirConferencia(itens: RestricaoVerificada[], usuarioId: stri
   const peso = (i: RestricaoVerificada) => PESO_GRAVIDADE[(i.conteudo as { gravidade?: string }).gravidade ?? ''] ?? 3;
   const ordenadas = clinicas.filter(visivel).map((i, posicao) => ({ i, posicao }))
     .sort((a, b) => peso(a.i) - peso(b.i) || a.posicao - b.posicao).map(x => x.i);
+  // R4 MÉDIA 1: a impressão cobre só o que o usuário vê. Clínica invisível já bloqueia por registrosNaoVisiveis; escolha de outro
+  // autor (pode ser dado sensível, LGPD art. 5º, II) não pode ser inferida comparando a impressão com a própria listagem.
   const impressao = createHash('sha256').update(JSON.stringify({
     v: VERSAO_CONFERENCIA_RESTRICOES,
-    r: [...clinicas, ...escolhas].map(i => [i.id, i.revisao, i.estado, i.confirmacao, natureza(i)]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+    r: [...clinicas, ...escolhas].filter(visivel).map(i => [i.id, i.revisao, i.estado, i.confirmacao, natureza(i)])
+      .sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0))
   })).digest('hex');
   return {
     escopo: completo ? 'completo' : 'autoria',
@@ -110,17 +115,42 @@ export class ConferenciaRestricoesPublicacao {
     return (await this.flags.habilitada(tenantId, 'restricoes.clinicas')) === true;
   }
 
-  /** Lê na transação recebida (quem chama já provou a carteira sob lock). Erro que não seja negação da concessão é relançado. */
-  async ler(g: EntityManager, usuario: UsuarioAutenticado, pacienteId: string): Promise<ConferenciaRestricoes> {
-    if (usuario.papel !== 'Professional') throw new ForbiddenException('Operação não autorizada.');
+  /**
+   * Resolve quem confere na transação recebida: só Professional, tenant da transação igual ao do usuário (R4 BAIXA 3), read
+   * committed e caixa normalizada (BAIXA 4). A concessão trava usuário e concessão; por isso a publicação chama isto ANTES de
+   * travar paciente e plano, na ordem global de locks (BAIXA 2). Erro que não seja negação da concessão é relançado.
+   */
+  async resolverEscopo(g: EntityManager, tenantId: string, usuario: UsuarioAutenticado): Promise<EscopoConferencia> {
+    if (usuario?.papel !== 'Professional' || typeof tenantId !== 'string' || typeof usuario.tenantId !== 'string'
+      || typeof usuario.usuarioId !== 'string' || tenantId.toLowerCase() !== usuario.tenantId.toLowerCase()) {
+      throw new ForbiddenException('Operação não autorizada.');
+    }
+    await exigirReadCommitted(g);
+    const escopo = { tenantId: tenantId.toLowerCase(), usuarioId: usuario.usuarioId.toLowerCase() };
     let completo = false;
-    try { await this.concessoes.exigir(usuario.tenantId, usuario.usuarioId, 'restricoes.confirmar', g); completo = true; }
+    try { await this.concessoes.exigir(escopo.tenantId, escopo.usuarioId, 'restricoes.confirmar', g); completo = true; }
     catch (erro) { if (!(erro instanceof ForbiddenException)) throw erro; }
-    const itens = await lerRestricoesVerificadas(g, this.cripto, usuario.tenantId, pacienteId);
-    return resumirConferencia(itens, usuario.usuarioId, completo);
+    return { ...escopo, completo };
   }
 
-  async exigir(g: EntityManager, usuario: UsuarioAutenticado, pacienteId: string, informada: string | undefined): Promise<ResultadoConferencia> {
-    return exigirConferenciaNaPublicacao(await this.ler(g, usuario, pacienteId), informada);
+  /** Lê e resume na transação recebida (quem chama já provou a carteira sob lock). */
+  async lerResumo(g: EntityManager, escopo: EscopoConferencia, pacienteId: string): Promise<ConferenciaRestricoes> {
+    const itens = await lerRestricoesVerificadas(g, this.cripto, escopo.tenantId, pacienteId.toLowerCase());
+    return resumirConferencia(itens, escopo.usuarioId, escopo.completo);
+  }
+
+  async ler(g: EntityManager, usuario: UsuarioAutenticado, pacienteId: string): Promise<ConferenciaRestricoes> {
+    return this.lerResumo(g, await this.resolverEscopo(g, usuario?.tenantId, usuario), pacienteId);
+  }
+
+  /**
+   * Regra da publicação. Falha de integridade ou limite (que pode vir de linha que o usuário não vê) vira mensagem genérica
+   * (R4 BAIXA 6); erro não HTTP é relançado (vira 500 sem detalhe).
+   */
+  async exigir(g: EntityManager, escopo: EscopoConferencia, pacienteId: string, informada: string | undefined): Promise<ResultadoConferencia> {
+    let resumo: ConferenciaRestricoes;
+    try { resumo = await this.lerResumo(g, escopo, pacienteId); }
+    catch (erro) { if (erro instanceof HttpException) throw new ConflictException('Operação indisponível ou concorrente.'); throw erro; }
+    return exigirConferenciaNaPublicacao(resumo, informada);
   }
 }

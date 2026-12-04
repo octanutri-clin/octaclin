@@ -1374,7 +1374,8 @@ describe('ServicoPlanosAlimentares', () => {
   describe('FOOD06 P4-2a conferência das restrições na publicação', () => {
     const IMPRESSAO = 'a'.repeat(64);
     function comConferencia(ligada: boolean, exigir: jest.Mock = jest.fn(async () => 'conferida')) {
-      const conferencia = { ligada: jest.fn(async () => ligada), exigir };
+      const escopo = { tenantId: TENANT_ID, usuarioId: usuarioProfissional().usuarioId, completo: true };
+      const conferencia = { ligada: jest.fn(async () => ligada), resolverEscopo: jest.fn(async () => escopo), exigir };
       const s = new ServicoPlanosAlimentares(executor as unknown as ExecutorTenant, criptografia, undefined, undefined, undefined, undefined, undefined, conferencia as never);
       return { conferencia, s };
     }
@@ -1397,7 +1398,8 @@ describe('ServicoPlanosAlimentares', () => {
       const { conferencia, s } = comConferencia(true);
       await prontoParaPublicar(s);
       await s.publicar(TENANT_ID, PACIENTE_ID, PLANO_ID, usuarioProfissional(), { restricoesConferidas: IMPRESSAO } as never);
-      expect(conferencia.exigir).toHaveBeenCalledWith(gerenciador, usuarioProfissional(), PACIENTE_ID, IMPRESSAO);
+      expect(conferencia.resolverEscopo).toHaveBeenCalledWith(gerenciador, TENANT_ID, usuarioProfissional());
+      expect(conferencia.exigir).toHaveBeenCalledWith(gerenciador, await conferencia.resolverEscopo.mock.results[0].value, PACIENTE_ID, IMPRESSAO);
       const auditoria = (repositorios.get(UserActionLogOrm)!.registros as UserActionLogOrm[]).find(a => a.acao === 'planos_alimentares.publicar');
       expect(auditoria?.metadados).toEqual(expect.objectContaining({ conferenciaRestricoesAplicada: true }));
       expect(JSON.stringify(auditoria)).not.toMatch(/conferida|sem_restricoes_clinicas/);
@@ -1418,6 +1420,33 @@ describe('ServicoPlanosAlimentares', () => {
       const versao = repositorios.get(PlanoAlimentarVersaoOrm)!.registros[0] as PlanoAlimentarVersaoOrm;
       versao.revisadaEm = undefined; versao.revisadaPorUsuarioId = undefined;
       await expect(s.publicar(TENANT_ID, PACIENTE_ID, PLANO_ID, usuarioProfissional())).rejects.toBeInstanceOf(ConflictException);
+      expect(conferencia.exigir).not.toHaveBeenCalled();
+    });
+
+    it('ordem de locks: o escopo (usuário e concessão) é resolvido antes de travar o paciente (R4 BAIXA 2)', async () => {
+      const { conferencia, s } = comConferencia(true);
+      await prontoParaPublicar(s);
+      const ordem: string[] = [];
+      conferencia.resolverEscopo.mockImplementationOnce(async () => { ordem.push('escopo'); return { tenantId: TENANT_ID, usuarioId: usuarioProfissional().usuarioId, completo: true }; });
+      const pacientes = repositorios.get(PacienteOrm)!;
+      const original = pacientes.findOne.getMockImplementation()!;
+      pacientes.findOne.mockImplementation(async (...a: unknown[]) => { ordem.push('paciente'); return original(...a); });
+      await s.publicar(TENANT_ID, PACIENTE_ID, PLANO_ID, usuarioProfissional(), { restricoesConferidas: IMPRESSAO } as never);
+      expect(ordem.slice(0, 2)).toEqual(['escopo', 'paciente']);
+    });
+
+    it('paciente de outra carteira, flag ligada: 404 sem ler restrições (R4 negativo 1)', async () => {
+      const { conferencia, s } = comConferencia(true);
+      await prontoParaPublicar(s);
+      repositorios.get(PacienteOrm)!.registros[0].profissionalResponsavelId = 'transferido';
+      await expect(s.publicar(TENANT_ID, PACIENTE_ID, PLANO_ID, usuarioProfissional(), { restricoesConferidas: IMPRESSAO } as never)).rejects.toBeInstanceOf(NotFoundException);
+      expect(conferencia.exigir).not.toHaveBeenCalled();
+    });
+
+    it('outro tenant, flag ligada: 404 sem ler restrições (R4 negativo 1)', async () => {
+      const { conferencia, s } = comConferencia(true);
+      await prontoParaPublicar(s);
+      await expect(s.publicar('outro-tenant', PACIENTE_ID, PLANO_ID, usuarioProfissional(), { restricoesConferidas: IMPRESSAO } as never)).rejects.toBeInstanceOf(NotFoundException);
       expect(conferencia.exigir).not.toHaveBeenCalled();
     });
   });

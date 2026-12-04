@@ -1645,6 +1645,10 @@ export class ServicoPlanosAlimentares {
     // FOOD06 P4-2a: a flag é lida antes da transação (leitura de configuração, não de dado clínico).
     const conferenciaLigada = this.conferenciaRestricoes ? await this.conferenciaRestricoes.ligada(tenantId) : false;
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      // FOOD06 P4-2a (R4 BAIXA 2): usuário e concessão são travados antes do paciente, na ordem global de locks.
+      const escopoConferencia = conferenciaLigada && this.conferenciaRestricoes
+        ? await this.conferenciaRestricoes.resolverEscopo(gerenciador, tenantId, usuario)
+        : undefined;
       await this.garantirPacienteNoEscopo(gerenciador, tenantId, pacienteId, usuario, true);
       const repositorioPlano = gerenciador.getRepository(PlanoAlimentarOrm);
       const plano = await repositorioPlano.findOne({
@@ -1675,8 +1679,8 @@ export class ServicoPlanosAlimentares {
       }
       // FOOD06 P4-2a: com a flag ligada, a publicação exige a conferência humana da lista ATUAL de restrições, lida nesta
       // transação depois da prova de carteira e dos locks do plano e do rascunho. Recusa (409) não altera nada.
-      const conferenciaRestricoes = conferenciaLigada && this.conferenciaRestricoes
-        ? await this.conferenciaRestricoes.exigir(gerenciador, usuario, pacienteId, dados.restricoesConferidas)
+      const conferenciaRestricoes = escopoConferencia && this.conferenciaRestricoes
+        ? await this.conferenciaRestricoes.exigir(gerenciador, escopoConferencia, pacienteId, dados.restricoesConferidas)
         : undefined;
 
       rascunho.hashConteudo = createHash('sha256')

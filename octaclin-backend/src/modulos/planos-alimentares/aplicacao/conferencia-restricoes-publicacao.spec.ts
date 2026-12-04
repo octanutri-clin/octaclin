@@ -96,9 +96,16 @@ describe('resumirConferencia', () => {
     expect(resumirConferencia([a], eu, true).impressao).not.toBe(base);
   });
 
-  it('a impressão considera também o que o usuário não vê', () => {
+  it('com a concessão, a impressão cobre todas; sem a concessão, só o que o usuário vê (R4 MÉDIA 1: não revela escolha alheia)', () => {
     const a = r(); const alheia = r({ autorUsuarioId: outra });
-    expect(resumirConferencia([a, alheia], eu, false).impressao).not.toBe(resumirConferencia([a], eu, false).impressao);
+    expect(resumirConferencia([a, alheia], eu, true).impressao).not.toBe(resumirConferencia([a], eu, true).impressao);
+    const escolhaAlheia = r({ autorUsuarioId: outra, conteudo: { schemaVersao: 1, natureza: 'escolha', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: 'Carne' } as never });
+    expect(resumirConferencia([a, escolhaAlheia], eu, false).impressao).toBe(resumirConferencia([a], eu, false).impressao);
+    const alterada = { ...escolhaAlheia, revisao: 2 };
+    expect(resumirConferencia([a, alterada], eu, false).impressao).toBe(resumirConferencia([a], eu, false).impressao);
+    // clínica alheia continua bloqueando por registrosNaoVisiveis, sem entrar na impressão
+    expect(resumirConferencia([a, alheia], eu, false).registrosNaoVisiveis).toBe(true);
+    expect(resumirConferencia([a, alheia], eu, false).impressao).toBe(resumirConferencia([a], eu, false).impressao);
   });
 
   it('graves primeiro, depois a ordem de registro', () => {
@@ -169,9 +176,35 @@ describe('ConferenciaRestricoesPublicacao', () => {
 
   it('exigir recusa sem a impressão e aceita a atual', async () => {
     const c = preparar();
-    await expect(c.servico.exigir(g as never, profissional as never, paciente, undefined)).rejects.toBeInstanceOf(ConflictException);
+    const escopo = await c.servico.resolverEscopo(g as never, tenant, profissional as never);
+    await expect(c.servico.exigir(g as never, escopo, paciente, undefined)).rejects.toBeInstanceOf(ConflictException);
     const { impressao } = await c.servico.ler(g as never, profissional as never, paciente);
-    await expect(c.servico.exigir(g as never, profissional as never, paciente, impressao)).resolves.toBe('conferida');
+    await expect(c.servico.exigir(g as never, escopo, paciente, impressao)).resolves.toBe('conferida');
+  });
+
+  it('resolverEscopo: exige read committed, normaliza caixa e recusa tenant divergente do usuário (R4 BAIXA 3 e 4)', async () => {
+    const c = preparar();
+    const escopo = await c.servico.resolverEscopo(g as never, tenant.toUpperCase(), { ...profissional, tenantId: tenant.toUpperCase(), usuarioId: eu.toUpperCase() } as never);
+    expect(exigirReadCommitted).toHaveBeenCalledWith(g);
+    expect(escopo).toEqual({ tenantId: tenant, usuarioId: eu, completo: true });
+    expect(c.concessoes.exigir).toHaveBeenCalledWith(tenant, eu, 'restricoes.confirmar', g);
+    (lerRestricoesVerificadas as jest.Mock).mockResolvedValueOnce([r({ autorUsuarioId: eu })]);
+    c.concessoes.exigir.mockRejectedValueOnce(new ForbiddenException());
+    const autoria = await c.servico.resolverEscopo(g as never, tenant, { ...profissional, usuarioId: eu.toUpperCase() } as never);
+    expect((await c.servico.lerResumo(g as never, autoria, paciente.toUpperCase())).registrosNaoVisiveis).toBe(false);
+    expect(lerRestricoesVerificadas).toHaveBeenLastCalledWith(g, {}, tenant, paciente);
+    c.concessoes.exigir.mockClear();
+    await expect(c.servico.resolverEscopo(g as never, outra, profissional as never)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(c.concessoes.exigir).not.toHaveBeenCalled();
+  });
+
+  it('exigir: falha de integridade ou limite em linha que o usuário pode não ver vira mensagem genérica (R4 BAIXA 6)', async () => {
+    const c = preparar();
+    const escopo = { tenantId: tenant, usuarioId: eu, completo: false };
+    (lerRestricoesVerificadas as jest.Mock).mockRejectedValueOnce(new ConflictException('Limite de registros atingido.'));
+    await expect(c.servico.exigir(g as never, escopo, paciente, undefined)).rejects.toThrow('Operação indisponível ou concorrente.');
+    (lerRestricoesVerificadas as jest.Mock).mockRejectedValueOnce(new Error('falha de banco sintética'));
+    await expect(c.servico.exigir(g as never, escopo, paciente, undefined)).rejects.toThrow('falha de banco sintética');
   });
 
   it('consultar: valida entrada, prova carteira de profissional na transação, audita sem conteúdo e devolve o resumo', async () => {
@@ -192,6 +225,15 @@ describe('ConferenciaRestricoesPublicacao', () => {
     expect(c.executor.executar).not.toHaveBeenCalled();
     (autorizarPendenciaRestricao as jest.Mock).mockResolvedValueOnce('colaborador');
     await expect(c.servico.consultar(profissional as never, paciente)).rejects.toMatchObject({ status: 403 });
+    expect(lerRestricoesVerificadas).not.toHaveBeenCalled();
+    expect(registrarAuditoriaNaTransacao).not.toHaveBeenCalled();
+  });
+
+  it('consultar: paciente de outra carteira ou de outro tenant (autorização nega) responde 403 genérico, sem ler nem auditar', async () => {
+    const c = preparar();
+    (autorizarPendenciaRestricao as jest.Mock).mockRejectedValueOnce(new ForbiddenException('Operação não autorizada.'));
+    await expect(c.servico.consultar(profissional as never, paciente)).rejects.toMatchObject({ status: 403 });
+    expect(c.concessoes.exigir).not.toHaveBeenCalled();
     expect(lerRestricoesVerificadas).not.toHaveBeenCalled();
     expect(registrarAuditoriaNaTransacao).not.toHaveBeenCalled();
   });
