@@ -36,11 +36,13 @@ overrides:
   '@expo/config@57.0.9>deepmerge': '-'
   # GHSA-g3hv-75wg-m249: a versao do Expo fingerprint declara minimatch 10,
   # mas o caminho precisa da correcao publicada em 11.0.1 ou superior.
-  '@expo/fingerprint@0.20.13>minimatch': 11.0.9
+  '@expo/fingerprint@0.20.13>minimatch': 11.0.10
   # Seguranca (2026-12-01): minimatch 11 (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
   # GHSA-hqmv-qgp3-jx75) corrigido em 11.0.8; ws (GHSA-37g9-w4hg-h9qr) em 8.23.0 e
   # 7.5.14; terser (GHSA-6jpm-p5cq-9q44) em 5.51.3. Todos no toolchain Expo/Metro.
-  minimatch@>=11.0.0 <11.0.8: 11.0.9
+  # GHSA-3924-r96c-gp9w (2026-12-05): minimatch 11.0.6 a 11.0.9 (chave __proto__ no cache
+  # compartilhado de matchers), corrigido em 11.0.10.
+  minimatch@>=11.0.0 <11.0.10: 11.0.10
   ws@>=8.0.0 <8.23.0: 8.23.0
   ws@>=7.0.0 <7.5.14: 7.5.14
   terser@>=5.0.0 <5.51.3: 5.51.3
