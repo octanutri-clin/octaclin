@@ -137,3 +137,11 @@ Conferência das restrições antes de gravar o plano. Sem P0. Os quatro P1 muda
 (NUX-A2, decisão do proprietário), quem não vê todas as restrições clínicas fica bloqueado (NUX-A1), a restrição nova aparece em
 destaque (NUX-A3, P4-2b) e a receita mostra os ingredientes na prévia (NUX-A4, P4-2c). Escolhas como linha informativa (NUX-A9)
 incluídas por decisão do proprietário. [Relatório e decisões](reports/FOOD06-P4-2-A-2026-12-04/consolidado.md).
+
+## FOOD06 P4-2c — revisão B, 2026-12-05
+
+Ingredientes e alternativas na conferência da inserção da receita (P4-2c reduzida, aprovada pelo proprietário depois de se
+verificar que a lista de ingredientes já existia). Sem P0/P1. Aplicados: NUX-B3 (quantidade das alternativas) e NUX-B5 (aviso com a
+próxima ação). Coberto: NUX-B2 (o backend já devolve o nome do catálogo). BACKLOG: restrições visíveis no diálogo de inserção, só
+leitura e sem cruzamento (NUX-B1, decisão do proprietário). Um subagente do runtime (nutricionista), só com o brief: não
+independente, sem tela nem pessoas. Paciente N/A. [B](reports/FOOD06-P4-2c-B-2026-12-05/consolidado.md).

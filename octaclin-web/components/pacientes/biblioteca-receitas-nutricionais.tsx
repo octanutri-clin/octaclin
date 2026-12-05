@@ -7,6 +7,7 @@ import { AreaTexto, Campo, Selecao } from '@/components/ui/campo';
 import { AlertaOperacional } from '@/components/ui/feedback';
 import { Modal, ModalConfirmacao } from '@/components/ui/modal';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
+import { TEXTOS_INGREDIENTES_RECEITA, linhaAlternativasIngrediente, nomeIngredienteReceita } from '@/lib/ingredientes-receita-previa';
 import {
   arquivarReceitaNutricional,
   criarReceitaNutricional,
@@ -770,11 +771,16 @@ function BibliotecaReceitasNutricionaisInterna({
           </section>
           <section aria-labelledby={`${id}-ingredientes-previa`}>
             <h3 id={`${id}-ingredientes-previa`} className="font-semibold">Ingredientes ajustados</h3>
-            <ul id={`${id}-ingredientes-previa`} className="grid gap-2">
-              {previaAplicacao.dados.itens.map((item, indice) => <li key={`${indice}-${item.alimentoComposicaoId ?? item.descricao ?? 'ingrediente'}`} className="rounded border border-linha p-3 text-sm">
-                <span className="font-medium">{item.descricao ?? `Ingrediente ${indice + 1}`}</span>
-                <span className="ml-2">{formatarNumero(item.quantidade)} {item.unidade} · {formatarNumero(item.porcaoGramas)} g</span>
-              </li>)}
+            <p className="text-sm text-texto-suave">{TEXTOS_INGREDIENTES_RECEITA.naoComparou}</p>
+            <ul aria-labelledby={`${id}-ingredientes-previa`} className="mt-2 grid gap-2">
+              {previaAplicacao.dados.itens.map((item, indice) => {
+                const alternativas = linhaAlternativasIngrediente(item, previaAplicacao.dados.fontes);
+                return <li key={`${indice}-${item.alimentoComposicaoId ?? item.descricao ?? 'ingrediente'}`} className="rounded border border-linha p-3 text-sm">
+                  <span className="font-medium">{nomeIngredienteReceita(item, previaAplicacao.dados.fontes, indice + 1)}</span>
+                  <span className="ml-2">{formatarNumero(item.quantidade)} {item.unidade} · {formatarNumero(item.porcaoGramas)} g</span>
+                  {alternativas ? <p className="mt-1 text-texto-suave">{alternativas}</p> : null}
+                </li>;
+              })}
             </ul>
           </section>
           {previaAplicacao.dados.avisos.length ? <ul className="grid gap-1 text-sm text-aviso-forte" aria-label="Avisos do cálculo">
