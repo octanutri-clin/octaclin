@@ -87,7 +87,8 @@ import { lerApresentacaoVersao, validarPreferenciasApresentacao, projetarRefeico
 import { projetarResumoNutricionalPlano, ResumoNutricionalPlano, resumirNutrientesItensEfetivos } from '../dominio/resumo-nutricional-plano';
 import { AliasIdentidadeRefeicao, lerIdentidadesRefeicoes, prepararIdentidadesRefeicoes } from '../dominio/identidades-refeicoes';
 import { DocumentoEdicaoPlano, validarDocumentoEdicaoPlano } from '../dominio/edicao-plano';
-import { converterEdicaoParaRascunho, PrecondicaoEdicaoPlanoDto, ReferenciaCopiaEquivalenciaDto, SalvarEdicaoPlanoDto } from './dtos-edicao-plano';
+import { ConferenciaRestricoesPublicacao } from './conferencia-restricoes-publicacao';
+import { converterEdicaoParaRascunho, PrecondicaoEdicaoPlanoDto, PublicacaoPlanoDto, ReferenciaCopiaEquivalenciaDto, SalvarEdicaoPlanoDto } from './dtos-edicao-plano';
 import { AlimentoComposicaoOrm } from '../infraestrutura/alimento-composicao.orm';
 import { FavoritoAlimentoOrm } from '../infraestrutura/favorito-alimento.orm';
 import { FonteComposicaoAlimentoOrm } from '../infraestrutura/fonte-composicao-alimento.orm';
@@ -179,7 +180,10 @@ export class ServicoPlanosAlimentares {
     private readonly alimentosPersonalizados: ServicoAlimentosPersonalizados = new ServicoAlimentosPersonalizados(executorTenant, criptografia),
     private readonly gruposSubstituicoes: ServicoGruposSubstituicoes = new ServicoGruposSubstituicoes(executorTenant, criptografia, new FontesGruposSubstituicoes(criptografia)),
     private readonly porcionamentoReceitas: ServicoPorcionamentoReceita = new ServicoPorcionamentoReceita(executorTenant, new ServicoReceitasNutricionais(executorTenant, criptografia)),
-    private readonly equivalencias: ServicoEquivalenciasPlano = new ServicoEquivalenciasPlano(executorTenant,criptografia,new FontesGruposSubstituicoes(criptografia),gruposSubstituicoes,medidasCaseiras)
+    private readonly equivalencias: ServicoEquivalenciasPlano = new ServicoEquivalenciasPlano(executorTenant,criptografia,new FontesGruposSubstituicoes(criptografia),gruposSubstituicoes,medidasCaseiras),
+    // FOOD06 P4-2a: sem @Optional de propósito. No módulo, a ausência do provedor falha no bootstrap (fail-closed);
+    // só construções manuais de teste ficam sem a conferência, que então se comporta como flag desligada.
+    private readonly conferenciaRestricoes?: ConferenciaRestricoesPublicacao
   ) {}
 
   async preverMicronutrientes(tenantId: string, pacienteId: string, planoId: string, usuario: UsuarioAutenticado, dados: unknown) {
@@ -1635,10 +1639,16 @@ export class ServicoPlanosAlimentares {
     });
   }
 
-  async publicar(tenantId: string, pacienteId: string, planoId: string, usuario: UsuarioAutenticado, dados: PrecondicaoEdicaoPlanoDto = {}) {
+  async publicar(tenantId: string, pacienteId: string, planoId: string, usuario: UsuarioAutenticado, dados: PublicacaoPlanoDto = {}) {
     this.garantirPapelProfissional(usuario);
     this.garantirPermissao(usuario, 'planos_alimentares.gerenciar');
+    // FOOD06 P4-2a: a flag é lida antes da transação (leitura de configuração, não de dado clínico).
+    const conferenciaLigada = this.conferenciaRestricoes ? await this.conferenciaRestricoes.ligada(tenantId) : false;
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      // FOOD06 P4-2a (R4 BAIXA 2): usuário e concessão são travados antes do paciente, na ordem global de locks.
+      const escopoConferencia = conferenciaLigada && this.conferenciaRestricoes
+        ? await this.conferenciaRestricoes.resolverEscopo(gerenciador, tenantId, usuario)
+        : undefined;
       await this.garantirPacienteNoEscopo(gerenciador, tenantId, pacienteId, usuario, true);
       const repositorioPlano = gerenciador.getRepository(PlanoAlimentarOrm);
       const plano = await repositorioPlano.findOne({
@@ -1667,6 +1677,11 @@ export class ServicoPlanosAlimentares {
       if (!conteudo.refeicoes.length || conteudo.refeicoes.some((refeicao) => !refeicao.itens.length)) {
         throw new BadRequestException('Plano alimentar precisa de refeicoes preenchidas para publicacao.');
       }
+      // FOOD06 P4-2a: com a flag ligada, a publicação exige a conferência humana da lista ATUAL de restrições, lida nesta
+      // transação depois da prova de carteira e dos locks do plano e do rascunho. Recusa (409) não altera nada.
+      const conferenciaRestricoes = escopoConferencia && this.conferenciaRestricoes
+        ? await this.conferenciaRestricoes.exigir(gerenciador, escopoConferencia, pacienteId, dados.restricoesConferidas)
+        : undefined;
 
       rascunho.hashConteudo = createHash('sha256')
         .update(this.serializarEstavel(this.conteudoClinicoParaHash(plano, conteudo)))
@@ -1710,7 +1725,10 @@ export class ServicoPlanosAlimentares {
           // trilha e suspeita de uma dieta especifica pode testar a hipotese
           // sem ter acesso ao plano. Fica de fora; o redator o cobriria de
           // qualquer forma, e gravar para ser redigido e so ruido.
-          possuiHashConteudo: Boolean(rascunho.hashConteudo)
+          possuiHashConteudo: Boolean(rascunho.hashConteudo),
+          // P4-2a: só que a conferência foi aplicada (flag ligada e aceita). Nem o resultado (revelaria se o paciente tem
+          // restrição clínica), nem a impressão, nem quais restrições.
+          ...(conferenciaRestricoes ? { conferenciaRestricoesAplicada: true } : {})
         }
       });
       await registrarAvisoPlanoPublicado(gerenciador, this.criptografia, {

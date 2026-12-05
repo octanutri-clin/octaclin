@@ -1,0 +1,21 @@
+{
+  "etapa": "A (planejamento da P4-2)",
+  "base": "f8790b27",
+  "data": "2026-12-04",
+  "modalidade": "um subagente do runtime desta sessão com o papel de nutricionista, lendo só o papel (TOML) e o brief; paciente N/A",
+  "instancias": "IDs internos do runtime não copiados para o repositório; constam na trilha da sessão",
+  "entrada": "brief.md (proposta textual; sem capturas)",
+  "papeis_toml_sha256": {
+    "octaclin-nutricionista-ux.toml": "6259b40a98e2c49053cbc6adbc0c59d0312b14e191b228ab73de2f2eac53af6d"
+  },
+  "ferramentas_do_revisor": [
+    "leitura do papel",
+    "leitura do brief"
+  ],
+  "limitacoes": "sem tela, sem pessoas, não independente do coordenador; não é validação clínica, jurídica nem R4",
+  "sha256": {
+    "brief.md": "939c61c69a4a487d9dee25303db9338a140c56996286bfdcad858881ab44a4c6",
+    "nutricionista.md": "5a052406756e3276f8aeead6e20b71354a4312339e9f36d9ebd8d9016654ecac",
+    "consolidado.md": "6276d255810009afc38f0d7d032c518ecc78e1237deacc8b8117677b121c9579"
+  }
+}

@@ -208,6 +208,7 @@ const CHAVES_SEGURAS = new Map([
   ['conteudoeditadoinformado', 'booleano de presenca de edicao do conteudo sugerido pela IA'],
   ['possuicontato', 'booleano de presenca do contato do acompanhante; o telefone em si nunca entra'],
   ['possuicompartilhamento', 'booleano de presenca de metricas compartilhadas; valores clinicos e identificadores de metrica nunca entram'],
+  ['conferenciarestricoesaplicada', 'booleano operacional da publicacao do plano (FOOD06 P4-2a): so diz que a conferencia de restricoes rodou com a flag ligada; o resultado, a impressao e as restricoes ficam fora'],
   ['crioumodelosiniciais', 'booleano operacional: a instalacao de modelos genericos criou ao menos uma copia; nao revela conteudo ou dado clinico'],
   ['aprovado', 'booleano: o template foi aprovado pelo provedor de mensageria'],
   ['ativa', 'booleano: a regra de automacao esta habilitada'],
