@@ -1,5 +1,5 @@
 import { plainToInstance } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsDefined, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min, Validate, ValidateIf, ValidateNested, ValidatorConstraint, ValidatorConstraintInterface, ValidationArguments } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsDefined, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, Min, Validate, ValidateIf, ValidateNested, ValidatorConstraint, ValidatorConstraintInterface, ValidationArguments } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AlimentoEdicao, DocumentoEdicaoPlano, numeroEdicao, validarDocumentoEdicaoPlano } from '../dominio/edicao-plano';
 import { AtualizarRascunhoPlanoAlimentarDto } from './dtos';
@@ -46,6 +46,14 @@ export class PrecondicaoEdicaoPlanoDto {
   @IsUUID() rascunhoIdEsperado?: string;
   @ValidateIf(d => d.rascunhoRevisaoEsperada !== undefined || d.rascunhoIdEsperado !== undefined)
   @IsInt() @Min(0) @Max(2147483646) rascunhoRevisaoEsperada?: number;
+}
+
+/**
+ * FOOD06 P4-2a: a publicação aceita, além da pré-condição, a impressão da lista de restrições que o profissional conferiu.
+ * Só a publicação: revisar e demais transições continuam com `PrecondicaoEdicaoPlanoDto` puro.
+ */
+export class PublicacaoPlanoDto extends PrecondicaoEdicaoPlanoDto {
+  @ValidateIf(d => d.restricoesConferidas !== undefined) @IsString() @Matches(/^[0-9a-f]{64}$/) restricoesConferidas?: string;
 }
 
 export function converterEdicaoParaRascunho(

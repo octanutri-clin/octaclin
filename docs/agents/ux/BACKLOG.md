@@ -130,3 +130,10 @@ Portal sem ninguém para conferir (NUX-B2 da P3-9). Sem P0. P1 da A (PUX-A1/NUX-
 ## FOOD06 P4-1 — revisões A e B, 2026-12-04
 
 Restrições só de leitura no editor do plano (NUX-C6). Sem P0. P1 da A (NUX-A1 falha e vazio nunca como "sem restrições"; NUX-A2 escopo "autoria" com texto próprio) e P1 da B (NUX-B1 grave em reavaliação escondida pelo limite) aplicados. Aplicados: NUX-A4 (limite de 5, ordem), A5 (situação em texto), A7 (relê ao voltar), A8 (sem sinal de sucesso), A9 (fora da impressão), B2 ("nenhuma grave"), B3 (contagem primeiro; "Ainda não há…"), B4 (carregando sem ausência). Coberto: NUX-A6 ("Salvar e sair" já existe). Textos novos provisórios, pendentes do proprietário. BACKLOG: link direto ao grupo "Para conferir" (NUX-A3), "Voltar ao plano" na aba Restrições (NUX-A6), preferências e aversões no editor (NUX-A11), expandir o excedente sem sair do editor (NUX-B2), "Confirmada por profissional" (NUX-B5), anúncio ao voltar para leitor de tela (NUX-B6, ATV-7). Um subagente do runtime por etapa (nutricionista), com o papel fornecido como prompt, só com o brief: não independente, sem tela nem pessoas. Paciente N/A (bloco só do profissional). [A](reports/FOOD06-P4-1-A-2026-12-04/consolidado.md) · [B](reports/FOOD06-P4-1-B-2026-12-04/consolidado.md).
+
+## FOOD06 P4-2 — revisão A, 2026-12-04
+
+Conferência das restrições antes de gravar o plano. Sem P0. Os quatro P1 mudaram o desenho: a conferência foi para a publicação
+(NUX-A2, decisão do proprietário), quem não vê todas as restrições clínicas fica bloqueado (NUX-A1), a restrição nova aparece em
+destaque (NUX-A3, P4-2b) e a receita mostra os ingredientes na prévia (NUX-A4, P4-2c). Escolhas como linha informativa (NUX-A9)
+incluídas por decisão do proprietário. [Relatório e decisões](reports/FOOD06-P4-2-A-2026-12-04/consolidado.md).
