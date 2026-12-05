@@ -63,6 +63,7 @@ import { ModuloComunicacoes } from '../comunicacoes/modulo-comunicacoes';
 import { ProcessadorCompartilhamentoReceitas } from './aplicacao/processador-compartilhamento-receitas';
 import { deveExecutarProcessadores } from '../../infraestrutura/processamento/papel-processo';
 import { ModuloRestricoes } from './modulo-restricoes';
+import { ConferenciaRestricoesPublicacao } from './aplicacao/conferencia-restricoes-publicacao';
 
 const processadoresCompartilhamento = deveExecutarProcessadores() ? [ProcessadorCompartilhamentoReceitas] : [];
 
@@ -141,6 +142,7 @@ const processadoresCompartilhamento = deveExecutarProcessadores() ? [Processador
     ServicoPorcionamentoReceita,
     ServicoCompartilhamentoReceitas,
     CriptografiaDadosSensiveis,
+    ConferenciaRestricoesPublicacao,
     ...processadoresCompartilhamento
   ],
   exports: [
