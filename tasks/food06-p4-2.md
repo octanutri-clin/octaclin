@@ -130,7 +130,7 @@ Achados UX B e R4: asserções novas em RED antes da correção.
 | --- | --- |
 | `test-restricoes-bff.mjs` (inclui `restricoes-conferencia.spec.ts`: projeção, incoerência, comparação, textos, BFF) | PASS (118) |
 | Playwright `food06-restricoes-publicacao` + `food06-restricoes-editor-plano`, desktop e mobile, axe WCAG 2.2 AA no diálogo | PASS (39) |
-| `typecheck`, `lint`, `test:authz`, `test:linguagem`, `test:seguranca-operacional`, `build` | GATES_PENDENTES |
+| `typecheck`, `lint`, `test:authz`, `test:linguagem`, `test:seguranca-operacional`, `build` | PASS |
 | `test:a11y:matriz` | NA (sem página nova; o script não existe no pacote web) |
 | HawkScan | SKIPPED (sem `HAWK_API_KEY`) |
 | Backend | NA nesta fatia |
