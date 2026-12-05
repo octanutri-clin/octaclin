@@ -139,6 +139,15 @@ export interface LeituraClinicaQuestionarioApi {
   respostas: RespostaQuestionarioRecebidaApi[];
 }
 
+export interface PaginaRespostasApi extends LeituraClinicaQuestionarioApi {
+  filtros: {pacienteId?: string; inicio?: string; fim?: string; tamanho:25|50|100};
+  timezone:string; totalConsulta:number; proximoCursor:string|null;
+}
+export async function obterPaginaRespostas(questionarioId:string, filtros:{pacienteId?:string;inicio?:string;fim?:string;tamanho?:number;cursor?:string}={}):Promise<PaginaRespostasApi> {
+  const query=new URLSearchParams(Object.entries(filtros).filter(([,v])=>v!==undefined&&v!=='').map(([k,v])=>[k,String(v)]));
+  return requisitar<PaginaRespostasApi>(`/api/questionarios/${encodeURIComponent(questionarioId)}/respostas/pagina?${query}`);
+}
+
 export interface MatrizLongitudinalRespostasApi {
   filtros: {
     pacienteId?: string;
@@ -509,5 +518,52 @@ export function prepararCopiaPergunta(questionarioId: string, perguntaId: string
 export function confirmarCopiaPergunta(questionarioId: string, perguntaId: string, revisaoEsperada: string) {
   return requisitar<{ perguntaId: string; versaoQuestionario: number }>(`/api/questionarios/${encodeURIComponent(questionarioId)}/perguntas/${encodeURIComponent(perguntaId)}/duplicar`, {
     method: 'POST', body: JSON.stringify({ revisaoEsperada })
+  });
+}
+
+
+export interface ValidacaoEditorApi {
+  versao: number;
+  problemas: { perguntaId?: string; campo: string; codigo: string }[];
+}
+export async function consultarVersaoEditor(id: string): Promise<{ versao: number }> {
+  return requisitar(`/api/questionarios/${id}/validacao`, { cache: 'no-store' });
+}
+export async function conferirQuestionario(id: string, entrada: { versaoEsperada: number; titulo: string; perguntas: { id: string; dados: Partial<SalvarPerguntaEntrada> }[] }): Promise<ValidacaoEditorApi> {
+  return requisitar(`/api/questionarios/${id}/validacao`, { method: 'POST', body: JSON.stringify(entrada) });
+}
+
+
+export interface CompletudeHistoricaApi {
+  respostaId: string;
+  completude: {
+    estado: 'disponivel' | 'desconhecido';
+    motivo?: 'snapshot_ausente' | 'snapshot_invalido' | 'respostas_incompativeis';
+    versaoQuestionario: number | null;
+    totalPerguntas: number | null;
+    respondidas: number | null;
+    obrigatorias: number | null;
+    obrigatoriasRespondidas: number | null;
+  };
+}
+export async function obterCompletudeHistorica(questionarioId: string, respostaId: string, signal?: AbortSignal): Promise<CompletudeHistoricaApi> {
+  return requisitar(`/api/questionarios/${questionarioId}/respostas/${respostaId}/completude`, { cache: 'no-store', signal });
+}
+
+export type AgendamentoQuestionarioApi = ReturnType<typeof import('./server/questionarios-agendamentos-bff').projetarAgendaQst>;
+export function listarAgendamentosQuestionario(questionarioId:string,pacienteId:string,pagina=1){
+  return requisitar<{itens:AgendamentoQuestionarioApi[];pagina:number;temMais:boolean}>(
+    `/api/questionarios/${encodeURIComponent(questionarioId)}/agendamentos?${new URLSearchParams({pacienteId,pagina:String(pagina)})}`);
+}
+export function comandarAgendamentoQuestionario(questionarioId:string,agendamento:AgendamentoQuestionarioApi,acao:'pausar'|'retomar'|'reconfirmar'){
+  return requisitar<AgendamentoQuestionarioApi>(`/api/questionarios/${encodeURIComponent(questionarioId)}/agendamentos/${encodeURIComponent(agendamento.id)}/comandos`,{
+    method:'POST',body:JSON.stringify({pacienteId:agendamento.pacienteId,acao,revisaoEsperada:agendamento.revisao,confirmar:true}),
+  });
+}
+
+export type ComparacaoRetornosApi = ReturnType<typeof import('./server/questionarios-comparacao-bff').projetarComparacaoQst>;
+export function compararRetornosQuestionario(questionarioId: string, pacienteId: string, respostaIds: string[]) {
+  return requisitar<ComparacaoRetornosApi>(`/api/questionarios/${encodeURIComponent(questionarioId)}/respostas/comparacao`, {
+    method: 'POST', body: JSON.stringify({ pacienteId, respostaIds }),
   });
 }

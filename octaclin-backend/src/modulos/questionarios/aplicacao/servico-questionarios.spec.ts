@@ -1,3 +1,6 @@
+import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
+import { SessaoUsuarioOrm } from '../../auth/infraestrutura/sessao-usuario.orm';
+import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
 import { NotFoundException } from '@nestjs/common';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
@@ -45,7 +48,10 @@ function criarRepositorioFake(
     | 'paciente'
     | 'arquivoMidia'
     | 'profissional'
-    | 'regraAutomacao',
+    | 'regraAutomacao'
+    | 'usuario'
+    | 'sessao'
+    | 'log',
   dados: Record<string, any>
 ) {
   const itens = dados[`${nome}s`] as Record<string, any>[];
@@ -99,7 +105,10 @@ function criarRepositorioFake(
     return salvo;
   }
 
-  function corresponde(valorItem: unknown, valorConsulta: unknown) {
+  function corresponde(valorItem: unknown, valorConsulta: unknown): boolean {
+    if(valorConsulta && typeof valorConsulta==='object' && '_type' in valorConsulta && valorConsulta._type==='not') {
+      return !corresponde(valorItem,(valorConsulta as {_value?:unknown})._value);
+    }
     if (
       valorConsulta &&
       typeof valorConsulta === 'object' &&
@@ -153,6 +162,9 @@ function criarRepositorioFake(
 
 function criarServico(dados: Record<string, any>) {
   const repositorios = {
+    usuario: criarRepositorioFake('usuario', {usuarios:dados.usuarios??[]}),
+    sessao: criarRepositorioFake('sessao', {sessaos:dados.sessoes??[]}),
+    log: criarRepositorioFake('log', {logs:dados.logs??[]}),
     categoria: criarRepositorioFake('categoria', dados),
     questionario: criarRepositorioFake('questionario', dados),
     pergunta: criarRepositorioFake('pergunta', dados),
@@ -190,7 +202,9 @@ function criarServico(dados: Record<string, any>) {
       // Tenant sem usuario ativo: o formulario respondido nao tem destinatario e
       // o publicador da Fase 210 sai antes de escrever. O fan-out em si esta
       // coberto em registrar-notificacao.spec.ts.
-      if (entidade.name === 'UsuarioOrm') return { find: jest.fn(async () => []) };
+      if (entidade === UsuarioOrm) return repositorios.usuario;
+      if (entidade === SessaoUsuarioOrm) return repositorios.sessao;
+      if (entidade === UserActionLogOrm) return repositorios.log;
       if (entidade === WebhookAssinaturaOrm) return { find: jest.fn(async () => []) };
       throw new Error(`Repositorio nao mapeado: ${entidade.name}`);
     }),
@@ -325,6 +339,8 @@ describe('ServicoQuestionarios', () => {
 
   it('deve gerar check-in recorrente apenas para o paciente vinculado ao agendamento', async () => {
     const { servico, dados } = criarServico({
+      usuarios:[{id:'ator-atual',tenantId:'tenant-1',role:'SuperAdmin',ativo:true}],
+      sessoes:[{id:'sessao-atual',tenantId:'tenant-1',usuarioId:'ator-atual',expiraEm:new Date('2099-01-01')}],
       categorias: [],
       questionarios: [{ id: 'q-1', tenantId: 'tenant-1', titulo: 'Check-in', versao: 1 }],
       perguntas: [],
@@ -336,6 +352,7 @@ describe('ServicoQuestionarios', () => {
           questionarioId: 'q-1',
           pacienteId: 'paciente-alvo',
           ativo: true,
+          revisao:1,autorizadoPorUsuarioId:'ator-atual',
           proximaExecucaoEm: new Date('2026-07-29T08:00:00.000Z')
         }
       ],
@@ -357,6 +374,8 @@ describe('ServicoQuestionarios', () => {
 
   it('fixa o proximo disparo do check-in recorrente no fuso do agendamento', async () => {
     const { servico, dados } = criarServico({
+      usuarios:[{id:'ator-atual',tenantId:'tenant-1',role:'SuperAdmin',ativo:true}],
+      sessoes:[{id:'sessao-atual',tenantId:'tenant-1',usuarioId:'ator-atual',expiraEm:new Date('2099-01-01')}],
       categorias: [],
       questionarios: [{ id: 'q-1', tenantId: 'tenant-1', titulo: 'Check-in', versao: 1 }],
       perguntas: [],
@@ -368,6 +387,7 @@ describe('ServicoQuestionarios', () => {
           questionarioId: 'q-1',
           pacienteId: 'paciente-alvo',
           ativo: true,
+          revisao:1,autorizadoPorUsuarioId:'ator-atual',
           regraCron: '0 8 * * 1',
           timezone: 'America/Sao_Paulo',
           proximaExecucaoEm: new Date('2026-08-17T11:00:00.000Z')
@@ -379,7 +399,9 @@ describe('ServicoQuestionarios', () => {
       pacientes: [{ id: 'paciente-alvo', tenantId: 'tenant-1', arquivadoEm: undefined }]
     });
 
-    await servico.processarAgendamentosVencidos('tenant-1', new Date('2026-08-19T12:00:00.000Z'));
+    const relogio=jest.spyOn(Date,'now').mockReturnValue(new Date('2026-08-19T12:00:00.000Z').getTime());
+    try { await servico.processarAgendamentosVencidos('tenant-1', new Date('2026-08-19T12:00:00.000Z')); }
+    finally { relogio.mockRestore(); }
 
     expect(dados.agendamentos[0].proximaExecucaoEm).toEqual(new Date('2026-08-24T11:00:00.000Z'));
     expect(dados.agendamentos[0].ultimaExecucaoEm).toEqual(new Date('2026-08-19T12:00:00.000Z'));
@@ -387,6 +409,8 @@ describe('ServicoQuestionarios', () => {
 
   it('deve persistir o paciente escolhido ao criar um check-in recorrente', async () => {
     const { servico } = criarServico({
+      usuarios:[{id:'ator-atual',tenantId:'tenant-1',role:'SuperAdmin',ativo:true}],
+      sessoes:[{id:'sessao-atual',tenantId:'tenant-1',usuarioId:'ator-atual',expiraEm:new Date('2099-01-01')}],
       categorias: [],
       questionarios: [{ id: 'q-1', tenantId: 'tenant-1', versao: 1 }],
       perguntas: [],
@@ -401,7 +425,7 @@ describe('ServicoQuestionarios', () => {
     const agendamento = await servico.criarAgendamento(
       'tenant-1',
       { questionarioId: 'q-1', pacienteId: 'paciente-1', regraCron: '0 8 * * 1' },
-      usuarioColaborador
+      {...usuarioColaborador,usuarioId:'ator-atual',papel:'SuperAdmin',sessaoId:'sessao-atual'}
     );
 
     expect(agendamento).toEqual(expect.objectContaining({ questionarioId: 'q-1', pacienteId: 'paciente-1', ativo: true }));
@@ -1788,4 +1812,102 @@ describe('ServicoQuestionarios', () => {
       expect(matriz.indicadores[0]).toEqual(expect.objectContaining({ pacienteId: 'paciente-meu', atual: { valor: 80, finalizadoEm: expect.any(Date) } }));
     });
   });
+});
+
+describe('QST10-06 prévia do editor sem persistência', () => {
+  const id = '00000000-0000-4000-8000-000000000001', cat = '00000000-0000-4000-8000-000000000002';
+  function preparar() {
+    return criarServico({questionarios:[{id:'q1',tenantId:'tenant-1',profissionalId:'profissional-1',titulo:'Sintético',versao:3}],
+      perguntas:[{id,tenantId:'tenant-1',questionarioId:'q1',categoriaId:cat,tipo:'metrica',enunciado:'Quantidade',peso:'0.00',obrigatoria:false,visivelBiblioteca:false,configuracao:{minimo:0,maximo:10},ordem:1}],
+      opcaos:[],profissionals:[{id:'profissional-1',tenantId:'tenant-1',usuarioId:'usuario-profissional-1'}]});
+  }
+  it('usa versão e edição esperadas, normaliza apenas em memória e não salva',async()=>{
+    const {servico,dados,repositorios}=preparar();const antes=JSON.stringify(dados);
+    const r=await servico.validarPreviaEditor('tenant-1','q1',{versaoEsperada:3,titulo:'Título local',perguntas:[{id,dados:{configuracao:{minimo:10,maximo:1}}}]},usuarioProfissional);
+    expect(r).toEqual({versao:3,problemas:[{perguntaId:id,campo:'configuracao',codigo:'configuracao_invalida'}]});
+    expect(JSON.stringify(dados)).toBe(antes);for(const repo of Object.values(repositorios))expect(repo.save).not.toHaveBeenCalled();
+  });
+  it('aceita peso zero e configuração válida com regras existentes',async()=>{
+    const {servico}=preparar();expect(await servico.validarPreviaEditor('tenant-1','q1',{versaoEsperada:3,titulo:'Válido',perguntas:[]},usuarioProfissional)).toEqual({versao:3,problemas:[]});
+  });
+  it('reporta título enunciado e opções sem retornar texto clínico ou entidade',async()=>{
+    const {servico}=preparar();const r=await servico.validarPreviaEditor('tenant-1','q1',{versaoEsperada:3,titulo:'  ',perguntas:[{id,dados:{tipo:'multipla_escolha',enunciado:' ',opcoes:[]}}]},usuarioProfissional);
+    expect(r.problemas).toEqual([{campo:'titulo',codigo:'titulo_ausente'},{perguntaId:id,campo:'enunciado',codigo:'enunciado_ausente'},{perguntaId:id,campo:'opcoes',codigo:'opcoes_insuficientes'}]);expect(JSON.stringify(r)).not.toContain('Quantidade');
+  });
+  it('rejeita versão stale antes de ler perguntas e não aceita edição externa ou repetida',async()=>{
+    const {servico,repositorios}=preparar();await expect(servico.validarPreviaEditor('tenant-1','q1',{versaoEsperada:2,titulo:'x',perguntas:[]},usuarioProfissional)).rejects.toThrow('questionário mudou');expect(repositorios.pergunta.find).not.toHaveBeenCalled();
+    for(const perguntas of [[{id:'externa',dados:{}}],[{id,dados:{}},{id,dados:{}}]])await expect(servico.validarPreviaEditor('tenant-1','q1',{versaoEsperada:3,titulo:'x',perguntas},usuarioProfissional)).rejects.toThrow('não pertence');
+  });
+  it('nega outro tenant ou proprietário inclusive na consulta de versão',async()=>{
+    const {servico,dados,repositorios}=preparar();await expect(servico.obterVersaoEditor('outro','q1',{...usuarioProfissional,tenantId:'outro'})).rejects.toThrow();
+    dados.questionarios[0].profissionalId='outro';await expect(servico.validarPreviaEditor('tenant-1','q1',{versaoEsperada:3,titulo:'x',perguntas:[]},usuarioProfissional)).rejects.toThrow();expect(repositorios.pergunta.find).not.toHaveBeenCalled();
+  });
+});
+
+describe('QST10-07 preenchimento histórico autorizado', () => {
+  function preparar() {
+    const perguntas = [{id:'a',tipo:'metrica',obrigatoria:true,configuracao:{minimo:0,maximo:10},opcoes:[]},
+      {id:'b',tipo:'sim_nao',obrigatoria:true,configuracao:{},opcoes:[]},
+      {id:'c',tipo:'texto_longo',obrigatoria:false,configuracao:{},opcoes:[]}];
+    return criarServico({questionarios:[{id:'q1',tenantId:'tenant-1',profissionalId:'profissional-1',versao:99}],perguntas:[],opcaos:[],
+      envios:[{id:'e1',tenantId:'tenant-1',questionarioId:'q1',pacienteId:'p1',status:'respondido',snapshotEstrutura:{versaoQuestionario:2,perguntas}}],
+      respostaCheckins:[{id:'r1',tenantId:'tenant-1',pacienteId:'p1',envioQuestionarioId:'e1',finalizadoEm:new Date('2026-11-20')}],
+      respostaValors:[{perguntaId:'a',tenantId:'tenant-1',respostaCheckinId:'r1',valor:0},{perguntaId:'b',tenantId:'tenant-1',respostaCheckinId:'r1',valor:false}],
+      pacientes:[{id:'p1',tenantId:'tenant-1',profissionalResponsavelId:'profissional-1',statusCicloVida:'ACTIVE'}],
+      profissionals:[{id:'profissional-1',tenantId:'tenant-1',usuarioId:'usuario-profissional-1'}]});
+  }
+  it('usa snapshot original, preserva zero/falso, não gera capability nem grava revisão', async()=>{
+    const {servico,dados,repositorios}=preparar();const antes=JSON.stringify(dados);
+    const resultado=await servico.obterCompletudeHistorica('tenant-1','q1','r1',usuarioProfissional);
+    expect(resultado).toEqual({respostaId:'r1',envioId:'e1',completude:{estado:'disponivel',versaoQuestionario:2,totalPerguntas:3,respondidas:2,obrigatorias:2,obrigatoriasRespondidas:2}});
+    expect(repositorios.pergunta.find).not.toHaveBeenCalled();expect(JSON.stringify(dados)).toBe(antes);
+    expect(resultado).not.toHaveProperty('comprovanteLeitura');for(const repo of Object.values(repositorios))expect(repo.save).not.toHaveBeenCalled();
+  });
+  it('sem snapshot retorna denominadores desconhecidos sem consultar perguntas atuais', async()=>{
+    const {servico,dados,repositorios}=preparar();dados.envios[0].snapshotEstrutura=null;
+    expect((await servico.obterCompletudeHistorica('tenant-1','q1','r1',usuarioProfissional)).completude).toMatchObject({estado:'desconhecido',motivo:'snapshot_ausente',totalPerguntas:null,respondidas:null});
+    expect(repositorios.pergunta.find).not.toHaveBeenCalled();
+  });
+  it.each(['tenant','profissional','carteira','arquivado','excluido','pendenteExclusao','outroQuestionario','outroPaciente','naoFinalizada'])('nega %s antes de carregar valores',async cenario=>{
+    const {servico,dados,repositorios}=preparar();let tenant='tenant-1';
+    if(cenario==='tenant')tenant='outro';if(cenario==='profissional')dados.questionarios[0].profissionalId='outro';
+    if(cenario==='carteira')dados.pacientes[0].profissionalResponsavelId='outro';if(cenario==='arquivado')dados.pacientes[0].arquivadoEm=new Date();
+    if(cenario==='excluido')dados.pacientes[0].statusCicloVida='DELETED';if(cenario==='pendenteExclusao')dados.pacientes[0].statusCicloVida='DELETION_PENDING';
+    if(cenario==='outroQuestionario')dados.envios[0].questionarioId='q2';if(cenario==='outroPaciente')dados.envios[0].pacienteId='p2';
+    if(cenario==='naoFinalizada'){dados.respostaCheckins[0].finalizadoEm=null;dados.envios[0].status='enviado';}
+    await expect(servico.obterCompletudeHistorica(tenant,'q1','r1',{...usuarioProfissional,tenantId:tenant})).rejects.toThrow();expect(repositorios.respostaValor.find).not.toHaveBeenCalled();
+  });
+  it.each(['tipo','duplicada','obrigatoriaAusente','formatoInvalido'])('não inventa contagem em histórico incompatível %s',async cenario=>{
+    const {servico,dados}=preparar();const snapshot=dados.envios[0].snapshotEstrutura;
+    if(cenario==='tipo')snapshot.perguntas[0].tipo='desconhecido';if(cenario==='duplicada')dados.respostaValors.push({...dados.respostaValors[0]});
+    if(cenario==='obrigatoriaAusente')delete snapshot.perguntas[0].obrigatoria;if(cenario==='formatoInvalido')dados.respostaValors[0].valor={formato:'desconhecido'};
+    expect((await servico.obterCompletudeHistorica('tenant-1','q1','r1',usuarioProfissional)).completude).toMatchObject({estado:'desconhecido',totalPerguntas:null});
+  });
+});
+
+describe('QST10-07 presença histórica não é qualidade da submissão', () => {
+  function preparar(valor: unknown) {
+    return criarServico({questionarios:[{id:'q1',tenantId:'tenant-1',profissionalId:'profissional-1',versao:9}],perguntas:[],opcaos:[],
+      envios:[{id:'e1',tenantId:'tenant-1',questionarioId:'q1',pacienteId:'p1',status:'respondido',snapshotEstrutura:{versaoQuestionario:1,perguntas:[
+        {id:'a',tipo:'metrica',obrigatoria:false,configuracao:{minimo:0,maximo:10},opcoes:[]},{id:'b',tipo:'sim_nao',obrigatoria:true,configuracao:{},opcoes:[]}]}}],
+      respostaCheckins:[{id:'r1',tenantId:'tenant-1',pacienteId:'p1',envioQuestionarioId:'e1',finalizadoEm:new Date('2026-11-20')}],
+      respostaValors:[{perguntaId:'a',tenantId:'tenant-1',respostaCheckinId:'r1',valor},{perguntaId:'b',tenantId:'tenant-1',respostaCheckinId:'r1',valor:false}],
+      pacientes:[{id:'p1',tenantId:'tenant-1',profissionalResponsavelId:'profissional-1',statusCicloVida:'ACTIVE'}],
+      profissionals:[{id:'profissional-1',tenantId:'tenant-1',usuarioId:'usuario-profissional-1'}]});
+  }
+  it('ausência null não apaga denominador conhecido nem a resposta falsa de outro campo',async()=>{
+    const {servico,dados}=preparar(null);const antes=JSON.stringify(dados);
+    expect((await servico.obterCompletudeHistorica('tenant-1','q1','r1',usuarioProfissional)).completude).toEqual({estado:'disponivel',versaoQuestionario:1,totalPerguntas:2,respondidas:1,obrigatorias:1,obrigatoriasRespondidas:1});expect(JSON.stringify(dados)).toBe(antes);
+  });
+  it('número fora da faixa continua presente sem aprovar sua qualidade ou mudar o histórico',async()=>{
+    const {servico,dados}=preparar(11);const antes=JSON.stringify(dados);
+    expect((await servico.obterCompletudeHistorica('tenant-1','q1','r1',usuarioProfissional)).completude).toEqual({estado:'disponivel',versaoQuestionario:1,totalPerguntas:2,respondidas:2,obrigatorias:1,obrigatoriasRespondidas:1});expect(JSON.stringify(dados)).toBe(antes);
+  });
+  it('envio respondido com data histórica ausente mantém presença sem inventar data',async()=>{
+    const {servico,dados}=preparar(0);dados.respostaCheckins[0].finalizadoEm=null;
+    const antes=JSON.stringify(dados);
+    expect((await servico.obterCompletudeHistorica('tenant-1','q1','r1',usuarioProfissional)).completude).toMatchObject({estado:'disponivel',totalPerguntas:2,respondidas:2});
+    expect(JSON.stringify(dados)).toBe(antes);
+  });
+
 });
