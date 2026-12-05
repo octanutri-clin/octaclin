@@ -12,8 +12,9 @@ test('lockfile Expo resolve releases upstream corrigidos para node-forge, glob, 
   assert.ok(/^  node-forge@1\.4\.(?:[4-9]|[1-9][0-9]+):/m.test(lock), 'node-forge upstream corrigido (>=1.4.4) deve estar no lockfile');
   // GHSA-qxr8-q827-836c: glob vulneravel de 13.0.5 a 14.0.5, corrigido em 14.0.6.
   assert.ok(/^  glob@14\.0\.(?:[6-9]|[1-9][0-9]+):/m.test(lock), 'glob upstream corrigido (>=14.0.6) deve estar no lockfile');
-  // GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 e GHSA-hqmv-qgp3-jx75: minimatch 11 corrigido em 11.0.8.
-  assert.ok(/^  minimatch@11\.0\.(?:[8-9]|[1-9][0-9]+):/m.test(lock), 'minimatch upstream corrigido (>=11.0.8) deve estar no lockfile');
+  // GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 e GHSA-hqmv-qgp3-jx75: minimatch 11 corrigido em 11.0.8;
+  // GHSA-3924-r96c-gp9w: vulneravel de 11.0.6 a 11.0.9, corrigido em 11.0.10.
+  assert.ok(/^  minimatch@11\.0\.(?:1[0-9]|[2-9][0-9])\d*:/m.test(lock), 'minimatch upstream corrigido (>=11.0.10) deve estar no lockfile');
   // GHSA-37g9-w4hg-h9qr: ws corrigido em 8.23.0 (linha 8) e 7.5.14 (linha 7).
   assert.ok(/^  ws@8\.(?:2[3-9]|[3-9][0-9])\.\d+:/m.test(lock), 'ws 8 corrigido (>=8.23.0) deve estar no lockfile');
   // GHSA-6jpm-p5cq-9q44: terser corrigido em 5.51.3.
@@ -21,7 +22,7 @@ test('lockfile Expo resolve releases upstream corrigidos para node-forge, glob, 
   // GHSA-ghv9-86vm-4v8m: cross-spawn vulneravel de 7.0.0 a 7.0.x, corrigido em 7.1.0.
   assert.ok(/^  cross-spawn@7\.(?:[1-9]|[1-9][0-9]+)\.\d+:/m.test(lock), 'cross-spawn upstream corrigido (>=7.1.0) deve estar no lockfile');
   assert.ok(
-    !/node-forge@1\.[0-3]\.|node-forge@1\.4\.[0-2]\b|glob@13\.0\.(?:[5-9]|[1-9][0-9]+)\b|glob@14\.0\.[0-5]\b|cross-spawn@7\.0\.|minimatch@10\.2\.6|minimatch@11\.0\.[0-7]\b|node-forge@1\.4\.3\b|ws@8\.(?:[0-9]|1[0-9]|2[0-2])\.\d+\b|ws@7\.(?:[0-4]\.\d+|5\.(?:[0-9]|1[0-3]))\b|terser@5\.(?:[0-9]|[1-4][0-9]|50)\.\d+\b|terser@5\.51\.[0-2]\b|deepmerge@4\.3\.1/.test(lock),
+    !/node-forge@1\.[0-3]\.|node-forge@1\.4\.[0-2]\b|glob@13\.0\.(?:[5-9]|[1-9][0-9]+)\b|glob@14\.0\.[0-5]\b|cross-spawn@7\.0\.|minimatch@10\.2\.6|minimatch@11\.0\.[0-9]\b|node-forge@1\.4\.3\b|ws@8\.(?:[0-9]|1[0-9]|2[0-2])\.\d+\b|ws@7\.(?:[0-4]\.\d+|5\.(?:[0-9]|1[0-3]))\b|terser@5\.(?:[0-9]|[1-4][0-9]|50)\.\d+\b|terser@5\.51\.[0-2]\b|deepmerge@4\.3\.1/.test(lock),
     'lockfile nao deve incluir releases vulneraveis nem deepmerge removido do consumidor Expo',
   );
 });
