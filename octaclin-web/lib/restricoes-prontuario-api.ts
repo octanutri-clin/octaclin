@@ -4,6 +4,7 @@
  */
 import type { AvaliacaoProntuario, ListaProntuario } from "./restricoes-prontuario";
 import type { ListaSolicitacoes } from "./restricoes-solicitacoes";
+import type { ConferenciaPublicacao } from "./restricoes-conferencia";
 
 export type FalhaProntuario = "indisponivel" | "sessao" | "semAcesso" | "mudou" | "invalida" | "leitura" | "incerto";
 
@@ -76,3 +77,6 @@ export const decidirSolicitacaoProntuario = (pacienteId: string, solicitacaoId: 
   revisao: number; explicacaoPaciente: string; justificativaInterna: string;
   alterados: Array<{ item: string; restricaoId: string; revisaoResultante: number }>; inalterados: string[];
 }) => pedir<{ id: string; revisao: number; estado: string }>(`${baseSolicitacoes(pacienteId)}/${encodeURIComponent(solicitacaoId)}/decidir`, corpo, true);
+// P4-2b: lista atual para a conferência na publicação do plano (leitura; o backend decide escopo, carteira e concessão).
+export const consultarConferenciaPublicacao = (pacienteId: string, signal?: AbortSignal) =>
+  pedir<ConferenciaPublicacao>(`${base(pacienteId, false)}/conferencia-publicacao`, {}, false, signal);

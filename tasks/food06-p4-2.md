@@ -16,8 +16,8 @@ Decisões, tomadas depois da UX A (`docs/agents/ux/reports/FOOD06-P4-2-A-2026-12
 
 | Fatia | Escopo | Risco | Estado |
 | --- | --- | --- | --- |
-| **P4-2a** backend | Leitura da conferência (rota sob a flag) e exigência na publicação | R4 | Esta PR |
-| **P4-2b** web | BFF da conferência, diálogo de publicação com a lista, marcação, destaque do que mudou, falha com "Tentar de novo", escolhas | R4 | Depois da P4-2a |
+| **P4-2a** backend | Leitura da conferência (rota sob a flag) e exigência na publicação | R4 | #640, mergeada |
+| **P4-2b** web | BFF da conferência, diálogo de publicação com a lista, marcação, destaque do que mudou, falha com "Tentar de novo", escolhas | R4 | Esta PR |
 | **P4-2c** web | Ingredientes da receita como texto na prévia de "inserir receita" | R3 | Depois |
 
 **Ordem de ativação:** a web da P4-2b precisa estar no ambiente **antes** de ligar a flag `restricoes.clinicas`. Com a flag ligada
@@ -91,3 +91,32 @@ Depois das correções: suíte backend completa PASS (470 suítes, 5.600 testes;
 ## Rollback
 
 Sem migration nem dado novo. Reverter o commit volta a publicação ao comportamento anterior; com a flag desligada nada muda.
+
+## P4-2b — web
+
+- **BFF** `POST /api/pacientes/:id/restricoes/conferencia-publicacao` (`tratarConferenciaPublicacao`): flag da web, UUID, Origin,
+  sessão e as duas permissões grossas do backend (`pacientes.ler` e `planos_alimentares.gerenciar`), corpo exatamente `{}`,
+  `private, no-store`, erro com mensagem fixa (sem eco), resposta projetada por allowlist (`lib/restricoes-conferencia.ts`) e
+  incoerência (`exigeConferencia` sem clínica, `registrosNaoVisiveis` fora do escopo autoria, item duplicado, enum fora da lista,
+  impressão fora de 64 hex minúsculos) vira 503. Papel, carteira e concessão são do backend.
+- **Editor:** com a área de restrições disponível (flag da web **e** do tenant), "Publicar" abre o diálogo
+  `ConferenciaRestricoesPublicacao` em vez de publicar. Ele lê a lista (graves primeiro, ordem do backend), mostra escolhas como
+  informação e a contagem do que aguarda conferência; com clínica, só publica depois da caixa "Conferi este plano em relação às
+  restrições acima" e envia `restricoesConferidas` com a impressão da lista mostrada. Sem a permissão clínica e com clínica alheia,
+  bloqueia sem lista nem botão. Falha de leitura não publica e permite reler só as restrições.
+- **409 na publicação:** relê a conferência; se a impressão mudou (ou há registro que o usuário não vê), o rascunho volta a "salvo",
+  sem conflito, e o diálogo reabre com o que é novo ou alterado destacado e a caixa desmarcada. Se a impressão é a mesma, o 409 é do
+  rascunho e segue o tratamento de conflito existente.
+- Área desligada: publicação idêntica à anterior, sem diálogo e sem ler restrições. Nada é guardado no navegador.
+
+### Provas (P4-2b)
+
+TDD: RED da lib e do BFF (módulos ausentes) antes do GREEN. O diálogo e a ligação no editor foram escritos antes do Playwright.
+
+| Gate | Resultado |
+| --- | --- |
+| `test-restricoes-bff.mjs` (inclui `restricoes-conferencia.spec.ts`: projeção, incoerência, comparação, textos, BFF) | PASS (118) |
+| Playwright `food06-restricoes-publicacao` + `food06-restricoes-editor-plano`, desktop e mobile, axe WCAG 2.2 AA no diálogo | PASS (29) |
+| `typecheck`, `lint` | PASS |
+| Backend | NA nesta fatia |
+| Leitor de tela real e pessoas | SKIPPED (ATV-7) |

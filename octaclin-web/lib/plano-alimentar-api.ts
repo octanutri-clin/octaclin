@@ -665,10 +665,11 @@ export function revisarPlanoAlimentar(pacienteId: string, planoId: string, preco
   );
 }
 
-export function publicarPlanoAlimentar(pacienteId: string, planoId: string, precondicao?: PrecondicaoEdicaoPlano) {
+/** FOOD06 P4-2b: `restricoesConferidas` é a impressão da lista que o profissional conferiu; o backend recusa (409) se mudou. */
+export function publicarPlanoAlimentar(pacienteId: string, planoId: string, precondicao?: PrecondicaoEdicaoPlano, restricoesConferidas?: string) {
   return requisitar<PlanoAlimentarApi>(
     `${basePaciente(pacienteId)}/${encodeURIComponent(planoId)}/publicacao`,
-    { method: 'POST', ...corpoJson(precondicao ?? {}) }
+    { method: 'POST', ...corpoJson({ ...(precondicao ?? {}), ...(restricoesConferidas ? { restricoesConferidas } : {}) }) }
   );
 }
 
