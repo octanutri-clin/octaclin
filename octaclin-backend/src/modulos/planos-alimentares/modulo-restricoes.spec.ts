@@ -12,6 +12,8 @@ import { ServicoReconfirmacaoRestricao } from './aplicacao/servico-reconfirmacao
 import { ServicoRegistroPendenciaRestricao } from './aplicacao/servico-registro-pendencia-restricao';
 import { ModuloPlanosAlimentares } from './modulo-planos-alimentares';
 import { ModuloRestricoes } from './modulo-restricoes';
+import { ConferenciaRestricoesPublicacao } from './aplicacao/conferencia-restricoes-publicacao';
+import { ControladorConferenciaRestricoes } from './apresentacao/controlador-conferencia-restricoes';
 import { ControladorRestricoesClinicas } from './apresentacao/controlador-restricoes-clinicas';
 import { ControladorRestricoesColaborador } from './apresentacao/controlador-restricoes-colaborador';
 import { ControladorDelegacoesCarteira } from '../profissionais/apresentacao/controlador-delegacoes-carteira';
@@ -45,9 +47,10 @@ class FlagsSintetico {}
 describe('módulo de restrições clínicas', () => {
   it('publica só os controladores clínico, do colaborador e da delegação, todos atrás da flag restricoes.clinicas depois da guarda JWT (P2b/P2d-2)', () => {
     const controladores = [ControladorRestricoesClinicas, ControladorRestricoesColaborador, ControladorDelegacoesCarteira,
-      ControladorRepresentantesPaciente, ControladorPortalRestricoes, ControladorPortalRestricoesPaciente, ControladorPendenciasCarteiraRestricoes];
+      ControladorRepresentantesPaciente, ControladorPortalRestricoes, ControladorPortalRestricoesPaciente, ControladorPendenciasCarteiraRestricoes,
+      ControladorConferenciaRestricoes];
     // P3-9: as pendências da carteira ficam atrás da flag, depois da disponibilidade na ordem de registro.
-    expect(Reflect.getMetadata('controllers', ModuloRestricoes)).toEqual([...controladores.slice(0, 6), ControladorDisponibilidadeRestricoes, ControladorPendenciasCarteiraRestricoes]);
+    expect(Reflect.getMetadata('controllers', ModuloRestricoes)).toEqual([...controladores.slice(0, 6), ControladorDisponibilidadeRestricoes, ControladorPendenciasCarteiraRestricoes, ControladorConferenciaRestricoes]);
     // Exceção nominal (P3-0a): a disponibilidade responde se a flag está ligada, então não pode ficar atrás dela. Só JWT e papel;
     // depende apenas do serviço de flags (sem leitura clínica).
     expect(Reflect.getMetadata(CHAVE_FEATURE_FLAG, ControladorDisponibilidadeRestricoes)).toBeUndefined();
@@ -72,7 +75,7 @@ describe('módulo de restrições clínicas', () => {
       .overrideGuard(GuardaFeatureFlag).useValue({ canActivate: () => false }).compile();
     try {
       const escopo = modulo.select(ModuloRestricoes);
-      for (const tipo of [ServicoRegistroPendenciaRestricao, ServicoConfirmacaoRestricao, ServicoReconfirmacaoRestricao, ServicoLeituraRestricao]) {
+      for (const tipo of [ServicoRegistroPendenciaRestricao, ServicoConfirmacaoRestricao, ServicoReconfirmacaoRestricao, ServicoLeituraRestricao, ConferenciaRestricoesPublicacao]) {
         const servico = escopo.get(tipo, { strict: true }) as unknown as { executor: unknown; cripto: unknown; concessoes?: unknown };
         expect(servico.executor).toBe(executor);
         expect(servico.cripto).toBeInstanceOf(CriptografiaDadosSensiveis);

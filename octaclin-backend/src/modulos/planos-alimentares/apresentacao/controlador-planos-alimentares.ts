@@ -32,7 +32,7 @@ import { ServicoPlanosAlimentares } from '../aplicacao/servico-planos-alimentare
 import { ServicoReceitasNutricionais } from '../aplicacao/servico-receitas-nutricionais';
 import { ServicoPorcionamentoReceita } from '../aplicacao/servico-porcionamento-receita';
 import { ServicoCompartilhamentoReceitas } from '../aplicacao/servico-compartilhamento-receitas';
-import { PrecondicaoEdicaoPlanoDto, SalvarEdicaoPlanoDto } from '../aplicacao/dtos-edicao-plano';
+import { PrecondicaoEdicaoPlanoDto, PublicacaoPlanoDto, SalvarEdicaoPlanoDto } from '../aplicacao/dtos-edicao-plano';
 import { CompartilharReceitasNutricionaisDto } from '../aplicacao/dtos-compartilhamento-receita';
 
 @Controller('pacientes/:pacienteId/planos-alimentares')
@@ -275,7 +275,7 @@ export class ControladorPlanosAlimentares {
     @UsuarioAtual() usuario: UsuarioAutenticado,
     @Param('pacienteId', ParseUUIDPipe) pacienteId: string,
     @Param('planoId', ParseUUIDPipe) planoId: string,
-    @Body() dados: PrecondicaoEdicaoPlanoDto = {}
+    @Body() dados: PublicacaoPlanoDto = {}
   ) {
     return Object.keys(dados).length
       ? this.servico.publicar(usuario.tenantId, pacienteId, planoId, usuario, dados)

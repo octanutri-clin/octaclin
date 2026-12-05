@@ -31,6 +31,38 @@ function eventoCoerente(evento: string | undefined, linha: { estado: string; con
 /** Teto da listagem do profissional e do colaborador (mesmo do resumo do portal): acima disso, 409 em vez de cortar em silêncio. */
 const LIMITE_LISTAGEM = 200;
 
+/** Linha verificada contra o histórico, com o conteúdo decifrado. `autorUsuarioId` é só para uso interno (nunca sai na API). */
+export interface RestricaoVerificada {
+  id: string; revisao: number; origem: string; estado: string; confirmacao: string; criadoEm: Date; autorUsuarioId: string;
+  conteudo: ReturnType<typeof decifrarConteudoRestricao>;
+}
+
+/**
+ * Lê as restrições do paciente (todas, ou só as de um autor), confere cada linha com a revisão atual do histórico e decifra o
+ * conteúdo; qualquer divergência falha fechado. Acima do teto, 409 em vez de cortar em silêncio. Sem autorização nem auditoria:
+ * quem chama prova carteira e concessão na mesma transação. Usada pela listagem (P3-0a) e pela conferência da publicação (P4-2a).
+ */
+export async function lerRestricoesVerificadas(g: EntityManager, cripto: CriptografiaDadosSensiveis, tenantId: string, pacienteId: string,
+  autorUsuarioId?: string): Promise<RestricaoVerificada[]> {
+  const where = { tenantId, pacienteId, ...(autorUsuarioId ? { autorUsuarioId } : {}) };
+  const linhas = await g.getRepository(RestricaoPacienteOrm).find({ where, order: { criadoEm: 'ASC', id: 'ASC' }, take: LIMITE_LISTAGEM + 1,
+    select: { id: true, revisao: true, origem: true, estado: true, confirmacao: true, conteudoCriptografado: true, criadoEm: true, autorUsuarioId: true } });
+  if (linhas.length > LIMITE_LISTAGEM) throw new ConflictException('Limite de registros atingido.');
+  // Só a revisão atual de cada linha (revisão R4): nunca o histórico cifrado inteiro.
+  const historicos = linhas.length === 0 ? [] : await g.getRepository(RevisaoRestricaoPacienteOrm).find({
+    where: linhas.map(l => ({ tenantId, pacienteId, restricaoId: l.id, numero: l.revisao })) });
+  return linhas.map(linha => {
+    const anterior = historicos.find(h => h.restricaoId === linha.id && h.numero === linha.revisao);
+    if (!anterior || !eventoCoerente(anterior.evento, linha)) throw new ConflictException('Restrição indisponível.');
+    const base = { tenantId, pacienteId, restricaoId: linha.id, revisao: linha.revisao };
+    const conteudo = decifrarConteudoRestricao(cripto, linha.conteudoCriptografado, { ...base, finalidade: 'restricao' });
+    const historico = decifrarConteudoRestricao(cripto, anterior.conteudoCriptografado, { ...base, finalidade: 'revisao_restricao' });
+    if (JSON.stringify(conteudo) !== JSON.stringify(historico)) throw new ConflictException('Restrição indisponível.');
+    return { id: linha.id, revisao: linha.revisao, origem: linha.origem, estado: linha.estado, confirmacao: linha.confirmacao,
+      criadoEm: linha.criadoEm, autorUsuarioId: linha.autorUsuarioId, conteudo };
+  });
+}
+
 const RESULTADOS_RECONFIRMACAO = ['pendencia_mantida', 'alteracao_informada', 'sem_alteracao', 'sem_restricoes_declaradas'];
 
 /** Leitura individual: clínica (Professional com concessão) ou de autoria (Collaborator delegado, P2d-2). */
@@ -86,23 +118,8 @@ export class ServicoLeituraRestricao {
         try { await this.concessoes.exigir(usuario.tenantId, usuario.usuarioId, 'restricoes.confirmar', g); completo = true; }
         catch (erro) { if (!(erro instanceof ForbiddenException)) throw erro; }
       }
-      const where = { tenantId: usuario.tenantId, pacienteId, ...(completo ? {} : { autorUsuarioId: usuario.usuarioId }) };
-      const linhas = await g.getRepository(RestricaoPacienteOrm).find({ where, order: { criadoEm: 'ASC', id: 'ASC' }, take: LIMITE_LISTAGEM + 1,
-        select: { id: true, revisao: true, origem: true, estado: true, confirmacao: true, conteudoCriptografado: true, criadoEm: true } });
-      if (linhas.length > LIMITE_LISTAGEM) throw new ConflictException('Limite de registros atingido.');
-      // Só a revisão atual de cada linha (revisão R4): nunca o histórico cifrado inteiro.
-      const historicos = linhas.length === 0 ? [] : await g.getRepository(RevisaoRestricaoPacienteOrm).find({
-        where: linhas.map(l => ({ tenantId: usuario.tenantId, pacienteId, restricaoId: l.id, numero: l.revisao })) });
-      const itens = linhas.map(linha => {
-        const anterior = historicos.find(h => h.restricaoId === linha.id && h.numero === linha.revisao);
-        if (!anterior || !eventoCoerente(anterior.evento, linha)) throw new ConflictException('Restrição indisponível.');
-        const base = { tenantId: usuario.tenantId, pacienteId, restricaoId: linha.id, revisao: linha.revisao };
-        const conteudo = decifrarConteudoRestricao(this.cripto, linha.conteudoCriptografado, { ...base, finalidade: 'restricao' });
-        const historico = decifrarConteudoRestricao(this.cripto, anterior.conteudoCriptografado, { ...base, finalidade: 'revisao_restricao' });
-        if (JSON.stringify(conteudo) !== JSON.stringify(historico)) throw new ConflictException('Restrição indisponível.');
-        return { id: linha.id, revisao: linha.revisao, origem: linha.origem, estado: linha.estado, confirmacao: linha.confirmacao,
-          criadoEm: linha.criadoEm, conteudo };
-      });
+      const itens = (await lerRestricoesVerificadas(g, this.cripto, usuario.tenantId, pacienteId, completo ? undefined : usuario.usuarioId))
+        .map(({ autorUsuarioId: _autor, ...item }) => item);
       await registrarAuditoriaNaTransacao(g, { tenantId: usuario.tenantId, usuarioId: usuario.usuarioId,
         acao: 'restricoes.listar', recursoTipo: 'paciente', recursoId: pacienteId, metadados: {} });
       return { escopo: completo ? 'completo' as const : 'autoria' as const, itens };

@@ -74,3 +74,8 @@ por duas barreiras; falha fechado (lista inválida vira falha, nunca vazio); `ke
 ## Rollback
 
 Sem dado nem migration. Reverter o commit remove o bloco; a aba "Restrições" continua igual.
+
+## Aprovação do proprietário (2026-12-04)
+
+Textos provisórios e o limite de 5 linhas (graves sempre mostradas) aprovados pelo proprietário depois do merge da #636.
+Registro feito na PR da P4-2a, porque a #636 já estava integrada.
