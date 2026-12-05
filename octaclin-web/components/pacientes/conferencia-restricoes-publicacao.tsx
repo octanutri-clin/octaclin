@@ -5,7 +5,7 @@ import { Botao } from '@/components/ui/botao';
 import { Esqueleto } from '@/components/ui/feedback';
 import { Etiqueta } from '@/components/ui/etiqueta';
 import { Modal } from '@/components/ui/modal';
-import { compararConferencias, type ConferenciaPublicacao, type ItemConferencia, type Novidade } from '@/lib/restricoes-conferencia';
+import { compararConferencias, type ComparacaoConferencias, type ConferenciaPublicacao, type ItemConferencia } from '@/lib/restricoes-conferencia';
 import { consultarConferenciaPublicacao } from '@/lib/restricoes-prontuario-api';
 import { TEXTOS_CONFERENCIA_RESTRICOES as T, linhaItemConferencia, nomeItemConferencia } from '@/lib/textos-conferencia-restricoes';
 
@@ -40,6 +40,7 @@ export function ConferenciaRestricoesPublicacao({ aberto, pacienteId, reabertura
   const idMarcacao = useId();
   const idMotivo = useId();
   const sequencia = useRef(0);
+  const avisoMudou = useRef<HTMLParagraphElement>(null);
 
   const carregar = useCallback(async (signal?: AbortSignal) => {
     const minha = ++sequencia.current;
@@ -52,6 +53,13 @@ export function ConferenciaRestricoesPublicacao({ aberto, pacienteId, reabertura
       if (!signal?.aborted && minha === sequencia.current) setEstado({ fase: 'falha' });
     }
   }, [pacienteId]);
+
+  // R4 (BAIXA 4): ao fechar, nada da abertura anterior (lista ou marcação) sobrevive para a próxima.
+  const [abertoAntes, setAbertoAntes] = useState(aberto);
+  if (abertoAntes !== aberto) {
+    setAbertoAntes(aberto);
+    if (!aberto) { setEstado({ fase: 'carregando' }); setMarcado(false); }
+  }
 
   useEffect(() => {
     if (!aberto) return;
@@ -66,17 +74,25 @@ export function ConferenciaRestricoesPublicacao({ aberto, pacienteId, reabertura
     return () => { window.clearTimeout(timer); controle.abort(); };
   }, [aberto, reabertura, carregar]);
 
-  const novidades = estado.fase === 'pronto' && reabertura && reabertura.atual === estado.atual
-    ? compararConferencias(reabertura.anterior, estado.atual)
-    : new Map<string, Novidade>();
+  const reaberta = estado.fase === 'pronto' && reabertura !== null && reabertura.atual === estado.atual;
+  const comparacao: ComparacaoConferencias = reaberta && reabertura
+    ? compararConferencias(reabertura.anterior, reabertura.atual)
+    : { novidades: new Map(), anteriores: new Map(), removidas: [] };
+
+  // NUX-B4: depois da recusa, o foco vai para a mensagem (o botão que tinha o foco fica desabilitado).
+  useEffect(() => {
+    if (reaberta) avisoMudou.current?.focus();
+  }, [reaberta]);
 
   const item = (i: ItemConferencia, escolha: boolean) => {
-    const n = novidades.get(i.id);
+    const n = comparacao.novidades.get(i.id);
+    const antes = comparacao.anteriores.get(i.id);
     return (
       <li key={i.id} className={`break-words text-sm text-tinta ${n ? 'rounded-md border border-alerta-borda bg-alerta-suave px-2 py-1' : ''}`}>
         <span className="font-semibold">{nomeItemConferencia(i)}</span>
         {' — '}{linhaItemConferencia(i, escolha)}
         {n ? <> <Etiqueta variante="alerta">{n === 'nova' ? T.nova : T.alterada}</Etiqueta></> : null}
+        {antes ? <span className="block text-texto-suave">{T.antes(linhaItemConferencia(antes, escolha))}</span> : null}
       </li>
     );
   };
@@ -97,10 +113,13 @@ export function ConferenciaRestricoesPublicacao({ aberto, pacienteId, reabertura
     if (c.registrosNaoVisiveis) return <p role="alert" className="text-sm font-semibold text-tinta">{T.bloqueado}</p>;
     return (
       <div className="grid gap-3">
-        {reabertura && reabertura.atual === c ? <p role="alert" className="text-sm font-semibold text-tinta">{T.mudou}</p> : null}
+        {reaberta ? <p ref={avisoMudou} tabIndex={-1} role="alert" className="text-sm font-semibold text-tinta">{T.mudou}</p> : null}
+        {reaberta && comparacao.removidas.length ? (
+          <p className="text-sm text-tinta">{T.removidas(comparacao.removidas.map(nomeItemConferencia))}</p>
+        ) : null}
         <section className="grid gap-1" aria-label={T.tituloClinicas}>
           <h3 className="text-sm font-semibold text-tinta">{T.tituloClinicas}</h3>
-          {c.clinicas.length ? <ul className="grid gap-1">{c.clinicas.map((i) => item(i, false))}</ul> : <p className="text-sm text-tinta">{T.semClinicas}</p>}
+          {c.clinicas.length ? <ul className="grid gap-1">{c.clinicas.map((i) => item(i, false))}</ul> : <p className="text-sm text-tinta">{T.semClinicas(c.paraConferir > 0)}</p>}
         </section>
         {c.escolhas.length ? (
           <section className="grid gap-1" aria-label={T.tituloEscolhas}>
@@ -113,7 +132,7 @@ export function ConferenciaRestricoesPublicacao({ aberto, pacienteId, reabertura
           <label htmlFor={idMarcacao} className="flex min-h-6 items-start gap-2 text-sm font-medium text-tinta">
             <input id={idMarcacao} type="checkbox" className="mt-0.5 h-5 w-5" checked={marcado} disabled={publicando}
               onChange={(e) => setMarcado(e.target.checked)} />
-            {T.marcacao}
+            {T.marcacao(c.clinicas.length)}
           </label>
         ) : null}
       </div>

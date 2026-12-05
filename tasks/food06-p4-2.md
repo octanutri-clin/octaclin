@@ -109,14 +109,29 @@ Sem migration nem dado novo. Reverter o commit volta a publicação ao comportam
   rascunho e segue o tratamento de conflito existente.
 - Área desligada: publicação idêntica à anterior, sem diálogo e sem ler restrições. Nada é guardado no navegador.
 
+### Revisão R4 da web (P4-2b)
+
+`tenant-security-reviewer` (mesmo modelo do coordenador, **não independente**). Sem ALTA nem MÉDIA.
+
+| # | Severidade | Achado | Tratamento |
+| --- | --- | --- | --- |
+| 1 | BAIXA | O 409 do backend é único: um 409 de rascunho com a lista também mudada aparece como "as restrições mudaram" | Aceito e documentado: a nova publicação ainda passa pela revisão do rascunho no backend. Discriminador do 409 no backend → BACKLOG |
+| 2 | BAIXA | A disponibilidade da área começa `false` até a leitura da flag do tenant | Falha fechada aceita: no intervalo, "Publicar" segue o fluxo antigo e o backend com a flag ligada exige a conferência (409) |
+| 3 | BAIXA | `alvoDeclarado` validado com regra diferente do backend | Corrigido: mesma régua `TEXTO_CURTO` (code points, sem caractere de controle); testes com astral e espaço |
+| 4 | BAIXA | Ao reabrir o diálogo, a lista anterior com a caixa marcada podia aparecer antes da nova leitura | Corrigido: fechar zera lista e marcação; Playwright com segunda leitura atrasada (sem caixa nem botão até carregar; depois desmarcada e desabilitada) |
+| 5–7 | Teste / INFO | Esperas e cobertura negativa | Testes novos: 409 com a mesma lista (fecha, 1 publicação, 2 leituras), 409 + falha na releitura, 409 + registros não visíveis (bloqueio) |
+
 ### Provas (P4-2b)
 
 TDD: RED da lib e do BFF (módulos ausentes) antes do GREEN. O diálogo e a ligação no editor foram escritos antes do Playwright.
+Achados UX B e R4: asserções novas em RED antes da correção.
 
 | Gate | Resultado |
 | --- | --- |
 | `test-restricoes-bff.mjs` (inclui `restricoes-conferencia.spec.ts`: projeção, incoerência, comparação, textos, BFF) | PASS (118) |
-| Playwright `food06-restricoes-publicacao` + `food06-restricoes-editor-plano`, desktop e mobile, axe WCAG 2.2 AA no diálogo | PASS (29) |
-| `typecheck`, `lint` | PASS |
+| Playwright `food06-restricoes-publicacao` + `food06-restricoes-editor-plano`, desktop e mobile, axe WCAG 2.2 AA no diálogo | PASS (39) |
+| `typecheck`, `lint`, `test:authz`, `test:linguagem`, `test:seguranca-operacional`, `build` | GATES_PENDENTES |
+| `test:a11y:matriz` | NA (sem página nova; o script não existe no pacote web) |
+| HawkScan | SKIPPED (sem `HAWK_API_KEY`) |
 | Backend | NA nesta fatia |
 | Leitor de tela real e pessoas | SKIPPED (ATV-7) |

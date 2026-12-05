@@ -31,7 +31,8 @@ const IMPRESSAO = /^[0-9a-f]{64}$/;
 const SUBTIPOS = new Set(["alergia_alimentar", "intolerancia_alimentar", "doenca_ou_condicao_com_restricao", "outra_restricao_clinica"]);
 const GRAVIDADES = new Set(["leve", "moderada", "grave", "nao_informada"]);
 const LIMITE_ITENS = 200;
-const LIMITE_ALVO = 200;
+// Mesma régua do backend (`TEXTO_CURTO`): code points, sem caractere de controle (R4, BAIXA 3).
+const TEXTO_CURTO = /^[^\p{C}]{1,200}$/u;
 
 const objeto = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -40,7 +41,7 @@ function item(v: unknown, clinica: boolean): ItemConferencia | null {
   if (v.estado !== "ativa" && v.estado !== "em_reavaliacao") return null;
   const saida: ItemConferencia = { id: v.id, estado: v.estado };
   if (v.alvoDeclarado !== undefined) {
-    if (typeof v.alvoDeclarado !== "string" || !v.alvoDeclarado.trim() || v.alvoDeclarado.length > LIMITE_ALVO) return null;
+    if (typeof v.alvoDeclarado !== "string" || !TEXTO_CURTO.test(v.alvoDeclarado)) return null;
     saida.alvoDeclarado = v.alvoDeclarado;
   }
   if (v.classificacaoPeloPaciente !== undefined) {
@@ -92,18 +93,33 @@ export type Novidade = "nova" | "alterada";
 const assinatura = (i: ItemConferencia) =>
   JSON.stringify([i.estado, i.alvoDeclarado ?? null, i.subtipoClinico ?? null, i.gravidade ?? null, i.classificacaoPeloPaciente ?? null]);
 
+export interface ComparacaoConferencias {
+  novidades: Map<string, Novidade>;
+  /** Item como estava na lista conferida, para mostrar "antes" nas alteradas (NUX-B3). */
+  anteriores: Map<string, ItemConferencia>;
+  /** Itens conferidos que deixaram a lista (inativados, rejeitados ou fora do escopo). */
+  removidas: ItemConferencia[];
+}
+
 /**
- * NUX-A3: depois de uma recusa (a lista mudou), destaca o que é novo ou mudou desde a lista que o profissional conferiu.
- * Sem lista anterior, nada é destacado. Só compara o que a tela mostra; uma mudança invisível aqui ainda muda a impressão.
+ * NUX-A3/NUX-B3: depois de uma recusa (a lista mudou), destaca o que é novo, o que mudou (com o valor anterior) e o que saiu desde
+ * a lista que o profissional conferiu. Sem lista anterior, nada. Só compara o que a tela mostra; uma mudança invisível aqui ainda
+ * muda a impressão.
  */
-export function compararConferencias(anterior: ConferenciaPublicacao | null, atual: ConferenciaPublicacao): Map<string, Novidade> {
-  const saida = new Map<string, Novidade>();
+export function compararConferencias(anterior: ConferenciaPublicacao | null, atual: ConferenciaPublicacao): ComparacaoConferencias {
+  const saida: ComparacaoConferencias = { novidades: new Map(), anteriores: new Map(), removidas: [] };
   if (!anterior) return saida;
-  const antes = new Map([...anterior.clinicas, ...anterior.escolhas].map((i) => [i.id, assinatura(i)]));
+  const antes = new Map([...anterior.clinicas, ...anterior.escolhas].map((i) => [i.id, i]));
+  const agora = new Set<string>();
   for (const i of [...atual.clinicas, ...atual.escolhas]) {
+    agora.add(i.id);
     const a = antes.get(i.id);
-    if (a === undefined) saida.set(i.id, "nova");
-    else if (a !== assinatura(i)) saida.set(i.id, "alterada");
+    if (a === undefined) saida.novidades.set(i.id, "nova");
+    else if (assinatura(a) !== assinatura(i)) {
+      saida.novidades.set(i.id, "alterada");
+      saida.anteriores.set(i.id, a);
+    }
   }
+  saida.removidas = [...antes.values()].filter((i) => !agora.has(i.id));
   return saida;
 }

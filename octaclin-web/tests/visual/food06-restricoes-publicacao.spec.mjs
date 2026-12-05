@@ -104,7 +104,7 @@ test.describe('FOOD06 P4-2b — conferência das restrições na publicação', 
     await semVazamento(d);
     await semViolacoes(page);
     expect(publicacoes).toEqual([]);
-    await d.getByRole('checkbox', { name: 'Conferi este plano em relação às restrições acima' }).check();
+    await d.getByRole('checkbox', { name: 'Conferi este plano em relação às 2 restrições clínicas acima' }).check();
     await expect(publicar).toBeEnabled();
     await publicar.click();
     await expect.poll(() => publicacoes.length).toBe(1);
@@ -129,14 +129,23 @@ test.describe('FOOD06 P4-2b — conferência das restrições na publicação', 
   test('a lista mudou (409): reabre com o que mudou destacado, desmarcado, e publica com a impressão nova (NUX-A3)', async ({ page }) => {
     const nova = { id: N, estado: 'ativa', alvoDeclarado: 'Camarão', subtipoClinico: 'alergia_alimentar', gravidade: 'grave' };
     const { botao, publicacoes } = await preparar(page, {
-      conferencia: (n) => (n === 1 ? conferenciaPadrao() : conferenciaPadrao({ impressao: IMP2, clinicas: [nova, ...conferenciaPadrao().clinicas] })),
+      // Depois da conferência: Camarão entrou, Amendoim passou de grave para moderada e Leite saiu.
+      conferencia: (n) => (n === 1 ? conferenciaPadrao() : conferenciaPadrao({ impressao: IMP2,
+        clinicas: [nova, { ...conferenciaPadrao().clinicas[0], gravidade: 'moderada' }] })),
       publicar: (_c, n) => (n === 1 ? 409 : 200)
     });
     await botao.click();
     const d = dialogo(page);
     await d.getByRole('checkbox').check();
     await d.getByRole('button', { name: 'Publicar plano' }).click();
-    await expect(d.getByText('As restrições do paciente mudaram desde a sua conferência. Confira a lista atual; os itens novos ou alterados estão destacados.')).toBeVisible();
+    const aviso = d.getByText('O plano não foi publicado: as restrições do paciente mudaram desde a sua conferência. Confira a lista atual; o que mudou está destacado.');
+    await expect(aviso).toBeVisible();
+    await expect(aviso).toBeFocused();
+    await expect(d.getByText('1 restrição deixou de valer desde a sua conferência: Leite.')).toBeVisible();
+    const amendoim = d.getByRole('listitem').filter({ hasText: 'Amendoim' });
+    await expect(amendoim).toContainText('Alterada desde a última conferência');
+    await expect(amendoim).toContainText('Antes: Alergia alimentar · Gravidade: Grave · Confirmada');
+    await expect(d.getByRole('checkbox', { name: 'Conferi este plano em relação às 2 restrições clínicas acima' })).toBeVisible();
     const primeira = d.getByRole('region', { name: 'Restrições clínicas confirmadas' }).getByRole('listitem').first();
     await expect(primeira).toContainText('Camarão');
     await expect(primeira).toContainText('Nova desde a última conferência');
@@ -157,7 +166,7 @@ test.describe('FOOD06 P4-2b — conferência das restrições na publicação', 
     });
     await botao.click();
     const d = dialogo(page);
-    await expect(d.getByText('Há restrições registradas que você não vê. Peça a quem tem a permissão clínica para conferir e publicar.')).toBeVisible();
+    await expect(d.getByText('Há restrições registradas que você não vê. O rascunho continua salvo; peça a quem tem a permissão clínica para conferir e publicar este plano.')).toBeVisible();
     await expect(d.getByRole('button', { name: 'Publicar plano' })).toHaveCount(0);
     await expect(d.getByRole('checkbox')).toHaveCount(0);
     await semViolacoes(page);
@@ -187,10 +196,79 @@ test.describe('FOOD06 P4-2b — conferência das restrições na publicação', 
     await botao.click();
     const d = dialogo(page);
     await expect(d.getByText('Não há restrições clínicas confirmadas para conferir. Confira também a aba Restrições se tiver dúvida.')).toBeVisible();
+    await expect(d.getByText(/aguarda/)).toHaveCount(0);
     await expect(d.getByText('Carne vermelha')).toBeVisible();
     await expect(d.getByRole('checkbox')).toHaveCount(0);
     await d.getByRole('button', { name: 'Publicar plano' }).click();
     await expect.poll(() => publicacoes.length).toBe(1);
     expect(publicacoes[0]).toMatchObject({ restricoesConferidas: IMP1 });
+  });
+
+  test('sem restrição clínica confirmada mas com pendência: a contagem aparece e o texto não é o genérico (NUX-B1)', async ({ page }) => {
+    const { botao } = await preparar(page, {
+      conferencia: () => conferenciaPadrao({ exigeConferencia: false, clinicas: [], escolhas: [], paraConferir: 1 })
+    });
+    await botao.click();
+    const d = dialogo(page);
+    await expect(d.getByText('Não há restrições clínicas confirmadas para conferir.', { exact: true })).toBeVisible();
+    await expect(d.getByText('1 informação aguarda conferência na aba Restrições. Ela não aparece nesta lista e não entra nesta marcação.')).toBeVisible();
+    await expect(d).not.toContainText('se tiver dúvida');
+    await semViolacoes(page);
+  });
+
+  test('409 com a mesma lista é conflito do rascunho: fecha o diálogo sem reabrir e relê só uma vez (R4)', async ({ page }) => {
+    const { botao, publicacoes, conferencias } = await preparar(page, { publicar: () => 409 });
+    await botao.click();
+    const d = dialogo(page);
+    await d.getByRole('checkbox').check();
+    await d.getByRole('button', { name: 'Publicar plano' }).click();
+    await expect(d).toHaveCount(0);
+    expect(publicacoes).toHaveLength(1);
+    expect(conferencias).toHaveLength(2);
+    await expect(page.getByText('O plano não foi publicado: as restrições')).toHaveCount(0);
+  });
+
+  test('409 e a releitura falha: trata como conflito, não reabre nem publica de novo (R4)', async ({ page }) => {
+    const { botao, publicacoes, conferencias } = await preparar(page, { conferencia: (n) => (n === 1 ? conferenciaPadrao() : 500), publicar: () => 409 });
+    await botao.click();
+    const d = dialogo(page);
+    await d.getByRole('checkbox').check();
+    await d.getByRole('button', { name: 'Publicar plano' }).click();
+    await expect(d).toHaveCount(0);
+    expect(publicacoes).toHaveLength(1);
+    expect(conferencias).toHaveLength(2);
+    await expect(page.locator('body')).not.toContainText('CANARIO');
+  });
+
+  test('409 e a permissão clínica foi revogada no meio: reabre bloqueado, sem botão de publicar (R4)', async ({ page }) => {
+    const { botao, publicacoes } = await preparar(page, {
+      conferencia: (n) => (n === 1 ? conferenciaPadrao()
+        : { ...conferenciaPadrao(), escopo: 'autoria', registrosNaoVisiveis: true, clinicas: [], escolhas: [], paraConferir: 0, impressao: IMP2 }),
+      publicar: () => 409
+    });
+    await botao.click();
+    const d = dialogo(page);
+    await d.getByRole('checkbox').check();
+    await d.getByRole('button', { name: 'Publicar plano' }).click();
+    await expect(d.getByText(/Há restrições registradas que você não vê/)).toBeVisible();
+    await expect(d.getByRole('button', { name: 'Publicar plano' })).toHaveCount(0);
+    expect(publicacoes).toHaveLength(1);
+  });
+
+  test('reabrir depois de voltar ao plano: caixa desmarcada e publicar desabilitado desde o primeiro quadro (R4)', async ({ page }) => {
+    let liberar;
+    const segunda = new Promise((r) => { liberar = r; });
+    const { botao } = await preparar(page);
+    await botao.click();
+    const d = dialogo(page);
+    await d.getByRole('checkbox').check();
+    await d.getByRole('button', { name: 'Voltar ao plano' }).click();
+    await page.route((url) => url.pathname.endsWith('/restricoes/conferencia-publicacao'), async (route) => { await segunda; await route.fallback(); });
+    await botao.click();
+    await expect(d.getByRole('button', { name: 'Publicar plano' })).toHaveCount(0);
+    await expect(d.getByRole('checkbox')).toHaveCount(0);
+    liberar();
+    await expect(d.getByRole('checkbox')).not.toBeChecked();
+    await expect(d.getByRole('button', { name: 'Publicar plano' })).toBeDisabled();
   });
 });

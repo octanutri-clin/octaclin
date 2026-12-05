@@ -43,26 +43,47 @@ test("projeção: forma errada falha fechado (null)", () => {
     resposta({ exigeConferencia: true, clinicas: [], registrosNaoVisiveis: false }), // exige sem nada para conferir: incoerente
   ]) assert.equal(projetarConferenciaPublicacao(ruim), null, JSON.stringify(ruim)?.slice(0, 80));
   assert.ok(projetarConferenciaPublicacao(resposta({ exigeConferencia: false, clinicas: [] })));
+  // R4 (BAIXA 3): mesma régua do backend para o nome (code points, sem caractere de controle). Senão a publicação travaria em 503.
+  const astral = "🥜".repeat(150);
+  assert.equal(projetarConferenciaPublicacao(resposta({ clinicas: [{ ...grave, alvoDeclarado: astral }] }))?.clinicas[0].alvoDeclarado, astral);
+  assert.ok(projetarConferenciaPublicacao(resposta({ clinicas: [{ ...grave, alvoDeclarado: "   " }] })));
+  assert.equal(projetarConferenciaPublicacao(resposta({ clinicas: [{ ...grave, alvoDeclarado: "🥜".repeat(201) }] })), null);
+  assert.equal(projetarConferenciaPublicacao(resposta({ clinicas: [{ ...grave, alvoDeclarado: "a\nb" }] })), null);
+  assert.equal(projetarConferenciaPublicacao(resposta({ clinicas: [{ ...grave, alvoDeclarado: "" }] })), null);
   assert.ok(projetarConferenciaPublicacao(resposta({ exigeConferencia: true, clinicas: [], registrosNaoVisiveis: true, escopo: "autoria" })));
 });
 
-test("comparação: marca novas e alteradas desde a última conferência; sem anterior, nada", () => {
+test("comparação: novas, alteradas (com o item anterior) e removidas desde a última conferência; sem anterior, nada (NUX-B3)", () => {
   const anterior = projetarConferenciaPublicacao(resposta()) as ConferenciaPublicacao;
-  assert.equal(compararConferencias(null, anterior).size, 0);
+  const vazio = compararConferencias(null, anterior);
+  assert.equal(vazio.novidades.size, 0);
+  assert.deepEqual(vazio.removidas, []);
   const atual = projetarConferenciaPublicacao(resposta({
-    clinicas: [{ ...grave, gravidade: "moderada" }, { id: B, estado: "em_reavaliacao", alvoDeclarado: "Leite", classificacaoPeloPaciente: "nao_sabe" },
+    clinicas: [{ ...grave, gravidade: "moderada" },
       { id: "55555555-5555-4555-8555-555555555555", estado: "ativa", alvoDeclarado: "Ovo", subtipoClinico: "alergia_alimentar", gravidade: "leve" }],
     escolhas: [{ id: C, estado: "em_reavaliacao", alvoDeclarado: "Carne vermelha" }], impressao: "b".repeat(64),
   })) as ConferenciaPublicacao;
   const m = compararConferencias(anterior, atual);
-  assert.equal(m.get(A), "alterada");
-  assert.equal(m.get(B), undefined);
-  assert.equal(m.get("55555555-5555-4555-8555-555555555555"), "nova");
-  assert.equal(m.get(C), "alterada");
+  assert.equal(m.novidades.get(A), "alterada");
+  assert.equal(m.anteriores.get(A)?.gravidade, "grave");
+  assert.equal(m.novidades.get("55555555-5555-4555-8555-555555555555"), "nova");
+  assert.equal(m.novidades.get(C), "alterada");
+  assert.deepEqual(m.removidas.map((i) => i.id), [B]);
 });
 
 test("textos: dizem que o sistema não comparou; nada de seguro, liberado ou compatível; linha sem enum", () => {
-  const todos = JSON.stringify(Object.values(T).map((v) => (typeof v === "function" ? v(2) : v)));
+  const chamar = (k: string, v: unknown) => (typeof v !== "function" ? v : k === "removidas" ? v(["Leite", "Ovo"]) : k === "antes" ? v("linha") : k === "semClinicas" ? [v(true), v(false)] : v(2));
+  const todos = JSON.stringify(Object.entries(T).map(([k, v]) => chamar(k, v)));
+  // NUX-B2: a marcação diz quantas restrições clínicas assume; NUX-B1: sem clínica e com pendências, sem o "se tiver dúvida" genérico.
+  assert.equal(T.marcacao(1), "Conferi este plano em relação à restrição clínica acima");
+  assert.equal(T.marcacao(3), "Conferi este plano em relação às 3 restrições clínicas acima");
+  assert.doesNotMatch(T.semClinicas(true), /se tiver dúvida/);
+  assert.match(T.semClinicas(false), /se tiver dúvida/);
+  // NUX-B4: a recusa diz que não publicou; NUX-B5: o bloqueio diz que o rascunho continua salvo; NUX-B3: removidas e antes.
+  assert.match(T.mudou, /não foi publicado/);
+  assert.match(T.bloqueado, /rascunho continua salvo/);
+  assert.equal(T.removidas(["Leite"]), "1 restrição deixou de valer desde a sua conferência: Leite.");
+  assert.equal(T.removidas(["Leite", "Ovo"]), "2 restrições deixaram de valer desde a sua conferência: Leite, Ovo.");
   assert.match(T.naoComparou, /não comparou/);
   assert.doesNotMatch(todos, /segur|liberad|compatív|aprovad/i);
   const p = projetarConferenciaPublicacao(resposta()) as ConferenciaPublicacao;
@@ -131,6 +152,15 @@ test("BFF: repassa corpo vazio ao caminho exato, sem cache; o papel é decidido 
 });
 
 test("BFF: erro do backend com mensagem fixa (sem eco); resposta malformada vira 503", async () => {
+  // R4: 404 (flag do tenant desligada ou paciente de outro tenant) vira 503 sem eco; 429 é repassado.
+  for (const [status, esperado] of [[404, 503], [429, 429]] as const) {
+    await comBackend(() => Response.json({ message: "CANARIO" }, { status }), async () => {
+      await login();
+      const r = await tratarConferenciaPublicacao(req(), PACIENTE);
+      assert.equal(r.status, esperado);
+      assert.doesNotMatch(await r.text(), /CANARIO/);
+    });
+  }
   for (const status of [403, 409, 500]) {
     await comBackend(() => Response.json({ message: "CANARIO" }, { status }), async () => {
       await login();
