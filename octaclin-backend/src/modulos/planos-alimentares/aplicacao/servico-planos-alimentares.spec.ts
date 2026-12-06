@@ -540,9 +540,28 @@ describe('ServicoPlanosAlimentares', () => {
         expect(executor.executar.mock.calls.length-chamadas).toBe(1);
         expect(salvo.rascunhoRevisao).toBe(2);
         expect(salvo.refeicoes[0].itens[0].porcaoGramas).toBe(150);
-        expect(salvo.refeicoes[0].itens.length).toBeGreaterThan(1);
+        // Item alterado e o único ingrediente da receita sintética (1,5 de 3 porções de 300 g).
+        expect(salvo.refeicoes[0].itens).toHaveLength(2);expect(salvo.refeicoes[0].itens[1].porcaoGramas).toBe(150);
         // Replay com a mesma base: a revisão mudou.
         await expect(servico.aplicarCenarioRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacoes,fingerprintEsperado:r.alternativas[0].fingerprint})).rejects.toBeInstanceOf(ConflictException);
+      });
+      it('M12-3 aplicar não grava nada se uma operação da composição falha no meio',async()=>{
+        const c=await prepararReceita(),base={rascunhoIdEsperado:c.comando.rascunhoIdEsperado,rascunhoRevisaoEsperada:c.comando.rascunhoRevisaoEsperada,ativacaoRevisaoEsperada:c.comando.ativacaoRevisaoEsperada};
+        const antes=estado(),fp='0'.repeat(64);
+        await expect(servico.aplicarCenarioRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacoes:[op(150),{...op(120),itemChave:'alheio'}],fingerprintEsperado:fp})).rejects.toBeInstanceOf(ConflictException);
+        await expect(servico.aplicarCenarioRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacoes:[op(150),{...c.comando.operacao,receitaVersaoEsperada:99}],fingerprintEsperado:fp})).rejects.toBeDefined();
+        // Uma operação de item não alcança o item criado por uma receita da mesma alternativa.
+        await expect(servico.aplicarCenarioRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacoes:[c.comando.operacao,{...op(120),itemChave:'m04-qualquer-0'}],fingerprintEsperado:fp})).rejects.toBeInstanceOf(ConflictException);
+        expect(estado()).toBe(antes);
+      });
+      it('M12-3 fingerprint e CAS: ordem trocada, composição na confirmação M04 e ativação velha recusam sem gravar',async()=>{
+        const c=await prepararReceita(),base={rascunhoIdEsperado:c.comando.rascunhoIdEsperado,rascunhoRevisaoEsperada:c.comando.rascunhoRevisaoEsperada,ativacaoRevisaoEsperada:c.comando.ativacaoRevisaoEsperada};
+        const r=await servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150),c.comando.operacao]}]});
+        const fp=r.alternativas[0].fingerprint,antes=estado();
+        await expect(servico.aplicarCenarioRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacoes:[c.comando.operacao,op(150)],fingerprintEsperado:fp})).rejects.toBeInstanceOf(ConflictException);
+        await expect(servico.confirmarPreviaMicronutrientes(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacao:op(150),fingerprintEsperado:fp})).rejects.toBeInstanceOf(ConflictException);
+        await expect(servico.aplicarCenarioRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,ativacaoRevisaoEsperada:base.ativacaoRevisaoEsperada+1,operacoes:[op(150),c.comando.operacao],fingerprintEsperado:fp})).rejects.toBeInstanceOf(ConflictException);
+        expect(estado()).toBe(antes);
       });
       it('M12-3 aplicar cenário de uma operação aceita o fingerprint da prévia M04',async()=>{
         const entrada=await preparar(),{operacao,...base}=entrada;

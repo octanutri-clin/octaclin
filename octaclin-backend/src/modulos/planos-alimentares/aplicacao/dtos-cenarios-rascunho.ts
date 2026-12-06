@@ -24,7 +24,7 @@ function objeto(v: unknown, campos: string[], protos: unknown[] = [Object.protot
 }
 const revisao = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 2147483646;
 function lista(v: unknown, min: number, max: number): unknown[] {
-  if (!Array.isArray(v) || Object.getPrototypeOf(v) !== Array.prototype || v.length < min || v.length > max) return falhar();
+  if (!Array.isArray(v) || Object.getPrototypeOf(v) !== Array.prototype || v.length < min || v.length > max || Object.keys(v).length !== v.length) return falhar();
   return v;
 }
 /** 1 a 4 operações, sem alvo repetido: o mesmo item só muda uma vez e a mesma inserção de receita não se repete. */

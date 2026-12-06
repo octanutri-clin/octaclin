@@ -61,6 +61,10 @@ describe('FOOD06 M12-3 contrato estrito de aplicar cenário',()=>{
   aplicar([]),aplicar([operacao(),operacao()]),{...aplicar(),tenantId:uuid},{...aplicar(),pacienteId:uuid},{...aplicar(),operacao:operacao()},{...aplicar(),alternativas:[]},
   {...aplicar(),rascunhoIdEsperado:'x'},{...aplicar(),rascunhoRevisaoEsperada:-1}
  ])('recusa %#',v=>{expect(()=>validarAplicacaoCenario(v)).toThrow('Cenários inválidos.');expect(pipeAplicar(v).length).toBeGreaterThan(0);});
+ it('recusa array esparso de operações',()=>{
+  // eslint-disable-next-line no-sparse-arrays
+  const v={...aplicar(),operacoes:[,operacao()]};expect(()=>validarAplicacaoCenario(v)).toThrow();
+ });
  it('erro não ecoa a entrada',()=>{
   try{validarAplicacaoCenario({...aplicar(),operacoes:[{...operacao(),itemChave:'CANARIO_PRIVADO'.repeat(20)}]});throw new Error('não falhou');}
   catch(e){expect(String((e as Error).message)).not.toContain('CANARIO');}
