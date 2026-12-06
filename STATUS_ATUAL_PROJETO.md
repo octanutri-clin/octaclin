@@ -1,10 +1,17 @@
 # OctaClin - Status atual do projeto
 
-**FOOD06 — vigente (2026-12-04): restrições clínicas, fase P4.** Restrições estruturadas (P1 a P3) e painel só de
-leitura no editor do plano (P4-1, #636) integrados atrás da flag `restricoes.clinicas`, desligada. Em andamento: P4-2a,
-conferência humana das restrições ao publicar o plano (backend, R4, PR Draft); depois P4-2b (web) e P4-2c (ingredientes da
-receita). O sistema não compara alimentos com restrições (ATV-1). Ativação bloqueada por ATV-1..9; sem migration, deploy ou
-ativação. [Plano e provas](tasks/food06-p4-2.md); [reauditoria dos 29 critérios](tasks/food06-pendencias-por-criterio.md).
+**FOOD06 — vigente (2026-12-06): M12 cenários e lacunas.**
+
+- **Restrições clínicas:** P1 a P4 integradas atrás da flag `restricoes.clinicas`, que está desligada. Inclui o painel no
+  editor e a conferência humana obrigatória ao publicar (#636, #640, #641, #644). O sistema não compara alimentos com restrições
+  (ATV-1).
+- **M12:** comparação de cenários do rascunho (#645, #646) e alternativa composta com aplicação atômica (#647 no backend; #648
+  na web, em PR).
+- **Próximo:** lacunas da [reauditoria de 2026-12-06](tasks/food06-reauditoria-2026-12-06.md). Primeiro L2 (o proxy de planos
+  repassa o corpo de erro do backend), depois L1 (prova em PostgreSQL de comparar e aplicar).
+- **Ativação:** bloqueada por ATV-1..9. Sem migration, deploy ou ativação.
+
+Referências: [critérios](tasks/food06-pendencias-por-criterio.md).
 
 **FOOD06 — histórico: seleção M11 integrada à prévia M04, PR #455 Draft.**
 Consulta preenche proposta em gramas, sem alterar plano antes da confirmação.
