@@ -4,8 +4,12 @@ import { ServicoPorcionamentoReceita } from './servico-porcionamento-receita';
 import { ServicoReceitasNutricionais } from './servico-receitas-nutricionais';
 import { compararCenariosFactuais } from '../dominio/previa-dietetica';
 import { compararCenarios } from '../dominio/cenarios-dieteticos';
-import { validarCenariosRascunho, type EntradaCenariosRascunho } from './dtos-cenarios-rascunho';
-import { validarPreviaMicronutrientes, type EntradaPreviaMicronutrientes, type EntradaConfirmacaoPrevia } from './dtos-previa-micronutrientes';
+import { validarAplicacaoCenario, validarCenariosRascunho, type EntradaAplicacaoCenario, type EntradaCenariosRascunho } from './dtos-cenarios-rascunho';
+import { validarPreviaMicronutrientes, type EntradaPreviaMicronutrientes, type EntradaConfirmacaoPrevia, type OperacaoPreviaMicronutrientes } from './dtos-previa-micronutrientes';
+
+/** Base do rascunho mais 1..N operações M04 aplicadas em ordem na mesma cópia (N=1 é a prévia M04). */
+type EntradaOperacoesRascunho = Omit<EntradaPreviaMicronutrientes, 'operacao'> & { operacoes: OperacaoPreviaMicronutrientes[] };
+const comOperacoes = ({ operacao, ...base }: EntradaPreviaMicronutrientes): EntradaOperacoesRascunho => ({ ...base, operacoes: [operacao] });
 import { projetarOrigemContribuicao } from './projecao-origem-contribuicao';
 import { validarContribuicoes } from './dtos-contribuicoes-micronutrientes';
 import { decomporContribuicoesDieteticas } from '../dominio/contribuicoes-dieteticas';
@@ -193,7 +197,7 @@ export class ServicoPlanosAlimentares {
     this.garantirPermissao(usuario, 'planos_alimentares.gerenciar');
     const entrada = this.validarEntradaPrevia(dados, false);
     return this.executorTenant.executar(tenantId, async gerenciador => {
-      const { resposta } = await this.prepararPreviaMicronutrientes(gerenciador, tenantId, pacienteId, planoId, usuario, entrada, false);
+      const { resposta } = await this.prepararPreviaMicronutrientes(gerenciador, tenantId, pacienteId, planoId, usuario, comOperacoes(entrada), false);
       return resposta;
     });
   }
@@ -203,10 +207,31 @@ export class ServicoPlanosAlimentares {
     this.garantirPermissao(usuario, 'planos_alimentares.gerenciar');
     const entrada = this.validarEntradaPrevia(dados, true) as EntradaConfirmacaoPrevia;
     return this.executorTenant.executar(tenantId, async gerenciador => {
-      const { resposta, plano, rascunho, preparada } = await this.prepararPreviaMicronutrientes(gerenciador, tenantId, pacienteId, planoId, usuario, entrada, true);
+      const { resposta, plano, rascunho, preparada } = await this.prepararPreviaMicronutrientes(gerenciador, tenantId, pacienteId, planoId, usuario, comOperacoes(entrada), true);
       if (resposta.fingerprint !== entrada.fingerprintEsperado) throw new ConflictException('A prévia mudou. Confira novamente antes de confirmar.');
       // Uma única transação e o writer editorial existente. Replay recebe conflito
       // de revisão; não há recibo persistente nem retry automático desta operação.
+      return this.persistirEdicaoPreparada(gerenciador, tenantId, pacienteId, plano, rascunho, preparada, true);
+    });
+  }
+
+  /**
+   * FOOD06 M12-3: aplica ao rascunho uma alternativa de cenário (1 a 4 operações) de uma só vez. Escritor próprio do cenário,
+   * com o mesmo caminho da confirmação M04: papel e permissão antes da transação, carteira e vínculo provados sob lock de
+   * escrita, CAS de revisão e de ativação, todas as operações aplicadas na mesma cópia e o fingerprint conferido antes de
+   * gravar pelo writer editorial existente. Qualquer falha recusa a alternativa inteira, sem gravação parcial. Com uma
+   * operação, o fingerprint é o da prévia M04.
+   */
+  async aplicarCenarioRascunho(tenantId: string, pacienteId: string, planoId: string, usuario: UsuarioAutenticado, dados: unknown) {
+    if (usuario.papel !== 'Professional') throw new ForbiddenException('Aplicar o cenário exige o profissional responsável.');
+    this.garantirPermissao(usuario, 'planos_alimentares.gerenciar');
+    let entrada: EntradaAplicacaoCenario;
+    try { entrada = validarAplicacaoCenario(dados); }
+    catch { throw new BadRequestException('Cenário inválido.'); }
+    const { fingerprintEsperado, ...base } = entrada;
+    return this.executorTenant.executar(tenantId, async gerenciador => {
+      const { resposta, plano, rascunho, preparada } = await this.prepararPreviaMicronutrientes(gerenciador, tenantId, pacienteId, planoId, usuario, base, true);
+      if (resposta.fingerprint !== fingerprintEsperado) throw new ConflictException('O cenário mudou. Recalcule antes de aplicar.');
       return this.persistirEdicaoPreparada(gerenciador, tenantId, pacienteId, plano, rascunho, preparada, true);
     });
   }
@@ -228,7 +253,7 @@ export class ServicoPlanosAlimentares {
     return this.executorTenant.executar(tenantId, async gerenciador => {
       const preparadas: Awaited<ReturnType<ServicoPlanosAlimentares['prepararPreviaMicronutrientes']>>[] = [];
       for (const alternativa of alternativas) {
-        preparadas.push(await this.prepararPreviaMicronutrientes(gerenciador, tenantId, pacienteId, planoId, usuario, { ...base, operacao: alternativa.operacoes[0] }, false));
+        preparadas.push(await this.prepararPreviaMicronutrientes(gerenciador, tenantId, pacienteId, planoId, usuario, { ...base, operacoes: alternativa.operacoes }, false));
       }
       const [primeira] = preparadas;
       // Mesma transação e mesmo lock: todas as alternativas partem do mesmo rascunho salvo. Conferido por defesa.
@@ -260,7 +285,7 @@ export class ServicoPlanosAlimentares {
 
   private async prepararPreviaMicronutrientes(
     gerenciador: EntityManager, tenantId: string, pacienteId: string, planoId: string,
-    usuario: UsuarioAutenticado, entrada: EntradaPreviaMicronutrientes, confirmar: boolean
+    usuario: UsuarioAutenticado, entrada: EntradaOperacoesRascunho, confirmar: boolean
   ) {
     const lock = confirmar ? true : 'pessimistic_read';
     const plano = await this.obterPlanoNoEscopo(gerenciador, tenantId, pacienteId, planoId, usuario, lock);
@@ -270,10 +295,12 @@ export class ServicoPlanosAlimentares {
     const edicao = this.lerEdicao(rascunho);
     if (edicao.edicaoEstado !== 'materializada' || !edicao.documentoEdicao) throw new ConflictException('Salve e confira um rascunho calculável antes de solicitar a prévia.');
     let documento = validarDocumentoEdicaoPlano(edicao.documentoEdicao);
-    const { operacao } = entrada;
-    const refeicao = documento.refeicoes.find(r => r.chaveCliente === operacao.refeicaoChave);
-    if (!refeicao) throw new ConflictException('A refeição da prévia mudou. Recarregue o rascunho.');
-    if (operacao.tipo !== 'inserir_receita') {
+    const { operacoes } = entrada;
+    // Todas as refeições e itens são resolvidos no documento salvo antes de qualquer inserção de receita.
+    for (const operacao of operacoes) {
+      const refeicao = documento.refeicoes.find(r => r.chaveCliente === operacao.refeicaoChave);
+      if (!refeicao) throw new ConflictException('A refeição da prévia mudou. Recarregue o rascunho.');
+      if (operacao.tipo === 'inserir_receita') continue;
       const item = refeicao.itens.find(i => i.chaveCliente === operacao.itemChave);
       if (!item) throw new ConflictException('O alimento da prévia mudou. Recarregue o rascunho.');
       item.quantidade = operacao.quantidade;
@@ -307,13 +334,15 @@ export class ServicoPlanosAlimentares {
       });
       antes.refeicoes.push({identidadeId,ativa:estado.ativa,selecionada:true,itens});
     }
-    let receitaFingerprint: string | undefined;
-    if (operacao.tipo === 'inserir_receita') {
+    const receitaFingerprints: string[] = [];
+    for (const operacao of operacoes) {
+      if (operacao.tipo !== 'inserir_receita') continue;
+      const refeicao = documento.refeicoes.find(r => r.chaveCliente === operacao.refeicaoChave)!;
       // Paciente -> plano -> rascunho -> receita (read). Reutiliza o reader e
       // porcionamento FOOD07 no mesmo EntityManager, sem transação aninhada.
       const receita = await this.porcionamentoReceitas.preverNaTransacao(gerenciador, tenantId, operacao.receitaId, usuario, {versaoEsperada:operacao.receitaVersaoEsperada,porcoesDesejadas:operacao.porcoesDesejadas});
       if (receita.estado !== 'calculavel') throw new UnprocessableEntityException('Não foi possível calcular as porções da receita. Confira a base e o rendimento.');
-      receitaFingerprint = receita.fingerprint;
+      receitaFingerprints.push(receita.fingerprint);
       const chave = createHash('sha256').update(this.serializarEstavel({rascunhoId:rascunho.id,revisao:rascunho.rascunhoRevisao,operacao})).digest('hex');
       const usadas = new Set(documento.refeicoes.flatMap(r => r.itens.flatMap(i => [i.chaveCliente,...(i.substituicoes??[]).map(a=>a.chaveCliente)])));
       const novaChave = (sufixo: string) => {const id=`m04-${chave}-${sufixo}`;if(usadas.has(id))throw new ConflictException('Identidades da receita indisponíveis. Confira novamente o rascunho.');usadas.add(id);return id;};
@@ -327,7 +356,8 @@ export class ServicoPlanosAlimentares {
     if (validateSync(preparada.clinico, {whitelist:true,forbidNonWhitelisted:true}).length) throw new UnprocessableEntityException('Rascunho não calculável. Confira os dados antes da prévia.');
     this.validarDadosClinicosRascunho(preparada.clinico);
     const estrutura = await this.resolverEstrutura(gerenciador, preparada.clinico, preparada.composicoesCustom, preparada.provenienciasGrupo, preparada.composicoesCatalogoGrupo, preparada.materiaisEquivalencia);
-    if (operacao.tipo === 'substituir_catalogo') {
+    for (const operacao of operacoes) {
+      if (operacao.tipo !== 'substituir_catalogo') continue;
       const indiceRefeicao = documento.refeicoes.findIndex(r => r.chaveCliente === operacao.refeicaoChave);
       const indiceItem = documento.refeicoes[indiceRefeicao].itens.findIndex(i => i.chaveCliente === operacao.itemChave);
       documento.refeicoes[indiceRefeicao].itens[indiceItem].descricao = (estrutura.refeicoes[indiceRefeicao].itens[indiceItem] as ItemPlanoAlimentar & {snapshot:SnapshotComposicao}).snapshot.descricao;
@@ -348,7 +378,13 @@ export class ServicoPlanosAlimentares {
     const anteriores=this.lerContextosEquivalencias(rascunho);
     const atuais=Object.keys(anteriores).length?await this.projetarEquivalenciasAtuais(gerenciador,rascunho,usuario,anteriores):{};
     const fontesAtuais=Object.entries(atuais).map(([chave,c])=>({chave,marcador:c.fingerprintResolucao})).sort((a,b)=>a.chave<b.chave?-1:a.chave>b.chave?1:0);
-    const fingerprint = createHash('sha256').update(this.serializarEstavel({motor:'food06-previa-api-v1',tenantId,pacienteId,planoId,usuarioId:usuario.usuarioId,rascunhoId:rascunho.id,revisao:rascunho.rascunhoRevisao,apresentacaoRevisao:rascunho.apresentacaoRevisao ?? 0,ativacaoRevisao:plano.ativacaoRevisao ?? 0,operacao,...(receitaFingerprint?{receitaFingerprint}:{}),comparacao,composicoes,equivalencias,fontesAtuais})).digest('hex');
+    // Uma operação: exatamente o material da prévia M04 (o fingerprint continua o mesmo). Várias: motor próprio da
+    // alternativa composta, com as operações em ordem e o fingerprint de cada receita.
+    const [operacao] = operacoes, [receitaFingerprint] = receitaFingerprints;
+    const pedido = operacoes.length === 1
+      ? {motor:'food06-previa-api-v1',operacao,...(receitaFingerprint?{receitaFingerprint}:{})}
+      : {motor:'food06-cenario-composto-v1',operacoes,receitaFingerprints};
+    const fingerprint = createHash('sha256').update(this.serializarEstavel({...pedido,tenantId,pacienteId,planoId,usuarioId:usuario.usuarioId,rascunhoId:rascunho.id,revisao:rascunho.rascunhoRevisao,apresentacaoRevisao:rascunho.apresentacaoRevisao ?? 0,ativacaoRevisao:plano.ativacaoRevisao ?? 0,comparacao,composicoes,equivalencias,fontesAtuais})).digest('hex');
     const resposta = {schemaVersao:1 as const,motorVersao:'food06-previa-api-v1' as const,escopo:'rascunho_refeicoes_ativas' as const,
       rascunhoId:rascunho.id,rascunhoRevisao:rascunho.rascunhoRevisao,ativacaoRevisao:plano.ativacaoRevisao ?? 0,
       fingerprint,comparacao,ajuda:projetarAjudaDietetica(),avisos:['fontes_resolvidas_como_no_salvamento']};

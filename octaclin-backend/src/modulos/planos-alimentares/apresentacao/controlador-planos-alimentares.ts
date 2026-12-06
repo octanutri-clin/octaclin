@@ -3,7 +3,7 @@ import { ContribuicoesMicronutrientesDto } from '../aplicacao/dtos-contribuicoes
 import { CalculoCombinadoDto } from '../aplicacao/dtos-calculo-combinado';
 import { AnaliseMicronutrientesDto } from '../aplicacao/dtos-analise-micronutrientes';
 import { AlterarAtivacaoPlanoDto } from '../aplicacao/dtos-ativacao';
-import { CenariosRascunhoDto } from '../aplicacao/dtos-cenarios-rascunho';
+import { AplicarCenarioRascunhoDto, CenariosRascunhoDto } from '../aplicacao/dtos-cenarios-rascunho';
 import { Body, Controller, Delete, Get, Header, Param, ParseIntPipe, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { Papeis, Permissoes, UsuarioAtual } from '../../auth/apresentacao/decorators';
 import { GuardaJwt } from '../../auth/apresentacao/guarda-jwt';
@@ -111,6 +111,19 @@ export class ControladorPlanosAlimentares {
     @Body() dados: CenariosRascunhoDto
   ) {
     return this.servico.compararCenariosRascunho(usuario.tenantId, pacienteId, planoId, usuario, dados);
+  }
+
+  @Post(':planoId/rascunho/cenarios/aplicar')
+  @Papeis('Professional')
+  @Permissoes('planos_alimentares.gerenciar')
+  @Header('Cache-Control', 'private, no-store')
+  aplicarCenarioRascunho(
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Param('pacienteId', ParseUUIDPipe) pacienteId: string,
+    @Param('planoId', ParseUUIDPipe) planoId: string,
+    @Body() dados: AplicarCenarioRascunhoDto
+  ) {
+    return this.servico.aplicarCenarioRascunho(usuario.tenantId, pacienteId, planoId, usuario, dados);
   }
 
   @Post(':planoId/rascunho/previa-micronutrientes/confirmar')

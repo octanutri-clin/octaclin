@@ -73,6 +73,19 @@ describe('ControladorPlanosAlimentares', () => {
     expect(servico.compararCenariosRascunho).toHaveBeenCalledWith(usuario.tenantId,pacienteId,planoId,usuario,{});
   });
 
+  it('M12-3 aplicarCenarioRascunho exige profissional, gerenciamento, no-store e encaminha contexto verificado', async () => {
+    const metodo = (ControladorPlanosAlimentares.prototype as unknown as Record<string,Function>).aplicarCenarioRascunho;
+    expect(typeof metodo).toBe('function');
+    expect(Reflect.getMetadata(CHAVE_PAPEIS,metodo)).toEqual(['Professional']);
+    expect(Reflect.getMetadata(CHAVE_PERMISSOES,metodo)).toEqual(['planos_alimentares.gerenciar']);
+    expect(Reflect.getMetadata(HEADERS_METADATA,metodo)).toContainEqual({name:'Cache-Control',value:'private, no-store'});
+    expect(Reflect.getMetadata(PATH_METADATA,metodo)).toBe(':planoId/rascunho/cenarios/aplicar');
+    expect(Reflect.getMetadata(METHOD_METADATA,metodo)).toBe(1);
+    servico.aplicarCenarioRascunho=jest.fn().mockResolvedValue({rascunhoRevisao:2});
+    await metodo.call(controlador,usuario,pacienteId,planoId,{});
+    expect(servico.aplicarCenarioRascunho).toHaveBeenCalledWith(usuario.tenantId,pacienteId,planoId,usuario,{});
+  });
+
   it('restringe toda a API a SuperAdmin e Professional', () => {
     expect(Reflect.getMetadata(CHAVE_PAPEIS, ControladorPlanosAlimentares)).toEqual([
       'SuperAdmin',
