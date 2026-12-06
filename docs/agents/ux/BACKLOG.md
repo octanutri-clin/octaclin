@@ -148,3 +148,11 @@ aba Restrições preservando o rascunho (NUX-B6), registro visível de quem conf
 409 de "lista mudou" do 409 de rascunho (R4 BAIXA 1). Um subagente do runtime (nutricionista), com o papel fornecido como prompt, só
 com o brief: não independente, sem tela nem pessoas. Paciente N/A (diálogo só do profissional).
 [B](reports/FOOD06-P4-2-B-2026-12-05/consolidado.md).
+
+## FOOD06 P4-2c — revisão B, 2026-12-05
+
+Ingredientes e alternativas na conferência da inserção da receita (P4-2c reduzida, aprovada pelo proprietário depois de se
+verificar que a lista de ingredientes já existia). Sem P0/P1. Aplicados: NUX-B3 (quantidade das alternativas) e NUX-B5 (aviso com a
+próxima ação). Coberto: NUX-B2 (o backend já devolve o nome do catálogo). BACKLOG: restrições visíveis no diálogo de inserção, só
+leitura e sem cruzamento (NUX-B1, decisão do proprietário). Um subagente do runtime (nutricionista), só com o brief: não
+independente, sem tela nem pessoas. Paciente N/A. [B](reports/FOOD06-P4-2c-B-2026-12-05/consolidado.md).

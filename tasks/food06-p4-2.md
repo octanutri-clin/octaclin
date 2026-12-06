@@ -17,8 +17,8 @@ Decisões, tomadas depois da UX A (`docs/agents/ux/reports/FOOD06-P4-2-A-2026-12
 | Fatia | Escopo | Risco | Estado |
 | --- | --- | --- | --- |
 | **P4-2a** backend | Leitura da conferência (rota sob a flag) e exigência na publicação | R4 | #640, mergeada |
-| **P4-2b** web | BFF da conferência, diálogo de publicação com a lista, marcação, destaque do que mudou, falha com "Tentar de novo", escolhas | R4 | Esta PR |
-| **P4-2c** web | Ingredientes da receita como texto na prévia de "inserir receita" | R3 | Depois |
+| **P4-2b** web | BFF da conferência, diálogo de publicação com a lista, marcação, destaque do que mudou, falha com "Tentar de novo", escolhas | R4 | #641, mergeada |
+| **P4-2c** web | Reduzida (fato novo: a lista já existia): alternativas, aviso de não comparação, nome do catálogo, `id` único — ver `tasks/food06-p4-2c.md` | R3 | #644 |
 
 **Ordem de ativação:** a web da P4-2b precisa estar no ambiente **antes** de ligar a flag `restricoes.clinicas`. Com a flag ligada
 e a web antiga, publicar o plano de um paciente com restrição clínica confirmada responde 409 (a web antiga não envia a impressão).
