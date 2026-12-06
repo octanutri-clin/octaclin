@@ -1783,6 +1783,7 @@ test('portal de planos: erro do backend nunca chega ao paciente; mensagem própr
         assert.doesNotMatch(texto, /CANARIO_PRIVADO/, `${nome} ${status}`);
         assert.equal(resposta.status, status, `${nome} ${status}`);
         assert.equal(resposta.headers.get('Cache-Control'), 'private, no-store', `${nome} ${status}`);
+        assert.equal(resposta.headers.get('Vary'), 'Cookie', `${nome} ${status}`);
         assert.deepEqual(JSON.parse(texto), { mensagem: esperada }, `${nome} ${status}`);
       }
     }
@@ -1803,6 +1804,22 @@ test('portal de planos: erro do backend nunca chega ao paciente; mensagem própr
     const grande = await trocar('x'.repeat(2049));
     assert.equal(grande.status, 413); assert.equal(chamadas, 0);
     assert.equal(grande.headers.get('Cache-Control'), 'private, no-store');
+    // Content-Length declarado acima do limite também barra antes do backend.
+    const declarado = await registrarEscolhaPortal(new Request('http://localhost/api/escolha', { method: 'POST', body: '{}', headers: { 'content-length': '4096' } }) as never, item);
+    assert.equal(declarado.status, 413); assert.equal(chamadas, 0);
+    // Erros sintéticos do próprio BFF (HTML do backend, falha de conexão) também viram mensagem própria.
+    for (const falha of [
+      async () => new Response('<html>CANARIO_PRIVADO</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+      async () => { throw new Error('CANARIO_PRIVADO'); }
+    ]) {
+      global.fetch = falha as typeof fetch;
+      const sintetica = await trocar();
+      const texto = await sintetica.text();
+      assert.ok(sintetica.status >= 500, `status ${sintetica.status}`);
+      assert.doesNotMatch(texto, /CANARIO_PRIVADO/);
+      assert.deepEqual(JSON.parse(texto), { mensagem: MENSAGENS_ERRO_TROCA_PORTAL.padrao });
+    }
+    global.fetch = (async () => { chamadas++; return Response.json({}); }) as typeof fetch;
     // Sem sessão: mensagem própria, sem chamar o backend.
     __clearCookies();
     const semSessao = await trocar();
