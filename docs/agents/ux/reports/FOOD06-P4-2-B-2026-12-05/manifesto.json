@@ -1,0 +1,21 @@
+{
+  "etapa": "B (primeira interface utilizável da P4-2b)",
+  "base": "ace16f41",
+  "data": "2026-12-05",
+  "modalidade": "um subagente do runtime desta sessão com o papel de nutricionista, lendo só o papel (TOML) e o brief; paciente N/A",
+  "instancias": "IDs internos do runtime não copiados para o repositório; constam na trilha da sessão",
+  "entrada": "brief.md (descrição em texto da interface provada nos testes; sem capturas)",
+  "papeis_toml_sha256": {
+    "octaclin-nutricionista-ux.toml": "6259b40a98e2c49053cbc6adbc0c59d0312b14e191b228ab73de2f2eac53af6d"
+  },
+  "ferramentas_do_revisor": [
+    "leitura do papel",
+    "leitura do brief"
+  ],
+  "limitacoes": "sem tela, sem pessoas, não independente do coordenador; não é validação clínica, jurídica nem R4",
+  "sha256": {
+    "brief.md": "15bf9e6b4e1a3c36713d387a2984b470ffcce84fcb552ec5646f9c0cb7c43bd9",
+    "nutricionista.md": "72ff3613f42d9b5215fef8eb0bce8dc963923063f9a0d71d98d53f0b11fa3316",
+    "consolidado.md": "f901a7f38ca1d3b688bfb648c8c76ae1571eb09298924d5d08ec9b290746dca0"
+  }
+}

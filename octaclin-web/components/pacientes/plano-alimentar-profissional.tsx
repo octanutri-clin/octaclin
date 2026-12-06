@@ -31,6 +31,9 @@ import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoSubtitulo, CartaoTitulo 
 import { AreaTexto, Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { AlertaOperacional, BarraCarregamento, EstadoVazio } from '@/components/ui/feedback';
 import { ModalConfirmacao } from '@/components/ui/modal';
+import { ConferenciaRestricoesPublicacao, type ReaberturaConferencia } from '@/components/pacientes/conferencia-restricoes-publicacao';
+import type { ConferenciaPublicacao } from '@/lib/restricoes-conferencia';
+import { consultarConferenciaPublicacao } from '@/lib/restricoes-prontuario-api';
 import { RefeicaoOrdenavel } from '@/components/pacientes/refeicao-ordenavel';
 import { AvisoEdicaoAbasPlano } from '@/components/pacientes/aviso-edicao-abas-plano';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
@@ -1627,6 +1630,15 @@ interface PlanoAlimentarProfissionalProps {
   aoRegistrarSalvamentoRascunho?: (salvar: (() => Promise<boolean>) | null) => void;
   selecoesCalculo: SelecaoCalculoLocal[];
   aoMudarSelecoesCalculo: Dispatch<SetStateAction<SelecaoCalculoLocal[]>>;
+  /** FOOD06 P4-2b: com a área de restrições ligada (web e tenant), publicar passa pela conferência das restrições. */
+  conferirRestricoes?: boolean;
+}
+
+/** A publicação foi recusada porque a lista de restrições mudou depois da conferência (NUX-A3). */
+class ConferenciaRestricoesMudou extends Error {
+  constructor(readonly reabertura: ReaberturaConferencia) {
+    super('conferencia-mudou');
+  }
 }
 
 type ModoProjecaoPaciente = 'rascunho' | 'impressao';
@@ -1637,7 +1649,7 @@ interface ProjecaoPacienteLocal {
   dados: ApresentacaoPacientePlanoApi;
 }
 
-export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAlterarRascunho, aoRegistrarSalvamentoRascunho, selecoesCalculo, aoMudarSelecoesCalculo }: PlanoAlimentarProfissionalProps) {
+export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAlterarRascunho, aoRegistrarSalvamentoRascunho, selecoesCalculo, aoMudarSelecoesCalculo, conferirRestricoes = false }: PlanoAlimentarProfissionalProps) {
   const [planos, setPlanos] = useState<PlanoAlimentarResumoApi[]>([]);
   const [paginaPlanos, setPaginaPlanos] = useState(1);
   const [totalPlanos, setTotalPlanos] = useState(0);
@@ -1664,6 +1676,8 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   const [tituloNovo, setTituloNovo] = useState('Plano alimentar');
   const [carregando, setCarregando] = useState(true);
   const [operacao, setOperacao] = useState<string | null>(null);
+  // FOOD06 P4-2b: diálogo de conferência (null = fechado). Só em memória; nada vai para o navegador.
+  const [conferencia, setConferencia] = useState<{ reabertura: ReaberturaConferencia | null } | null>(null);
   const [ativacaoNaoConfirmada, setAtivacaoNaoConfirmada] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
@@ -2413,6 +2427,13 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
       setSucesso(mensagem);
       await carregar(preferido);
     } catch (erroAtual) {
+      if (erroAtual instanceof ConferenciaRestricoesMudou) {
+        // O rascunho não mudou: só a lista de restrições. Reabre a conferência com o que mudou destacado.
+        setEstadoAutosave('salvo');
+        coordenadorEdicaoRef.current?.configurar({ suspenso: false });
+        setConferencia({ reabertura: erroAtual.reabertura });
+        return;
+      }
       setErro(mensagemFalhaInterface(erroAtual, 'Não foi possível concluir a operação.'));
       if (rotulo === 'revisando' || rotulo === 'publicando') {
         const status = typeof erroAtual === 'object' && erroAtual !== null && 'status' in erroAtual
@@ -2501,6 +2522,10 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
     if (!plano || !permiteEscreverRascunho()) return;
     const coordenador = coordenadorEdicaoRef.current;
     if (!coordenador || alterado || coordenador.estado.status !== 'salvo') return;
+    if (tipo === 'publicando' && conferirRestricoes) {
+      setConferencia({ reabertura: null });
+      return;
+    }
     const precondicao: PrecondicaoEdicaoPlano = { ...coordenador.estado.precondicao };
     coordenador.configurar({ suspenso: true });
     const revisar = tipo === 'revisando';
@@ -2511,6 +2536,30 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
         : publicarPlanoAlimentar(pacienteId, plano.id, precondicao),
       revisar ? 'Plano revisado. Confira a versão antes de publicar.' : 'Plano publicado para o paciente.'
     );
+  }
+
+  /** FOOD06 P4-2b: publica levando a impressão da lista conferida; 409 com lista diferente reabre a conferência. */
+  async function publicarComConferencia(conferida: ConferenciaPublicacao) {
+    if (!plano || !permiteEscreverRascunho()) return;
+    const coordenador = coordenadorEdicaoRef.current;
+    if (!coordenador || alterado || coordenador.estado.status !== 'salvo') return;
+    const precondicao: PrecondicaoEdicaoPlano = { ...coordenador.estado.precondicao };
+    coordenador.configurar({ suspenso: true });
+    let reaberta = false;
+    await executar('publicando', async () => {
+      try {
+        return await publicarPlanoAlimentar(pacienteId, plano.id, precondicao, conferida.impressao);
+      } catch (falha) {
+        const status = typeof falha === 'object' && falha !== null && 'status' in falha ? falha.status : undefined;
+        if (status !== 409) throw falha;
+        let atual: ConferenciaPublicacao;
+        try { atual = await consultarConferenciaPublicacao(pacienteId); } catch { throw falha; }
+        if (atual.impressao === conferida.impressao && !atual.registrosNaoVisiveis) throw falha;
+        reaberta = true;
+        throw new ConferenciaRestricoesMudou({ anterior: conferida, atual });
+      }
+    }, 'Plano publicado para o paciente.');
+    if (!reaberta) setConferencia(null);
   }
 
   function mudarPaginaPlanos(proximaPagina: number) {
@@ -2636,6 +2685,16 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
 
   return (
     <div className="grid gap-4">
+      {conferirRestricoes && podeGerenciar ? (
+        <ConferenciaRestricoesPublicacao
+          aberto={conferencia !== null}
+          pacienteId={pacienteId}
+          reabertura={conferencia?.reabertura ?? null}
+          publicando={operacao === 'publicando'}
+          aoCancelar={() => setConferencia(null)}
+          aoPublicar={(conferida) => void publicarComConferencia(conferida)}
+        />
+      ) : null}
       <div className="nao-imprimir">
         <CalculoCombinadoPlanos
           pacienteId={pacienteId}

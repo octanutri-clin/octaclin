@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const temp = mkdtempSync(join(tmpdir(), "octaclin-restricoes-bff-"));
-const specs = ["scripts/restricoes-portal.spec.ts", "scripts/validacao-textos-clinicos.spec.ts", "scripts/restricoes-bff.spec.ts", "scripts/restricoes-equipe.spec.ts", "scripts/restricoes-equipe-bff.spec.ts", "scripts/restricoes-prontuario.spec.ts", "scripts/restricoes-prontuario-bff.spec.ts", "scripts/restricoes-acoes-protegidas.spec.ts", "scripts/restricoes-reconfirmacao.spec.ts", "scripts/restricoes-solicitacoes.spec.ts", "scripts/restricoes-pendencias-carteira.spec.ts"];
+const specs = ["scripts/restricoes-portal.spec.ts", "scripts/validacao-textos-clinicos.spec.ts", "scripts/restricoes-bff.spec.ts", "scripts/restricoes-equipe.spec.ts", "scripts/restricoes-equipe-bff.spec.ts", "scripts/restricoes-prontuario.spec.ts", "scripts/restricoes-prontuario-bff.spec.ts", "scripts/restricoes-acoes-protegidas.spec.ts", "scripts/restricoes-reconfirmacao.spec.ts", "scripts/restricoes-solicitacoes.spec.ts", "scripts/restricoes-pendencias-carteira.spec.ts", "scripts/restricoes-conferencia.spec.ts"];
 const files = [
   ...specs,
   "lib/textos-restricoes.ts",
@@ -17,6 +17,8 @@ const files = [
   "lib/restricoes-equipe.ts",
   "lib/textos-equipe-restricoes.ts",
   "lib/restricoes-prontuario.ts",
+  "lib/restricoes-conferencia.ts",
+  "lib/textos-conferencia-restricoes.ts",
   "lib/textos-restricoes-prontuario.ts",
   "lib/restricoes-solicitacoes.ts",
   "lib/textos-solicitacoes-restricoes.ts",
