@@ -463,6 +463,61 @@ describe('ServicoPlanosAlimentares', () => {
       }finally{stub.mockRestore();}
     });
     const estado=()=>JSON.stringify([...repositorios].map(([tipo,repo])=>({tipo:tipo.name,registros:repo.registros})));
+    describe('FOOD06 M12-1 cenários do rascunho (simulação não gravada)',()=>{
+      const op=(porcaoGramas:number)=>({tipo:'definir_porcao_manual' as const,refeicaoChave:'refeicao',itemChave:'item',quantidade:porcaoGramas/100,unidade:'porção',porcaoGramas});
+      it('compara até 3 alternativas do mesmo item sem somá-las, sem gravar e com o fingerprint da prévia M04',async()=>{
+        const c=await prepararReceita(),base={rascunhoIdEsperado:c.comando.rascunhoIdEsperado,rascunhoRevisaoEsperada:c.comando.rascunhoRevisaoEsperada,ativacaoRevisaoEsperada:c.comando.ativacaoRevisaoEsperada};
+        const antes=estado();
+        const r=await servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150)]},{operacoes:[op(200)]},{operacoes:[c.comando.operacao]}]});
+        expect(estado()).toBe(antes);
+        expect(r).toMatchObject({schemaVersao:1,motorVersao:'food06-cenarios-api-v1',natureza:'simulacao_nao_gravada',escopo:'rascunho_refeicoes_ativas',rascunhoId:VERSAO_ID,rascunhoRevisao:1,ativacaoRevisao:0,referencias:{estado:'indisponivel',motivo:'referencias_nao_habilitadas'}});
+        expect(r.original.calculo.nutrientes.energiaKcal.total).toBe(100);
+        expect(r.alternativas.map(a=>a.calculo.nutrientes.energiaKcal.total)).toEqual([150,200,250]);
+        expect(r.alternativas.map(a=>a.indice)).toEqual([0,1,2]);
+        expect(r.alternativas[1].diferencas.energiaKcal.delta).toMatchObject({estado:'calculavel',diferenca:100});
+        for(const [i,operacao] of [op(150),op(200),c.comando.operacao].entries()){
+          const m04=await servico.preverMicronutrientes(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacao});
+          expect(r.alternativas[i].fingerprint).toBe(m04.fingerprint);
+        }
+        expect(JSON.stringify(r)).not.toMatch(/CANARIO_PRIVADO|Criptograf|documentoEdicao|contextosCustom|Receita sintética|Ingrediente/);
+        // Aplicar = confirmação M04 existente com o fingerprint da alternativa escolhida; só ela entra no rascunho.
+        const salvo=await servico.confirmarPreviaMicronutrientes(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacao:op(200),fingerprintEsperado:r.alternativas[1].fingerprint});
+        expect(salvo.rascunhoRevisao).toBe(2);expect(salvo.refeicoes[0].itens).toHaveLength(1);expect(salvo.refeicoes[0].itens[0].porcaoGramas).toBe(200);
+        // Os outros cenários ficaram velhos: a confirmação recusa pela revisão.
+        await expect(servico.confirmarPreviaMicronutrientes(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacao:op(150),fingerprintEsperado:r.alternativas[0].fingerprint})).rejects.toBeInstanceOf(ConflictException);
+      });
+      it('valida o pedido inteiro: 1 a 3 alternativas, exatamente uma operação, sem campos extras nem composição do cliente',async()=>{
+        const entrada=await preparar(),{operacao,...base}=entrada,antes=estado();
+        const invalidos:unknown[]=[
+          {...base,alternativas:[]},
+          {...base,alternativas:[{operacoes:[operacao]},{operacoes:[operacao]},{operacoes:[operacao]},{operacoes:[operacao]}]},
+          {...base,alternativas:[{operacoes:[]}]},
+          {...base,alternativas:[{operacoes:[operacao,operacao]}]},
+          {...base,alternativas:[{operacoes:[operacao],rotulo:'Peixe'}]},
+          {...base,alternativas:[{operacoes:[{...operacao,micronutrientesPor100g:{ferroMg:999}}]}]},
+          {...base,alternativas:[{operacoes:[operacao]}],tenantId:TENANT_ID},
+          {...base,alternativas:'x'},
+          {...entrada},
+        ];
+        for(const dados of invalidos)await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),dados)).rejects.toBeInstanceOf(BadRequestException);
+        expect(estado()).toBe(antes);
+      });
+      it('nega papel, permissão, tenant e carteira; revisão velha ou uma alternativa inválida recusa tudo, sem resultado parcial',async()=>{
+        const entrada=await preparar(),{operacao,...base}=entrada,dados={...base,alternativas:[{operacoes:[operacao]}]};
+        for(const u of [{...usuarioProfissional(),papel:'Collaborator' as const},{...usuarioProfissional(),permissoes:['planos_alimentares.ler' as const]}])
+          await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,u,dados)).rejects.toBeInstanceOf(ForbiddenException);
+        await expect(servico.compararCenariosRascunho('outro-tenant',PACIENTE_ID,PLANO_ID,usuarioProfissional(),dados)).rejects.toBeInstanceOf(NotFoundException);
+        await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...dados,rascunhoRevisaoEsperada:0})).rejects.toBeInstanceOf(ConflictException);
+        await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[operacao]},{operacoes:[{...operacao,itemChave:'alheio'}]}]})).rejects.toBeInstanceOf(ConflictException);
+        repositorios.get(PacienteOrm)!.registros[0].profissionalResponsavelId='transferido';
+        await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),dados)).rejects.toBeInstanceOf(NotFoundException);
+      });
+      it('calcula tudo numa única transação do tenant',async()=>{
+        const entrada=await preparar(),{operacao,...base}=entrada,chamadas=executor.executar.mock.calls.length;
+        await servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[operacao]},{operacoes:[op(300)]}]});
+        expect(executor.executar.mock.calls.length-chamadas).toBe(1);
+      });
+    });
     it('prévia não grava, calcula uma vez, não devolve texto/cifra e tem fingerprint estável',async()=>{
       const entrada=await preparar(),antes=estado();
       const p=await servico.preverMicronutrientes(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),entrada);
