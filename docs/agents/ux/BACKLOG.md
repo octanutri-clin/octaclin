@@ -196,3 +196,12 @@ para "cenário" e "alternativa" (NUX-B-02), remover uma alteração da alternati
 falhou (NUX-B-05, depende do backend), lista repetida na confirmação de aplicar (NUX-B-06) e atalho do diálogo para o painel
 (NUX-B-09). Um subagente do runtime (nutricionista), só com o brief, e um revisor R4 do mesmo modelo: não independentes, sem tela nem
 pessoas. Paciente N/A. [B](reports/FOOD06-M12-3-B-2026-12-06/consolidado.md).
+
+## FOOD06 portal — erros do plano alimentar, revisão A, 2026-12-06
+
+Correção de segurança: listar, abrir plano e registrar troca no portal não repassam mais texto do backend. Sem P0/P1. Aplicados:
+PUX-01 (toda falha da troca diz que nada foi registrado), PUX-02 em parte (texto neutro, centrado na opção), PUX-03 (sem sugerir
+mudança na prescrição) e PUX-06 (sem prometer registro depois do login). Já cobertos: PUX-05 (aviso anunciado) e PUX-07 (a troca
+não devolve 409). BACKLOG: botão "Atualizar plano" no aviso de erro da troca (PUX-04) e padrão único "o que houve, se algo foi
+salvo, o que fazer" em todo o portal. Um subagente do runtime (paciente), só com o brief: não independente, sem tela nem pessoas.
+Nutricionista N/A. [A](reports/FOOD06-PORTAL-ERROS-A-2026-12-06/consolidado.md).
