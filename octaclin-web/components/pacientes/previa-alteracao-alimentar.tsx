@@ -18,11 +18,13 @@ interface Props {
  aoConfirmar:(p:PedidoPreviaMicronutrientes,fingerprint:string,signal:AbortSignal)=>Promise<boolean>;
  aoInvalidar:(status:number)=>void;
  /** M12-2: entrada para a comparação de cenários; ausente, o botão não aparece. */
- aoAdicionarCenario?:(operacao:OperacaoCenario,literal:string)=>ResultadoAdicionarCenario;
+ aoAdicionarCenario?:(operacao:OperacaoCenario,literal:string,destino?:string)=>ResultadoAdicionarCenario;
  cenariosCheios?:boolean;
+ /** M12-3: alternativas com menos de quatro alterações, que podem receber esta alteração. */
+ alternativasReceptoras?:{chave:string;rotulo:string}[];
 }
 function numero(v:string){return /^\d+(?:[.,]\d{1,3})?$/.test(v.trim())?Number(v.trim().replace(',','.')):NaN;}
-export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios}:Props){
+export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios,alternativasReceptoras}:Props){
  const id=useId();
  const [aberto,setAberto]=useState(false),[tipo,setTipo]=useState<'definir_porcao_manual'|'substituir_catalogo'>('definir_porcao_manual');
  const [gramas,setGramas]=useState(String(pedido.operacao.porcaoGramas).replace('.',',')),[quantidade,setQuantidade]=useState(String(pedido.operacao.quantidade).replace('.',',')),[unidade,setUnidade]=useState(pedido.operacao.unidade);
@@ -44,16 +46,16 @@ export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,
   if(!Number.isFinite(q)||!Number.isFinite(g)||q<0.001||g<0.001||q>10000||g>10000||!unidade.trim()||unidade.length>40||(tipo==='substituir_catalogo'&&!alimento)) {setErro('Informe quantidade e peso entre 0,001 e 10.000, com até três casas decimais, uma unidade e o alimento de destino.');return null;}
   return {...pedido,operacao:{...pedido.operacao,tipo,quantidade:q,porcaoGramas:g,unidade:unidade.trim(),...(tipo==='substituir_catalogo'?{alimentoComposicaoId:alimento!.id}:{})}};
  }
- function adicionarCenario(){
-  if(!aoAdicionarCenario||cenariosCheios||!podeRef.current||bloqueio||ocupado)return;
+ function adicionarCenario(destino?:string){
+  if(!aoAdicionarCenario||(cenariosCheios&&!destino)||!podeRef.current||bloqueio||ocupado)return;
   setErro(null);setCenarioAdicionado(null);
   const p=montarPedido();if(!p)return;
   const f=(v:number)=>new Intl.NumberFormat('pt-BR',{maximumFractionDigits:3}).format(v);
   const literal=p.operacao.tipo==='substituir_catalogo'
    ?`${refeicaoNome}: ${descricao} → ${alimento!.nome}${alimento!.preparacao?` · ${alimento!.preparacao}`:''} ${f(p.operacao.porcaoGramas)} g`
    :`${refeicaoNome}: ${descricao} ${f(pedido.operacao.porcaoGramas)} g → ${f(p.operacao.porcaoGramas)} g`;
-  const r=aoAdicionarCenario(p.operacao,literal);
-  if(r.ok)setCenarioAdicionado(`Cenário adicionado: ${r.rotulo}. Compare no painel “Comparar cenários” do editor.`);else setErro(r.motivo);
+  const r=aoAdicionarCenario(p.operacao,literal,destino);
+  if(r.ok)setCenarioAdicionado(destino?`Alteração adicionada à ${r.rotulo}. Recalcule no painel “Comparar cenários” do editor.`:`Cenário adicionado: ${r.rotulo}. Compare no painel “Comparar cenários” do editor.`);else setErro(r.motivo);
  }
  async function calcular(){
   if(!podeRef.current||bloqueio||!conferirBase())return;
@@ -102,9 +104,10 @@ export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,
      <p className="text-xs text-texto-suave">Peso em gramas explícito. Esta operação desvincula a medida caseira do item; não calcula conversões automaticamente.</p>
      <div className="flex flex-wrap gap-2">
       <Botao type="button" onClick={()=>void calcular()} disabled={Boolean(ocupado)||Boolean(bloqueio)}>{ocupado==='previa'?'Calculando prévia…':'Calcular prévia'}</Botao>
-      {aoAdicionarCenario?<Botao type="button" variante="secundario" onClick={adicionarCenario} disabled={Boolean(ocupado)||Boolean(bloqueio)||cenariosCheios} aria-describedby={cenariosCheios?`${id}-limite`:undefined}>Adicionar como cenário</Botao>:null}
+      {aoAdicionarCenario?<Botao type="button" variante="secundario" onClick={()=>adicionarCenario()} disabled={Boolean(ocupado)||Boolean(bloqueio)||cenariosCheios} aria-describedby={cenariosCheios?`${id}-limite`:undefined}>Adicionar como cenário</Botao>:null}
+      {aoAdicionarCenario?alternativasReceptoras?.map(a=><Botao key={a.chave} type="button" variante="secundario" onClick={()=>adicionarCenario(a.chave)} disabled={Boolean(ocupado)||Boolean(bloqueio)}>Adicionar à {a.rotulo}</Botao>):null}
      </div>
-     {aoAdicionarCenario&&cenariosCheios?<p id={`${id}-limite`} className="text-xs text-texto-suave">Limite de três cenários atingido. Remova um cenário no painel “Comparar cenários” para adicionar outro.</p>:null}
+     {aoAdicionarCenario&&cenariosCheios?<p id={`${id}-limite`} className="text-xs text-texto-suave">{alternativasReceptoras?.length?'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a uma alternativa existente.':'Limite de três cenários atingido. Remova um cenário no painel “Comparar cenários” para adicionar outro.'}</p>:null}
     </fieldset>
     {erro?<p role="alert" className="text-sm">{erro}</p>:null}
     {cenarioAdicionado?<p role="status" className="text-sm">{cenarioAdicionado}</p>:null}

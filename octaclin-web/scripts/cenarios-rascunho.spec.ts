@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CAMPOS_MICRONUTRIENTES_PLANO } from '../lib/micronutrientes-plano';
-import { LIMITE_CENARIOS_RASCUNHO, lerCenariosRascunho, compararCenariosRascunhoPlano, type BaseCenarios, type OperacaoCenario } from '../lib/cenarios-rascunho';
+import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, lerCenariosRascunho, compararCenariosRascunhoPlano, aplicarCenarioRascunhoPlano, motivoRecusaOperacaoCenario, type BaseCenarios, type OperacaoCenario } from '../lib/cenarios-rascunho';
 
 const base:BaseCenarios={rascunhoIdEsperado:'draft-1',rascunhoRevisaoEsperada:2,ativacaoRevisaoEsperada:1};
-const porcao=(g:number):OperacaoCenario=>({tipo:'definir_porcao_manual',refeicaoChave:'r',itemChave:'i',quantidade:g/100,unidade:'porção',porcaoGramas:g});
-const receita:OperacaoCenario={tipo:'inserir_receita',refeicaoChave:'r',receitaId:'receita-1',receitaVersaoEsperada:2,porcoesDesejadas:1};
+const porcao=(g:number,itemChave='i'):Extract<OperacaoCenario,{itemChave:string}>=>({tipo:'definir_porcao_manual',refeicaoChave:'r',itemChave,quantidade:g/100,unidade:'porção',porcaoGramas:g});
+const receita0:OperacaoCenario={tipo:'inserir_receita',refeicaoChave:'r',receitaId:'receita-1',receitaVersaoEsperada:2,porcoesDesejadas:1};
+const receita=receita0 as Extract<OperacaoCenario,{receitaId:string}>;
 const codigos=['energiaKcal','proteinasG','carboidratosG','gordurasG',...CAMPOS_MICRONUTRIENTES_PLANO.map(c=>c.codigo)];
 const unidade=(c:string)=>c==='energiaKcal'?'kcal':c.endsWith('Mcg')?'mcg':c.endsWith('Mg')?'mg':'g';
 function estado(total:number){
@@ -61,7 +62,7 @@ test('M12-2 cliente chama o BFF sem cache, só com as operações da allowlist',
  global.fetch=(async(u:RequestInfo|URL,i?:RequestInit)=>{url=String(u);init=i;return Response.json(respostaCenarios([150,200,250]));}) as typeof global.fetch;
  try{
   const controle=new AbortController();
-  const r=await compararCenariosRascunhoPlano('paciente/1','plano/1',base,[porcao(150),porcao(200),{...receita,itens:[{privado:true}]} as unknown as OperacaoCenario],controle.signal);
+  const r=await compararCenariosRascunhoPlano('paciente/1','plano/1',base,[[porcao(150)],[porcao(200)],[{...receita,itens:[{privado:true}]} as unknown as OperacaoCenario]],controle.signal);
   assert.equal(r.alternativas.length,3);
   assert.ok(url.endsWith('/api/pacientes/paciente%2F1/planos-alimentares/plano%2F1/rascunho/cenarios'));
   assert.equal(init?.method,'POST');assert.equal(init?.cache,'no-store');assert.equal(init?.signal,controle.signal);
@@ -76,7 +77,7 @@ test('M12-2 cliente recusa lista vazia ou acima do limite sem chamar o BFF', asy
  const original=global.fetch;let chamou=false;global.fetch=(async()=>{chamou=true;return Response.json({});}) as typeof global.fetch;
  try{
   await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[],new AbortController().signal));
-  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[porcao(1),porcao(2),porcao(3),porcao(4)],new AbortController().signal));
+  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[[porcao(1)],[porcao(2)],[porcao(3)],[porcao(4)]],new AbortController().signal));
   assert.equal(chamou,false);
  }finally{global.fetch=original;}
 });
@@ -85,10 +86,72 @@ test('M12-2 erros: 409 vira conflito específico, outros genéricos, resposta in
  const original=global.fetch;
  try{
   global.fetch=(async()=>new Response('{"message":"CANARIO_PRIVADO"}',{status:409})) as typeof global.fetch;
-  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[porcao(150)],new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===409&&!String((e as Error).message).includes('CANARIO'));
+  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[[porcao(150)]],new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===409&&!String((e as Error).message).includes('CANARIO'));
   global.fetch=(async()=>new Response('{}',{status:500})) as typeof global.fetch;
-  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[porcao(150)],new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===500);
+  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[[porcao(150)]],new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===500);
   global.fetch=(async()=>Response.json({schemaVersao:2})) as typeof global.fetch;
-  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[porcao(150)],new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===502);
+  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[[porcao(150)]],new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===502);
  }finally{global.fetch=original;}
+});
+
+const item=(chave:string,g:number):OperacaoCenario=>({tipo:'definir_porcao_manual',refeicaoChave:'r',itemChave:chave,quantidade:g/100,unidade:'porção',porcaoGramas:g});
+
+test('M12-3 limite de quatro operações por alternativa', ()=>assert.equal(LIMITE_OPERACOES_CENARIO,4));
+
+test('M12-3 cliente envia alternativa composta na ordem e recusa 0 ou mais de 4 operações sem chamar o BFF', async()=>{
+ const original=global.fetch;let corpo:{alternativas:Array<{operacoes:unknown[]}>}|null=null,chamadas=0;
+ global.fetch=(async(_u:RequestInfo|URL,i?:RequestInit)=>{chamadas++;corpo=JSON.parse(String(i?.body));return Response.json(respostaCenarios([150,300]));}) as typeof global.fetch;
+ try{
+  await compararCenariosRascunhoPlano('p','a',base,[[porcao(150)],[item('a',100),receita]],new AbortController().signal);
+  assert.deepEqual(corpo!.alternativas[1],{operacoes:[item('a',100),receita]});
+  chamadas=0;
+  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[[]],new AbortController().signal));
+  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[[item('a',1),item('b',2),item('c',3),item('d',4),item('e',5)]],new AbortController().signal));
+  assert.equal(chamadas,0);
+ }finally{global.fetch=original;}
+});
+
+test('M12-3 aplicar cenário chama a rota própria sem cache, com allowlist e fingerprint, e confere o ack', async()=>{
+ const original=global.fetch;let url='',init:RequestInit|undefined;
+ global.fetch=(async(u:RequestInfo|URL,i?:RequestInit)=>{url=String(u);init=i;return Response.json({id:'draft-1',rascunhoRevisao:3,edicaoEstado:'materializada',documentoEdicao:{privado:'CANARIO_PRIVADO'}});}) as typeof global.fetch;
+ try{
+  const controle=new AbortController(),fp='a'.repeat(64);
+  const ack=await aplicarCenarioRascunhoPlano('paciente/1','plano/1',base,[item('a',100),{...receita,itens:[{privado:true}]} as unknown as OperacaoCenario],fp,controle.signal);
+  assert.deepEqual(ack,{id:'draft-1',rascunhoRevisao:3});
+  assert.ok(url.endsWith('/api/pacientes/paciente%2F1/planos-alimentares/plano%2F1/rascunho/cenarios/aplicar'));
+  assert.equal(init?.method,'POST');assert.equal(init?.cache,'no-store');assert.equal(init?.signal,controle.signal);
+  const corpo=JSON.parse(String(init?.body));
+  assert.deepEqual(Object.keys(corpo).sort(),['ativacaoRevisaoEsperada','fingerprintEsperado','operacoes','rascunhoIdEsperado','rascunhoRevisaoEsperada']);
+  assert.deepEqual(corpo.operacoes,[item('a',100),receita]);assert.equal(corpo.fingerprintEsperado,fp);
+  assert.ok(!String(init?.body).includes('privado'));
+ }finally{global.fetch=original;}
+});
+
+test('M12-3 aplicar cenário: 409 específico sem eco, ack incoerente vira 502, lista inválida não chama o BFF', async()=>{
+ const original=global.fetch;let chamadas=0;
+ try{
+  global.fetch=(async()=>{chamadas++;return new Response('{"message":"CANARIO_PRIVADO"}',{status:409});}) as typeof global.fetch;
+  await assert.rejects(aplicarCenarioRascunhoPlano('p','a',base,[item('a',1)],'a'.repeat(64),new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===409&&!String((e as Error).message).includes('CANARIO'));
+  for(const ack of [{id:'outro',rascunhoRevisao:3,edicaoEstado:'materializada'},{id:'draft-1',rascunhoRevisao:2,edicaoEstado:'materializada'},{id:'draft-1',rascunhoRevisao:3,edicaoEstado:'pendente'}]){
+   global.fetch=(async()=>{chamadas++;return Response.json(ack);}) as typeof global.fetch;
+   await assert.rejects(aplicarCenarioRascunhoPlano('p','a',base,[item('a',1)],'a'.repeat(64),new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===502);
+  }
+  chamadas=0;
+  await assert.rejects(aplicarCenarioRascunhoPlano('p','a',base,[],'a'.repeat(64),new AbortController().signal));
+  await assert.rejects(aplicarCenarioRascunhoPlano('p','a',base,[item('a',1)],'curto',new AbortController().signal));
+  assert.equal(chamadas,0);
+ }finally{global.fetch=original;}
+});
+
+test('M12-3 adicionar alteração a uma alternativa: limite de quatro e alvo repetido recusados, como no backend',()=>{
+ const outroItem=porcao(80,'i2');
+ assert.equal(motivoRecusaOperacaoCenario([porcao(150)],outroItem),null);
+ assert.equal(motivoRecusaOperacaoCenario([porcao(150)],receita),null);
+ assert.match(motivoRecusaOperacaoCenario([porcao(150)],porcao(90))??'',/mesmo alimento/);
+ assert.match(motivoRecusaOperacaoCenario([porcao(150)],{...porcao(90),tipo:'substituir_catalogo',alimentoComposicaoId:'a'})??'',/mesmo alimento/);
+ assert.match(motivoRecusaOperacaoCenario([receita],{...receita})??'',/mesma receita/);
+ assert.equal(motivoRecusaOperacaoCenario([receita],{...receita,porcoesDesejadas:2}),null);
+ assert.equal(motivoRecusaOperacaoCenario([porcao(150)],{...porcao(150),refeicaoChave:'r2'}),null);
+ const quatro=[1,2,3,4].map(n=>porcao(100,`i${n}`));
+ assert.match(motivoRecusaOperacaoCenario(quatro,porcao(100,'i9'))??'',/quatro alterações/);
 });

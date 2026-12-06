@@ -6,9 +6,10 @@ import {prepararReceitaPrevia,abrirReceita,receitaId} from './fixtures/food06-re
 /** Resposta sintética da comparação: energia e macros iguais ao peso proposto (original 100 g). */
 function respostaCenarios(p){
  const alternativas=p.alternativas.map((a,indice)=>{
-  const op=a.operacoes[0],gramas=op.tipo==='inserir_receita'?100+op.porcoesDesejadas*100:op.porcaoGramas;
-  const f=previaFactual({...p,operacao:{...op,porcaoGramas:gramas}});
-  return {indice,fingerprint:String(gramas).padStart(64,'0'),...f.comparacao.depois,diferencas:f.comparacao.diferencas,incompatibilidades:[]};
+  // Gramas sintéticos somados: cada porção troca os 100 g originais; cada receita acrescenta 100 g por porção.
+  const gramas=a.operacoes.reduce((t,op)=>op.tipo==='inserir_receita'?t+op.porcoesDesejadas*100:t-100+op.porcaoGramas,100);
+  const f=previaFactual({...p,operacao:{...a.operacoes[0],porcaoGramas:gramas}});
+  return {indice,fingerprint:a.operacoes.length>1?'c'.repeat(64):String(gramas).padStart(64,'0'),...f.comparacao.depois,diferencas:f.comparacao.diferencas,incompatibilidades:[]};
  });
  const base=previaFactual({...p,operacao:{porcaoGramas:100}});
  return {schemaVersao:1,motorVersao:'food06-cenarios-api-v1',natureza:'simulacao_nao_gravada',escopo:'rascunho_refeicoes_ativas',rascunhoId:p.rascunhoIdEsperado,rascunhoRevisao:p.rascunhoRevisaoEsperada,ativacaoRevisao:p.ativacaoRevisaoEsperada,
@@ -183,4 +184,90 @@ test('M12-2 403 no cálculo mostra falha genérica, sem eco do backend e sem per
  await expect(page.locator('body')).not.toContainText('CANARIO_PRIVADO');
  await expect(page.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toHaveCount(0).catch(async()=>{await expect(page.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();});
  expect(c.confirmacoes).toHaveLength(0);expect(c.saves).toHaveLength(0);
+});
+
+/** M12-3: rota de aplicar a alternativa composta; grava tudo de uma vez e devolve o ack do rascunho. */
+async function rotaAplicar(page,c){
+ const aplicacoes=[];let falha=0;
+ await page.route(u=>u.pathname.endsWith('/rascunho/cenarios/aplicar'),r=>{
+  const p=r.request().postDataJSON();aplicacoes.push(p);
+  if(falha)return r.fulfill({status:falha,json:{message:'CANARIO_PRIVADO'}});
+  for(const op of p.operacoes){
+   if(op.tipo==='inserir_receita')c.detalhe.draft.documentoEdicao.refeicoes[0].itens.push({...c.detalhe.draft.documentoEdicao.refeicoes[0].itens[0],chaveCliente:'receita-aplicada',descricao:'Ingrediente da receita sintética',porcaoGramas:op.porcoesDesejadas*100});
+   else Object.assign(c.detalhe.draft.documentoEdicao.refeicoes[0].itens[0],{porcaoGramas:op.porcaoGramas,quantidade:op.quantidade});
+  }
+  c.detalhe.draft.rascunhoRevisao++;return r.fulfill({status:200,json:c.detalhe.draft});
+ });
+ return {aplicacoes,falharAplicar:s=>{falha=s;}};
+}
+async function montarComposta(page){
+ const modal=await abrirReceita(page);
+ await modal.getByRole('button',{name:'Adicionar como cenário',exact:true}).click();
+ await expect(modal.getByRole('status').filter({hasText:'Cenário adicionado: Alternativa 1'})).toBeVisible();
+ await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);
+ // prepararReceitaPrevia recarrega a página: a refeição volta recolhida.
+ const expandir=page.getByRole('button',{name:/Expandir refeição/}).first();
+ if(await expandir.isVisible())await expandir.click();
+ await page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true}).click();
+ const dialogo=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
+ await dialogo.getByLabel('Peso proposto (g)',{exact:true}).fill('150');
+ await dialogo.getByLabel('Quantidade proposta',{exact:true}).fill('1,5');
+ await dialogo.getByRole('button',{name:'Adicionar à Alternativa 1',exact:true}).click();
+ await expect(dialogo.getByRole('status').filter({hasText:'Alteração adicionada à Alternativa 1'})).toBeVisible();
+ await dialogo.getByRole('button',{name:'Cancelar',exact:true}).click();await expect(dialogo).toHaveCount(0);
+}
+
+test('M12-3 monta a alternativa composta pelos diálogos, compara em ordem e aplica tudo de uma vez',async({page},testInfo)=>{
+ const c=await prepararReceitaPrevia(page);const cenarios=[];
+ await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),r=>{const p=r.request().postDataJSON();cenarios.push(p);return r.fulfill({status:200,json:respostaCenarios(p)});});
+ const a=await rotaAplicar(page,c);
+ await montarComposta(page);
+ const p=painel(page);
+ await expect(p).toContainText('Combinação de 2 alterações');
+ const lista=p.getByRole('list',{name:'Alterações de Alternativa 1',exact:true});
+ await expect(lista.getByRole('listitem')).toHaveText(['Almoço sintético: + Receita sintética M04, 1,5 porções','Almoço sintético: Alimento sintético 100 g → 150 g']);
+ await expect(p.getByRole('listitem').filter({hasText:'Alternativa 1'})).toHaveCount(1);
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect.poll(()=>cenarios.length).toBe(1);
+ expect(cenarios[0].alternativas).toHaveLength(1);
+ expect(cenarios[0].alternativas[0].operacoes.map(o=>o.tipo)).toEqual(['inserir_receita','definir_porcao_manual']);
+ await expect(p.getByRole('row',{name:/^Energia/})).toContainText('+200');
+ expect((await new AxeBuilder({page}).include('[aria-label="Comparar cenários"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);
+ await p.screenshot({path:testInfo.outputPath('food06-m12-3-composta.png')});
+ await p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho (2 alterações)',exact:true}).click();
+ await expect.poll(()=>a.aplicacoes.length).toBe(1);
+ expect(Object.keys(a.aplicacoes[0]).sort()).toEqual(['ativacaoRevisaoEsperada','fingerprintEsperado','operacoes','rascunhoIdEsperado','rascunhoRevisaoEsperada']);
+ expect(a.aplicacoes[0]).toMatchObject({rascunhoIdEsperado:'draft-sintetico',rascunhoRevisaoEsperada:1,fingerprintEsperado:'c'.repeat(64)});
+ expect(a.aplicacoes[0].operacoes).toEqual(cenarios[0].alternativas[0].operacoes);
+ await expect(page.getByText('(2 alterações gravadas juntas)',{exact:false})).toBeVisible();
+ expect(c.confirmacoes).toHaveLength(0);expect(c.saves).toHaveLength(0);
+ const persistente=await page.evaluate(async()=>JSON.stringify({l:{...localStorage},s:{...sessionStorage},b:(await indexedDB.databases?.()??[]).map(b=>b.name),c:await caches.keys()}));
+ expect(persistente).not.toMatch(/cenario|Receita sintética/i);
+});
+
+test('M12-3 falha ao aplicar a composta não grava, mantém a alternativa e não ecoa o backend',async({page})=>{
+ const c=await prepararReceitaPrevia(page);
+ await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),r=>r.fulfill({status:200,json:respostaCenarios(r.request().postDataJSON())}));
+ const a=await rotaAplicar(page,c);a.falharAplicar(409);
+ await montarComposta(page);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho (2 alterações)',exact:true}).click();
+ await expect(p.getByRole('alert')).toContainText('Reconciliar');
+ await expect(page.locator('body')).not.toContainText('CANARIO_PRIVADO');
+ await expect(p).toContainText('Combinação de 2 alterações');
+ expect(a.aplicacoes).toHaveLength(1);expect(c.detalhe.draft.rascunhoRevisao).toBe(1);expect(c.confirmacoes).toHaveLength(0);
+});
+
+test('M12-3 com o painel cheio ainda junta a uma alternativa e recusa o mesmo alimento duas vezes',async({page})=>{
+ await preparar(page);
+ for(const g of [110,120,130])await adicionar(page,g);
+ await page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true}).click();
+ const modal=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
+ await expect(modal.getByRole('button',{name:'Adicionar como cenário',exact:true})).toBeDisabled();
+ await expect(modal).toContainText('junte esta alteração a uma alternativa existente');
+ await modal.getByLabel('Peso proposto (g)',{exact:true}).fill('140');await modal.getByLabel('Quantidade proposta',{exact:true}).fill('1,4');
+ await modal.getByRole('button',{name:'Adicionar à Alternativa 2',exact:true}).click();
+ await expect(modal.getByRole('alert')).toContainText('já altera o mesmo alimento');
+ await modal.getByRole('button',{name:'Cancelar',exact:true}).click();
+ await expect(painel(page)).not.toContainText('Combinação de');
 });
