@@ -9,11 +9,13 @@ import {formatarNutrientePlano} from '@/lib/micronutrientes-plano';
 import type {AjudaDietetica} from '@/lib/ajuda-dietetica';
 
 /**
- * FOOD06 M12-2. Cenário montado no navegador: a operação M04, o texto literal para a tela e o último resultado.
+ * FOOD06 M12-2/M12-3. Cenário montado no navegador: de uma a quatro alterações M04, em ordem, cada uma com o texto
+ * literal para a tela, e o último resultado. A lista exibida é a mesma enviada ao calcular e ao aplicar.
  * Tudo fica no estado React do editor (nada em Web Storage, IndexedDB ou Cache Storage) e é descartado ao sair.
  */
 export interface ResultadoCenario {base:string;alternativa:AlternativaComparada}
-export interface CenarioDefinido {chave:string;rotulo:string;literal:string;operacao:OperacaoCenario;resultado?:ResultadoCenario;conflito?:boolean}
+export interface AlteracaoCenario {literal:string;operacao:OperacaoCenario}
+export interface CenarioDefinido {chave:string;rotulo:string;alteracoes:AlteracaoCenario[];resultado?:ResultadoCenario;conflito?:boolean}
 type Atualizacao=(lista:CenarioDefinido[])=>CenarioDefinido[];
 interface Props {
  pacienteId:string;planoId:string;base:BaseCenarios;cenarios:CenarioDefinido[];
@@ -48,7 +50,8 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
  const exibida=cenarios.find(c=>c.chave===selecionada)?.chave??cenarios[0]?.chave;
  const referencia=calculados.find(c=>c.resultado!.base===atual)??calculados[0];
  const linhasOriginal=referencia?referencia.resultado!.alternativa.linhas:null;
- const marcar=(alvo:CenarioDefinido[],f:(c:CenarioDefinido,i:number)=>CenarioDefinido)=>aoAtualizar(lista=>lista.map(c=>{const i=alvo.findIndex(a=>a.chave===c.chave);return i<0?c:f(c,i);}));
+ // Casa pela chave e pela mesma lista de alterações: se uma alteração entrou durante o cálculo, o resultado é descartado (R4 P2-1).
+ const marcar=(alvo:CenarioDefinido[],f:(c:CenarioDefinido,i:number)=>CenarioDefinido)=>aoAtualizar(lista=>lista.map(c=>{const i=alvo.findIndex(a=>a.chave===c.chave&&a.alteracoes===c.alteracoes);return i<0?c:f(c,i);}));
 
  async function calcular(alvo:CenarioDefinido[]){
   if(!alvo.length||ocupado||bloqueio||!conferirRef.current())return;
@@ -56,7 +59,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
   setOcupado('comparar');setErro(null);
   const baseUsada={...base},chave=chaveBase(baseUsada);
   try{
-   const r=await compararCenariosRascunhoPlano(pacienteId,planoId,baseUsada,alvo.map(x=>x.operacao),c.signal);
+   const r=await compararCenariosRascunhoPlano(pacienteId,planoId,baseUsada,alvo.map(x=>x.alteracoes.map(a=>a.operacao)),c.signal);
    if(c.signal.aborted||seq!==geracao.current)return;
    marcar(alvo,(x,i)=>({...x,resultado:{base:chave,alternativa:r.alternativas[i]},conflito:false}));
    setAjuda(r.ajuda);
@@ -65,7 +68,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
    const status=typeof e==='object'&&e?Number(Reflect.get(e,'status')):0;
    if(status===409){
     marcar(alvo,x=>({...x,conflito:true}));
-    setErro(alvo.length===1?`O rascunho ou um dos itens mudou: não foi possível calcular ${alvo[0].rotulo}. Remova o cenário ou monte outro.`:'O rascunho ou um dos itens mudou. Recalcule cada cenário para encontrar o que não pode mais ser calculado.');
+    setErro(alvo.length===1?(alvo[0].alteracoes.length>1?`O rascunho ou um dos itens mudou: pelo menos uma das ${alvo[0].alteracoes.length} alterações da ${alvo[0].rotulo} não pode mais ser calculada. Confira os itens listados, remova a alternativa e monte outra.`:`O rascunho ou um dos itens mudou: não foi possível calcular ${alvo[0].rotulo}. Remova o cenário ou monte outro.`):'O rascunho ou um dos itens mudou. Recalcule cada cenário para encontrar o que não pode mais ser calculado.');
    }else{
     setErro('Não foi possível comparar os cenários. Confira o acesso e o rascunho antes de tentar novamente.');
     if([401,403,404].includes(status))aoInvalidar(status);
@@ -92,7 +95,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
  const tabela=(filtro:(l:LinhaPrevia)=>boolean,titulo:string)=>linhasOriginal?<div className="min-w-0 overflow-x-auto" tabIndex={0} role="region" aria-label={titulo}>
   <table className="w-full text-sm"><caption className="sr-only">{titulo}: rascunho salvo e cenários, com a diferença em relação ao rascunho salvo</caption>
    <thead><tr><th scope="col" className="p-2 text-left">Nutriente</th><th scope="col" className="p-2 text-left">Rascunho salvo</th>
-    {cenarios.map(c=><th key={c.chave} scope="col" className={`${classeColuna(c)} text-left`}>{c.rotulo}{c.resultado&&!fresco(c)?' (desatualizado)':''}<span className="block text-xs font-normal text-texto-suave">{c.literal}</span></th>)}</tr></thead>
+    {cenarios.map(c=><th key={c.chave} scope="col" className={`${classeColuna(c)} text-left`}>{c.rotulo}{c.resultado&&!fresco(c)?' (desatualizado)':''}{c.alteracoes.map((a,i)=><span key={i} className="block text-xs font-normal text-texto-suave">{c.alteracoes.length>1?`${i+1}. `:''}{a.literal}</span>)}</th>)}</tr></thead>
    <tbody>{linhasOriginal.filter(filtro).map(l=><tr key={l.codigo}><th scope="row" className="p-2 text-left">{l.rotulo} ({l.unidade})</th><td className="p-2 align-top">{valor(l.antes,l.codigo)}</td>
     {cenarios.map(c=>{const linha=c.resultado?.alternativa.linhas.find(x=>x.codigo===l.codigo);
      return <td key={c.chave} className={classeColuna(c)}>{linha?<>{valor(linha.depois,l.codigo)}<span className="block text-xs">{diferenca(linha)}</span></>:'Não calculado'}</td>;})}</tr>)}</tbody>
@@ -100,7 +103,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
 
  return <section aria-label="Comparar cenários" className="grid min-w-0 gap-3 rounded-md border border-linha bg-white p-4">
   <h3 className="font-semibold">Comparar cenários</h3>
-  <p className="text-sm">Simulação não gravada. Compare até três alternativas com o rascunho salvo. Aplicar uma alternativa altera o rascunho e desatualiza as demais; a publicação continua separada.</p>
+  <p className="text-sm">Simulação não gravada. Compare até três alternativas com o rascunho salvo; cada uma pode juntar até quatro alterações. Aplicar uma alternativa grava todas as alterações dela de uma vez, ou nenhuma, e desatualiza as demais; a publicação continua separada.</p>
   <p className="text-xs text-texto-suave">Os cenários são descartados ao sair do editor ou trocar de paciente. Comparações RDA, AI e UL indisponíveis. O percentual mostra a variação em relação ao rascunho salvo, não a adequação nutricional.</p>
   {bloqueio?<p role="status" className="text-sm">{bloqueio} Os cenários calculados ficam desatualizados até recalcular.</p>:null}
   {!bloqueio&&desatualizados.length?<p role="status" className="text-sm">{desatualizados.length===1?'Um cenário está desatualizado':`${desatualizados.length} cenários estão desatualizados`}: o rascunho mudou depois do cálculo. Recalcule antes de aplicar.</p>:null}
@@ -111,11 +114,13 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
   <ul className="grid gap-2" aria-label="Cenários montados">
    {cenarios.map(c=>{const r=c.resultado,ok=fresco(c),estado=c.conflito?'Não pôde ser calculado com o rascunho atual.':!r?'Ainda não calculado.':ok?'Calculado com o rascunho salvo atual.':'Desatualizado: recalcule antes de aplicar.';
     return <li key={c.chave} className="grid gap-1 rounded-md border border-linha p-3 text-sm">
-     <p><span className="font-semibold">{c.rotulo}</span> · {c.literal}</p>
+     {c.alteracoes.length===1?<p><span className="font-semibold">{c.rotulo}</span> · {c.alteracoes[0].literal}</p>:<>
+      <p><span className="font-semibold">{c.rotulo}</span> · Combinação de {c.alteracoes.length} alterações, gravadas juntas:</p>
+      <ol className="list-decimal pl-5" aria-label={`Alterações de ${c.rotulo}`}>{c.alteracoes.map((a,i)=><li key={i}>{a.literal}</li>)}</ol></>}
      <p id={`${id}-${c.chave}-estado`}>{estado}</p>
      {ok&&r&&r.alternativa.incompatibilidades.length?<ul className="list-disc pl-5 text-xs">{r.alternativa.incompatibilidades.map(i=><li key={i}>{TEXTO_INCOMPATIBILIDADE[i]}</li>)}</ul>:null}
      <div className="flex flex-wrap gap-2">
-      <Botao type="button" tamanho="sm" aria-describedby={`${id}-${c.chave}-estado`} onClick={()=>void aplicar(c)} disabled={!ok||Boolean(ocupado)}>Aplicar {c.rotulo} ao rascunho</Botao>
+      <Botao type="button" tamanho="sm" aria-describedby={`${id}-${c.chave}-estado`} onClick={()=>void aplicar(c)} disabled={!ok||Boolean(ocupado)}>Aplicar {c.rotulo} ao rascunho{c.alteracoes.length>1?` (${c.alteracoes.length} alterações)`:''}</Botao>
       {(r&&!ok)||c.conflito?<Botao type="button" tamanho="sm" variante="secundario" aria-label={`Recalcular este cenário: ${c.rotulo}`} onClick={()=>void calcular([c])} disabled={Boolean(ocupado)||Boolean(bloqueio)}>Recalcular este cenário</Botao>:null}
       <Botao type="button" tamanho="sm" variante="secundario" aria-label={`Remover ${c.rotulo}`} onClick={()=>remover(c)} disabled={ocupado?.startsWith('aplicar:')}>Remover</Botao>
      </div>

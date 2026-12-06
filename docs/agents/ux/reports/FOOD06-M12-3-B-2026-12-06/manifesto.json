@@ -1,0 +1,20 @@
+{
+  "registrado_em": "2026-12-06T20:59:17.691527+00:00",
+  "etapas": "B (nutricionista) e revisão R4 web; paciente N/A",
+  "modalidade": "subagentes do runtime com o papel fornecido como prompt; mesmo modelo do coordenador, não independentes",
+  "ferramentas_personas": "nenhuma (nutricionista); R4 com leitura e execução de testes",
+  "fontes_sha256": {
+    ".codex/agents/octaclin-nutricionista-ux.toml": "6259b40a98e2c49053cbc6adbc0c59d0312b14e191b228ab73de2f2eac53af6d"
+  },
+  "relatorios_sha256": {
+    "brief.md": "a8a9a760343e7db99918d26a141d75806ae4361b0651303bc625c5104d5feb6e",
+    "nutricionista.md": "28354b58b78d23e180bd5910a0f33f8db9662e6dfc00ca3a1e0b48b7d2daaed2",
+    "r4.md": "975196c81bd6beb1d90361adbf19db88460ee0c1a22bdbc24dd6e5d1f63b48a5",
+    "consolidado.md": "9a6d6f7cbbb7c0a3d98ab441028971e44ba65a11631f384a98f84a8b572e885f"
+  },
+  "limitacoes": [
+    "Sem teste com pessoas reais nem leitor de tela manual (ATV-7)",
+    "Personas não viram tela nem captura; só o brief sintético",
+    "Primeiro envio ao revisor UX B saiu sem o brief (placeholder não expandido); retorno SKIPPED descartado e revisão refeita com o brief completo"
+  ]
+}
