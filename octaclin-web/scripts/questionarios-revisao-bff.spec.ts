@@ -1,3 +1,10 @@
+import { POST as compararRetornosBff } from '../app/api/questionarios/[id]/respostas/comparacao/route';
+import { GET as consultarAgendas } from '../app/api/questionarios/[id]/agendamentos/route';
+import { POST as comandarAgenda } from '../app/api/questionarios/[id]/agendamentos/[agendamentoId]/comandos/route';
+import { GET as consultarPagina } from '../app/api/questionarios/[id]/respostas/pagina/route';
+import { POST as exportarEscopo } from '../app/api/questionarios/[id]/respostas/exportacao.csv/route';
+import { GET as completudeHistorica } from '../app/api/questionarios/[id]/respostas/[respostaId]/completude/route';
+import { GET as versaoEditor, POST as conferirEditor } from '../app/api/questionarios/[id]/validacao/route';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as nextHeaders from 'next/headers';
@@ -281,4 +288,208 @@ test('P05 falha fechada para ACK inválido', async () => {
   await cenarioP05(['questionarios.gerenciar'], async () => {
     assert.equal((await confirmarCopia(requestP05(), paramsP05())).status, 502);
   }, { perguntaId: 'inválido', versaoQuestionario: 3 });
+});
+
+
+test('QST10-06 prévia exige sessão permissão origem limites e não projeta extras', async()=>{
+  const original=global.fetch; const id='00000000-0000-4000-8000-000000000001';
+  const params={params:Promise.resolve({id})};const corpo={versaoEsperada:1,titulo:'Sintético',perguntas:[]};let chamadas=0;
+  const req=(body:unknown=corpo,origin='http://localhost')=>new Request('http://localhost/api/questionarios/validacao',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  try{
+    global.fetch=(async()=>{chamadas++;return new Response(JSON.stringify({versao:2,problemas:[{perguntaId:id,campo:'enunciado',codigo:'enunciado_ausente',interno:'não expor'}],interno:'não expor'}),{headers:{'Content-Type':'application/json'}});})as typeof fetch;
+    __clearCookies();assert.equal((await conferirEditor(req(),params)).status,401);
+    __setCookies(cookiesSessaoValida(['questionarios.ler']));assert.equal((await conferirEditor(req(),params)).status,403);
+    __setCookies(cookiesSessaoValida(['questionarios.gerenciar']));assert.equal((await conferirEditor(req(corpo,'https://outra.example.test'),params)).status,403);
+    for(const d of [{...corpo,tenantId:id},{...corpo,versaoEsperada:0},{...corpo,perguntas:[{id:'errado',dados:{}}]}])assert.equal((await conferirEditor(req(d),params)).status,400);
+    assert.equal(chamadas,0);const r=await conferirEditor(req(),params);assert.equal(r.status,200);assert.match(r.headers.get('Cache-Control')??'',/no-store/);
+    assert.deepEqual(await r.json(),{versao:2,problemas:[{perguntaId:id,campo:'enunciado',codigo:'enunciado_ausente'}]});
+    assert.deepEqual(await(await versaoEditor(new Request('http://localhost'),params)).json(),{versao:2});
+    global.fetch=(async()=>new Response(JSON.stringify({versao:2,problemas:[{campo:'secreto',codigo:'interno'}]}),{headers:{'Content-Type':'application/json'}}))as typeof fetch;
+    assert.equal((await conferirEditor(req(),params)).status,502);
+  }finally{restaurarFetch(original);__clearCookies();}
+});
+
+
+test('QST10-07 leitura histórica exige sessão e permissão e só projeta contagens confiáveis', async()=>{
+  const original=global.fetch, id='00000000-0000-4000-8000-000000000001', respostaId='00000000-0000-4000-8000-000000000002';
+  const params={params:Promise.resolve({id,respostaId})};const req=new Request('http://localhost/api/completude');let chamadas=0;
+  const contagem={estado:'disponivel',versaoQuestionario:2,totalPerguntas:3,respondidas:2,obrigatorias:2,obrigatoriasRespondidas:2};
+  try{
+    global.fetch=(async()=>{chamadas++;return new Response(JSON.stringify({respostaId,envioId:id,completude:{...contagem,interno:'não expor'},snapshotEstrutura:{texto:'não expor'},comprovanteLeitura:'não expor'}),{headers:{'Content-Type':'application/json'}});})as typeof fetch;
+    __clearCookies();assert.equal((await completudeHistorica(req,params)).status,401);
+    __setCookies(cookiesSessaoValida(['dashboard.ler']));assert.equal((await completudeHistorica(req,params)).status,403);
+    __setCookies(cookiesSessaoValida(['questionarios.ler']));assert.equal((await completudeHistorica(req,{params:Promise.resolve({id:'invalido',respostaId})})).status,400);assert.equal(chamadas,0);
+    const resposta=await completudeHistorica(req,params);assert.equal(resposta.status,200);assert.match(resposta.headers.get('Cache-Control')??'',/no-store/);assert.deepEqual(await resposta.json(),{respostaId,completude:contagem});
+    for(const c of [{...contagem,respondidas:4},{...contagem,totalPerguntas:null},
+      {estado:'desconhecido',motivo:['snapshot_ausente'],versaoQuestionario:null,totalPerguntas:null,respondidas:null,obrigatorias:null,obrigatoriasRespondidas:null}]){
+      global.fetch=(async()=>new Response(JSON.stringify({respostaId,completude:c}),{headers:{'Content-Type':'application/json'}}))as typeof fetch;
+      assert.equal((await completudeHistorica(req,params)).status,502);
+    }
+    const desconhecida={estado:'desconhecido',motivo:'snapshot_ausente',versaoQuestionario:null,totalPerguntas:null,respondidas:null,obrigatorias:null,obrigatoriasRespondidas:null};
+    global.fetch=(async()=>new Response(JSON.stringify({respostaId,completude:desconhecida}),{headers:{'Content-Type':'application/json'}}))as typeof fetch;
+    assert.deepEqual(await(await completudeHistorica(req,params)).json(),{respostaId,completude:desconhecida});
+    global.fetch=(async()=>new Response(JSON.stringify({interno:'não expor'}),{status:404}))as typeof fetch;
+    const negada=await completudeHistorica(req,params);assert.equal(negada.status,404);assert.doesNotMatch(await negada.text(),/interno|não expor/);
+  }finally{restaurarFetch(original);__clearCookies();}
+});
+
+test('QST10-08 página exige sessão/permissão e valida contexto antes do backend',async()=>{
+ const original=global.fetch,id='00000000-0000-4000-8000-000000000001',params={params:Promise.resolve({id})};let chamadas=0;
+ try{
+  global.fetch=(async()=>{chamadas++;throw new Error('não consultar');})as typeof fetch;
+  __clearCookies();assert.equal((await consultarPagina(new Request('http://localhost/api/pagina'),params)).status,401);
+  __setCookies(cookiesSessaoValida([]));assert.equal((await consultarPagina(new Request('http://localhost/api/pagina'),params)).status,403);
+  __setCookies(cookiesSessaoValida(['questionarios.ler']));
+  for(const query of ['?tamanho=1000','?inicio=2026-02-30','?fim=2026-04-01&inicio=2026-04-02','?tenantId='+id,'?tamanho=25&tamanho=50','?pacienteId=invalido'])assert.equal((await consultarPagina(new Request('http://localhost/api/pagina'+query),params)).status,400);
+  assert.equal(chamadas,0);
+ }finally{restaurarFetch(original);__clearCookies();}
+});
+
+test('QST10-08 página projeta só fatos autorizados e rejeita inconsistências',async()=>{
+ const original=global.fetch,id='00000000-0000-4000-8000-000000000001',params={params:Promise.resolve({id})};
+ const dados={questionarioId:id,filtros:{tamanho:25},timezone:'America/Sao_Paulo',totalConsulta:30,proximoCursor:'opaco',resumo:{totalRespostas:1,totalPacientes:1,totalPerguntas:1,mediaRespostasPorEnvio:1},pacientes:[{pacienteId:id,totalRespostas:1,totalValoresRespondidos:1,mediaRespostasPorEnvio:1}],perguntas:[{perguntaId:id,enunciado:'Quantidade',tipo:'metrica',totalRespostas:1,mediaNumerica:0,textosRecentes:[],distribuicao:[{valor:'0',total:1}]}],respostas:[{respostaId:id,envioId:id,pacienteId:id,questionarioId:id,totalRespostas:1,respostas:[{perguntaId:id,enunciado:'Quantidade',tipo:'metrica',valor:0}]}]};
+ try{
+  __setCookies(cookiesSessaoValida(['questionarios.ler']));
+  global.fetch=(async(input)=>{assert.equal(new URL(String(input)).pathname,`/questionarios/${id}/respostas/pagina`);return new Response(JSON.stringify({...dados,snapshotEstrutura:'não expor',comprovanteLeitura:'não expor',respostas:dados.respostas.map(r=>({...r,interno:'não expor',respostas:r.respostas.map(v=>({...v,interno:'não expor'}))}))}),{headers:{'Content-Type':'application/json'}});})as typeof fetch;
+  const r=await consultarPagina(new Request('http://localhost/api/pagina'),params);assert.equal(r.status,200);assert.match(r.headers.get('Cache-Control')??'',/no-store/);assert.deepEqual(await r.json(),dados);
+  for(const alteracao of [{questionarioId:'outro'},{respostas:Array(101).fill(dados.respostas[0])},{totalConsulta:-1},{proximoCursor:['errado']},{resumo:{...dados.resumo,totalRespostas:2}},{timezone:'Não existe'}]){
+   global.fetch=(async()=>new Response(JSON.stringify({...dados,...alteracao}),{headers:{'Content-Type':'application/json'}}))as typeof fetch;
+   assert.equal((await consultarPagina(new Request('http://localhost/api/pagina'),params)).status,502);
+  }
+  global.fetch=(async()=>new Response(JSON.stringify({interno:'segredo sintético'}),{status:404}))as typeof fetch;
+  const negada=await consultarPagina(new Request('http://localhost/api/pagina'),params);assert.equal(negada.status,404);assert.doesNotMatch(await negada.text(),/segredo/);
+ }finally{restaurarFetch(original);__clearCookies();}
+});
+
+test('QST10-08 três CSV validam alcance, origem e conteúdo privado',async()=>{
+ const original=global.fetch,id='00000000-0000-4000-8000-000000000001',params={params:Promise.resolve({id})};let chamadas=0;let falhar=false;
+ const req=(body:unknown,origin='http://localhost')=>new Request('http://localhost/api/exportacao',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ try{
+  global.fetch=(async(input,init)=>{chamadas++;assert.equal(new URL(String(input)).pathname,`/questionarios/${id}/respostas/exportacao.csv`);assert.ok(init?.body);return falhar ? new Response('segredo sintético',{status:400}) : new Response('respostaId\n',{headers:{'Content-Type':'text/csv'}});})as typeof fetch;
+  __clearCookies();assert.equal((await exportarEscopo(req({escopo:'questionario'}),params)).status,401);
+  __setCookies(cookiesSessaoValida(['questionarios.ler']));assert.equal((await exportarEscopo(req({escopo:'questionario'},'https://outra.example.test'),params)).status,403);
+  for(const body of [{escopo:'visiveis'},{escopo:'consulta',respostaIds:[id]},{escopo:'questionario',filtros:{pacienteId:id}},{escopo:'visiveis',respostaIds:[id,id]},{escopo:'consulta',filtros:{timezone:'UTC'}},{escopo:'consulta',filtros:{fim:'2026-02-30'}},{escopo:'questionario',tenantId:id}])assert.equal((await exportarEscopo(req(body),params)).status,400);
+  assert.equal(chamadas,0);
+  for(const body of [{escopo:'visiveis',respostaIds:[id]},{escopo:'consulta',filtros:{inicio:'2026-11-01'}},{escopo:'questionario'}]){const r=await exportarEscopo(req(body),params);assert.equal(r.status,200);assert.match(r.headers.get('Cache-Control')??'',/no-store/);assert.match(r.headers.get('Content-Type')??'',/text\/csv/);}
+  falhar=true;const r=await exportarEscopo(req({escopo:'questionario'}),params);assert.equal(r.status,400);assert.doesNotMatch(await r.text(),/segredo/);
+ }finally{restaurarFetch(original);__clearCookies();}
+});
+
+const agendaId='00000000-0000-4000-8000-000000000003';
+const questionarioAgendaId='00000000-0000-4000-8000-000000000001';
+const pacienteAgendaId='00000000-0000-4000-8000-000000000002';
+function agendaSintetica(){return {id:agendaId,questionarioId:questionarioAgendaId,pacienteId:pacienteAgendaId,revisao:2,ativo:false,estado:'pausado',
+  proximaOcorrenciaFutura:'2026-11-25T11:00:00Z',reconfirmacaoNecessaria:true,timezone:'America/Sao_Paulo',regraCron:'0 8 * * *',dataFixa:null,pausadoEm:'2026-11-24T12:00:00Z',ultimaExecucaoEm:null,proximaExecucaoEm:'2026-11-25T11:00:00Z'};}
+const parametrosAgenda=()=>({params:Promise.resolve({id:questionarioAgendaId,agendamentoId:agendaId})});
+const requisicaoAgenda=(dados:unknown,origem='http://localhost')=>new Request('http://localhost/api/agenda',{
+  method:'POST',headers:{Origin:origem,'Content-Type':'application/json'},body:JSON.stringify(dados)});
+const comandoSintetico=()=>({pacienteId:pacienteAgendaId,acao:'pausar',revisaoEsperada:1,confirmar:true});
+
+test('controle de agendas exige sessão/permissão/origem e rejeita campos manipulados sem backend',async()=>{
+  const original=global.fetch;let chamadas=0;global.fetch=(async()=>{chamadas++;throw new Error('Não chamar');}) as typeof fetch;
+  try{
+    __clearCookies();assert.equal((await comandarAgenda(requisicaoAgenda(comandoSintetico()),parametrosAgenda())).status,401);
+    __setCookies(cookiesSessaoValida(['questionarios.ler']));assert.equal((await comandarAgenda(requisicaoAgenda(comandoSintetico()),parametrosAgenda())).status,403);
+    __setCookies(cookiesSessaoValida(['questionarios.gerenciar']));
+    assert.equal((await comandarAgenda(requisicaoAgenda(comandoSintetico(),'https://outro.example.test'),parametrosAgenda())).status,403);
+    for(const dados of [{...comandoSintetico(),confirmar:'true'},{...comandoSintetico(),revisaoEsperada:0},{...comandoSintetico(),tenantId:pacienteAgendaId},{...comandoSintetico(),acao:'excluir'}]){
+      assert.equal((await comandarAgenda(requisicaoAgenda(dados),parametrosAgenda())).status,400);
+    }
+    assert.equal(chamadas,0);
+  }finally{restaurarFetch(original);__clearCookies();}
+});
+test('agenda: projeção remove ator interno, tenant, token e metadados extras',async()=>{
+  const original=global.fetch;__setCookies(cookiesSessaoValida(['questionarios.gerenciar']));
+  global.fetch=(async(input,init)=>{
+    assert.match(String(input),new RegExp(`/questionarios/${questionarioAgendaId}/agendamentos/${agendaId}/comandos$`));
+    assert.deepEqual(JSON.parse(String(init?.body)),comandoSintetico());
+    return Response.json({...agendaSintetica(),autorizadoPorUsuarioId:'NÃO EXPOR',tenantId:'INTERNO',token:'SECRETO'});
+  }) as typeof fetch;
+  try{
+    const r=await comandarAgenda(requisicaoAgenda(comandoSintetico()),parametrosAgenda());
+    assert.equal(r.status,200);assert.match(r.headers.get('Cache-Control')??'',/no-store/);
+    assert.deepEqual(await r.json(),agendaSintetica());
+  }finally{restaurarFetch(original);__clearCookies();}
+});
+test('agenda: revisão/identidade inesperadas e erro do backend não vazam conteúdo',async()=>{
+  const original=global.fetch;__setCookies(cookiesSessaoValida(['questionarios.gerenciar']));
+  try{
+    for(const resposta of [Response.json({...agendaSintetica(),id:pacienteAgendaId}),Response.json({...agendaSintetica(),revisao:1}),new Response('DADO INTERNO',{status:409})]){
+      global.fetch=(async()=>resposta) as typeof fetch;
+      const r=await comandarAgenda(requisicaoAgenda(comandoSintetico()),parametrosAgenda());
+      assert.equal(r.status,resposta.status===409?409:502);assert.doesNotMatch(await r.text(),/DADO INTERNO/);
+    }
+  }finally{restaurarFetch(original);__clearCookies();}
+});
+test('lista de agendas limita escopo/página e valida projeção de cada item',async()=>{
+  const original=global.fetch;__setCookies(cookiesSessaoValida(['questionarios.gerenciar']));let chamadas=0;
+  global.fetch=(async()=>{chamadas++;return Response.json({itens:[agendaSintetica()],pagina:1,temMais:false,interno:'não expor'});}) as typeof fetch;
+  try{
+    const url=`http://localhost/api/questionarios/${questionarioAgendaId}/agendamentos?pacienteId=${pacienteAgendaId}`;
+    for(const extra of ['&tenantId=x','&pagina=0',`&pacienteId=${pacienteAgendaId}`])assert.equal((await consultarAgendas(new Request(url+extra),parametrosAgenda())).status,400);
+    assert.equal(chamadas,0);
+    const r=await consultarAgendas(new Request(url),parametrosAgenda());assert.equal(r.status,200);
+    assert.deepEqual(await r.json(),{itens:[agendaSintetica()],pagina:1,temMais:false});
+  }finally{restaurarFetch(original);__clearCookies();}
+});
+
+const idsComparar=['00000000-0000-4000-8000-000000000004','00000000-0000-4000-8000-000000000005'];
+const dadosComparar=()=>({pacienteId:pacienteAgendaId,respostaIds:idsComparar});
+function retornoComparadoSintetico(){return {questionarioId:questionarioAgendaId,pacienteId:pacienteAgendaId,ordem:'cronologica',timezone:'America/Sao_Paulo',
+  a:{respostaId:idsComparar[0],envioId:'00000000-0000-4000-8000-000000000006',finalizadoEm:'2026-01-01T12:00:00Z',versaoQuestionario:1},
+  b:{respostaId:idsComparar[1],envioId:'00000000-0000-4000-8000-000000000007',finalizadoEm:'2026-02-01T12:00:00Z',versaoQuestionario:2},
+  itens:[{perguntaId:'00000000-0000-4000-8000-000000000008',enunciadoA:'Medida original',enunciadoB:'Medida original',tipoA:'metrica',tipoB:'metrica',
+    unidade:'kg',unidadeA:'kg',unidadeB:'kg',a:{estado:'respondida',valor:0},b:{estado:'respondida',valor:2},compativel:true,motivo:null,delta:2}]};}
+
+test('QST10-10 BFF exige sessão, permissão, origem, exatamente2IDs e paciente sem delegar autoridade ao corpo',async()=>{
+  const original=global.fetch;let chamadas=0;global.fetch=(async()=>{chamadas++;throw new Error('Não chamar');}) as typeof fetch;
+  try{
+    __clearCookies();assert.equal((await compararRetornosBff(requisicaoAgenda(dadosComparar()),parametrosAgenda())).status,401);
+    __setCookies(cookiesSessaoValida([]));assert.equal((await compararRetornosBff(requisicaoAgenda(dadosComparar()),parametrosAgenda())).status,403);
+    __setCookies(cookiesSessaoValida(['questionarios.ler']));
+    assert.equal((await compararRetornosBff(requisicaoAgenda(dadosComparar(),'https://outra.example.test'),parametrosAgenda())).status,403);
+    for(const corpo of [{...dadosComparar(),tenantId:questionarioAgendaId},{...dadosComparar(),usuarioId:questionarioAgendaId},
+      {...dadosComparar(),respostaIds:[]},{...dadosComparar(),respostaIds:[idsComparar[0]]},{...dadosComparar(),respostaIds:[...idsComparar,agendaId]},
+      {...dadosComparar(),respostaIds:[idsComparar[0],idsComparar[0]]},{...dadosComparar(),pacienteId:'invalido'}]){
+      assert.equal((await compararRetornosBff(requisicaoAgenda(corpo),parametrosAgenda())).status,400);
+    }
+    assert.equal(chamadas,0);
+  }finally{restaurarFetch(original);__clearCookies();}
+});
+test('QST10-10 BFF preserva zero/fuso e projeta somente os fatos autorizados do par',async()=>{
+  const original=global.fetch;__setCookies(cookiesSessaoValida(['questionarios.ler']));const fonte=retornoComparadoSintetico();
+  global.fetch=(async(input,init)=>{
+    assert.match(String(input),new RegExp(`/questionarios/${questionarioAgendaId}/respostas/comparacao$`));
+    assert.deepEqual(JSON.parse(String(init?.body)),dadosComparar());
+    return Response.json({...fonte,snapshot:'NÃO EXPOR',capability:'NÃO EXPOR',a:{...fonte.a,contextoCifrado:'NÃO EXPOR'}});
+  }) as typeof fetch;
+  try{
+    const r=await compararRetornosBff(requisicaoAgenda(dadosComparar()),parametrosAgenda());assert.equal(r.status,200);
+    assert.match(r.headers.get('Cache-Control')??'',/no-store/);assert.deepEqual(await r.json(),fonte);
+  }finally{restaurarFetch(original);__clearCookies();}
+});
+test('QST10-10 BFF rejeita contexto, identidades, delta ou anexo inconsistentes e oculta erro interno',async()=>{
+  const original=global.fetch;__setCookies(cookiesSessaoValida(['questionarios.ler']));const fonte=retornoComparadoSintetico();
+  try{
+    for(const corpo of [{...fonte,pacienteId:agendaId},{...fonte,a:{...fonte.a,respostaId:agendaId}},
+      {...fonte,itens:[{...fonte.itens[0],compativel:false}]},{...fonte,itens:[{...fonte.itens[0],delta:'Infinity'}]},
+      {...fonte,itens:[{...fonte.itens[0],tipoA:'upload_midia',a:{estado:'respondida',valor:['URL_NÃO_DIVULGAR']}}]},
+      {...fonte,itens:[{...fonte.itens[0],a:{estado:'respondida',valor:false}}]}]){
+      global.fetch=(async()=>Response.json(corpo)) as typeof fetch;
+      const r=await compararRetornosBff(requisicaoAgenda(dadosComparar()),parametrosAgenda());assert.equal(r.status,502);
+      assert.doesNotMatch(await r.text(),/URL_NÃO_DIVULGAR/);
+    }
+    global.fetch=(async()=>new Response('DETALHE_INTERNO',{status:404})) as typeof fetch;
+    const negada=await compararRetornosBff(requisicaoAgenda(dadosComparar()),parametrosAgenda());assert.equal(negada.status,404);
+    assert.doesNotMatch(await negada.text(),/DETALHE_INTERNO/);
+  }finally{restaurarFetch(original);__clearCookies();}
+});
+test('QST10-10 BFF limita corpo e envelope sem truncar silenciosamente',async()=>{
+  const original=global.fetch;__setCookies(cookiesSessaoValida(['questionarios.ler']));let chamadas=0;
+  global.fetch=(async()=>{chamadas++;return new Response('x'.repeat(8*1024*1024+1));}) as typeof fetch;
+  try{
+    const grande=new Request('http://localhost/api/comparar',{method:'POST',headers:{Origin:'http://localhost'},body:'x'.repeat(2049)});
+    assert.equal((await compararRetornosBff(grande,parametrosAgenda())).status,413);assert.equal(chamadas,0);
+    assert.equal((await compararRetornosBff(requisicaoAgenda(dadosComparar()),parametrosAgenda())).status,413);assert.equal(chamadas,1);
+  }finally{restaurarFetch(original);__clearCookies();}
 });

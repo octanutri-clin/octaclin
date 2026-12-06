@@ -1,8 +1,14 @@
+import { IndicesConsultaRespostasQuestionario1720000001087 } from '../../../infraestrutura/banco-dados/migracoes/1720000001087-IndicesConsultaRespostasQuestionario';
+import { ServicoRespostasPaginadas } from './servico-respostas-paginadas';
+import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
+import { RespostaCheckinOrm } from '../infraestrutura/resposta-checkin.orm';
+import { RespostaValorOrm } from '../infraestrutura/resposta-valor.orm';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { Client } from 'pg';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
@@ -68,24 +74,31 @@ suite('QST-P05 — PostgreSQL descartável, runtime e FORCE RLS', () => {
       CREATE TABLE envios_questionario(id uuid PRIMARY KEY, tenant_id uuid NOT NULL, questionario_id uuid, snapshot_estrutura jsonb, paciente_id uuid DEFAULT gen_random_uuid(), agendamento_id uuid,
         status varchar(40) DEFAULT 'pendente', enviado_em timestamptz, respondido_em timestamptz, revisado_em timestamptz,
         revisado_por_usuario_id uuid, expira_em timestamptz, respostas_rascunho jsonb, rascunho_atualizado_em timestamptz, rascunho_versao int DEFAULT 0);
+      CREATE TABLE pacientes(id uuid PRIMARY KEY, tenant_id uuid NOT NULL, profissional_responsavel_id uuid NOT NULL,
+        arquivado_em timestamptz, status_ciclo_vida varchar(32) DEFAULT 'ACTIVE');
+      CREATE TABLE respostas_checkin(id uuid PRIMARY KEY, tenant_id uuid NOT NULL, paciente_id uuid NOT NULL,
+        envio_questionario_id uuid NOT NULL, finalizado_em timestamptz, criado_em timestamptz DEFAULT now(), score_final numeric(8,2));
+      CREATE TABLE resposta_valores(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
+        resposta_checkin_id uuid NOT NULL, pergunta_id uuid NOT NULL, valor jsonb NOT NULL, score_ponderado numeric(8,2));
+      CREATE TABLE tenant_configuracoes(tenant_id uuid NOT NULL, chave text NOT NULL, valor jsonb NOT NULL);
       CREATE ROLE qst_runtime LOGIN PASSWORD 'runtime-test-only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
       GRANT USAGE ON SCHEMA public TO qst_runtime;
       GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO qst_runtime;
     `);
-    for (const tabela of ['questionarios', 'perguntas', 'opcoes_pergunta', 'usuarios', 'sessoes_usuario', 'profissionais', 'envios_questionario']) {
+    for (const tabela of ['questionarios', 'perguntas', 'opcoes_pergunta', 'usuarios', 'sessoes_usuario', 'profissionais', 'envios_questionario', 'pacientes', 'respostas_checkin', 'resposta_valores', 'tenant_configuracoes']) {
       await admin.query(`ALTER TABLE ${tabela} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${tabela} FORCE ROW LEVEL SECURITY;
         CREATE POLICY tenant_isolado ON ${tabela} USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
         WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);`);
     }
     runtime = new DataSource({ type: 'postgres', ...conexao, username: 'qst_runtime', password: 'runtime-test-only',
       synchronize: false, logging: false, extra: { max: 8, application_name: 'qst_p05_runtime', statement_timeout: 10_000 },
-      entities: [QuestionarioOrm, PerguntaOrm, OpcaoPerguntaOrm, UsuarioOrm, SessaoUsuarioOrm, ProfissionalOrm, EnvioQuestionarioOrm] });
+      entities: [QuestionarioOrm, PerguntaOrm, OpcaoPerguntaOrm, UsuarioOrm, SessaoUsuarioOrm, ProfissionalOrm, EnvioQuestionarioOrm, PacienteOrm, RespostaCheckinOrm, RespostaValorOrm] });
     await runtime.initialize();
     servico = new ServicoQuestionarios(new ExecutorTenant(runtime));
   }, 90_000);
 
   beforeEach(async () => {
-    await admin.query('TRUNCATE opcoes_pergunta,perguntas,questionarios,usuarios,sessoes_usuario,profissionais,envios_questionario CASCADE');
+    await admin.query('TRUNCATE tenant_configuracoes,opcoes_pergunta,perguntas,questionarios,usuarios,sessoes_usuario,profissionais,envios_questionario,pacientes,respostas_checkin,resposta_valores CASCADE');
     await admin.query(`INSERT INTO questionarios(id,tenant_id,profissional_id,titulo,status,versao) VALUES($1,$2,$3,'Rascunho sintético','rascunho',4)`, [questionarioId, tenant, profissionalId]);
     await admin.query(`INSERT INTO perguntas(id,tenant_id,questionario_id,categoria_id,tipo,enunciado,peso,obrigatoria,configuracao,ordem,chave_clinica,visivel_biblioteca)
       VALUES($1,$3,$4,$5,'multipla_escolha','Pergunta sintética salva',1.5,false,'{"secao":"Rotina","multipla":true}',1,'comparacao-original',true),
@@ -389,4 +402,332 @@ suite('QST-P05 — PostgreSQL descartável, runtime e FORCE RLS', () => {
     expect((await admin.query('SELECT count(*)::int AS n FROM perguntas WHERE questionario_id=$1', [b])).rows[0].n).toBe(2);
   });
 
+  it('QST10-06 prévia preserva banco/snapshot com runtime FORCE RLS e reautoriza propriedade', async () => {
+    const antes = (await admin.query('SELECT * FROM perguntas ORDER BY id')).rows;
+    const enviosAntes = (await admin.query('SELECT * FROM envios_questionario ORDER BY id')).rows;
+    const qAntes = (await admin.query('SELECT * FROM questionarios ORDER BY id')).rows;
+    const entrada = { versaoEsperada: 4, titulo: 'Título local', perguntas: [{ id: origemId, dados: { tipo: 'metrica' as const, configuracao: { minimo: 10, maximo: 1 } } }] };
+    expect(await sut().validarPreviaEditor(tenant, questionarioId, entrada, ator)).toEqual({ versao: 4, problemas: [{ perguntaId: origemId, campo: 'configuracao', codigo: 'configuracao_invalida' }] });
+    expect((await admin.query('SELECT * FROM perguntas ORDER BY id')).rows).toEqual(antes);
+    expect((await admin.query('SELECT * FROM envios_questionario ORDER BY id')).rows).toEqual(enviosAntes);
+    expect((await admin.query('SELECT * FROM questionarios ORDER BY id')).rows).toEqual(qAntes);
+    expect(await sut().obterVersaoEditor(tenant, questionarioId, ator)).toEqual({ versao: 4 });
+    await expect(sut().validarPreviaEditor(outroTenant, questionarioId, entrada, { ...ator, tenantId: outroTenant })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(sut().validarPreviaEditor(tenant, questionarioId, { ...entrada, perguntas: [{ id: randomUUID(), dados: {} }] }, ator)).rejects.toBeInstanceOf(BadRequestException);
+    await admin.query('UPDATE questionarios SET profissional_id=$1 WHERE id=$2', [randomUUID(), questionarioId]);
+    await expect(sut().validarPreviaEditor(tenant, questionarioId, entrada, ator)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(sut().obterVersaoEditor(tenant, questionarioId, ator)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('QST10-06 espera escritor concorrente e rejeita versão stale após commit sem aplicar prévia', async () => {
+    const trava = runtime.createQueryRunner(); await trava.connect(); await trava.startTransaction();
+    let pendente: Promise<PromiseSettledResult<unknown>[]> | undefined;
+    try {
+      await trava.query("SELECT set_config('app.tenant_id',$1,true)",[tenant]);
+      await trava.query('UPDATE questionarios SET versao=versao+1 WHERE id=$1',[questionarioId]);
+      pendente = Promise.allSettled([sut().validarPreviaEditor(tenant, questionarioId, { versaoEsperada: 4, titulo: 'Local', perguntas: [] }, ator)]);
+      await aguardarBloqueados(1); await trava.commitTransaction();
+      const [resultado] = await pendente;
+      expect(resultado.status).toBe('rejected');
+      if (resultado.status === 'rejected') expect(resultado.reason).toBeInstanceOf(ConflictException);
+      expect((await admin.query('SELECT versao FROM questionarios WHERE id=$1',[questionarioId])).rows[0].versao).toBe(5);
+    } finally { if(trava.isTransactionActive)await trava.rollbackTransaction();await trava.release();await pendente; }
+  });
+
+  async function prepararRetornoHistorico(semSnapshot = false) {
+    const paciente = randomUUID(), resposta = randomUUID();
+    const snapshot = { versaoQuestionario: 1, titulo: 'Histórico sintético', perguntas: [
+      { id: origemId, tipo: 'metrica', obrigatoria: true, configuracao: { minimo: 0, maximo: 10 }, opcoes: [] },
+      { id: finalId, tipo: 'sim_nao', obrigatoria: true, configuracao: {}, opcoes: [] }
+    ] };
+    await admin.query('INSERT INTO pacientes(id,tenant_id,profissional_responsavel_id) VALUES($1,$2,$3)', [paciente, tenant, profissionalId]);
+    await admin.query("UPDATE envios_questionario SET paciente_id=$1,status='respondido',snapshot_estrutura=$2::jsonb WHERE id=$3", [paciente, semSnapshot ? null : JSON.stringify(snapshot), envioId]);
+    await admin.query('INSERT INTO respostas_checkin(id,tenant_id,paciente_id,envio_questionario_id,finalizado_em) VALUES($1,$2,$3,$4,now())',[resposta,tenant,paciente,envioId]);
+    await admin.query("INSERT INTO resposta_valores(tenant_id,resposta_checkin_id,pergunta_id,valor) VALUES($1,$2,$3,'0'),($1,$2,$4,'false')",[tenant,resposta,origemId,finalId]);
+    return { paciente, resposta };
+  }
+
+  it('QST10-07 usa snapshot sem gravar, preserva zero/falso e reautoriza carteira sob RLS', async () => {
+    const { paciente, resposta } = await prepararRetornoHistorico();
+    const antes = (await admin.query('SELECT * FROM envios_questionario WHERE id=$1',[envioId])).rows;
+    await admin.query('UPDATE questionarios SET versao=99 WHERE id=$1',[questionarioId]);
+    await admin.query("UPDATE perguntas SET enunciado='Definição atual alterada',configuracao='{}' WHERE questionario_id=$1",[questionarioId]);
+    expect(await sut().obterCompletudeHistorica(tenant,questionarioId,resposta,ator)).toEqual({respostaId:resposta,envioId,completude:{estado:'disponivel',versaoQuestionario:1,totalPerguntas:2,respondidas:2,obrigatorias:2,obrigatoriasRespondidas:2}});
+    expect((await admin.query('SELECT * FROM envios_questionario WHERE id=$1',[envioId])).rows).toEqual(antes);
+    await expect(sut().obterCompletudeHistorica(outroTenant,questionarioId,resposta,{...ator,tenantId:outroTenant})).rejects.toBeInstanceOf(NotFoundException);
+    await admin.query('UPDATE pacientes SET profissional_responsavel_id=$1 WHERE id=$2',[randomUUID(),paciente]);
+    await expect(sut().obterCompletudeHistorica(tenant,questionarioId,resposta,ator)).rejects.toBeInstanceOf(NotFoundException);
+    expect((await admin.query('SELECT * FROM envios_questionario WHERE id=$1',[envioId])).rows).toEqual(antes);
+  });
+
+  it('QST10-07 legado sem snapshot mantém denominadores nulos', async () => {
+    const { resposta } = await prepararRetornoHistorico(true);
+    const r = await sut().obterCompletudeHistorica(tenant,questionarioId,resposta,ator);
+    expect(r.completude).toEqual({estado:'desconhecido',motivo:'snapshot_ausente',versaoQuestionario:null,totalPerguntas:null,respondidas:null,obrigatorias:null,obrigatoriasRespondidas:null});
+  });
+
+  it('QST10-07 transferência concorrente impede leitura após esperar pelo paciente', async () => {
+    const { paciente, resposta } = await prepararRetornoHistorico();
+    const trava = runtime.createQueryRunner(); await trava.connect(); await trava.startTransaction();
+    let pendente: Promise<PromiseSettledResult<unknown>[]> | undefined;
+    try {
+      await trava.query("SELECT set_config('app.tenant_id',$1,true)",[tenant]);
+      await trava.query('UPDATE pacientes SET profissional_responsavel_id=$1 WHERE id=$2',[randomUUID(),paciente]);
+      pendente=Promise.allSettled([sut().obterCompletudeHistorica(tenant,questionarioId,resposta,ator)]);
+      await aguardarBloqueados(1); await trava.commitTransaction();
+      const [r]=await pendente;expect(r.status).toBe('rejected');if(r.status==='rejected')expect(r.reason).toBeInstanceOf(NotFoundException);
+    } finally { if(trava.isTransactionActive)await trava.rollbackTransaction();await trava.release();await pendente; }
+  });
+
+  it('QST10-07 presença null e fora da faixa não reinterpreta qualidade nem regrava valores', async () => {
+    const { resposta } = await prepararRetornoHistorico();
+    const snapshotAntes=(await admin.query('SELECT snapshot_estrutura FROM envios_questionario WHERE id=$1',[envioId])).rows;
+    await admin.query("UPDATE resposta_valores SET valor='null'::jsonb WHERE resposta_checkin_id=$1 AND pergunta_id=$2",[resposta,origemId]);
+    expect((await sut().obterCompletudeHistorica(tenant,questionarioId,resposta,ator)).completude).toMatchObject({estado:'disponivel',totalPerguntas:2,respondidas:1,obrigatorias:2,obrigatoriasRespondidas:1});
+    expect((await admin.query('SELECT valor::text AS v FROM resposta_valores WHERE resposta_checkin_id=$1 AND pergunta_id=$2',[resposta,origemId])).rows[0].v).toBe('null');
+    await admin.query("UPDATE resposta_valores SET valor='11'::jsonb WHERE resposta_checkin_id=$1 AND pergunta_id=$2",[resposta,origemId]);
+    expect((await sut().obterCompletudeHistorica(tenant,questionarioId,resposta,ator)).completude).toMatchObject({estado:'disponivel',totalPerguntas:2,respondidas:2,obrigatorias:2,obrigatoriasRespondidas:2});
+    expect((await admin.query('SELECT valor::text AS v FROM resposta_valores WHERE resposta_checkin_id=$1 AND pergunta_id=$2',[resposta,origemId])).rows[0].v).toBe('11');
+    await admin.query('UPDATE respostas_checkin SET finalizado_em=NULL WHERE id=$1',[resposta]);
+    expect((await sut().obterCompletudeHistorica(tenant,questionarioId,resposta,ator)).completude).toMatchObject({estado:'disponivel',totalPerguntas:2,respondidas:2});
+    expect((await admin.query('SELECT finalizado_em FROM respostas_checkin WHERE id=$1',[resposta])).rows[0].finalizado_em).toBeNull();
+    expect((await admin.query('SELECT snapshot_estrutura FROM envios_questionario WHERE id=$1',[envioId])).rows).toEqual(snapshotAntes);
+  });
+
+  describe('QST10-08 paginação real antes dos valores', () => {
+    const paginado = () => new ServicoRespostasPaginadas(servico, new CriptografiaDadosSensiveis());
+    async function popular(total = 32) {
+      const paciente = randomUUID();
+      await admin.query('INSERT INTO pacientes(id,tenant_id,profissional_responsavel_id) VALUES($1,$2,$3)', [paciente,tenant,profissionalId]);
+      await admin.query(`UPDATE envios_questionario SET paciente_id=$1,status='respondido',snapshot_estrutura=$2 WHERE id=$3`, [paciente,JSON.stringify({versaoQuestionario:1,titulo:'Histórico',perguntas:[{id:origemId,tipo:'metrica',enunciado:'Valor congelado',configuracao:{unidade:'kg'}}]}),envioId]);
+      await admin.query(`INSERT INTO respostas_checkin(id,tenant_id,paciente_id,envio_questionario_id,finalizado_em)
+        SELECT md5(n::text)::uuid,$1,$2,$3,'2026-11-23 12:00:00+00'::timestamptz + n*interval '1 microsecond' FROM generate_series(1,$4::int) n`,[tenant,paciente,envioId,total]);
+      await admin.query(`INSERT INTO resposta_valores(tenant_id,resposta_checkin_id,pergunta_id,valor) SELECT tenant_id,id,$2,'0'::jsonb FROM respostas_checkin WHERE tenant_id=$1`,[tenant,origemId]);
+      return paciente;
+    }
+    it('ensaia índices aditivos e rollback sem alterar dados nem RLS', async () => {
+      await popular(3); const q = runtime.createQueryRunner();
+      // Migration is deliberately owner-only, never run by the runtime role.
+      const executar = {query:(sql:string)=>admin.query(sql)} as unknown as import('typeorm').QueryRunner;
+      const migration = new IndicesConsultaRespostasQuestionario1720000001087();
+      try {
+        await migration.up(executar);
+        const indices = (await admin.query("SELECT indexname,indexdef FROM pg_indexes WHERE indexname IN ('idx_qst_respostas_pagina','idx_qst_envios_respondidos') ORDER BY indexname")).rows;
+        expect(indices).toHaveLength(2); expect(indices[1].indexdef).toContain('finalizado_em DESC NULLS LAST');
+        expect(Number((await admin.query('SELECT count(*) FROM respostas_checkin')).rows[0].count)).toBe(3);
+        const tabelas = (await admin.query("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE relname IN ('respostas_checkin','envios_questionario')")).rows;
+        expect(tabelas.every(t=>t.relrowsecurity && t.relforcerowsecurity)).toBe(true);
+        await migration.down(executar);
+        expect((await admin.query("SELECT indexname FROM pg_indexes WHERE indexname IN ('idx_qst_respostas_pagina','idx_qst_envios_respondidos')")).rows).toHaveLength(0);
+      } finally {await q.release();await migration.down(executar);}
+    });
+    it('pagina com microssegundos sem perder ou repetir e não usa leitor integral', async () => {
+      await popular(); const legado = jest.spyOn(servico,'listarRespostasQuestionario');
+      try {
+        const a = await paginado().consultar(tenant,questionarioId,ator,{});
+        expect(a.respostas).toHaveLength(25); expect(a.totalConsulta).toBe(32); expect(a.timezone).toBe('America/Sao_Paulo');
+        expect(a.respostas[0].respostas[0]).toMatchObject({enunciado:'Valor congelado',valor:0});
+        const b = await paginado().consultar(tenant,questionarioId,ator,{cursor:a.proximoCursor});
+        expect(b.respostas).toHaveLength(7); expect(b.proximoCursor).toBeNull();
+        expect(new Set([...a.respostas,...b.respostas].map((r:any)=>r.respostaId)).size).toBe(32);
+        expect(legado).not.toHaveBeenCalled();
+      } finally { legado.mockRestore(); }
+    });
+    it('pagina datas iguais e ausentes pelo ID estável sem fabricar data', async () => {
+      await popular(31);await admin.query('UPDATE respostas_checkin SET finalizado_em=NULL');
+      const a=await paginado().consultar(tenant,questionarioId,ator,{});
+      const b=await paginado().consultar(tenant,questionarioId,ator,{cursor:a.proximoCursor});
+      const esperado=(await admin.query('SELECT id FROM respostas_checkin ORDER BY id DESC')).rows.map(r=>r.id);
+      expect([...a.respostas,...b.respostas].map((r:any)=>r.respostaId)).toEqual(esperado);
+      expect([...a.respostas,...b.respostas].every((r:any)=>r.finalizadoEm===undefined)).toBe(true);
+      await admin.query("UPDATE respostas_checkin SET finalizado_em='2026-11-23 12:00:00+00'");
+      const c=await paginado().consultar(tenant,questionarioId,ator,{});
+      const d=await paginado().consultar(tenant,questionarioId,ator,{cursor:c.proximoCursor});
+      expect([...c.respostas,...d.respostas].map((r:any)=>r.respostaId)).toEqual(esperado);
+    });
+    it.each(['consulta','exportacao'])('transferência concorrente bloqueia %s antes de hidratar valores', async modo => {
+      const paciente=await popular(3);
+      const trava=runtime.createQueryRunner();await trava.connect();await trava.startTransaction();
+      let pendente:Promise<PromiseSettledResult<unknown>[]>|undefined;
+      const leitura=jest.spyOn(EntityManager.prototype,'getRepository');
+      try {
+        await trava.query("SELECT set_config('app.tenant_id',$1,true)",[tenant]);
+        await trava.query('UPDATE pacientes SET profissional_responsavel_id=$1 WHERE id=$2',[randomUUID(),paciente]);
+        pendente=Promise.allSettled([modo==='consulta'?paginado().consultar(tenant,questionarioId,ator,{}):paginado().exportar(tenant,questionarioId,ator,{})]);
+        await aguardarBloqueados(1);await trava.commitTransaction();
+        const [r]=await pendente;expect(r.status).toBe('rejected');if(r.status==='rejected')expect(r.reason).toBeInstanceOf(NotFoundException);
+        expect(leitura.mock.calls.some(([entidade])=>entidade===RespostaValorOrm)).toBe(false);
+      }finally{if(trava.isTransactionActive)await trava.rollbackTransaction();await trava.release();await pendente;leitura.mockRestore();}
+    });
+    it('mantém datas ausentes no fim e trata dia final inclusivo no fuso da clínica', async () => {
+      await popular(4);
+      await admin.query(`UPDATE respostas_checkin SET finalizado_em = CASE id WHEN md5('1')::uuid THEN NULL WHEN md5('2')::uuid THEN '2026-11-24 02:59:59.999999+00'::timestamptz WHEN md5('3')::uuid THEN '2026-11-24 03:00:00+00'::timestamptz ELSE '2026-11-23 03:00:00+00'::timestamptz END`);
+      const dia = await paginado().consultar(tenant,questionarioId,ator,{inicio:'2026-11-23',fim:'2026-11-23'});
+      expect(dia.totalConsulta).toBe(2); expect(dia.respostas).toHaveLength(2);
+      const todos = await paginado().consultar(tenant,questionarioId,ator,{});
+      expect(todos.respostas[3].finalizadoEm).toBeUndefined();
+    });
+    it('reautoriza carteira e tenant em cada página e exportação', async () => {
+      const paciente = await popular(); const a = await paginado().consultar(tenant,questionarioId,ator,{});
+      await admin.query('UPDATE pacientes SET profissional_responsavel_id=$1 WHERE id=$2',[randomUUID(),paciente]);
+      await expect(paginado().consultar(tenant,questionarioId,ator,{pacienteId:paciente})).rejects.toThrow();
+      expect((await paginado().consultar(tenant,questionarioId,ator,{cursor:a.proximoCursor})).respostas).toEqual([]);
+      await expect(paginado().exportar(tenant,questionarioId,ator,{},[a.respostas[0].respostaId])).rejects.toThrow();
+      await expect(paginado().consultar(outroTenant,questionarioId,{...ator,tenantId:outroTenant},{})).rejects.toThrow();
+    });
+    it('exporta consulta e visíveis sem confundir busca local com filtro global', async () => {
+      const paciente = await popular(3); const a = await paginado().consultar(tenant,questionarioId,ator,{});
+      const csv = await paginado().exportar(tenant,questionarioId,ator,{pacienteId:paciente});
+      expect(csv).toContain('Valor congelado'); expect(csv.trim().split('\n')).toHaveLength(4);
+      const visiveis = await paginado().exportar(tenant,questionarioId,ator,{},[a.respostas[0].respostaId]);
+      expect(visiveis.trim().split('\n')).toHaveLength(2);
+    });
+    it('limita o envelope final incluindo os metadados de paginação', async () => {
+      await popular(1);const limite=8*1024*1024;
+      const base=await paginado().consultar(tenant,questionarioId,ator,{});
+      const {filtros,timezone,totalConsulta,proximoCursor,...leitura}=base;
+      const bytesLeitura=Buffer.byteLength(JSON.stringify(leitura));
+      const overhead=Buffer.byteLength(JSON.stringify(base))-bytesLeitura;
+      expect(overhead).toBeGreaterThan(20);
+      const comprimento=Math.floor((limite-Math.floor(overhead/2)-bytesLeitura)/2)+'Valor congelado'.length;
+      await admin.query("UPDATE envios_questionario SET snapshot_estrutura=jsonb_set(snapshot_estrutura,'{perguntas,0,enunciado}',to_jsonb(repeat('x',$1::int))) WHERE id=$2",[comprimento,envioId]);
+      let rejeitou=false;
+      try {
+        const r=await paginado().consultar(tenant,questionarioId,ator,{});
+        const {filtros:f,timezone:t,totalConsulta:n,proximoCursor:c,...interna}=r;
+        // Independent byte oracle: the inner reading fits, but its actual HTTP payload does not.
+        expect(Buffer.byteLength(JSON.stringify(interna))).toBeLessThanOrEqual(limite);
+        expect(Buffer.byteLength(JSON.stringify(r))).toBeGreaterThan(limite);
+      } catch(e) {if(!(e instanceof BadRequestException))throw e;rejeitou=true;}
+      expect(rejeitou).toBe(true);
+    });
+    it('limita snapshot volumoso antes de materializar o conteúdo da página ou CSV', async () => {
+      await popular(1);
+      await admin.query("UPDATE envios_questionario SET snapshot_estrutura=snapshot_estrutura || jsonb_build_object('descricao',repeat('x',9*1024*1024)) WHERE id=$1",[envioId]);
+      await expect(paginado().consultar(tenant,questionarioId,ator,{})).rejects.toThrow(/grande/);
+      await expect(paginado().exportar(tenant,questionarioId,ator,{})).rejects.toThrow(/grande/);
+    });
+    it('rejeita mais de mil antes de ler valores, sem truncar silenciosamente', async () => {
+      await popular(1001);
+      await expect(paginado().exportar(tenant,questionarioId,ator,{})).rejects.toThrow(/1000/);
+      expect((await paginado().consultar(tenant,questionarioId,ator,{tamanho:'100'})).respostas).toHaveLength(100);
+    });
+    it('rejeita cursor adulterado e não altera snapshots ou respostas', async () => {
+      await popular(); const antes = (await admin.query('SELECT * FROM envios_questionario ORDER BY id')).rows;
+      await expect(paginado().consultar(tenant,questionarioId,ator,{cursor:'invalido'})).rejects.toThrow(/Cursor/);
+      await paginado().exportar(tenant,questionarioId,ator,{});
+      expect((await admin.query('SELECT * FROM envios_questionario ORDER BY id')).rows).toEqual(antes);
+    });
+  });
+
+  describe('QST10-10 comparação autorizada e congelada',()=>{
+    const leitor=()=>new ServicoRespostasPaginadas(servico,new CriptografiaDadosSensiveis());
+    async function par(){
+      const {paciente,resposta}=await prepararRetornoHistorico();const respostaB=randomUUID(),envioB=randomUUID();
+      const snapshot={versaoQuestionario:1,titulo:'Histórico sintético',perguntas:[
+        {id:origemId,enunciado:'Medida congelada',tipo:'metrica',obrigatoria:true,configuracao:{unidade:'kg',minimo:0,maximo:200,passo:0.1},opcoes:[]},
+        {id:finalId,enunciado:'Condição congelada',tipo:'sim_nao',obrigatoria:true,configuracao:{},opcoes:[]},
+      ]};
+      await admin.query('update envios_questionario set snapshot_estrutura=$1 where id=$2',[JSON.stringify(snapshot),envioId]);
+      await admin.query("update respostas_checkin set finalizado_em='2026-01-01T12:00:00Z' where id=$1",[resposta]);
+      await admin.query("insert into envios_questionario(id,tenant_id,questionario_id,paciente_id,status,snapshot_estrutura) values($1,$2,$3,$4,'respondido',$5)",[envioB,tenant,questionarioId,paciente,JSON.stringify({...snapshot,versaoQuestionario:2})]);
+      await admin.query("insert into respostas_checkin(id,tenant_id,paciente_id,envio_questionario_id,finalizado_em) values($1,$2,$3,$4,'2026-02-01T12:00:00Z')",[respostaB,tenant,paciente,envioB]);
+      await admin.query("insert into resposta_valores(tenant_id,resposta_checkin_id,pergunta_id,valor) values($1,$2,$3,'2'),($1,$2,$4,'true')",[tenant,respostaB,origemId,finalId]);
+      return {paciente,resposta,respostaB,envioB,ids:[resposta,respostaB]};
+    }
+    it('compara duas respostas exatas, preserva zero/falso e ignora modelo atual sem escrever histórico',async()=>{
+      const p=await par();const antes=(await admin.query('select * from envios_questionario order by id')).rows;
+      const valoresAntes=(await admin.query('select * from resposta_valores order by id')).rows;
+      await admin.query("update perguntas set enunciado='Modelo atual não deve ser usado',configuracao='{}'");
+      const r=await leitor().comparar(tenant,questionarioId,p.paciente,p.ids,ator);
+      expect(r.a.respostaId).toBe(p.resposta);expect(r.b.respostaId).toBe(p.respostaB);
+      expect(r.itens.find(i=>i.perguntaId===origemId)).toMatchObject({enunciadoA:'Medida congelada',a:{valor:0},b:{valor:2},delta:2,compativel:true});
+      expect(r.itens.find(i=>i.perguntaId===finalId)).toMatchObject({a:{valor:false},b:{valor:true},delta:null});
+      expect((await admin.query('select * from envios_questionario order by id')).rows).toEqual(antes);
+      expect((await admin.query('select * from resposta_valores order by id')).rows).toEqual(valoresAntes);
+    });
+    it('snapshot ausente não utiliza rótulo/configuração do modelo atual',async()=>{
+      const p=await par();await admin.query('update envios_questionario set snapshot_estrutura=null where id=$1',[envioId]);
+      const r=await leitor().comparar(tenant,questionarioId,p.paciente,p.ids,ator);
+      expect(r.itens.find(i=>i.perguntaId===origemId)).toMatchObject({enunciadoA:null,motivo:'snapshot_ausente',delta:null});
+      expect(JSON.stringify(r)).not.toContain('Pergunta sintética salva');
+    });
+    it('outro tenant, paciente e questionário não adquirem acesso pelos IDs selecionados',async()=>{
+      const p=await par();
+      await expect(leitor().comparar(outroTenant,questionarioId,p.paciente,p.ids,{...ator,tenantId:outroTenant})).rejects.toBeInstanceOf(NotFoundException);
+      await expect(leitor().comparar(tenant,questionarioId,randomUUID(),p.ids,ator)).rejects.toBeInstanceOf(NotFoundException);
+      await expect(leitor().comparar(tenant,randomUUID(),p.paciente,p.ids,ator)).rejects.toBeInstanceOf(NotFoundException);
+    });
+    it.each(['identidade','sessao','papel'] as const)('revalida %s atual antes do conteúdo',async tipo=>{
+      const p=await par();
+      if(tipo==='identidade')await admin.query('update usuarios set ativo=false where id=$1',[usuarioId]);
+      if(tipo==='sessao')await admin.query('update sessoes_usuario set revogado_em=now() where id=$1',[sessaoId]);
+      if(tipo==='papel')await admin.query("update usuarios set role='Patient' where id=$1",[usuarioId]);
+      await expect(leitor().comparar(tenant,questionarioId,p.paciente,p.ids,ator)).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+    it('profissional de outra carteira não consegue comparar',async()=>{
+      const p=await par();await admin.query('update pacientes set profissional_responsavel_id=$1 where id=$2',[randomUUID(),p.paciente]);
+      await expect(leitor().comparar(tenant,questionarioId,p.paciente,p.ids,ator)).rejects.toBeInstanceOf(NotFoundException);
+    });
+    it('não amplia permissões de Patient nem estreita leitura tenant-wide de Collaborator',async()=>{
+      const p=await par();await admin.query("update usuarios set role='Patient' where id=$1",[usuarioId]);
+      await expect(leitor().comparar(tenant,questionarioId,p.paciente,p.ids,{...ator,papel:'Patient'})).rejects.toBeInstanceOf(ForbiddenException);
+      await admin.query("update usuarios set role='Collaborator' where id=$1",[usuarioId]);
+      expect((await leitor().comparar(tenant,questionarioId,p.paciente,p.ids,{...ator,papel:'Collaborator'})).itens).toHaveLength(2);
+    });
+    it('transferência que confirma antes do lock impede leitura dos dois retornos',async()=>{
+      const p=await par(),trava=runtime.createQueryRunner();await trava.connect();await trava.startTransaction();
+      let pendente:Promise<PromiseSettledResult<unknown>[]>|undefined;
+      try{
+        await trava.query("select set_config('app.tenant_id',$1,true)",[tenant]);
+        await trava.query('update pacientes set profissional_responsavel_id=$1 where id=$2',[randomUUID(),p.paciente]);
+        pendente=Promise.allSettled([leitor().comparar(tenant,questionarioId,p.paciente,p.ids,ator)]);
+        await aguardarBloqueados(1);await trava.commitTransaction();const [r]=await pendente;
+        expect(r.status).toBe('rejected');if(r.status==='rejected')expect(r.reason).toBeInstanceOf(NotFoundException);
+      }finally{if(trava.isTransactionActive)await trava.rollbackTransaction();await trava.release();await pendente;}
+    });
+    it('revogação durante a espera pelo questionário é revalidada depois do lock',async()=>{
+      const p=await par(),trava=runtime.createQueryRunner();await trava.connect();await trava.startTransaction();
+      let pendente:Promise<PromiseSettledResult<unknown>[]>|undefined;
+      try{
+        await trava.query("select set_config('app.tenant_id',$1,true)",[tenant]);
+        await trava.query('select id from questionarios where id=$1 for update',[questionarioId]);
+        pendente=Promise.allSettled([leitor().comparar(tenant,questionarioId,p.paciente,p.ids,ator)]);
+        await aguardarBloqueados(1);await trava.query('update usuarios set ativo=false where id=$1',[usuarioId]);
+        await trava.commitTransaction();const [r]=await pendente;
+        expect(r.status).toBe('rejected');if(r.status==='rejected')expect(r.reason).toBeInstanceOf(UnauthorizedException);
+      }finally{if(trava.isTransactionActive)await trava.rollbackTransaction();await trava.release();await pendente;}
+    });
+    it('não aceita duplicatas, terceiros ou dois pacientes na mesma seleção',async()=>{
+      const p=await par();
+      for(const ids of [[p.resposta,p.resposta],[...p.ids,randomUUID()],['invalido',p.resposta]])
+        await expect(leitor().comparar(tenant,questionarioId,p.paciente,ids,ator)).rejects.toBeInstanceOf(BadRequestException);
+      const outroPaciente=randomUUID();await admin.query('insert into pacientes(id,tenant_id,profissional_responsavel_id) values($1,$2,$3)',[outroPaciente,tenant,profissionalId]);
+      await admin.query('update envios_questionario set paciente_id=$1 where id=$2',[outroPaciente,p.envioB]);
+      await admin.query('update respostas_checkin set paciente_id=$1 where id=$2',[outroPaciente,p.respostaB]);
+      await expect(leitor().comparar(tenant,questionarioId,p.paciente,p.ids,ator)).rejects.toBeInstanceOf(NotFoundException);
+    });
+    it('outro profissional do mesmo tenant não recebe o questionário pelos IDs',async()=>{
+      const p=await par();await admin.query('update questionarios set profissional_id=$1 where id=$2',[randomUUID(),questionarioId]);
+      await expect(leitor().comparar(tenant,questionarioId,p.paciente,p.ids,ator)).rejects.toBeInstanceOf(NotFoundException);
+    });
+    it('sessão que vence enquanto aguarda paciente não materializa comparação',async()=>{
+      const p=await par(),trava=runtime.createQueryRunner();await trava.connect();await trava.startTransaction();
+      let pendente:Promise<PromiseSettledResult<unknown>[]>|undefined;let relogio:jest.SpiedFunction<typeof Date.now>|undefined;
+      try{
+        await trava.query("select set_config('app.tenant_id',$1,true)",[tenant]);
+        await trava.query('select id from pacientes where id=$1 for update',[p.paciente]);
+        pendente=Promise.allSettled([leitor().comparar(tenant,questionarioId,p.paciente,p.ids,ator)]);
+        await aguardarBloqueados(1);relogio=jest.spyOn(Date,'now').mockReturnValue(Date.parse('2099-01-01T12:00:00Z'));
+        await trava.commitTransaction();const [r]=await pendente;
+        expect(r.status).toBe('rejected');if(r.status==='rejected')expect(r.reason).toBeInstanceOf(UnauthorizedException);
+      }finally{relogio?.mockRestore();if(trava.isTransactionActive)await trava.rollbackTransaction();await trava.release();await pendente;}
+    });
+    it('QST10-10 informa o fuso clínico resolvido no servidor para as datas do par',async()=>{
+      const p=await par();
+      await admin.query(`insert into tenant_configuracoes(tenant_id,chave,valor) values($1,'conta_cliente','{"timezone":"Europe/Lisbon"}')`,[tenant]);
+      expect(await leitor().comparar(tenant,questionarioId,p.paciente,p.ids,ator)).toHaveProperty('timezone','Europe/Lisbon');
+    });
+
+  });
 });

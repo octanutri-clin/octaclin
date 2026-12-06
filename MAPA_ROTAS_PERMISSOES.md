@@ -386,3 +386,34 @@ para Professional; some com a área desligada ou com 403.
 | BFF | Backend | Autorização |
 | --- | --- | --- |
 | `profissional/restricoes/pendencias` | `profissional/restricoes/pendencias/listar` | Professional, `pacientes.ler`, flag; no serviço, na transação: concessão `restricoes.confirmar`, cadastro de profissional ativo (lock compartilhado) e carteira própria (titular; pacientes não arquivados nem excluídos). Corpo exato `{}`. Devolve só id, nome, `informacoes` e `pedidos` (contados à parte desde a P3-10) e data da mais antiga; até 50 + `maisPacientes` |
+
+## QST10-08 — respostas paginadas e exportação por alcance
+
+| BFF | Backend | Contrato de acesso |
+| --- | --- | --- |
+| `GET /api/questionarios/[id]/respostas/pagina` | `GET /questionarios/:id/respostas/pagina` | Sessão e `questionarios.ler`; backend revalida tenant/questionário/carteira antes dos valores, páginas25/50/100, período no fuso clínico servidor, cursor cifrado sem autoridade; projeção mínima `private, no-store` |
+| `POST /api/questionarios/[id]/respostas/exportacao.csv` | `POST /questionarios/:id/respostas/exportacao.csv` | Mesma permissão e origem própria da Web; alcances visíveis/consulta/questionário explícitos; todos os pacientes novamente autorizados antes dos valores; até1000 respostas, rejeição sem truncar; CSV privado, sem URL pública |
+
+Papeis do backend: `SuperAdmin`, `Professional`, `Collaborator`; escopo efetivo
+continua resolvido pelo contrato vigente do papel, nunca pelo cursor/filtro.
+Valores e snapshots brutos não aparecem na auditoria. Exportação mantém a ação
+`questionarios.respostas.exportar_csv` e só os metadados já permitidos de tipo/linhas.
+As rotas legadas permanecem compatíveis; a nova página não usa o leitor integral.
+
+## QST10-09 — controle de recorrências
+
+| BFF | Backend | Controles |
+| --- | --- | --- |
+| `GET /api/questionarios/[id]/agendamentos` | `GET /questionarios/:id/agendamentos` | Sessão e `questionarios.gerenciar`; paciente obrigatório, páginas25; backend revalida identidade/sessão/papel/questionário/carteira sob locks, allowlist sem ator interno; `private, no-store` |
+| `POST /api/questionarios/[id]/agendamentos/[agendamentoId]/comandos` | `POST /questionarios/:id/agendamentos/:agendamentoId/comandos` | Mesma permissão, origem própria, UUIDs e corpo limitado; pausar/retomar/reconfirmar com confirmação explícita e revisão esperada; CAS e auditoria transacional; não altera envios existentes nem concede acesso pelo ID |
+
+## QST10-10 — comparação profissional de dois retornos
+
+| BFF | Backend | Contrato de segurança |
+| --- | --- | --- |
+| `POST /api/questionarios/[id]/respostas/comparacao` | `POST /questionarios/:id/respostas/comparacao` | Sessão atual, `questionarios.ler`, origem própria e exatamente dois IDs distintos do mesmo paciente/questionário. Backend reautoriza identidade, sessão, profissional e carteira antes do conteúdo, com locks e limite de volume; BFF projeta allowlist privada `no-store`, sem snapshots, referências de anexos ou erros internos. |
+
+Usa somente as definições congeladas, sem preencher histórico pelo questionário
+atual. Consulta não grava revisão clínica nem modifica envios/respostas. A
+auditoria registra ação e recurso, sem valores nem par de respostas nos metadados.
+Não cria fluxo de comparação no portal, relatório ou exportação adicional.
