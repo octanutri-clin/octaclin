@@ -148,3 +148,13 @@ aba Restrições preservando o rascunho (NUX-B6), registro visível de quem conf
 409 de "lista mudou" do 409 de rascunho (R4 BAIXA 1). Um subagente do runtime (nutricionista), com o papel fornecido como prompt, só
 com o brief: não independente, sem tela nem pessoas. Paciente N/A (diálogo só do profissional).
 [B](reports/FOOD06-P4-2-B-2026-12-05/consolidado.md).
+
+## FOOD06 M12 — revisão A, 2026-12-06
+
+Comparação de até três cenários do rascunho com o original, sem gravar. Sem P0. P1 decididos pelo proprietário antes de implementar:
+NUX-A-01 (editar outro item desatualiza os cenários e bloqueia "Aplicar" até "Recalcular todos") e NUX-A-02 (conflito ao aplicar com
+mensagem e "Recalcular este cenário"), ambos na M12-2. Também na M12-2: NUX-A-03 (operação literal no topo, diferenças com sinal) e
+NUX-A-04 (macros e maiores diferenças primeiro, micros recolhíveis). BACKLOG: nome editável sem duplicados (NUX-A-05) e "aplicado via
+cenário X" no histórico (NUX-A-06, exige metadado novo e decisão do proprietário). Um subagente do runtime (nutricionista), com o
+papel fornecido como prompt, só com o brief: não independente, sem tela nem pessoas. Paciente N/A (só o editor do profissional).
+[A](reports/FOOD06-M12-A-2026-12-06/consolidado.md).

@@ -3,6 +3,8 @@ import {projetarAjudaDietetica} from './projecao-ajuda-dietetica';
 import { ServicoPorcionamentoReceita } from './servico-porcionamento-receita';
 import { ServicoReceitasNutricionais } from './servico-receitas-nutricionais';
 import { compararCenariosFactuais } from '../dominio/previa-dietetica';
+import { compararCenarios } from '../dominio/cenarios-dieteticos';
+import { validarCenariosRascunho, type EntradaCenariosRascunho } from './dtos-cenarios-rascunho';
 import { validarPreviaMicronutrientes, type EntradaPreviaMicronutrientes, type EntradaConfirmacaoPrevia } from './dtos-previa-micronutrientes';
 import { projetarOrigemContribuicao } from './projecao-origem-contribuicao';
 import { validarContribuicoes } from './dtos-contribuicoes-micronutrientes';
@@ -209,6 +211,45 @@ export class ServicoPlanosAlimentares {
     });
   }
 
+  /**
+   * FOOD06 M12-1: compara o rascunho salvo com até 3 alternativas (uma operação M04 cada), lado a lado, sem gravar. Cada
+   * alternativa é preparada pelo mesmo caminho da prévia M04, na mesma transação e sobre o mesmo rascunho relido: nenhuma
+   * vê a alteração da outra, e nada é somado entre alternativas (núcleo `compararCenarios`, T5). O fingerprint de cada uma é
+   * o da prévia M04 equivalente; aplicar continua sendo `confirmarPreviaMicronutrientes` (CAS/PA07). Qualquer falha recusa o
+   * pedido inteiro, sem resultado parcial.
+   */
+  async compararCenariosRascunho(tenantId: string, pacienteId: string, planoId: string, usuario: UsuarioAutenticado, dados: unknown) {
+    if (usuario.papel !== 'Professional') throw new ForbiddenException('A comparação exige o profissional responsável.');
+    this.garantirPermissao(usuario, 'planos_alimentares.gerenciar');
+    let entrada: EntradaCenariosRascunho;
+    try { entrada = validarCenariosRascunho(dados); }
+    catch { throw new BadRequestException('Cenários inválidos.'); }
+    const { alternativas, ...base } = entrada;
+    return this.executorTenant.executar(tenantId, async gerenciador => {
+      const preparadas: Awaited<ReturnType<ServicoPlanosAlimentares['prepararPreviaMicronutrientes']>>[] = [];
+      for (const alternativa of alternativas) {
+        preparadas.push(await this.prepararPreviaMicronutrientes(gerenciador, tenantId, pacienteId, planoId, usuario, { ...base, operacao: alternativa.operacoes[0] }, false));
+      }
+      const [primeira] = preparadas;
+      let resultado: ReturnType<typeof compararCenarios>;
+      try {
+        // Cada estado é o plano inteiro (refeições ativas do rascunho), por isso todos têm o mesmo escopo.
+        resultado = compararCenarios({ original: { id: 'original', rotulo: 'Rascunho salvo', escopo: 'dia', estado: [primeira.antes] },
+          alternativas: preparadas.map((p, i) => ({ id: `alternativa-${i}`, rotulo: `Alternativa ${i + 1}`, escopo: 'dia' as const, estado: [p.depois] })) });
+      } catch { throw new UnprocessableEntityException('Limite técnico de precisão nutricional excedido.'); }
+      const projetar = (c: Pick<ReturnType<typeof compararCenarios>['original'], 'calculo' | 'cobertura'>) => ({ calculo: c.calculo, cobertura: c.cobertura });
+      return {
+        schemaVersao: 1 as const, motorVersao: 'food06-cenarios-api-v1' as const, natureza: resultado.natureza, escopo: 'rascunho_refeicoes_ativas' as const,
+        rascunhoId: primeira.rascunho.id, rascunhoRevisao: primeira.rascunho.rascunhoRevisao, ativacaoRevisao: primeira.plano.ativacaoRevisao ?? 0,
+        original: projetar(resultado.original),
+        alternativas: resultado.alternativas.map((a, i) => ({ indice: i, fingerprint: preparadas[i].resposta.fingerprint, ...projetar(a),
+          diferencas: resultado.comparacoes[i].diferencas, incompatibilidades: resultado.comparacoes[i].incompatibilidades })),
+        referencias: { estado: 'indisponivel' as const, motivo: 'referencias_nao_habilitadas' as const },
+        ajuda: projetarAjudaDietetica(), avisos: ['fontes_resolvidas_como_no_salvamento'] as const
+      };
+    });
+  }
+
   private validarEntradaPrevia(dados: unknown, confirmar: boolean) {
     try { return validarPreviaMicronutrientes(dados, confirmar); }
     catch { throw new BadRequestException('Prévia de micronutrientes inválida.'); }
@@ -308,7 +349,7 @@ export class ServicoPlanosAlimentares {
     const resposta = {schemaVersao:1 as const,motorVersao:'food06-previa-api-v1' as const,escopo:'rascunho_refeicoes_ativas' as const,
       rascunhoId:rascunho.id,rascunhoRevisao:rascunho.rascunhoRevisao,ativacaoRevisao:plano.ativacaoRevisao ?? 0,
       fingerprint,comparacao,ajuda:projetarAjudaDietetica(),avisos:['fontes_resolvidas_como_no_salvamento']};
-    return {resposta,plano,rascunho,preparada};
+    return {resposta,plano,rascunho,preparada,antes,depois};
   }
 
   async obterSelecaoCalculo(tenantId: string, pacienteId: string, planoId: string, usuario: UsuarioAutenticado) {
