@@ -1,12 +1,12 @@
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
-import { CenariosRascunhoDto, LIMITE_ALTERNATIVAS_RASCUNHO, validarCenariosRascunho } from './dtos-cenarios-rascunho';
+import { AplicarCenarioRascunhoDto, CenariosRascunhoDto, LIMITE_ALTERNATIVAS_RASCUNHO, LIMITE_OPERACOES_CENARIO, validarAplicacaoCenario, validarCenariosRascunho } from './dtos-cenarios-rascunho';
 const uuid='10000000-0000-4000-8000-000000000001';
 const operacao=()=>({tipo:'definir_porcao_manual',refeicaoChave:'refeicao',itemChave:'item',quantidade:1.5,unidade:'porção',porcaoGramas:150});
 const comando=(n=1)=>({rascunhoIdEsperado:uuid,rascunhoRevisaoEsperada:1,ativacaoRevisaoEsperada:0,alternativas:Array.from({length:n},()=>({operacoes:[operacao()]}))});
 const pipe=(v:unknown)=>validateSync(plainToInstance(CenariosRascunhoDto,v),{whitelist:true,forbidNonWhitelisted:true});
 describe('FOOD06 M12-1 contrato estrito dos cenários do rascunho',()=>{
- it('aceita de 1 a 3 alternativas com exatamente uma operação M04',()=>{
+ it('aceita de 1 a 3 alternativas com uma operação M04',()=>{
   expect(LIMITE_ALTERNATIVAS_RASCUNHO).toBe(3);
   for(const n of [1,2,3]){expect(validarCenariosRascunho(comando(n))).toEqual(comando(n));expect(pipe(comando(n))).toHaveLength(0);}
   const receita={...comando(),alternativas:[{operacoes:[{tipo:'inserir_receita',refeicaoChave:'refeicao',receitaId:uuid,receitaVersaoEsperada:2,porcoesDesejadas:1}]}]};
@@ -14,7 +14,15 @@ describe('FOOD06 M12-1 contrato estrito dos cenários do rascunho',()=>{
  });
  it.each([null,[],{},42,'cenarios'])('recusa envelope %j',v=>expect(()=>validarCenariosRascunho(v)).toThrow('Cenários inválidos.'));
  it.each([0,4])('recusa %i alternativas',n=>{expect(()=>validarCenariosRascunho(comando(n))).toThrow();expect(pipe(comando(n)).length).toBeGreaterThan(0);});
- it.each([[],[operacao(),operacao()],{}])('recusa operacoes %j',operacoes=>{
+ const item=(itemChave:string,porcaoGramas=150)=>({...operacao(),itemChave,porcaoGramas,quantidade:porcaoGramas/100});
+ const receita=(refeicaoChave='refeicao')=>({tipo:'inserir_receita',refeicaoChave,receitaId:uuid,receitaVersaoEsperada:2,porcoesDesejadas:1});
+ it('M12-3 aceita alternativa composta de 2 a 4 operações com alvos distintos, na ordem enviada',()=>{
+  expect(LIMITE_OPERACOES_CENARIO).toBe(4);
+  for(const operacoes of [[item('a'),item('b')],[item('a'),receita()],[item('a'),item('b'),item('c'),receita('outra')],[receita('r1'),receita('r2')]]){
+   const c={...comando(),alternativas:[{operacoes}]};expect(validarCenariosRascunho(c)).toEqual(c);expect(pipe(c)).toHaveLength(0);
+  }
+ });
+ it.each([[],[operacao(),operacao()],{},[item('a',150),item('a',200)],[receita(),receita()],[item('a'),item('b'),item('c'),item('d'),item('e')]])('recusa operacoes %j',operacoes=>{
   const c={...comando(),alternativas:[{operacoes}]};expect(()=>validarCenariosRascunho(c)).toThrow();expect(pipe(c).length).toBeGreaterThan(0);
  });
  it.each([{tenantId:uuid},{pacienteId:uuid},{operacao:operacao()},{fingerprintEsperado:'a'.repeat(64)},{rotulos:['x']}])('recusa campo adicional no envelope %#',extra=>{
@@ -39,5 +47,22 @@ describe('FOOD06 M12-1 contrato estrito dos cenários do rascunho',()=>{
  });
  it('erro não ecoa a entrada',()=>{
   try{validarCenariosRascunho({...comando(),tenantId:'CANARIO_PRIVADO'});}catch(e){expect(String((e as Error).message)).not.toContain('CANARIO');}
+ });
+});
+
+const pipeAplicar=(v:unknown)=>validateSync(plainToInstance(AplicarCenarioRascunhoDto,v),{whitelist:true,forbidNonWhitelisted:true});
+describe('FOOD06 M12-3 contrato estrito de aplicar cenário',()=>{
+ const aplicar=(operacoes:unknown[]=[operacao()])=>({rascunhoIdEsperado:uuid,rascunhoRevisaoEsperada:1,ativacaoRevisaoEsperada:0,operacoes,fingerprintEsperado:'a'.repeat(64)});
+ it('aceita 1 a 4 operações com fingerprint',()=>{
+  for(const v of [aplicar(),aplicar([operacao(),{...operacao(),itemChave:'b'}])]){expect(validarAplicacaoCenario(v)).toEqual(v);expect(pipeAplicar(v)).toHaveLength(0);}
+ });
+ it.each([
+  {...aplicar(),fingerprintEsperado:'A'.repeat(64)},{...aplicar(),fingerprintEsperado:'a'.repeat(63)},(()=>{const {fingerprintEsperado,...r}=aplicar();void fingerprintEsperado;return r;})(),
+  aplicar([]),aplicar([operacao(),operacao()]),{...aplicar(),tenantId:uuid},{...aplicar(),pacienteId:uuid},{...aplicar(),operacao:operacao()},{...aplicar(),alternativas:[]},
+  {...aplicar(),rascunhoIdEsperado:'x'},{...aplicar(),rascunhoRevisaoEsperada:-1}
+ ])('recusa %#',v=>{expect(()=>validarAplicacaoCenario(v)).toThrow('Cenários inválidos.');expect(pipeAplicar(v).length).toBeGreaterThan(0);});
+ it('erro não ecoa a entrada',()=>{
+  try{validarAplicacaoCenario({...aplicar(),operacoes:[{...operacao(),itemChave:'CANARIO_PRIVADO'.repeat(20)}]});throw new Error('não falhou');}
+  catch(e){expect(String((e as Error).message)).not.toContain('CANARIO');}
  });
 });

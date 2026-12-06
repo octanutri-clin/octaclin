@@ -1,15 +1,20 @@
-import { isUUID, IsInt, IsUUID, Max, Min, Validate, ValidatorConstraint, ValidatorConstraintInterface } from 'class-validator';
+import { isUUID, IsInt, IsString, IsUUID, Matches, Max, Min, Validate, ValidatorConstraint, ValidatorConstraintInterface } from 'class-validator';
 import { validarOperacaoPrevia, type OperacaoPreviaMicronutrientes } from './dtos-previa-micronutrientes';
 
 /**
- * FOOD06 M12-1: pedido de comparação de cenários do rascunho. Cada alternativa é uma lista de operações M04 com
- * **exatamente uma** operação nesta fatia (a lista mantém o contrato aberto para a alternativa composta, M12-3). Nomes de
- * cenário ficam no navegador: o servidor não recebe nem devolve rótulo livre.
+ * FOOD06 M12-1/M12-3: pedido de comparação de cenários do rascunho. Cada alternativa é uma lista de 1 a 4 operações M04,
+ * aplicadas em ordem sobre a mesma cópia do rascunho (alternativa composta, M12-3). Duas operações não podem alterar o mesmo
+ * item nem repetir a mesma inserção de receita. Nomes de cenário ficam no navegador: o servidor não recebe nem devolve rótulo livre.
  */
 export const LIMITE_ALTERNATIVAS_RASCUNHO = 3;
+export const LIMITE_OPERACOES_CENARIO = 4;
 export interface EntradaCenariosRascunho {
   rascunhoIdEsperado: string; rascunhoRevisaoEsperada: number; ativacaoRevisaoEsperada: number;
-  alternativas: Array<{ operacoes: [OperacaoPreviaMicronutrientes] }>;
+  alternativas: Array<{ operacoes: OperacaoPreviaMicronutrientes[] }>;
+}
+export interface EntradaAplicacaoCenario {
+  rascunhoIdEsperado: string; rascunhoRevisaoEsperada: number; ativacaoRevisaoEsperada: number;
+  operacoes: OperacaoPreviaMicronutrientes[]; fingerprintEsperado: string;
 }
 function falhar(): never { throw new Error('Cenários inválidos.'); }
 function objeto(v: unknown, campos: string[], protos: unknown[] = [Object.prototype, null]): Record<string, unknown> {
@@ -22,12 +27,22 @@ function lista(v: unknown, min: number, max: number): unknown[] {
   if (!Array.isArray(v) || Object.getPrototypeOf(v) !== Array.prototype || v.length < min || v.length > max) return falhar();
   return v;
 }
+/** 1 a 4 operações, sem alvo repetido: o mesmo item só muda uma vez e a mesma inserção de receita não se repete. */
+export function validarOperacoesCenario(v: unknown): OperacaoPreviaMicronutrientes[] {
+  const operacoes = lista(v, 1, LIMITE_OPERACOES_CENARIO).map(validarOperacaoPrevia);
+  const alvos = operacoes.map(o => o.tipo === 'inserir_receita' ? JSON.stringify(['receita', o.refeicaoChave, o.receitaId, o.receitaVersaoEsperada, o.porcoesDesejadas]) : JSON.stringify(['item', o.refeicaoChave, o.itemChave]));
+  if (new Set(alvos).size !== alvos.length) return falhar();
+  return operacoes;
+}
 export function validarAlternativasCenarios(v: unknown): EntradaCenariosRascunho['alternativas'] {
-  return lista(v, 1, LIMITE_ALTERNATIVAS_RASCUNHO).map(a => {
-    const alt = objeto(a, ['operacoes']);
-    const [operacao] = lista(alt.operacoes, 1, 1);
-    return { operacoes: [validarOperacaoPrevia(operacao)] as [OperacaoPreviaMicronutrientes] };
-  });
+  return lista(v, 1, LIMITE_ALTERNATIVAS_RASCUNHO).map(a => ({ operacoes: validarOperacoesCenario(objeto(a, ['operacoes']).operacoes) }));
+}
+export function validarAplicacaoCenario(valor: unknown): EntradaAplicacaoCenario {
+  const v = objeto(valor, ['rascunhoIdEsperado', 'rascunhoRevisaoEsperada', 'ativacaoRevisaoEsperada', 'operacoes', 'fingerprintEsperado'], [Object.prototype, null, AplicarCenarioRascunhoDto.prototype]);
+  if (!isUUID(v.rascunhoIdEsperado as string) || !revisao(v.rascunhoRevisaoEsperada) || !revisao(v.ativacaoRevisaoEsperada)) return falhar();
+  if (typeof v.fingerprintEsperado !== 'string' || !/^[a-f0-9]{64}$/.test(v.fingerprintEsperado)) return falhar();
+  return { rascunhoIdEsperado: v.rascunhoIdEsperado as string, rascunhoRevisaoEsperada: v.rascunhoRevisaoEsperada,
+    ativacaoRevisaoEsperada: v.ativacaoRevisaoEsperada, operacoes: validarOperacoesCenario(v.operacoes), fingerprintEsperado: v.fingerprintEsperado };
 }
 export function validarCenariosRascunho(valor: unknown): EntradaCenariosRascunho {
   const v = objeto(valor, ['rascunhoIdEsperado', 'rascunhoRevisaoEsperada', 'ativacaoRevisaoEsperada', 'alternativas'], [Object.prototype, null, CenariosRascunhoDto.prototype]);
@@ -44,4 +59,15 @@ export class CenariosRascunhoDto {
   @IsInt() @Min(0) @Max(2147483646) rascunhoRevisaoEsperada: number;
   @IsInt() @Min(0) @Max(2147483646) ativacaoRevisaoEsperada: number;
   @Validate(ValidadorAlternativasCenarios) alternativas: EntradaCenariosRascunho['alternativas'];
+}
+@ValidatorConstraint({ name: 'operacoesCenarioRascunho', async: false })
+export class ValidadorOperacoesCenario implements ValidatorConstraintInterface {
+  validate(v: unknown) { try { validarOperacoesCenario(v); return true; } catch { return false; } }
+}
+export class AplicarCenarioRascunhoDto {
+  @IsUUID() rascunhoIdEsperado: string;
+  @IsInt() @Min(0) @Max(2147483646) rascunhoRevisaoEsperada: number;
+  @IsInt() @Min(0) @Max(2147483646) ativacaoRevisaoEsperada: number;
+  @Validate(ValidadorOperacoesCenario) operacoes: OperacaoPreviaMicronutrientes[];
+  @IsString() @Matches(/^[a-f0-9]{64}$/) fingerprintEsperado: string;
 }
