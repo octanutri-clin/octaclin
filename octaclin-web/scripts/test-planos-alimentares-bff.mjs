@@ -27,6 +27,7 @@ const arquivos = [
   'app/api/planos-alimentares/grupos-substituicoes-administracao/[grupoId]/route.ts',
   'app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/previa-micronutrientes/route.ts',
   'app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/previa-micronutrientes/confirmar/route.ts',
+  'app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/cenarios/route.ts',
   'scripts/planos-alimentares-bff.spec.ts',
   'lib/ativacao-plano.ts',
   'app/api/pacientes/[id]/planos-alimentares/[planoId]/ativacao/route.ts',

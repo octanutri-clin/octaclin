@@ -3,7 +3,9 @@ import { RegistroAnaliseFactual } from './registro-analise-factual';
 import { fonteRegistroRascunho } from '@/lib/registro-analise-factual';
 
 import { PreviaReceitaPlano } from './previa-receita-plano';
-import { PreviaAlteracaoAlimentar } from './previa-alteracao-alimentar';
+import { PreviaAlteracaoAlimentar, type ResultadoAdicionarCenario } from './previa-alteracao-alimentar';
+import { ComparacaoCenariosRascunho, type CenarioDefinido } from './comparacao-cenarios-rascunho';
+import { LIMITE_CENARIOS_RASCUNHO, type OperacaoCenario } from '@/lib/cenarios-rascunho';
 import { confirmarPreviaMicronutrientesPlano, type PedidoPreviaMicronutrientes, type PedidoOperacaoPrevia } from '@/lib/previa-micronutrientes-plano';
 
 import { type ReactNode, type Dispatch, type SetStateAction, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -1678,6 +1680,8 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   const [operacao, setOperacao] = useState<string | null>(null);
   // FOOD06 P4-2b: diálogo de conferência (null = fechado). Só em memória; nada vai para o navegador.
   const [conferencia, setConferencia] = useState<{ reabertura: ReaberturaConferencia | null } | null>(null);
+  // FOOD06 M12-2: cenários só em memória, presos ao paciente, plano e rascunho; nada vai para o navegador.
+  const [cenariosEstado, setCenariosEstado] = useState<{ dono: string; lista: CenarioDefinido[] }>({ dono: '', lista: [] });
   const [ativacaoNaoConfirmada, setAtivacaoNaoConfirmada] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
@@ -2131,6 +2135,26 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
     setProjecaoPaciente(null);
   }
 
+  const donoCenarios = plano?.draft ? `${pacienteId}:${plano.id}:${plano.draft.id}` : '';
+  // Trocar de plano ou de rascunho descarta os cenários; o recarregamento (dono vazio por instantes) os preserva.
+  if (donoCenarios && cenariosEstado.dono && cenariosEstado.dono !== donoCenarios) setCenariosEstado({ dono: '', lista: [] });
+  const cenarios = donoCenarios && cenariosEstado.dono === donoCenarios ? cenariosEstado.lista : [];
+  const cenariosCheios = cenarios.length >= LIMITE_CENARIOS_RASCUNHO;
+  function adicionarCenario(operacao: OperacaoCenario, literal: string): ResultadoAdicionarCenario {
+    if (!donoCenarios) return { ok: false, motivo: 'Abra um rascunho calculável antes de montar cenários.' };
+    if (cenariosCheios) return { ok: false, motivo: 'Limite de três cenários atingido. Remova um cenário para adicionar outro.' };
+    if (cenarios.some((c) => JSON.stringify(c.operacao) === JSON.stringify(operacao))) return { ok: false, motivo: 'Este cenário já foi adicionado.' };
+    const usados = new Set(cenarios.map((c) => c.rotulo));
+    let numero = 1;
+    while (usados.has(`Alternativa ${numero}`)) numero += 1;
+    const rotulo = `Alternativa ${numero}`;
+    const novo: CenarioDefinido = { chave: `cenario-${numero}-${Date.now().toString(36)}`, rotulo, literal, operacao };
+    setCenariosEstado({ dono: donoCenarios, lista: [...cenarios, novo] });
+    return { ok: true, rotulo };
+  }
+  function removerCenario(chave: string) {
+    setCenariosEstado((atual) => ({ dono: atual.dono, lista: atual.lista.filter((c) => c.chave !== chave) }));
+  }
   function conferirBasePrevia(p:Pick<PedidoPreviaMicronutrientes,'rascunhoIdEsperado'|'rascunhoRevisaoEsperada'>, operacaoPermitida?:Promise<void>) {
     const c=coordenadorEdicaoRef.current,operacaoAtual=operacaoRascunhoRef.current;
     return Boolean(contextoEdicaoAtualRef.current===contextoEdicao&&(!operacaoAtual||operacaoAtual===operacaoPermitida)&&permiteEscreverRascunho()&&posseEdicaoRef.current&&c&&!c.estado.alterado&&c.estado.status==='salvo'&&c.estado.precondicao.rascunhoIdEsperado===p.rascunhoIdEsperado&&c.estado.precondicao.rascunhoRevisaoEsperada===p.rascunhoRevisaoEsperada&&pacienteAtualRef.current===pacienteId&&planoAtualRef.current?.id===plano?.id);
@@ -2832,6 +2856,24 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                   coordenadorEdicaoRef.current?.configurar({ suspenso: copiaEmAndamento });
                 }} className="grid gap-4 pb-16 lg:pb-0">
                   {(() => {const fonte=fonteRegistroRascunho(plano);return <RegistroAnaliseFactual key={`registro-factual:${pacienteId}:${plano.id}:${plano.draft!.id}`} pacienteId={pacienteId} planos={fonte?[fonte]:[]} contexto={JSON.stringify([contextoEdicao,fonte,alterado,estadoAutosave,edicaoEntreAbas.podeEditar])} permitido={!!fonte&&edicaoEntreAbas.podeEditar&&!alterado&&estadoAutosave==='salvo'&&!operacao&&!copiaEmAndamento} aoSalvar={()=>setSucesso('Análise do rascunho salva para comparação no histórico de micronutrientes.')} aoInvalidar={status=>invalidarBasePrevia(status,{rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0})}/>;})()}
+                  {plano.draft?.edicaoEstado === 'materializada' && cenarios.length ? <ComparacaoCenariosRascunho
+                    key={`cenarios:${donoCenarios}`}
+                    pacienteId={pacienteId} planoId={plano.id} cenarios={cenarios}
+                    base={{ rascunhoIdEsperado: plano.draft.id, rascunhoRevisaoEsperada: plano.draft.rascunhoRevisao ?? 0, ativacaoRevisaoEsperada: plano.ativacaoRevisao ?? 0 }}
+                    bloqueio={!edicaoEntreAbas.podeEditar ? 'Retome a edição nesta aba antes de comparar.' : alterado || estadoAutosave !== 'salvo' ? 'Salve e confira as alterações do rascunho antes de comparar.' : operacao && operacao !== 'confirmando-previa' ? 'Aguarde a operação atual antes de comparar.' : undefined}
+                    conferirBase={() => conferirBasePrevia({ rascunhoIdEsperado: plano.draft!.id, rascunhoRevisaoEsperada: plano.draft!.rascunhoRevisao ?? 0 })}
+                    aoRemover={removerCenario}
+                    aoAtualizar={(atualizar) => setCenariosEstado((atual) => ({ dono: atual.dono, lista: atualizar(atual.lista) }))}
+                    aoAplicar={async (cenario, fingerprint, signal) => {
+                      const salvo = await confirmarPreviaEditor({ rascunhoIdEsperado: plano.draft!.id, rascunhoRevisaoEsperada: plano.draft!.rascunhoRevisao ?? 0, ativacaoRevisaoEsperada: plano.ativacaoRevisao ?? 0, operacao: cenario.operacao } as PedidoOperacaoPrevia, fingerprint, signal);
+                      if (salvo) {
+                        removerCenario(cenario.chave);
+                        setSucesso(`${cenario.rotulo} aplicada ao rascunho. Os demais cenários ficaram desatualizados; recalcule antes de aplicar outro. A publicação permanece separada.`);
+                      }
+                      return salvo;
+                    }}
+                    aoInvalidar={(status) => invalidarBasePrevia(status, { rascunhoIdEsperado: plano.draft!.id, rascunhoRevisaoEsperada: plano.draft!.rascunhoRevisao ?? 0 })}
+                  /> : null}
                   {plano.draft.apresentacaoEstado === 'indisponivel' ? (
                     <div role="alert" className="rounded-md border border-alerta-borda bg-alerta-suave p-4 text-sm text-alerta-forte">
                       A configuração de exibição salva não pode ser lida. Revise as opções abaixo e salve novamente para reconferir esta versão antes de revisar ou publicar.
@@ -2977,6 +3019,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                       pedido={{rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0,ativacaoRevisaoEsperada:plano.ativacaoRevisao??0,operacao:{tipo:'inserir_receita',refeicaoChave:receita.refeicaoChave,receitaId:receita.receitaId,receitaVersaoEsperada:receita.versao,porcoesDesejadas:receita.porcoes}}}
                       conferirBase={()=>conferirBasePrevia({rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0})}
                       aoConfirmar={confirmarPreviaEditor} aoInvalidar={status=>invalidarBasePrevia(status,{rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0})}
+                      aoAdicionarCenario={adicionarCenario} cenariosCheios={cenariosCheios}
                       {...eventos}/>:undefined}
                     validarAntesDeSalvar={(chaveRefeicao) => validarMicronutrientesFormulario(formularioAtualRef.current, chaveRefeicao)}
                     refeicoes={() => formulario.refeicoes.map((refeicao) => ({
@@ -3111,6 +3154,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                                 pedido={{rascunhoIdEsperado:plano.draft.id,rascunhoRevisaoEsperada:plano.draft.rascunhoRevisao??0,ativacaoRevisaoEsperada:plano.ativacaoRevisao??0,operacao:{tipo:'definir_porcao_manual',refeicaoChave:refeicao.chaveCliente,itemChave:item.chaveCliente,quantidade:interpretarNumeroEdicao(item.quantidade)??0,unidade:item.unidade,porcaoGramas:interpretarNumeroEdicao(item.porcaoGramas)??0}}}
                                 conferirBase={()=>conferirBasePrevia({rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0})}
                                 aoConfirmar={confirmarPreviaEditor} aoInvalidar={status=>invalidarBasePrevia(status,{rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0})}
+                                aoAdicionarCenario={adicionarCenario} cenariosCheios={cenariosCheios}
                               />:undefined}
                               versaoId={plano.draft?.id}
                               rascunhoRevisao={plano.draft?.rascunhoRevisao}

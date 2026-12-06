@@ -166,3 +166,14 @@ NUX-A-04 (macros e maiores diferenças primeiro, micros recolhíveis). BACKLOG: 
 cenário X" no histórico (NUX-A-06, exige metadado novo e decisão do proprietário). Um subagente do runtime (nutricionista), com o
 papel fornecido como prompt, só com o brief: não independente, sem tela nem pessoas. Paciente N/A (só o editor do profissional).
 [A](reports/FOOD06-M12-A-2026-12-06/consolidado.md).
+
+## FOOD06 M12-2 — revisão B e R4 web, 2026-12-06
+
+Painel "Comparar cenários" no editor. Sem P0. Aplicados: NUX-B-1 (a falha ao aplicar aponta "Reconciliar", que preserva os cenários, e
+avisa que recarregar a página os descarta) e o R4 P3-2 (trocar de plano descarta os cenários). BACKLOG: confirmar antes de sair do editor com cenários
+(NUX-B-2, P1, decisão do proprietário), motivo de falha por
+alternativa em "Recalcular todos" (NUX-B-3, depende do backend), meta do plano sem adequação (NUX-B-4), desfazer a aplicação
+(NUX-B-5), resumo das alternativas no celular (NUX-B-6), gramas equivalentes da receita (NUX-B-7), numeração sem reutilização
+(NUX-B-8), maiores variações primeiro (NUX-B-9 = NUX-A-04), e o proxy de planos que repassa o corpo de erro do backend na resposta
+HTTP (R4 P3-1, anterior). Um subagente do runtime (nutricionista), só com o brief, e um revisor R4 do mesmo modelo: não
+independentes, sem tela nem pessoas. Paciente N/A. [B](reports/FOOD06-M12-2-B-2026-12-06/consolidado.md).

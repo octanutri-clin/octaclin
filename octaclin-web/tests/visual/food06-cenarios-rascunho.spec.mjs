@@ -1,0 +1,186 @@
+import { test,expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import {prepararPrevia,previaFactual} from './fixtures/food06-previa.mjs';
+import {prepararReceitaPrevia,abrirReceita,receitaId} from './fixtures/food06-receita-previa.mjs';
+
+/** Resposta sintética da comparação: energia e macros iguais ao peso proposto (original 100 g). */
+function respostaCenarios(p){
+ const alternativas=p.alternativas.map((a,indice)=>{
+  const op=a.operacoes[0],gramas=op.tipo==='inserir_receita'?100+op.porcoesDesejadas*100:op.porcaoGramas;
+  const f=previaFactual({...p,operacao:{...op,porcaoGramas:gramas}});
+  return {indice,fingerprint:String(gramas).padStart(64,'0'),...f.comparacao.depois,diferencas:f.comparacao.diferencas,incompatibilidades:[]};
+ });
+ const base=previaFactual({...p,operacao:{porcaoGramas:100}});
+ return {schemaVersao:1,motorVersao:'food06-cenarios-api-v1',natureza:'simulacao_nao_gravada',escopo:'rascunho_refeicoes_ativas',rascunhoId:p.rascunhoIdEsperado,rascunhoRevisao:p.rascunhoRevisaoEsperada,ativacaoRevisao:p.ativacaoRevisaoEsperada,
+  original:base.comparacao.antes,alternativas,referencias:{estado:'indisponivel',motivo:'referencias_nao_habilitadas'},ajuda:base.ajuda,avisos:['fontes_resolvidas_como_no_salvamento']};
+}
+async function preparar(page){
+ const c=await prepararPrevia(page);const cenarios=[];let falha=0;
+ await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),r=>{
+  const p=r.request().postDataJSON();cenarios.push(p);
+  if(falha)return r.fulfill({status:falha,json:{message:'CANARIO_PRIVADO'}});
+  return r.fulfill({status:200,json:respostaCenarios(p)});
+ });
+ return {...c,cenarios,falharCenarios:s=>{falha=s;}};
+}
+async function adicionar(page,gramas){
+ await page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true}).click();
+ const modal=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
+ await modal.getByLabel('Peso proposto (g)',{exact:true}).fill(String(gramas));
+ await modal.getByLabel('Quantidade proposta',{exact:true}).fill(String(gramas/100).replace('.',','));
+ await modal.getByRole('button',{name:'Adicionar como cenário',exact:true}).click();
+ await expect(modal.getByRole('status').filter({hasText:'Cenário adicionado'})).toBeVisible();
+ await modal.getByRole('button',{name:'Cancelar',exact:true}).click();await expect(modal).toHaveCount(0);
+}
+const painel=page=>page.getByRole('region',{name:'Comparar cenários',exact:true});
+
+test('M12-2 compara cenários lado a lado sem gravar, com operação literal e micros recolhidos',async({page},testInfo)=>{
+ const c=await preparar(page);
+ await adicionar(page,150);await adicionar(page,200);
+ const p=painel(page);
+ await expect(p).toContainText('Almoço sintético: Alimento sintético 100 g → 150 g');
+ await expect(p).toContainText('Almoço sintético: Alimento sintético 100 g → 200 g');
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ const energia=p.getByRole('row',{name:/^Energia/});
+ await expect(energia).toContainText('100');
+ if(!testInfo.project.name.includes('mobile')){await expect(energia).toContainText('+50');await expect(energia).toContainText('+100');}
+ await expect(p.getByRole('row',{name:/^Ferro/})).toBeHidden();
+ await p.getByText('Micronutrientes',{exact:false}).first().click();
+ await expect(p.getByRole('row',{name:/^Ferro/})).toBeVisible();
+ expect(c.cenarios).toHaveLength(1);
+ expect(c.cenarios[0].alternativas.map(a=>a.operacoes[0].porcaoGramas)).toEqual([150,200]);
+ expect(Object.keys(c.cenarios[0]).sort()).toEqual(['alternativas','ativacaoRevisaoEsperada','rascunhoIdEsperado','rascunhoRevisaoEsperada']);
+ expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
+ await p.screenshot({path:testInfo.outputPath('food06-m12-cenarios.png')});
+ expect((await new AxeBuilder({page}).include('[aria-label="Comparar cenários"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);
+ const ids=await page.locator('[id]').evaluateAll(n=>n.map(e=>e.id));expect(new Set(ids).size).toBe(ids.length);
+ const armazenado=await page.evaluate(()=>JSON.stringify({...localStorage})+JSON.stringify({...sessionStorage}));expect(armazenado).not.toContain('150');
+ const persistente=await page.evaluate(async()=>({bancos:(await indexedDB.databases?.()??[]).map(b=>b.name),caches:await caches.keys()}));
+ expect(JSON.stringify(persistente)).not.toMatch(/cenario|150/i);
+});
+
+test('M12-2 aplicar usa a confirmação M04 com o fingerprint da alternativa e desatualiza as demais',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);await adicionar(page,200);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Alternativa 2 ao rascunho',exact:true}).click();
+ await expect.poll(()=>c.confirmacoes.length).toBe(1);
+ expect(c.confirmacoes[0]).toMatchObject({rascunhoRevisaoEsperada:1,fingerprintEsperado:'200'.padStart(64,'0'),operacao:{tipo:'definir_porcao_manual',porcaoGramas:200}});
+ await expect(p).not.toContainText('100 g → 200 g');
+ await expect(p).toContainText('desatualizad');
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
+ await p.getByRole('button',{name:'Recalcular todos',exact:true}).click();
+ await expect.poll(()=>c.cenarios.length).toBe(2);expect(c.cenarios[1].rascunhoRevisaoEsperada).toBe(2);
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeEnabled();
+ expect(c.saves).toHaveLength(0);
+});
+
+test('M12-2 editar outro campo desatualiza e bloqueia aplicar até recalcular',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeEnabled();
+ await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
+ await expect(p).toContainText('desatualizad');
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
+ expect(c.confirmacoes).toHaveLength(0);
+});
+
+test('M12-2 conflito mostra mensagem e recalcula só o cenário escolhido, sem eco do backend',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);await adicionar(page,200);
+ const p=painel(page);c.falharCenarios(409);
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByRole('alert')).toContainText('O rascunho ou um dos itens mudou');
+ await expect(page.locator('body')).not.toContainText('CANARIO_PRIVADO');
+ c.falharCenarios(0);
+ await p.getByRole('button',{name:'Recalcular este cenário: Alternativa 2',exact:true}).click();
+ await expect.poll(()=>c.cenarios.length).toBe(2);
+ expect(c.cenarios[1].alternativas.map(a=>a.operacoes[0].porcaoGramas)).toEqual([200]);
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 2 ao rascunho',exact:true})).toBeEnabled();
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
+});
+
+test('M12-2 limite de três cenários e remoção',async({page})=>{
+ await preparar(page);
+ for(const g of [110,120,130])await adicionar(page,g);
+ await page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true}).click();
+ const modal=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
+ await expect(modal.getByRole('button',{name:'Adicionar como cenário',exact:true})).toBeDisabled();
+ await expect(modal).toContainText('Limite de três cenários');
+ await modal.getByRole('button',{name:'Cancelar',exact:true}).click();
+ const p=painel(page);
+ await p.getByRole('button',{name:'Remover Alternativa 2',exact:true}).click();
+ await expect(p).not.toContainText('100 g → 120 g');
+ await expect(p).toContainText('100 g → 130 g');
+});
+
+test('M12-2 no celular mostra o original e uma alternativa por vez',async({page},testInfo)=>{
+ test.skip(!testInfo.project.name.includes('mobile'),'Somente no projeto móvel');
+ await preparar(page);
+ await adicionar(page,150);await adicionar(page,200);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ const energia=p.getByRole('row',{name:/^Energia/});
+ await expect(energia.getByText('+50',{exact:false})).toBeVisible();await expect(energia.getByText('+100',{exact:false})).toBeHidden();
+ await p.getByLabel('Alternativa exibida',{exact:true}).selectOption({label:'Alternativa 2'});
+ await expect(energia.getByText('+100',{exact:false})).toBeVisible();await expect(energia.getByText('+50',{exact:false})).toBeHidden();
+ const largura=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth);expect(largura).toBe(true);
+});
+
+test('M12-2 receita entra como cenário pela conferência da inserção, sem gravar',async({page})=>{
+ const c=await prepararReceitaPrevia(page);const cenarios=[];
+ await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),r=>{const p=r.request().postDataJSON();cenarios.push(p);return r.fulfill({status:200,json:respostaCenarios(p)});});
+ const modal=await abrirReceita(page);
+ await modal.getByRole('button',{name:'Adicionar como cenário',exact:true}).click();
+ await expect(modal.getByRole('status').filter({hasText:'Cenário adicionado: Alternativa 1'})).toBeVisible();
+ await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);
+ const p=painel(page);
+ await expect(p).toContainText('Almoço sintético: + Receita sintética M04, 1,5 porções');
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByRole('row',{name:/^Energia/})).toContainText('+150');
+ expect(cenarios[0].alternativas[0].operacoes[0]).toEqual({tipo:'inserir_receita',refeicaoChave:'r-sintetica',receitaId,receitaVersaoEsperada:3,porcoesDesejadas:1.5});
+ expect(c.confirmacoes).toHaveLength(0);expect(c.saves).toHaveLength(0);expect(c.detalhe.draft.documentoEdicao.refeicoes[0].itens).toHaveLength(1);
+});
+
+test('M12-2 recusa cenário repetido sem duplicar a lista',async({page})=>{
+ await preparar(page);await adicionar(page,150);
+ await page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true}).click();
+ const modal=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
+ await modal.getByLabel('Peso proposto (g)',{exact:true}).fill('150');await modal.getByLabel('Quantidade proposta',{exact:true}).fill('1,5');
+ await modal.getByRole('button',{name:'Adicionar como cenário',exact:true}).click();
+ await expect(modal.getByRole('alert')).toContainText('Este cenário já foi adicionado.');
+ await modal.getByRole('button',{name:'Cancelar',exact:true}).click();
+ await expect(painel(page).getByRole('listitem').filter({hasText:'100 g → 150 g'})).toHaveCount(1);
+});
+
+test('M12-2 falha ao aplicar mantém os cenários, explica a consequência e permite recalcular',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);await adicionar(page,200);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ c.falhar(409);
+ await p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true}).click();
+ await expect(p.getByRole('alert')).toContainText('Os cenários continuam na lista');
+ await expect(page.locator('body')).not.toContainText('CANARIO_PRIVADO');
+ await expect(p).toContainText('100 g → 150 g');await expect(p).toContainText('100 g → 200 g');
+ await expect(p.getByRole('alert')).toContainText('Reconciliar');
+ c.falhar(0);
+ await page.getByRole('button',{name:'Reconciliar',exact:true}).click();
+ await page.getByRole('button',{name:'Descartar e recarregar',exact:true}).click();
+ await expect(p).toContainText('100 g → 150 g');await expect(p).toContainText('100 g → 200 g');
+ await expect(p).toContainText('Retome a edição nesta aba');
+ await page.getByRole('button',{name:'Editar nesta aba',exact:true}).click();
+ await p.getByRole('button',{name:'Recalcular este cenário: Alternativa 1',exact:true}).click();
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeEnabled();
+ expect(c.saves).toHaveLength(0);
+});
+
+test('M12-2 403 no cálculo mostra falha genérica, sem eco do backend e sem permitir aplicar',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);
+ const p=page.getByRole('region',{name:'Comparar cenários',exact:true});c.falharCenarios(403);
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(page.getByText('Não foi possível comparar os cenários',{exact:false}).first()).toBeVisible();
+ await expect(page.locator('body')).not.toContainText('CANARIO_PRIVADO');
+ await expect(page.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toHaveCount(0).catch(async()=>{await expect(page.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();});
+ expect(c.confirmacoes).toHaveLength(0);expect(c.saves).toHaveLength(0);
+});

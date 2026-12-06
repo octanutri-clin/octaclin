@@ -3,18 +3,29 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Botao} from '@/components/ui/botao';
 import {preverMicronutrientesPlano,type PedidoPreviaReceita,type PreviaMicronutrientes} from '@/lib/previa-micronutrientes-plano';
 import {ComparacaoPreviaAlimentar} from './comparacao-previa-alimentar';
+import type {OperacaoCenario} from '@/lib/cenarios-rascunho';
+import type {ResultadoAdicionarCenario} from './previa-alteracao-alimentar';
 interface Props {
  pacienteId:string;planoId:string;contexto:string;receitaNome:string;refeicaoNome:string;pedido:PedidoPreviaReceita;
  podeEditar:boolean;bloqueio?:string;conferirBase:()=>boolean;
  aoConfirmar:(p:PedidoPreviaReceita,fingerprint:string,signal:AbortSignal)=>Promise<boolean>;
- aoInvalidar:(status:number)=>void;aoAtivar:(ativo:boolean)=>void;aoConfirmando:(confirmando:boolean)=>void;aoConcluir:()=>void;
+ aoInvalidar:(status:number)=>void;
+ aoAdicionarCenario?:(operacao:OperacaoCenario,literal:string)=>ResultadoAdicionarCenario;cenariosCheios?:boolean;
+ aoAtivar:(ativo:boolean)=>void;aoConfirmando:(confirmando:boolean)=>void;aoConcluir:()=>void;
 }
-export function PreviaReceitaPlano({pacienteId,planoId,contexto,receitaNome,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAtivar,aoConfirmando,aoConcluir}:Props){
- const [dados,setDados]=useState<PreviaMicronutrientes|null>(null),[erro,setErro]=useState<string|null>(null),[ocupado,setOcupado]=useState<'previa'|'confirmando'|null>(null);
+export function PreviaReceitaPlano({pacienteId,planoId,contexto,receitaNome,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios,aoAtivar,aoConfirmando,aoConcluir}:Props){
+ const [dados,setDados]=useState<PreviaMicronutrientes|null>(null),[erro,setErro]=useState<string|null>(null),[cenarioAdicionado,setCenarioAdicionado]=useState<string|null>(null),[ocupado,setOcupado]=useState<'previa'|'confirmando'|null>(null);
  const controle=useRef<AbortController|null>(null),geracao=useRef(0),podeRef=useRef(podeEditar);
  useLayoutEffect(()=>{podeRef.current=podeEditar;});
  useEffect(()=>()=>{geracao.current++;controle.current?.abort();},[contexto]);
  function descartar(){if(ocupado==='confirmando')return;geracao.current++;controle.current?.abort();controle.current=null;setDados(null);setErro(null);setOcupado(null);aoAtivar(false);}
+ function adicionarCenario(){
+  if(!aoAdicionarCenario||cenariosCheios||ocupado||bloqueio||!podeRef.current)return;
+  setErro(null);setCenarioAdicionado(null);
+  const literal=`${refeicaoNome}: + ${receitaNome}, ${new Intl.NumberFormat('pt-BR',{maximumFractionDigits:3}).format(pedido.operacao.porcoesDesejadas)} ${pedido.operacao.porcoesDesejadas===1?'porção':'porções'}`;
+  const r=aoAdicionarCenario(pedido.operacao,literal);
+  if(r.ok)setCenarioAdicionado(`Cenário adicionado: ${r.rotulo}. Compare no painel “Comparar cenários” do editor.`);else setErro(r.motivo);
+ }
  async function calcular(){
   if(ocupado||bloqueio||!podeRef.current||!conferirBase())return;
   const c=new AbortController();controle.current?.abort();controle.current=c;const seq=++geracao.current;
@@ -37,7 +48,12 @@ export function PreviaReceitaPlano({pacienteId,planoId,contexto,receitaNome,refe
   <p className="text-xs text-texto-suave">A comparação acrescenta a receita uma vez às refeições ativas. A biblioteca é preservada; a publicação exige outra confirmação.</p>
   {bloqueio?<p role="status" className="text-sm">{bloqueio}</p>:null}
   {!podeEditar?<p role="status" className="text-sm">Retome a edição nesta aba antes de simular.</p>:null}
-  <Botao type="button" variante="secundario" onClick={()=>void calcular()} disabled={!podeEditar||Boolean(bloqueio)||Boolean(ocupado)}>Calcular impacto no rascunho</Botao>
+  <div className="flex flex-wrap gap-2">
+   <Botao type="button" variante="secundario" onClick={()=>void calcular()} disabled={!podeEditar||Boolean(bloqueio)||Boolean(ocupado)}>Calcular impacto no rascunho</Botao>
+   {aoAdicionarCenario?<Botao type="button" variante="secundario" onClick={adicionarCenario} disabled={!podeEditar||Boolean(bloqueio)||Boolean(ocupado)||cenariosCheios}>Adicionar como cenário</Botao>:null}
+  </div>
+  {aoAdicionarCenario&&cenariosCheios?<p className="text-xs text-texto-suave">Limite de três cenários atingido. Remova um cenário no painel “Comparar cenários” para adicionar outro.</p>:null}
+  {cenarioAdicionado?<p role="status" className="text-sm">{cenarioAdicionado}</p>:null}
   {ocupado?<p role="status">{ocupado==='previa'?'Calculando impacto…':'Confirmando a inserção. Aguarde antes de sair.'}</p>:null}
   {erro?<p role="alert" className="text-sm">{erro}</p>:null}
   {dados&&!bloqueio&&podeEditar?<><ComparacaoPreviaAlimentar dados={dados}/><Botao type="button" onClick={()=>void confirmar()} disabled={Boolean(ocupado)}>Confirmar impacto e inserir no rascunho</Botao></>:null}

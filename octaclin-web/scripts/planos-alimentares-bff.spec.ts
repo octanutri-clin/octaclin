@@ -7,6 +7,7 @@ import { POST as consultarFactual } from '../app/api/pacientes/[id]/planos-alime
 import { POST as compararFactuais } from '../app/api/pacientes/[id]/planos-alimentares/analises-factuais/comparar/route';
 import { POST as previaMicros } from '../app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/previa-micronutrientes/route';
 import { POST as confirmarMicros } from '../app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/previa-micronutrientes/confirmar/route';
+import { POST as cenariosRascunho } from '../app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/cenarios/route';
 import { POST as detalharMicronutrientesFood06 } from '../app/api/pacientes/[id]/planos-alimentares/analise-micronutrientes/contribuicoes/route';
 import { POST as analisarMicronutrientesFood06 } from '../app/api/pacientes/[id]/planos-alimentares/analise-micronutrientes/route';
 import { preverEquivalenciasPlano, obterPreferenciasEquivalencia, salvarPreferenciasEquivalencia } from '../lib/equivalencias-plano-api';
@@ -1546,6 +1547,25 @@ test('FOOD06 detalhe BFF preserva conflito sem retry automático', async () => {
     const r=await detalharMicronutrientesFood06(new Request('http://localhost/api/analise',{method:'POST',body:'{"selecoes":[]}'}),{params:Promise.resolve({id:'paciente-1'})});
     assert.equal(r.status,409);assert.equal(chamadas,1);assert.equal(r.headers.get('Cache-Control'),'private, no-store');
   } finally {restaurarFetch(original);}
+});
+
+test('FOOD06 M12-2 cenários: destino, encode, corpo, autorização, no-store e limite de corpo',async()=>{
+ __setCookies(cookiesSessaoValida(['planos_alimentares.gerenciar']));
+ const original=global.fetch;let url='',corpo:unknown,cache:unknown,chamadas=0;
+ global.fetch=(async(input,init)=>{chamadas++;url=String(input);corpo=init?.body;cache=init?.cache;return Response.json({schemaVersao:1});}) as typeof global.fetch;
+ try{
+  const r=await cenariosRascunho(new Request('http://localhost/api/cenarios',{method:'POST',body:'{"alternativas":"sintetica"}'}),{params:Promise.resolve({id:'paciente/1',planoId:'plano/2'})});
+  assert.equal(r.status,200);assert.ok(url.endsWith('/pacientes/paciente%2F1/planos-alimentares/plano%2F2/rascunho/cenarios'));
+  assert.equal(corpo,'{"alternativas":"sintetica"}');assert.equal(cache,'no-store');assert.match(r.headers.get('Cache-Control')??'',/no-store/);
+  chamadas=0;
+  const grande=await cenariosRascunho(new Request('http://localhost/api/cenarios',{method:'POST',body:'é'.repeat(8193)}),{params:Promise.resolve({id:'paciente',planoId:'plano'})});
+  assert.equal(grande.status,413);assert.equal(chamadas,0);assert.match(grande.headers.get('Cache-Control')??'',/no-store/);
+  __setCookies(cookiesSessaoValida(['planos_alimentares.ler']));
+  assert.equal((await cenariosRascunho(new Request('http://localhost/api/cenarios',{method:'POST',body:'{}'}),{params:Promise.resolve({id:'paciente',planoId:'plano'})})).status,403);
+  __clearCookies();
+  assert.equal((await cenariosRascunho(new Request('http://localhost/api/cenarios',{method:'POST',body:'{}'}),{params:Promise.resolve({id:'paciente',planoId:'plano'})})).status,401);
+  assert.equal(chamadas,0);
+ }finally{restaurarFetch(original);__clearCookies();}
 });
 
 for (const [nome,rota,sufixo] of [['prévia',previaMicros,''],['confirmação',confirmarMicros,'/confirmar']] as const) {
