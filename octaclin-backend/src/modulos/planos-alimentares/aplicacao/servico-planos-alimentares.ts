@@ -231,6 +231,9 @@ export class ServicoPlanosAlimentares {
         preparadas.push(await this.prepararPreviaMicronutrientes(gerenciador, tenantId, pacienteId, planoId, usuario, { ...base, operacao: alternativa.operacoes[0] }, false));
       }
       const [primeira] = preparadas;
+      // Mesma transação e mesmo lock: todas as alternativas partem do mesmo rascunho salvo. Conferido por defesa.
+      const original = JSON.stringify(primeira.antes);
+      if (preparadas.some(p => JSON.stringify(p.antes) !== original)) throw new ConflictException('Operação indisponível ou concorrente.');
       let resultado: ReturnType<typeof compararCenarios>;
       try {
         // Cada estado é o plano inteiro (refeições ativas do rascunho), por isso todos têm o mesmo escopo.
