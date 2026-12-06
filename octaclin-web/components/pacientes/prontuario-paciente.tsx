@@ -1685,6 +1685,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           aoMudarSelecoesCalculo={setSelecoesCalculo}
           aoAlterarRascunho={setPlanoAlimentarNaoSalvo}
           aoRegistrarSalvamentoRascunho={registrarSalvamentoRascunho}
+          conferirRestricoes={areaRestricoesDisponivel}
         />
       ) : null}
 

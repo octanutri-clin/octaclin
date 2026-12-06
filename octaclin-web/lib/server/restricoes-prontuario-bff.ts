@@ -21,6 +21,7 @@ import {
   projetarSolicitacoesProntuario,
   type EstadoFinalSolicitacao,
 } from "../restricoes-solicitacoes";
+import { projetarConferenciaPublicacao } from "../restricoes-conferencia";
 import { restricoesClinicasHabilitadasNaWeb } from "./funcionalidades-web-bff";
 import { UUID_RESTRICOES, erroRestricoes, exigirCorpoVazio, repassarRestricoes } from "./restricoes-bff-comum";
 
@@ -156,3 +157,10 @@ export async function tratarDecidirSolicitacao(request: Request, pacienteId: str
   return paciente(request, pacienteId, "", `solicitacoes/${encodeURIComponent(id)}/decidir`, ESCREVER, montar,
     (v) => projetarAcaoSolicitacao(v, id, enviada, esperado));
 }
+
+/**
+ * P4-2b: conferência das restrições na publicação do plano. Permissão grossa igual à guarda do backend (ler + gerenciar planos).
+ * Papel Professional, carteira, concessão e escopo são do backend, sob lock; a resposta é projetada por allowlist.
+ */
+export const tratarConferenciaPublicacao = (request: Request, pacienteId: string) =>
+  paciente(request, pacienteId, "", "conferencia-publicacao", ["pacientes.ler", "planos_alimentares.gerenciar"], exigirCorpoVazio, projetarConferenciaPublicacao);

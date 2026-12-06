@@ -137,3 +137,14 @@ Conferência das restrições antes de gravar o plano. Sem P0. Os quatro P1 muda
 (NUX-A2, decisão do proprietário), quem não vê todas as restrições clínicas fica bloqueado (NUX-A1), a restrição nova aparece em
 destaque (NUX-A3, P4-2b) e a receita mostra os ingredientes na prévia (NUX-A4, P4-2c). Escolhas como linha informativa (NUX-A9)
 incluídas por decisão do proprietário. [Relatório e decisões](reports/FOOD06-P4-2-A-2026-12-04/consolidado.md).
+
+## FOOD06 P4-2b — revisão B, 2026-12-05
+
+Diálogo de conferência na publicação. Sem P0. P1 condicional (NUX-B1, pendências sem clínica confirmada) aplicado e provado no
+Playwright. Aplicados: NUX-B2 (rótulo com a contagem de clínicas), B3 ("Antes:" e removidas), B4 (foco e "não foi publicado"), B5
+(rascunho salvo e quem pode publicar). Cobertos: B7 (revisão do rascunho conferida pelo backend antes da conferência), B8 (sucesso
+neutro). BACKLOG: aviso antecipado no editor quando o usuário não poderá publicar (NUX-B5, decisão do proprietário), atalho para a
+aba Restrições preservando o rascunho (NUX-B6), registro visível de quem conferiu (pergunta de produto), discriminar no backend o
+409 de "lista mudou" do 409 de rascunho (R4 BAIXA 1). Um subagente do runtime (nutricionista), com o papel fornecido como prompt, só
+com o brief: não independente, sem tela nem pessoas. Paciente N/A (diálogo só do profissional).
+[B](reports/FOOD06-P4-2-B-2026-12-05/consolidado.md).
