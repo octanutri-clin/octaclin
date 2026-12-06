@@ -8,21 +8,27 @@ import {preverMicronutrientesPlano,type PedidoPreviaMicronutrientes,type PreviaM
 import {ConsultaTeorCatalogo} from './consulta-teor-catalogo';
 import {CAMPOS_MICRONUTRIENTES_PLANO} from '@/lib/micronutrientes-plano';
 import {ComparacaoPreviaAlimentar} from './comparacao-previa-alimentar';
+import type {OperacaoCenario} from '@/lib/cenarios-rascunho';
+/** Resultado de "Adicionar como cenário": rótulo dado pelo editor ou motivo da recusa. */
+export type ResultadoAdicionarCenario={ok:true;rotulo:string}|{ok:false;motivo:string};
 interface Props {
  pacienteId:string;planoId:string;contexto:string;descricao:string;refeicaoNome:string;
  pedido:PedidoPreviaMicronutrientes;podeEditar:boolean;bloqueio?:string;
  conferirBase:()=>boolean;
  aoConfirmar:(p:PedidoPreviaMicronutrientes,fingerprint:string,signal:AbortSignal)=>Promise<boolean>;
  aoInvalidar:(status:number)=>void;
+ /** M12-2: entrada para a comparação de cenários; ausente, o botão não aparece. */
+ aoAdicionarCenario?:(operacao:OperacaoCenario,literal:string)=>ResultadoAdicionarCenario;
+ cenariosCheios?:boolean;
 }
 function numero(v:string){return /^\d+(?:[.,]\d{1,3})?$/.test(v.trim())?Number(v.trim().replace(',','.')):NaN;}
-export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar}:Props){
+export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios}:Props){
  const id=useId();
  const [aberto,setAberto]=useState(false),[tipo,setTipo]=useState<'definir_porcao_manual'|'substituir_catalogo'>('definir_porcao_manual');
  const [gramas,setGramas]=useState(String(pedido.operacao.porcaoGramas).replace('.',',')),[quantidade,setQuantidade]=useState(String(pedido.operacao.quantidade).replace('.',',')),[unidade,setUnidade]=useState(pedido.operacao.unidade);
  const [busca,setBusca]=useState(''),[resultados,setResultados]=useState<AlimentoComposicaoApi[]>([]),[alimento,setAlimento]=useState<Pick<AlimentoComposicaoApi,'id'|'nome'|'preparacao'>|null>(null);
  const [origemConsulta,setOrigemConsulta]=useState<{fonte:string;nutriente:string;porcao:number}|null>(null);
- const [previa,setPrevia]=useState<{dados:PreviaMicronutrientes;pedido:PedidoPreviaMicronutrientes}|null>(null),[erro,setErro]=useState<string|null>(null),[ocupado,setOcupado]=useState<'previa'|'confirmando'|null>(null);
+ const [previa,setPrevia]=useState<{dados:PreviaMicronutrientes;pedido:PedidoPreviaMicronutrientes}|null>(null),[erro,setErro]=useState<string|null>(null),[cenarioAdicionado,setCenarioAdicionado]=useState<string|null>(null),[ocupado,setOcupado]=useState<'previa'|'confirmando'|null>(null);
  const controle=useRef<AbortController|null>(null),geracao=useRef(0),pesoPropostoRef=useRef<HTMLInputElement|null>(null);
  const podeRef=useRef(podeEditar);useLayoutEffect(()=>{podeRef.current=podeEditar;});
  function invalidar(){geracao.current++;controle.current?.abort();controle.current=null;setPrevia(null);setOcupado(null);}
@@ -32,13 +38,27 @@ export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,
   const c=new AbortController();const t=setTimeout(()=>{void buscarAlimentosPlanoAlimentar(pacienteId,{busca:busca.trim(),pagina:1,limite:20},c.signal).then(r=>{if(!c.signal.aborted)setResultados(r.itens);}).catch(()=>{if(!c.signal.aborted)setErro('Não foi possível consultar o catálogo.');});},350);
   return()=>{clearTimeout(t);c.abort();};
  },[aberto,tipo,busca,pacienteId]);
- function alterar(tarefa:()=>void){invalidar();setErro(null);setOrigemConsulta(null);tarefa();}
+ function alterar(tarefa:()=>void){invalidar();setErro(null);setCenarioAdicionado(null);setOrigemConsulta(null);tarefa();}
+ function montarPedido():PedidoPreviaMicronutrientes|null{
+  const q=numero(quantidade),g=numero(gramas);
+  if(!Number.isFinite(q)||!Number.isFinite(g)||q<0.001||g<0.001||q>10000||g>10000||!unidade.trim()||unidade.length>40||(tipo==='substituir_catalogo'&&!alimento)) {setErro('Informe quantidade e peso entre 0,001 e 10.000, com até três casas decimais, uma unidade e o alimento de destino.');return null;}
+  return {...pedido,operacao:{...pedido.operacao,tipo,quantidade:q,porcaoGramas:g,unidade:unidade.trim(),...(tipo==='substituir_catalogo'?{alimentoComposicaoId:alimento!.id}:{})}};
+ }
+ function adicionarCenario(){
+  if(!aoAdicionarCenario||cenariosCheios||!podeRef.current||bloqueio||ocupado)return;
+  setErro(null);setCenarioAdicionado(null);
+  const p=montarPedido();if(!p)return;
+  const f=(v:number)=>new Intl.NumberFormat('pt-BR',{maximumFractionDigits:3}).format(v);
+  const literal=p.operacao.tipo==='substituir_catalogo'
+   ?`${refeicaoNome}: ${descricao} → ${alimento!.nome}${alimento!.preparacao?` · ${alimento!.preparacao}`:''} ${f(p.operacao.porcaoGramas)} g`
+   :`${refeicaoNome}: ${descricao} ${f(pedido.operacao.porcaoGramas)} g → ${f(p.operacao.porcaoGramas)} g`;
+  const r=aoAdicionarCenario(p.operacao,literal);
+  if(r.ok)setCenarioAdicionado(`Cenário adicionado: ${r.rotulo}. Compare no painel “Comparar cenários” do editor.`);else setErro(r.motivo);
+ }
  async function calcular(){
   if(!podeRef.current||bloqueio||!conferirBase())return;
-  invalidar();setErro(null);
-  const q=numero(quantidade),g=numero(gramas);
-  if(!Number.isFinite(q)||!Number.isFinite(g)||q<0.001||g<0.001||q>10000||g>10000||!unidade.trim()||unidade.length>40||(tipo==='substituir_catalogo'&&!alimento)) {setErro('Informe quantidade e peso entre 0,001 e 10.000, com até três casas decimais, uma unidade e o alimento de destino.');return;}
-  const p:PedidoPreviaMicronutrientes={...pedido,operacao:{...pedido.operacao,tipo,quantidade:q,porcaoGramas:g,unidade:unidade.trim(),...(tipo==='substituir_catalogo'?{alimentoComposicaoId:alimento!.id}:{})}};
+  invalidar();setErro(null);setCenarioAdicionado(null);
+  const p=montarPedido();if(!p)return;
   const c=new AbortController();controle.current=c;const seq=++geracao.current;setOcupado('previa');
   try{const dados=await preverMicronutrientesPlano(pacienteId,planoId,p,c.signal);if(!c.signal.aborted&&seq===geracao.current&&podeRef.current)setPrevia({dados,pedido:p});}
   catch(e){if(!c.signal.aborted&&seq===geracao.current){setErro('Não foi possível conferir a prévia. Confira o acesso, os dados de composição, a fonte e a versão salva antes de tentar novamente.');const status=typeof e==='object'&&e?Reflect.get(e,'status'):0;if([401,403,404,409].includes(status))aoInvalidar(status);}}
@@ -80,9 +100,14 @@ export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,
       <label className="grid gap-1 text-sm">Peso proposto (g)<Campo ref={pesoPropostoRef} inputMode="decimal" value={gramas} onChange={e=>alterar(()=>setGramas(e.target.value))} maxLength={16}/></label>
      </div>
      <p className="text-xs text-texto-suave">Peso em gramas explícito. Esta operação desvincula a medida caseira do item; não calcula conversões automaticamente.</p>
-     <Botao type="button" onClick={()=>void calcular()} disabled={Boolean(ocupado)||Boolean(bloqueio)}>{ocupado==='previa'?'Calculando prévia…':'Calcular prévia'}</Botao>
+     <div className="flex flex-wrap gap-2">
+      <Botao type="button" onClick={()=>void calcular()} disabled={Boolean(ocupado)||Boolean(bloqueio)}>{ocupado==='previa'?'Calculando prévia…':'Calcular prévia'}</Botao>
+      {aoAdicionarCenario?<Botao type="button" variante="secundario" onClick={adicionarCenario} disabled={Boolean(ocupado)||Boolean(bloqueio)||cenariosCheios} aria-describedby={cenariosCheios?`${id}-limite`:undefined}>Adicionar como cenário</Botao>:null}
+     </div>
+     {aoAdicionarCenario&&cenariosCheios?<p id={`${id}-limite`} className="text-xs text-texto-suave">Limite de três cenários atingido. Remova um cenário no painel “Comparar cenários” para adicionar outro.</p>:null}
     </fieldset>
     {erro?<p role="alert" className="text-sm">{erro}</p>:null}
+    {cenarioAdicionado?<p role="status" className="text-sm">{cenarioAdicionado}</p>:null}
     {previa&&!bloqueio?<>
      <p className="text-sm">Proposta: {quantidade} {unidade} · {gramas} g{alimento&&tipo==='substituir_catalogo'?` de ${alimento.nome}`:''}. Apenas refeições e plano ativos entram nos totais.</p>
      <ComparacaoPreviaAlimentar dados={previa.dados}/>
