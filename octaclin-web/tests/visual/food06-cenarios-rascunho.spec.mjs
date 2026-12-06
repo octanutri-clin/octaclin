@@ -265,9 +265,32 @@ test('M12-3 com o painel cheio ainda junta a uma alternativa e recusa o mesmo al
  const modal=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
  await expect(modal.getByRole('button',{name:'Adicionar como cenário',exact:true})).toBeDisabled();
  await expect(modal).toContainText('junte esta alteração a uma alternativa existente');
+ await expect(modal.getByRole('list',{name:'Conteúdo das alternativas',exact:true})).toContainText('Alternativa 2: Almoço sintético: Alimento sintético 100 g → 120 g');
  await modal.getByLabel('Peso proposto (g)',{exact:true}).fill('140');await modal.getByLabel('Quantidade proposta',{exact:true}).fill('1,4');
  await modal.getByRole('button',{name:'Adicionar à Alternativa 2',exact:true}).click();
  await expect(modal.getByRole('alert')).toContainText('já altera o mesmo alimento');
  await modal.getByRole('button',{name:'Cancelar',exact:true}).click();
  await expect(painel(page)).not.toContainText('Combinação de');
+});
+
+test('M12-3 resultado que chega depois de adicionar uma alteração é descartado (R4 P2-1)',async({page})=>{
+ await prepararReceitaPrevia(page);let liberar;const segurado=new Promise(r=>{liberar=r;});const cenarios=[];
+ await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),async r=>{const p=r.request().postDataJSON();cenarios.push(p);await segurado;return r.fulfill({status:200,json:respostaCenarios(p)});});
+ const modal=await abrirReceita(page);
+ await modal.getByRole('button',{name:'Adicionar como cenário',exact:true}).click();
+ await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect.poll(()=>cenarios.length).toBe(1);
+ const expandir=page.getByRole('button',{name:/Expandir refeição/}).first();
+ if(await expandir.isVisible())await expandir.click();
+ await page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true}).click();
+ const dialogo=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
+ await dialogo.getByLabel('Peso proposto (g)',{exact:true}).fill('150');await dialogo.getByLabel('Quantidade proposta',{exact:true}).fill('1,5');
+ await dialogo.getByRole('button',{name:'Adicionar à Alternativa 1',exact:true}).click();
+ await expect(dialogo.getByRole('status').filter({hasText:'Alteração adicionada'})).toBeVisible();
+ await dialogo.getByRole('button',{name:'Cancelar',exact:true}).click();
+ liberar();
+ await expect(p).toContainText('Combinação de 2 alterações');
+ await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho (2 alterações)',exact:true})).toBeDisabled();
 });

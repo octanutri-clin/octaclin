@@ -50,7 +50,8 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
  const exibida=cenarios.find(c=>c.chave===selecionada)?.chave??cenarios[0]?.chave;
  const referencia=calculados.find(c=>c.resultado!.base===atual)??calculados[0];
  const linhasOriginal=referencia?referencia.resultado!.alternativa.linhas:null;
- const marcar=(alvo:CenarioDefinido[],f:(c:CenarioDefinido,i:number)=>CenarioDefinido)=>aoAtualizar(lista=>lista.map(c=>{const i=alvo.findIndex(a=>a.chave===c.chave);return i<0?c:f(c,i);}));
+ // Casa pela chave e pela mesma lista de alterações: se uma alteração entrou durante o cálculo, o resultado é descartado (R4 P2-1).
+ const marcar=(alvo:CenarioDefinido[],f:(c:CenarioDefinido,i:number)=>CenarioDefinido)=>aoAtualizar(lista=>lista.map(c=>{const i=alvo.findIndex(a=>a.chave===c.chave&&a.alteracoes===c.alteracoes);return i<0?c:f(c,i);}));
 
  async function calcular(alvo:CenarioDefinido[]){
   if(!alvo.length||ocupado||bloqueio||!conferirRef.current())return;
@@ -67,7 +68,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
    const status=typeof e==='object'&&e?Number(Reflect.get(e,'status')):0;
    if(status===409){
     marcar(alvo,x=>({...x,conflito:true}));
-    setErro(alvo.length===1?(alvo[0].alteracoes.length>1?`O rascunho ou um dos itens mudou: pelo menos uma das ${alvo[0].alteracoes.length} alterações de ${alvo[0].rotulo} não pode mais ser calculada. Confira os itens listados, remova a alternativa e monte outra.`:`O rascunho ou um dos itens mudou: não foi possível calcular ${alvo[0].rotulo}. Remova o cenário ou monte outro.`):'O rascunho ou um dos itens mudou. Recalcule cada cenário para encontrar o que não pode mais ser calculado.');
+    setErro(alvo.length===1?(alvo[0].alteracoes.length>1?`O rascunho ou um dos itens mudou: pelo menos uma das ${alvo[0].alteracoes.length} alterações da ${alvo[0].rotulo} não pode mais ser calculada. Confira os itens listados, remova a alternativa e monte outra.`:`O rascunho ou um dos itens mudou: não foi possível calcular ${alvo[0].rotulo}. Remova o cenário ou monte outro.`):'O rascunho ou um dos itens mudou. Recalcule cada cenário para encontrar o que não pode mais ser calculado.');
    }else{
     setErro('Não foi possível comparar os cenários. Confira o acesso e o rascunho antes de tentar novamente.');
     if([401,403,404].includes(status))aoInvalidar(status);
@@ -114,7 +115,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
    {cenarios.map(c=>{const r=c.resultado,ok=fresco(c),estado=c.conflito?'Não pôde ser calculado com o rascunho atual.':!r?'Ainda não calculado.':ok?'Calculado com o rascunho salvo atual.':'Desatualizado: recalcule antes de aplicar.';
     return <li key={c.chave} className="grid gap-1 rounded-md border border-linha p-3 text-sm">
      {c.alteracoes.length===1?<p><span className="font-semibold">{c.rotulo}</span> · {c.alteracoes[0].literal}</p>:<>
-      <p><span className="font-semibold">{c.rotulo}</span> · Combinação de {c.alteracoes.length} alterações, aplicadas nesta ordem e gravadas juntas:</p>
+      <p><span className="font-semibold">{c.rotulo}</span> · Combinação de {c.alteracoes.length} alterações, gravadas juntas:</p>
       <ol className="list-decimal pl-5" aria-label={`Alterações de ${c.rotulo}`}>{c.alteracoes.map((a,i)=><li key={i}>{a.literal}</li>)}</ol></>}
      <p id={`${id}-${c.chave}-estado`}>{estado}</p>
      {ok&&r&&r.alternativa.incompatibilidades.length?<ul className="list-disc pl-5 text-xs">{r.alternativa.incompatibilidades.map(i=><li key={i}>{TEXTO_INCOMPATIBILIDADE[i]}</li>)}</ul>:null}

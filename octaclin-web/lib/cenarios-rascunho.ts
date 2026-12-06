@@ -59,8 +59,7 @@ export async function compararCenariosRascunhoPlano(pacienteId:string,planoId:st
  const resposta=await fetch(rotaCenarios(pacienteId,planoId),{method:'POST',cache:'no-store',signal,headers:{'Content-Type':'application/json'},
   body:JSON.stringify({...corpoBase(base),alternativas:alternativas.map(o=>({operacoes:o.map(corpoOperacao)}))})});
  if(!resposta.ok)throw new ErroApiPlanoAlimentar(resposta.status,resposta.status===409?'O rascunho ou um dos itens mudou. Recalcule os cenários.':'Não foi possível comparar os cenários. Confira o acesso e o rascunho.');
- const dados=await resposta.json() as unknown;
- try{return lerCenariosRascunho(dados,base,alternativas.length);}catch{throw new ErroApiPlanoAlimentar(502,'A comparação não pôde ser conferida. Recalcule os cenários.');}
+ try{return lerCenariosRascunho(await resposta.json() as unknown,base,alternativas.length);}catch{throw new ErroApiPlanoAlimentar(502,'A comparação não pôde ser conferida. Recalcule os cenários.');}
 }
 
 /** Ack mínimo do escritor do cenário: o mesmo rascunho, uma revisão adiante e materializado. */
@@ -76,6 +75,5 @@ export async function aplicarCenarioRascunhoPlano(pacienteId:string,planoId:stri
  const resposta=await fetch(`${rotaCenarios(pacienteId,planoId)}/aplicar`,{method:'POST',cache:'no-store',signal,headers:{'Content-Type':'application/json'},
   body:JSON.stringify({...corpoBase(base),operacoes:operacoes.map(corpoOperacao),fingerprintEsperado:fingerprint})});
  if(!resposta.ok)throw new ErroApiPlanoAlimentar(resposta.status,resposta.status===409?'O rascunho ou um dos itens mudou. Recalcule o cenário antes de aplicar.':'Não foi possível aplicar o cenário. Confira o acesso e o rascunho.');
- const dados=await resposta.json() as unknown;
- try{return lerAckCenario(dados,base);}catch{throw new ErroApiPlanoAlimentar(502,'A aplicação não pôde ser conferida. Recarregue o rascunho antes de tentar novamente.');}
+ try{return lerAckCenario(await resposta.json() as unknown,base);}catch{throw new ErroApiPlanoAlimentar(502,'A aplicação não pôde ser conferida. Recarregue o rascunho antes de tentar novamente.');}
 }

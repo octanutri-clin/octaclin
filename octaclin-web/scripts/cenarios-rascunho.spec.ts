@@ -155,3 +155,11 @@ test('M12-3 adicionar alteração a uma alternativa: limite de quatro e alvo rep
  const quatro=[1,2,3,4].map(n=>porcao(100,`i${n}`));
  assert.match(motivoRecusaOperacaoCenario(quatro,porcao(100,'i9'))??'',/quatro alterações/);
 });
+
+test('M12-3 resposta 200 que não é JSON vira 502 ao comparar e ao aplicar (R4 P3-2)',async()=>{
+ const original=global.fetch;global.fetch=(async()=>new Response('x',{status:200})) as typeof global.fetch;
+ try{
+  await assert.rejects(compararCenariosRascunhoPlano('p','pl',base,[[porcao(150)]],new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===502);
+  await assert.rejects(aplicarCenarioRascunhoPlano('p','pl',base,[porcao(150),receita],'a'.repeat(64),new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===502);
+ }finally{global.fetch=original;}
+});

@@ -2142,7 +2142,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   const cenariosCheios = cenarios.length >= LIMITE_CENARIOS_RASCUNHO;
   // M12-3 (decisão do proprietário, 2026-12-06): a alternativa composta é montada pelos diálogos, com "Adicionar à
   // Alternativa N"; ocupa uma vaga e volta a "Ainda não calculado" a cada alteração adicionada.
-  const alternativasReceptoras = cenarios.filter((c) => c.alteracoes.length < LIMITE_OPERACOES_CENARIO).map(({ chave, rotulo }) => ({ chave, rotulo }));
+  const alternativasReceptoras = cenarios.filter((c) => c.alteracoes.length < LIMITE_OPERACOES_CENARIO).map(({ chave, rotulo, alteracoes }) => ({ chave, rotulo, resumo: alteracoes.map((x) => x.literal).join('; ') }));
   function adicionarCenario(operacao: OperacaoCenario, literal: string, destino?: string): ResultadoAdicionarCenario {
     if (!donoCenarios) return { ok: false, motivo: 'Abra um rascunho calculável antes de montar cenários.' };
     if (destino) {
@@ -2150,7 +2150,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
       if (!alvo) return { ok: false, motivo: 'A alternativa não está mais na lista. Escolha outra ou adicione como cenário.' };
       const motivo = motivoRecusaOperacaoCenario(alvo.alteracoes.map((a) => a.operacao), operacao);
       if (motivo) return { ok: false, motivo };
-      setCenariosEstado({ dono: donoCenarios, lista: cenarios.map((c) => c.chave === destino ? { chave: c.chave, rotulo: c.rotulo, alteracoes: [...c.alteracoes, { literal, operacao }] } : c) });
+      setCenariosEstado((atual) => ({ dono: atual.dono, lista: atual.lista.map((c) => c.chave === destino ? { chave: c.chave, rotulo: c.rotulo, alteracoes: [...c.alteracoes, { literal, operacao }] } : c) }));
       return { ok: true, rotulo: alvo.rotulo };
     }
     if (cenariosCheios) return { ok: false, motivo: 'Limite de três cenários atingido. Remova um cenário ou adicione a alteração a uma alternativa existente.' };
@@ -2883,7 +2883,8 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                       const salvo = await confirmarPreviaEditor({ ...base, operacao: operacoes[0] } as PedidoOperacaoPrevia, fingerprint, signal,
                         operacoes.length > 1 ? (planoId, s) => aplicarCenarioRascunhoPlano(pacienteId, planoId, base, operacoes, fingerprint, s) : undefined);
                       if (salvo) {
-                        removerCenario(cenario.chave);
+                        // Só remove a alternativa aplicada; se uma alteração entrou durante a aplicação, ela fica na lista (R4 P3-3).
+                        setCenariosEstado((atual) => ({ dono: atual.dono, lista: atual.lista.filter((c) => c.chave !== cenario.chave || c.alteracoes !== cenario.alteracoes) }));
                         setSucesso(`${cenario.rotulo} aplicada ao rascunho${operacoes.length > 1 ? ` (${operacoes.length} alterações gravadas juntas)` : ''}. Os demais cenários ficaram desatualizados; recalcule antes de aplicar outro. A publicação permanece separada.`);
                       }
                       return salvo;

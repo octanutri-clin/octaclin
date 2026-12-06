@@ -12,7 +12,7 @@ interface Props {
  aoInvalidar:(status:number)=>void;
  aoAdicionarCenario?:(operacao:OperacaoCenario,literal:string,destino?:string)=>ResultadoAdicionarCenario;cenariosCheios?:boolean;
  /** M12-3: alternativas com menos de quatro alterações, que podem receber esta alteração. */
- alternativasReceptoras?:{chave:string;rotulo:string}[];
+ alternativasReceptoras?:{chave:string;rotulo:string;resumo:string}[];
  aoAtivar:(ativo:boolean)=>void;aoConfirmando:(confirmando:boolean)=>void;aoConcluir:()=>void;
 }
 export function PreviaReceitaPlano({pacienteId,planoId,contexto,receitaNome,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios,alternativasReceptoras,aoAtivar,aoConfirmando,aoConcluir}:Props){
@@ -55,6 +55,7 @@ export function PreviaReceitaPlano({pacienteId,planoId,contexto,receitaNome,refe
    {aoAdicionarCenario?<Botao type="button" variante="secundario" onClick={()=>adicionarCenario()} disabled={!podeEditar||Boolean(bloqueio)||Boolean(ocupado)||cenariosCheios}>Adicionar como cenário</Botao>:null}
    {aoAdicionarCenario?alternativasReceptoras?.map(a=><Botao key={a.chave} type="button" variante="secundario" onClick={()=>adicionarCenario(a.chave)} disabled={!podeEditar||Boolean(bloqueio)||Boolean(ocupado)}>Adicionar à {a.rotulo}</Botao>):null}
   </div>
+  {aoAdicionarCenario&&alternativasReceptoras?.length?<ul className="grid gap-1 text-xs text-texto-suave" aria-label="Conteúdo das alternativas">{alternativasReceptoras.map(a=><li key={a.chave}>{a.rotulo}: {a.resumo}</li>)}</ul>:null}
   {aoAdicionarCenario&&cenariosCheios?<p className="text-xs text-texto-suave">{alternativasReceptoras?.length?'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a uma alternativa existente.':'Limite de três cenários atingido. Remova um cenário no painel “Comparar cenários” para adicionar outro.'}</p>:null}
   {cenarioAdicionado?<p role="status" className="text-sm">{cenarioAdicionado}</p>:null}
   {ocupado?<p role="status">{ocupado==='previa'?'Calculando impacto…':'Confirmando a inserção. Aguarde antes de sair.'}</p>:null}
