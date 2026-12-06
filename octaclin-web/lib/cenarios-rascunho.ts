@@ -3,11 +3,13 @@ import {ErroApiPlanoAlimentar} from './plano-alimentar-api';
 import {lerLinhasComparacaoFactual,type LinhaPrevia,type PedidoOperacaoPrevia} from './previa-micronutrientes-plano';
 
 /**
- * FOOD06 M12-2: comparação de até três alternativas do rascunho salvo, sem gravar.
- * O navegador envia só as operações da prévia M04; nomes, rótulos e o texto literal da
- * operação ficam na tela. Para aplicar, usa a confirmação M04 com o fingerprint devolvido.
+ * FOOD06 M12-2/M12-3: comparação de até três alternativas do rascunho salvo, sem gravar. Cada alternativa tem de 1 a 4
+ * operações da prévia M04, aplicadas em ordem (alternativa composta, M12-3). O navegador envia só as operações; nomes,
+ * rótulos e o texto literal ficam na tela. Para aplicar, uma operação usa a confirmação M04; várias usam a rota própria
+ * `rascunho/cenarios/aplicar`. Nos dois casos, o fingerprint devolvido na comparação.
  */
 export const LIMITE_CENARIOS_RASCUNHO = 3;
+export const LIMITE_OPERACOES_CENARIO = 4;
 export type OperacaoCenario = PedidoOperacaoPrevia['operacao'];
 export interface BaseCenarios {rascunhoIdEsperado:string;rascunhoRevisaoEsperada:number;ativacaoRevisaoEsperada:number}
 export type IncompatibilidadeCenario = 'escopo_diferente'|'cenario_sem_itens'|'cobertura_incompleta';
@@ -39,11 +41,39 @@ function corpoOperacao(o:OperacaoCenario){
   :{tipo:o.tipo,refeicaoChave:o.refeicaoChave,itemChave:o.itemChave,quantidade:o.quantidade,unidade:o.unidade,porcaoGramas:o.porcaoGramas,...(o.tipo==='substituir_catalogo'?{alimentoComposicaoId:o.alimentoComposicaoId}:{})};
 }
 
-export async function compararCenariosRascunhoPlano(pacienteId:string,planoId:string,base:BaseCenarios,operacoes:OperacaoCenario[],signal:AbortSignal):Promise<CenariosComparados> {
- if(operacoes.length<1||operacoes.length>LIMITE_CENARIOS_RASCUNHO)throw new ErroApiPlanoAlimentar(400,'Escolha de um a três cenários para comparar.');
- const resposta=await fetch(`/api/pacientes/${encodeURIComponent(pacienteId)}/planos-alimentares/${encodeURIComponent(planoId)}/rascunho/cenarios`,{method:'POST',cache:'no-store',signal,headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({rascunhoIdEsperado:base.rascunhoIdEsperado,rascunhoRevisaoEsperada:base.rascunhoRevisaoEsperada,ativacaoRevisaoEsperada:base.ativacaoRevisaoEsperada,alternativas:operacoes.map(o=>({operacoes:[corpoOperacao(o)]}))})});
+/** Alvo da operação, como no backend: o mesmo item, ou a mesma inserção de receita, não entra duas vezes na alternativa. */
+function alvoOperacao(o:OperacaoCenario){return o.tipo==='inserir_receita'?JSON.stringify(['receita',o.refeicaoChave,o.receitaId,o.receitaVersaoEsperada,o.porcoesDesejadas]):JSON.stringify(['item',o.refeicaoChave,o.itemChave]);}
+/** M12-3: motivo para recusar adicionar `nova` a uma alternativa que já tem `operacoes`; null se pode. */
+export function motivoRecusaOperacaoCenario(operacoes:OperacaoCenario[],nova:OperacaoCenario):string|null{
+ if(operacoes.length>=LIMITE_OPERACOES_CENARIO)return 'Esta alternativa já tem quatro alterações. Monte outra alternativa ou remova esta.';
+ const alvo=alvoOperacao(nova);
+ if(operacoes.some(o=>alvoOperacao(o)===alvo))return nova.tipo==='inserir_receita'?'Esta alternativa já insere a mesma receita nesta refeição.':'Esta alternativa já altera o mesmo alimento. Monte outra alternativa para comparar.';
+ return null;
+}
+const operacoesValidas=(o:OperacaoCenario[])=>o.length>=1&&o.length<=LIMITE_OPERACOES_CENARIO;
+const rotaCenarios=(pacienteId:string,planoId:string)=>`/api/pacientes/${encodeURIComponent(pacienteId)}/planos-alimentares/${encodeURIComponent(planoId)}/rascunho/cenarios`;
+const corpoBase=(b:BaseCenarios)=>({rascunhoIdEsperado:b.rascunhoIdEsperado,rascunhoRevisaoEsperada:b.rascunhoRevisaoEsperada,ativacaoRevisaoEsperada:b.ativacaoRevisaoEsperada});
+
+export async function compararCenariosRascunhoPlano(pacienteId:string,planoId:string,base:BaseCenarios,alternativas:OperacaoCenario[][],signal:AbortSignal):Promise<CenariosComparados> {
+ if(alternativas.length<1||alternativas.length>LIMITE_CENARIOS_RASCUNHO||!alternativas.every(operacoesValidas))throw new ErroApiPlanoAlimentar(400,'Escolha de um a três cenários, cada um com uma a quatro alterações.');
+ const resposta=await fetch(rotaCenarios(pacienteId,planoId),{method:'POST',cache:'no-store',signal,headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({...corpoBase(base),alternativas:alternativas.map(o=>({operacoes:o.map(corpoOperacao)}))})});
  if(!resposta.ok)throw new ErroApiPlanoAlimentar(resposta.status,resposta.status===409?'O rascunho ou um dos itens mudou. Recalcule os cenários.':'Não foi possível comparar os cenários. Confira o acesso e o rascunho.');
- const dados=await resposta.json() as unknown;
- try{return lerCenariosRascunho(dados,base,operacoes.length);}catch{throw new ErroApiPlanoAlimentar(502,'A comparação não pôde ser conferida. Recalcule os cenários.');}
+ try{return lerCenariosRascunho(await resposta.json() as unknown,base,alternativas.length);}catch{throw new ErroApiPlanoAlimentar(502,'A comparação não pôde ser conferida. Recalcule os cenários.');}
+}
+
+/** Ack mínimo do escritor do cenário: o mesmo rascunho, uma revisão adiante e materializado. */
+function lerAckCenario(valor:unknown,base:BaseCenarios):{id:string;rascunhoRevisao:number} {
+ const r=obj(valor);
+ if(r.id!==base.rascunhoIdEsperado||r.rascunhoRevisao!==base.rascunhoRevisaoEsperada+1||r.edicaoEstado!=='materializada')return falhar();
+ return {id:r.id as string,rascunhoRevisao:r.rascunhoRevisao as number};
+}
+
+/** M12-3: aplica a alternativa inteira (tudo ou nada) pela rota própria, com o fingerprint da comparação. */
+export async function aplicarCenarioRascunhoPlano(pacienteId:string,planoId:string,base:BaseCenarios,operacoes:OperacaoCenario[],fingerprint:string,signal:AbortSignal){
+ if(!operacoesValidas(operacoes)||!/^[a-f0-9]{64}$/.test(fingerprint))throw new ErroApiPlanoAlimentar(400,'Cenário inválido. Recalcule antes de aplicar.');
+ const resposta=await fetch(`${rotaCenarios(pacienteId,planoId)}/aplicar`,{method:'POST',cache:'no-store',signal,headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({...corpoBase(base),operacoes:operacoes.map(corpoOperacao),fingerprintEsperado:fingerprint})});
+ if(!resposta.ok)throw new ErroApiPlanoAlimentar(resposta.status,resposta.status===409?'O rascunho ou um dos itens mudou. Recalcule o cenário antes de aplicar.':'Não foi possível aplicar o cenário. Confira o acesso e o rascunho.');
+ try{return lerAckCenario(await resposta.json() as unknown,base);}catch{throw new ErroApiPlanoAlimentar(502,'A aplicação não pôde ser conferida. Recarregue o rascunho antes de tentar novamente.');}
 }

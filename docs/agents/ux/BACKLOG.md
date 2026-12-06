@@ -177,3 +177,22 @@ alternativa em "Recalcular todos" (NUX-B-3, depende do backend), meta do plano s
 (NUX-B-8), maiores variações primeiro (NUX-B-9 = NUX-A-04), e o proxy de planos que repassa o corpo de erro do backend na resposta
 HTTP (R4 P3-1, anterior). Um subagente do runtime (nutricionista), só com o brief, e um revisor R4 do mesmo modelo: não
 independentes, sem tela nem pessoas. Paciente N/A. [B](reports/FOOD06-M12-2-B-2026-12-06/consolidado.md).
+
+## FOOD06 M12-3 — revisão A, 2026-12-06
+
+Alternativa composta (até quatro alterações gravadas juntas). Sem P0. NUX-01 (P1: o limite de três com os cenários de origem
+mantidos impedia compostas de três ou quatro alterações) resolvido por decisão do proprietário: montagem por "Adicionar à
+Alternativa N" nos diálogos (NUX-02), sem combinar no painel. Parciais na M12-3b: NUX-03 (alterações numeradas no cabeçalho), NUX-04
+(conflito diz "pelo menos uma das N alterações"), NUX-08 (sucesso com o número de alterações). BACKLOG: nome editável (NUX-A-05),
+indicar qual alteração falhou (NUX-04, depende do índice no backend), base, estado e medida caseira no literal (NUX-07) e "duplicar
+alternativa e ajustar". Um subagente do runtime (nutricionista), só com o brief: não independente, sem tela nem pessoas. Paciente
+N/A. [A](reports/FOOD06-M12-3-A-2026-12-06/consolidado.md).
+
+## FOOD06 M12-3b — revisão B e R4 web, 2026-12-06
+
+Alternativa composta no editor. Sem P0/P1. Aplicados: NUX-B-01 (conteúdo das alternativas no diálogo), NUX-B-03 ("gravadas juntas"),
+NUX-B-08 (concordância) e R4 P2-1 (resultado descartado se a alternativa mudou durante o cálculo), P3-2 e P3-3. BACKLOG: um só termo
+para "cenário" e "alternativa" (NUX-B-02), remover uma alteração da alternativa (NUX-B-04, prioritário), indicar qual alteração
+falhou (NUX-B-05, depende do backend), lista repetida na confirmação de aplicar (NUX-B-06) e atalho do diálogo para o painel
+(NUX-B-09). Um subagente do runtime (nutricionista), só com o brief, e um revisor R4 do mesmo modelo: não independentes, sem tela nem
+pessoas. Paciente N/A. [B](reports/FOOD06-M12-3-B-2026-12-06/consolidado.md).

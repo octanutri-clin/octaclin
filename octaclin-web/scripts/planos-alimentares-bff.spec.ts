@@ -8,6 +8,7 @@ import { POST as compararFactuais } from '../app/api/pacientes/[id]/planos-alime
 import { POST as previaMicros } from '../app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/previa-micronutrientes/route';
 import { POST as confirmarMicros } from '../app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/previa-micronutrientes/confirmar/route';
 import { POST as cenariosRascunho } from '../app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/cenarios/route';
+import { POST as aplicarCenarioRascunho } from '../app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/cenarios/aplicar/route';
 import { POST as detalharMicronutrientesFood06 } from '../app/api/pacientes/[id]/planos-alimentares/analise-micronutrientes/contribuicoes/route';
 import { POST as analisarMicronutrientesFood06 } from '../app/api/pacientes/[id]/planos-alimentares/analise-micronutrientes/route';
 import { preverEquivalenciasPlano, obterPreferenciasEquivalencia, salvarPreferenciasEquivalencia } from '../lib/equivalencias-plano-api';
@@ -1564,6 +1565,29 @@ test('FOOD06 M12-2 cenários: destino, encode, corpo, autorização, no-store e 
   assert.equal((await cenariosRascunho(new Request('http://localhost/api/cenarios',{method:'POST',body:'{}'}),{params:Promise.resolve({id:'paciente',planoId:'plano'})})).status,403);
   __clearCookies();
   assert.equal((await cenariosRascunho(new Request('http://localhost/api/cenarios',{method:'POST',body:'{}'}),{params:Promise.resolve({id:'paciente',planoId:'plano'})})).status,401);
+  assert.equal(chamadas,0);
+ }finally{restaurarFetch(original);__clearCookies();}
+});
+
+test('FOOD06 M12-3 aplicar cenário: destino, encode, corpo, autorização, no-store e limite de corpo',async()=>{
+ __setCookies(cookiesSessaoValida(['planos_alimentares.gerenciar']));
+ const original=global.fetch;let url='',corpo:unknown,cache:unknown,metodo:unknown,chamadas=0;
+ global.fetch=(async(input,init)=>{chamadas++;url=String(input);corpo=init?.body;cache=init?.cache;metodo=init?.method;return Response.json({id:'draft-1'});}) as typeof global.fetch;
+ const params=(id='paciente',planoId='plano')=>({params:Promise.resolve({id,planoId})});
+ try{
+  const r=await aplicarCenarioRascunho(new Request('http://localhost/api/aplicar',{method:'POST',body:'{"operacoes":"sintetica"}'}),params('paciente/1','plano/2'));
+  assert.equal(r.status,200);assert.ok(url.endsWith('/pacientes/paciente%2F1/planos-alimentares/plano%2F2/rascunho/cenarios/aplicar'));
+  assert.equal(metodo,'POST');assert.equal(corpo,'{"operacoes":"sintetica"}');assert.equal(cache,'no-store');assert.match(r.headers.get('Cache-Control')??'',/no-store/);
+  global.fetch=(async()=>{chamadas++;return Response.json({message:'sintetico'},{status:409});}) as typeof global.fetch;
+  const conflito=await aplicarCenarioRascunho(new Request('http://localhost/api/aplicar',{method:'POST',body:'{}'}),params());
+  assert.equal(conflito.status,409);assert.match(conflito.headers.get('Cache-Control')??'',/no-store/);
+  chamadas=0;
+  const grande=await aplicarCenarioRascunho(new Request('http://localhost/api/aplicar',{method:'POST',body:'é'.repeat(8193)}),params());
+  assert.equal(grande.status,413);assert.equal(chamadas,0);assert.match(grande.headers.get('Cache-Control')??'',/no-store/);
+  __setCookies(cookiesSessaoValida(['planos_alimentares.ler']));
+  assert.equal((await aplicarCenarioRascunho(new Request('http://localhost/api/aplicar',{method:'POST',body:'{}'}),params())).status,403);
+  __clearCookies();
+  assert.equal((await aplicarCenarioRascunho(new Request('http://localhost/api/aplicar',{method:'POST',body:'{}'}),params())).status,401);
   assert.equal(chamadas,0);
  }finally{restaurarFetch(original);__clearCookies();}
 });

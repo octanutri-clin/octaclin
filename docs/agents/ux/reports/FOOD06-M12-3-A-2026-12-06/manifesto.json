@@ -1,0 +1,18 @@
+{
+  "registrado_em": "2026-12-06T20:59:17.691234+00:00",
+  "etapas": "A (nutricionista); paciente N/A (editor só do profissional)",
+  "modalidade": "subagentes do runtime com o papel fornecido como prompt; mesmo modelo do coordenador, não independentes",
+  "ferramentas_personas": "nenhuma (nutricionista)",
+  "fontes_sha256": {
+    ".codex/agents/octaclin-nutricionista-ux.toml": "6259b40a98e2c49053cbc6adbc0c59d0312b14e191b228ab73de2f2eac53af6d"
+  },
+  "relatorios_sha256": {
+    "brief.md": "7756c5bd6f9cb041208ddec3b0e43837ce2e4d45f72f1d83a68f34c8a3684538",
+    "nutricionista.md": "70490ed410ce8868d7038a76e51b8be294e5fa3b32523814e7b27971ad7759b3",
+    "consolidado.md": "f0218a768513d65ffac57bd9d04179f80633aa91cc3de7e83ba39c980f48a3d2"
+  },
+  "limitacoes": [
+    "Sem teste com pessoas reais nem leitor de tela manual (ATV-7)",
+    "Personas não viram tela nem captura; só o brief sintético"
+  ]
+}
