@@ -1,0 +1,22 @@
+{
+  "registrado_em": "2026-12-06T17:23:09.863037+00:00",
+  "etapas": "B (nutricionista) e revisão R4 web concluídas; paciente N/A (painel só do profissional)",
+  "modalidade": "subagentes do runtime com o papel fornecido como prompt; mesmo modelo do coordenador, não independentes",
+  "ferramentas_personas": "nenhuma (nutricionista); R4 com leitura e execução de testes",
+  "base": "904f727d",
+  "fontes_sha256": {
+    ".codex/agents/octaclin-nutricionista-ux.toml": "6259b40a98e2c49053cbc6adbc0c59d0312b14e191b228ab73de2f2eac53af6d",
+    "octaclin-web/components/pacientes/comparacao-cenarios-rascunho.tsx": "c7768114d3dc5fc7aa5b86a455271d798c60a7ff808ef0107727785d3269dda5",
+    "octaclin-web/lib/cenarios-rascunho.ts": "f54ceeb4c0d0f1f4a40aa6b59b9be61178091f5746ca43498b7424e3911e7517"
+  },
+  "relatorios_sha256": {
+    "brief.md": "33a653c650f003d2e963d721ba522e8f126121e5fa1be0b1171e7ef7dad0d42d",
+    "nutricionista.md": "47272b0a3eca708a2963813d33290e6053ea84525f88e4c50ead598676f3700f",
+    "r4.md": "13ab9c9a2a8eeeb57fae59f8717fa963bdcd08efb3c6dfa9bdb7ff15536435fd",
+    "consolidado.md": "07e76c7ac36ea88ec100f086e463189853836d0f9dd17ee9a90dcbe5a90c1dbb"
+  },
+  "limitacoes": [
+    "Sem teste com pessoas reais nem leitor de tela manual (ATV-7)",
+    "Personas não viram tela nem captura; só o brief sintético"
+  ]
+}
