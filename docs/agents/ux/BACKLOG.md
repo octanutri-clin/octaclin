@@ -196,3 +196,12 @@ para "cenário" e "alternativa" (NUX-B-02), remover uma alteração da alternati
 falhou (NUX-B-05, depende do backend), lista repetida na confirmação de aplicar (NUX-B-06) e atalho do diálogo para o painel
 (NUX-B-09). Um subagente do runtime (nutricionista), só com o brief, e um revisor R4 do mesmo modelo: não independentes, sem tela nem
 pessoas. Paciente N/A. [B](reports/FOOD06-M12-3-B-2026-12-06/consolidado.md).
+
+## FOOD06 portal — erros das demais rotas do paciente, revisão A, 2026-12-07
+
+Helper compartilhado do BFF do portal (18 rotas). Sem P0. Aplicados: PUX-01 (P1: ação que altera dados com falha 5xx ou de
+conexão diz que o resultado não foi confirmado), PUX-06 em parte ("Atualize a página"), PUX-07 em parte (403 diz a quem recorrer),
+PUX-08 (texto da gestação) e PUX-10 (padronização). BACKLOG: contador e limite visível na conversa (PUX-02), botão "Entrar" no aviso
+de sessão terminada com retorno à mesma área (PUX-03), foco e rolagem até a caixa de aceite LGPD (PUX-04), erro destacado no campo
+(PUX-05, depende de contrato por campo) e botão "Atualizar" no aviso (PUX-06). Um subagente do runtime (paciente), só com o brief:
+não independente, sem tela nem pessoas. Nutricionista N/A. [A](reports/FOOD06-PORTAL-ERROS-HELPER-A-2026-12-07/consolidado.md).
