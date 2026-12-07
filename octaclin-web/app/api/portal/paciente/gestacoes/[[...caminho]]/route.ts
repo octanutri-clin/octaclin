@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ErroSessaoAusente, ErroPermissaoAusente, exigirPermissaoBff, requisitarBackendAutenticado } from '@/lib/server/sessao-bff';
+import { requisitarBackendAutenticado } from '@/lib/server/sessao-bff';
+import { respostaFalhaPortal, respostaPortal } from '@/lib/server/respostas-portal-bff';
 import { origemMutacaoPermitida } from '@/lib/server/seguranca-bff';
 const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -15,9 +16,9 @@ async function encaminhar(req: NextRequest, props: Params, method: 'GET'|'PUT') 
     const body = method === 'GET' ? undefined : await req.text();
     if (body && new TextEncoder().encode(body).byteLength > 4000) return NextResponse.json({ mensagem: 'Solicitação acima do limite.' },{ status: 413,headers });
     const resposta = await requisitarBackendAutenticado(`/portal/paciente/gestacoes${caminho.length ? '/' + caminho.map(encodeURIComponent).join('/') : ''}${req.nextUrl.search}`,{ method,body });
-    return new NextResponse(await resposta.text(),{ status: resposta.status,headers });
+    return await respostaPortal(resposta, { alteraDados: method === 'PUT' });
   } catch (e) {
-    return NextResponse.json({ mensagem: e instanceof ErroSessaoAusente ? e.message : 'Nao foi possivel acessar o acompanhamento.' },{ status: e instanceof ErroSessaoAusente ? 401 : 502,headers });
+    return respostaFalhaPortal(e, { alteraDados: method === 'PUT' });
   }
 }
 export function GET(req: NextRequest, props: Params) { return encaminhar(req,props,'GET'); }
