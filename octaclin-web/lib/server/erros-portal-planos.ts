@@ -1,16 +1,14 @@
 import { NextResponse } from 'next/server';
+import { ErroSessaoAusente } from '@/lib/server/sessao-bff';
+import { respostaErroPortal, respostaPortal } from '@/lib/server/respostas-portal-bff';
 
 /**
  * Mensagens próprias do BFF para os planos alimentares do portal do paciente. Nenhum
  * texto do backend chega ao paciente (resíduo da L2 da reauditoria FOOD06 de
  * 2026-12-06). Textos revisados na etapa A UX paciente FOOD06-PORTAL-ERROS-A-2026-12-06.
+ * Cabeçalhos e sucesso vêm do helper compartilhado do portal (`respostas-portal-bff`);
+ * aqui ficam só os textos próprios dos planos.
  */
-export const CABECALHOS_PORTAL_PLANOS = Object.freeze({
-  'Content-Type': 'application/json',
-  'Cache-Control': 'private, no-store',
-  Vary: 'Cookie'
-});
-
 /** Listar e abrir plano: a tela mostra textos próprios; estes só evitam eco. */
 export const MENSAGENS_ERRO_PORTAL_PLANOS: Readonly<Record<number | 'padrao', string>> = Object.freeze({
   401: 'Sua sessão terminou. Entre novamente.',
@@ -29,12 +27,30 @@ export const MENSAGENS_ERRO_TROCA_PORTAL: Readonly<Record<number | 'padrao', str
   padrao: 'Sua troca não foi registrada. Tente novamente em instantes.'
 });
 
+type MensagensPortalPlanos = Readonly<Record<number | 'padrao', string>>;
+
 /** Responde erro com mensagem própria; o corpo do backend, se houver, é descartado sem ser lido. */
 export async function respostaErroPortalPlanos(
   status: number,
-  mensagens: Readonly<Record<number | 'padrao', string>>,
+  mensagens: MensagensPortalPlanos,
   resposta?: Response
 ): Promise<NextResponse> {
   await resposta?.body?.cancel().catch(() => undefined);
-  return NextResponse.json({ mensagem: mensagens[status] ?? mensagens.padrao }, { status, headers: CABECALHOS_PORTAL_PLANOS });
+  return respostaErroPortal(status, mensagens[status] ?? mensagens.padrao);
+}
+
+/**
+ * Executa a chamada ao backend: sucesso pelo helper do portal (sem cache, 204 sem corpo);
+ * erro só com a mensagem própria; sessão ausente vira 401; qualquer outra falha vira 502
+ * próprio, nunca uma exceção que o Next devolveria como 500 sem `no-store`.
+ */
+export async function encaminharPortalPlanos(chamada: () => Promise<Response>, mensagens: MensagensPortalPlanos): Promise<NextResponse> {
+  try {
+    const resposta = await chamada();
+    // O corpo de erro do backend nunca chega ao paciente.
+    if (!resposta.ok) return await respostaErroPortalPlanos(resposta.status, mensagens, resposta);
+    return await respostaPortal(resposta);
+  } catch (erro) {
+    return respostaErroPortalPlanos(erro instanceof ErroSessaoAusente ? 401 : 502, mensagens);
+  }
 }

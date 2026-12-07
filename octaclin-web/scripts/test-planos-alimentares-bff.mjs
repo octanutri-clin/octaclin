@@ -41,6 +41,7 @@ const arquivos = [
   'app/api/portal/paciente/planos-alimentares/[planoId]/route.ts',
   'app/api/portal/paciente/plano-alimentar/itens/[itemId]/escolha/route.ts',
   'lib/server/erros-portal-planos.ts',
+  'lib/server/respostas-portal-bff.ts',
   'app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/edicao/route.ts',
   'app/api/pacientes/[id]/planos-alimentares/[planoId]/versoes/[numero]/apresentacao-paciente/route.ts',
   'app/api/pacientes/[id]/planos-alimentares/_proxy.ts',

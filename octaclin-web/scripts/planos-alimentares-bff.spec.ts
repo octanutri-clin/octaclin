@@ -1829,6 +1829,42 @@ test('portal de planos: erro do backend nunca chega ao paciente; mensagem própr
   } finally { restaurarFetch(original); __clearCookies(); }
 });
 
+// As rotas de planos do portal usam o helper compartilhado do portal: mesmos cabeçalhos, sucesso sem corpo
+// em 204 e nenhuma exceção escapando como 500 do Next (sem no-store).
+test('portal de planos usa o helper do portal: 204 sem corpo e falha inesperada vira 502 próprio', async () => {
+  const { MENSAGENS_ERRO_PORTAL_PLANOS, MENSAGENS_ERRO_TROCA_PORTAL } = await import('../lib/server/erros-portal-planos');
+  const { CABECALHOS_PORTAL } = await import('../lib/server/respostas-portal-bff');
+  const original = global.fetch;
+  const item = { params: Promise.resolve({ itemId: '7a1bb690-b95b-4c9f-b179-06fa8e8d5030' }) };
+  const plano = { params: Promise.resolve({ planoId: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f' }) };
+  const rotas: Array<[string, () => Promise<Response>, Readonly<Record<number | 'padrao', string>>]> = [
+    ['listar', () => listarPlanosPortal(new Request('http://localhost/portal')), MENSAGENS_ERRO_PORTAL_PLANOS],
+    ['abrir', () => obterPlanoPortal(new Request('http://localhost/portal'), plano), MENSAGENS_ERRO_PORTAL_PLANOS],
+    ['trocar', () => registrarEscolhaPortal(new Request('http://localhost/api/escolha', { method: 'POST', body: '{}' }) as never, item), MENSAGENS_ERRO_TROCA_PORTAL]
+  ];
+  __setCookies(cookiesSessaoValida(['portal.acessar']));
+  try {
+    for (const [nome, chamar, mensagens] of rotas) {
+      global.fetch = (async () => new Response(null, { status: 204 })) as typeof fetch;
+      const vazia = await chamar();
+      assert.equal(vazia.status, 204, `${nome} 204`);
+      assert.equal(await vazia.text(), '', `${nome} 204`);
+      for (const [cabecalho, valor] of Object.entries(CABECALHOS_PORTAL)) assert.equal(vazia.headers.get(cabecalho), valor, `${nome} 204 ${cabecalho}`);
+      // Corpo de sucesso que falha no meio da leitura: antes escapava como exceção (500 do Next, sem no-store).
+      global.fetch = (async () => new Response(new ReadableStream({ start(c) { c.error(new Error('CANARIO_PRIVADO')); } }), {
+        status: 200, headers: { 'Content-Type': 'application/json' }
+      })) as typeof fetch;
+      const quebrada = await chamar();
+      const texto = await quebrada.text();
+      assert.equal(quebrada.status, 502, `${nome} stream`);
+      assert.doesNotMatch(texto, /CANARIO_PRIVADO/, `${nome} stream`);
+      assert.deepEqual(JSON.parse(texto), { mensagem: mensagens.padrao }, `${nome} stream`);
+      assert.equal(quebrada.headers.get('Cache-Control'), 'private, no-store', `${nome} stream`);
+      assert.equal(quebrada.headers.get('Vary'), 'Cookie', `${nome} stream`);
+    }
+  } finally { restaurarFetch(original); __clearCookies(); }
+});
+
 // L2 (reauditoria FOOD06 2026-12-06): o proxy de planos não repassa o corpo de erro do backend.
 test('L2 proxy de planos: erro do backend nunca chega ao navegador; só mensagem fixa ou do catálogo', async () => {
   const { projetarMensagemErroPlanos, MENSAGENS_FIXAS_ERRO_PLANOS } = await import('../lib/server/erros-backend-planos');
