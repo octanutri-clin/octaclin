@@ -20,7 +20,6 @@ export const MENSAGENS_FIXAS_ERRO_PLANOS: Readonly<Record<number | 'padrao', str
 });
 
 const CATALOGO = new Set(MENSAGENS_BACKEND_PLANOS);
-const MOLDES = MOLDES_MENSAGENS_BACKEND_PLANOS.map(fonte => new RegExp(`^(?:${fonte})$`));
 const PROPRIAS_BFF = new Set(MENSAGENS_PROPRIAS_BFF);
 const LIMITE_MENSAGEM = 300;
 const STATUS_COM_MENSAGEM_DO_BACKEND = new Set([400, 409, 422]);
@@ -51,5 +50,5 @@ export function projetarMensagemErroPlanos(status: number, corpo: string): strin
   if (!STATUS_COM_MENSAGEM_DO_BACKEND.has(status) || candidata.length > LIMITE_MENSAGEM) return fixa;
   if (CATALOGO.has(candidata)) return candidata;
   // Moldes de validação do plano chegam como 400.
-  return status === 400 && MOLDES.some(molde => molde.test(candidata)) ? candidata : fixa;
+  return status === 400 && MOLDES_MENSAGENS_BACKEND_PLANOS.some(molde => molde.test(candidata)) ? candidata : fixa;
 }

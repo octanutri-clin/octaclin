@@ -271,17 +271,18 @@ export const MENSAGENS_BACKEND_PLANOS: readonly string[] = Object.freeze([
   "Versao publicada atual nao encontrada."
 ]);
 
-// Moldes (expressões regulares, sem âncoras) dos textos de validação do plano.
-export const MOLDES_MENSAGENS_BACKEND_PLANOS: readonly string[] = Object.freeze([
-  "(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)) e obrigatorio\\.",
-  "(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)) excede [1-9][0-9]{0,4} caracteres\\.",
-  "(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)) exige ao menos uma substituicao\\.",
-  "(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)) precisa ser um inteiro entre 1 e 20\\.",
-  "(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)): porcao em gramas invalida\\.",
-  "(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)): quantidade invalida\\.",
-  "Item [1-9][0-9]{0,2} excede 20 substituicoes\\.",
-  "Nutriente (?:energiaKcal|proteinasG|carboidratosG|gordurasG|fibrasG|sodioMg) precisa ser um numero nao negativo\\.",
-  "Refeicao [1-9][0-9]{0,2} excede 100 itens\\.",
-  "Refeicao [1-9][0-9]{0,2} precisa de ao menos um item\\.",
-  "Refeicao [1-9][0-9]{0,2}: orientacoes excedem 2\\.000 caracteres\\."
+// Moldes (expressões regulares ancoradas) dos textos de validação do plano. Literais,
+// para que nenhuma expressão seja montada em tempo de execução.
+export const MOLDES_MENSAGENS_BACKEND_PLANOS: readonly RegExp[] = Object.freeze([
+  /^(?:(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)) e obrigatorio\.)$/,
+  /^(?:(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)) excede [1-9][0-9]{0,4} caracteres\.)$/,
+  /^(?:(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)) exige ao menos uma substituicao\.)$/,
+  /^(?:(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)) precisa ser um inteiro entre 1 e 20\.)$/,
+  /^(?:(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)): porcao em gramas invalida\.)$/,
+  /^(?:(?:Refeicao [1-9][0-9]{0,2}(?:: nome|, item [1-9][0-9]{0,2}(?:: descricao|: unidade)?)|Item [1-9][0-9]{0,2}(?:, substituicao [1-9][0-9]{0,2}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente)): quantidade invalida\.)$/,
+  /^(?:Item [1-9][0-9]{0,2} excede 20 substituicoes\.)$/,
+  /^(?:Nutriente (?:energiaKcal|proteinasG|carboidratosG|gordurasG|fibrasG|sodioMg) precisa ser um numero nao negativo\.)$/,
+  /^(?:Refeicao [1-9][0-9]{0,2} excede 100 itens\.)$/,
+  /^(?:Refeicao [1-9][0-9]{0,2} precisa de ao menos um item\.)$/,
+  /^(?:Refeicao [1-9][0-9]{0,2}: orientacoes excedem 2\.000 caracteres\.)$/
 ]);

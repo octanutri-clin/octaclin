@@ -76,6 +76,9 @@ for (const arquivo of DOMINIO_REPASSADO) {
     }).join(''));
   }
 }
+for (const molde of moldes) {
+  if (/[\n\r]/.test(molde)) { console.error(`Molde com quebra de linha: ${molde}`); process.exit(1); }
+}
 const ordenar = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const lista = [...mensagens].sort(ordenar);
 const listaMoldes = [...moldes].sort(ordenar);
@@ -89,8 +92,11 @@ const conteudo = `// Arquivo gerado por scripts/gerar-mensagens-backend-planos.m
 // de planos pode repassar. Qualquer outro texto vira a mensagem fixa do status.
 export const MENSAGENS_BACKEND_PLANOS: readonly string[] = Object.freeze(${JSON.stringify(lista, null, 2)});
 
-// Moldes (expressões regulares, sem âncoras) dos textos de validação do plano.
-export const MOLDES_MENSAGENS_BACKEND_PLANOS: readonly string[] = Object.freeze(${JSON.stringify(listaMoldes, null, 2)});
+// Moldes (expressões regulares ancoradas) dos textos de validação do plano. Literais,
+// para que nenhuma expressão seja montada em tempo de execução.
+export const MOLDES_MENSAGENS_BACKEND_PLANOS: readonly RegExp[] = Object.freeze([
+${listaMoldes.map((molde) => `  /^(?:${molde.replace(/\//g, '\\/')})$/`).join(',\n')}
+]);
 `;
 
 if (process.argv.includes('--check')) {
