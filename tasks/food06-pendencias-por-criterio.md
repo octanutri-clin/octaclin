@@ -52,6 +52,22 @@ M12 3.
 
 Nenhuma linha vira PASS e nenhuma é rebaixada.
 
+## Reauditoria 2026-12-06 (base `a5755f6b`)
+
+Detalhe, evidência e lacunas L1 a L9 em [food06-reauditoria-2026-12-06.md](food06-reauditoria-2026-12-06.md). M12 foi entregue
+em três fatias: #645 e #646 mergeadas, #647 mergeada e #648 (web da composta) ainda em PR neste ciclo.
+
+| Critério | Estado recomendado |
+| --- | --- |
+| M01-C1 a M10-C2 (23 IDs) | Sem mudança. Só `prepararPreviaMicronutrientes` passou a aceitar uma lista de operações, com o mesmo fingerprint para uma operação |
+| M11-C1, M11-C3 | Sem mudança |
+| M11-C2 | **BLOQUEADO (B04)**, sem mudança. A P4-1 e a P4-2 trouxeram a leitura no editor e a conferência humana obrigatória na publicação, mas o plano não compara alimentos com restrições (ATV-1) |
+| M12-C1 | **PARCIAL avançada**. Falta a referência científica (B02) |
+| M12-C2 | **PARCIAL avançada**, candidata depois da #648. Faltam o L4 e a decisão L3 |
+| M12-C3 | **PARCIAL** (antes PENDENTE). Falta a prova em PostgreSQL e RLS (L1) |
+
+Nenhuma linha vira PASS e nenhuma é rebaixada.
+
 ## M01
 
 | Critério oficial / requisito | Implementação / evidência existente | Lacuna / categoria / dependência | Próxima ação / prova necessária | Status recomendado |
