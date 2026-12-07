@@ -35,6 +35,7 @@ import { GET as obterSelecaoCalculo } from '../app/api/pacientes/[id]/planos-ali
 import { POST as calcularPlanosCombinados } from '../app/api/pacientes/[id]/planos-alimentares/calculo-combinado/route';
 import { GET as listarPlanosPortal } from '../app/api/portal/paciente/planos-alimentares/route';
 import { GET as obterPlanoPortal } from '../app/api/portal/paciente/planos-alimentares/[planoId]/route';
+import { POST as registrarEscolhaPortal } from '../app/api/portal/paciente/plano-alimentar/itens/[itemId]/escolha/route';
 import { GET as listarEscolhasPaciente } from '../app/api/pacientes/[id]/planos-alimentares/[planoId]/escolhas-paciente/route';
 import { GET as buscarAlimentos } from '../app/api/pacientes/[id]/planos-alimentares/alimentos/route';
 import { GET as buscarAlimentosModelo } from '../app/api/planos-alimentares/alimentos/route';
@@ -1757,6 +1758,76 @@ for (const idForjado of ['..', '.']) {
     } finally { restaurarFetch(original); }
   });
 }
+
+
+// Portal do paciente: listar, abrir e trocar não repassam o corpo de erro do backend (resíduo da L2).
+test('portal de planos: erro do backend nunca chega ao paciente; mensagem própria por status e no-store', async () => {
+  const { MENSAGENS_ERRO_PORTAL_PLANOS, MENSAGENS_ERRO_TROCA_PORTAL } = await import('../lib/server/erros-portal-planos');
+  const original = global.fetch;
+  const item = { params: Promise.resolve({ itemId: '7a1bb690-b95b-4c9f-b179-06fa8e8d5030' }) };
+  const plano = { params: Promise.resolve({ planoId: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f' }) };
+  const trocar = (body = '{}') => registrarEscolhaPortal(new Request('http://localhost/api/escolha', { method: 'POST', body }) as never, item);
+  __setCookies(cookiesSessaoValida(['portal.acessar']));
+  try {
+    for (const status of [400, 403, 404, 409, 422, 429, 500]) {
+      let chamadas = 0;
+      global.fetch = (async () => { chamadas++; return Response.json({ message: 'CANARIO_PRIVADO', mensagem: 'CANARIO_PRIVADO', stack: 'CANARIO_PRIVADO' }, { status }); }) as typeof fetch;
+      const respostas: Array<[string, Response, string]> = [
+        ['listar', await listarPlanosPortal(new Request('http://localhost/portal')), MENSAGENS_ERRO_PORTAL_PLANOS[status] ?? MENSAGENS_ERRO_PORTAL_PLANOS.padrao],
+        ['abrir', await obterPlanoPortal(new Request('http://localhost/portal'), plano), MENSAGENS_ERRO_PORTAL_PLANOS[status] ?? MENSAGENS_ERRO_PORTAL_PLANOS.padrao],
+        ['trocar', await trocar(), MENSAGENS_ERRO_TROCA_PORTAL[status] ?? MENSAGENS_ERRO_TROCA_PORTAL.padrao]
+      ];
+      assert.equal(chamadas, 3, `${status}: as três rotas precisam chegar ao backend`);
+      for (const [nome, resposta, esperada] of respostas) {
+        const texto = await resposta.text();
+        assert.doesNotMatch(texto, /CANARIO_PRIVADO/, `${nome} ${status}`);
+        assert.equal(resposta.status, status, `${nome} ${status}`);
+        assert.equal(resposta.headers.get('Cache-Control'), 'private, no-store', `${nome} ${status}`);
+        assert.equal(resposta.headers.get('Vary'), 'Cookie', `${nome} ${status}`);
+        assert.deepEqual(JSON.parse(texto), { mensagem: esperada }, `${nome} ${status}`);
+      }
+    }
+    // Toda falha da troca diz que nada foi registrado (PUX-01); nenhuma fala em alimento removido (PUX-03).
+    for (const texto of Object.values(MENSAGENS_ERRO_TROCA_PORTAL)) {
+      assert.match(texto, /não foi registrada/);
+      assert.doesNotMatch(texto, /alimento/i);
+    }
+    // Sucesso da troca também sai sem cache; corpo do pedido é limitado.
+    let corpoRecebido = '';
+    global.fetch = (async (_u: unknown, init?: RequestInit) => { corpoRecebido = String(init?.body); return Response.json({ id: 'escolha-sintetica' }); }) as typeof fetch;
+    const ok = await trocar('{"substituicaoId":"1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"}');
+    assert.equal(ok.status, 200); assert.equal(ok.headers.get('Cache-Control'), 'private, no-store');
+    assert.deepEqual(await ok.json(), { id: 'escolha-sintetica' });
+    assert.equal(corpoRecebido, '{"substituicaoId":"1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"}');
+    let chamadas = 0;
+    global.fetch = (async () => { chamadas++; return Response.json({}); }) as typeof fetch;
+    const grande = await trocar('x'.repeat(2049));
+    assert.equal(grande.status, 413); assert.equal(chamadas, 0);
+    assert.equal(grande.headers.get('Cache-Control'), 'private, no-store');
+    // Content-Length declarado acima do limite também barra antes do backend.
+    const declarado = await registrarEscolhaPortal(new Request('http://localhost/api/escolha', { method: 'POST', body: '{}', headers: { 'content-length': '4096' } }) as never, item);
+    assert.equal(declarado.status, 413); assert.equal(chamadas, 0);
+    // Erros sintéticos do próprio BFF (HTML do backend, falha de conexão) também viram mensagem própria.
+    for (const falha of [
+      async () => new Response('<html>CANARIO_PRIVADO</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+      async () => { throw new Error('CANARIO_PRIVADO'); }
+    ]) {
+      global.fetch = falha as typeof fetch;
+      const sintetica = await trocar();
+      const texto = await sintetica.text();
+      assert.ok(sintetica.status >= 500, `status ${sintetica.status}`);
+      assert.doesNotMatch(texto, /CANARIO_PRIVADO/);
+      assert.deepEqual(JSON.parse(texto), { mensagem: MENSAGENS_ERRO_TROCA_PORTAL.padrao });
+    }
+    global.fetch = (async () => { chamadas++; return Response.json({}); }) as typeof fetch;
+    // Sem sessão: mensagem própria, sem chamar o backend.
+    __clearCookies();
+    const semSessao = await trocar();
+    assert.equal(semSessao.status, 401); assert.equal(chamadas, 0);
+    assert.deepEqual(await semSessao.json(), { mensagem: MENSAGENS_ERRO_TROCA_PORTAL[401] });
+    assert.equal(semSessao.headers.get('Cache-Control'), 'private, no-store');
+  } finally { restaurarFetch(original); __clearCookies(); }
+});
 
 // L2 (reauditoria FOOD06 2026-12-06): o proxy de planos não repassa o corpo de erro do backend.
 test('L2 proxy de planos: erro do backend nunca chega ao navegador; só mensagem fixa ou do catálogo', async () => {
