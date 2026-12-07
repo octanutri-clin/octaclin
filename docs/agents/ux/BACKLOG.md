@@ -214,3 +214,12 @@ PUX-08 (texto da gestação) e PUX-10 (padronização). BACKLOG: contador e limi
 de sessão terminada com retorno à mesma área (PUX-03), foco e rolagem até a caixa de aceite LGPD (PUX-04), erro destacado no campo
 (PUX-05, depende de contrato por campo) e botão "Atualizar" no aviso (PUX-06). Um subagente do runtime (paciente), só com o brief:
 não independente, sem tela nem pessoas. Nutricionista N/A. [A](reports/FOOD06-PORTAL-ERROS-HELPER-A-2026-12-07/consolidado.md).
+
+## FOOD06 portal — troca com resultado incerto, revisão A, 2026-12-07
+
+Falha do servidor ou da conexão ao registrar a troca deixa de dizer "não foi registrada" e passa a dizer que o resultado não foi
+confirmado, com o que fazer nos dois desfechos. Sem P0/P1. Aplicados: PUX-01 (texto próprio para falha de rede no aparelho, que
+antes mostrava o texto técnico do navegador) e PUX-02 (dois desfechos). Já cobertos: PUX-03 (aviso anunciado e persistente) e
+PUX-05 ("opção atual"). BACKLOG: botão "Ver troca atual" no aviso (PUX-04) e texto do 409/422 genérico da troca (PUX-07). Um
+subagente do runtime (paciente), só com o brief: não independente, sem tela nem pessoas. Nutricionista N/A.
+[A](reports/FOOD06-PORTAL-TROCA-INCERTA-A-2026-12-07/consolidado.md).

@@ -460,6 +460,37 @@ test.describe('portal do paciente', () => {
     });
   }
 
+  // Etapa A UX paciente 2026-12-07 (PUX-01/PUX-02): falha de rede ao registrar a troca não afirma que nada
+  // foi registrado nem mostra o texto técnico do navegador.
+  test('PA05 troca sem resposta por falha de rede diz que o resultado não foi confirmado', async ({ page }) => {
+    await prepararPortal(page);
+    const payload = {
+      ...portalPaciente,
+      planoAlimentar: {
+        id: 'plano-pa05-rede', titulo: 'Plano sintético de troca', numeroVersao: 1,
+        publicadoEm: '2026-10-10T12:00:00.000Z', apresentacaoEstado: 'configurada',
+        preferenciasApresentacao: { horario: true, macros: true, medidasCaseiras: true, orientacoes: true, substituicoesExpandidas: true, modoCompacto: false },
+        refeicoes: [{ id: 'refeicao-pa05-rede', nome: 'Lanche', itens: [{
+          id: 'item-pa05-rede', descricao: 'Principal sintético', quantidade: 1, unidade: 'porção', porcaoGramas: 100,
+          substituicoesVisiveisInicialmente: 2,
+          substituicoes: [{ id: 'alt-rede', descricao: 'Alternativa sintética', quantidade: 1, unidade: 'porção', porcaoGramas: 90, preferida: false }]
+        }]}]
+      }
+    };
+    await page.route((url) => url.pathname === '/api/portal/paciente', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) }));
+    await page.route((url) => url.pathname === '/api/portal/paciente/planos-alimentares', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ itens: [{ id: payload.planoAlimentar.id, titulo: payload.planoAlimentar.titulo, numeroVersao: payload.planoAlimentar.numeroVersao, publicadoEm: payload.planoAlimentar.publicadoEm }], total: 1, pagina: 1, limite: 10 }) }));
+    await page.route((url) => url.pathname === `/api/portal/paciente/planos-alimentares/${payload.planoAlimentar.id}`, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload.planoAlimentar) }));
+    await page.route((url) => url.pathname === '/api/portal/paciente/plano-alimentar/itens/item-pa05-rede/escolha', (route) => route.abort('internetdisconnected'));
+    await page.goto('/portal/plano');
+    await page.getByRole('radio', { name: /Alternativa sintética/ }).click();
+    await page.getByRole('button', { name: 'Confirmar troca' }).click();
+    const aviso = page.getByRole('status').filter({ hasText: 'Não conseguimos confirmar se sua troca foi registrada.' });
+    await expect(aviso).toBeVisible();
+    await expect(aviso).toContainText('Quando a internet voltar, recarregue a página');
+    await expect(aviso).toContainText('Se não aparecer, escolha de novo.');
+    await expect(page.getByText(/não foi registrada|Failed to fetch|NetworkError|Load failed/)).toHaveCount(0);
+  });
+
   test('paciente inicia conversa segura e recebe confirmação de fila da clínica', async ({ page }) => {
     const portal = await prepararPortal(page);
     await page.goto('/portal/mensagens');
