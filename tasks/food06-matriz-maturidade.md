@@ -72,3 +72,19 @@ gates das PRs citadas estão nelas.
 - **Métrica administrativa preservada:** 50,0% / 1 de 12. Nenhuma melhoria fecha nesta reauditoria; as candidatas M01 e M02
   continuam condicionadas e M03 continua não candidata, pelos mesmos motivos acima.
 - **Não verificado neste ciclo:** B08 (capacidade do executor da época) e o estado dos bancos de staging e produção (B06).
+
+## Reauditoria 2026-12-06 (base `a5755f6b`, depois da #647)
+
+Detalhe em [food06-reauditoria-2026-12-06.md](food06-reauditoria-2026-12-06.md).
+
+- **M12:** deixa de ser "NÃO INICIADA". Linha corrigida: **M12 — IMPLEMENTADA COM LACUNAS / TESTES PARCIAIS / B02 nas
+  referências; B05.**
+  - Comparação de até 3 cenários, sem gravar (#645, #646).
+  - Aplicar uma alternativa pela confirmação M04 (#646).
+  - Alternativa composta de até 4 operações com aplicação atômica (#647 no backend; #648 na web, em PR neste ciclo).
+  - **Faltam:** prova em PostgreSQL e RLS de comparar e aplicar (L1); teste de navegador da troca de plano com cálculo em
+    voo (L4); referência científica nos cenários (L5).
+- **M11:** sem mudança de estado. A P4-1 e a P4-2 (#636, #640, #641, #644) acrescentaram a leitura no editor e a conferência
+  humana obrigatória ao publicar. O plano continua sem comparar alimentos com restrições: B04 aberto e ATV-1..9 pendentes.
+- **M01–M10:** sem mudança.
+- **Métrica administrativa:** 50,0% (1 de 12), preservada.
