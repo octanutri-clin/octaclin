@@ -1629,6 +1629,8 @@ interface PlanoAlimentarProfissionalProps {
   pacienteId: string;
   podeGerenciar: boolean;
   aoAlterarRascunho?: (alterado: boolean) => void;
+  /** Quantidade de cenários não aplicados; a saída do editor pede confirmação enquanto for maior que zero. */
+  aoAlterarCenarios?: (quantidade: number) => void;
   aoRegistrarSalvamentoRascunho?: (salvar: (() => Promise<boolean>) | null) => void;
   selecoesCalculo: SelecaoCalculoLocal[];
   aoMudarSelecoesCalculo: Dispatch<SetStateAction<SelecaoCalculoLocal[]>>;
@@ -1651,7 +1653,7 @@ interface ProjecaoPacienteLocal {
   dados: ApresentacaoPacientePlanoApi;
 }
 
-export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAlterarRascunho, aoRegistrarSalvamentoRascunho, selecoesCalculo, aoMudarSelecoesCalculo, conferirRestricoes = false }: PlanoAlimentarProfissionalProps) {
+export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAlterarRascunho, aoAlterarCenarios, aoRegistrarSalvamentoRascunho, selecoesCalculo, aoMudarSelecoesCalculo, conferirRestricoes = false }: PlanoAlimentarProfissionalProps) {
   const [planos, setPlanos] = useState<PlanoAlimentarResumoApi[]>([]);
   const [paginaPlanos, setPaginaPlanos] = useState(1);
   const [totalPlanos, setTotalPlanos] = useState(0);
@@ -1682,6 +1684,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   const [conferencia, setConferencia] = useState<{ reabertura: ReaberturaConferencia | null } | null>(null);
   // FOOD06 M12-2: cenários só em memória, presos ao paciente, plano e rascunho; nada vai para o navegador.
   const [cenariosEstado, setCenariosEstado] = useState<{ dono: string; lista: CenarioDefinido[] }>({ dono: '', lista: [] });
+  const [trocaPlanoPendente, setTrocaPlanoPendente] = useState<PlanoAlimentarResumoApi | null>(null);
   const [ativacaoNaoConfirmada, setAtivacaoNaoConfirmada] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
@@ -2139,6 +2142,11 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   // Trocar de plano ou de rascunho descarta os cenários; o recarregamento (dono vazio por instantes) os preserva.
   if (donoCenarios && cenariosEstado.dono && cenariosEstado.dono !== donoCenarios) setCenariosEstado({ dono: '', lista: [] });
   const cenarios = donoCenarios && cenariosEstado.dono === donoCenarios ? cenariosEstado.lista : [];
+  const quantidadeCenarios = cenarios.length;
+  useEffect(() => {
+    aoAlterarCenarios?.(quantidadeCenarios);
+  }, [quantidadeCenarios, aoAlterarCenarios]);
+  useEffect(() => () => aoAlterarCenarios?.(0), [aoAlterarCenarios]);
   const cenariosCheios = cenarios.length >= LIMITE_CENARIOS_RASCUNHO;
   // M12-3 (decisão do proprietário, 2026-12-06): a alternativa composta é montada pelos diálogos, com "Adicionar à
   // Alternativa N"; ocupa uma vaga e volta a "Ainda não calculado" a cada alteração adicionada.
@@ -2549,8 +2557,13 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
     return () => aoRegistrarSalvamentoRascunho?.(null);
   }, [aoRegistrarSalvamentoRascunho]);
 
-  function selecionarPlano(destino: PlanoAlimentarResumoApi) {
+  function selecionarPlano(destino: PlanoAlimentarResumoApi, confirmado = false) {
     if (alterado || operacao || copiaEmAndamentoRef.current) return;
+    // L3: cenários não aplicados pertencem a este rascunho; trocar de plano os descarta, então pergunta antes.
+    if (!confirmado && cenarios.length > 0 && destino.id !== plano?.id) {
+      setTrocaPlanoPendente(destino);
+      return;
+    }
     void carregar(destino.id);
   }
 
@@ -3365,6 +3378,20 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
           <PlanoAlimentarPaciente plano={projecaoPaciente.dados} impressaoSomente mostrarBotaoImprimir={false} />
         </div>
       ) : null}
+
+      <ModalConfirmacao
+        aberto={Boolean(trocaPlanoPendente)}
+        titulo="Trocar de plano"
+        mensagem={`${cenarios.length === 1 ? 'O cenário deste rascunho será descartado.' : `Os ${cenarios.length} cenários deste rascunho serão descartados.`} O rascunho salvo não muda. Para manter um cenário, aplique-o ao rascunho antes de sair.`}
+        rotuloConfirmar="Descartar cenários e trocar"
+        rotuloCancelar="Continuar comparando"
+        aoCancelar={() => setTrocaPlanoPendente(null)}
+        aoConfirmar={() => {
+          const destino = trocaPlanoPendente;
+          setTrocaPlanoPendente(null);
+          if (destino) selecionarPlano(destino, true);
+        }}
+      />
 
       {podeGerenciar ? <ModalConfirmacao
         aberto={confirmarCriacao}

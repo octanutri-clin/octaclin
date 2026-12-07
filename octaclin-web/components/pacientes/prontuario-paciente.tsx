@@ -269,6 +269,12 @@ function tipoMidiaDoArquivo(arquivo: File): TipoMidiaMobile {
   throw new Error('Selecione uma imagem JPEG, PNG, WebP ou um PDF.');
 }
 
+function textoCenariosNaoAplicados(quantidade: number) {
+  return quantidade === 1
+    ? 'Você tem 1 cenário não aplicado. Ao sair, ele será descartado.'
+    : `Você tem ${quantidade} cenários não aplicados. Ao sair, eles serão descartados.`;
+}
+
 export function ProntuarioPaciente({ pacienteId }: { pacienteId: string }) {
   return <ProntuarioPacienteConteudo key={pacienteId} pacienteId={pacienteId} />;
 }
@@ -333,6 +339,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   const [responsavelHistorico, setResponsavelHistorico] = useState('');
   const [areaAtiva, setAreaAtiva] = useState<AreaProntuario>('resumo');
   const [planoAlimentarNaoSalvo, setPlanoAlimentarNaoSalvo] = useState(false);
+  const [cenariosPlanoPendentes, setCenariosPlanoPendentes] = useState(0);
   const salvarPlanoAlimentarRef = useRef<(() => Promise<boolean>) | null>(null);
   const [salvandoPlanoAntesDaSaida, setSalvandoPlanoAntesDaSaida] = useState(false);
   const [erroSalvarPlanoAntesDaSaida, setErroSalvarPlanoAntesDaSaida] = useState<string | null>(null);
@@ -828,7 +835,16 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
     || materialNaoSalvo
     || envioMaterialNaoSalvo
     || anexoNaoSalvo
-    || planoAlimentarNaoSalvo;
+    || planoAlimentarNaoSalvo
+    || cenariosPlanoPendentes > 0;
+  const saidaSoDescartaCenarios = cenariosPlanoPendentes > 0 && !planoAlimentarNaoSalvo && !outrasAlteracoesNaoSalvas;
+  const avisoCenarios = 'Para manter um cenário, aplique-o ao rascunho antes de sair.';
+  const mensagemSaida = saidaSoDescartaCenarios
+    ? `${textoCenariosNaoAplicados(cenariosPlanoPendentes)} O rascunho salvo não muda. ${avisoCenarios}`
+    : cenariosPlanoPendentes > 0
+      ? `Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela. Os cenários não aplicados também serão descartados. ${avisoCenarios}`
+      : 'Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela.';
+  const rotuloSalvarESair = cenariosPlanoPendentes > 0 ? 'Salvar rascunho e sair' : 'Salvar e sair';
   // FOOD06 P3-3: a mesma pergunta de disponibilidade alimenta o atalho de representantes e a aba "Restrições".
   const areaRestricoesDisponivel = useAreaRestricoesDisponivel();
   const abasDisponiveis = useMemo(
@@ -1684,6 +1700,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           selecoesCalculo={selecoesCalculo}
           aoMudarSelecoesCalculo={setSelecoesCalculo}
           aoAlterarRascunho={setPlanoAlimentarNaoSalvo}
+          aoAlterarCenarios={setCenariosPlanoPendentes}
           aoRegistrarSalvamentoRascunho={registrarSalvamentoRascunho}
           conferirRestricoes={areaRestricoesDisponivel}
         />
@@ -2137,11 +2154,11 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       />
       <ModalConfirmacao
         aberto={Boolean(saidaPendente)}
-        titulo="Sair sem salvar"
-        mensagem={erroSalvarPlanoAntesDaSaida ?? 'Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela.'}
-        rotuloConfirmar="Sair sem salvar"
-        rotuloCancelar="Continuar editando"
-        rotuloSecundario={planoAlimentarNaoSalvo && !outrasAlteracoesNaoSalvas ? 'Salvar e sair' : undefined}
+        titulo={saidaSoDescartaCenarios ? 'Descartar cenários' : 'Sair sem salvar'}
+        mensagem={erroSalvarPlanoAntesDaSaida ?? mensagemSaida}
+        rotuloConfirmar={saidaSoDescartaCenarios ? 'Descartar cenários e sair' : 'Sair sem salvar'}
+        rotuloCancelar={saidaSoDescartaCenarios ? 'Continuar comparando' : 'Continuar editando'}
+        rotuloSecundario={planoAlimentarNaoSalvo && !outrasAlteracoesNaoSalvas ? rotuloSalvarESair : undefined}
         confirmando={salvandoPlanoAntesDaSaida}
         aoAcaoSecundaria={planoAlimentarNaoSalvo && !outrasAlteracoesNaoSalvas ? () => void salvarPlanoESair() : undefined}
         aoCancelar={() => {

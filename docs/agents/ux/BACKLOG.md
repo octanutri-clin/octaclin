@@ -214,3 +214,13 @@ PUX-08 (texto da gestação) e PUX-10 (padronização). BACKLOG: contador e limi
 de sessão terminada com retorno à mesma área (PUX-03), foco e rolagem até a caixa de aceite LGPD (PUX-04), erro destacado no campo
 (PUX-05, depende de contrato por campo) e botão "Atualizar" no aviso (PUX-06). Um subagente do runtime (paciente), só com o brief:
 não independente, sem tela nem pessoas. Nutricionista N/A. [A](reports/FOOD06-PORTAL-ERROS-HELPER-A-2026-12-07/consolidado.md).
+
+## FOOD06 L3 — sair do editor com cenários, revisão A, 2026-12-07
+
+Opção B do proprietário: perguntar antes de descartar cenários não aplicados, ao trocar de aba ou de plano e ao fechar a página.
+Sem P0. Aplicados: NUX-02 ("Salvar rascunho e sair"), NUX-03 (como manter um cenário), NUX-05 (P1, testes de que nada muda antes
+de confirmar), NUX-06 (beforeunload) e NUX-09 (verbo "aplicar"). BACKLOG: manter os cenários ao navegar dentro do mesmo paciente
+(NUX-01, **decisão do proprietário**, porque muda a decisão da M12 etapa A); contar só cenários diferentes do rascunho (NUX-04,
+pergunta); foco inicial no botão de continuar e `alertdialog` no `ModalConfirmacao` compartilhado (NUX-07 em parte); dica no
+botão de plano desabilitado (NUX-08). Um subagente do runtime (nutricionista), só com o brief: não independente, sem tela nem
+pessoas. Paciente N/A. [A](reports/FOOD06-L3-SAIDA-CENARIOS-A-2026-12-07/consolidado.md).
