@@ -5,6 +5,7 @@ import {
   exigirPermissaoBff,
   requisitarBackendAutenticado
 } from '@/lib/server/sessao-bff';
+import { LIMITE_CORPO_ERRO_PLANOS, projetarMensagemErroPlanos } from '@/lib/server/erros-backend-planos';
 
 const CABECALHOS_PRIVADOS = { 'Cache-Control': 'private, no-store' };
 
@@ -33,6 +34,14 @@ export async function executarProxyPlanoAlimentar(
       return NextResponse.json({ mensagem: 'Solicitação acima do limite.' }, { status: 413, headers: CABECALHOS_PRIVADOS });
     }
     const resposta = await requisitarBackendAutenticado(caminho, init);
+    if (resposta.status >= 400) {
+      // L2: o corpo de erro do backend nunca é repassado; só uma mensagem fixa ou do catálogo.
+      let corpo = '';
+      try { corpo = await lerCorpoLimitado(resposta, LIMITE_CORPO_ERRO_PLANOS); }
+      catch { corpo = ''; await resposta.body?.cancel().catch(() => undefined); }
+      return NextResponse.json({ mensagem: projetarMensagemErroPlanos(resposta.status, corpo) },
+        { status: resposta.status, headers: CABECALHOS_PRIVADOS });
+    }
     return new NextResponse(await resposta.text(), {
       status: resposta.status,
       headers: {

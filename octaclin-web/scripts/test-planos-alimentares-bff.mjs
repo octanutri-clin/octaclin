@@ -39,6 +39,8 @@ const arquivos = [
   'app/api/pacientes/[id]/planos-alimentares/[planoId]/refeicoes/[identidadeId]/ativacao/route.ts',
   'app/api/portal/paciente/planos-alimentares/route.ts',
   'app/api/portal/paciente/planos-alimentares/[planoId]/route.ts',
+  'app/api/portal/paciente/plano-alimentar/itens/[itemId]/escolha/route.ts',
+  'lib/server/erros-portal-planos.ts',
   'app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/edicao/route.ts',
   'app/api/pacientes/[id]/planos-alimentares/[planoId]/versoes/[numero]/apresentacao-paciente/route.ts',
   'app/api/pacientes/[id]/planos-alimentares/_proxy.ts',
@@ -73,6 +75,7 @@ const arquivos = [
   'app/api/pacientes/[id]/planos-alimentares/[planoId]/nova-versao/route.ts',
   'app/api/pacientes/[id]/planos-alimentares/[planoId]/arquivamento/route.ts',
   'lib/server/cold-start-bff.ts',
+  'lib/server/erros-backend-planos.ts',
   'lib/server/permissoes-bff.ts',
   'lib/server/sessao-bff.ts'
 ];
@@ -105,6 +108,8 @@ writeFileSync(join(temporaria, 'tsconfig.json'), JSON.stringify({
   files: arquivos.map((arquivo) => join(raiz, arquivo))
 }, null, 2));
 
+// L2: o catálogo de mensagens repassáveis precisa estar em dia com o backend.
+executar(process.execPath, [join(raiz, 'scripts', 'gerar-mensagens-backend-planos.mjs'), '--check']);
 executar(process.execPath, [join(raiz, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', join(temporaria, 'tsconfig.json')]);
 
 const pastaNext = join(temporaria, 'node_modules', 'next');
