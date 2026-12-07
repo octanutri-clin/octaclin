@@ -75,7 +75,7 @@ export function TrocasLiberadasItem({ item, descricaoPorcao, substituicoesExpand
       definirPendente(null);
     } catch (falha: unknown) {
       definirErro(
-        falha instanceof Error && falha.message ? falha.message : 'Nao foi possivel registrar a troca. Tente novamente.'
+        falha instanceof Error && falha.message ? falha.message : 'Sua troca não foi registrada. Tente novamente.'
       );
     } finally {
       definirSalvando(false);

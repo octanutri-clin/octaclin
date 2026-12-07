@@ -191,6 +191,15 @@ function sessaoExpiraEmBreve(sessao: SessaoBff, margemMs = 60_000) {
   return new Date(sessao.expiraEm).getTime() <= Date.now() + margemMs;
 }
 
+/** Mensagens fixas escritas pelo próprio BFF; proxies podem repassá-las sem risco de eco do backend. */
+export const MENSAGEM_BFF_CAMINHO_INVALIDO = 'Solicitação inválida.';
+export const MENSAGEM_BFF_SEM_CONEXAO = 'Não foi possível conectar ao backend configurado para esta sessão.';
+export const MENSAGEM_BFF_COLD_START = 'O backend do OctaClin esta iniciando. Tente novamente em alguns segundos.';
+export const MENSAGEM_BFF_REAUTENTICAR = 'Confirme sua senha novamente para continuar.';
+export const MENSAGENS_PROPRIAS_BFF: readonly string[] = Object.freeze([
+  MENSAGEM_BFF_CAMINHO_INVALIDO, MENSAGEM_BFF_SEM_CONEXAO, MENSAGEM_BFF_COLD_START, MENSAGEM_BFF_REAUTENTICAR
+]);
+
 function respostaJsonBff(status: number, mensagem: string) {
   return new Response(JSON.stringify({ mensagem }), {
     status,
@@ -282,7 +291,7 @@ export function caminhoBackendSeguro(caminho: string): boolean {
 }
 
 export async function requisitarBackendAutenticado(caminho: string, init?: RequestInit): Promise<Response> {
-  if (!caminhoBackendSeguro(caminho)) return respostaJsonBff(400, 'Solicitação inválida.');
+  if (!caminhoBackendSeguro(caminho)) return respostaJsonBff(400, MENSAGEM_BFF_CAMINHO_INVALIDO);
   let sessao = await obterSessaoValidaBff();
   let apiUrl: string;
 
@@ -330,7 +339,7 @@ export async function requisitarBackendAutenticado(caminho: string, init?: Reque
   try {
     resposta = await comEsperaDeColdStart(executar, podeRepetir);
   } catch {
-    return respostaJsonBff(502, 'Não foi possível conectar ao backend configurado para esta sessão.');
+    return respostaJsonBff(502, MENSAGEM_BFF_SEM_CONEXAO);
   }
 
   if (resposta.status === 401) {
@@ -340,14 +349,14 @@ export async function requisitarBackendAutenticado(caminho: string, init?: Reque
     try {
       resposta = await comEsperaDeColdStart(executar, podeRepetir);
     } catch {
-      return respostaJsonBff(502, 'Não foi possível conectar ao backend configurado para esta sessão.');
+      return respostaJsonBff(502, MENSAGEM_BFF_SEM_CONEXAO);
     }
   }
 
   // Metodo que muda estado nao e repetido: devolve aviso honesto em vez do HTML
   // da borda, que a interface exibiria como falha definitiva.
   if (ehStatusColdStart(resposta.status)) {
-    return respostaJsonBff(503, 'O backend do OctaClin esta iniciando. Tente novamente em alguns segundos.');
+    return respostaJsonBff(503, MENSAGEM_BFF_COLD_START);
   }
 
   return normalizarRespostaBackend(resposta, `Proxy BFF ${caminho}`);
@@ -359,7 +368,7 @@ export async function requisitarBackendReautenticado(caminho: string, init?: Req
   await obterSessaoValidaBff();
   const prova = await obterProvaReautenticacao();
   if (!prova) {
-    return respostaJsonBff(403, 'Confirme sua senha novamente para continuar.');
+    return respostaJsonBff(403, MENSAGEM_BFF_REAUTENTICAR);
   }
   // `Headers` em vez de literal pela mesma razao do C3 acima: spread de objeto e
   // sensivel a caixa e descarta em silencio os cabecalhos de um chamador que

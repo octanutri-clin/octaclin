@@ -35,6 +35,7 @@ import { GET as obterSelecaoCalculo } from '../app/api/pacientes/[id]/planos-ali
 import { POST as calcularPlanosCombinados } from '../app/api/pacientes/[id]/planos-alimentares/calculo-combinado/route';
 import { GET as listarPlanosPortal } from '../app/api/portal/paciente/planos-alimentares/route';
 import { GET as obterPlanoPortal } from '../app/api/portal/paciente/planos-alimentares/[planoId]/route';
+import { POST as registrarEscolhaPortal } from '../app/api/portal/paciente/plano-alimentar/itens/[itemId]/escolha/route';
 import { GET as listarEscolhasPaciente } from '../app/api/pacientes/[id]/planos-alimentares/[planoId]/escolhas-paciente/route';
 import { GET as buscarAlimentos } from '../app/api/pacientes/[id]/planos-alimentares/alimentos/route';
 import { GET as buscarAlimentosModelo } from '../app/api/planos-alimentares/alimentos/route';
@@ -1757,3 +1758,161 @@ for (const idForjado of ['..', '.']) {
     } finally { restaurarFetch(original); }
   });
 }
+
+
+// Portal do paciente: listar, abrir e trocar não repassam o corpo de erro do backend (resíduo da L2).
+test('portal de planos: erro do backend nunca chega ao paciente; mensagem própria por status e no-store', async () => {
+  const { MENSAGENS_ERRO_PORTAL_PLANOS, MENSAGENS_ERRO_TROCA_PORTAL } = await import('../lib/server/erros-portal-planos');
+  const original = global.fetch;
+  const item = { params: Promise.resolve({ itemId: '7a1bb690-b95b-4c9f-b179-06fa8e8d5030' }) };
+  const plano = { params: Promise.resolve({ planoId: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f' }) };
+  const trocar = (body = '{}') => registrarEscolhaPortal(new Request('http://localhost/api/escolha', { method: 'POST', body }) as never, item);
+  __setCookies(cookiesSessaoValida(['portal.acessar']));
+  try {
+    for (const status of [400, 403, 404, 409, 422, 429, 500]) {
+      let chamadas = 0;
+      global.fetch = (async () => { chamadas++; return Response.json({ message: 'CANARIO_PRIVADO', mensagem: 'CANARIO_PRIVADO', stack: 'CANARIO_PRIVADO' }, { status }); }) as typeof fetch;
+      const respostas: Array<[string, Response, string]> = [
+        ['listar', await listarPlanosPortal(new Request('http://localhost/portal')), MENSAGENS_ERRO_PORTAL_PLANOS[status] ?? MENSAGENS_ERRO_PORTAL_PLANOS.padrao],
+        ['abrir', await obterPlanoPortal(new Request('http://localhost/portal'), plano), MENSAGENS_ERRO_PORTAL_PLANOS[status] ?? MENSAGENS_ERRO_PORTAL_PLANOS.padrao],
+        ['trocar', await trocar(), MENSAGENS_ERRO_TROCA_PORTAL[status] ?? MENSAGENS_ERRO_TROCA_PORTAL.padrao]
+      ];
+      assert.equal(chamadas, 3, `${status}: as três rotas precisam chegar ao backend`);
+      for (const [nome, resposta, esperada] of respostas) {
+        const texto = await resposta.text();
+        assert.doesNotMatch(texto, /CANARIO_PRIVADO/, `${nome} ${status}`);
+        assert.equal(resposta.status, status, `${nome} ${status}`);
+        assert.equal(resposta.headers.get('Cache-Control'), 'private, no-store', `${nome} ${status}`);
+        assert.equal(resposta.headers.get('Vary'), 'Cookie', `${nome} ${status}`);
+        assert.deepEqual(JSON.parse(texto), { mensagem: esperada }, `${nome} ${status}`);
+      }
+    }
+    // Toda falha da troca diz que nada foi registrado (PUX-01); nenhuma fala em alimento removido (PUX-03).
+    for (const texto of Object.values(MENSAGENS_ERRO_TROCA_PORTAL)) {
+      assert.match(texto, /não foi registrada/);
+      assert.doesNotMatch(texto, /alimento/i);
+    }
+    // Sucesso da troca também sai sem cache; corpo do pedido é limitado.
+    let corpoRecebido = '';
+    global.fetch = (async (_u: unknown, init?: RequestInit) => { corpoRecebido = String(init?.body); return Response.json({ id: 'escolha-sintetica' }); }) as typeof fetch;
+    const ok = await trocar('{"substituicaoId":"1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"}');
+    assert.equal(ok.status, 200); assert.equal(ok.headers.get('Cache-Control'), 'private, no-store');
+    assert.deepEqual(await ok.json(), { id: 'escolha-sintetica' });
+    assert.equal(corpoRecebido, '{"substituicaoId":"1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"}');
+    let chamadas = 0;
+    global.fetch = (async () => { chamadas++; return Response.json({}); }) as typeof fetch;
+    const grande = await trocar('x'.repeat(2049));
+    assert.equal(grande.status, 413); assert.equal(chamadas, 0);
+    assert.equal(grande.headers.get('Cache-Control'), 'private, no-store');
+    // Content-Length declarado acima do limite também barra antes do backend.
+    const declarado = await registrarEscolhaPortal(new Request('http://localhost/api/escolha', { method: 'POST', body: '{}', headers: { 'content-length': '4096' } }) as never, item);
+    assert.equal(declarado.status, 413); assert.equal(chamadas, 0);
+    // Erros sintéticos do próprio BFF (HTML do backend, falha de conexão) também viram mensagem própria.
+    for (const falha of [
+      async () => new Response('<html>CANARIO_PRIVADO</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+      async () => { throw new Error('CANARIO_PRIVADO'); }
+    ]) {
+      global.fetch = falha as typeof fetch;
+      const sintetica = await trocar();
+      const texto = await sintetica.text();
+      assert.ok(sintetica.status >= 500, `status ${sintetica.status}`);
+      assert.doesNotMatch(texto, /CANARIO_PRIVADO/);
+      assert.deepEqual(JSON.parse(texto), { mensagem: MENSAGENS_ERRO_TROCA_PORTAL.padrao });
+    }
+    global.fetch = (async () => { chamadas++; return Response.json({}); }) as typeof fetch;
+    // Sem sessão: mensagem própria, sem chamar o backend.
+    __clearCookies();
+    const semSessao = await trocar();
+    assert.equal(semSessao.status, 401); assert.equal(chamadas, 0);
+    assert.deepEqual(await semSessao.json(), { mensagem: MENSAGENS_ERRO_TROCA_PORTAL[401] });
+    assert.equal(semSessao.headers.get('Cache-Control'), 'private, no-store');
+  } finally { restaurarFetch(original); __clearCookies(); }
+});
+
+// L2 (reauditoria FOOD06 2026-12-06): o proxy de planos não repassa o corpo de erro do backend.
+test('L2 proxy de planos: erro do backend nunca chega ao navegador; só mensagem fixa ou do catálogo', async () => {
+  const { projetarMensagemErroPlanos, MENSAGENS_FIXAS_ERRO_PLANOS } = await import('../lib/server/erros-backend-planos');
+  const catalogada = 'Origem alterada. Confira novamente a versão.';
+  // Projeção pura.
+  assert.equal(projetarMensagemErroPlanos(409, JSON.stringify({ message: catalogada })), catalogada);
+  assert.equal(projetarMensagemErroPlanos(400, JSON.stringify({ mensagem: 'Solicitação inválida.' })), 'Solicitação inválida.');
+  assert.equal(projetarMensagemErroPlanos(422, JSON.stringify({ message: 'Limite técnico de precisão nutricional excedido.' })), 'Limite técnico de precisão nutricional excedido.');
+  for (const [status, corpo] of [
+    [409, JSON.stringify({ message: 'CANARIO_PRIVADO conflito' })],
+    [400, JSON.stringify({ message: ['quantidade must be a number', 'CANARIO_PRIVADO'] })],
+    [400, JSON.stringify({ message: `${catalogada} ` })],
+    [404, JSON.stringify({ message: catalogada })],
+    [500, JSON.stringify({ message: catalogada })],
+    [409, '<html>CANARIO_PRIVADO</html>'],
+    [409, ''],
+    [409, 'null']
+  ] as const) {
+    const mensagem = projetarMensagemErroPlanos(status, corpo);
+    assert.equal(mensagem, MENSAGENS_FIXAS_ERRO_PLANOS[status] ?? MENSAGENS_FIXAS_ERRO_PLANOS.padrao, `${status} ${corpo}`);
+  }
+  assert.equal(projetarMensagemErroPlanos(503, '{}'), MENSAGENS_FIXAS_ERRO_PLANOS.padrao);
+  // Moldes de validação do plano: só índices, limites e campos do código; só em 400.
+  for (const texto of ['Refeicao 2 precisa de ao menos um item.', 'Refeicao 1, item 3: quantidade invalida.', 'Item 4, substituicao 2: unidade e obrigatorio.',
+    'Refeicao 12: nome excede 180 caracteres.', 'Nutriente sodioMg precisa ser um numero nao negativo.', 'Plano alimentar precisa de ao menos uma refeicao.']) {
+    assert.equal(projetarMensagemErroPlanos(400, JSON.stringify({ message: texto })), texto, texto);
+  }
+  for (const texto of ['Refeicao CANARIO precisa de ao menos um item.', 'Refeicao 2 precisa de ao menos um item. CANARIO_PRIVADO', 'Nutriente CANARIOPRIVADO precisa ser um numero nao negativo.',
+    'Refeicao 0 precisa de ao menos um item.', 'Refeicao 2, item 3: CANARIO e obrigatorio.']) {
+    assert.equal(projetarMensagemErroPlanos(400, JSON.stringify({ message: texto })), MENSAGENS_FIXAS_ERRO_PLANOS[400], texto);
+  }
+  assert.equal(projetarMensagemErroPlanos(409, JSON.stringify({ message: 'Refeicao 2 precisa de ao menos um item.' })), MENSAGENS_FIXAS_ERRO_PLANOS[409]);
+  // Mensagens fixas do próprio BFF (sem conexão, cold start) continuam chegando à tela.
+  const { MENSAGEM_BFF_COLD_START, MENSAGEM_BFF_SEM_CONEXAO } = await import('../lib/server/sessao-bff');
+  assert.equal(projetarMensagemErroPlanos(503, JSON.stringify({ mensagem: MENSAGEM_BFF_COLD_START })), MENSAGEM_BFF_COLD_START);
+  assert.equal(projetarMensagemErroPlanos(502, JSON.stringify({ mensagem: MENSAGEM_BFF_SEM_CONEXAO })), MENSAGEM_BFF_SEM_CONEXAO);
+
+  // Rotas reais do proxy compartilhado, com canário em todos os lugares do corpo.
+  const idA = '7a1bb690-b95b-4c9f-b179-06fa8e8d5030', idB = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+  const props = { params: Promise.resolve({ id: idA, planoId: idB, numero: '1', modeloId: idA, alimentoId: idA, medidaId: idB, identidadeId: idB, receitaId: idA }) };
+  const rotas: Array<[string, (r: Request, p: typeof props) => Promise<Response>, string]> = [
+    ['listar planos', listarPlanos as never, 'GET'], ['criar plano', criarPlano as never, 'POST'], ['obter plano', obterPlano as never, 'GET'],
+    ['salvar rascunho', salvarRascunho as never, 'PUT'], ['publicar', publicarPlano as never, 'POST'], ['revisar', revisarPlano as never, 'POST'],
+    ['nova versão', criarNovaVersao as never, 'POST'], ['arquivar', arquivarPlano as never, 'POST'], ['obter versão', obterVersao as never, 'GET'],
+    ['ativação plano', alterarAtivacaoPlano as never, 'PUT'], ['ativação refeição', alterarAtivacaoRefeicao as never, 'PUT'],
+    ['comparar cenários', cenariosRascunho as never, 'POST'], ['aplicar cenário', aplicarCenarioRascunho as never, 'POST'],
+    ['prévia micros', previaMicros as never, 'POST'], ['confirmar prévia', confirmarMicros as never, 'POST'],
+    ['listar modelos', listarModelos as never, 'GET'], ['obter modelo', obterModelo as never, 'GET'],
+    ['listar personalizados', listarPersonalizados as never, 'GET'], ['favoritar', favoritar as never, 'POST']
+  ];
+  const original = global.fetch;
+  __setCookies(cookiesSessaoValida(['planos_alimentares.ler', 'planos_alimentares.gerenciar']));
+  try {
+    for (const status of [400, 404, 409, 422, 500]) {
+      let chamadas = 0;
+      global.fetch = (async () => { chamadas++; return Response.json({ message: 'CANARIO_PRIVADO', mensagem: 'CANARIO_PRIVADO', detalhe: { pacienteId: 'CANARIO_PRIVADO' }, stack: 'CANARIO_PRIVADO' }, { status }); }) as typeof fetch;
+      for (const [nome, rota, metodo] of rotas) {
+        const antes = chamadas;
+        const resposta = await rota(new Request(`http://localhost/api/l2?pagina=1`, metodo === 'GET' ? { method: 'GET' } : { method: metodo, body: '{}' }), props);
+        const texto = await resposta.text();
+        assert.doesNotMatch(texto, /CANARIO_PRIVADO/, `${nome} ${status}`);
+        assert.equal(resposta.headers.get('Cache-Control'), 'private, no-store', `${nome} ${status}`);
+        assert.equal(chamadas, antes + 1, `${nome} ${status}: a rota precisa chegar ao backend`);
+        assert.equal(resposta.status, status, `${nome} ${status}`);
+        assert.deepEqual(JSON.parse(texto), { mensagem: MENSAGENS_FIXAS_ERRO_PLANOS[status] ?? MENSAGENS_FIXAS_ERRO_PLANOS.padrao }, `${nome} ${status}`);
+      }
+    }
+    // Mensagem do catálogo sobrevive em 409; corpo grande ou HTML viram a fixa.
+    global.fetch = (async () => Response.json({ message: catalogada, extra: 'CANARIO_PRIVADO' }, { status: 409 })) as typeof fetch;
+    let r = await publicarPlano(new Request('http://localhost/api/l2', { method: 'POST', body: '{}' }), props as never);
+    assert.deepEqual(await r.json(), { mensagem: catalogada });
+    global.fetch = (async () => new Response(`{"message":"${'x'.repeat(64 * 1024)}CANARIO_PRIVADO"}`, { status: 409 })) as typeof fetch;
+    r = await publicarPlano(new Request('http://localhost/api/l2', { method: 'POST', body: '{}' }), props as never);
+    assert.deepEqual(await r.json(), { mensagem: MENSAGENS_FIXAS_ERRO_PLANOS[409] });
+    global.fetch = (async () => new Response('{"message":"CANARIO_PRIVADO"}', { status: 409, headers: { 'Content-Length': String(64 * 1024) } })) as typeof fetch;
+    r = await publicarPlano(new Request('http://localhost/api/l2', { method: 'POST', body: '{}' }), props as never);
+    assert.deepEqual(await r.json(), { mensagem: MENSAGENS_FIXAS_ERRO_PLANOS[409] });
+    global.fetch = (async () => new Response('Error: CANARIO_PRIVADO at stack', { status: 500, headers: { 'Content-Type': 'text/plain' } })) as typeof fetch;
+    r = await obterPlano(new Request('http://localhost/api/l2'), props as never);
+    assert.equal(r.status, 500); assert.match(r.headers.get('Content-Type') ?? '', /application\/json/);
+    assert.deepEqual(await r.json(), { mensagem: MENSAGENS_FIXAS_ERRO_PLANOS.padrao });
+    // Sucesso continua passando intacto.
+    global.fetch = (async () => Response.json({ id: idB, nome: 'Plano sintético' })) as typeof fetch;
+    r = await obterPlano(new Request('http://localhost/api/l2'), props as never);
+    assert.equal(r.status, 200); assert.deepEqual(await r.json(), { id: idB, nome: 'Plano sintético' });
+  } finally { restaurarFetch(original); __clearCookies(); }
+});
