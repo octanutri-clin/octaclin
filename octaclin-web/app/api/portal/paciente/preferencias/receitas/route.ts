@@ -1,22 +1,10 @@
-import { NextResponse } from 'next/server';
-import { ErroSessaoAusente, requisitarBackendAutenticado } from '@/lib/server/sessao-bff';
+import { encaminharPortal } from '@/lib/server/respostas-portal-bff';
+import { requisitarBackendAutenticado } from '@/lib/server/sessao-bff';
 
 export async function GET() {
-  try {
-    const resposta = await requisitarBackendAutenticado('/portal/paciente/preferencias/receitas');
-    return new NextResponse(await resposta.text(), { status: resposta.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' } });
-  } catch (erro) {
-    if (erro instanceof ErroSessaoAusente) return NextResponse.json({ mensagem: erro.message }, { status: 401 });
-    throw erro;
-  }
+  return encaminharPortal(() => requisitarBackendAutenticado('/portal/paciente/preferencias/receitas'));
 }
 
 export async function PUT(request: Request) {
-  try {
-    const resposta = await requisitarBackendAutenticado('/portal/paciente/preferencias/receitas', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: await request.text() });
-    return new NextResponse(await resposta.text(), { status: resposta.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' } });
-  } catch (erro) {
-    if (erro instanceof ErroSessaoAusente) return NextResponse.json({ mensagem: erro.message }, { status: 401 });
-    throw erro;
-  }
+  return encaminharPortal(async () => requisitarBackendAutenticado('/portal/paciente/preferencias/receitas', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: await request.text() }), { alteraDados: true });
 }
