@@ -77,7 +77,8 @@ for (const arquivo of DOMINIO_REPASSADO) {
   }
 }
 for (const molde of moldes) {
-  if (/[\n\r]/.test(molde)) { console.error(`Molde com quebra de linha: ${molde}`); process.exit(1); }
+  // O molde vira literal /.../: barra e quebra de linha encerrariam o literal, então falham aqui.
+  if (/[\n\r/]/.test(molde)) { console.error(`Molde com barra ou quebra de linha: ${molde}`); process.exit(1); }
 }
 const ordenar = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const lista = [...mensagens].sort(ordenar);
@@ -95,7 +96,7 @@ export const MENSAGENS_BACKEND_PLANOS: readonly string[] = Object.freeze(${JSON.
 // Moldes (expressões regulares ancoradas) dos textos de validação do plano. Literais,
 // para que nenhuma expressão seja montada em tempo de execução.
 export const MOLDES_MENSAGENS_BACKEND_PLANOS: readonly RegExp[] = Object.freeze([
-${listaMoldes.map((molde) => `  /^(?:${molde.replace(/\//g, '\\/')})$/`).join(',\n')}
+${listaMoldes.map((molde) => `  /^(?:${molde})$/`).join(',\n')}
 ]);
 `;
 
