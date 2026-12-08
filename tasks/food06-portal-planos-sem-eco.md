@@ -28,3 +28,22 @@ de servidor, textos em inglês ("Internal server error").
 ## Rollback
 
 Reverter os commits. Não há migration, flag nem dado persistido.
+
+## Seguimento: helper compartilhado (2026-12-07)
+
+Depois da #651 e da #652, as três rotas de planos do portal passaram a usar `lib/server/respostas-portal-bff.ts`:
+
+- `erros-portal-planos.ts` mantém só os textos próprios dos planos e da troca (aprovados na etapa A de 2026-12-06) e expõe
+  `encaminharPortalPlanos`;
+- cabeçalhos (`private, no-store`, `Vary: Cookie`) e o sucesso (204/205/304 sem corpo) vêm do helper;
+- qualquer falha que não seja sessão ausente vira 502 com a mensagem própria, em vez de exceção devolvida pelo Next como 500 sem
+  `no-store` (P3 informativo da revisão R4 da #651).
+
+Os textos não mudam. Rollback: reverter o commit.
+
+### Troca com resultado incerto (2026-12-07)
+
+Decisão do proprietário sobre o P2 da revisão R4: 5xx e falha de conexão na troca passam a dizer que o resultado não foi
+confirmado (`MENSAGEM_TROCA_RESULTADO_INCERTO`); falha de rede no aparelho tem variante na própria tela, que antes mostrava o
+texto técnico do navegador. As recusas 4xx continuam dizendo que nada foi registrado. Etapa A UX paciente em
+`docs/agents/ux/reports/FOOD06-PORTAL-TROCA-INCERTA-A-2026-12-07/`.
