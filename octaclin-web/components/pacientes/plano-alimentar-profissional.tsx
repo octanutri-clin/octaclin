@@ -4,8 +4,8 @@ import { fonteRegistroRascunho } from '@/lib/registro-analise-factual';
 
 import { PreviaReceitaPlano } from './previa-receita-plano';
 import { PreviaAlteracaoAlimentar, type ResultadoAdicionarCenario } from './previa-alteracao-alimentar';
-import { ComparacaoCenariosRascunho, type CenarioDefinido } from './comparacao-cenarios-rascunho';
-import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, motivoRecusaOperacaoCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
+import { ComparacaoCenariosRascunho, referenciasCenariosIniciais, type CenarioDefinido, type EstadoReferenciasCenarios } from './comparacao-cenarios-rascunho';
+import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, cenariosParaGuardar, motivoRecusaOperacaoCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
 import { confirmarPreviaMicronutrientesPlano, type PedidoPreviaMicronutrientes, type PedidoOperacaoPrevia } from '@/lib/previa-micronutrientes-plano';
 
 import { type ReactNode, type Dispatch, type SetStateAction, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -1714,6 +1714,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   const [conferencia, setConferencia] = useState<{ reabertura: ReaberturaConferencia | null } | null>(null);
   // FOOD06 M12-2: cenários só em memória, presos ao paciente, plano e rascunho; nada vai para o navegador.
   const [cenariosEstado, setCenariosEstado] = useState<EstadoCenarios>(() => restaurarCenarios(cenariosGuardados, pacienteId));
+  const [referenciasCenarios, setReferenciasCenarios] = useState<EstadoReferenciasCenarios & { plano: string }>(() => ({ plano: '', ...referenciasCenariosIniciais() }));
   // Ao remontar, abre o plano em que os cenários foram montados; sem cenários guardados, o primeiro da lista.
   const planoInicialRef = useRef<string | undefined>(cenariosEstado.planoId || undefined);
   const [trocaPlanoPendente, setTrocaPlanoPendente] = useState<PlanoAlimentarResumoApi | null>(null);
@@ -2174,8 +2175,11 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   // Trocar de plano ou de rascunho descarta os cenários; o recarregamento (dono vazio por instantes) os preserva.
   if (donoCenarios && cenariosEstado.dono && cenariosEstado.dono !== donoCenarios) setCenariosEstado(CENARIOS_VAZIOS);
   const cenarios = donoCenarios && cenariosEstado.dono === donoCenarios ? cenariosEstado.lista : [];
+  // FOOD06 L5 (NUX-02): respostas das referências DRI dos cenários só no estado do editor, por plano; trocar de plano as descarta.
+  const planoReferencias = plano ? `${pacienteId}:${plano.id}` : '';
+  if (planoReferencias && referenciasCenarios.plano !== planoReferencias) setReferenciasCenarios({ plano: planoReferencias, ...referenciasCenariosIniciais() });
   useEffect(() => {
-    aoGuardarCenarios?.(cenariosEstado.dono && cenariosEstado.lista.length ? { pacienteId, ...cenariosEstado } : null);
+    aoGuardarCenarios?.(cenariosEstado.dono && cenariosEstado.lista.length ? { pacienteId, ...cenariosEstado, lista: cenariosParaGuardar(cenariosEstado.lista) } : null);
   }, [cenariosEstado, pacienteId, aoGuardarCenarios]);
   const cenariosCheios = cenarios.length >= LIMITE_CENARIOS_RASCUNHO;
   // M12-3 (decisão do proprietário, 2026-12-06): a alternativa composta é montada pelos diálogos, com "Adicionar à
@@ -2918,6 +2922,8 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                     bloqueio={!edicaoEntreAbas.podeEditar ? 'Retome a edição nesta aba antes de comparar.' : alterado || estadoAutosave !== 'salvo' ? 'Salve e confira as alterações do rascunho antes de comparar.' : operacao && operacao !== 'confirmando-previa' ? 'Aguarde a operação atual antes de comparar.' : undefined}
                     conferirBase={() => conferirBasePrevia({ rascunhoIdEsperado: plano.draft!.id, rascunhoRevisaoEsperada: plano.draft!.rascunhoRevisao ?? 0 })}
                     aoRemover={removerCenario}
+                    referencias={referenciasCenarios}
+                    aoMudarReferencias={(e) => setReferenciasCenarios((atual) => ({ ...e, plano: atual.plano }))}
                     aoAtualizar={(atualizar) => setCenariosEstado((atual) => ({ ...atual, lista: atualizar(atual.lista) }))}
                     aoAplicar={async (cenario, fingerprint, signal) => {
                       const base = { rascunhoIdEsperado: plano.draft!.id, rascunhoRevisaoEsperada: plano.draft!.rascunhoRevisao ?? 0, ativacaoRevisaoEsperada: plano.ativacaoRevisao ?? 0 };

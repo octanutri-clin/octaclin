@@ -39,6 +39,8 @@ export interface ReferenciasFactuais {
   nutrientes: Record<string, ReferenciaNutrienteFactual>;
 }
 
+/** Só o que a conferência usa da linha de cobertura; cenários (L5) montam isto a partir da prévia. */
+export type LinhaReferenciaFactual = Pick<LinhaMicronutrienteFactual, 'estado' | 'valor' | 'unidade'> & { codigo: string };
 const VERSAO = /^[a-z0-9][a-z0-9_.:-]{0,99}$/;
 const TOLERANCIA = 1e-9;
 function falhar(): never { throw new Error('Não foi possível interpretar a análise factual. Atualize a seleção e tente novamente.'); }
@@ -48,7 +50,7 @@ function texto(v: unknown): v is string { return typeof v === 'string' && v.leng
 function unidade(v: unknown): v is UnidadeReferencia { return v === 'mg' || v === 'mcg'; }
 const iguais = (a: number, b: number) => Math.abs(a - b) <= TOLERANCIA * Math.max(1, Math.abs(a), Math.abs(b));
 
-function lerComparacao(valor: unknown, linha: LinhaMicronutrienteFactual, versao: string, contextoElegivel: boolean, ehUl: boolean): ComparacaoNutrienteFactual {
+function lerComparacao(valor: unknown, linha: LinhaReferenciaFactual, versao: string, contextoElegivel: boolean, ehUl: boolean): ComparacaoNutrienteFactual {
   const c = objeto(valor);
   if (c.estado === 'indisponivel') {
     if (!(MOTIVOS_COMPARACAO_FACTUAL as readonly unknown[]).includes(c.motivo)) return falhar();
@@ -82,7 +84,7 @@ function lerComparacao(valor: unknown, linha: LinhaMicronutrienteFactual, versao
 }
 
 /** Valida contra a cobertura da mesma resposta e falha fechado; devolve só o que a interface usa. */
-export function lerReferenciasFactuais(comparacoes: unknown, linhas: LinhaMicronutrienteFactual[]): ReferenciasFactuais {
+export function lerReferenciasFactuais(comparacoes: unknown, linhas: LinhaReferenciaFactual[]): ReferenciasFactuais {
   const r = objeto(comparacoes), fonte = objeto(r.fonteReferencias);
   if (r.estado !== 'calculado' || typeof r.versaoReferencias !== 'string' || !VERSAO.test(r.versaoReferencias) ||
     !texto(fonte.autoridade) || !texto(fonte.modificadaEm) || !texto(fonte.licenca) ||
