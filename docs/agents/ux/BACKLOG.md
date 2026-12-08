@@ -242,3 +242,13 @@ resultado que precisa ser recalculado (NUX-02, a ação única já existe); selo
 do diálogo mais curto e quantificado (NUX-05); comunicar a perda dos cenários quando a sessão expira (NUX-06). Um subagente do
 runtime (nutricionista), só com o brief: não independente, sem tela nem pessoas. Paciente N/A.
 [B](reports/FOOD06-NUX01-CENARIOS-ENTRE-ABAS-B-2026-12-08/consolidado.md).
+
+## FOOD06 L5 — referências DRI nos cenários, revisões A e B, 2026-12-08
+
+A: o proprietário aprovou NUX-01 (dia completo nunca marcado, ajuda com duas opções de café, sem confirmação nenhum %), o texto
+do UL ("UL: acima (no rascunho salvo: abaixo)" só quando muda) e NUX-02, NUX-03, NUX-04 (em parte) e NUX-06; todos implementados
+na L5b. B: sem P0/P1; aplicado NUX-B-01 (célula sem dados não repete o motivo). BACKLOG: destacar linhas com mudança de UL (A);
+caminho até o cadastro sem perder cenários (NUX-05 da A); marcador de "refeição como opção" no modelo; colunas do celular
+(NUX-B-02); expansores de ajuda parecidos (NUX-B-05); "Desconhecido" + "Diferença indisponível" (NUX-B-07). Um subagente do
+runtime (nutricionista) em cada etapa: não independente, sem pessoas. Paciente N/A.
+[A](reports/FOOD06-L5-REFERENCIAS-CENARIOS-A-2026-12-08/consolidado.md), [B](reports/FOOD06-L5-REFERENCIAS-CENARIOS-B-2026-12-08/consolidado.md).

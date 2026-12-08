@@ -27,6 +27,16 @@ export function textoUl(codigo: string, c: Extract<ComparacaoNutrienteFactual, {
   return `Limite superior (UL): total planejado ${POSICAO_UL[c.posicao ?? 'abaixo']} ${formatarNutrientePlano(codigo, c.valorReferencia)} ${c.unidadeReferencia}`;
 }
 
+/** L5 (cenários): percentual curto da RDA/AI na coluna do cenário. */
+export function textoPercentualCenario(c: { tipo: 'RDA' | 'AI' | 'UL'; percentual: number }): string {
+  const pct = formatarPercentualReferencia(c.percentual);
+  return `${pct === '<1' ? 'menos de 1' : pct}% da ${c.tipo}`;
+}
+/** L5: posição no UL; o rascunho salvo só aparece quando a posição muda. Só texto, sem cor nem palavra de risco. */
+export function textoUlCenario(atual: 'abaixo' | 'igual' | 'acima', original?: 'abaixo' | 'igual' | 'acima'): string {
+  return original && original !== atual ? `UL: ${atual} (no rascunho salvo: ${original})` : `UL: ${atual}`;
+}
+
 /** Curto, para a célula. Os motivos de contexto aparecem uma vez acima da tabela, não em 22 linhas. */
 export const MOTIVO_COMPARACAO_CURTO: Readonly<Record<MotivoComparacaoFactual, string>> = Object.freeze({
   contexto_nao_elegivel: 'fora do escopo (ver aviso acima)',
