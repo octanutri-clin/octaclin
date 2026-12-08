@@ -59,7 +59,7 @@ describe('FOOD06 M12-3 contrato estrito de aplicar cenário',()=>{
  });
  it.each([
   {...aplicar(),fingerprintEsperado:'A'.repeat(64)},{...aplicar(),fingerprintEsperado:'a'.repeat(63)},(()=>{const {fingerprintEsperado,...r}=aplicar();void fingerprintEsperado;return r;})(),
-  aplicar([]),aplicar([operacao(),operacao()]),{...aplicar(),tenantId:uuid},{...aplicar(),pacienteId:uuid},{...aplicar(),operacao:operacao()},{...aplicar(),alternativas:[]},
+  aplicar([]),aplicar([operacao(),operacao()]),{...aplicar(),incluirReferencias:true},{...aplicar(),confirmacoes:{}},{...aplicar(),tenantId:uuid},{...aplicar(),pacienteId:uuid},{...aplicar(),operacao:operacao()},{...aplicar(),alternativas:[]},
   {...aplicar(),rascunhoIdEsperado:'x'},{...aplicar(),rascunhoRevisaoEsperada:-1}
  ])('recusa %#',v=>{expect(()=>validarAplicacaoCenario(v)).toThrow('Cenários inválidos.');expect(pipeAplicar(v).length).toBeGreaterThan(0);});
  it('recusa array esparso de operações',()=>{

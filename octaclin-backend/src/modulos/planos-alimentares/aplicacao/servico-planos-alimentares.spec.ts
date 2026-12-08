@@ -1,5 +1,6 @@
 import * as projecaoAjuda from './projecao-ajuda-dietetica';
 import * as comparacaoReferencias from '../dominio/comparacao-referencias';
+import * as cenariosDieteticos from '../dominio/cenarios-dieteticos';
 import { ReceitaNutricionalOrm } from '../infraestrutura/receita-nutricional.orm';
 import { porcionarReceita } from '../dominio/porcionamento-receita';
 import { criarSnapshotMicronutrientes } from '../dominio/micronutrientes';
@@ -531,6 +532,8 @@ describe('ServicoPlanosAlimentares', () => {
       describe('FOOD06 L5 referências DRI por opt-in nos cenários',()=>{
         const confirmacoes=(extra:Record<string,unknown>={})=>({populacaoReferencia:'feminina',populacaoConfirmada:true,gestacao:'nao',lactacao:'nao',aplicabilidade:'confirmada',mesmoDiaPlanejado:true,tabagismo:'nao',...extra});
         const comando=async()=>{const c=await prepararReceita();return {base:{rascunhoIdEsperado:c.comando.rascunhoIdEsperado,rascunhoRevisaoEsperada:c.comando.rascunhoRevisaoEsperada,ativacaoRevisaoEsperada:c.comando.ativacaoRevisaoEsperada},receita:c.comando.operacao};};
+        // Leitura dedicada do nascimento para o contexto (carregarContextoConfirmado). A autorização da carteira também carrega a
+        // linha do paciente, mas só depois do filtro de tenant e carteira e sem expor o valor (comportamento anterior à L5).
         const leuNascimento=()=>repositorios.get(PacienteOrm)!.findOne.mock.calls.some(([o])=>o?.select?.dataNascimento);
         it('sem a flag, ou com false, a resposta é a de antes e o nascimento não é lido',async()=>{
           const {base}=await comando();repositorios.get(PacienteOrm)!.registros[0].dataNascimento='1985-06-15';
@@ -599,12 +602,31 @@ describe('ServicoPlanosAlimentares', () => {
           await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150)]}],...extra})).rejects.toBeInstanceOf(BadRequestException);
           expect(repositorios.get(PacienteOrm)!.findOne).not.toHaveBeenCalled();expect(estado()).toBe(antes);
         });
+        it('paciente arquivado com a flag: 404 sem ler o nascimento',async()=>{
+          const {base}=await comando();Object.assign(repositorios.get(PacienteOrm)!.registros[0],{dataNascimento:'1985-06-15',arquivadoEm:new Date()});
+          repositorios.get(PacienteOrm)!.findOne.mockClear();
+          await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150)]}],incluirReferencias:true,confirmacoes:confirmacoes()})).rejects.toBeInstanceOf(NotFoundException);
+          expect(leuNascimento()).toBe(false);
+        });
+        it('aplicar cenário não aceita o opt-in de referências',async()=>{
+          const {base}=await comando(),antes=estado();
+          await expect(servico.aplicarCenarioRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacoes:[op(150)],fingerprintEsperado:'0'.repeat(64),incluirReferencias:true,confirmacoes:confirmacoes()})).rejects.toBeInstanceOf(BadRequestException);
+          expect(estado()).toBe(antes);
+        });
+        it('com a flag, falha de precisão dos cenários continua 422',async()=>{
+          const {base}=await comando();repositorios.get(PacienteOrm)!.registros[0].dataNascimento='1985-06-15';
+          const espiao=jest.spyOn(cenariosDieteticos,'compararCenarios').mockImplementation(()=>{throw new Error('precisao sintetica');});
+          try{
+            await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150)]}],incluirReferencias:true,confirmacoes:confirmacoes()})).rejects.toBeInstanceOf(UnprocessableEntityException);
+          }finally{espiao.mockRestore();}
+        });
         it('defeito no comparador é 500, não o 422 de limite de precisão',async()=>{
           const {base}=await comando();repositorios.get(PacienteOrm)!.registros[0].dataNascimento='1985-06-15';
           const espiao=jest.spyOn(comparacaoReferencias,'compararAnaliseComReferencias').mockImplementation(()=>{throw new Error('defeito sintetico');});
           try{
             const erro=await servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150)]}],incluirReferencias:true,confirmacoes:confirmacoes()}).then(()=>undefined,(e:unknown)=>e);
             expect(erro).toBeInstanceOf(InternalServerErrorException);expect(erro).not.toBeInstanceOf(UnprocessableEntityException);
+            expect(String((erro as Error).message)).not.toMatch(/defeito sintetico|1985|feminina/);
           }finally{espiao.mockRestore();}
         });
       });
