@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CAMPOS_MICRONUTRIENTES_PLANO } from '../lib/micronutrientes-plano';
+import { textoPercentualCenario, textoUlCenario } from '../lib/textos-referencias-dieteticas';
 import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, lerCenariosRascunho, compararCenariosRascunhoPlano, aplicarCenarioRascunhoPlano, motivoRecusaOperacaoCenario, type BaseCenarios, type OperacaoCenario } from '../lib/cenarios-rascunho';
 
 const base:BaseCenarios={rascunhoIdEsperado:'draft-1',rascunhoRevisaoEsperada:2,ativacaoRevisaoEsperada:1};
@@ -162,4 +163,69 @@ test('M12-3 resposta 200 que não é JSON vira 502 ao comparar e ao aplicar (R4 
   await assert.rejects(compararCenariosRascunhoPlano('p','pl',base,[[porcao(150)]],new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===502);
   await assert.rejects(aplicarCenarioRascunhoPlano('p','pl',base,[porcao(150),receita],'a'.repeat(64),new AbortController().signal),(e:unknown)=>Reflect.get(e as object,'status')===502);
  }finally{global.fetch=original;}
+});
+
+/* FOOD06 L5b: referências DRI opt-in nos cenários. Valores sintéticos: o leitor só confere coerência, não a tabela DRI. */
+const VERSAO_REF='dri-sintetica-v1';
+function nutrientesRef(ferro:number,posicao:'abaixo'|'igual'|'acima'){
+ return CAMPOS_MICRONUTRIENTES_PLANO.map(c=>c.codigo==='ferroMg'
+  ?{codigo:c.codigo,referencia:{estado:'comparavel',tipo:'RDA',quantidadePlanejada:ferro,unidadePlanejada:'mg',valorReferencia:8,unidadeReferencia:'mg',percentual:ferro/8*100,referenciaVersao:VERSAO_REF},
+   ul:{estado:'comparavel',tipo:'UL',quantidadePlanejada:ferro,unidadePlanejada:'mg',valorReferencia:2.5,unidadeReferencia:'mg',percentual:ferro/2.5*100,posicao,referenciaVersao:VERSAO_REF}}
+  :{codigo:c.codigo,referencia:{estado:'indisponivel',motivo:'dados_incompletos'},ul:{estado:'indisponivel',motivo:'dados_incompletos'}});
+}
+export function respostaCenariosComReferencias(totais:number[]=[150,200]){
+ const r=respostaCenarios(totais) as Record<string,unknown>;
+ r.referencias={estado:'calculado',fonteReferencias:{autoridade:'Fonte sintética',modificadaEm:'2026-01-01',licenca:'Uso sintético'},versaoReferencias:VERSAO_REF,contextoElegivel:true,motivosContexto:[],
+  original:{nutrientes:nutrientesRef(2,'abaixo')},alternativas:totais.map((t,indice)=>({indice,nutrientes:nutrientesRef(t/50,t/50>2.5?'acima':'abaixo')}))};
+ return r;
+}
+const confirmacoes={populacaoReferencia:'feminina' as const,populacaoConfirmada:true,gestacao:'nao' as const,lactacao:'nao' as const,aplicabilidade:'confirmada' as const,mesmoDiaPlanejado:true,tabagismo:'nao_informado' as const};
+
+test('L5b sem pedir referências, resposta calculada é recusada; pedindo, indisponível é recusada', ()=>{
+ assert.throws(()=>lerCenariosRascunho(respostaCenariosComReferencias(),base,2));
+ assert.throws(()=>lerCenariosRascunho(respostaCenarios(),base,2,true));
+});
+
+test('L5b projeta as referências do original e de cada alternativa com os próprios totais', ()=>{
+ const r=respostaCenariosComReferencias([150,200]);Reflect.set(r.referencias as object,'nascimento','CANARIO_PRIVADO');
+ const c=lerCenariosRascunho(r,base,2,true);
+ const orig=c.alternativas[0].referenciasOriginal!.nutrientes.ferroMg,a0=c.alternativas[0].referencias!.nutrientes.ferroMg,a1=c.alternativas[1].referencias!.nutrientes.ferroMg;
+ assert.equal(orig.referencia.estado==='comparavel'&&orig.referencia.quantidadePlanejada,2);
+ assert.equal(orig.ul.estado==='comparavel'&&orig.ul.posicao,'abaixo');
+ assert.equal(a0.ul.estado==='comparavel'&&a0.ul.posicao,'acima');
+ assert.equal(a1.referencia.estado==='comparavel'&&a1.referencia.quantidadePlanejada,4);
+ assert.equal(c.alternativas[1].referenciasOriginal!.versao,VERSAO_REF);
+ assert.ok(!JSON.stringify(c).includes('CANARIO'));
+});
+
+test('L5b recusa referências incoerentes com os totais, índice trocado ou quantidade diferente', ()=>{
+ const troca=respostaCenariosComReferencias();const ref=troca.referencias as {alternativas:{indice:number;nutrientes:unknown}[];original:{nutrientes:unknown}};
+ ref.alternativas[0].nutrientes=ref.original.nutrientes;assert.throws(()=>lerCenariosRascunho(troca,base,2,true),'total do original numa alternativa');
+ const ind=respostaCenariosComReferencias();(ind.referencias as typeof ref).alternativas[1].indice=0;assert.throws(()=>lerCenariosRascunho(ind,base,2,true));
+ const qtd=respostaCenariosComReferencias();(qtd.referencias as typeof ref).alternativas.pop();assert.throws(()=>lerCenariosRascunho(qtd,base,2,true));
+ const pos=respostaCenariosComReferencias();Reflect.set(((pos.referencias as typeof ref).original.nutrientes as {codigo:string;ul:Record<string,unknown>}[]).find(n=>n.codigo==='ferroMg')!.ul,'posicao','acima');
+ assert.throws(()=>lerCenariosRascunho(pos,base,2,true),'posição do UL contradiz os números');
+});
+
+test('L5b cliente envia o opt-in só com as sete confirmações e lê as referências', async()=>{
+ const original=global.fetch;let init:RequestInit|undefined;
+ let chamadas=0;global.fetch=(async(_u:RequestInfo|URL,i?:RequestInit)=>{chamadas++;init=i;return Response.json(respostaCenariosComReferencias([150]));}) as typeof global.fetch;
+ try{
+  await assert.rejects(compararCenariosRascunhoPlano('p','a',base,[[porcao(150)]],new AbortController().signal,{...confirmacoes,dataNascimento:'CANARIO_PRIVADO'} as typeof confirmacoes));
+  assert.equal(chamadas,0,'chave fora da allowlist não sai do navegador');
+  const r=await compararCenariosRascunhoPlano('p','a',base,[[porcao(150)]],new AbortController().signal,confirmacoes);
+  const corpo=JSON.parse(String(init?.body));
+  assert.equal(corpo.incluirReferencias,true);
+  assert.deepEqual(Object.keys(corpo.confirmacoes).sort(),Object.keys(confirmacoes).sort());
+  assert.ok(!String(init?.body).includes('CANARIO'));
+  assert.ok(r.alternativas[0].referencias);
+ }finally{global.fetch=original;}
+});
+
+test('L5b texto do UL na coluna do cenário: mostra o rascunho salvo só quando a posição muda', ()=>{
+ assert.equal(textoUlCenario('acima','abaixo'),'UL: acima (no rascunho salvo: abaixo)');
+ assert.equal(textoUlCenario('abaixo','abaixo'),'UL: abaixo');
+ assert.equal(textoUlCenario('igual',undefined),'UL: igual');
+ assert.equal(textoPercentualCenario({tipo:'RDA',percentual:62.5}),'63% da RDA');
+ assert.equal(textoPercentualCenario({tipo:'AI',percentual:0.4}),'menos de 1% da AI');
 });

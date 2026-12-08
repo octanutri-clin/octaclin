@@ -1,6 +1,8 @@
 import {lerAjudaDietetica,type AjudaDietetica} from './ajuda-dietetica';
 import {ErroApiPlanoAlimentar} from './plano-alimentar-api';
-import {lerLinhasComparacaoFactual,type LinhaPrevia,type PedidoOperacaoPrevia} from './previa-micronutrientes-plano';
+import {CAMPOS_MACRO_FACTUAL,lerLinhasComparacaoFactual,type LinhaPrevia,type PedidoOperacaoPrevia,type ValorPrevia} from './previa-micronutrientes-plano';
+import {lerReferenciasFactuais,type LinhaReferenciaFactual,type ReferenciasFactuais} from './referencias-dieteticas-factuais';
+import {copiarConfirmacoesContexto,type ConfirmacoesContextoFactual} from './registro-analise-factual';
 
 /**
  * FOOD06 M12-2/M12-3: comparação de até três alternativas do rascunho salvo, sem gravar. Cada alternativa tem de 1 a 4
@@ -13,24 +15,40 @@ export const LIMITE_OPERACOES_CENARIO = 4;
 export type OperacaoCenario = PedidoOperacaoPrevia['operacao'];
 export interface BaseCenarios {rascunhoIdEsperado:string;rascunhoRevisaoEsperada:number;ativacaoRevisaoEsperada:number}
 export type IncompatibilidadeCenario = 'escopo_diferente'|'cenario_sem_itens'|'cobertura_incompleta';
-export interface AlternativaComparada {fingerprint:string;linhas:LinhaPrevia[];incompatibilidades:IncompatibilidadeCenario[]}
+/** L5: com o opt-in, as referências DRI do rascunho salvo e da alternativa, cada uma conferida contra os próprios totais. */
+export interface AlternativaComparada {fingerprint:string;linhas:LinhaPrevia[];incompatibilidades:IncompatibilidadeCenario[];referenciasOriginal?:ReferenciasFactuais;referencias?:ReferenciasFactuais}
 export interface CenariosComparados {alternativas:AlternativaComparada[];ajuda?:AjudaDietetica|null}
 
 const INCOMPATIBILIDADES:readonly string[]=['escopo_diferente','cenario_sem_itens','cobertura_incompleta'];
 function falhar():never {throw new Error('A comparação não pôde ser conferida. Recalcule os cenários.');}
 function obj(v:unknown):Record<string,unknown> {if(!v||typeof v!=='object'||Array.isArray(v))return falhar();return v as Record<string,unknown>;}
 
+const MACROS:ReadonlySet<string>=new Set(CAMPOS_MACRO_FACTUAL.map(c=>c.codigo));
+/** Linhas de micronutrientes de um lado da comparação, para conferir as referências contra a cobertura da mesma resposta. */
+function linhasReferencia(linhas:LinhaPrevia[],lado:'antes'|'depois'):LinhaReferenciaFactual[]{
+ return linhas.filter(l=>!MACROS.has(l.codigo)).map(l=>{const v:ValorPrevia=l[lado];return {codigo:l.codigo,unidade:l.unidade as LinhaReferenciaFactual['unidade'],estado:v.estado,...(v.valor!==undefined?{valor:v.valor}:{})};});
+}
+function referenciasLado(ref:Record<string,unknown>,nutrientes:unknown,linhas:LinhaReferenciaFactual[]){
+ try{return lerReferenciasFactuais({estado:'calculado',fonteReferencias:ref.fonteReferencias,versaoReferencias:ref.versaoReferencias,contextoElegivel:ref.contextoElegivel,motivosContexto:ref.motivosContexto,nutrientes:obj(nutrientes).nutrientes},linhas);}
+ catch{return falhar();}
+}
+
 /** Allowlist de exibição. Confere identidade e coerência; não calcula composição nem referências. */
-export function lerCenariosRascunho(valor:unknown,base:BaseCenarios,quantidade:number):CenariosComparados {
+export function lerCenariosRascunho(valor:unknown,base:BaseCenarios,quantidade:number,comReferencias=false):CenariosComparados {
  const r=obj(valor),ref=obj(r.referencias);
- if(r.schemaVersao!==1||r.motorVersao!=='food06-cenarios-api-v1'||r.natureza!=='simulacao_nao_gravada'||r.escopo!=='rascunho_refeicoes_ativas'||r.rascunhoId!==base.rascunhoIdEsperado||r.rascunhoRevisao!==base.rascunhoRevisaoEsperada||r.ativacaoRevisao!==base.ativacaoRevisaoEsperada||ref.estado!=='indisponivel'||ref.motivo!=='referencias_nao_habilitadas')return falhar();
+ const refOk=comReferencias?ref.estado==='calculado'&&Array.isArray(ref.alternativas)&&ref.alternativas.length===quantidade:ref.estado==='indisponivel'&&ref.motivo==='referencias_nao_habilitadas';
+ if(r.schemaVersao!==1||r.motorVersao!=='food06-cenarios-api-v1'||r.natureza!=='simulacao_nao_gravada'||r.escopo!=='rascunho_refeicoes_ativas'||r.rascunhoId!==base.rascunhoIdEsperado||r.rascunhoRevisao!==base.rascunhoRevisaoEsperada||r.ativacaoRevisao!==base.ativacaoRevisaoEsperada||!refOk)return falhar();
  const original=obj(r.original);
  if(!Array.isArray(r.alternativas)||r.alternativas.length!==quantidade)return falhar();
  const alternativas=r.alternativas.map((v,i):AlternativaComparada=>{
   const a=obj(v);
   if(a.indice!==i||typeof a.fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(a.fingerprint)||!Array.isArray(a.incompatibilidades)||a.incompatibilidades.some(x=>typeof x!=='string'||!INCOMPATIBILIDADES.includes(x)))return falhar();
   const linhas=lerLinhasComparacaoFactual({schemaVersao:1,motorVersao:'food06-previa-factual-v1',antes:{calculo:original.calculo,cobertura:original.cobertura},depois:{calculo:a.calculo,cobertura:a.cobertura},diferencas:a.diferencas});
-  return {fingerprint:a.fingerprint,linhas,incompatibilidades:[...a.incompatibilidades] as IncompatibilidadeCenario[]};
+  const comparada:AlternativaComparada={fingerprint:a.fingerprint,linhas,incompatibilidades:[...a.incompatibilidades] as IncompatibilidadeCenario[]};
+  if(!comReferencias)return comparada;
+  const refAlt=obj((ref.alternativas as unknown[])[i]);
+  if(refAlt.indice!==i)return falhar();
+  return {...comparada,referenciasOriginal:referenciasLado(ref,ref.original,linhasReferencia(linhas,'antes')),referencias:referenciasLado(ref,refAlt,linhasReferencia(linhas,'depois'))};
  });
  return {alternativas,...(r.ajuda!==undefined?{ajuda:lerAjudaDietetica(r.ajuda)}:{})};
 }
@@ -54,12 +72,13 @@ const operacoesValidas=(o:OperacaoCenario[])=>o.length>=1&&o.length<=LIMITE_OPER
 const rotaCenarios=(pacienteId:string,planoId:string)=>`/api/pacientes/${encodeURIComponent(pacienteId)}/planos-alimentares/${encodeURIComponent(planoId)}/rascunho/cenarios`;
 const corpoBase=(b:BaseCenarios)=>({rascunhoIdEsperado:b.rascunhoIdEsperado,rascunhoRevisaoEsperada:b.rascunhoRevisaoEsperada,ativacaoRevisaoEsperada:b.ativacaoRevisaoEsperada});
 
-export async function compararCenariosRascunhoPlano(pacienteId:string,planoId:string,base:BaseCenarios,alternativas:OperacaoCenario[][],signal:AbortSignal):Promise<CenariosComparados> {
+/** Com `confirmacoes` (L5), pede as referências DRI; o servidor decide elegibilidade e calcula tudo. */
+export async function compararCenariosRascunhoPlano(pacienteId:string,planoId:string,base:BaseCenarios,alternativas:OperacaoCenario[][],signal:AbortSignal,confirmacoes?:ConfirmacoesContextoFactual):Promise<CenariosComparados> {
  if(alternativas.length<1||alternativas.length>LIMITE_CENARIOS_RASCUNHO||!alternativas.every(operacoesValidas))throw new ErroApiPlanoAlimentar(400,'Escolha de um a três cenários, cada um com uma a quatro alterações.');
  const resposta=await fetch(rotaCenarios(pacienteId,planoId),{method:'POST',cache:'no-store',signal,headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({...corpoBase(base),alternativas:alternativas.map(o=>({operacoes:o.map(corpoOperacao)}))})});
+  body:JSON.stringify({...corpoBase(base),alternativas:alternativas.map(o=>({operacoes:o.map(corpoOperacao)})),...(confirmacoes?{incluirReferencias:true,confirmacoes:copiarConfirmacoesContexto(confirmacoes)}:{})})});
  if(!resposta.ok)throw new ErroApiPlanoAlimentar(resposta.status,resposta.status===409?'O rascunho ou um dos itens mudou. Recalcule os cenários.':'Não foi possível comparar os cenários. Confira o acesso e o rascunho.');
- try{return lerCenariosRascunho(await resposta.json() as unknown,base,alternativas.length);}catch{throw new ErroApiPlanoAlimentar(502,'A comparação não pôde ser conferida. Recalcule os cenários.');}
+ try{return lerCenariosRascunho(await resposta.json() as unknown,base,alternativas.length,Boolean(confirmacoes));}catch{throw new ErroApiPlanoAlimentar(502,'A comparação não pôde ser conferida. Recalcule os cenários.');}
 }
 
 /** Ack mínimo do escritor do cenário: o mesmo rascunho, uma revisão adiante e materializado. */

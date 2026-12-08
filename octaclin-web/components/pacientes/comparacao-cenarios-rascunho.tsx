@@ -7,13 +7,23 @@ import {compararCenariosRascunhoPlano,type AlternativaComparada,type BaseCenario
 import {CAMPOS_MACRO_FACTUAL,type LinhaPrevia,type ValorPrevia} from '@/lib/previa-micronutrientes-plano';
 import {formatarNutrientePlano} from '@/lib/micronutrientes-plano';
 import type {AjudaDietetica} from '@/lib/ajuda-dietetica';
+import {montarConfirmacoesReferencias,respostasPacienteIniciais,situacaoRespostas,type ComparacaoNutrienteFactual,type ReferenciasFactuais,type RespostasPacienteReferencias} from '@/lib/referencias-dieteticas-factuais';
+import {AVISO_FORA_DO_ESCOPO,MOTIVO_COMPARACAO_CURTO,PENDENCIA_TEXTO,textoPercentualCenario,textoUlCenario} from '@/lib/textos-referencias-dieteticas';
+import {AvisosReferencias,ComparacaoReferencias} from './comparacao-referencias-factuais';
 
 /**
  * FOOD06 M12-2/M12-3. Cenário montado no navegador: de uma a quatro alterações M04, em ordem, cada uma com o texto
  * literal para a tela, e o último resultado. A lista exibida é a mesma enviada ao calcular e ao aplicar.
  * Tudo fica no estado React do editor (nada em Web Storage, IndexedDB ou Cache Storage) e é descartado ao sair.
  */
-export interface ResultadoCenario {base:string;alternativa:AlternativaComparada}
+export interface ResultadoCenario {base:string;alternativa:AlternativaComparada;/** L5: respostas com que as referências foram calculadas. */chaveReferencias?:string}
+/**
+ * FOOD06 L5. Respostas da comparação com referências DRI nos cenários. Ficam no estado do editor, por plano: valem até
+ * sair do editor ou trocar de plano. Nenhuma vem marcada; o dia completo nunca começa confirmado (decisão NUX-01).
+ */
+export interface EstadoReferenciasCenarios {respostas:RespostasPacienteReferencias;diaCompleto:boolean;ativa:boolean}
+export const referenciasCenariosIniciais=():EstadoReferenciasCenarios=>({respostas:respostasPacienteIniciais(),diaCompleto:false,ativa:false});
+const chaveReferencias=(e:EstadoReferenciasCenarios)=>JSON.stringify(montarConfirmacoesReferencias(e.respostas,e.diaCompleto));
 export interface AlteracaoCenario {literal:string;operacao:OperacaoCenario}
 export interface CenarioDefinido {chave:string;rotulo:string;alteracoes:AlteracaoCenario[];resultado?:ResultadoCenario;conflito?:boolean}
 type Atualizacao=(lista:CenarioDefinido[])=>CenarioDefinido[];
@@ -26,6 +36,8 @@ interface Props {
  /** Sucesso: o editor remove o cenário e avisa. O painel pode ser remontado no recarregamento. */
  aoAplicar:(cenario:CenarioDefinido,fingerprint:string,signal:AbortSignal)=>Promise<boolean>;
  aoInvalidar:(status:number)=>void;
+ referencias:EstadoReferenciasCenarios;
+ aoMudarReferencias:(estado:EstadoReferenciasCenarios)=>void;
 }
 const ESTADOS={COMPLETO:'Completo',PARCIAL:'Parcial',DESCONHECIDO:'Desconhecido',INCOMPATIVEL:'Incompatível',INDISPONIVEL:'Indisponível'};
 const MACROS=new Set(CAMPOS_MACRO_FACTUAL.map(c=>c.codigo));
@@ -33,9 +45,19 @@ const fmt=(v:number)=>new Intl.NumberFormat('pt-BR',{maximumFractionDigits:8}).f
 function valor(v:ValorPrevia,codigo:string){return v.valor===undefined?ESTADOS[v.estado]:`${formatarNutrientePlano(codigo,v.valor)}${v.estado==='COMPLETO'?'':' contabilizados; total desconhecido'}`;}
 function diferenca(l:LinhaPrevia){return l.delta?`${l.delta.valor>0?'+':''}${fmt(l.delta.valor)}${l.delta.percentual!==undefined?` (${l.delta.percentual>0?'+':''}${fmt(l.delta.percentual)}%)`:''}`:'Diferença indisponível';}
 const chaveBase=(b:BaseCenarios)=>`${b.rascunhoIdEsperado}:${b.rascunhoRevisaoEsperada}:${b.ativacaoRevisaoEsperada}`;
+const curto=(m:keyof typeof MOTIVO_COMPARACAO_CURTO)=>m==='contexto_nao_elegivel'?'':` (${MOTIVO_COMPARACAO_CURTO[m]})`;
+/** Linhas curtas da célula: percentual da RDA/AI e posição no UL; UL "não estabelecido" é explicado no "Como ler". */
+function celulaReferencia(atual:ComparacaoNutrienteFactual|undefined,ul:ComparacaoNutrienteFactual|undefined,ulOriginal?:ComparacaoNutrienteFactual){
+ if(!atual||!ul)return null;
+ const linhas:string[]=[];
+ linhas.push(atual.estado==='comparavel'?textoPercentualCenario(atual):`RDA/AI: não disponível${curto(atual.motivo)}`);
+ if(ul.estado==='comparavel')linhas.push(textoUlCenario(ul.posicao??'abaixo',ulOriginal?.estado==='comparavel'?ulOriginal.posicao:undefined));
+ else if(ul.motivo!=='nao_estabelecido')linhas.push(`UL: não disponível${curto(ul.motivo)}`);
+ return <span className="block text-xs" data-referencia-cenario="true">{linhas.map(l=><span key={l} className="block">{l}</span>)}</span>;
+}
 const TEXTO_INCOMPATIBILIDADE={escopo_diferente:'Escopo diferente do rascunho salvo.',cenario_sem_itens:'Sem itens calculáveis neste cenário ou no rascunho salvo.',cobertura_incompleta:'A cobertura de micronutrientes muda em relação ao rascunho salvo; compare com cautela.'};
 
-export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,bloqueio,conferirBase,aoRemover,aoAtualizar,aoAplicar,aoInvalidar}:Props){
+export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,bloqueio,conferirBase,aoRemover,aoAtualizar,aoAplicar,aoInvalidar,referencias,aoMudarReferencias}:Props){
  const id=useId();
  const [ajuda,setAjuda]=useState<AjudaDietetica|null|undefined>(undefined);
  const [erro,setErro]=useState<string|null>(null);
@@ -44,24 +66,32 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
  const conferirRef=useRef(conferirBase);useLayoutEffect(()=>{conferirRef.current=conferirBase;});
  useEffect(()=>()=>{geracao.current++;controle.current?.abort();},[]);
  const atual=chaveBase(base);
+ const situacaoRef=situacaoRespostas(referencias.respostas,referencias.diaCompleto);
+ const chaveRefAtual=referencias.ativa&&situacaoRef.completo?chaveReferencias(referencias):undefined;
  const fresco=(c:CenarioDefinido)=>Boolean(c.resultado&&c.resultado.base===atual&&!bloqueio&&!c.conflito);
  const calculados=cenarios.filter(c=>c.resultado);
  const desatualizados=calculados.filter(c=>!fresco(c)&&!c.conflito);
  const exibida=cenarios.find(c=>c.chave===selecionada)?.chave??cenarios[0]?.chave;
  const referencia=calculados.find(c=>c.resultado!.base===atual)??calculados[0];
  const linhasOriginal=referencia?referencia.resultado!.alternativa.linhas:null;
+ // NUX-03: referências só aparecem calculadas com as respostas atuais; mudar uma resposta as esconde até recalcular.
+ const refsDe=(c:CenarioDefinido|undefined)=>c?.resultado&&chaveRefAtual&&c.resultado.chaveReferencias===chaveRefAtual&&c.resultado.base===atual?c.resultado.alternativa:undefined;
+ const refsOriginal:ReferenciasFactuais|undefined=refsDe(cenarios.find(c=>refsDe(c)))?.referenciasOriginal;
+ const motivoSemRefs=!referencias.ativa?(situacaoRef.foraDoEscopo?AVISO_FORA_DO_ESCOPO[situacaoRef.foraDoEscopo]:situacaoRef.pendencias.length?`falta responder: ${situacaoRef.pendencias.map(x=>PENDENCIA_TEXTO[x]).join(', ')}.`:'aplique a comparação.'):!refsOriginal?'recalcule os cenários com as respostas atuais.':null;
  // Casa pela chave e pela mesma lista de alterações: se uma alteração entrou durante o cálculo, o resultado é descartado (R4 P2-1).
  const marcar=(alvo:CenarioDefinido[],f:(c:CenarioDefinido,i:number)=>CenarioDefinido)=>aoAtualizar(lista=>lista.map(c=>{const i=alvo.findIndex(a=>a.chave===c.chave&&a.alteracoes===c.alteracoes);return i<0?c:f(c,i);}));
 
- async function calcular(alvo:CenarioDefinido[]){
+ async function calcular(alvo:CenarioDefinido[],refs:EstadoReferenciasCenarios=referencias){
   if(!alvo.length||ocupado||bloqueio||!conferirRef.current())return;
+  const pedirRefs=refs.ativa&&situacaoRespostas(refs.respostas,refs.diaCompleto).completo;
+  const chaveRef=pedirRefs?chaveReferencias(refs):undefined;
   controle.current?.abort();const c=new AbortController();controle.current=c;const seq=++geracao.current;
   setOcupado('comparar');setErro(null);
   const baseUsada={...base},chave=chaveBase(baseUsada);
   try{
-   const r=await compararCenariosRascunhoPlano(pacienteId,planoId,baseUsada,alvo.map(x=>x.alteracoes.map(a=>a.operacao)),c.signal);
+   const r=await compararCenariosRascunhoPlano(pacienteId,planoId,baseUsada,alvo.map(x=>x.alteracoes.map(a=>a.operacao)),c.signal,pedirRefs?montarConfirmacoesReferencias(refs.respostas,refs.diaCompleto):undefined);
    if(c.signal.aborted||seq!==geracao.current)return;
-   marcar(alvo,(x,i)=>({...x,resultado:{base:chave,alternativa:r.alternativas[i]},conflito:false}));
+   marcar(alvo,(x,i)=>({...x,resultado:{base:chave,alternativa:r.alternativas[i],...(chaveRef?{chaveReferencias:chaveRef}:{})},conflito:false}));
    setAjuda(r.ajuda);
   }catch(e){
    if(c.signal.aborted||seq!==geracao.current)return;
@@ -96,21 +126,30 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
   <table className="w-full text-sm"><caption className="sr-only">{titulo}: rascunho salvo e cenários, com a diferença em relação ao rascunho salvo</caption>
    <thead><tr><th scope="col" className="p-2 text-left">Nutriente</th><th scope="col" className="p-2 text-left">Rascunho salvo</th>
     {cenarios.map(c=><th key={c.chave} scope="col" className={`${classeColuna(c)} text-left`}>{c.rotulo}{c.resultado&&!fresco(c)?' (desatualizado)':''}{c.alteracoes.map((a,i)=><span key={i} className="block text-xs font-normal text-texto-suave">{c.alteracoes.length>1?`${i+1}. `:''}{a.literal}</span>)}</th>)}</tr></thead>
-   <tbody>{linhasOriginal.filter(filtro).map(l=><tr key={l.codigo}><th scope="row" className="p-2 text-left">{l.rotulo} ({l.unidade})</th><td className="p-2 align-top">{valor(l.antes,l.codigo)}</td>
+   <tbody>{linhasOriginal.filter(filtro).map(l=><tr key={l.codigo}><th scope="row" className="p-2 text-left">{l.rotulo} ({l.unidade})</th><td className="p-2 align-top">{valor(l.antes,l.codigo)}{refsOriginal&&!MACROS.has(l.codigo)?celulaReferencia(refsOriginal.nutrientes[l.codigo]?.referencia,refsOriginal.nutrientes[l.codigo]?.ul):null}</td>
     {cenarios.map(c=>{const linha=c.resultado?.alternativa.linhas.find(x=>x.codigo===l.codigo);
-     return <td key={c.chave} className={classeColuna(c)}>{linha?<>{valor(linha.depois,l.codigo)}<span className="block text-xs">{diferenca(linha)}</span></>:'Não calculado'}</td>;})}</tr>)}</tbody>
+     return <td key={c.chave} className={classeColuna(c)}>{linha?<>{valor(linha.depois,l.codigo)}<span className="block text-xs">{diferenca(linha)}</span>{(()=>{const ra=refsDe(c)?.referencias?.nutrientes[l.codigo];return ra&&!MACROS.has(l.codigo)?celulaReferencia(ra.referencia,ra.ul,refsOriginal?.nutrientes[l.codigo]?.ul):null;})()}</>:'Não calculado'}</td>;})}</tr>)}</tbody>
   </table></div>:null;
 
  return <section aria-label="Comparar cenários" className="grid min-w-0 gap-3 rounded-md border border-linha bg-white p-4">
   <h3 className="font-semibold">Comparar cenários</h3>
   <p className="text-sm">Simulação não gravada. Compare até três alternativas com o rascunho salvo; cada uma pode juntar até quatro alterações. Aplicar uma alternativa grava todas as alterações dela de uma vez, ou nenhuma, e desatualiza as demais; a publicação continua separada.</p>
-  <p className="text-xs text-texto-suave">Os cenários são descartados ao sair do editor ou trocar de paciente. Comparações RDA, AI e UL indisponíveis. O percentual mostra a variação em relação ao rascunho salvo, não a adequação nutricional.</p>
+  <p className="text-xs text-texto-suave">Os cenários são descartados ao sair do editor ou trocar de paciente. A diferença mostra a variação em relação ao rascunho salvo; o percentual das referências DRI só aparece quando a comparação abaixo é aplicada.</p>
   {bloqueio?<p role="status" className="text-sm">{bloqueio} Os cenários calculados ficam desatualizados até recalcular.</p>:null}
   {!bloqueio&&desatualizados.length?<p role="status" className="text-sm">{desatualizados.length===1?'Um cenário está desatualizado':`${desatualizados.length} cenários estão desatualizados`}: o rascunho mudou depois do cálculo. Recalcule antes de aplicar.</p>:null}
   <div className="flex flex-wrap gap-2">
    <Botao type="button" onClick={()=>void calcular(cenarios)} disabled={Boolean(ocupado)||Boolean(bloqueio)}>{ocupado==='comparar'?'Calculando…':calculados.length?'Recalcular todos':'Comparar cenários'}</Botao>
   </div>
   {erro?<p role="alert" className="text-sm">{erro}</p>:null}
+  <ComparacaoReferencias respostas={referencias.respostas} diaCompleto={referencias.diaCompleto} ativa={referencias.ativa&&situacaoRef.completo} selecaoMudou={false} desabilitado={Boolean(ocupado)}
+   textoValidade="Opcional. Compara o total planejado de cada cenário com valores de referência (DRI, adultos de 19 anos ou mais). As respostas valem até sair do editor ou trocar de plano e não alteram o cadastro do paciente."
+   textoDiaCompleto="Todas as refeições ativas deste rascunho formam um dia planejado"
+   ajudaDiaCompleto="Não marque se o rascunho tem opções que o paciente escolhe, por exemplo duas opções de café da manhã: somar as duas não representa um dia. Sem esta confirmação, nenhum percentual aparece."
+   aoMudarRespostas={respostas=>aoMudarReferencias({...referencias,respostas,ativa:false})}
+   aoMudarDiaCompleto={diaCompleto=>aoMudarReferencias({...referencias,diaCompleto,ativa:false})}
+   aoAplicar={()=>{const novo={...referencias,ativa:true};aoMudarReferencias(novo);const alvo=cenarios.filter(c=>!c.conflito);if(alvo.length&&!bloqueio)void calcular(alvo,novo);}}
+   aoDesativar={()=>aoMudarReferencias({...referencias,ativa:false})}/>
+  {motivoSemRefs?<p className="text-sm text-texto-suave" data-referencias-cenarios="indisponivel">Percentuais de RDA/AI e posição no UL não exibidos: {motivoSemRefs}</p>:null}
   <ul className="grid gap-2" aria-label="Cenários montados">
    {cenarios.map(c=>{const r=c.resultado,ok=fresco(c),estado=c.conflito?'Não pôde ser calculado com o rascunho atual.':!r?'Ainda não calculado.':ok?'Calculado com o rascunho salvo atual.':'Desatualizado: recalcule antes de aplicar.';
     return <li key={c.chave} className="grid gap-1 rounded-md border border-linha p-3 text-sm">
@@ -130,6 +169,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
    {cenarios.length>1?<div className="grid gap-1 text-sm sm:hidden"><label htmlFor={`${id}-exibida`}>Alternativa exibida</label>
     <Selecao id={`${id}-exibida`} value={exibida} onChange={e=>setSelecionada(e.target.value)}>{cenarios.map(c=><option key={c.chave} value={c.chave}>{c.rotulo}</option>)}</Selecao></div>:null}
    <AjudaInterpretacaoMicronutrientes ajuda={ajuda}/>
+   {refsOriginal?<AvisosReferencias referencias={refsOriginal}/>:null}
    {tabela(l=>MACROS.has(l.codigo),'Energia e macronutrientes dos cenários')}
    <details className="grid gap-2"><summary className="min-h-11 cursor-pointer py-2 font-medium">Micronutrientes ({linhasOriginal.filter(l=>!MACROS.has(l.codigo)).length})</summary>
     {tabela(l=>!MACROS.has(l.codigo),'Micronutrientes dos cenários')}
