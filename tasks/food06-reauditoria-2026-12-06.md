@@ -89,6 +89,13 @@ seguiram PASS nas PRs. **Nenhum estado de M01 a M10 muda.**
 painel (`geracao`, aborto ao desmontar, alteração idêntica) e com chave de cenário previsível, ele falha porque o resultado do
 plano A aparece no cenário do plano B; com o código atual, passa. Os mutantes não foram commitados.
 
+**L3 (2026-12-07):** o proprietário escolheu a opção B: perguntar antes de descartar. Com cenários não aplicados, a troca de aba
+abre "Descartar cenários", ou "Sair sem salvar" com aviso quando o rascunho também tem alteração. A troca de plano abre "Trocar de
+plano", e fechar a página dispara `beforeunload`. Os testes ficam em `tests/visual/food06-cenarios-rascunho.spec.mjs` (desktop e
+celular). A mutação que tira as guardas derruba 4 dos 6 testes novos. A decisão de manter os cenários ao navegar dentro do mesmo
+paciente (NUX-01) segue com o proprietário. Relatório:
+`docs/agents/ux/reports/FOOD06-L3-SAIDA-CENARIOS-A-2026-12-07/consolidado.md`.
+
 L1 e L2 são independentes. L2 vem primeiro porque é pequena e fecha uma dívida que todas as rotas de planos herdam; L1 depende
 do CI para a prova em PostgreSQL.
 
