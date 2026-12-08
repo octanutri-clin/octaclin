@@ -5,6 +5,7 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
+import { request as requisicaoHttp } from 'node:http';
 import { inspect } from 'node:util';
 import { criarPipeValidacaoHttp } from '../../../infraestrutura/http/pipe-validacao-http';
 import { GuardaChavesProibidasCorpo } from '../../../infraestrutura/http/guarda-chaves-proibidas-corpo';
@@ -146,7 +147,6 @@ describe('FOOD06: chaves especiais no corpo original dão 400 (R4-01, decisão A
       [rotaPlano('publicacao'), 'Professional', 'application/x-www-form-urlencoded', 'rascunhoRevisaoEsperada=1'],
       [rotaPlano('rascunho/cenarios/aplicar'), 'Professional', 'text/plain', JSON.stringify(aplicar)],
       [rotaPlano('rascunho/cenarios'), 'Professional', 'multipart/form-data; boundary=x', '--x--'],
-      [rotaPlano('publicacao'), 'Professional', undefined, '{}'],
       [`portal/pacientes/${paciente}/restricoes/declarar`, 'Patient', 'application/x-www-form-urlencoded', 'constructor[prototype]=1']
     ];
     for (const [caminho, papel, tipo, corpo] of casos) {
@@ -155,9 +155,57 @@ describe('FOOD06: chaves especiais no corpo original dão 400 (R4-01, decisão A
       expect(await r.text()).not.toMatch(/CANARIO_CHAVE|__proto__|constructor|prototype/);
     }
     for (const f of [...Object.values(planos), registro.registrar]) expect(f).not.toHaveBeenCalled();
-    // Sem corpo continua passando pela guarda (o DTO da rota decide); JSON com parâmetro de charset também.
-    expect((await enviar(rotaPlano('publicacao'), 'Professional', undefined, '')).status).toBe(201);
+    // JSON com parâmetro de charset continua passando.
     expect((await enviar(rotaPlano('publicacao'), 'Professional', 'application/json; charset=utf-8', '{}')).status).toBe(201);
+  });
+
+  // Re-revisão Codex, achado 2: `fetch` preenche `text/plain` quando o corpo é string. Aqui o cliente é `node:http`, que
+  // envia exatamente os cabeçalhos dados, e o servidor ecoa o que recebeu. Achado 1: a regra é uma política sobre o
+  // enquadramento HTTP/1.1 entregue ao backend (Content-Length > 0 ou Transfer-Encoding), não uma cópia de `type-is`.
+  const cru = (caminho: string, autorizacao: string, cabecalhos: Record<string, string>, corpo?: string) =>
+    new Promise<{ status: number; texto: string }>((resolver, rejeitar) => {
+      const r = requisicaoHttp(`${url}/${caminho}`, { method: 'POST', headers: { authorization: autorizacao, ...cabecalhos } }, res => {
+        let texto = ''; res.setEncoding('utf8'); res.on('data', c => { texto += c; }); res.on('end', () => resolver({ status: res.statusCode ?? 0, texto }));
+      });
+      r.on('error', rejeitar);
+      if (corpo !== undefined) r.write(corpo);
+      r.end();
+    });
+
+  it('sem Content-Type de fato: corpo enquadrado dá 400; Content-Length 0 passa; chunked vazio dá 400 (política documentada)', async () => {
+    const vistos: Array<string | undefined> = [];
+    const servidor = app.getHttpServer() as import('node:http').Server;
+    const espiar = (req: import('node:http').IncomingMessage) => { vistos.push(req.headers['content-type']); };
+    servidor.prependListener('request', espiar);
+    try {
+      const bearer = `Bearer ${await token('Professional')}`;
+      const comCorpo = await cru(rotaPlano('publicacao'), bearer, { 'content-length': '2' }, '{}');
+      expect(comCorpo.status).toBe(400);
+      expect(comCorpo.texto).not.toMatch(/CANARIO_|__proto__|constructor|prototype/);
+      const protoSemTipo = '{"__proto__":{"canario":"CANARIO_CHAVE"}}';
+      expect((await cru(rotaPlano('rascunho/cenarios/aplicar'), bearer, { 'content-length': String(Buffer.byteLength(protoSemTipo)) }, protoSemTipo)).status).toBe(400);
+      expect((await cru(rotaPlano('publicacao'), bearer, { 'transfer-encoding': 'chunked' }, '')).status).toBe(400);
+      for (const f of Object.values(planos)) expect(f).not.toHaveBeenCalled();
+      // Vazio com Content-Length: 0 e sem mídia não declara corpo: a guarda deixa o DTO da rota decidir.
+      expect((await cru(rotaPlano('publicacao'), bearer, { 'content-length': '0' })).status).toBe(201);
+      expect(vistos).toEqual([undefined, undefined, undefined, undefined]);
+    } finally {
+      servidor.removeListener('request', espiar);
+    }
+  });
+
+  it('mídia inválida não antecipa a negativa: papel e flag continuam dando 403 antes da guarda de corpo', async () => {
+    const formulario = { 'content-type': 'application/x-www-form-urlencoded', 'content-length': '1' };
+    expect((await cru(rotaPlano('publicacao'), `Bearer ${await token('Patient')}`, formulario, 'a')).status).toBe(403);
+    expect((await cru(`portal/pacientes/${paciente}/restricoes/declarar`, `Bearer ${await token('Professional')}`, formulario, 'a')).status).toBe(403);
+    flags.habilitada.mockImplementation(async () => false);
+    try {
+      expect((await cru(`portal/pacientes/${paciente}/restricoes/declarar`, `Bearer ${await token('Patient')}`, formulario, 'a')).status).toBe(403);
+    } finally {
+      flags.habilitada.mockImplementation(async () => true);
+    }
+    expect((await cru(rotaPlano('publicacao'), '', formulario, 'a')).status).toBe(401);
+    for (const f of [...Object.values(planos), registro.registrar]) expect(f).not.toHaveBeenCalled();
   });
 
   it('autenticação e autorização continuam antes: sem token 401; papel errado 403', async () => {

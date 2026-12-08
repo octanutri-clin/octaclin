@@ -76,6 +76,28 @@ com o lock do paciente; a segunda só é liberada depois que o `pg_blocking_pids
 A flag é simulada como ligada só para o tenant da prova. A concessão `restricoes.confirmar` e uma restrição clínica pendente
 são criadas com dados sintéticos.
 
+## Re-revisão Codex (2026-12-08): ressalvas P3
+
+Parecer: aprovável com ressalva. Dois achados P3 nesta PR, ambos de precisão e cobertura.
+
+- **Achado 1: enquadramento.** A regra "há corpo declarado" é uma política sobre o enquadramento HTTP/1.1 entregue ao
+  backend, não equivalência com `type-is`:
+  - `Transfer-Encoding` presente conta como corpo, mesmo chunked vazio. Sem mídia JSON, dá 400.
+  - `Content-Length` maior que zero conta como corpo.
+  - `Content-Length: 0` sem mídia passa, e o DTO da rota decide (`type-is` trataria esse caso como corpo).
+  - O bootstrap Nest/Express não cria servidor HTTP/2. Se HTTP/2 nativo for adotado, a política precisa ser testada nesse
+    transporte antes de ser considerada válida. Proxy implantado não foi testado.
+  - O comentário de `declaraCorpo` registra a política.
+- **Achado 2: caso "sem tipo".** `fetch` preenche `text/plain` quando o corpo é string, então o teste anterior não omitia o
+  cabeçalho. O teste JWT agora usa `node:http`, que envia só os cabeçalhos dados, e um listener no servidor confirma que
+  nenhum `Content-Type` chegou. Casos:
+  - JSON e `__proto__` com `Content-Length` explícito dão 400;
+  - chunked vazio dá 400;
+  - `Content-Length: 0` dá 201.
+  - Prova de mutação: sem a regra para ausência de tipo, o teste falha (201 em vez de 400).
+- **Ordem preservada.** Um teste novo cruza mídia inválida com as negativas anteriores. Sem token dá 401. Papel errado no
+  plano e no portal, e flag desligada no portal, dão 403. O serviço não é chamado.
+
 ## Gates
 
 Os resultados por gate estão no corpo da PR. Neste ambiente não há Docker, então o PostgreSQL local fica SKIPPED e a prova é

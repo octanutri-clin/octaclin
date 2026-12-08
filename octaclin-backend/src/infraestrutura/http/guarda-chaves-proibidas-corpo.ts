@@ -34,7 +34,11 @@ export function temChaveProibida(corpo: unknown): boolean {
 
 type Cabecalhos = Record<string, string | string[] | undefined>;
 
-/** Há corpo declarado? Mesmo critério do body-parser: transfer-encoding presente ou content-length maior que zero. */
+/**
+ * Há corpo declarado? Política própria sobre o enquadramento HTTP/1.1 entregue ao backend, não cópia de `type-is`:
+ * `Transfer-Encoding` presente (mesmo chunked vazio) ou `Content-Length` maior que zero. `Content-Length: 0` sem mídia
+ * passa. Se a aplicação passar a aceitar HTTP/2 nativo (DATA sem Content-Length), revalidar esta regra nesse transporte.
+ */
 function declaraCorpo(cabecalhos: Cabecalhos | undefined): boolean {
   if (!cabecalhos) return false;
   if (cabecalhos['transfer-encoding'] !== undefined) return true;
