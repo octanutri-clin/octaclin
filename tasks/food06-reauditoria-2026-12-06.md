@@ -127,3 +127,35 @@ Mantida em 50,0% (1 de 12). Nenhuma melhoria fecha nesta reauditoria:
 
 **Não verificado neste ciclo:** o estado dos bancos de staging e produção (B06) e a capacidade de executar PostgreSQL local (sem
 Docker neste ambiente).
+
+## Reauditoria M12 depois da L5 (2026-12-08, base `685fa8ae` + L5b da #673)
+
+- **Base:** `685fa8ae` (`main` depois da #671). A L5b está na #673 (aberta): conta como "em PR", não como entregue.
+- **Evidência deste ciclo:** `git log --merges a5755f6b..origin/main` (#648 a #671), leitura dos testes citados e os gates
+  registrados nas PRs. Nenhuma suíte foi executada só para esta reauditoria. A matriz canônica (`aceite-pos-320-food06.md`) não
+  é alterada: os estados abaixo são recomendações ao proprietário.
+- **Entrou desde a seção anterior:** #648 (M12-3b), #650/#651/#652/#665 (L2 e portal sem eco), #666 (L4), #667 (L3), #669
+  (NUX-01 entre abas), #670 (L1, PostgreSQL/RLS), #671 (L5a). As demais (#653, #655, #658 a #660, #663, #664, #668) são
+  dependências e CI.
+
+| Critério | O que a matriz exige | Evidência | Recomendado agora |
+| --- | --- | --- | --- |
+| **M12-C1** | Original/troca, receita/porção, refeições/dia, macros/micros/cobertura/ref/deltas | M12-1 a M12-3 (até 3 alternativas de 1 a 4 operações, receita e porção, macros, micros, cobertura e deltas); **ref:** L5a (contexto do servidor depois da autorização, PostgreSQL/RLS) e L5b (opt-in, confirmação do dia nunca marcada, % e UL por coluna) | **CANDIDATA A PASS** depois do merge da #673 com CI verde. Limites: DRI só de adultos ≥ 19 anos; textos sem validação clínica (ATV-1) |
+| **M12-C2** | Cancelar, sair/trocar paciente, resposta tardia, fontes indisponíveis, memória sem armazenamento persistente | L3 (confirmar antes de descartar), NUX-01 (entre abas, sem o resultado antigo), L4 (troca de plano com cálculo em voo), descarte por geração e lista de alterações, incompatibilidades (`cobertura_incompleta`), nada em Web Storage, IndexedDB ou Cache Storage (Playwright); L5b: respostas DRI só no editor e fora do guardado entre abas | **CANDIDATA A PASS** |
+| **M12-C3** | CAS/PA07, reaplicação/replay, acesso revogado, rollback e publicação intacta | L1: seis testes "FOOD06 M12" sob runtime/RLS (papel e permissão 403, outra carteira e outro tenant 404, replay e alternativa velha 409, corridas com aplicar, autosave e OFF, transferência de carteira, falha intermediária revertida, "preserva a publicada") | **CANDIDATA A PASS** (prova oficial: job "Backend NestJS" da #670, que roda `pnpm test:rls:testcontainers`, `success` no head da PR, conferido neste ciclo) |
+
+**O que impede declarar PASS agora:**
+
+1. A #673 (L5b) ainda não está na `main`.
+2. Todas as revisões R4 de M12 e L1 a L5 foram do mesmo modelo. A revisão independente pelo Codex (briefing em
+   `tasks/food06-l5-briefing-revisao-codex.md`) cobre só L5a e L5b. Recomendo estendê-la à rota de aplicar a alternativa
+   composta (#647) antes do aceite.
+3. A decisão é do proprietário. Nenhuma linha da matriz canônica muda nesta PR.
+
+**Métrica administrativa:** hoje 50,0% (1 de 12 encerradas, M12 contada como pendente). Com M12 em PARCIAL seria 54,2%. Se o
+proprietário aceitar M12 como encerrada, 58,3% (100×(2+10×0,5)/12). M11 continua bloqueada por B04 e ATV-1..9, e a flag
+continua desligada.
+
+**Lacunas que ficam (não bloqueiam M12):** L6 (qual alteração falhou num conflito, contrato novo), L7 (editar a alternativa,
+BACKLOG de produto) e os itens de BACKLOG da L5 (destacar mudança de UL, marcador de "refeição como opção", colunas no celular).
+Prévia M04, filtros M06 e comparação M07 continuam sem referência DRI nos cenários (fora da M12).
