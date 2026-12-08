@@ -18,12 +18,19 @@
 
 | ID | Prioridade | Estado | Motivo |
 | --- | --- | --- | --- |
-| NUX-01 | P1 | **AVALIAR (decisão do proprietário)** | Recomendação: confirmação nunca marcada por padrão, ajuda com o exemplo das duas opções de café, e sem ela nenhuma coluna mostra %. Teste de UI com duas opções de café |
+| NUX-01 | P1 | **APROVADO pelo proprietário (2026-12-08)** | Decisão: confirmação nunca marcada por padrão, ajuda com o exemplo das duas opções de café, e sem ela nenhuma coluna mostra %. Teste de UI com duas opções de café |
 | NUX-02 | P2 | APROVAR | Texto "As respostas valem até sair do editor ou trocar de plano" (alinhado à L3/NUX-01 entre abas) |
 | NUX-03 | P2 | APROVAR | Mudar resposta marca os cenários como desatualizados e esconde % e UL até comparar de novo |
 | NUX-04 | P2 | APROVAR em parte | Rótulo acessível "não disponível" e cabeçalhos associados; destacar mudanças de UL vai para o BACKLOG; leitor real segue SKIPPED |
 | NUX-05 | P3 | BACKLOG | Caminho até o cadastro sem perder cenários |
 | NUX-06 | P3 | APROVAR | Bloco recolhido por padrão |
+
+## Decisões do proprietário (2026-12-08)
+
+- **NUX-01:** confirmação de dia nunca marcada por padrão, ajuda com o exemplo das duas opções de café; sem ela, nenhuma
+  coluna mostra % (indisponível com motivo). Aviso que deixa seguir foi descartado.
+- **UL:** "UL: acima (no rascunho salvo: abaixo)" só quando a posição muda; posição igual mostra só "UL: abaixo". Só texto, sem
+  cor, ícone ou palavras de risco. Destacar linhas com mudança de UL: BACKLOG.
 
 ## Manifesto
 
