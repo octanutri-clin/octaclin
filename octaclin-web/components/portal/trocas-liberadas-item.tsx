@@ -10,6 +10,10 @@ import { registrarEscolhaSubstituicaoPaciente } from '@/lib/portal-api';
 import type { ItemPlanoAlimentarPacienteApi } from '@/lib/portal-api';
 import { cn } from '@/lib/utils';
 
+/** Falha de rede no aparelho ao registrar a troca: o pedido pode ter chegado ao servidor. */
+const MENSAGEM_TROCA_SEM_RESPOSTA =
+  'Não conseguimos confirmar se sua troca foi registrada. Quando a internet voltar, recarregue a página: se a troca já aparecer escolhida, está tudo certo. Se não aparecer, escolha de novo.';
+
 interface TrocasLiberadasItemProps {
   item: ItemPlanoAlimentarPacienteApi;
   descricaoPorcao: (quantidade: number, unidade: string, porcaoGramas: number) => string;
@@ -74,8 +78,12 @@ export function TrocasLiberadasItem({ item, descricaoPorcao, substituicoesExpand
       definirEscolhida(pendente.id);
       definirPendente(null);
     } catch (falha: unknown) {
+      // Sem resposta (rede caiu): o pedido pode ter chegado. Nunca mostra o texto técnico do navegador
+      // (etapa A UX paciente FOOD06-PORTAL-TROCA-INCERTA-A-2026-12-07, PUX-01 e PUX-02).
       definirErro(
-        falha instanceof Error && falha.message ? falha.message : 'Sua troca não foi registrada. Tente novamente.'
+        falha instanceof TypeError
+          ? MENSAGEM_TROCA_SEM_RESPOSTA
+          : falha instanceof Error && falha.message ? falha.message : 'Sua troca não foi registrada. Tente novamente.'
       );
     } finally {
       definirSalvando(false);

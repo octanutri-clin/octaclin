@@ -60,6 +60,11 @@ updates:
     ignore:
       - dependency-name: "@nestjs/*"
         update-types: ["version-update:semver-major"]
+      # web-push 4 tambem e ESM-only e reprovou o Jest pelo mesmo motivo (#661).
+      # Sem funcao nova nem correcao de seguranca que nos afete; volta com a
+      # migracao do backend para ESM ou antes, se surgir CVE na 3.x.
+      - dependency-name: "web-push"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /octaclin-web
@@ -95,6 +100,13 @@ updates:
           - patch
         exclude-patterns:
           - "class-variance-authority"
+    # Tailwind 4 e migracao, nao bump (#662): configuracao vai para o CSS
+    # (`@theme`), plugin do PostCSS muda, padroes visuais mudam e a v4 exige
+    # navegadores mais recentes -- decisao de suporte do portal no celular.
+    # Volta como projeto proprio, com regressao visual desktop e celular.
+    ignore:
+      - dependency-name: "tailwindcss"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /octaclin-mobile
