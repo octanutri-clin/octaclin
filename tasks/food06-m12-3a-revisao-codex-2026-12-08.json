@@ -1,0 +1,98 @@
+{
+  "date": "2026-12-08",
+  "reviewer": "Codex",
+  "scope": "FOOD06 M12-3a escritor composto",
+  "sha": "685fa8ae857e29be59126ae0e2c8851469c44ebb",
+  "findings": [
+    {
+      "priority": "P3",
+      "result": "Strict raw-input contract does not survive HTTP pipe sanitization",
+      "id": "R4-01"
+    },
+    {
+      "priority": "P3",
+      "result": "Obsolete BFF error-forwarding comment",
+      "id": "R4-02"
+    }
+  ],
+  "local": {
+    "postgres": "SKIPPED: Docker unavailable",
+    "typecheck": "PASS",
+    "node": "22.16.0",
+    "build": "PASS",
+    "jest": {
+      "passed": 318,
+      "failed": 0,
+      "suites": 3,
+      "skipped": 0
+    },
+    "pnpm": "11.25.0",
+    "bff": {
+      "passed": 169,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "ci": {
+    "testcontainers": {
+      "passed": 404,
+      "failed": 0,
+      "suites": 15,
+      "skipped": 0
+    },
+    "backend": "SUCCESS",
+    "evidence": "Completed job log fetched directly; not a claim that every job of the workflow finished",
+    "sha": "685fa8ae857e29be59126ae0e2c8851469c44ebb",
+    "job": "https://github.com/octanutri-clin/octaclin/actions/runs/48116637340/job/147655857005"
+  },
+  "probe": [
+    {
+      "name": "valid",
+      "direct": "accepted",
+      "pipeAndServiceValidator": "accepted",
+      "operations": 1
+    },
+    {
+      "name": "extra-tenantId",
+      "direct": "rejected",
+      "pipeAndServiceValidator": "rejected",
+      "status": 400
+    },
+    {
+      "name": "root-__proto__",
+      "direct": "rejected",
+      "pipeAndServiceValidator": "accepted",
+      "operations": 1
+    },
+    {
+      "name": "operation-__proto__",
+      "direct": "rejected",
+      "pipeAndServiceValidator": "accepted",
+      "operations": 1
+    },
+    {
+      "name": "root-constructor",
+      "direct": "rejected",
+      "pipeAndServiceValidator": "accepted",
+      "operations": 1
+    },
+    {
+      "name": "operation-constructor",
+      "direct": "rejected",
+      "pipeAndServiceValidator": "accepted",
+      "operations": 1
+    },
+    {
+      "name": "sparse",
+      "direct": "rejected",
+      "pipeAndServiceValidator": "accepted",
+      "operations": 1
+    }
+  ],
+  "limits": [
+    "Probe uses actual ValidationPipe and service validator, not a running HTTP server",
+    "No production, deploy or external application database validation",
+    "Local BFF check required temporary LF bytes from HEAD for two CRLF-sensitive files; restored afterwards"
+  ],
+  "productChanges": false
+}

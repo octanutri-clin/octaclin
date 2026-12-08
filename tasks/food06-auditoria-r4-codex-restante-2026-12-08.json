@@ -1,0 +1,129 @@
+{
+  "date": "2026-12-08",
+  "scope": "FOOD06 A–H em main, exceto escritor M12-3a já revisado",
+  "sha": "685fa8ae857e29be59126ae0e2c8851469c44ebb",
+  "findings": [
+    {
+      "id": "R4-F06-01",
+      "priority": "P2",
+      "line": 45,
+      "file": "octaclin-backend/src/modulos/planos-alimentares/dominio/projecao-portal-restricoes.ts",
+      "proof": "Existing synthetic projection test expects severity and catalog ID, and the portal service returns that projection. Browser BFF discards those fields."
+    },
+    {
+      "id": "R4-F06-02",
+      "priority": "P3",
+      "line": 3,
+      "file": "octaclin-backend/src/infraestrutura/http/pipe-validacao-http.ts",
+      "proof": "Static tracing of typed DTOs, direct validators and existing tests. Prior M12 writer finding is not recounted."
+    },
+    {
+      "id": "R4-F06-03",
+      "priority": "P3",
+      "line": 12,
+      "file": "octaclin-web/app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/cenarios/route.ts",
+      "proof": "Request body is size-limited and forwarded. Backend rejects ordinary unexpected keys."
+    },
+    {
+      "id": "R4-F06-04",
+      "priority": "P2",
+      "file": "octaclin-backend/src/modulos/planos-alimentares/aplicacao/autorizacao-restricao-clinica.ts",
+      "line": 20,
+      "proof": "Static review: elimination sets DELETED and revokes representation, without setting archived or clearing responsible professional. Three team authorization queries only filter archive state."
+    }
+  ],
+  "local": {
+    "node": "22.16.0",
+    "pnpm": "11.25.0",
+    "typecheck": "PASS",
+    "build": "PASS",
+    "jest": {
+      "specs": [
+        "src/modulos/planos-alimentares/aplicacao/servico-reconfirmacao-restricao.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/servico-confirmacao-restricao.spec.ts",
+        "src/modulos/planos-alimentares/apresentacao/controlador-restricoes-clinicas.http.spec.ts",
+        "src/modulos/planos-alimentares/dominio/restricoes-alimentares.spec.ts",
+        "src/modulos/pacientes/aplicacao/servico-vinculos-representacao.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/servico-portal-restricoes.pedidos.spec.ts",
+        "src/modulos/profissionais/aplicacao/servico-delegacoes-carteira.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/servico-registro-pendencia-restricao.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/conferencia-restricoes-publicacao.spec.ts",
+        "src/modulos/planos-alimentares/apresentacao/controlador-restricoes-colaborador.jwt.http.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao.spec.ts",
+        "src/modulos/pacientes/apresentacao/controlador-representantes-paciente.jwt.http.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/servico-leitura-restricao.listar.spec.ts",
+        "src/infraestrutura/banco-dados/migracoes/1720000001083-RestricoesAlimentares.spec.ts",
+        "src/modulos/planos-alimentares/apresentacao/controlador-restricoes-listagem.jwt.http.spec.ts",
+        "src/modulos/planos-alimentares/infraestrutura/codec-conteudo-restricao.spec.ts",
+        "src/modulos/planos-alimentares/apresentacao/controlador-portal-restricoes-paciente.jwt.http.spec.ts",
+        "src/modulos/planos-alimentares/infraestrutura/guarda-escrita-restricoes.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/servico-leitura-restricao.spec.ts",
+        "src/modulos/planos-alimentares/apresentacao/controlador-restricoes-clinicas.jwt.http.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.spec.ts",
+        "src/modulos/planos-alimentares/dominio/solicitacao-restricao-paciente.spec.ts",
+        "src/modulos/planos-alimentares/apresentacao/controlador-pendencias-carteira-restricoes.jwt.http.spec.ts",
+        "src/modulos/planos-alimentares/apresentacao/controlador-conferencia-restricoes.jwt.http.spec.ts",
+        "src/modulos/planos-alimentares/dominio/reconfirmacao-restricao.spec.ts",
+        "src/modulos/planos-alimentares/modulo-restricoes.spec.ts",
+        "src/infraestrutura/banco-dados/migracoes/1720000001085-DelegacoesCarteiraEVinculosRepresentacao.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/autorizacao-pendencia-restricao.spec.ts",
+        "src/modulos/auth/apresentacao/controlador-concessoes-permissao.http.spec.ts",
+        "src/modulos/planos-alimentares/dominio/conteudo-restricao.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/servico-portal-restricoes.spec.ts",
+        "src/modulos/planos-alimentares/dominio/projecao-portal-restricoes.spec.ts",
+        "src/modulos/planos-alimentares/dominio/inativacao-restricao-protegida.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/autorizacao-restricao-clinica.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/falha-restricao.http.spec.ts",
+        "src/infraestrutura/banco-dados/migracoes/1720000001084-ConcessoesPermissaoUsuario.spec.ts",
+        "src/modulos/profissionais/infraestrutura/guarda-acesso-delegacoes.spec.ts",
+        "src/infraestrutura/http/pipe-validacao-http.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/falha-restricao.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/servico-planos-alimentares.spec.ts",
+        "src/modulos/planos-alimentares/apresentacao/controlador-planos-alimentares.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/dtos-cenarios-rascunho.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/autorizacao-paciente-portal.spec.ts",
+        "src/modulos/planos-alimentares/dominio/projecao-portal-solicitacao.spec.ts",
+        "src/modulos/planos-alimentares/aplicacao/contexto-confirmado-registro.spec.ts"
+      ],
+      "suites": 45,
+      "failed": 0,
+      "passed": 1109,
+      "skipped": 0
+    },
+    "postgres": "SKIPPED: Docker indisponível",
+    "bffRestricoes": {
+      "passed": 118,
+      "status": "PASS"
+    },
+    "bffPlanos": {
+      "passed": 169,
+      "status": "PASS"
+    },
+    "bffAuthz": {
+      "tapPassed": 754.0,
+      "exitCode": 0,
+      "note": "Total dos blocos TAP emitidos, não inclui verificações de script sem TAP.",
+      "status": "PASS",
+      "tapBlocks": 28
+    }
+  },
+  "ci": {
+    "suites": 15,
+    "directLogChecked": true,
+    "passed": 404,
+    "step": "Provar RLS com Testcontainers descartavel",
+    "skipped": 0,
+    "url": "https://github.com/octanutri-clin/octaclin/actions/runs/48116637340/job/147655857005"
+  },
+  "missingProof": [
+    "Corrida específica de confirmação de restrição × publicação no PostgreSQL",
+    "L5b fora da main. PR #673 aberta; briefing L5 na main lista 5 propriedades"
+  ],
+  "windows": "LF temporário em gerador e catálogo de mensagens, a partir do próprio commit; sem alteração versionada",
+  "productChanges": false,
+  "finalVerification": {
+    "remoteMain": "685fa8ae857e29be59126ae0e2c8851469c44ebb",
+    "gitDiffCheck": "PASS",
+    "worktreeClean": true
+  }
+}
