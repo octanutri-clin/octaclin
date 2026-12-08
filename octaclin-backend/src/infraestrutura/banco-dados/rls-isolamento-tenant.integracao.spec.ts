@@ -2969,10 +2969,23 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(leitura.consultar(titular, dados.pacienteId, existente.id)).resolves.toMatchObject({ id: existente.id });
     // Leituras de autoria do colaborador delegado (revisão Codex, achado 3) também seguem acessíveis.
     await expect(leitura.consultarAutoria(colaborador, dados.pacienteId, doColaborador.id)).resolves.toMatchObject({ id: doColaborador.id });
-    await expect(leitura.listar(colaborador, dados.pacienteId)).resolves.toMatchObject({ escopo: 'autoria' });
+    const autoria = await leitura.listar(colaborador, dados.pacienteId);
+    expect(autoria.escopo).toBe('autoria');
+    expect((autoria.itens as Array<{ id: string }>).map(i => i.id)).toContain(doColaborador.id);
 
     // Eliminada: mesmo sem arquivar e com o mesmo responsável, nenhum caminho da equipe a alcança por id.
     await estado('DELETED');
+    // Avaliação global elegível (revisão Codex, achado 3 da re-revisão): `sem_restricoes_confirmadas` com histórico arma a
+    // invalidação condicional que `confirmar` e `registrar` fariam no caminho autorizado; a recusa precisa deixá-la intacta.
+    await comoTenant(tenant);
+    const avaliacaoId = (await cliente.query<{ id: string }>(`insert into avaliacoes_restricoes_pacientes
+      (tenant_id,paciente_id,situacao,confirmado_por_usuario_id,confirmado_em,vence_em)
+      values ($1,$2,'sem_restricoes_confirmadas',$3,now(),now() + interval '10 days') returning id`,
+      [tenant, dados.pacienteId, dados.usuarioId])).rows[0].id;
+    await cliente.query(`insert into avaliacoes_restricoes_revisoes
+      (tenant_id,paciente_id,avaliacao_id,numero,situacao,autor_usuario_id,vence_em)
+      select tenant_id,paciente_id,id,1,situacao,$2,vence_em from avaliacoes_restricoes_pacientes where id=$1`,
+      [avaliacaoId, dados.usuarioId]);
     // Retrato completo antes das recusas: linhas (revisão, estados, conteúdo, data), histórico, avaliação e auditoria do tenant.
     const retrato = async () => {
       await comoTenant(tenant);
@@ -2982,12 +2995,17 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
           from restricoes_pacientes where tenant_id=$1 and paciente_id=$2 order by id`),
         historico: await q(`select restricao_id, numero, evento from restricoes_pacientes_revisoes where tenant_id=$1 and paciente_id=$2
           order by restricao_id, numero`),
-        avaliacoes: await q(`select id, revisao, situacao from avaliacoes_restricoes_pacientes where tenant_id=$1 and paciente_id=$2`),
+        avaliacoes: await q(`select id, revisao, situacao, confirmado_por_usuario_id, confirmado_em, vence_em, atualizado_em
+          from avaliacoes_restricoes_pacientes where tenant_id=$1 and paciente_id=$2`),
+        historicoAvaliacao: await q(`select avaliacao_id, numero, situacao, vence_em from avaliacoes_restricoes_revisoes
+          where tenant_id=$1 and paciente_id=$2 order by numero`),
         auditoria: await q(`select count(*)::int as total from user_action_logs where tenant_id=$1 and $2::uuid is not null`)
       };
     };
     const antes = await retrato();
     expect(antes.restricoes).toHaveLength(3);
+    expect(antes.avaliacoes).toMatchObject([{ id: avaliacaoId, revisao: 1, situacao: 'sem_restricoes_confirmadas', confirmado_por_usuario_id: dados.usuarioId }]);
+    expect(antes.historicoAvaliacao).toMatchObject([{ avaliacao_id: avaliacaoId, numero: 1, situacao: 'sem_restricoes_confirmadas' }]);
     await expect(leitura.consultar(titular, dados.pacienteId, existente.id)).rejects.toMatchObject({ status: 403 });
     await expect(leitura.listar(titular, dados.pacienteId)).rejects.toMatchObject({ status: 403 });
     await expect(confirmar.confirmar(titular, dados.pacienteId, existente.id, 1)).rejects.toMatchObject({ status: 403 });
