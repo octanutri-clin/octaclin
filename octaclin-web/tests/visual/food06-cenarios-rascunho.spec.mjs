@@ -344,12 +344,12 @@ async function rotaPlanoB(page,c){
  return pedidosB;
 }
 
-test('L3 trocar de aba só com cenários pede confirmação; continuar mantém tudo e descartar sai',async({page})=>{
+test('L3 sair do paciente só com cenários pede confirmação; continuar e Esc mantêm tudo',async({page})=>{
  const c=await preparar(page);
  await adicionar(page,150);
  const abaPlano=page.getByRole('tab',{name:'Plano alimentar',exact:true});
- const abaCondutas=page.getByRole('tab',{name:'Condutas terapêuticas',exact:true});
- await abaCondutas.click();
+ const voltar=page.getByRole('link',{name:'Voltar',exact:true});
+ await voltar.click();
  const dialogo=page.getByRole('dialog',{name:'Descartar cenários',exact:true});
  await expect(dialogo).toBeVisible();
  await expect(dialogo).toContainText('Você tem 1 cenário não aplicado. Ao sair, ele será descartado. O rascunho salvo não muda.');
@@ -358,42 +358,90 @@ test('L3 trocar de aba só com cenários pede confirmação; continuar mantém t
  await expect(dialogo.getByRole('button',{name:'Fechar',exact:true})).toBeFocused(); // foco inicial no fechar do modal compartilhado: ação não destrutiva
  await dialogo.getByRole('button',{name:'Continuar comparando',exact:true}).click();
  await expect(dialogo).toHaveCount(0);
+ await expect(page).toHaveURL(new RegExp(`/pacientes/${pacienteId}`));
  await expect(abaPlano).toHaveAttribute('aria-selected','true');
  await expect(painel(page)).toContainText('100 g → 150 g');
  // Esc equivale a continuar comparando.
- await abaCondutas.click();
+ await voltar.click();
  await expect(dialogo).toBeVisible();
  await page.keyboard.press('Escape');
  await expect(dialogo).toHaveCount(0);
- await expect(abaPlano).toHaveAttribute('aria-selected','true');
  await expect(painel(page)).toContainText('100 g → 150 g');
- await abaCondutas.click();
+ await voltar.click();
  await dialogo.getByRole('button',{name:'Descartar cenários e sair',exact:true}).click();
- await expect(abaCondutas).toHaveAttribute('aria-selected','true');
- await abaPlano.click();
- await expect(page.getByRole('dialog')).toHaveCount(0);
- await expect(page.getByRole('list',{name:'Planos alimentares',exact:true})).toBeVisible();
- const expandir=page.getByRole('button',{name:/Expandir refeição/}).first();
- if(await expandir.isVisible())await expandir.click();
- await expect(page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true})).toBeVisible();
- await expect(page.locator('body')).not.toContainText('100 g → 150 g');
+ await expect(page).toHaveURL(/\/pacientes$/);
  expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
 });
 
 test('L3 com dois cenários o texto usa o plural',async({page})=>{
  await preparar(page);
  await adicionar(page,150);await adicionar(page,200);
- await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
+ await page.getByRole('link',{name:'Voltar',exact:true}).click();
  await expect(page.getByRole('dialog',{name:'Descartar cenários',exact:true})).toContainText('Você tem 2 cenários não aplicados. Ao sair, eles serão descartados. O rascunho salvo não muda.');
 });
 
-test('L3 rascunho não salvo com cenários avisa que os cenários também serão descartados',async({page})=>{
+const expandirRefeicao=async page=>{const e=page.getByRole('button',{name:/Expandir refeição/}).first();if(await e.isVisible())await e.click();};
+
+test('NUX-01 trocar de aba só com cenários não pergunta e mantém o plano e as alterações, sem o resultado antigo',async({page})=>{
+ const c=await preparar(page);
+ const pedidosB=await rotaPlanoB(page,c);
+ const botaoB=listaPlanos(page).getByRole('button',{name:/Plano B sintético/});
+ await botaoB.click();
+ await expect(botaoB).toHaveAttribute('aria-current','true');
+ await expandirRefeicao(page);
+ await adicionar(page,150);
+ const p=painel(page);
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeEnabled();
+ await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
+ await page.getByRole('tab',{name:'Plano alimentar',exact:true}).click();
+ await expect(botaoB).toHaveAttribute('aria-current','true');
+ expect(pedidosB.length).toBeGreaterThan(1);
+ await expandirRefeicao(page);
+ await expect(p).toContainText('Alimento sintético 100 g → 150 g');
+ await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
+ await expect(p.getByRole('row',{name:/^Energia/})).toHaveCount(0);
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
+ expect(c.cenarios).toHaveLength(1);
+ expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
+});
+
+test('NUX-01 em outra aba os cenários guardados ainda protegem o fechamento da página',async({page})=>{
+ await preparar(page);
+ await adicionar(page,150);
+ await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
+ await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
+ const dialogos=[];
+ page.on('dialog',d=>{dialogos.push(d.type());void d.dismiss();});
+ await page.close({runBeforeUnload:true});
+ await expect.poll(()=>dialogos).toEqual(['beforeunload']);
+});
+
+test('NUX-01 sair sem salvar o rascunho editado descarta também os cenários',async({page})=>{
  await preparar(page);
  await adicionar(page,150);
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
  const dialogo=page.getByRole('dialog',{name:'Sair sem salvar',exact:true});
- await expect(dialogo).toContainText('Os cenários não aplicados também serão descartados.');
+ await expect(dialogo).toContainText('Se sair sem salvar, os cenários não aplicados também serão descartados.');
+ await dialogo.getByRole('button',{name:'Sair sem salvar',exact:true}).click();
+ await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
+ await page.getByRole('tab',{name:'Plano alimentar',exact:true}).click();
+ await expect(listaPlanos(page)).toBeVisible();
+ await expandirRefeicao(page);
+ await expect(page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true})).toBeVisible();
+ await expect(page.locator('body')).not.toContainText('100 g → 150 g');
+});
+
+test('L3 rascunho não salvo com cenários avisa que sair sem salvar também descarta os cenários',async({page})=>{
+ await preparar(page);
+ await adicionar(page,150);
+ await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
+ await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
+ const dialogo=page.getByRole('dialog',{name:'Sair sem salvar',exact:true});
+ await expect(dialogo).toContainText('Se sair sem salvar, os cenários não aplicados também serão descartados.');
  await expect(dialogo.getByRole('button',{name:'Salvar rascunho e sair',exact:true})).toBeVisible();
  await expect(dialogo.getByRole('button',{name:'Fechar',exact:true})).toBeFocused(); // foco inicial no fechar do modal compartilhado: ação não destrutiva
 });
@@ -441,4 +489,21 @@ test('L3 depois de remover o último cenário fechar a página não pede confirm
  await page.close({runBeforeUnload:true});
  await fechada;
  expect(dialogos).toEqual([]);
+});
+
+test('NUX-01 salvar o rascunho e trocar de aba mantém os cenários, sem o resultado antigo',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);
+ await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
+ await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
+ const dialogo=page.getByRole('dialog',{name:'Sair sem salvar',exact:true});
+ await dialogo.getByRole('button',{name:'Salvar rascunho e sair',exact:true}).click();
+ await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
+ expect(c.saves.length).toBeGreaterThan(0);
+ await page.getByRole('tab',{name:'Plano alimentar',exact:true}).click();
+ await expandirRefeicao(page);
+ const p=painel(page);
+ await expect(p).toContainText('Alimento sintético 100 g → 150 g');
+ await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
+ await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
 });

@@ -220,7 +220,16 @@ não independente, sem tela nem pessoas. Nutricionista N/A. [A](reports/FOOD06-P
 Opção B do proprietário: perguntar antes de descartar cenários não aplicados, ao trocar de aba ou de plano e ao fechar a página.
 Sem P0. Aplicados: NUX-02 ("Salvar rascunho e sair"), NUX-03 (como manter um cenário), NUX-05 (P1, testes de que nada muda antes
 de confirmar), NUX-06 (beforeunload) e NUX-09 (verbo "aplicar"). BACKLOG: manter os cenários ao navegar dentro do mesmo paciente
-(NUX-01, **decisão do proprietário**, porque muda a decisão da M12 etapa A); contar só cenários diferentes do rascunho (NUX-04,
+(NUX-01, aprovado pelo proprietário em 2026-12-08 e implementado, ver a revisão B abaixo); contar só cenários diferentes do rascunho (NUX-04,
 pergunta); foco inicial no botão de continuar e `alertdialog` no `ModalConfirmacao` compartilhado (NUX-07 em parte); dica no
 botão de plano desabilitado (NUX-08). Um subagente do runtime (nutricionista), só com o brief: não independente, sem tela nem
 pessoas. Paciente N/A. [A](reports/FOOD06-L3-SAIDA-CENARIOS-A-2026-12-07/consolidado.md).
+
+## FOOD06 NUX-01 — cenários entre abas, revisão B, 2026-12-08
+
+O proprietário aprovou manter os cenários ao trocar de aba do mesmo paciente. Eles voltam sem o resultado antigo. Sem P0.
+Aplicado: NUX-01 (salvar o rascunho e trocar de aba mantém os cenários; só "Sair sem salvar" os descarta). BACKLOG: nota sobre o
+resultado que precisa ser recalculado (NUX-02, a ação única já existe); selo "Plano alimentar · N cenários" na aba (NUX-04); texto
+do diálogo mais curto e quantificado (NUX-05); comunicar a perda dos cenários quando a sessão expira (NUX-06). Um subagente do
+runtime (nutricionista), só com o brief: não independente, sem tela nem pessoas. Paciente N/A.
+[B](reports/FOOD06-NUX01-CENARIOS-ENTRE-ABAS-B-2026-12-08/consolidado.md).

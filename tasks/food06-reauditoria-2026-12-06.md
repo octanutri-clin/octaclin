@@ -96,6 +96,12 @@ celular). A mutação que tira as guardas derruba 4 dos 6 testes novos. A decis�
 paciente (NUX-01) segue com o proprietário. Relatório:
 `docs/agents/ux/reports/FOOD06-L3-SAIDA-CENARIOS-A-2026-12-07/consolidado.md`.
 
+**NUX-01 (2026-12-08):** aprovado pelo proprietário. Trocar de aba do mesmo paciente não pergunta mais nada e mantém o plano e
+os cenários, que voltam sem o resultado antigo ("Ainda não calculado."). Salvar o rascunho e trocar também mantém. "Sair sem
+salvar" descarta. Sair do paciente, trocar de plano e fechar a página continuam pedindo confirmação, mesmo a partir de outra aba.
+Os cenários ficam só em memória, no prontuário. Revisão B:
+`docs/agents/ux/reports/FOOD06-NUX01-CENARIOS-ENTRE-ABAS-B-2026-12-08/consolidado.md`.
+
 L1 e L2 são independentes. L2 vem primeiro porque é pequena e fecha uma dívida que todas as rotas de planos herdam; L1 depende
 do CI para a prova em PostgreSQL.
 
