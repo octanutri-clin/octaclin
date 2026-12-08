@@ -24,6 +24,10 @@ export interface PropsComparacaoReferencias {
   aoMudarDiaCompleto: (v: boolean) => void;
   aoAplicar: () => void;
   aoDesativar: () => void;
+  /** Cenários (L5): validade das respostas e texto próprio do dia completo, com ajuda. */
+  textoValidade?: string;
+  textoDiaCompleto?: string;
+  ajudaDiaCompleto?: string;
 }
 
 /** Bloco opcional acima da tabela. As respostas ficam só na memória da tela; nada é salvo nem altera o cadastro. */
@@ -37,7 +41,7 @@ export function ComparacaoReferencias(p: PropsComparacaoReferencias) {
   const pendencias = situacao.pendencias.map(x => PENDENCIA_TEXTO[x]).join(', ');
   return <section aria-label="Comparação com referências DRI" className="grid min-w-0 gap-2 rounded border border-linha p-3">
     <h3 className="font-semibold">Comparar com referências DRI</h3>
-    <p className="text-sm text-texto-suave">Opcional. Compara o total planejado do dia com valores de referência (DRI, adultos de 19 anos ou mais). As respostas valem só nesta tela e não alteram o cadastro do paciente.</p>
+    <p className="text-sm text-texto-suave">{p.textoValidade ?? 'Opcional. Compara o total planejado do dia com valores de referência (DRI, adultos de 19 anos ou mais). As respostas valem só nesta tela e não alteram o cadastro do paciente.'}</p>
     {p.ativa ? <p role="status" className="text-sm font-medium" data-referencias-ativas="true">Referências DRI ativas: {textoRespostasAtivas(r)}. Dia completo confirmado.</p> : null}
     {p.selecaoMudou && !p.ativa ? <p role="status" className="text-sm">A seleção mudou. Confirme de novo que as refeições formam o dia completo para comparar.</p> : null}
     <div className="flex flex-wrap gap-x-4">
@@ -68,7 +72,8 @@ export function ComparacaoReferencias(p: PropsComparacaoReferencias) {
             <option value="nao_informado">Não informado</option><option value="nao">Não fuma</option><option value="sim">Fuma</option>
           </select></label>
         <p className="text-xs text-texto-suave">A resposta sobre tabagismo só muda a referência da vitamina C. Sem ela, a vitamina C fica sem comparação.</p>
-        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={p.diaCompleto} onChange={e => { setAberto(true); p.aoMudarDiaCompleto(e.target.checked); }} />As refeições selecionadas formam o dia completo que será comparado</label>
+        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={p.diaCompleto} aria-describedby={p.ajudaDiaCompleto ? `${id}-ajuda-dia` : undefined} onChange={e => { setAberto(true); p.aoMudarDiaCompleto(e.target.checked); }} />{p.textoDiaCompleto ?? 'As refeições selecionadas formam o dia completo que será comparado'}</label>
+        {p.ajudaDiaCompleto ? <p id={`${id}-ajuda-dia`} className="text-xs text-texto-suave">{p.ajudaDiaCompleto}</p> : null}
         {!situacao.completo && !situacao.foraDoEscopo ? <p id={`${id}-pendencias`} className="text-sm text-texto-suave">Falta responder: {pendencias}.</p> : null}
         <button type="button" className={BOTAO} disabled={!situacao.completo} aria-describedby={!situacao.completo && !situacao.foraDoEscopo ? `${id}-pendencias` : undefined} onClick={() => { setAberto(false); p.aoAplicar(); }}>Aplicar comparação</button>
       </fieldset> : null}

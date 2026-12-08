@@ -327,3 +327,16 @@ histórico. Como evitar: depois de um merge, conferir `git diff --name-only --di
 antes de commitar; rodar os gates com `set -e` ou `&&` antes de `git commit` e `git push`; antes do push, rodar
 `git diff --check origin/main HEAD`. Controle: só esta rotina manual e o item do template de PR; nenhum job de CI roda
 `git diff --check` hoje (verificado em `.github/` em 2026-12-03). Status do controle: manual.
+
+## 2026-12-08 — PR empilhada mergeada na base antiga não chega à `main`
+
+Problema: a #672 (L5b, web) tinha como base a branch da #671 (L5a). As duas foram mergeadas com 18 s de diferença, a #671 primeiro.
+O GitHub não muda a base de uma PR quando a branch base é mergeada sem ser apagada, então a #672 entrou em
+`claude/food06-l5-referencias-cenarios`, já mergeada, e o código da L5b ficou fora da `main`, com a PR marcada como "merged".
+Causa: o corpo da PR pedia "rebasear para `main` depois da #671", mas nada impedia o merge antes disso, e "merged" parece
+entrega. Correção: a #673 leva os mesmos commits para a `main`, sem reescrever histórico. Como evitar: (1) depois do merge da
+PR de base, trocar a base da PR empilhada para `main` (`gh api -X PATCH repos/{owner}/{repo}/pulls/N -f base=main`) antes de
+pedir CI verde; (2) o agente, ao receber "mergeada", confirma com `git merge-base --is-ancestor <sha> origin/main` antes de
+seguir; (3) preferir não empilhar quando a PR de base está perto do merge. Controle: só esta rotina manual e o aviso no corpo
+da PR; apagar a branch da PR de base ao mergear faria o GitHub mudar a base da PR empilhada para `main` automaticamente (não
+verificado nas configurações do repositório neste ciclo). Status do controle: manual.

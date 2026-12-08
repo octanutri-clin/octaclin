@@ -16,12 +16,25 @@ function respostaCenarios(p){
  return {schemaVersao:1,motorVersao:'food06-cenarios-api-v1',natureza:'simulacao_nao_gravada',escopo:'rascunho_refeicoes_ativas',rascunhoId:p.rascunhoIdEsperado,rascunhoRevisao:p.rascunhoRevisaoEsperada,ativacaoRevisao:p.ativacaoRevisaoEsperada,
   original:base.comparacao.antes,alternativas,referencias:{estado:'indisponivel',motivo:'referencias_nao_habilitadas'},ajuda:base.ajuda,avisos:['fontes_resolvidas_como_no_salvamento']};
 }
+/** L5: referências sintéticas só do ferro (RDA 8 mg, UL 2,5 mg fictícios), coerentes com a cobertura de cada lado. */
+function referenciasSinteticas(resposta,confirmacoes){
+ const lado=cobertura=>Object.values(cobertura.nutrientes).map(n=>{
+  if(!confirmacoes.mesmoDiaPlanejado)return {codigo:n.codigo,referencia:{estado:'indisponivel',motivo:'dia_nao_confirmado'},ul:{estado:'indisponivel',motivo:'dia_nao_confirmado'}};
+  if(n.estado!=='COMPLETO')return {codigo:n.codigo,referencia:{estado:'indisponivel',motivo:'dados_incompletos'},ul:{estado:'indisponivel',motivo:'dados_incompletos'}};
+  const t=n.total;return {codigo:n.codigo,referencia:{estado:'comparavel',tipo:'RDA',quantidadePlanejada:t,unidadePlanejada:'mg',valorReferencia:8,unidadeReferencia:'mg',percentual:t/8*100,referenciaVersao:'dri-sintetica-v1'},
+   ul:{estado:'comparavel',tipo:'UL',quantidadePlanejada:t,unidadePlanejada:'mg',valorReferencia:2.5,unidadeReferencia:'mg',percentual:t/2.5*100,posicao:t>2.5?'acima':t<2.5?'abaixo':'igual',referenciaVersao:'dri-sintetica-v1'}};
+ });
+ return {estado:'calculado',fonteReferencias:{autoridade:'Fonte sintética',modificadaEm:'2026-01-01',licenca:'Uso sintético'},versaoReferencias:'dri-sintetica-v1',contextoElegivel:true,motivosContexto:[],
+  original:{nutrientes:lado(resposta.original.cobertura)},alternativas:resposta.alternativas.map((a,indice)=>({indice,nutrientes:lado(a.cobertura)}))};
+}
 async function preparar(page){
  const c=await prepararPrevia(page);const cenarios=[];let falha=0;
  await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),r=>{
   const p=r.request().postDataJSON();cenarios.push(p);
   if(falha)return r.fulfill({status:falha,json:{message:'CANARIO_PRIVADO'}});
-  return r.fulfill({status:200,json:respostaCenarios(p)});
+  const resposta=respostaCenarios(p);
+  if(p.incluirReferencias)resposta.referencias=referenciasSinteticas(resposta,p.confirmacoes);
+  return r.fulfill({status:200,json:resposta});
  });
  return {...c,cenarios,falharCenarios:s=>{falha=s;}};
 }
@@ -506,4 +519,83 @@ test('NUX-01 salvar o rascunho e trocar de aba mantém os cenários, sem o resul
  await expect(p).toContainText('Alimento sintético 100 g → 150 g');
  await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
  await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
+});
+
+/* FOOD06 L5b: referências DRI opt-in nos cenários. Dados e valores de referência sintéticos. */
+async function responderReferencias(p,{dia}){
+ const bloco=p.getByRole('region',{name:'Comparação com referências DRI',exact:true});
+ await bloco.getByRole('button',{name:'Comparar com referências',exact:true}).click();
+ await bloco.getByLabel(/^Gestação/).selectOption('nao');
+ await bloco.getByLabel(/^Lactação/).selectOption('nao');
+ await bloco.getByLabel(/^População de referência/).selectOption('feminina');
+ await bloco.getByRole('checkbox',{name:/Conferi a população/}).check();
+ await bloco.getByLabel(/^Aplicabilidade/).selectOption('confirmada');
+ const diaCompleto=bloco.getByRole('checkbox',{name:'Todas as refeições ativas deste rascunho formam um dia planejado',exact:true});
+ await expect(diaCompleto).not.toBeChecked();
+ if(dia)await diaCompleto.check();
+ return bloco;
+}
+
+test('L5b rascunho com duas opções de café: sem confirmar o dia, nenhum percentual aparece e nada é pedido',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ const bloco=await responderReferencias(p,{dia:false});
+ await expect(bloco).toContainText('duas opções de café da manhã');
+ await expect(bloco.getByRole('button',{name:'Aplicar comparação',exact:true})).toBeDisabled();
+ await expect(p).toContainText('Percentuais de RDA/AI e posição no UL não exibidos: falta responder: dia completo.');
+ await p.getByText('Micronutrientes',{exact:false}).first().click();
+ await expect(p.getByRole('row',{name:/^Ferro/})).not.toContainText('% da RDA');
+ await expect(p.locator('[data-referencia-cenario]')).toHaveCount(0);
+ expect(c.cenarios.every(x=>!('incluirReferencias' in x)&&!('confirmacoes' in x))).toBe(true);
+});
+
+test('L5b com o dia confirmado mostra % e UL por coluna, com o UL do rascunho salvo só quando muda',async({page},testInfo)=>{
+ const c=await preparar(page);
+ await adicionar(page,150);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ const bloco=await responderReferencias(p,{dia:true});
+ await bloco.getByRole('button',{name:'Aplicar comparação',exact:true}).click();
+ await expect.poll(()=>c.cenarios.length).toBe(2);
+ const pedido=c.cenarios[1];
+ expect(pedido.incluirReferencias).toBe(true);
+ expect(pedido.confirmacoes).toEqual({populacaoReferencia:'feminina',populacaoConfirmada:true,gestacao:'nao',lactacao:'nao',aplicabilidade:'confirmada',mesmoDiaPlanejado:true,tabagismo:'nao_informado'});
+ await p.getByText('Micronutrientes',{exact:false}).first().click();
+ const ferro=p.getByRole('row',{name:/^Ferro/});
+ await expect(ferro).toContainText('25% da RDA');
+ await expect(ferro).toContainText('UL: abaixo');
+ await expect(ferro).toContainText('38% da RDA');
+ await expect(ferro).toContainText('UL: acima (no rascunho salvo: abaixo)');
+ await expect(p.getByRole('row',{name:/^Cálcio/})).not.toContainText('não disponível');
+ await expect(p).toContainText('Faltam dados de alguns alimentos do plano em 21.');
+ await expect(p).toContainText('Comparado em 1 de');
+ await p.screenshot({path:testInfo.outputPath('food06-l5-cenarios-referencias.png')});
+ expect((await new AxeBuilder({page}).include('[aria-label="Comparar cenários"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);
+ const armazenado=await page.evaluate(()=>JSON.stringify({...localStorage})+JSON.stringify({...sessionStorage}));
+ expect(armazenado).not.toMatch(/feminina|populacao|RDA/i);
+ expect(JSON.stringify(await page.evaluate(async()=>({bancos:(await indexedDB.databases?.()??[]).map(b=>b.name),caches:await caches.keys()})))).not.toMatch(/referencia|cenario/i);
+ expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
+ // NUX-03: mudar uma resposta esconde %/UL até aplicar e recalcular de novo.
+ await bloco.getByRole('button',{name:'Alterar respostas',exact:true}).click();
+ await bloco.getByLabel(/^Tabagismo/).selectOption('nao');
+ await expect(ferro).not.toContainText('% da RDA');
+ await expect(p).toContainText('Percentuais de RDA/AI e posição no UL não exibidos: aplique a comparação.');
+ await bloco.getByRole('button',{name:'Aplicar comparação',exact:true}).click();
+ await expect.poll(()=>c.cenarios.length).toBe(3);
+ expect(c.cenarios[2].confirmacoes.tabagismo).toBe('nao');
+ await expect(ferro).toContainText('25% da RDA');
+});
+
+test('L5b desativar a comparação esconde os percentuais e o próximo cálculo não pede referências',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ const bloco=await responderReferencias(p,{dia:true});
+ await bloco.getByRole('button',{name:'Aplicar comparação',exact:true}).click();
+ await expect.poll(()=>c.cenarios.length).toBe(2);
+ await bloco.getByRole('button',{name:'Desativar comparação',exact:true}).click();
+ await expect(p.locator('[data-referencia-cenario]')).toHaveCount(0);
+ await p.getByRole('button',{name:'Recalcular todos',exact:true}).click();
+ await expect.poll(()=>c.cenarios.length).toBe(3);
+ expect('incluirReferencias' in c.cenarios[2]).toBe(false);
 });
