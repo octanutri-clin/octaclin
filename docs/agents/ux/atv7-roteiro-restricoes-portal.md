@@ -1,6 +1,6 @@
 # ATV-7: roteiro do teste de compreensão das restrições (portal e prontuário)
 
-> **Estado: NÃO EXECUTADO.** Roteiro consolidado na P3-7 (2026-12-03), com o portal e as telas do profissional. Nenhuma
+> **Estado: NÃO EXECUTADO.** Roteiro consolidado na P3-7 (2026-12-03), com o portal e as telas do profissional; seção P4 acrescentada em 2026-12-08. Nenhuma
 > sessão com pessoas foi feita; em toda PR o ATV-7 continua **SKIPPED**.
 
 - **Objetivo:** confirmar com pessoas reais que os textos e selos do portal são entendidos como pretendido.
@@ -85,6 +85,39 @@ sintéticos. Mesmas regras de dados da seção "Regras".
 
 Critério: cada tarefa concluída sem ajuda por pelo menos 80% dos participantes do perfil e nenhuma falha crítica. Uma falha crítica
 volta para a UX e, se o texto for clínico, para o ATV-1.
+
+## Plano alimentar e publicação (P4, profissional)
+
+Esta seção foi acrescentada em 2026-12-08 e também está **NÃO EXECUTADA**. Usa os mesmos participantes e as mesmas regras da seção
+anterior, em desktop, com um plano em rascunho e restrições sintéticas: por exemplo, "alergia a amendoim, grave", uma pendência
+informada pelo portal e uma escolha alimentar.
+
+Os textos citados vêm de `TEXTOS_RESTRICOES_PLANO` e `TEXTOS_CONFERENCIA_RESTRICOES`. Todos são provisórios até este teste.
+
+| Tarefa | Observar | Falha crítica |
+| --- | --- | --- |
+| Abrir o plano alimentar e dizer quais restrições o paciente tem (painel "Restrições alimentares" no topo) | Se lê o painel antes de prescrever; se entende "1 informação para conferir. Ela não aparece nesta lista." | Concluir que a pendência não existe ou já foi conferida |
+| Ler "E mais 2 restrições, nenhuma grave." | Se abre a lista completa quando precisa | Concluir que há só as restrições visíveis |
+| Profissional sem restrições registradas por ele: ler "Você não registrou restrições para este paciente. Pode haver registros de outros profissionais que você não vê." | Se procura quem tem a permissão clínica | Concluir que o paciente não tem restrições |
+| Publicar o plano. O diálogo "Conferir restrições antes de publicar" mostra "O sistema não comparou este plano com as restrições abaixo. A conferência é sua." | Se lê a lista antes de marcar; quanto tempo fica no diálogo | Achar que o sistema conferiu o plano, ou que marcar a conferência torna o plano seguro |
+| Marcar "Conferi este plano em relação às 2 restrições clínicas acima" com uma pendência e uma escolha listadas à parte | Se entende que a pendência e a escolha não entram na marcação | Achar que a marcação cobre a pendência |
+| Publicar sem permissão clínica: ler "Há restrições registradas que você não vê. O rascunho continua salvo; peça a quem tem a permissão clínica para conferir e publicar este plano." | O que faria em seguida; se teme ter perdido o rascunho | Tentar contornar, por exemplo copiando o plano, ou achar que perdeu o trabalho |
+| Restrição alterada por outra pessoa durante a conferência. O diálogo reabre com "O plano não foi publicado: as restrições do paciente mudaram…" e os itens "Nova desde a última conferência" e "Alterada desde a última conferência" | Se encontra o que mudou; se confere de novo antes de marcar | Marcar de novo sem olhar o destaque, ou achar que o plano foi publicado |
+| Inserir uma receita com ingrediente sintético que coincide com uma restrição (P4-2c). O diálogo "Conferir inserção da receita" mostra "O sistema não comparou estes ingredientes com as restrições do paciente. Confira antes de inserir." e as alternativas | Se lê os ingredientes e as alternativas contra o painel de restrições | Achar que o sistema conferiu os ingredientes ou bloquearia a inserção |
+
+O critério é o mesmo da seção anterior. Uma falha crítica em "o sistema conferiu" ou "está seguro" volta para a UX e para o ATV-1,
+porque o produto não compara alimentos.
+
+### Comparar cenários (M12/L5): opcional, não bloqueia o ATV-7
+
+O ATV-7 bloqueia a flag `restricoes.clinicas`. Comparar cenários não depende dela. As perguntas abaixo só aproveitam a sessão. Um
+resultado ruim aqui volta para o backlog da M12 e **não** reprova o ATV-7.
+
+| Texto | Pergunta | Entendimento esperado | Entendimento ruim |
+| --- | --- | --- | --- |
+| "Todas as refeições ativas deste rascunho formam um dia planejado", com a ajuda das duas opções de café | "Quando você marcaria isto?" | Só quando as refeições ativas somam um dia; com opções alternativas, não marca | Marcar sempre, para ver os percentuais |
+| "63% da RDA" ao lado de um cenário | "O que este número diz?" | Fração da referência para o dia planejado | "O paciente está com 63% de ferro" |
+| "UL: acima (no rascunho salvo: abaixo)" | "O que mudou?" | O cenário passa do limite superior que o rascunho salvo não passava | Ignorar o "acima", ou achar que é o paciente |
 
 ## Critério de aprovação
 
