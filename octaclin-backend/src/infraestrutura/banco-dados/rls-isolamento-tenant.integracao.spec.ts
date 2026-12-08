@@ -3208,6 +3208,9 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const resumo = await portal.resumo(contaPaciente, dados.pacienteId);
     expect(resumo.restricoes.map(r => [r.id, r.selo]).sort()).toEqual([[confirmada.id, 'restricoes.portal.registrada'], [declarada.id, 'restricoes.portal.informada_por_voce']].sort());
     expect(JSON.stringify(resumo)).not.toMatch(/CANARIO_|observacao/);
+    // R4-F06-01 (Q-E): a alergia confirmada é grave e de catálogo; nada disso sai pelo portal.
+    expect(JSON.stringify(resumo)).not.toMatch(/gravidade|grave|alvo-sintetico/);
+    expect(resumo.restricoes.find(r => r.id === confirmada.id)?.alvo).toEqual({ tipo: 'alergeno' });
     expect((await portal.resumo(representante, outro.pacienteId)).restricoes.map(r => r.id)).toEqual([deOutro.id]);
     await expect(portal.resumo(contaPaciente, outro.pacienteId)).rejects.toMatchObject({ status: 403 });
     // Patient de outro tenant com o pacienteId deste tenant: negado (o tenant vem do token; RLS esconde o paciente).
