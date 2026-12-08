@@ -22,7 +22,8 @@ alternativa de uma operação continua usando a confirmação M04 (`previa-micro
 - `.../apresentacao/controlador-planos-alimentares.ts`: rota `:planoId/rascunho/cenarios/aplicar`.
 - BFF: `octaclin-web/app/api/pacientes/[id]/planos-alimentares/[planoId]/rascunho/cenarios/aplicar/route.ts` (proxy
   `executarProxyPlanoAlimentar`, corpo fixo nos erros desde a L2).
-- Testes: `servico-planos-alimentares.spec.ts` (describes "FOOD06 M12-3"), `dtos-cenarios-rascunho.spec.ts`,
+- Testes: `servico-planos-alimentares.spec.ts` (testes de `aplicarCenarioRascunho` dentro do describe "FOOD06 M12-1 cenários do
+  rascunho"), `dtos-cenarios-rascunho.spec.ts` (describe "FOOD06 M12-3 contrato estrito de aplicar cenário"),
   `src/infraestrutura/banco-dados/rls-isolamento-tenant.integracao.spec.ts` (testes "FOOD06 M12", em especial "aplicar cenário
   materializa uma vez…", "duas aplicações concorrentes…", "transferência concorrente…", "falha intermediária…" e "alternativa
   composta (porção + receita)…").
