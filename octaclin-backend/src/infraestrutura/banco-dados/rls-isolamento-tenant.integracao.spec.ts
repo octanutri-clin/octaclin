@@ -97,7 +97,7 @@ import { ServicoPortalRestricoes } from '../../modulos/planos-alimentares/aplica
 import { ServicoPendenciasCarteiraRestricoes } from '../../modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes';
 import { revogarDelegacoesPorAlteracaoAcesso, ServicoDelegacoesCarteira } from '../../modulos/profissionais/aplicacao/servico-delegacoes-carteira';
 import { cifrarConteudoRestricao, decifrarConteudoRestricao, cifrarCampo, decifrarCampo } from '../../modulos/planos-alimentares/infraestrutura/codec-conteudo-restricao';
-import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, ExecutionContext, ForbiddenException, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { AddressInfo } from 'node:net';
@@ -5254,6 +5254,142 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     }})))} as ExecutorTenant;
     await expect(new ServicoPlanosAlimentares(executorFalha,d.cripto).confirmarPreviaMicronutrientes(tenantA,d.pacienteId,d.planoId,d.usuario,d.confirmacao)).rejects.toThrow('falha sintética receita');
     expect(await estadoPreviaFood06(d)).toEqual(antes);
+  });
+
+  // FOOD06 M12 (L1 da reauditoria de 2026-12-06): comparar e aplicar cenário sob runtime/RLS, como a M04.
+  async function prepararCenariosFood06(sufixo:string) {
+    const c=await prepararPreviaFood06('cenarios-'+sufixo);
+    const {operacao,...base}=c.comando;
+    const op=(gramas:number)=>({...operacao,quantidade:gramas/100,porcaoGramas:gramas});
+    const comparacao={...base,alternativas:[{operacoes:[op(150)]},{operacoes:[op(200)]}]};
+    const resultado=await c.servico.compararCenariosRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,comparacao);
+    const aplicar=(indice:number,gramas:number)=>({...base,operacoes:[op(gramas)],fingerprintEsperado:resultado.alternativas[indice].fingerprint});
+    return {...c,base,op,comparacao,resultado,aplicacao:aplicar(0,150),aplicar};
+  }
+
+  it('FOOD06 M12 comparar cenários não grava sob runtime/RLS e recusa papel, permissão, carteira e tenant',async()=>{
+    const c=await prepararCenariosFood06('comparar'),antes=await estadoPreviaFood06(c);
+    const r=await c.servico.compararCenariosRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.comparacao);
+    expect(r).toMatchObject({natureza:'simulacao_nao_gravada',rascunhoId:c.base.rascunhoIdEsperado,rascunhoRevisao:c.base.rascunhoRevisaoEsperada});
+    expect(r.alternativas.map(a=>a.indice)).toEqual([0,1]);
+    expect(r.alternativas[0].fingerprint).not.toBe(r.alternativas[1].fingerprint);
+    expect(await estadoPreviaFood06(c)).toEqual(antes);
+    const outro=await prepararCenarioPa06('food06-cenarios-outra-carteira');
+    // Papel e permissão: 403. Outra carteira e outro tenant: 404, sem revelar que o plano existe.
+    for(const u of [{...c.usuario,papel:'Client' as const},{...c.usuario,papel:'SuperAdmin' as const},{...c.usuario,papel:'Collaborator' as const},{...c.usuario,permissoes:['planos_alimentares.ler'] as UsuarioAutenticado['permissoes']}])
+      await expect(c.servico.compararCenariosRascunho(tenantA,c.pacienteId,c.planoId,u,c.comparacao)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(c.servico.compararCenariosRascunho(tenantA,c.pacienteId,c.planoId,outro.usuario,c.comparacao)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(c.servico.compararCenariosRascunho(tenantB,c.pacienteId,c.planoId,{...c.usuario,tenantId:tenantB},c.comparacao)).rejects.toBeInstanceOf(NotFoundException);
+    expect(await estadoPreviaFood06(c)).toEqual(antes);
+  });
+
+  it('FOOD06 M12 aplicar cenário materializa uma vez sob RLS, preserva a publicada e recusa replay e alternativa desatualizada',async()=>{
+    const c=await prepararCenariosFood06('aplicar'),antes=await estadoPreviaFood06(c);
+    const outro=await prepararCenarioPa06('food06-cenarios-aplicar-outra-carteira');
+    for(const u of [{...c.usuario,papel:'Client' as const},{...c.usuario,papel:'SuperAdmin' as const},{...c.usuario,papel:'Collaborator' as const},{...c.usuario,permissoes:['planos_alimentares.ler'] as UsuarioAutenticado['permissoes']}])
+      await expect(c.servico.aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,u,c.aplicacao)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(c.servico.aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,outro.usuario,c.aplicacao)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(c.servico.aplicarCenarioRascunho(tenantB,c.pacienteId,c.planoId,{...c.usuario,tenantId:tenantB},c.aplicacao)).rejects.toBeInstanceOf(NotFoundException);
+    // Fingerprint de outra alternativa: o cenário "mudou" e nada é gravado.
+    await expect(c.servico.aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.aplicar(1,150))).rejects.toBeInstanceOf(ConflictException);
+    expect(await estadoPreviaFood06(c)).toEqual(antes);
+    const salvo=await c.servico.aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.aplicacao);
+    expect(salvo).toMatchObject({edicaoEstado:'materializada',rascunhoRevisao:c.base.rascunhoRevisaoEsperada+1});
+    expect(salvo.refeicoes[0].itens).toHaveLength(1);
+    expect(salvo.documentoEdicao!.refeicoes[0].itens[0]).toMatchObject({porcaoGramas:150});
+    // Replay do mesmo pedido e a outra alternativa calculada sobre a revisão anterior: 409, sem segunda gravação.
+    await expect(c.servico.aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.aplicacao)).rejects.toBeInstanceOf(ConflictException);
+    await expect(c.servico.aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.aplicar(1,200))).rejects.toBeInstanceOf(ConflictException);
+    const depois=await estadoPreviaFood06(c);
+    expect(depois.versoes.find(v=>v.id===c.versaoId)).toEqual(antes.versoes.find(v=>v.id===c.versaoId));
+    expect(depois.itens.filter(i=>antes.refeicoes.filter(r=>r.versao_id===c.versaoId).some(r=>r.id===i.refeicao_id))).toEqual(antes.itens.filter(i=>antes.refeicoes.filter(r=>r.versao_id===c.versaoId).some(r=>r.id===i.refeicao_id)));
+    const final=await c.servico.obterRascunho(tenantA,c.pacienteId,c.planoId,c.usuario);
+    expect(final.rascunhoRevisao).toBe(c.base.rascunhoRevisaoEsperada+1);
+    expect(final.documentoEdicao!.refeicoes[0].itens).toHaveLength(1);
+    expect(final.documentoEdicao!.refeicoes[0].itens[0]).toMatchObject({porcaoGramas:150});
+    await comoTenant(tenantB);expect((await cliente!.query('select id from plano_alimentar_versoes where id=$1',[c.base.rascunhoIdEsperado])).rows).toEqual([]);
+  });
+
+  it('FOOD06 M12 duas aplicações concorrentes e autosave concorrente: um ACK, um 409 e nenhuma duplicação',async()=>{
+    const c=await prepararCenariosFood06('concorrencia');
+    const r=await disputarPa06(e=>new ServicoPlanosAlimentares(e,c.cripto).aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.aplicacao),()=>c.servico.aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.aplicacao));
+    expect(r.map(v=>v.status)).toEqual(['fulfilled','rejected']);
+    if(r[1].status==='rejected')expect(r[1].reason.getStatus()).toBe(409);
+    const salva=await c.servico.obterRascunho(tenantA,c.pacienteId,c.planoId,c.usuario);
+    expect(salva.rascunhoRevisao).toBe(c.base.rascunhoRevisaoEsperada+1);expect(salva.refeicoes[0].itens).toHaveLength(1);
+    const d=await prepararCenariosFood06('autosave');
+    const a=await disputarPa06(e=>new ServicoPlanosAlimentares(e,d.cripto).salvarEdicaoRascunho(tenantA,d.pacienteId,d.planoId,d.usuario,{rascunhoIdEsperado:d.base.rascunhoIdEsperado,rascunhoRevisaoEsperada:d.base.rascunhoRevisaoEsperada,documento:d.documento}),()=>d.servico.aplicarCenarioRascunho(tenantA,d.pacienteId,d.planoId,d.usuario,d.aplicacao));
+    expect(a.map(v=>v.status)).toEqual(['fulfilled','rejected']);if(a[1].status==='rejected')expect(a[1].reason.getStatus()).toBe(409);
+    // Venceu o autosave: a porção salva continua a do documento, não a do cenário.
+    const aposAutosave=await d.servico.obterRascunho(tenantA,d.pacienteId,d.planoId,d.usuario);
+    expect(aposAutosave.rascunhoRevisao).toBe(d.base.rascunhoRevisaoEsperada+1);
+    expect(aposAutosave.documentoEdicao!.refeicoes[0].itens[0]).toMatchObject({porcaoGramas:100});
+    const e=await prepararCenariosFood06('off');
+    const off=await disputarPa06(x=>new ServicoPlanosAlimentares(x,e.cripto).alterarAtivacao(tenantA,e.pacienteId,e.planoId,e.usuario,{ativo:false,ativacaoRevisaoEsperada:e.base.ativacaoRevisaoEsperada}),()=>e.servico.aplicarCenarioRascunho(tenantA,e.pacienteId,e.planoId,e.usuario,e.aplicacao),PlanoAlimentarOrm);
+    expect(off.map(v=>v.status)).toEqual(['fulfilled','rejected']);if(off[1].status==='rejected')expect(off[1].reason.getStatus()).toBe(409);
+  });
+
+  it('FOOD06 M12 transferência concorrente impede aplicar o cenário da carteira anterior',async()=>{
+    const c=await prepararCenariosFood06('transferencia'),outro=await prepararCenarioPa06('food06-cenarios-novo-profissional');
+    const r=await disputarPa06(e=>e.executar(tenantA,async g=>{
+      await g.getRepository(PacienteOrm).findOne({where:{id:c.pacienteId,tenantId:tenantA},lock:{mode:'pessimistic_write'}});
+      return g.query('update pacientes set profissional_responsavel_id=$1 where tenant_id=$2 and id=$3',[outro.profissionalId,tenantA,c.pacienteId]);
+    }),()=>c.servico.aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.aplicacao),PacienteOrm);
+    expect(r.map(v=>v.status)).toEqual(['fulfilled','rejected']);if(r[1].status==='rejected')expect(r[1].reason.getStatus()).toBe(404);
+  });
+
+  it('FOOD06 M12 falha intermediária ao aplicar cenário reverte versões, identidades e materialização',async()=>{
+    const c=await prepararCenariosFood06('rollback'),antes=await estadoPreviaFood06(c);
+    const executorFalha={executar:<R>(tenantId:string,op:(g:EntityManager)=>Promise<R>)=>executorTenant!.executar(tenantId,g=>op(new Proxy(g,{get(alvo,chave){
+      if(chave==='getRepository')return (tipo:Function)=>{
+        const repo=alvo.getRepository(tipo as never);
+        if(tipo!==PlanoAlimentarItemOrm)return repo;
+        return new Proxy(repo,{get(r,k){if(k==='save')return async()=>{throw new Error('falha sintética cenário');};const v=Reflect.get(r,k,r);return typeof v==='function'?v.bind(r):v;}});
+      };
+      const v=Reflect.get(alvo,chave,alvo);return typeof v==='function'?v.bind(alvo):v;
+    }})))} as ExecutorTenant;
+    await expect(new ServicoPlanosAlimentares(executorFalha,c.cripto).aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.aplicacao)).rejects.toThrow('falha sintética cenário');
+    expect(await estadoPreviaFood06(c)).toEqual(antes);
+  });
+
+  async function prepararCenarioCompostoFood06(sufixo:string) {
+    const c=await prepararReceitaPreviaFood06('cenario-'+sufixo);
+    const {operacao:receita,...base}=c.comando;
+    const porcao={tipo:'definir_porcao_manual' as const,refeicaoChave:'r-sintetica',itemChave:'i-sintetico',quantidade:1.5,unidade:'porção',porcaoGramas:150};
+    const operacoes=[porcao,receita];
+    const resultado=await c.servico.compararCenariosRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,{...base,alternativas:[{operacoes}]});
+    return {...c,base,aplicacao:{...base,operacoes,fingerprintEsperado:resultado.alternativas[0].fingerprint}};
+  }
+
+  it('FOOD06 M12 alternativa composta (porção + receita) aplica tudo de uma vez; receita arquivada e falha intermediária não gravam nada',async()=>{
+    const c=await prepararCenarioCompostoFood06('aplica'),antes=await estadoPreviaFood06(c);
+    const origem=await c.biblioteca.obter(tenantA,c.receita.id,c.usuario);
+    const salvo=await c.servico.aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.aplicacao);
+    expect(salvo.rascunhoRevisao).toBe(c.base.rascunhoRevisaoEsperada+1);
+    expect(salvo.documentoEdicao!.refeicoes[0].itens).toHaveLength(2);
+    expect(salvo.documentoEdicao!.refeicoes[0].itens[0]).toMatchObject({porcaoGramas:150});
+    expect(salvo.documentoEdicao!.refeicoes[0].itens[1]).toMatchObject({quantidade:1.5,porcaoGramas:150});
+    expect(await c.biblioteca.obter(tenantA,c.receita.id,c.usuario)).toEqual(origem);
+    const depois=await estadoPreviaFood06(c);
+    expect(depois.versoes.find(v=>v.id===c.versaoId)).toEqual(antes.versoes.find(v=>v.id===c.versaoId));
+    await expect(c.servico.aplicarCenarioRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.aplicacao)).rejects.toBeInstanceOf(ConflictException);
+    expect(await estadoPreviaFood06(c)).toEqual(depois);
+    const d=await prepararCenarioCompostoFood06('arquivada');
+    await d.biblioteca.arquivar(tenantA,d.receita.id,d.usuario);
+    const antesArquivo=await estadoPreviaFood06(d);
+    await expect(d.servico.aplicarCenarioRascunho(tenantA,d.pacienteId,d.planoId,d.usuario,d.aplicacao)).rejects.toThrow('nao encontrada');
+    expect(await estadoPreviaFood06(d)).toEqual(antesArquivo);
+    const f=await prepararCenarioCompostoFood06('rollback'),antesFalha=await estadoPreviaFood06(f);
+    const executorFalha={executar:<R>(tenantId:string,op:(g:EntityManager)=>Promise<R>)=>executorTenant!.executar(tenantId,g=>op(new Proxy(g,{get(alvo,chave){
+      if(chave==='getRepository')return (tipo:Function)=>{
+        const repo=alvo.getRepository(tipo as never);
+        if(tipo!==PlanoAlimentarItemOrm)return repo;
+        return new Proxy(repo,{get(r,k){if(k==='save')return async()=>{throw new Error('falha sintética cenário composto');};const v=Reflect.get(r,k,r);return typeof v==='function'?v.bind(r):v;}});
+      };
+      const v=Reflect.get(alvo,chave,alvo);return typeof v==='function'?v.bind(alvo):v;
+    }})))} as ExecutorTenant;
+    await expect(new ServicoPlanosAlimentares(executorFalha,f.cripto).aplicarCenarioRascunho(tenantA,f.pacienteId,f.planoId,f.usuario,f.aplicacao)).rejects.toThrow('falha sintética cenário composto');
+    expect(await estadoPreviaFood06(f)).toEqual(antesFalha);
   });
 
   it.each(['receita_inteira','por_porcao'] as const)('FOOD06 receita %s materializada em1,5porções mantém fatos e histórico sob RLS',async base=>{

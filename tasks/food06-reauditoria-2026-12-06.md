@@ -102,6 +102,13 @@ salvar" descarta. Sair do paciente, trocar de plano e fechar a página continuam
 Os cenários ficam só em memória, no prontuário. Revisão B:
 `docs/agents/ux/reports/FOOD06-NUX01-CENARIOS-ENTRE-ABAS-B-2026-12-08/consolidado.md`.
 
+**L1 (2026-12-08):** seis testes "FOOD06 M12" em `rls-isolamento-tenant.integracao.spec.ts` espelham a M04 para
+`compararCenariosRascunho` e `aplicarCenarioRascunho`. Cobrem papel e permissão (403), outra carteira e outro tenant (404),
+nada gravado ao comparar, replay e alternativa desatualizada (409), corridas com aplicar, autosave e OFF, transferência de
+carteira, alternativa composta com receita e falha intermediária. O lock de escrita (R4 P3.2 da M12-3a) fica provado pela
+disputa, que só termina se o aplicar esperar o lock. Localmente, sem Docker: 115/115 com PostgreSQL 16 descartável, pgvector e
+um substituto local do TimescaleDB (não versionado), que não prova hypertable nem PG15. A prova é o CI `test:rls:testcontainers`.
+
 **L5 (2026-12-08):** o proprietário pediu para seguir. B02 já estava desbloqueado para engenharia (B01 encerrado; DRI adultas
 implementadas nas saídas da T1 a T4b). **L5a** (backend) entrou: opt-in `incluirReferencias` com as 7 confirmações na comparação
 de cenários, contexto resolvido no servidor depois da autorização, resposta idêntica sem a flag (detalhes em
