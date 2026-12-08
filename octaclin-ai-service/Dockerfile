@@ -18,7 +18,7 @@
 # correcao (ou uma posterior) o passo vira no-op em vez de quebrar.
 # SQ-2026-260 (2026-12-01): mesma regra para glibc (libc6, libc-bin), libzstd1 e shadow (passwd,
 # login.defs), que ganharam correcao no Debian; cada um reprova o build abaixo da versao corrigida.
-FROM python:3.15.2-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS base
+FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS base
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libc6 libc-bin passwd login.defs \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge '1:1.3.dfsg+really1.3.1-1+deb13u1' \
