@@ -50,9 +50,11 @@ const curto=(m:keyof typeof MOTIVO_COMPARACAO_CURTO)=>m==='contexto_nao_elegivel
 function celulaReferencia(atual:ComparacaoNutrienteFactual|undefined,ul:ComparacaoNutrienteFactual|undefined,ulOriginal?:ComparacaoNutrienteFactual){
  if(!atual||!ul)return null;
  const linhas:string[]=[];
- linhas.push(atual.estado==='comparavel'?textoPercentualCenario(atual):`RDA/AI: não disponível${curto(atual.motivo)}`);
+ // Mesmo motivo nas duas: uma linha só, como na tabela da análise (T4a).
+ if(atual.estado==='indisponivel'&&ul.estado==='indisponivel'&&atual.motivo===ul.motivo)linhas.push(`RDA/AI e UL: não disponível${curto(atual.motivo)}`);
+ else {linhas.push(atual.estado==='comparavel'?textoPercentualCenario(atual):`RDA/AI: não disponível${curto(atual.motivo)}`);
  if(ul.estado==='comparavel')linhas.push(textoUlCenario(ul.posicao??'abaixo',ulOriginal?.estado==='comparavel'?ulOriginal.posicao:undefined));
- else if(ul.motivo!=='nao_estabelecido')linhas.push(`UL: não disponível${curto(ul.motivo)}`);
+ else if(ul.motivo!=='nao_estabelecido')linhas.push(`UL: não disponível${curto(ul.motivo)}`);}
  return <span className="block text-xs" data-referencia-cenario="true">{linhas.map(l=><span key={l} className="block">{l}</span>)}</span>;
 }
 const TEXTO_INCOMPATIBILIDADE={escopo_diferente:'Escopo diferente do rascunho salvo.',cenario_sem_itens:'Sem itens calculáveis neste cenário ou no rascunho salvo.',cobertura_incompleta:'A cobertura de micronutrientes muda em relação ao rascunho salvo; compare com cautela.'};
