@@ -2964,18 +2964,39 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     // Guarda do prontuário: a ficha continua acessível à equipe.
     await estado('RETENTION_HELD');
     await expect(pendencia(titular)).resolves.toMatchObject({ revisao: 1 });
-    await expect(pendencia(colaborador)).resolves.toMatchObject({ revisao: 1 });
+    const doColaborador = await pendencia(colaborador);
+    expect(doColaborador).toMatchObject({ revisao: 1 });
     await expect(leitura.consultar(titular, dados.pacienteId, existente.id)).resolves.toMatchObject({ id: existente.id });
+    // Leituras de autoria do colaborador delegado (revisão Codex, achado 3) também seguem acessíveis.
+    await expect(leitura.consultarAutoria(colaborador, dados.pacienteId, doColaborador.id)).resolves.toMatchObject({ id: doColaborador.id });
+    await expect(leitura.listar(colaborador, dados.pacienteId)).resolves.toMatchObject({ escopo: 'autoria' });
 
     // Eliminada: mesmo sem arquivar e com o mesmo responsável, nenhum caminho da equipe a alcança por id.
     await estado('DELETED');
+    // Retrato completo antes das recusas: linhas (revisão, estados, conteúdo, data), histórico, avaliação e auditoria do tenant.
+    const retrato = async () => {
+      await comoTenant(tenant);
+      const q = async (sql: string) => (await cliente!.query(sql, [tenant, dados.pacienteId])).rows;
+      return {
+        restricoes: await q(`select id, revisao, estado, confirmacao, md5(conteudo_criptografado::text) as conteudo, atualizado_em
+          from restricoes_pacientes where tenant_id=$1 and paciente_id=$2 order by id`),
+        historico: await q(`select restricao_id, numero, evento from restricoes_pacientes_revisoes where tenant_id=$1 and paciente_id=$2
+          order by restricao_id, numero`),
+        avaliacoes: await q(`select id, revisao, situacao from avaliacoes_restricoes_pacientes where tenant_id=$1 and paciente_id=$2`),
+        auditoria: await q(`select count(*)::int as total from user_action_logs where tenant_id=$1 and $2::uuid is not null`)
+      };
+    };
+    const antes = await retrato();
+    expect(antes.restricoes).toHaveLength(3);
     await expect(leitura.consultar(titular, dados.pacienteId, existente.id)).rejects.toMatchObject({ status: 403 });
     await expect(leitura.listar(titular, dados.pacienteId)).rejects.toMatchObject({ status: 403 });
     await expect(confirmar.confirmar(titular, dados.pacienteId, existente.id, 1)).rejects.toMatchObject({ status: 403 });
     await expect(pendencia(titular)).rejects.toMatchObject({ status: 403 });
     await expect(pendencia(colaborador)).rejects.toMatchObject({ status: 403 });
-    await comoTenant(tenant);
-    expect((await cliente.query<{ total: number }>('select count(*)::int as total from restricoes_pacientes where paciente_id=$1', [dados.pacienteId])).rows[0].total).toBe(3);
+    await expect(leitura.consultarAutoria(colaborador, dados.pacienteId, doColaborador.id)).rejects.toMatchObject({ status: 403 });
+    await expect(leitura.listar(colaborador, dados.pacienteId)).rejects.toMatchObject({ status: 403 });
+    // Nenhuma recusa alterou linha, revisão, confirmação, histórico, avaliação ou auditoria.
+    expect(await retrato()).toEqual(antes);
   }, 120_000);
 
   it('P2d-3a: vínculo de representação pela equipe e acesso do paciente no portal, sob RLS e locks reais', async () => {
