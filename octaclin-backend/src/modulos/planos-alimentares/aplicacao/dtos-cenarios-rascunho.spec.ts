@@ -1,6 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { AplicarCenarioRascunhoDto, CenariosRascunhoDto, LIMITE_ALTERNATIVAS_RASCUNHO, LIMITE_OPERACOES_CENARIO, validarAplicacaoCenario, validarCenariosRascunho } from './dtos-cenarios-rascunho';
+import { criarPipeValidacaoHttp } from '../../../infraestrutura/http/pipe-validacao-http';
 const uuid='10000000-0000-4000-8000-000000000001';
 const operacao=()=>({tipo:'definir_porcao_manual',refeicaoChave:'refeicao',itemChave:'item',quantidade:1.5,unidade:'porção',porcaoGramas:150});
 const comando=(n=1)=>({rascunhoIdEsperado:uuid,rascunhoRevisaoEsperada:1,ativacaoRevisaoEsperada:0,alternativas:Array.from({length:n},()=>({operacoes:[operacao()]}))});
@@ -68,5 +69,55 @@ describe('FOOD06 M12-3 contrato estrito de aplicar cenário',()=>{
  it('erro não ecoa a entrada',()=>{
   try{validarAplicacaoCenario({...aplicar(),operacoes:[{...operacao(),itemChave:'CANARIO_PRIVADO'.repeat(20)}]});throw new Error('não falhou');}
   catch(e){expect(String((e as Error).message)).not.toContain('CANARIO');}
+ });
+});
+
+describe('FOOD06 L5 referências DRI por opt-in na comparação de cenários',()=>{
+ const confirmacoes=(extra:Record<string,unknown>={})=>({populacaoReferencia:'feminina',populacaoConfirmada:true,gestacao:'nao',lactacao:'nao',aplicabilidade:'confirmada',mesmoDiaPlanejado:true,tabagismo:'nao',...extra});
+ it('sem a flag, ou com a flag false, o contrato é o de antes',()=>{
+  expect(validarCenariosRascunho({...comando(),incluirReferencias:false})).toEqual(comando());
+  expect(pipe({...comando(),incluirReferencias:false})).toHaveLength(0);
+ });
+ it('com a flag exige as 7 confirmações explícitas e as devolve validadas',()=>{
+  const v={...comando(),incluirReferencias:true,confirmacoes:confirmacoes()};
+  expect(validarCenariosRascunho(v)).toEqual({...comando(),confirmacoes:confirmacoes()});
+  expect(pipe(v)).toHaveLength(0);
+ });
+ it.each([
+  {incluirReferencias:true},
+  {confirmacoes:confirmacoes()},
+  {incluirReferencias:false,confirmacoes:confirmacoes()},
+  {incluirReferencias:'true',confirmacoes:confirmacoes()},
+  {incluirReferencias:1},
+  {incluirReferencias:null},
+  {incluirReferencias:true,confirmacoes:{}},
+  {incluirReferencias:true,confirmacoes:null},
+  {incluirReferencias:true,confirmacoes:confirmacoes({nascimento:'1990-01-01'})},
+  {incluirReferencias:true,confirmacoes:confirmacoes({dataAnalise:'2026-12-08'})},
+  {incluirReferencias:true,confirmacoes:confirmacoes({elegivel:true})},
+  {incluirReferencias:true,confirmacoes:confirmacoes({gestacao:false})},
+  {incluirReferencias:true,confirmacoes:confirmacoes(),contexto:{elegivel:true}}
+ ])('recusa opt-in malformado %#',extra=>{
+  const v={...comando(),...extra};
+  expect(()=>validarCenariosRascunho(v)).toThrow('Cenários inválidos.');
+  expect(pipe(v).length).toBeGreaterThan(0);
+ });
+ it('erro do opt-in não ecoa nascimento nem data enviados',()=>{
+  try{validarCenariosRascunho({...comando(),incluirReferencias:true,confirmacoes:confirmacoes({nascimento:'1990-01-01'})});throw new Error('não falhou');}
+  catch(e){expect(String((e as Error).message)).not.toMatch(/1990|nascimento/);}
+ });
+});
+
+describe('FOOD06 L5 pipe HTTP real com o opt-in',()=>{
+ const meta={type:'body' as const,metatype:CenariosRascunhoDto,data:''};
+ const confirmacoes={populacaoReferencia:'masculina',populacaoConfirmada:true,gestacao:'nao',lactacao:'nao',aplicabilidade:'confirmada',mesmoDiaPlanejado:true,tabagismo:'nao_informado'};
+ it('aceita com e sem opt-in e o serviço revalida o mesmo objeto',async()=>{
+  for(const corpo of [comando(),{...comando(),incluirReferencias:false},{...comando(),incluirReferencias:true,confirmacoes}] as Array<Record<string,unknown>>){
+   const dto=await criarPipeValidacaoHttp().transform(corpo,meta);
+   expect(validarCenariosRascunho(dto)).toEqual({...comando(),...(corpo.incluirReferencias?{confirmacoes}:{})});
+  }
+ });
+ it.each([{incluirReferencias:true},{confirmacoes},{incluirReferencias:true,confirmacoes:{...confirmacoes,nascimento:'1990-01-01'}},{incluirReferencias:'sim',confirmacoes}])('recusa %#',async extra=>{
+  await expect(criarPipeValidacaoHttp().transform({...comando(),...extra},meta)).rejects.toBeDefined();
  });
 });
