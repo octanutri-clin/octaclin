@@ -7,6 +7,7 @@ import { BadRequestException, Injectable, type CanActivate, type ExecutionContex
  * e recusa com 400 quando essas chaves aparecem em qualquer nível. A proteção do framework continua ligada.
  *
  * Entra por último na lista de guardas: autenticação, papel, permissão e flag continuam decidindo antes (401/403 primeiro).
+ * Corpo declarado em mídia que não seja `application/json` também dá 400 (o contrato destas rotas é só JSON).
  * A resposta é fixa, sem eco. Corpo fora do contrato (profundidade ou volume anormais) também é recusado: falha fechado
  * sem recursão, então não há estouro de pilha.
  */
@@ -31,11 +32,31 @@ export function temChaveProibida(corpo: unknown): boolean {
   return false;
 }
 
+type Cabecalhos = Record<string, string | string[] | undefined>;
+
+/** Há corpo declarado? Mesmo critério do body-parser: transfer-encoding presente ou content-length maior que zero. */
+function declaraCorpo(cabecalhos: Cabecalhos | undefined): boolean {
+  if (!cabecalhos) return false;
+  if (cabecalhos['transfer-encoding'] !== undefined) return true;
+  const tamanho = Number(cabecalhos['content-length']);
+  return Number.isFinite(tamanho) && tamanho > 0;
+}
+
+/** Só `application/json` (com parâmetros, ex. charset) é contrato destas rotas. */
+export function midiaJson(tipo: string | string[] | undefined): boolean {
+  return typeof tipo === 'string' && tipo.split(';')[0].trim().toLowerCase() === 'application/json';
+}
+
 @Injectable()
 export class GuardaChavesProibidasCorpo implements CanActivate {
   canActivate(contexto: ExecutionContext): boolean {
-    const corpo: unknown = contexto.switchToHttp().getRequest<{ body?: unknown }>().body;
-    if (temChaveProibida(corpo)) throw new BadRequestException('Solicitação inválida.');
+    const requisicao = contexto.switchToHttp().getRequest<{ body?: unknown; headers?: Cabecalhos }>();
+    // Revisão Codex 2026-12-08 (achado 2): outros parsers (o urlencoded usa `qs`) apagam `__proto__` ao montar o objeto,
+    // antes desta guarda. Por isso um corpo em mídia que não seja JSON é recusado sem olhar a forma já parseada.
+    if (declaraCorpo(requisicao.headers) && !midiaJson(requisicao.headers?.['content-type'])) {
+      throw new BadRequestException('Solicitação inválida.');
+    }
+    if (temChaveProibida(requisicao.body)) throw new BadRequestException('Solicitação inválida.');
     return true;
   }
 }

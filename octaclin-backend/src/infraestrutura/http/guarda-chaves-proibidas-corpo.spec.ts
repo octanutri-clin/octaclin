@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { BadRequestException, type ExecutionContext } from '@nestjs/common';
-import { GuardaChavesProibidasCorpo, temChaveProibida } from './guarda-chaves-proibidas-corpo';
+import { GuardaChavesProibidasCorpo, midiaJson, temChaveProibida } from './guarda-chaves-proibidas-corpo';
 
 /** R4-01 / R4-F06-02 (auditoria Codex 2026-12-08; decisão A do proprietário): recusar, não descartar. */
 const contexto = (body: unknown) => ({ switchToHttp: () => ({ getRequest: () => ({ body }) }) }) as unknown as ExecutionContext;
@@ -37,5 +37,25 @@ describe('GuardaChavesProibidasCorpo', () => {
   it('corpo raso e largo dentro do limite segue', () => {
     const corpo = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`k${i}`, { v: i }]));
     expect(temChaveProibida(corpo)).toBe(false);
+  });
+});
+
+describe('GuardaChavesProibidasCorpo: mídia (revisão Codex, achado 2)', () => {
+  const guarda = new GuardaChavesProibidasCorpo();
+  const ctx = (headers: Record<string, string>, body: unknown = {}) =>
+    ({ switchToHttp: () => ({ getRequest: () => ({ body, headers }) }) }) as unknown as ExecutionContext;
+  it.each([
+    ['urlencoded', { 'content-type': 'application/x-www-form-urlencoded', 'content-length': '5' }],
+    ['texto', { 'content-type': 'text/plain', 'content-length': '2' }],
+    ['sem tipo com corpo', { 'content-length': '2' }],
+    ['json disfarçado', { 'content-type': 'application/jsonx', 'transfer-encoding': 'chunked' }]
+  ])('%s: 400', (_c, headers) => { expect(() => guarda.canActivate(ctx(headers))).toThrow(BadRequestException); });
+  it.each([
+    ['json', { 'content-type': 'application/json', 'content-length': '2' }],
+    ['json com charset', { 'content-type': 'Application/JSON; charset=utf-8', 'content-length': '2' }],
+    ['sem corpo', { 'content-length': '0' }], ['sem cabeçalhos de corpo', {}]
+  ])('%s: segue', (_c, headers) => { expect(guarda.canActivate(ctx(headers))).toBe(true); });
+  it('midiaJson só aceita application/json', () => {
+    expect([midiaJson('application/json'), midiaJson(undefined), midiaJson(['application/json']), midiaJson('application/ld+json')]).toEqual([true, false, false, false]);
   });
 });

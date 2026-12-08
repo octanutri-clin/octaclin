@@ -18,6 +18,10 @@ do pipe, e a proteção do framework e a ordem de autenticação continuam como 
   `req.body` do body-parser, onde `JSON.parse` cria `__proto__` como chave própria, de forma iterativa. Os limites são
   profundidade 64 e 20.000 nós; se passar de um limite, recusa. Ao encontrar uma das três chaves em qualquer nível, responde
   400 `Solicitação inválida.`.
+- **Mídia (revisão Codex de 2026-12-08, achado 2).** O parser urlencoded (`qs`) apaga `__proto__` ao montar o objeto, antes
+  da guarda. Por isso, quando há corpo declarado (`transfer-encoding` ou `content-length > 0`) e a mídia não é
+  `application/json` (com ou sem parâmetros), a resposta é 400 sem olhar a forma parseada. O BFF sempre envia
+  `application/json`. Uma requisição sem corpo continua passando pela guarda, e o DTO da rota decide.
 - A guarda entra **por último**, depois de JWT, papel, permissão e flag. Por isso a resposta continua 401 sem token, 403 para
   papel ou permissão errados e 403 com a flag desligada.
 - Ela foi aplicada em nível de classe nos controladores de restrições: clínico, colaborador, portal, portal-paciente,
@@ -36,6 +40,8 @@ do pipe, e a proteção do framework e a ordem de autenticação continuam como 
   - no portal, um corpo de declarar com essas chaves dá 400 sem registrar;
   - a ordem 401/403 é preservada;
   - os metadados confirmam a guarda por último nos 8 controladores e nos 3 métodos.
+- Mídia: no teste HTTP, urlencoded com `__proto__[...]`, urlencoded comum, `text/plain`, multipart e corpo sem tipo dão 400
+  sem chamar o serviço; sem corpo e JSON com charset passam. Há também casos unitários de `midiaJson`.
 - `modulo-restricoes.spec.ts`: o congelamento da lista de guardas foi atualizado de propósito.
 
 ## R4-F06-03 — envelope no BFF de comparar cenários

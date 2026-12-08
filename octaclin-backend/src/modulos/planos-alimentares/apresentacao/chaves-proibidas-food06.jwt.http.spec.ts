@@ -136,6 +136,30 @@ describe('FOOD06: chaves especiais no corpo original dão 400 (R4-01, decisão A
     expect(registro.registrar).not.toHaveBeenCalled();
   });
 
+  it('mídia fora do contrato JSON com corpo dá 400 antes do parser descartar chave (revisão Codex, achado 2)', async () => {
+    const enviar = async (caminho: string, papel: PapelUsuario, tipo: string | undefined, corpo: string) => fetch(`${url}/${caminho}`, {
+      method: 'POST', body: corpo,
+      headers: { ...(tipo ? { 'content-type': tipo } : {}), authorization: `Bearer ${await token(papel)}` } });
+    const casos: Array<[string, PapelUsuario, string | undefined, string]> = [
+      // O parser urlencoded (qs) apaga __proto__ ao montar o objeto: sem esta regra, a guarda receberia o corpo já limpo.
+      [rotaPlano('publicacao'), 'Professional', 'application/x-www-form-urlencoded', '__proto__[canario]=CANARIO_CHAVE'],
+      [rotaPlano('publicacao'), 'Professional', 'application/x-www-form-urlencoded', 'rascunhoRevisaoEsperada=1'],
+      [rotaPlano('rascunho/cenarios/aplicar'), 'Professional', 'text/plain', JSON.stringify(aplicar)],
+      [rotaPlano('rascunho/cenarios'), 'Professional', 'multipart/form-data; boundary=x', '--x--'],
+      [rotaPlano('publicacao'), 'Professional', undefined, '{}'],
+      [`portal/pacientes/${paciente}/restricoes/declarar`, 'Patient', 'application/x-www-form-urlencoded', 'constructor[prototype]=1']
+    ];
+    for (const [caminho, papel, tipo, corpo] of casos) {
+      const r = await enviar(caminho, papel, tipo, corpo);
+      expect([caminho, tipo, r.status]).toEqual([caminho, tipo, 400]);
+      expect(await r.text()).not.toMatch(/CANARIO_CHAVE|__proto__|constructor|prototype/);
+    }
+    for (const f of [...Object.values(planos), registro.registrar]) expect(f).not.toHaveBeenCalled();
+    // Sem corpo continua passando pela guarda (o DTO da rota decide); JSON com parâmetro de charset também.
+    expect((await enviar(rotaPlano('publicacao'), 'Professional', undefined, '')).status).toBe(201);
+    expect((await enviar(rotaPlano('publicacao'), 'Professional', 'application/json; charset=utf-8', '{}')).status).toBe(201);
+  });
+
   it('autenticação e autorização continuam antes: sem token 401; papel errado 403', async () => {
     const corpo = comChave(JSON.stringify(aplicar), '__proto__', 'raiz');
     expect((await post(rotaPlano('rascunho/cenarios/aplicar'), undefined, corpo)).status).toBe(401);
