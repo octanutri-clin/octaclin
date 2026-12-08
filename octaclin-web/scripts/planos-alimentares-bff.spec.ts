@@ -1762,7 +1762,7 @@ for (const idForjado of ['..', '.']) {
 
 // Portal do paciente: listar, abrir e trocar não repassam o corpo de erro do backend (resíduo da L2).
 test('portal de planos: erro do backend nunca chega ao paciente; mensagem própria por status e no-store', async () => {
-  const { MENSAGENS_ERRO_PORTAL_PLANOS, MENSAGENS_ERRO_TROCA_PORTAL } = await import('../lib/server/erros-portal-planos');
+  const { MENSAGENS_ERRO_PORTAL_PLANOS, MENSAGENS_ERRO_TROCA_PORTAL, MENSAGEM_TROCA_RESULTADO_INCERTO } = await import('../lib/server/erros-portal-planos');
   const original = global.fetch;
   const item = { params: Promise.resolve({ itemId: '7a1bb690-b95b-4c9f-b179-06fa8e8d5030' }) };
   const plano = { params: Promise.resolve({ planoId: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f' }) };
@@ -1775,7 +1775,8 @@ test('portal de planos: erro do backend nunca chega ao paciente; mensagem própr
       const respostas: Array<[string, Response, string]> = [
         ['listar', await listarPlanosPortal(new Request('http://localhost/portal')), MENSAGENS_ERRO_PORTAL_PLANOS[status] ?? MENSAGENS_ERRO_PORTAL_PLANOS.padrao],
         ['abrir', await obterPlanoPortal(new Request('http://localhost/portal'), plano), MENSAGENS_ERRO_PORTAL_PLANOS[status] ?? MENSAGENS_ERRO_PORTAL_PLANOS.padrao],
-        ['trocar', await trocar(), MENSAGENS_ERRO_TROCA_PORTAL[status] ?? MENSAGENS_ERRO_TROCA_PORTAL.padrao]
+        // 5xx na troca: o pedido pode ter sido gravado, então o resultado é incerto (etapa A 2026-12-07).
+        ['trocar', await trocar(), status >= 500 ? MENSAGEM_TROCA_RESULTADO_INCERTO : MENSAGENS_ERRO_TROCA_PORTAL[status] ?? MENSAGENS_ERRO_TROCA_PORTAL.padrao]
       ];
       assert.equal(chamadas, 3, `${status}: as três rotas precisam chegar ao backend`);
       for (const [nome, resposta, esperada] of respostas) {
@@ -1787,11 +1788,16 @@ test('portal de planos: erro do backend nunca chega ao paciente; mensagem própr
         assert.deepEqual(JSON.parse(texto), { mensagem: esperada }, `${nome} ${status}`);
       }
     }
-    // Toda falha da troca diz que nada foi registrado (PUX-01); nenhuma fala em alimento removido (PUX-03).
+    // Toda recusa (4xx) da troca diz que nada foi registrado (PUX-01); nenhuma fala em alimento removido (PUX-03).
     for (const texto of Object.values(MENSAGENS_ERRO_TROCA_PORTAL)) {
       assert.match(texto, /não foi registrada/);
       assert.doesNotMatch(texto, /alimento/i);
     }
+    // Falha do servidor ou da conexão não afirma nada: manda conferir e diz o que fazer nos dois desfechos.
+    assert.doesNotMatch(MENSAGEM_TROCA_RESULTADO_INCERTO, /não foi registrada/);
+    assert.match(MENSAGEM_TROCA_RESULTADO_INCERTO, /Não conseguimos confirmar se sua troca foi registrada/);
+    assert.match(MENSAGEM_TROCA_RESULTADO_INCERTO, /está tudo certo/);
+    assert.match(MENSAGEM_TROCA_RESULTADO_INCERTO, /escolha de novo/);
     // Sucesso da troca também sai sem cache; corpo do pedido é limitado.
     let corpoRecebido = '';
     global.fetch = (async (_u: unknown, init?: RequestInit) => { corpoRecebido = String(init?.body); return Response.json({ id: 'escolha-sintetica' }); }) as typeof fetch;
@@ -1817,7 +1823,7 @@ test('portal de planos: erro do backend nunca chega ao paciente; mensagem própr
       const texto = await sintetica.text();
       assert.ok(sintetica.status >= 500, `status ${sintetica.status}`);
       assert.doesNotMatch(texto, /CANARIO_PRIVADO/);
-      assert.deepEqual(JSON.parse(texto), { mensagem: MENSAGENS_ERRO_TROCA_PORTAL.padrao });
+      assert.deepEqual(JSON.parse(texto), { mensagem: MENSAGEM_TROCA_RESULTADO_INCERTO });
     }
     global.fetch = (async () => { chamadas++; return Response.json({}); }) as typeof fetch;
     // Sem sessão: mensagem própria, sem chamar o backend.
@@ -1826,6 +1832,42 @@ test('portal de planos: erro do backend nunca chega ao paciente; mensagem própr
     assert.equal(semSessao.status, 401); assert.equal(chamadas, 0);
     assert.deepEqual(await semSessao.json(), { mensagem: MENSAGENS_ERRO_TROCA_PORTAL[401] });
     assert.equal(semSessao.headers.get('Cache-Control'), 'private, no-store');
+  } finally { restaurarFetch(original); __clearCookies(); }
+});
+
+// As rotas de planos do portal usam o helper compartilhado do portal: mesmos cabeçalhos, sucesso sem corpo
+// em 204 e nenhuma exceção escapando como 500 do Next (sem no-store).
+test('portal de planos usa o helper do portal: 204 sem corpo e falha inesperada vira 502 próprio', async () => {
+  const { MENSAGENS_ERRO_PORTAL_PLANOS, MENSAGEM_TROCA_RESULTADO_INCERTO } = await import('../lib/server/erros-portal-planos');
+  const { CABECALHOS_PORTAL } = await import('../lib/server/respostas-portal-bff');
+  const original = global.fetch;
+  const item = { params: Promise.resolve({ itemId: '7a1bb690-b95b-4c9f-b179-06fa8e8d5030' }) };
+  const plano = { params: Promise.resolve({ planoId: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f' }) };
+  const rotas: Array<[string, () => Promise<Response>, string]> = [
+    ['listar', () => listarPlanosPortal(new Request('http://localhost/portal')), MENSAGENS_ERRO_PORTAL_PLANOS.padrao],
+    ['abrir', () => obterPlanoPortal(new Request('http://localhost/portal'), plano), MENSAGENS_ERRO_PORTAL_PLANOS.padrao],
+    ['trocar', () => registrarEscolhaPortal(new Request('http://localhost/api/escolha', { method: 'POST', body: '{}' }) as never, item), MENSAGEM_TROCA_RESULTADO_INCERTO]
+  ];
+  __setCookies(cookiesSessaoValida(['portal.acessar']));
+  try {
+    for (const [nome, chamar, mensagemFalha] of rotas) {
+      global.fetch = (async () => new Response(null, { status: 204 })) as typeof fetch;
+      const vazia = await chamar();
+      assert.equal(vazia.status, 204, `${nome} 204`);
+      assert.equal(await vazia.text(), '', `${nome} 204`);
+      for (const [cabecalho, valor] of Object.entries(CABECALHOS_PORTAL)) assert.equal(vazia.headers.get(cabecalho), valor, `${nome} 204 ${cabecalho}`);
+      // Corpo de sucesso que falha no meio da leitura: antes escapava como exceção (500 do Next, sem no-store).
+      global.fetch = (async () => new Response(new ReadableStream({ start(c) { c.error(new Error('CANARIO_PRIVADO')); } }), {
+        status: 200, headers: { 'Content-Type': 'application/json' }
+      })) as typeof fetch;
+      const quebrada = await chamar();
+      const texto = await quebrada.text();
+      assert.equal(quebrada.status, 502, `${nome} stream`);
+      assert.doesNotMatch(texto, /CANARIO_PRIVADO/, `${nome} stream`);
+      assert.deepEqual(JSON.parse(texto), { mensagem: mensagemFalha }, `${nome} stream`);
+      assert.equal(quebrada.headers.get('Cache-Control'), 'private, no-store', `${nome} stream`);
+      assert.equal(quebrada.headers.get('Vary'), 'Cookie', `${nome} stream`);
+    }
   } finally { restaurarFetch(original); __clearCookies(); }
 });
 

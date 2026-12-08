@@ -530,6 +530,14 @@ nome envelhece em silencio, ela nao e mantida na mao:
 estao em `0.x` e reprova nas duas direcoes -- a que entrou sem exclusao e a
 exclusao que sobrou de um pacote que ja chegou a `1.0`.
 
+**Majors adiados ficam versionados no `ignore`, com o gatilho de retorno.** Em
+2026-12-07 o proprietario fechou dois majors do Dependabot:
+
+| Pacote | PR | Motivo | Volta quando |
+| --- | --- | --- | --- |
+| `web-push` 3.x -> 4 (backend) | #661 | ESM-only; o Jest do backend CommonJS reprova as suites que importam o modulo. Sem funcao nova nem correcao de seguranca que nos afete | Migracao do backend para ESM, ou CVE na 3.x |
+| `tailwindcss` 3 -> 4 (web) | #662 | Migracao de configuracao para CSS, padroes visuais diferentes e navegadores minimos mais recentes | Projeto proprio, com decisao de navegadores suportados e regressao visual desktop e celular |
+
 Nunca aceitar alteracao de lockfile sem entender a origem. Nunca rodar
 ferramenta de atualizacao automatica sem revisar o diff.
 
