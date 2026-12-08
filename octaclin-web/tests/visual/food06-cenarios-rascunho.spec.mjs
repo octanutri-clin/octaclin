@@ -566,7 +566,8 @@ test('L5b com o dia confirmado mostra % e UL por coluna, com o UL do rascunho sa
  await expect(ferro).toContainText('UL: abaixo');
  await expect(ferro).toContainText('38% da RDA');
  await expect(ferro).toContainText('UL: acima (no rascunho salvo: abaixo)');
- await expect(p.getByRole('row',{name:/^Cálcio/})).toContainText('RDA/AI e UL: não disponível (faltam dados de alguns alimentos do plano)');
+ await expect(p.getByRole('row',{name:/^Cálcio/})).not.toContainText('não disponível');
+ await expect(p).toContainText('Faltam dados de alguns alimentos do plano em 21.');
  await expect(p).toContainText('Comparado em 1 de');
  await p.screenshot({path:testInfo.outputPath('food06-l5-cenarios-referencias.png')});
  expect((await new AxeBuilder({page}).include('[aria-label="Comparar cenários"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);

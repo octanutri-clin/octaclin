@@ -49,6 +49,8 @@ const curto=(m:keyof typeof MOTIVO_COMPARACAO_CURTO)=>m==='contexto_nao_elegivel
 /** Linhas curtas da célula: percentual da RDA/AI e posição no UL; UL "não estabelecido" é explicado no "Como ler". */
 function celulaReferencia(atual:ComparacaoNutrienteFactual|undefined,ul:ComparacaoNutrienteFactual|undefined,ulOriginal?:ComparacaoNutrienteFactual){
  if(!atual||!ul)return null;
+ // NUX-B-01: sem dados nas duas, o valor já diz "Desconhecido/Parcial" e o resumo acima conta os nutrientes; a célula não repete.
+ if(atual.estado==='indisponivel'&&ul.estado==='indisponivel'&&atual.motivo==='dados_incompletos'&&ul.motivo==='dados_incompletos')return null;
  const linhas:string[]=[];
  // Mesmo motivo nas duas: uma linha só, como na tabela da análise (T4a).
  if(atual.estado==='indisponivel'&&ul.estado==='indisponivel'&&atual.motivo===ul.motivo)linhas.push(`RDA/AI e UL: não disponível${curto(atual.motivo)}`);

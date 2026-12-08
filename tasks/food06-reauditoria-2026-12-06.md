@@ -112,8 +112,8 @@ um substituto local do TimescaleDB (não versionado), que não prova hypertable 
 **L5 (2026-12-08):** o proprietário pediu para seguir. B02 já estava desbloqueado para engenharia (B01 encerrado; DRI adultas
 implementadas nas saídas da T1 a T4b). **L5a** (backend) entrou: opt-in `incluirReferencias` com as 7 confirmações na comparação
 de cenários, contexto resolvido no servidor depois da autorização, resposta idêntica sem a flag (detalhes em
-`tasks/food06-m12-1.md`). A prova PostgreSQL/RLS (teste "FOOD06 L5") entrou depois da #670. Pendentes: **L5b** (web,
-com as decisões NUX-01 e UL do proprietário) e a revisão R4 independente pelo Codex. Prévia M04, filtros M06 e comparação M07 continuam fora.
+`tasks/food06-m12-1.md`). A prova PostgreSQL/RLS (teste "FOOD06 L5") entrou depois da #670. **L5b** (web) entrou em seguida, com as decisões NUX-01 e UL do proprietário
+(detalhes em `tasks/food06-m12-1.md`). Pendente: a revisão R4 independente pelo Codex de L5a e L5b. Prévia M04, filtros M06 e comparação M07 continuam fora.
 
 L1 e L2 são independentes. L2 vem primeiro porque é pequena e fecha uma dívida que todas as rotas de planos herdam; L1 depende
 do CI para a prova em PostgreSQL.

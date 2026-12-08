@@ -68,6 +68,13 @@ export function motivoRecusaOperacaoCenario(operacoes:OperacaoCenario[],nova:Ope
  if(operacoes.some(o=>alvoOperacao(o)===alvo))return nova.tipo==='inserir_receita'?'Esta alternativa já insere a mesma receita nesta refeição.':'Esta alternativa já altera o mesmo alimento. Monte outra alternativa para comparar.';
  return null;
 }
+/**
+ * O que o prontuário guarda dos cenários ao trocar de aba: só a definição. Resultado, referências DRI e a chave das respostas
+ * do profissional ficam no editor e são descartados com ele (L5 R4 P2).
+ */
+export function cenariosParaGuardar<T extends {chave:string;rotulo:string;alteracoes:unknown[]}>(lista:T[]):Pick<T,'chave'|'rotulo'|'alteracoes'>[]{
+ return lista.map(({chave,rotulo,alteracoes})=>({chave,rotulo,alteracoes}));
+}
 const operacoesValidas=(o:OperacaoCenario[])=>o.length>=1&&o.length<=LIMITE_OPERACOES_CENARIO;
 const rotaCenarios=(pacienteId:string,planoId:string)=>`/api/pacientes/${encodeURIComponent(pacienteId)}/planos-alimentares/${encodeURIComponent(planoId)}/rascunho/cenarios`;
 const corpoBase=(b:BaseCenarios)=>({rascunhoIdEsperado:b.rascunhoIdEsperado,rascunhoRevisaoEsperada:b.rascunhoRevisaoEsperada,ativacaoRevisaoEsperada:b.ativacaoRevisaoEsperada});

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CAMPOS_MICRONUTRIENTES_PLANO } from '../lib/micronutrientes-plano';
 import { textoPercentualCenario, textoUlCenario } from '../lib/textos-referencias-dieteticas';
-import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, lerCenariosRascunho, compararCenariosRascunhoPlano, aplicarCenarioRascunhoPlano, motivoRecusaOperacaoCenario, type BaseCenarios, type OperacaoCenario } from '../lib/cenarios-rascunho';
+import { cenariosParaGuardar, LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, lerCenariosRascunho, compararCenariosRascunhoPlano, aplicarCenarioRascunhoPlano, motivoRecusaOperacaoCenario, type BaseCenarios, type OperacaoCenario } from '../lib/cenarios-rascunho';
 
 const base:BaseCenarios={rascunhoIdEsperado:'draft-1',rascunhoRevisaoEsperada:2,ativacaoRevisaoEsperada:1};
 const porcao=(g:number,itemChave='i'):Extract<OperacaoCenario,{itemChave:string}>=>({tipo:'definir_porcao_manual',refeicaoChave:'r',itemChave,quantidade:g/100,unidade:'porção',porcaoGramas:g});
@@ -228,4 +228,12 @@ test('L5b texto do UL na coluna do cenário: mostra o rascunho salvo só quando 
  assert.equal(textoUlCenario('igual',undefined),'UL: igual');
  assert.equal(textoPercentualCenario({tipo:'RDA',percentual:62.5}),'63% da RDA');
  assert.equal(textoPercentualCenario({tipo:'AI',percentual:0.4}),'menos de 1% da AI');
+});
+
+test('L5b R4 P2: o que o prontuário guarda dos cenários não leva resultado, referências nem respostas', ()=>{
+ const resultado={base:'b',chaveReferencias:JSON.stringify({tabagismo:'sim',gestacao:'nao'}),alternativa:{fingerprint:'0'.repeat(64),linhas:[],incompatibilidades:[],referencias:{}}};
+ const lista=[{chave:'c1',rotulo:'Alternativa 1',alteracoes:[{literal:'x',operacao:porcao(150)}],resultado,conflito:true}];
+ const guardado=cenariosParaGuardar(lista);
+ assert.deepEqual(guardado,[{chave:'c1',rotulo:'Alternativa 1',alteracoes:lista[0].alteracoes}]);
+ assert.ok(!JSON.stringify(guardado).match(/tabagismo|chaveReferencias|resultado|referencias/));
 });

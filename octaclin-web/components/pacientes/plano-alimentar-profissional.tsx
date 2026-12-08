@@ -5,7 +5,7 @@ import { fonteRegistroRascunho } from '@/lib/registro-analise-factual';
 import { PreviaReceitaPlano } from './previa-receita-plano';
 import { PreviaAlteracaoAlimentar, type ResultadoAdicionarCenario } from './previa-alteracao-alimentar';
 import { ComparacaoCenariosRascunho, referenciasCenariosIniciais, type CenarioDefinido, type EstadoReferenciasCenarios } from './comparacao-cenarios-rascunho';
-import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, motivoRecusaOperacaoCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
+import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, cenariosParaGuardar, motivoRecusaOperacaoCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
 import { confirmarPreviaMicronutrientesPlano, type PedidoPreviaMicronutrientes, type PedidoOperacaoPrevia } from '@/lib/previa-micronutrientes-plano';
 
 import { type ReactNode, type Dispatch, type SetStateAction, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -2179,7 +2179,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   const planoReferencias = plano ? `${pacienteId}:${plano.id}` : '';
   if (planoReferencias && referenciasCenarios.plano !== planoReferencias) setReferenciasCenarios({ plano: planoReferencias, ...referenciasCenariosIniciais() });
   useEffect(() => {
-    aoGuardarCenarios?.(cenariosEstado.dono && cenariosEstado.lista.length ? { pacienteId, ...cenariosEstado } : null);
+    aoGuardarCenarios?.(cenariosEstado.dono && cenariosEstado.lista.length ? { pacienteId, ...cenariosEstado, lista: cenariosParaGuardar(cenariosEstado.lista) } : null);
   }, [cenariosEstado, pacienteId, aoGuardarCenarios]);
   const cenariosCheios = cenarios.length >= LIMITE_CENARIOS_RASCUNHO;
   // M12-3 (decisão do proprietário, 2026-12-06): a alternativa composta é montada pelos diálogos, com "Adicionar à
