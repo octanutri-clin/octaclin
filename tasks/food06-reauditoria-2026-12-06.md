@@ -84,6 +84,11 @@ seguiram PASS nas PRs. **Nenhum estado de M01 a M10 muda.**
 | **L8** | M11-C2 e a ativação: ATV-1 (validação clínica), ATV-2 (LGPD), ATV-3 (fluxos sensíveis), ATV-4 (regulatório) e ATV-5 (curadoria) pendentes; ATV-6 parcial; ATV-7 com roteiro e não executado; ATV-8 (1083 e 1085 nunca aplicadas em staging ou produção); ATV-9 parcial, porque todo R4 foi do mesmo modelo | M11-C2 | — | Próximo item aprovado ("itens ATV"): ATV-7 (roteiro), ATV-8 (plano por ambiente, sem executar) e pedido de R4 independente. A flag continua desligada |
 | **L9** | Documentação desatualizada: o bloco vigente de `STATUS_ATUAL_PROJETO.md` falava da P4-2a "em andamento"; a matriz de maturidade dizia M12 "NÃO INICIADA" | — | R1 | Corrigido nesta PR |
 
+**Andamento (2026-12-07):** L2 entrou na #650 e na #651 (e no helper da #652). **L4** tem teste de navegador em
+`tests/visual/food06-cenarios-rascunho.spec.mjs` (desktop e celular). Prova de que o teste pega a regressão: sem as guardas do
+painel (`geracao`, aborto ao desmontar, alteração idêntica) e com chave de cenário previsível, ele falha porque o resultado do
+plano A aparece no cenário do plano B; com o código atual, passa. Os mutantes não foram commitados.
+
 L1 e L2 são independentes. L2 vem primeiro porque é pequena e fecha uma dívida que todas as rotas de planos herdam; L1 depende
 do CI para a prova em PostgreSQL.
 

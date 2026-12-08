@@ -1,6 +1,7 @@
 import { test,expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import {prepararPrevia,previaFactual} from './fixtures/food06-previa.mjs';
+import {pacienteId,planoIds} from './fixtures/console-pa06.mjs';
 import {prepararReceitaPrevia,abrirReceita,receitaId} from './fixtures/food06-receita-previa.mjs';
 
 /** Resposta sintética da comparação: energia e macros iguais ao peso proposto (original 100 g). */
@@ -293,4 +294,40 @@ test('M12-3 resultado que chega depois de adicionar uma alteração é descartad
  await expect(p).toContainText('Combinação de 2 alterações');
  await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
  await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho (2 alterações)',exact:true})).toBeDisabled();
+});
+
+// L4 (reauditoria FOOD06 2026-12-06): trocar de plano com a comparação em voo. A resposta que chega depois
+// pertence ao plano anterior e nunca aparece no painel do plano aberto agora.
+test('M12-2 resultado da comparação que chega depois de trocar de plano não aparece no outro plano (L4)',async({page})=>{
+ const c=await prepararPrevia(page);let liberar;const segurado=new Promise(r=>{liberar=r;});const cenarios=[];
+ await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),async r=>{
+  const p=r.request().postDataJSON();cenarios.push(p);
+  if(cenarios.length===1){await segurado;return r.fulfill({status:200,json:respostaCenarios(p)}).catch(()=>undefined);}
+  return r.fulfill({status:200,json:respostaCenarios(p)});
+ });
+ const planoB=structuredClone(c.detalhe);
+ Object.assign(planoB,{id:planoIds[1],titulo:'Plano B sintético'});planoB.draft.id='draft-sintetico-b';
+ await page.route(u=>u.pathname===`/api/pacientes/${pacienteId}/planos-alimentares/${planoIds[1]}`,r=>r.fulfill({status:200,json:planoB}));
+ await adicionar(page,150);
+ await painel(page).getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect.poll(()=>cenarios.length).toBe(1);
+ expect(cenarios[0].rascunhoIdEsperado).toBe('draft-sintetico');
+ await page.getByRole('list',{name:'Planos alimentares',exact:true}).getByRole('button',{name:/Plano B sintético/}).click();
+ await expect(page.getByRole('list',{name:'Planos alimentares',exact:true}).getByRole('button',{name:/Plano B sintético/})).toHaveAttribute('aria-current','true');
+ // No plano B a nutricionista monta outro cenário, ainda sem calcular.
+ const expandir=page.getByRole('button',{name:/Expandir refeição/}).first();
+ if(await expandir.isVisible())await expandir.click();
+ await adicionar(page,200);
+ const p=painel(page);
+ await expect(p).toContainText('Alimento sintético 100 g → 200 g');
+ await expect(p).not.toContainText('100 g → 150 g');
+ liberar();
+ // Dá tempo à resposta atrasada de chegar e ser processada.
+ await page.waitForTimeout(500);
+ await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
+ await expect(p.getByRole('row',{name:/^Energia/})).toHaveCount(0);
+ await expect(p).not.toContainText('150');
+ await expect(p.getByRole('button',{name:/^Aplicar /})).toBeDisabled();
+ expect(cenarios).toHaveLength(1);
+ expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
 });
