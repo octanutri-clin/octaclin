@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { IsNull, type EntityManager } from 'typeorm';
+import { IsNull, Not, type EntityManager } from 'typeorm';
 import type { ServicoConcessoesPermissao } from '../../auth/aplicacao/servico-concessoes-permissao';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
@@ -17,8 +17,10 @@ export async function autorizarRestricaoClinica(
     lock: { mode: 'pessimistic_read' }
   });
   if (!profissional) throw negar();
+  // R4-F06-04: ficha eliminada (`DELETED`) fica fora; `RETENTION_HELD` continua acessível.
   const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-    where: { id: pacienteId, tenantId: usuario.tenantId, profissionalResponsavelId: profissional.id, arquivadoEm: IsNull() },
+    where: { id: pacienteId, tenantId: usuario.tenantId, profissionalResponsavelId: profissional.id, arquivadoEm: IsNull(),
+      statusCicloVida: Not('DELETED') },
     lock: { mode: 'pessimistic_write' }
   });
   if (!paciente) throw negar();

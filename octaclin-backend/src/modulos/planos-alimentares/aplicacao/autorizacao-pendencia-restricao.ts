@@ -1,6 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
-import { IsNull, type EntityManager } from 'typeorm';
+import { IsNull, Not, type EntityManager } from 'typeorm';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
@@ -36,8 +36,10 @@ export async function autorizarPendenciaRestricao(g: EntityManager, u: UsuarioAu
   });
   if (!profissional) throw negar();
   const repo = g.getRepository(PacienteOrm);
+  // R4-F06-04 (auditoria Codex 2026-12-08): ficha eliminada por LGPD (`DELETED`) não fica arquivada nem perde o responsável;
+  // sem este filtro a equipe ainda a alcançaria por id. `RETENTION_HELD` continua acessível (guarda do prontuário).
   const paciente = await repo.findOne({ where: { id: pacienteId, tenantId: u.tenantId, arquivadoEm: IsNull(),
-    profissionalResponsavelId: profissional.id },
+    profissionalResponsavelId: profissional.id, statusCicloVida: Not('DELETED') },
     lock: { mode: 'pessimistic_write' } });
   if (!paciente) throw negar();
   return 'profissional';

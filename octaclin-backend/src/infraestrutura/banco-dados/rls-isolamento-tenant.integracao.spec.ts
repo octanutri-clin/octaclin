@@ -2930,6 +2930,54 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect((await cliente.query('select id from delegacoes_carteira_profissional where colaborador_usuario_id=$1', [colaboradorId])).rows).toEqual([]);
   }, 120_000);
 
+  it('R4-F06-04: ficha eliminada (DELETED), não arquivada e ainda na carteira, fica fora da equipe; RETENTION_HELD continua acessível, sob RLS e locks reais', async () => {
+    if (!cliente || !executorTenant) throw new Error('ExecutorTenant da prova RLS nao foi inicializado.');
+    const tenant = randomUUID();
+    await cliente.query('insert into tenants (id, nome, slug) values ($1, $2, $3)', [tenant, 'Prova R4-F06-04 sintetica', `prova-f0604-${tenant}`]);
+    const dados = await prepararDadosRepresentativos(tenant, `f0604-${randomUUID()}`);
+    await comoTenant(tenant);
+    const colaboradorId = (await cliente.query<{ id: string }>(`insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role)
+      values ($1, $2, $3, 'prova-rls-senha', 'Collaborator') returning id`, [tenant, `prova-f0604-${randomUUID()}`,
+      new CriptografiaDadosSensiveis().criptografar(`f0604-${randomUUID()}@example.test`)])).rows[0].id;
+    const titular: UsuarioAutenticado = { tenantId: tenant, usuarioId: dados.usuarioId, papel: 'Professional', emailHash: '', permissoes: [] };
+    const colaborador: UsuarioAutenticado = { tenantId: tenant, usuarioId: colaboradorId, papel: 'Collaborator', emailHash: '', permissoes: [] };
+    const crypto = new CriptografiaDadosSensiveis();
+    const concessoes = new ServicoConcessoesPermissao(executorTenant);
+    const registro = new ServicoRegistroPendenciaRestricao(executorTenant, crypto);
+    const leitura = new ServicoLeituraRestricao(executorTenant, crypto, concessoes);
+    const confirmar = new ServicoConfirmacaoRestricao(executorTenant, crypto, concessoes);
+    await new ServicoDelegacoesCarteira(executorTenant, new CriptografiaDadosSensiveis()).conceder(titular, colaboradorId);
+    await comoTenant(tenant);
+    await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenant, dados.usuarioId]);
+    const conteudo = { schemaVersao: 1, natureza: 'clinica', subtipoClinico: 'alergia_alimentar', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: 'Item sintético' };
+    const pendencia = (u: UsuarioAutenticado) => registro.registrar(u, dados.pacienteId, { chaveCriacao: randomUUID(), conteudo }) as Promise<{ id: string }>;
+    const estado = async (status: string) => {
+      await comoTenant(tenant);
+      await cliente!.query(status === 'DELETED' ? 'update pacientes set status_ciclo_vida=$2, deleted_at=now() where id=$1'
+        : 'update pacientes set status_ciclo_vida=$2 where id=$1', [dados.pacienteId, status]);
+      expect((await cliente!.query('select arquivado_em, profissional_responsavel_id from pacientes where id=$1', [dados.pacienteId])).rows)
+        .toEqual([{ arquivado_em: null, profissional_responsavel_id: dados.profissionalId }]);
+    };
+    const existente = await pendencia(titular);
+
+    // Guarda do prontuário: a ficha continua acessível à equipe.
+    await estado('RETENTION_HELD');
+    await expect(pendencia(titular)).resolves.toMatchObject({ revisao: 1 });
+    await expect(pendencia(colaborador)).resolves.toMatchObject({ revisao: 1 });
+    await expect(leitura.consultar(titular, dados.pacienteId, existente.id)).resolves.toMatchObject({ id: existente.id });
+
+    // Eliminada: mesmo sem arquivar e com o mesmo responsável, nenhum caminho da equipe a alcança por id.
+    await estado('DELETED');
+    await expect(leitura.consultar(titular, dados.pacienteId, existente.id)).rejects.toMatchObject({ status: 403 });
+    await expect(leitura.listar(titular, dados.pacienteId)).rejects.toMatchObject({ status: 403 });
+    await expect(confirmar.confirmar(titular, dados.pacienteId, existente.id, 1)).rejects.toMatchObject({ status: 403 });
+    await expect(pendencia(titular)).rejects.toMatchObject({ status: 403 });
+    await expect(pendencia(colaborador)).rejects.toMatchObject({ status: 403 });
+    await comoTenant(tenant);
+    expect((await cliente.query<{ total: number }>('select count(*)::int as total from restricoes_pacientes where paciente_id=$1', [dados.pacienteId])).rows[0].total).toBe(3);
+  }, 120_000);
+
   it('P2d-3a: vínculo de representação pela equipe e acesso do paciente no portal, sob RLS e locks reais', async () => {
     if (!cliente || !executorTenant) throw new Error('ExecutorTenant da prova RLS nao foi inicializado.');
     const tenant = randomUUID();
