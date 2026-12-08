@@ -5,6 +5,7 @@ import { GuardaJwt } from '../../auth/apresentacao/guarda-jwt';
 import { GuardaPapeis } from '../../auth/apresentacao/guarda-papeis';
 import { GuardaPermissoes } from '../../auth/apresentacao/guarda-permissoes';
 import { FeatureFlag, GuardaFeatureFlag } from '../../../infraestrutura/feature-flags/guarda-feature-flag';
+import { GuardaChavesProibidasCorpo } from '../../../infraestrutura/http/guarda-chaves-proibidas-corpo';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { LIMITE_PENDENCIAS_CARTEIRA, ServicoPendenciasCarteiraRestricoes } from '../aplicacao/servico-pendencias-carteira-restricoes';
 import { FiltroRestricoesClinicas } from './controlador-restricoes-clinicas';
@@ -30,7 +31,7 @@ export function projetarPendenciasCarteira(entrada: unknown): { pacientes: unkno
  * A guarda só exige papel e `pacientes.ler`; a concessão `restricoes.confirmar` e a carteira são provadas no serviço.
  */
 @Controller('profissional/restricoes/pendencias')
-@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag)
+@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag, GuardaChavesProibidasCorpo)
 @FeatureFlag('restricoes.clinicas')
 @Papeis('Professional')
 @UseFilters(FiltroRestricoesClinicas)

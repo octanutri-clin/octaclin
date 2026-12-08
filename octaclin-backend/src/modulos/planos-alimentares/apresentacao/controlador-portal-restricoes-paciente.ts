@@ -5,6 +5,7 @@ import { GuardaJwt } from '../../auth/apresentacao/guarda-jwt';
 import { GuardaPapeis } from '../../auth/apresentacao/guarda-papeis';
 import { GuardaPermissoes } from '../../auth/apresentacao/guarda-permissoes';
 import { FeatureFlag, GuardaFeatureFlag } from '../../../infraestrutura/feature-flags/guarda-feature-flag';
+import { GuardaChavesProibidasCorpo } from '../../../infraestrutura/http/guarda-chaves-proibidas-corpo';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { validarConteudoRestricao } from '../dominio/conteudo-restricao';
 import { CHAVES_TEXTO_PORTAL_SOLICITACAO } from '../dominio/projecao-portal-solicitacao';
@@ -66,7 +67,7 @@ function projetarResumo(valor: unknown): Record<string, unknown> {
  * `restricoes.clinicas` (padrão desligada). Nada aqui confirma restrição; a declaração vira pendência.
  */
 @Controller('portal/pacientes/:pacienteId/restricoes')
-@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag)
+@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag, GuardaChavesProibidasCorpo)
 @FeatureFlag('restricoes.clinicas')
 @Papeis('Patient')
 @UseFilters(FiltroRestricoesClinicas)

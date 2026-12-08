@@ -5,6 +5,7 @@ import { GuardaJwt } from '../../auth/apresentacao/guarda-jwt';
 import { GuardaPapeis } from '../../auth/apresentacao/guarda-papeis';
 import { GuardaPermissoes } from '../../auth/apresentacao/guarda-permissoes';
 import { FeatureFlag, GuardaFeatureFlag } from '../../../infraestrutura/feature-flags/guarda-feature-flag';
+import { GuardaChavesProibidasCorpo } from '../../../infraestrutura/http/guarda-chaves-proibidas-corpo';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { FiltroRestricoesClinicas } from '../../planos-alimentares/apresentacao/controlador-restricoes-clinicas';
 import { ServicoDelegacoesCarteira } from '../aplicacao/servico-delegacoes-carteira';
@@ -42,7 +43,7 @@ function projetarCandidatos(valor: unknown): Record<string, unknown> {
  * sem auto-delegação) é do serviço, sob lock e na transação.
  */
 @Controller('profissional/delegacoes-carteira')
-@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag)
+@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag, GuardaChavesProibidasCorpo)
 @FeatureFlag('restricoes.clinicas')
 @Papeis('Professional')
 @UseFilters(FiltroRestricoesClinicas)

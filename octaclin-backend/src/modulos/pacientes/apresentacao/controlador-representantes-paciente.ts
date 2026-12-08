@@ -5,6 +5,7 @@ import { GuardaJwt } from '../../auth/apresentacao/guarda-jwt';
 import { GuardaPapeis } from '../../auth/apresentacao/guarda-papeis';
 import { GuardaPermissoes } from '../../auth/apresentacao/guarda-permissoes';
 import { FeatureFlag, GuardaFeatureFlag } from '../../../infraestrutura/feature-flags/guarda-feature-flag';
+import { GuardaChavesProibidasCorpo } from '../../../infraestrutura/http/guarda-chaves-proibidas-corpo';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { FiltroRestricoesClinicas } from '../../planos-alimentares/apresentacao/controlador-restricoes-clinicas';
 import { ServicoVinculosRepresentacao } from '../aplicacao/servico-vinculos-representacao';
@@ -47,7 +48,7 @@ function projetarVinculo(valor: unknown): Record<string, unknown> {
  * (carteira atual, delegação vigente, representante elegível) é do serviço, sob lock e na transação.
  */
 @Controller('pacientes/:pacienteId/representantes')
-@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag)
+@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag, GuardaChavesProibidasCorpo)
 @FeatureFlag('restricoes.clinicas')
 @Papeis('Professional', 'Collaborator')
 @UseFilters(FiltroRestricoesClinicas)
