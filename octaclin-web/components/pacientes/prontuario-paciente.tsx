@@ -44,7 +44,7 @@ import { AbaCondutasTerapeuticas } from './aba-condutas-terapeuticas';
 import { AbaDocumentos, ConsultaConcluidaOpcao } from './aba-documentos';
 import { PerfilCadastroPaciente } from './perfil-cadastro-paciente';
 import { SecaoPrioridadeAcompanhamento } from './prioridade-acompanhamento';
-import { PlanoAlimentarProfissional } from './plano-alimentar-profissional';
+import { PlanoAlimentarProfissional, type CenariosGuardados } from './plano-alimentar-profissional';
 import type { SelecaoCalculoLocal } from '@/lib/plano-alimentar-api';
 import { classeStatus, formatarDataHora, LinhaDoTempoProntuario as LinhaDoTempo } from './linha-do-tempo-prontuario';
 import {
@@ -339,7 +339,8 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   const [responsavelHistorico, setResponsavelHistorico] = useState('');
   const [areaAtiva, setAreaAtiva] = useState<AreaProntuario>('resumo');
   const [planoAlimentarNaoSalvo, setPlanoAlimentarNaoSalvo] = useState(false);
-  const [cenariosPlanoPendentes, setCenariosPlanoPendentes] = useState(0);
+  // NUX-01: os cenários não aplicados sobrevivem à troca de aba do mesmo paciente; só em memória.
+  const [cenariosGuardados, setCenariosGuardados] = useState<CenariosGuardados | null>(null);
   const salvarPlanoAlimentarRef = useRef<(() => Promise<boolean>) | null>(null);
   const [salvandoPlanoAntesDaSaida, setSalvandoPlanoAntesDaSaida] = useState(false);
   const [erroSalvarPlanoAntesDaSaida, setErroSalvarPlanoAntesDaSaida] = useState<string | null>(null);
@@ -829,6 +830,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   );
   const envioMaterialNaoSalvo = Boolean(formularioEnvioMaterial.observacao.trim());
   const anexoNaoSalvo = Boolean(arquivoAnexo || consultaVinculadaId);
+  const cenariosPlanoPendentes = cenariosGuardados?.pacienteId === pacienteId ? cenariosGuardados.lista.length : 0;
   const outrasAlteracoesNaoSalvas = evolucaoNaoSalva || tarefaNaoSalva || materialNaoSalvo || envioMaterialNaoSalvo || anexoNaoSalvo;
   const alteracoesNaoSalvas = evolucaoNaoSalva
     || tarefaNaoSalva
@@ -837,11 +839,16 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
     || anexoNaoSalvo
     || planoAlimentarNaoSalvo
     || cenariosPlanoPendentes > 0;
+  // Trocar de aba do mesmo paciente não descarta cenários; sair do paciente ou fechar a página, sim.
+  const alteracoesPerdidasNaTrocaDeAba = outrasAlteracoesNaoSalvas || planoAlimentarNaoSalvo;
   const saidaSoDescartaCenarios = cenariosPlanoPendentes > 0 && !planoAlimentarNaoSalvo && !outrasAlteracoesNaoSalvas;
   const avisoCenarios = 'Para manter um cenário, aplique-o ao rascunho antes de sair.';
   const mensagemSaida = saidaSoDescartaCenarios
     ? `${textoCenariosNaoAplicados(cenariosPlanoPendentes)} O rascunho salvo não muda. ${avisoCenarios}`
-    : cenariosPlanoPendentes > 0
+    : cenariosPlanoPendentes > 0 && saidaPendente?.tipo === 'aba' && planoAlimentarNaoSalvo
+      // NUX-01: salvar e trocar de aba mantém os cenários; só descartar o rascunho os descarta.
+      ? `Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela. Se sair sem salvar, os cenários não aplicados também serão descartados. ${avisoCenarios}`
+      : cenariosPlanoPendentes > 0
       ? `Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela. Os cenários não aplicados também serão descartados. ${avisoCenarios}`
       : 'Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela.';
   const rotuloSalvarESair = cenariosPlanoPendentes > 0 ? 'Salvar rascunho e sair' : 'Salvar e sair';
@@ -891,7 +898,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   }
 
   function solicitarTrocaAba(id: AbaProntuario) {
-    if (!alteracoesNaoSalvas) {
+    if (!alteracoesPerdidasNaTrocaDeAba) {
       aplicarAba(id);
       return true;
     }
@@ -900,11 +907,15 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
     return false;
   }
 
-  function concluirSaida(pendente: NonNullable<typeof saidaPendente>) {
+  function concluirSaida(pendente: NonNullable<typeof saidaPendente>, rascunhoSalvo = false) {
     if (pendente.tipo === 'voltar') router.push('/pacientes');
     else if (pendente.tipo === 'agenda') router.push(destinoAgenda(pendente));
     else if (pendente.tipo === 'representantes') router.push(`/pacientes/${encodeURIComponent(pacienteId)}/representantes` as Route);
-    else aplicarAba(pendente.id);
+    else {
+      // Os cenários partem do rascunho: descartar a alteração não salva também os descarta, como diz o diálogo.
+      if (planoAlimentarNaoSalvo && !rascunhoSalvo) setCenariosGuardados(null);
+      aplicarAba(pendente.id);
+    }
   }
 
   async function salvarPlanoESair() {
@@ -920,7 +931,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       }
       setSaidaPendente(null);
       setPlanoAlimentarNaoSalvo(false);
-      concluirSaida(pendente);
+      concluirSaida(pendente, true);
     } catch {
       setErroSalvarPlanoAntesDaSaida('Não foi possível confirmar o salvamento. O rascunho continua aberto para recuperação.');
     } finally {
@@ -1700,7 +1711,8 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           selecoesCalculo={selecoesCalculo}
           aoMudarSelecoesCalculo={setSelecoesCalculo}
           aoAlterarRascunho={setPlanoAlimentarNaoSalvo}
-          aoAlterarCenarios={setCenariosPlanoPendentes}
+          cenariosGuardados={cenariosGuardados}
+          aoGuardarCenarios={setCenariosGuardados}
           aoRegistrarSalvamentoRascunho={registrarSalvamentoRascunho}
           conferirRestricoes={areaRestricoesDisponivel}
         />
