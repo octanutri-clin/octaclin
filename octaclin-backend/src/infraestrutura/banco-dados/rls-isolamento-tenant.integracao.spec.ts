@@ -5283,6 +5283,36 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect(await estadoPreviaFood06(c)).toEqual(antes);
   });
 
+  it('FOOD06 L5 comparar cenários com referências DRI lê nascimento e fuso sob RLS, sem gravar, e nega outra carteira e outro tenant',async()=>{
+    const c=await prepararCenariosFood06('referencias');
+    await comoTenant(tenantA);
+    await cliente!.query("update pacientes set data_nascimento='1985-06-15' where tenant_id=$1 and id=$2",[tenantA,c.pacienteId]);
+    const antes=await estadoPreviaFood06(c);
+    const confirmacoes={populacaoReferencia:'feminina',populacaoConfirmada:true,gestacao:'nao',lactacao:'nao',aplicabilidade:'confirmada',mesmoDiaPlanejado:true,tabagismo:'nao'};
+    const pedido={...c.comparacao,incluirReferencias:true,confirmacoes};
+    const r=await c.servico.compararCenariosRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,pedido);
+    expect(r.referencias).toMatchObject({estado:'calculado',versaoReferencias:'dri-hc-2025-11-19-adulto-v1',contextoElegivel:true,motivosContexto:[]});
+    if(r.referencias.estado!=='calculado')throw new Error('esperado calculado');
+    // Cálcio conhecido 0 mg (zero válido) contra a RDA feminina de 1000 mg; cada alternativa comparada com os próprios totais.
+    const calcio=(n:Array<{codigo:string;referencia:unknown}>)=>n.find(x=>x.codigo==='calcioMg')!;
+    expect(calcio(r.referencias.original.nutrientes).referencia).toMatchObject({estado:'comparavel',tipo:'RDA',percentual:0,valorReferencia:1000});
+    const ferro=(n:Array<{codigo:string;referencia:unknown}>)=>(n.find(x=>x.codigo==='ferroMg')!.referencia as {percentual?:number}).percentual;
+    expect(ferro(r.referencias.alternativas[1].nutrientes)).toBeGreaterThan(ferro(r.referencias.alternativas[0].nutrientes)!);
+    expect(JSON.stringify(r.referencias)).not.toMatch(/1985|nascimento|idadeAnos|dataAnalise/);
+    // Sem a flag: mesma resposta de sempre, e cálculo/fingerprints iguais aos com a flag.
+    const sem=await c.servico.compararCenariosRascunho(tenantA,c.pacienteId,c.planoId,c.usuario,c.comparacao);
+    expect(sem.referencias).toEqual({estado:'indisponivel',motivo:'referencias_nao_habilitadas'});
+    expect({...r,referencias:undefined}).toEqual({...sem,referencias:undefined});
+    expect(await estadoPreviaFood06(c)).toEqual(antes);
+    // Outra carteira e outro tenant: 404, sem resultado nem eco do nascimento.
+    const outro=await prepararCenarioPa06('food06-cenarios-referencias-outra-carteira');
+    for(const [tenant,usuario] of [[tenantA,outro.usuario],[tenantB,{...c.usuario,tenantId:tenantB}]] as const){
+      const erro=await c.servico.compararCenariosRascunho(tenant,c.pacienteId,c.planoId,usuario,pedido).then(()=>undefined,(e:unknown)=>e);
+      expect(erro).toBeInstanceOf(NotFoundException);expect(JSON.stringify(erro)+String((erro as Error).message)).not.toMatch(/1985/);
+    }
+    expect(await estadoPreviaFood06(c)).toEqual(antes);
+  });
+
   it('FOOD06 M12 aplicar cenário materializa uma vez sob RLS, preserva a publicada e recusa replay e alternativa desatualizada',async()=>{
     const c=await prepararCenariosFood06('aplicar'),antes=await estadoPreviaFood06(c);
     const outro=await prepararCenarioPa06('food06-cenarios-aplicar-outra-carteira');

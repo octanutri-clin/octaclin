@@ -249,7 +249,7 @@ export class ServicoPlanosAlimentares {
     let entrada: EntradaCenariosRascunho;
     try { entrada = validarCenariosRascunho(dados); }
     catch { throw new BadRequestException('Cenários inválidos.'); }
-    const { alternativas, ...base } = entrada;
+    const { alternativas, confirmacoes, ...base } = entrada;
     return this.executorTenant.executar(tenantId, async gerenciador => {
       const preparadas: Awaited<ReturnType<ServicoPlanosAlimentares['prepararPreviaMicronutrientes']>>[] = [];
       for (const alternativa of alternativas) {
@@ -259,6 +259,8 @@ export class ServicoPlanosAlimentares {
       // Mesma transação e mesmo lock: todas as alternativas partem do mesmo rascunho salvo. Conferido por defesa.
       const original = JSON.stringify(primeira.antes);
       if (preparadas.some(p => JSON.stringify(p.antes) !== original)) throw new ConflictException('Operação indisponível ou concorrente.');
+      // FOOD06 L5: só depois de autorizar paciente, carteira, plano e rascunho, na mesma transação. Nascimento e data são do servidor.
+      const contexto = confirmacoes ? await carregarContextoConfirmado(gerenciador, tenantId, pacienteId, confirmacoes) : undefined;
       let resultado: ReturnType<typeof compararCenarios>;
       try {
         // Cada estado é o plano inteiro (refeições ativas do rascunho), por isso todos têm o mesmo escopo.
@@ -272,10 +274,25 @@ export class ServicoPlanosAlimentares {
         original: projetar(resultado.original),
         alternativas: resultado.alternativas.map((a, i) => ({ indice: i, fingerprint: preparadas[i].resposta.fingerprint, ...projetar(a),
           diferencas: resultado.comparacoes[i].diferencas, incompatibilidades: resultado.comparacoes[i].incompatibilidades })),
-        referencias: { estado: 'indisponivel' as const, motivo: 'referencias_nao_habilitadas' as const },
+        referencias: contexto ? this.referenciasCenarios(resultado, contexto)
+          : { estado: 'indisponivel' as const, motivo: 'referencias_nao_habilitadas' as const },
         ajuda: projetarAjudaDietetica(), avisos: ['fontes_resolvidas_como_no_salvamento'] as const
       };
     });
+  }
+
+  /**
+   * FOOD06 L5: cada cenário é comparado sozinho com as referências DRI, com os próprios totais e o mesmo contexto. O contexto
+   * (elegibilidade e motivos) é um só para todos; nascimento, idade e data não saem na resposta.
+   */
+  private referenciasCenarios(resultado: ReturnType<typeof compararCenarios>, contexto: EntradaContextoDietetico) {
+    const original = this.compararReferencias(resultado.original.calculo, contexto);
+    return {
+      estado: 'calculado' as const, fonteReferencias: FONTE_REFERENCIAS_DRI_ADULTO, versaoReferencias: original.versaoReferencias,
+      contextoElegivel: original.contextoElegivel, motivosContexto: original.motivosContexto,
+      original: { nutrientes: original.nutrientes },
+      alternativas: resultado.alternativas.map((a, indice) => ({ indice, nutrientes: this.compararReferencias(a.calculo, contexto).nutrientes }))
+    };
   }
 
   private validarEntradaPrevia(dados: unknown, confirmar: boolean) {

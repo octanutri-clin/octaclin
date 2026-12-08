@@ -1,5 +1,6 @@
 import * as projecaoAjuda from './projecao-ajuda-dietetica';
 import * as comparacaoReferencias from '../dominio/comparacao-referencias';
+import * as cenariosDieteticos from '../dominio/cenarios-dieteticos';
 import { ReceitaNutricionalOrm } from '../infraestrutura/receita-nutricional.orm';
 import { porcionarReceita } from '../dominio/porcionamento-receita';
 import { criarSnapshotMicronutrientes } from '../dominio/micronutrientes';
@@ -527,6 +528,107 @@ describe('ServicoPlanosAlimentares', () => {
         expect(invertida.alternativas[0].calculo.nutrientes.energiaKcal.total).toBe(300);
         expect(invertida.alternativas[0].fingerprint).not.toBe(r.alternativas[1].fingerprint);
         expect(JSON.stringify(r)).not.toMatch(/CANARIO_PRIVADO|Criptograf|documentoEdicao|contextosCustom|Receita sintética|Ingrediente/);
+      });
+      describe('FOOD06 L5 referências DRI por opt-in nos cenários',()=>{
+        const confirmacoes=(extra:Record<string,unknown>={})=>({populacaoReferencia:'feminina',populacaoConfirmada:true,gestacao:'nao',lactacao:'nao',aplicabilidade:'confirmada',mesmoDiaPlanejado:true,tabagismo:'nao',...extra});
+        const comando=async()=>{const c=await prepararReceita();return {base:{rascunhoIdEsperado:c.comando.rascunhoIdEsperado,rascunhoRevisaoEsperada:c.comando.rascunhoRevisaoEsperada,ativacaoRevisaoEsperada:c.comando.ativacaoRevisaoEsperada},receita:c.comando.operacao};};
+        // Leitura dedicada do nascimento para o contexto (carregarContextoConfirmado). A autorização da carteira também carrega a
+        // linha do paciente, mas só depois do filtro de tenant e carteira e sem expor o valor (comportamento anterior à L5).
+        const leuNascimento=()=>repositorios.get(PacienteOrm)!.findOne.mock.calls.some(([o])=>o?.select?.dataNascimento);
+        it('sem a flag, ou com false, a resposta é a de antes e o nascimento não é lido',async()=>{
+          const {base}=await comando();repositorios.get(PacienteOrm)!.registros[0].dataNascimento='1985-06-15';
+          repositorios.get(PacienteOrm)!.findOne.mockClear();
+          for(const extra of [{},{incluirReferencias:false}]){
+            const r=await servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150)]}],...extra});
+            expect(r.referencias).toEqual({estado:'indisponivel',motivo:'referencias_nao_habilitadas'});
+            expect(Object.keys(r).sort()).toEqual(['ajuda','alternativas','ativacaoRevisao','avisos','escopo','motorVersao','natureza','original','rascunhoId','rascunhoRevisao','referencias','schemaVersao']);
+          }
+          expect(leuNascimento()).toBe(false);
+        });
+        it('com a flag compara original e cada alternativa com a versão vigente, usando nascimento e data do servidor, sem gravar',async()=>{
+          const {base,receita}=await comando();repositorios.get(PacienteOrm)!.registros[0].dataNascimento='1985-06-15';
+          const espiao=jest.spyOn(comparacaoReferencias,'compararAnaliseComReferencias');
+          const antes=estado();
+          try{
+            const dados={...base,alternativas:[{operacoes:[op(150)]},{operacoes:[op(150),receita]}]};
+            const r=await servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...dados,incluirReferencias:true,confirmacoes:confirmacoes()});
+            expect(estado()).toBe(antes);
+            expect(r.referencias).toMatchObject({estado:'calculado',versaoReferencias:'dri-hc-2025-11-19-adulto-v1',contextoElegivel:true,motivosContexto:[],
+              fonteReferencias:{autoridade:'Health Canada',licenca:'OGL-Canada'}});
+            if(r.referencias.estado!=='calculado')throw new Error('esperado calculado');
+            expect(r.referencias.original.nutrientes).toHaveLength(22);
+            expect(r.referencias.alternativas.map(a=>a.indice)).toEqual([0,1]);
+            expect(r.referencias.alternativas.every(a=>a.nutrientes.length===22)).toBe(true);
+            // Cada cenário é comparado sozinho, com os totais do próprio cenário e o mesmo contexto resolvido no servidor.
+            expect(espiao).toHaveBeenCalledTimes(3);
+            expect(espiao.mock.calls.map(([totais])=>totais)).toEqual([r.original.calculo.nutrientes,...r.alternativas.map(a=>a.calculo.nutrientes)]);
+            const contextos=espiao.mock.calls.map(([,c])=>c);
+            expect(contextos.every(c=>JSON.stringify(c)===JSON.stringify(contextos[0]))).toBe(true);
+            expect(contextos[0]).toMatchObject({populacaoReferencia:'feminina',contexto:{elegivel:true,mesmoDiaPlanejado:true}});
+            expect(JSON.stringify(r.referencias)).not.toMatch(/1985|nascimento|idadeAnos|dataAnalise|deficien|toxic|adequad|segur/i);
+            // Cálculo, diferenças e fingerprints não mudam com a flag: aplicar continua igual.
+            const sem=await servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),dados);
+            expect({...r,referencias:undefined}).toEqual({...sem,referencias:undefined});
+          }finally{espiao.mockRestore();}
+        });
+        it('sem nascimento cadastrado, ou com gestação, a comparação fica indisponível com o motivo do contexto',async()=>{
+          const {base}=await comando(),dados={...base,alternativas:[{operacoes:[op(150)]}],incluirReferencias:true};
+          const semNascimento=await servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...dados,confirmacoes:confirmacoes()});
+          expect(semNascimento.referencias).toMatchObject({estado:'calculado',contextoElegivel:false,motivosContexto:['nascimento_nao_informado']});
+          if(semNascimento.referencias.estado!=='calculado')throw new Error('esperado calculado');
+          expect([semNascimento.referencias.original,...semNascimento.referencias.alternativas].every(c=>c.nutrientes.every(n=>n.referencia.estado==='indisponivel'&&n.ul.estado==='indisponivel'))).toBe(true);
+          repositorios.get(PacienteOrm)!.registros[0].dataNascimento='1985-06-15';
+          const gestante=await servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...dados,confirmacoes:confirmacoes({gestacao:'sim'})});
+          expect(gestante.referencias).toMatchObject({estado:'calculado',contextoElegivel:false,motivosContexto:['gestacao_fora_do_escopo']});
+        });
+        it('autoriza antes de ler o nascimento: papel, permissão, tenant, carteira e revisão negados sem leitura',async()=>{
+          const {base}=await comando();repositorios.get(PacienteOrm)!.registros[0].dataNascimento='1985-06-15';
+          const dados={...base,alternativas:[{operacoes:[op(150)]}],incluirReferencias:true,confirmacoes:confirmacoes()};
+          repositorios.get(PacienteOrm)!.findOne.mockClear();
+          for(const u of [{...usuarioProfissional(),papel:'SuperAdmin' as const},{...usuarioProfissional(),papel:'Collaborator' as const},{...usuarioProfissional(),papel:'Client' as const},{...usuarioProfissional(),permissoes:['planos_alimentares.ler' as const]}])
+            await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,u,dados)).rejects.toBeInstanceOf(ForbiddenException);
+          await expect(servico.compararCenariosRascunho('outro-tenant',PACIENTE_ID,PLANO_ID,usuarioProfissional(),dados)).rejects.toBeInstanceOf(NotFoundException);
+          await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...dados,rascunhoRevisaoEsperada:0})).rejects.toBeInstanceOf(ConflictException);
+          await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...dados,alternativas:[{operacoes:[op(150)]},{operacoes:[{...op(150),itemChave:'alheio'}]}]})).rejects.toBeInstanceOf(ConflictException);
+          repositorios.get(PacienteOrm)!.registros[0].profissionalResponsavelId='transferido';
+          await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),dados)).rejects.toBeInstanceOf(NotFoundException);
+          expect(leuNascimento()).toBe(false);
+        });
+        it.each([
+          [{incluirReferencias:true}],[{confirmacoes:{}}],[{incluirReferencias:false,confirmacoes:{}}],[{incluirReferencias:'true'}],
+          [{incluirReferencias:true,confirmacoes:{nascimento:'1990-01-01'}}],[{incluirReferencias:true,contexto:{elegivel:true}}]
+        ])('rejeita opt-in malformado %o sem ler o paciente',async extra=>{
+          const {base}=await comando();repositorios.get(PacienteOrm)!.findOne.mockClear();const antes=estado();
+          await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150)]}],...extra})).rejects.toBeInstanceOf(BadRequestException);
+          expect(repositorios.get(PacienteOrm)!.findOne).not.toHaveBeenCalled();expect(estado()).toBe(antes);
+        });
+        it('paciente arquivado com a flag: 404 sem ler o nascimento',async()=>{
+          const {base}=await comando();Object.assign(repositorios.get(PacienteOrm)!.registros[0],{dataNascimento:'1985-06-15',arquivadoEm:new Date()});
+          repositorios.get(PacienteOrm)!.findOne.mockClear();
+          await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150)]}],incluirReferencias:true,confirmacoes:confirmacoes()})).rejects.toBeInstanceOf(NotFoundException);
+          expect(leuNascimento()).toBe(false);
+        });
+        it('aplicar cenário não aceita o opt-in de referências',async()=>{
+          const {base}=await comando(),antes=estado();
+          await expect(servico.aplicarCenarioRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,operacoes:[op(150)],fingerprintEsperado:'0'.repeat(64),incluirReferencias:true,confirmacoes:confirmacoes()})).rejects.toBeInstanceOf(BadRequestException);
+          expect(estado()).toBe(antes);
+        });
+        it('com a flag, falha de precisão dos cenários continua 422',async()=>{
+          const {base}=await comando();repositorios.get(PacienteOrm)!.registros[0].dataNascimento='1985-06-15';
+          const espiao=jest.spyOn(cenariosDieteticos,'compararCenarios').mockImplementation(()=>{throw new Error('precisao sintetica');});
+          try{
+            await expect(servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150)]}],incluirReferencias:true,confirmacoes:confirmacoes()})).rejects.toBeInstanceOf(UnprocessableEntityException);
+          }finally{espiao.mockRestore();}
+        });
+        it('defeito no comparador é 500, não o 422 de limite de precisão',async()=>{
+          const {base}=await comando();repositorios.get(PacienteOrm)!.registros[0].dataNascimento='1985-06-15';
+          const espiao=jest.spyOn(comparacaoReferencias,'compararAnaliseComReferencias').mockImplementation(()=>{throw new Error('defeito sintetico');});
+          try{
+            const erro=await servico.compararCenariosRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),{...base,alternativas:[{operacoes:[op(150)]}],incluirReferencias:true,confirmacoes:confirmacoes()}).then(()=>undefined,(e:unknown)=>e);
+            expect(erro).toBeInstanceOf(InternalServerErrorException);expect(erro).not.toBeInstanceOf(UnprocessableEntityException);
+            expect(String((erro as Error).message)).not.toMatch(/defeito sintetico|1985|feminina/);
+          }finally{espiao.mockRestore();}
+        });
       });
       it('M12-3 aplicar cenário grava a alternativa composta inteira numa transação, com CAS e fingerprint',async()=>{
         const c=await prepararReceita(),base={rascunhoIdEsperado:c.comando.rascunhoIdEsperado,rascunhoRevisaoEsperada:c.comando.rascunhoRevisaoEsperada,ativacaoRevisaoEsperada:c.comando.ativacaoRevisaoEsperada};

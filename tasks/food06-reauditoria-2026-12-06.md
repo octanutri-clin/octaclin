@@ -106,8 +106,14 @@ Os cenários ficam só em memória, no prontuário. Revisão B:
 `compararCenariosRascunho` e `aplicarCenarioRascunho`. Cobrem papel e permissão (403), outra carteira e outro tenant (404),
 nada gravado ao comparar, replay e alternativa desatualizada (409), corridas com aplicar, autosave e OFF, transferência de
 carteira, alternativa composta com receita e falha intermediária. O lock de escrita (R4 P3.2 da M12-3a) fica provado pela
-disputa, que só termina se o aplicar esperar o lock. Localmente: SKIPPED, porque o PostgreSQL daqui não tem a extensão
-TimescaleDB exigida pela migração de fundação. A prova é o CI `test:rls:testcontainers`.
+disputa, que só termina se o aplicar esperar o lock. Localmente, sem Docker: 115/115 com PostgreSQL 16 descartável, pgvector e
+um substituto local do TimescaleDB (não versionado), que não prova hypertable nem PG15. A prova é o CI `test:rls:testcontainers`.
+
+**L5 (2026-12-08):** o proprietário pediu para seguir. B02 já estava desbloqueado para engenharia (B01 encerrado; DRI adultas
+implementadas nas saídas da T1 a T4b). **L5a** (backend) entrou: opt-in `incluirReferencias` com as 7 confirmações na comparação
+de cenários, contexto resolvido no servidor depois da autorização, resposta idêntica sem a flag (detalhes em
+`tasks/food06-m12-1.md`). A prova PostgreSQL/RLS (teste "FOOD06 L5") entrou depois da #670. Pendentes: **L5b** (web,
+com as decisões NUX-01 e UL do proprietário) e a revisão R4 independente pelo Codex. Prévia M04, filtros M06 e comparação M07 continuam fora.
 
 L1 e L2 são independentes. L2 vem primeiro porque é pequena e fecha uma dívida que todas as rotas de planos herdam; L1 depende
 do CI para a prova em PostgreSQL.
