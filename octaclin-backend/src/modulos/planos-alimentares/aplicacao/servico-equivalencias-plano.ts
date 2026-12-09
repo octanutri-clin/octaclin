@@ -2,7 +2,7 @@ import { ContextosMedidas, resolverMedidasDocumento } from '../dominio/medidas-c
 import { ServicoMedidasCaseiras } from './servico-medidas-caseiras';
 import { projetarMedidaEquivalente } from '../dominio/medida-equivalencia';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { EntityManager, IsNull } from 'typeorm';
+import { EntityManager, IsNull, Not } from 'typeorm';
 import { fingerprintEquivalencia, fatosSemanticosEquivalencia as semantica } from '../dominio/fingerprint-equivalencia';
 export { fingerprintEquivalencia } from '../dominio/fingerprint-equivalencia';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
@@ -30,7 +30,7 @@ export class ServicoEquivalenciasPlano {
  async autorizar(g:EntityManager,tenantId:string,pacienteId:string,planoId:string,u:UsuarioAutenticado,p:PedidoEquivalencias){
   if(u.tenantId!==tenantId||u.papel!=='Professional'||!u.permissoes.includes('planos_alimentares.gerenciar'))throw new ForbiddenException('Operação não permitida.');
   const profissionalId=await resolverProfissionalIdDoUsuario(g,tenantId,u);
-  const paciente=await g.getRepository(PacienteOrm).findOne({where:{id:pacienteId,tenantId,profissionalResponsavelId:profissionalId,arquivadoEm:IsNull()},lock:{mode:'pessimistic_read'}});
+  const paciente=await g.getRepository(PacienteOrm).findOne({where:{id:pacienteId,tenantId,profissionalResponsavelId:profissionalId,arquivadoEm:IsNull(),statusCicloVida:Not('DELETED')},lock:{mode:'pessimistic_read'}});
   if(!paciente)throw new NotFoundException('Paciente não encontrado.');
   const plano=await g.getRepository(PlanoAlimentarOrm).findOne({where:{id:planoId,tenantId,pacienteId,arquivadoEm:IsNull()},lock:{mode:'pessimistic_read'}});
   if(!plano)throw new NotFoundException('Plano não encontrado.');

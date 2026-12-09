@@ -1,6 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
-import { IsNull } from 'typeorm';
+import { IsNull, Not } from 'typeorm';
 import { dataIsoNoTimezoneClinico, obterTimezoneClinicoDoTenant } from '../../../infraestrutura/tempo/timezone-clinico';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import type { EntradaContextoDietetico } from '../dominio/contexto-dietetico';
@@ -31,7 +31,7 @@ export async function carregarContextoConfirmado(g: EntityManager, tenantId: str
   confirmacoes: ConfirmacoesContextoRegistro): Promise<EntradaContextoDietetico> {
   const confirmadas = validarConfirmacoesContexto(confirmacoes);
   const paciente = await g.getRepository(PacienteOrm).findOne({select:{id:true,dataNascimento:true},
-    where:{id:pacienteId,tenantId,arquivadoEm:IsNull()},lock:{mode:'pessimistic_read'}});
+    where:{id:pacienteId,tenantId,arquivadoEm:IsNull(),statusCicloVida:Not('DELETED')},lock:{mode:'pessimistic_read'}});
   if (!paciente) throw new NotFoundException('Paciente indisponível.');
   const timezone = await obterTimezoneClinicoDoTenant(g,tenantId);
   return {...confirmadas,dataAnalise:dataIsoNoTimezoneClinico(timezone),

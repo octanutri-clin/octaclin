@@ -71,6 +71,7 @@ function corresponde(registro: Record<string, unknown>, criterio: Record<string,
     const operador = valorDoOperador(esperado);
     if (operador.tipo === 'isNull') return atual === undefined || atual === null;
     if (operador.tipo === 'in') return (operador.valor as unknown[]).includes(atual);
+    if (operador.tipo === 'not') return !corresponde({ valor: atual }, { valor: operador.valor });
     if (operador.tipo === 'moreThanOrEqual') {
       return atual instanceof Date && operador.valor instanceof Date && atual >= operador.valor;
     }
@@ -1148,6 +1149,15 @@ describe('ServicoPlanosAlimentares', () => {
         where: expect.objectContaining({ profissionalResponsavelId: PROFISSIONAL_ID })
       })
     );
+  });
+
+  it('Ciclo de vida A: ficha DELETED fica fora do escopo de planos; RETENTION_HELD segue acessível', async () => {
+    const paciente = repositorios.get(PacienteOrm)!.registros[0];
+    paciente.statusCicloVida = 'RETENTION_HELD';
+    await expect(servico.listar(TENANT_ID, PACIENTE_ID, usuarioProfissional())).resolves.toBeDefined();
+    paciente.statusCicloVida = 'DELETED';
+    await expect(servico.listar(TENANT_ID, PACIENTE_ID, usuarioProfissional())).rejects.toBeInstanceOf(NotFoundException);
+    await expect(servico.criar(TENANT_ID, PACIENTE_ID, usuarioProfissional(), { titulo: 'Plano sintético' })).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('lista a trilha de trocas do plano em ordem decrescente, com o contexto descriptografado', async () => {

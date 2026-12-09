@@ -3,6 +3,8 @@ import { ServicoReceitasNutricionais } from '../../modulos/planos-alimentares/ap
 import { conferenciaPortalDisponivel } from '../../modulos/planos-alimentares/aplicacao/conferencia-portal-disponivel';
 import { porcionarReceita } from '../../modulos/planos-alimentares/dominio/porcionamento-receita';
 import { ServicoEquivalenciasPlano } from '../../modulos/planos-alimentares/aplicacao/servico-equivalencias-plano';
+import { ServicoRegistrosAnaliseFactual } from '../../modulos/planos-alimentares/aplicacao/servico-registros-analise-factual';
+import { RegistroAnaliseFactualOrm } from '../../modulos/planos-alimentares/infraestrutura/registro-analise-factual.orm';
 import { ServicoPreferenciasEquivalencia } from '../../modulos/planos-alimentares/aplicacao/servico-preferencias-equivalencia';
 import { PREFERENCIAS_EQUIVALENCIA_PADRAO } from '../../modulos/planos-alimentares/dominio/preferencias-equivalencia';
 import { ServicoGruposSubstituicoes } from '../../modulos/planos-alimentares/aplicacao/servico-grupos-substituicoes';
@@ -288,6 +290,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       synchronize: false,
       logging: false,
       entities: [
+        // Ciclo de vida A (revisão Codex R4-679-01): o cenário lê registros factuais pela fonte runtime.
+        RegistroAnaliseFactualOrm,
         ReceitaNutricionalOrm,
         PerfilCadastroPacienteOrm,
         PacienteOrm,
@@ -5990,6 +5994,67 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(portal.obterPlanoAlimentar(tenantA,usuarioPortal,estranho.planoId)).rejects.toThrow('Plano alimentar');
     await expect(portal.listarPlanosAlimentares(tenantB,usuarioPortal)).rejects.toThrow('Usuario nao possui');
   },60000);
+
+  it('Ciclo de vida A: ficha DELETED (não arquivada, mesmo responsável) fica fora de planos, factual, equivalências e portal; RETENTION_HELD segue acessível', async () => {
+    const c=await prepararCenarioPa06('cv-a-deleted');
+    await publicarCenarioPa06(c);
+    const {portal,usuarioPortal}=await vincularPortalPa06(c);
+    const itemId=(await portal.obterPlanoAlimentar(tenantA,usuarioPortal,c.planoId)).refeicoes[0].itens[0].id;
+    const factual=new ServicoRegistrosAnaliseFactual(executorTenant!,c.cripto);
+    const fontes=new FontesGruposSubstituicoes(c.cripto);
+    const equivalencias=new ServicoEquivalenciasPlano(executorTenant!,c.cripto,fontes,new ServicoGruposSubstituicoes(executorTenant!,c.cripto,fontes));
+    const alternativa={chaveCliente:'a-cv-a',descricao:'Alternativa sintética',quantidade:1,unidade:'porção',liberadaParaPaciente:false,preferida:false,nutrientesPor100g:{energiaKcal:40,proteinasG:4,carboidratosG:8,gordurasG:1}};
+    // Versão já publicada: no caminho autorizado a prévia passa pelo escopo e para no rascunho (409).
+    const pedido={versaoId:c.versaoId,rascunhoRevisaoEsperada:0,documentoEdicao:c.documento,itemChave:'i-sintetico',nutriente:'energiaKcal',alternativas:[alternativa],politica:{passoPorcaoGramas:'1'}};
+    const estado=async(status:string)=>{
+      await comoTenant(tenantA);
+      await cliente!.query(status==='DELETED'?'update pacientes set status_ciclo_vida=$2, deleted_at=now() where id=$1'
+        :'update pacientes set status_ciclo_vida=$2 where id=$1',[c.pacienteId,status]);
+      expect((await cliente!.query('select arquivado_em, profissional_responsavel_id, usuario_id from pacientes where id=$1',[c.pacienteId])).rows)
+        .toEqual([{arquivado_em:null,profissional_responsavel_id:c.profissionalId,usuario_id:usuarioPortal}]);
+    };
+
+    // Guarda do prontuário: a ficha segue acessível à equipe e ao portal.
+    await estado('RETENTION_HELD');
+    await expect(c.servico.listar(tenantA,c.pacienteId,c.usuario)).resolves.toMatchObject({itens:[expect.objectContaining({id:c.planoId})]});
+    await expect(c.servico.obter(tenantA,c.pacienteId,c.planoId,c.usuario)).resolves.toMatchObject({id:c.planoId});
+    await expect(factual.listar(tenantA,c.pacienteId,c.usuario)).resolves.toMatchObject({total:0});
+    await expect(equivalencias.prever(tenantA,c.pacienteId,c.planoId,c.usuario,pedido)).rejects.toThrow('O rascunho mudou');
+    await expect(portal.listarPlanosAlimentares(tenantA,usuarioPortal,{pagina:1,limite:10})).resolves.toMatchObject({total:1});
+    await expect(portal.obterPlanoAlimentar(tenantA,usuarioPortal,c.planoId)).resolves.toMatchObject({id:c.planoId});
+    // O resumo positivo lê famílias de CV-02 (agenda, tarefas, materiais, diário) fora desta fonte runtime; ele fica no teste
+    // de unidade. A recusa em DELETED abaixo para na consulta da ficha e roda aqui.
+
+    // Eliminada: nenhum caminho FOOD06 da equipe ou do portal alcança a ficha, e nada muda no banco.
+    await estado('DELETED');
+    const retrato=async()=>{
+      await comoTenant(tenantA);
+      const q=async(sql:string)=>(await cliente!.query(sql,[tenantA,c.pacienteId])).rows;
+      return {
+        planos:await q('select id, ativo_para_paciente, versao_publicada_atual_id, arquivado_em from planos_alimentares where tenant_id=$1 and paciente_id=$2 order by id'),
+        versoes:await q(`select v.id, v.rascunho_revisao, v.publicada_em, v.descartada_em from plano_alimentar_versoes v
+          join planos_alimentares p on p.tenant_id=v.tenant_id and p.id=v.plano_id where v.tenant_id=$1 and p.paciente_id=$2 order by v.id`),
+        escolhas:await q(`select count(*)::int as total from plano_alimentar_escolhas_paciente e join plano_alimentar_versoes v
+          on v.tenant_id=e.tenant_id and v.id=e.versao_id join planos_alimentares p on p.tenant_id=v.tenant_id and p.id=v.plano_id
+          where e.tenant_id=$1 and p.paciente_id=$2`),
+        factuais:await q('select count(*)::int as total from registros_analises_factuais where tenant_id=$1 and paciente_id=$2'),
+        auditoria:await q('select count(*)::int as total from user_action_logs where tenant_id=$1 and $2::uuid is not null')
+      };
+    };
+    const antes=await retrato();
+    await expect(c.servico.listar(tenantA,c.pacienteId,c.usuario)).rejects.toThrow('Paciente nao encontrado');
+    await expect(c.servico.obter(tenantA,c.pacienteId,c.planoId,c.usuario)).rejects.toThrow('Paciente nao encontrado');
+    await expect(c.servico.obterApresentacaoPaciente(tenantA,c.pacienteId,c.planoId,1,c.usuario)).rejects.toThrow('Paciente nao encontrado');
+    await expect(c.servico.criar(tenantA,c.pacienteId,c.usuario,{titulo:'Plano sintético recusado'})).rejects.toThrow('Paciente nao encontrado');
+    await expect(factual.listar(tenantA,c.pacienteId,c.usuario)).rejects.toThrow('Paciente indisponível');
+    await expect(factual.historico(tenantA,c.pacienteId,c.usuario)).rejects.toThrow('Paciente indisponível');
+    await expect(equivalencias.prever(tenantA,c.pacienteId,c.planoId,c.usuario,pedido)).rejects.toThrow('Paciente não encontrado');
+    await expect(portal.listarPlanosAlimentares(tenantA,usuarioPortal,{pagina:1,limite:10})).rejects.toThrow('Usuario nao possui');
+    await expect(portal.obterPlanoAlimentar(tenantA,usuarioPortal,c.planoId)).rejects.toThrow('Usuario nao possui');
+    await expect(portal.registrarEscolhaSubstituicao(tenantA,usuarioPortal,itemId,{})).rejects.toThrow('Usuario nao possui');
+    await expect(portal.obterResumoPortal(tenantA,usuarioPortal)).rejects.toThrow('Usuario nao possui');
+    expect(await retrato()).toEqual(antes);
+  },120000);
 
   it('PA06 apaga observação removida na edição e não a restaura ao publicar', async () => {
     const c = await prepararCenarioPa06('pa06-limpeza-observacao');
