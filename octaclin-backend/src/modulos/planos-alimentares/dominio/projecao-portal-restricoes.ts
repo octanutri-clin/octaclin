@@ -3,9 +3,9 @@ import { validarConteudoRestricao } from './conteudo-restricao';
 /**
  * FOOD06 P2d-3b (Q11): o que o PORTAL mostra das restrições de um paciente. Domínio puro, por allowlist.
  * Aparecem: restrições confirmadas e ativas (ou em reavaliação), declarações do próprio paciente aguardando conferência e
- * registros da equipe aguardando conferência. Campos: natureza, subtipo, alvo, alvo declarado e gravidade, mais um selo
- * por chave de texto (os textos são da P3). Nunca: observação (pode conter anotação da equipe), justificativa, motivo,
- * autor, origem, estado, revisão ou código interno. Inativas e preferências ficam fora; rejeitadas só entram por 30 dias
+ * registros da equipe aguardando conferência. Campos: natureza, subtipo, tipo do alvo e alvo declarado, mais um selo
+ * por chave de texto (os textos são da P3). Nunca: gravidade (Q-E) nem id de catálogo do alvo (R4-F06-01), observação
+ * (pode conter anotação da equipe), justificativa, motivo, autor, origem, estado, revisão ou código interno. Inativas e preferências ficam fora; rejeitadas só entram por 30 dias
  * depois da rejeição, com o selo neutro "revisada" (PUX-01/05).
  */
 const SELO_REGISTRADA = 'restricoes.portal.registrada';
@@ -17,7 +17,7 @@ export const CHAVES_SELO_PORTAL_RESTRICAO: readonly string[] = Object.freeze([SE
 
 export interface RestricaoPortal {
   id: string; selo: string; natureza: string; subtipoClinico?: string;
-  alvo: { tipo: string; id?: string }; alvoDeclarado?: string; gravidade?: string;
+  alvo: { tipo: string }; alvoDeclarado?: string;
 }
 export interface ResumoPortal { restricoes: RestricaoPortal[]; ultimaConfirmacaoEm?: string }
 
@@ -45,9 +45,8 @@ export function projetarResumoPortal(
     restricoes.push({
       id: l.id, selo, natureza: conteudo.natureza,
       ...(conteudo.subtipoClinico ? { subtipoClinico: conteudo.subtipoClinico } : {}),
-      alvo: conteudo.alvo.id ? { tipo: conteudo.alvo.tipo, id: conteudo.alvo.id } : { tipo: conteudo.alvo.tipo },
-      ...(conteudo.alvoDeclarado ? { alvoDeclarado: conteudo.alvoDeclarado } : {}),
-      ...(conteudo.gravidade ? { gravidade: conteudo.gravidade } : {})
+      alvo: { tipo: conteudo.alvo.tipo },
+      ...(conteudo.alvoDeclarado ? { alvoDeclarado: conteudo.alvoDeclarado } : {})
     });
   }
   const confirmado = avaliacao?.confirmadoEm;
