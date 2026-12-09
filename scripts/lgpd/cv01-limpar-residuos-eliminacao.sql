@@ -24,7 +24,12 @@ declare
   v_limpas bigint := 0;
   v_tenants bigint := 0;
   v_restante bigint;
+  v_existentes bigint;
 begin
+  select count(*) into v_existentes from tenants;
+  if v_existentes = 0 then
+    raise exception 'cv01_limpeza abortada: nenhum tenant no alvo';
+  end if;
   for v_tenant in select id from tenants order by id loop
     perform set_config('app.tenant_id', v_tenant::text, true);
     update pacientes
@@ -51,7 +56,7 @@ begin
       raise exception 'cv01_limpeza abortada: residuo remanescente em um tenant';
     end if;
   end loop;
-  if v_tenants <> (select count(*) from tenants) then
+  if v_tenants <> v_existentes then
     raise exception 'cv01_limpeza abortada: tenants percorridos divergem dos existentes';
   end if;
   raise notice 'cv01_limpeza tenants_percorridos=% fichas_limpas=%', v_tenants, v_limpas;

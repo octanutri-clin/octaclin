@@ -181,6 +181,10 @@ jobs:
       RLS_PROVA_BANCO_USUARIO: octaclin_rls_prova
       RLS_PROVA_BANCO_SENHA: octaclin_rls_prova_ci
       RLS_PROVA_BANCO_NOME: octaclin
+      # CV-01: superusuario do service container descartavel, so para provisionar a role dona de prova
+      # (sem SUPERUSER/BYPASSRLS) do caso dos scripts scripts/lgpd. Nunca aponta para banco real.
+      RLS_PROVA_ADMIN_BANCO_USUARIO: octaclin
+      RLS_PROVA_ADMIN_BANCO_SENHA: octaclin_local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

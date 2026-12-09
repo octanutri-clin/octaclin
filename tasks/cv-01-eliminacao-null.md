@@ -66,3 +66,30 @@ Decisão: medir antes de mexer; limpar fora de banda só se houver resíduo; cob
   schema reduzido, RLS forçada e owner sem `BYPASSRLS`: contagem 2 resíduos em 2 tenants, limpeza de 2, recontagem 0,
   segunda limpeza 0, fichas `ACTIVE` e `RETENTION_HELD` intactas.
 - Execução em ensaio e produção: pendente, pelo proprietário, conforme o runbook.
+
+### Revisão Codex R4 da PR #681 (2026-12-09)
+
+Reprovada no HEAD `065edc51` com três P2. Correções no HEAD seguinte:
+
+- **R4-681-01.** O teste dos scripts dependia de uma conexão administrativa que só existe no modo Testcontainers e
+  falharia no service container do CI. Agora os dois modos têm conexão administrativa explícita (Testcontainers: owner
+  do container; CI: `RLS_PROVA_ADMIN_BANCO_*`, superusuário do service container descartável). Sem ela, o caso falha e
+  não é pulado. O caso cria a role `cv01_dono_prova` (sem `SUPERUSER`, sem `BYPASSRLS`). Ela recebe a propriedade de
+  `tenants`, `pacientes` e `tombstones_exclusao_lgpd` e roda os scripts. Antes, o caso confere `rolsuper=false`,
+  `rolbypassrls=false` e `relforcerowsecurity=true`. No `finally`, devolve a propriedade ao owner original, sem
+  `drop owned`. Há controles `ACTIVE`, `ARCHIVED`, `RETENTION_HELD` e `DELETION_PENDING`. As fixtures continuam
+  gravadas pela role runtime.
+- **R4-681-02.** A promoção aceitava 0/0 e os scripts emitiam sucesso com o alvo sem tenants. Agora os três scripts
+  abortam se o alvo não tiver tenants ou se o número percorrido divergir do inventário. O runbook exige
+  `tenants_verificados = tenants_existentes > 0`, conferido com o inventário esperado no alvo. Prova: o teste cria um
+  banco vazio sintético e espera o erro dos três scripts.
+- **R4-681-03 (preexistente).** No runbook, a listagem de tombstones posteriores ao backup era um `SELECT` direto. Com
+  a RLS forçada, ela devolveria zero e pareceria "nada a reaplicar". O script novo
+  `scripts/lgpd/listar-tombstones-desde.sql` lista por tenant, valida o inventário e é somente leitura. A promoção agora
+  exige que o inventário da reaplicação esteja fechado. Prova: no teste, o `SELECT` direto do owner devolve 0 e o
+  script lista os tombstones de A e de B.
+- Ensaio local (PostgreSQL 16 descartável, schema reduzido, owner sem `BYPASSRLS`, RLS forçada):
+  - os três scripts abortam sem tenants;
+  - o `SELECT` direto devolve 0 tombstones e a listagem devolve 2 (A e B), excluindo o anterior ao ponto no tempo;
+  - o executor do teste, com o cliente `pg`, devolve números e linhas iguais aos do `psql`.
+- `validar-documentacao.ps1` falha igual na base e no HEAD (checklist da Fase 321). É preexistente e fica fora desta PR.

@@ -5,8 +5,9 @@
 -- contato, nascimento, referência externa e dados de retenção. Este script só conta; nunca devolve valores.
 --
 -- pacientes tem RLS forçada, inclusive para o owner sem BYPASSRLS. Por isso o script percorre os tenants e
--- fixa app.tenant_id de cada um, em transação somente leitura. O resultado só vale se tenants_verificados for
--- igual a tenants_existentes e maior que zero.
+-- fixa app.tenant_id de cada um, em transação somente leitura. Sem tenant no alvo, ou com divergência entre
+-- tenants verificados e existentes, o script termina em erro em vez de emitir resultado.
+-- Confira tenants_existentes com o inventário esperado do alvo antes de concluir.
 --
 -- Uso (fora de banda, role owner, alvo confirmado): psql "<url-owner>" -f scripts/lgpd/cv01-contar-residuos-eliminacao.sql
 -- A saída é uma linha NOTICE com números. Não copie nada além dos números.
@@ -50,6 +51,13 @@ begin
     v_retencao := v_retencao + l.retencao;
     if l.residuo > 0 then v_afetados := v_afetados + 1; end if;
   end loop;
+  -- Fail-closed: inventario vazio ou divergente nao produz resultado de sucesso (R4-681-02).
+  if v_existentes = 0 then
+    raise exception 'cv01_contagem invalida: nenhum tenant no alvo';
+  end if;
+  if v_verificados <> v_existentes then
+    raise exception 'cv01_contagem invalida: tenants verificados divergem dos existentes';
+  end if;
   raise notice 'cv01_contagem tenants_existentes=% tenants_verificados=% fichas_eliminadas=% fichas_com_residuo=% com_contato=% com_nascimento=% com_referencia_externa=% com_retencao=% tenants_afetados=%',
     v_existentes, v_verificados, v_eliminadas, v_residuo, v_contato, v_nascimento, v_referencia, v_retencao, v_afetados;
 end
