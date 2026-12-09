@@ -28,6 +28,17 @@ describe('autorização do portal do paciente (P2d-3a)', () => {
     await expect(c.chamar(ator, pacienteId, 'leitura')).resolves.toBe('propria');
     await expect(c.chamar(ator, pacienteId, 'escrita_clinica')).rejects.toBeInstanceOf(ConflictException);
   });
+  it('R4-682-01: em DELETION_PENDING o 409 só vem depois do vínculo provado; sem vínculo ou ambígua continua 403', async () => {
+    const pendente = { id: pacienteId, usuarioId: 'outra-conta', statusCicloVida: 'DELETION_PENDING' };
+    const alheia = preparar(); alheia.paciente.findOne.mockResolvedValue(pendente); alheia.vinculo.findOne.mockResolvedValue(null);
+    await expect(alheia.chamar(ator, pacienteId, 'escrita_clinica')).rejects.toBeInstanceOf(ForbiddenException);
+    const ambigua = preparar(); ambigua.paciente.findOne.mockResolvedValue({ ...pendente, usuarioId: conta }); ambigua.query.mockResolvedValue([{ total: 2 }]);
+    await expect(ambigua.chamar(ator, pacienteId, 'escrita_clinica')).rejects.toBeInstanceOf(ForbiddenException);
+    const representante = preparar(); representante.paciente.findOne.mockResolvedValue(pendente);
+    await expect(representante.chamar(ator, pacienteId, 'escrita_clinica')).rejects.toBeInstanceOf(ConflictException);
+    expect(representante.vinculo.findOne).toHaveBeenCalled();
+    await expect(representante.chamar(ator, pacienteId, 'leitura')).resolves.toBe('representante');
+  });
   it('escrita clínica aceita ficha ativa', async () => {
     const c = preparar(); c.paciente.findOne.mockResolvedValue({ id: pacienteId, usuarioId: conta, statusCicloVida: 'ACTIVE' });
     await expect(c.chamar(ator, pacienteId, 'escrita_clinica')).resolves.toBe('propria');

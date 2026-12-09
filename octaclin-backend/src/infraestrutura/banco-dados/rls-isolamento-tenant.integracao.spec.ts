@@ -6108,6 +6108,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
           where e.tenant_id=$1 and p.paciente_id=$2`),
         factuais:await q('select count(*)::int as total from registros_analises_factuais where tenant_id=$1 and paciente_id=$2'),
         restricoes:await q('select id, revisao, estado, confirmacao from restricoes_pacientes where tenant_id=$1 and paciente_id=$2 order by id'),
+        solicitacoes:await q('select id, estado, revisao from solicitacoes_restricoes_pacientes where tenant_id=$1 and paciente_id=$2 order by id'),
         auditoria:await q('select count(*)::int as total from user_action_logs where tenant_id=$1 and $2::uuid is not null'),
         ficha:await q('select status_ciclo_vida, deleted_at from pacientes where tenant_id=$1 and id=$2')
       };
@@ -6122,6 +6123,21 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(pendencia(c.usuario)).rejects.toMatchObject({status:409});
     await expect(pendencia(paciente)).rejects.toMatchObject({status:409});
     await expect(portal.registrarEscolhaSubstituicao(tenantA,usuarioPortal,itemId,{})).rejects.toMatchObject({status:409});
+    // Revisão Codex R4-682-02: escritores de alto impacto (publicação e nova versão) e pedidos do portal de restrições.
+    await expect(c.servico.publicar(tenantA,c.pacienteId,c.planoId,c.usuario,{rascunhoIdEsperado:c.versaoId,rascunhoRevisaoEsperada:0})).rejects.toMatchObject({status:409});
+    await expect(c.servico.criarNovaVersao(tenantA,c.pacienteId,c.planoId,c.usuario)).rejects.toMatchObject({status:409});
+    await expect(portalRestricoes.criarPedido(paciente,c.pacienteId,{chaveCriacao:randomUUID(),tipo:'correcao',restricaoId:existente.id,
+      itens:[{item:'i1',texto:'Texto sintético'}]})).rejects.toMatchObject({status:409});
+    await expect(portalRestricoes.cancelarPedido(paciente,c.pacienteId,randomUUID())).rejects.toMatchObject({status:409});
+    // R4-682-01: conta Patient sem titularidade nem vínculo recebe o mesmo 403 de sempre; o 409 só aparece depois do vínculo.
+    await comoTenant(tenantA);
+    const alheiaId=(await cliente!.query<{id:string}>(`insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role)
+      values ($1, $2, $3, 'prova-rls-senha', 'Patient') returning id`,[tenantA,`prova-cvb-${randomUUID()}`,
+      c.cripto.criptografar(`cvb-${randomUUID()}@example.test`)])).rows[0].id;
+    const alheia:UsuarioAutenticado={...paciente,usuarioId:alheiaId};
+    await expect(pendencia(alheia)).rejects.toMatchObject({status:403});
+    await expect(portalRestricoes.cancelarPedido(alheia,c.pacienteId,randomUUID())).rejects.toMatchObject({status:403});
+    await expect(portalRestricoes.resumo(alheia,c.pacienteId)).rejects.toMatchObject({status:403});
     expect(await retrato()).toEqual(antes);
   },120000);
 

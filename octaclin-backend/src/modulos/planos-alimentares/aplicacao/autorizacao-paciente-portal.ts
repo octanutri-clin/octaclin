@@ -27,17 +27,20 @@ export async function autorizarPacientePortal(g: EntityManager, u: UsuarioAutent
     select: { id: true, usuarioId: true, statusCicloVida: true }, lock: { mode: 'pessimistic_write' } });
   // Paciente eliminado por LGPD nunca é acessível pelo portal (mesma regra do portal legado).
   if (!linha || linha.statusCicloVida === 'DELETED') throw negar();
-  // FOOD06 ciclo de vida B: DELETION_PENDING mantém a leitura e nega escrita clínica (allowlist, falha fechado).
-  if (finalidade !== 'leitura') exigirFichaAceitaEscritaClinica(linha.statusCicloVida);
+  // FOOD06 ciclo de vida B: DELETION_PENDING mantém a leitura e nega escrita clínica (allowlist, falha fechado). R4-682-01: a
+  // recusa de ciclo de vida só vem depois de provar titularidade inequívoca ou vínculo vigente; antes disso tudo é 403 uniforme.
+  const exigirEscrita = () => { if (finalidade !== 'leitura') exigirFichaAceitaEscritaClinica(linha.statusCicloVida); };
   if (linha.usuarioId === usuarioId) {
     // `pacientes.usuario_id` não tem unique no banco: uma conta "própria" de mais de uma ficha falha fechado.
     const fichas: Array<{ total: number }> = await g.query('select count(*)::int as total from pacientes where tenant_id = $1 and usuario_id = $2',
       [tenantId, usuarioId]);
     if (fichas.length !== 1 || fichas[0].total !== 1) throw negar();
+    exigirEscrita();
     return 'propria';
   }
   const vinculo = await g.getRepository(VinculoRepresentacaoPacienteOrm).findOne({ where: { tenantId, pacienteId: paciente,
     representanteUsuarioId: usuarioId, revogadoEm: IsNull() }, select: { id: true }, lock: { mode: 'pessimistic_read' } });
   if (!vinculo) throw negar();
+  exigirEscrita();
   return 'representante';
 }

@@ -83,3 +83,21 @@ ficou como **leitura**. Ela não é escrita clínica. Se o proprietário quiser 
 
 Reverter o commit. Não há migration, dado persistente nem mudança de contrato HTTP além do 409 no estado
 `DELETION_PENDING`, que nenhum código grava hoje.
+
+## Revisão Codex R4 1 (`df3187ea`): REPROVADA
+
+O CI estava verde nos dois modos de PostgreSQL.
+
+- **R4-682-01 (P2), corrigido.** `autorizarPacientePortal` decidia o 409 de ciclo de vida antes de provar a
+  titularidade ou o vínculo. Uma conta Patient alheia via 409 em vez de 403 e descobria que a ficha existia em
+  `DELETION_PENDING`.
+  - Agora a regra roda só depois de provar titularidade inequívoca (contagem única) ou vínculo vigente, na mesma
+    transação e sem lock novo. Conta alheia, vínculo revogado e titularidade ambígua continuam recebendo o 403 uniforme.
+  - Testes:
+    - unidade: alheia → 403, ambígua → 403, representante → 409 na escrita e acesso na leitura; RED antes da correção;
+    - PostgreSQL: conta Patient alheia → 403 em declaração, cancelamento e resumo.
+  - Nas demais provas a regra já vinha depois da carteira, da delegação ou da conta.
+- **R4-682-02 (P3), corrigido.** O caso PostgreSQL passou a exercitar publicação, nova versão, criação de pedido e
+  cancelamento de pedido, todos com 409. O retrato do banco inclui as solicitações. A aplicação M12 usa a mesma guarda
+  `prepararPreviaMicronutrientes(..., true)` que a confirmação M04; o Codex classificou essa guarda como PASS. Ela não
+  ganhou fixture própria aqui.
