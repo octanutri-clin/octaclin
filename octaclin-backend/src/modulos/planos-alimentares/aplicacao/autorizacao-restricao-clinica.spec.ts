@@ -1,3 +1,4 @@
+import { Not } from 'typeorm';
 import { ForbiddenException } from '@nestjs/common';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
@@ -23,7 +24,7 @@ describe('Autorização da ação clínica de restrição', () => {
     await expect(c.executar()).resolves.toBeUndefined();
     expect(c.concessoes.exigir).toHaveBeenCalledWith('tenant', 'usuario', 'restricoes.confirmar', c.g);
     expect(c.profissional.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ tenantId: 'tenant', usuarioId: 'usuario' }) }));
-    expect(c.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'paciente', tenantId: 'tenant', profissionalResponsavelId: 'profissional' }), lock: { mode: 'pessimistic_write' } }));
+    expect(c.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'paciente', tenantId: 'tenant', profissionalResponsavelId: 'profissional', statusCicloVida: Not('DELETED') }), lock: { mode: 'pessimistic_write' } }));
   });
   it.each(['SuperAdmin', 'Collaborator', 'Patient', 'Client'] as const)('nega papel %s mesmo com concessão aparente', async papel => {
     const c = preparar();

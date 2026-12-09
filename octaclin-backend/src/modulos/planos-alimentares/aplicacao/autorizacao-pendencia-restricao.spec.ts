@@ -1,3 +1,4 @@
+import { Not } from 'typeorm';
 import { ForbiddenException } from '@nestjs/common';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
@@ -24,7 +25,7 @@ function preparar() {
 describe('autorização para registrar pendência', () => {
   it('permite profissional ativo da carteira sem exigir concessão clínica', async () => {
     const c = preparar(); await expect(c.chamar()).resolves.toBe('profissional');
-    expect(c.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: pacienteId, tenantId: tenant, profissionalResponsavelId: 'profissional' }), lock: { mode: 'pessimistic_write' } }));
+    expect(c.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: pacienteId, tenantId: tenant, profissionalResponsavelId: 'profissional', statusCicloVida: Not('DELETED') }), lock: { mode: 'pessimistic_write' } }));
   });
   it('recusa profissional de outra carteira e tenant', async () => {
     const c = preparar(); c.paciente.findOne.mockResolvedValueOnce(null as never);
