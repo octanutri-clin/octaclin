@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import * as pendencia from '../../planos-alimentares/aplicacao/autorizacao-pendencia-restricao';
@@ -63,8 +63,18 @@ describe('ServicoVinculosRepresentacao (P2d-3a)', () => {
       .resolves.toEqual({ id: vinculoId, representanteUsuarioId: representante, tipoVerificacao: 'presencial', verificadoEm: new Date(0), identificacao: MASCARADO });
     expect(c.usuario.findOne.mock.invocationCallOrder[0]).toBeLessThan(c.autorizar.mock.invocationCallOrder[0]);
     expect(c.usuario.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
-    expect(c.autorizar).toHaveBeenCalledWith(c.g, expect.objectContaining({ usuarioId: ator, tenantId: tenant }), pacienteId, 'leitura');
+    expect(c.autorizar).toHaveBeenCalledWith(c.g, expect.objectContaining({ usuarioId: ator, tenantId: tenant }), pacienteId, 'escrita_clinica');
     expect(c.query.mock.calls.find(([sql]) => sql.includes('insert into vinculos'))?.[1]).toEqual([tenant, pacienteId, representante, ator, 'presencial']);
+  });
+  it('decisão do proprietário: ficha DELETION_PENDING bloqueia novo vínculo (409 da prova, sem gravar); revogar e listar seguem como leitura', async () => {
+    const c = preparar(); c.autorizar.mockRejectedValue(new ConflictException('Ficha em processo de eliminação.'));
+    await expect(c.s.registrar(profissional, pacienteId, representante, 'presencial')).rejects.toMatchObject({ status: 409 });
+    expect(c.query.mock.calls.some(([sql]) => sql.includes('insert into vinculos'))).toBe(false);
+    expect(c.auditoria.create).not.toHaveBeenCalled();
+    const d = preparar(); d.vinculo.findOne.mockResolvedValue({ id: vinculoId, revogadoEm: null }); d.autorizar.mockClear();
+    await d.s.listar(profissional, pacienteId).catch(() => undefined);
+    await d.s.revogar(profissional, pacienteId, vinculoId).catch(() => undefined);
+    expect(d.autorizar.mock.calls.map(chamada => chamada[3])).toEqual(['leitura', 'leitura']);
   });
   it('colaborador delegado também registra (prova delegada pela autorização da equipe)', async () => {
     const c = preparar(); c.autorizar.mockResolvedValue('colaborador');

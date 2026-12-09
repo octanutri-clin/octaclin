@@ -50,11 +50,31 @@ As respostas seguem os padrões existentes:
   - conferência na publicação;
   - `resumo` e `listarPedidos` do portal.
 
-### Ponto aberto para o proprietário
+### Vínculos de representação (decisão do proprietário, 2026-12-09, PR seguinte à #682)
 
-A administração de vínculos de representação (`servico-vinculos-representacao.ts`: registrar, revogar e listar)
-ficou como **leitura**. Ela não é escrita clínica. Se o proprietário quiser bloquear novos vínculos em
-`DELETION_PENDING`, isso exige uma decisão e é uma troca de uma linha.
+Na #682, a administração de vínculos ficou como leitura, como ponto aberto. Decisão do proprietário:
+
+- **Bloquear o cadastro.** `registrar` passa a usar `escrita_clinica`. Uma ficha em `DELETION_PENDING` não ganha
+  representante novo: a operação responde 409 depois da prova da equipe (carteira ou delegação), sem inserir e sem
+  auditar.
+- **Manter `revogar` e `listar` como leitura.** Revogar reduz o acesso e listar só mostra; nenhum dos dois amplia o
+  acesso.
+
+O motivo é que um vínculo novo dá leitura de PHI pelo portal a mais uma pessoa justamente quando a ficha está sendo
+eliminada. Isso contraria a minimização e o próprio pedido de eliminação.
+
+Caso legítimo, como um responsável legal durante o processo: quem administra devolve a ficha ao estado anterior,
+cadastra o representante e retoma a eliminação, de forma deliberada e auditável.
+
+Testes:
+
+- **Unidade:** `registrar` pede `escrita_clinica`; 409 sem `insert` nem auditoria; `listar` e `revogar` pedem
+  `leitura`.
+- **PostgreSQL ("Ciclo de vida B"):**
+  - representante novo → 409;
+  - a lista continua mostrando o vínculo existente;
+  - o retrato do banco, já com os vínculos, não muda;
+  - revogar o vínculo existente funciona.
 
 ## Fora do escopo
 

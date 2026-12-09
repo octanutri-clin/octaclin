@@ -190,7 +190,9 @@ export class ServicoVinculosRepresentacao {
         // Usuários primeiro (ordem global). Só travas compartilhadas; a conta do ator é relida pela autorização.
         const usuarios = await travarUsuariosAtivos(g, u.tenantId, [representante]);
         if (usuarios.get(representante)?.role !== 'Patient') throw negar();
-        const equipe = await autorizarPendenciaRestricao(g, u, paciente, 'leitura');
+        // Decisão do proprietário (2026-12-09): ficha em DELETION_PENDING não ganha representante novo (409 depois da prova da
+        // equipe, sem gravar). Revogar e listar continuam como leitura: reduzem ou mostram o acesso, nunca o ampliam.
+        const equipe = await autorizarPendenciaRestricao(g, u, paciente, 'escrita_clinica');
         if (equipe !== 'profissional' && equipe !== 'colaborador') throw negar();
         // Trava explícita (a autorização já trava a mesma linha; não depender disso em silêncio).
         const linhaPaciente = await g.getRepository(PacienteOrm).findOne({ where: { id: paciente, tenantId: u.tenantId },
