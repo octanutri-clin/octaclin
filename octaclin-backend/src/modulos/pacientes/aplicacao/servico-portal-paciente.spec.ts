@@ -34,7 +34,15 @@ function criarRepositorioFake(nome: string, dados: Record<string, any>) {
   const chaveColecao = nome === 'mensagem' ? 'mensagens' : nome === 'material' ? 'materiais' : nome === 'avaliacao' ? 'avaliacoes' : `${nome}s`;
   const itens: Record<string, any>[] = dados[chaveColecao] ?? [];
 
-  function corresponde(valorItem: unknown, valorConsulta: unknown) {
+  function corresponde(valorItem: unknown, valorConsulta: unknown): boolean {
+    if (
+      valorConsulta &&
+      typeof valorConsulta === 'object' &&
+      '_type' in valorConsulta &&
+      (valorConsulta as { _type?: string })._type === 'not'
+    ) {
+      return !corresponde(valorItem, (valorConsulta as { _value?: unknown })._value);
+    }
     if (
       valorConsulta &&
       typeof valorConsulta === 'object' &&
@@ -262,6 +270,23 @@ describe('ServicoPortalPaciente', () => {
       await expect(desligado.obterPlanoAlimentar('tenant-1','usuario-1','plano-1')).rejects.toBeInstanceOf(NotFoundException);
       expect(await desligado.listarPlanosAlimentares('tenant-1','usuario-1',{pagina:1,limite:1})).toMatchObject({total:0,itens:[]});
       await expect(servico.listarPlanosAlimentares('tenant-1','usuario-1',{pagina:0,limite:1000})).rejects.toBeInstanceOf(BadRequestException);
+    });
+    it('Ciclo de vida A: ficha DELETED do usuário fica fora de lista, detalhe, escolha e resumo; RETENTION_HELD segue', async () => {
+      const montar=(statusCicloVida:string)=>criarServico({
+        pacientes: [{id:'paciente-1',tenantId:'tenant-1',usuarioId:'usuario-1',statusCicloVida,nomeCriptografado:Buffer.from('cripto:Sintético')}],
+        planoAlimentars: [{id:'plano-1',tenantId:'tenant-1',pacienteId:'paciente-1',ativoParaPaciente:true,tituloCriptografado:Buffer.from('cripto:Plano sintético'),versaoPublicadaAtualId:'versao-1'}],
+        planoAlimentarVersaos: [{id:'versao-1',tenantId:'tenant-1',planoId:'plano-1',numero:1,publicadaEm:new Date('2026-10-15T12:00:00Z')}],
+        planoAlimentarRefeicaos: [{id:'refeicao-1',tenantId:'tenant-1',versaoId:'versao-1',semVinculoOperacional:false,ativaParaPaciente:true,ordem:0,nomeCriptografado:Buffer.from('cripto:Refeição sintética')}],
+        planoAlimentarItems: [{id:'item-1',tenantId:'tenant-1',refeicaoId:'refeicao-1',ordem:0,descricaoCriptografada:Buffer.from('cripto:Item sintético'),quantidade:'1',unidade:'porção',porcaoGramas:'100'}]
+      }).servico;
+      const retida=montar('RETENTION_HELD');
+      expect(await retida.listarPlanosAlimentares('tenant-1','usuario-1',{pagina:1,limite:10})).toMatchObject({total:1});
+      expect(await retida.obterPlanoAlimentar('tenant-1','usuario-1','plano-1')).toMatchObject({id:'plano-1'});
+      const eliminada=montar('DELETED');
+      await expect(eliminada.listarPlanosAlimentares('tenant-1','usuario-1',{pagina:1,limite:10})).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(eliminada.obterPlanoAlimentar('tenant-1','usuario-1','plano-1')).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(eliminada.registrarEscolhaSubstituicao('tenant-1','usuario-1','item-1',{})).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(eliminada.obterResumoPortal('tenant-1','usuario-1')).rejects.toBeInstanceOf(ForbiddenException);
     });
     it('não entrega plano OFF nem aceita escolha por ID conhecido', async () => {
       const {servico}=cenario(false);

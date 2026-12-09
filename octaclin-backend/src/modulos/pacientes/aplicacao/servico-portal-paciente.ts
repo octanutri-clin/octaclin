@@ -5,7 +5,7 @@ import { lerApresentacaoVersao, projetarRefeicoesPaciente, PreferenciasExibicaoR
 import { bloquearContextoPiloto317, invalidarContextoPiloto317 } from '../../gamificacao/aplicacao/invalidar-contexto-piloto';
 import { createHash, createHmac, randomUUID } from 'crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { EntityManager, In, IsNull } from 'typeorm';
+import { EntityManager, In, IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
 import { cifrarDetalhesSolicitacaoLgpd, lerDetalhesSolicitacaoLgpd } from '../../../infraestrutura/lgpd/detalhes-solicitacao-lgpd';
@@ -430,7 +430,7 @@ export class ServicoPortalPaciente {
   async obterResumoPortal(tenantId: string, usuarioId: string): Promise<ResumoPortalPaciente> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: { tenantId, usuarioId, arquivadoEm: IsNull() },
+        where: { tenantId, usuarioId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') },
         lock: { mode: 'pessimistic_read' }
       });
       if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
@@ -686,7 +686,7 @@ export class ServicoPortalPaciente {
   ): Promise<EscolhaSubstituicaoPortalPaciente> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: { tenantId, usuarioId, arquivadoEm: IsNull() },
+        where: { tenantId, usuarioId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') },
         lock: { mode: 'pessimistic_read' }
       });
       if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
@@ -759,7 +759,7 @@ export class ServicoPortalPaciente {
     }
     return this.executorTenant.executar(tenantId, async gerenciador => {
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: {tenantId,usuarioId,arquivadoEm:IsNull()}, lock: {mode:'pessimistic_read'}
+        where: {tenantId,usuarioId,arquivadoEm:IsNull(),statusCicloVida:Not('DELETED')}, lock: {mode:'pessimistic_read'}
       });
       if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
       // O lock do paciente serializa todas as mudanças de entrega e transferência.
@@ -780,7 +780,7 @@ export class ServicoPortalPaciente {
   async obterPlanoAlimentar(tenantId: string, usuarioId: string, planoId: string): Promise<PlanoAlimentarPortalPaciente> {
     return this.executorTenant.executar(tenantId, async gerenciador => {
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: {tenantId,usuarioId,arquivadoEm:IsNull()}, lock: {mode:'pessimistic_read'}
+        where: {tenantId,usuarioId,arquivadoEm:IsNull(),statusCicloVida:Not('DELETED')}, lock: {mode:'pessimistic_read'}
       });
       if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
       const plano = await this.obterPlanoAlimentarPublicado(gerenciador,tenantId,paciente.id,planoId);

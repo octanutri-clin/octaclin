@@ -56,7 +56,7 @@ suite('FOOD06 registro cifrado PostgreSQL15 descartável/RLS/runtime',()=>{
   await owner.query(`create table tenants(id uuid primary key);
    create table usuarios(id uuid primary key,tenant_id uuid not null references tenants(id),unique(tenant_id,id));
    create table profissionais(id uuid primary key,tenant_id uuid not null references tenants(id),usuario_id uuid not null,nome_criptografado bytea not null,registro_profissional varchar(80),especialidade varchar(120),arquivado_em timestamptz,criado_em timestamptz default now(),atualizado_em timestamptz default now(),unique(tenant_id,id));
-   create table pacientes(id uuid primary key,tenant_id uuid not null,profissional_responsavel_id uuid not null,arquivado_em timestamptz,data_nascimento date,unique(tenant_id,id));
+   create table pacientes(id uuid primary key,tenant_id uuid not null,profissional_responsavel_id uuid not null,arquivado_em timestamptz,data_nascimento date,status_ciclo_vida varchar(30) not null default 'ACTIVE',unique(tenant_id,id));
    create table planos_alimentares(id uuid primary key,tenant_id uuid not null,paciente_id uuid not null,profissional_id uuid not null,ativo_para_paciente boolean not null,ativacao_revisao integer not null,arquivado_em timestamptz);
    create table plano_alimentar_versoes(id uuid primary key,tenant_id uuid not null,plano_id uuid not null,numero integer not null,publicada_em timestamptz,descartada_em timestamptz,rascunho_revisao integer not null,edicao_materializada_revisao integer,edicao_protegida boolean not null,edicao_snapshot_criptografado bytea,criado_em timestamptz not null);
    create table plano_alimentar_refeicoes(id uuid primary key,tenant_id uuid not null,versao_id uuid not null,ordem integer not null);

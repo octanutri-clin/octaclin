@@ -58,7 +58,7 @@ import {
   UnprocessableEntityException,
   ServiceUnavailableException
 } from '@nestjs/common';
-import { And, EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual } from 'typeorm';
+import { And, EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not } from 'typeorm';
 import { registrarAuditoriaNaTransacao } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -2039,6 +2039,9 @@ export class ServicoPlanosAlimentares {
         id: pacienteId,
         tenantId,
         arquivadoEm: IsNull(),
+        // Ciclo de vida A: ficha eliminada (`DELETED`) não fica arquivada nem perde o responsável; fica fora de todo
+        // caminho de planos (leitura, escrita, M12, publicação). `RETENTION_HELD` continua acessível.
+        statusCicloVida: Not('DELETED'),
         ...(usuario.papel === 'Professional' ? { profissionalResponsavelId: profissionalId } : {})
       },
       ...(bloquear ? { lock: { mode: bloquear === 'pessimistic_read' ? 'pessimistic_read' as const : 'pessimistic_write' as const } } : {})
