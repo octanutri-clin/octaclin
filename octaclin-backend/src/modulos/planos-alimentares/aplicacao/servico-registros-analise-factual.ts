@@ -5,7 +5,7 @@ import { compararBasesHistoricas,projetarRegistroFactual,projetarComparacaoFactu
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, PayloadTooLargeException, UnprocessableEntityException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { isUUID } from 'class-validator';
-import { IsNull, type EntityManager, In } from 'typeorm';
+import { IsNull, type EntityManager, In, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
@@ -199,7 +199,7 @@ export class ServicoRegistrosAnaliseFactual {
   if(!profissional)throw new NotFoundException('Paciente indisponível.');
   const profissionalId=profissional.id;
   const paciente=await g.getRepository(PacienteOrm).findOne({select:{id:true,profissionalResponsavelId:true},
-   where:{id:pacienteId,tenantId,profissionalResponsavelId:profissionalId,arquivadoEm:IsNull()},lock:{mode:'pessimistic_read'}});
+   where:{id:pacienteId,tenantId,profissionalResponsavelId:profissionalId,arquivadoEm:IsNull(),statusCicloVida:Not('DELETED')},lock:{mode:'pessimistic_read'}});
   if(!paciente)throw new NotFoundException('Paciente indisponível.');
   return profissionalId;
  }
