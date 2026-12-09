@@ -61,3 +61,14 @@ propriedades 1 a 6, 8 e 9.
   materiais e diário rápido) que não estão na fonte runtime. Por isso, o resumo positivo fica no teste de unidade.
   No PostgreSQL fica só a recusa em `DELETED`, que para na consulta da ficha e depende apenas de `PacienteOrm`. O controle
   positivo do portal no banco continua sendo feito por lista e detalhe em `RETENTION_HELD`.
+
+## Re-revisão Codex R4 (2026-12-09): achado P2 da fixture 1081
+
+No HEAD `a7afc3ce`, o R4-679-01 foi encerrado: a suíte de RLS passou nos dois modos de PostgreSQL do CI. A etapa dedicada
+de Testcontainers chegou então a uma segunda suíte e falhou.
+
+- **R4-679-02.** A suíte da migração 1081 cria uma tabela `pacientes` reduzida sem `status_ciclo_vida`. O predicado de
+  carteira do serviço factual exige essa coluna, e 43 testes falharam com `column PacienteOrm.status_ciclo_vida does
+  not exist`. A fixture ganhou `status_ciclo_vida varchar(30) not null default 'ACTIVE'`, igual à migração 1043. A role
+  de prova e o filtro de carteira não mudaram.
+- As fixtures reduzidas das migrações 1083, 1085 e 1086 também não têm a coluna, mas não usam serviços alterados nesta PR.
