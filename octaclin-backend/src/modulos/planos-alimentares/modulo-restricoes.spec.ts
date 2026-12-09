@@ -27,6 +27,7 @@ import { ServicoFeatureFlags } from '../../infraestrutura/feature-flags/servico-
 import { ServicoVinculosRepresentacao } from '../pacientes/aplicacao/servico-vinculos-representacao';
 import { ServicoPortalRestricoes } from './aplicacao/servico-portal-restricoes';
 import { CHAVE_FEATURE_FLAG, GuardaFeatureFlag } from '../../infraestrutura/feature-flags/guarda-feature-flag';
+import { GuardaChavesProibidasCorpo } from '../../infraestrutura/http/guarda-chaves-proibidas-corpo';
 import { GuardaJwt } from '../auth/apresentacao/guarda-jwt';
 import { GuardaPapeis } from '../auth/apresentacao/guarda-papeis';
 import { GuardaPermissoes } from '../auth/apresentacao/guarda-permissoes';
@@ -59,7 +60,8 @@ describe('módulo de restrições clínicas', () => {
     for (const c of controladores) {
       expect(Reflect.getMetadata(CHAVE_FEATURE_FLAG, c)).toBe('restricoes.clinicas');
       const guardas = Reflect.getMetadata('__guards__', c) as unknown[];
-      expect(guardas).toEqual([GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag]);
+      // R4-01 (decisão A): chaves especiais no corpo original dão 400 depois da autenticação, do papel e da flag.
+      expect(guardas).toEqual([GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag, GuardaChavesProibidasCorpo]);
     }
     expect(Reflect.getMetadata('exports', ModuloRestricoes) ?? []).toEqual([]);
   });

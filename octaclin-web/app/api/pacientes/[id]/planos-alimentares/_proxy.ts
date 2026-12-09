@@ -14,7 +14,8 @@ export async function executarProxyPlanoAlimentar(
   permissao: 'planos_alimentares.ler' | 'planos_alimentares.gerenciar' | 'grupos_substituicoes.administrar',
   init?: RequestInit,
   limiteCorpoBytes?: number,
-  requisicaoCorpo?: Request
+  requisicaoCorpo?: Request,
+  envelopeValido?: (corpo: string) => boolean
 ) {
   try {
     await exigirPermissaoBff(permissao);
@@ -23,6 +24,7 @@ export async function executarProxyPlanoAlimentar(
         if(limiteCorpoBytes===undefined)throw new Error('Limite ausente.');
         const body=await lerCorpoLimitado(requisicaoCorpo,limiteCorpoBytes);
         if(requisicaoCorpo.signal.aborted)throw new Error('Leitura interrompida.');
+        if(envelopeValido&&!envelopeValido(body))throw new Error('Envelope inválido.');
         init={...init,body};
       }catch(erro){
         if(erro instanceof ErroCorpoAcimaDoLimite)throw erro;
@@ -61,6 +63,19 @@ export async function executarProxyPlanoAlimentar(
     }
     throw erro;
   }
+}
+
+const CHAVES_DE_ESCOPO = ['tenantId', 'pacienteId'] as const;
+
+/**
+ * Envelope dos corpos JSON de planos: objeto na raiz, sem tenantId nem pacienteId (o tenant vem da sessão e o paciente da
+ * rota). A validação completa continua no backend; esta só recusa na borda o que nunca é contrato (R4-F06-03).
+ */
+export function envelopeObjetoSemEscopo(corpo: string): boolean {
+  let valor: unknown;
+  try { valor = JSON.parse(corpo); } catch { return false; }
+  if (!valor || typeof valor !== 'object' || Array.isArray(valor)) return false;
+  return CHAVES_DE_ESCOPO.every((chave) => !Object.prototype.hasOwnProperty.call(valor, chave));
 }
 
 export async function lerCorpo(request: Request) {

@@ -5,6 +5,7 @@ import { GuardaJwt } from '../../auth/apresentacao/guarda-jwt';
 import { GuardaPapeis } from '../../auth/apresentacao/guarda-papeis';
 import { GuardaPermissoes } from '../../auth/apresentacao/guarda-permissoes';
 import { FeatureFlag, GuardaFeatureFlag } from '../../../infraestrutura/feature-flags/guarda-feature-flag';
+import { GuardaChavesProibidasCorpo } from '../../../infraestrutura/http/guarda-chaves-proibidas-corpo';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { ServicoPortalRestricoes } from '../aplicacao/servico-portal-restricoes';
 import { FiltroRestricoesClinicas } from './controlador-restricoes-clinicas';
@@ -14,7 +15,7 @@ import { FiltroRestricoesClinicas } from './controlador-restricoes-clinicas';
  * pacientes (próprio e representados). As rotas por paciente chegam na P2d-3b e provam o acesso no servidor.
  */
 @Controller('portal/restricoes')
-@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag)
+@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag, GuardaChavesProibidasCorpo)
 @FeatureFlag('restricoes.clinicas')
 @Papeis('Patient')
 @UseFilters(FiltroRestricoesClinicas)

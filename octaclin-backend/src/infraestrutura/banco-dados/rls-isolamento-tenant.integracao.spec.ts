@@ -107,6 +107,7 @@ import { criarPipeValidacaoHttp } from '../http/pipe-validacao-http';
 import { middlewareErroRestricoesClinicas, middlewareRestricoesClinicas } from '../http/middleware-restricoes-clinicas';
 import { ControladorRestricoesClinicas } from '../../modulos/planos-alimentares/apresentacao/controlador-restricoes-clinicas';
 import { ServicoFeatureFlags } from '../feature-flags/servico-feature-flags';
+import { ConferenciaRestricoesPublicacao } from '../../modulos/planos-alimentares/aplicacao/conferencia-restricoes-publicacao';
 import { ServicoSolicitacoesRestricao } from '../../modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao';
 import { projetarSolicitacaoPortal } from '../../modulos/planos-alimentares/dominio/projecao-portal-solicitacao';
 import { GuardaFeatureFlag } from '../feature-flags/guarda-feature-flag';
@@ -5731,6 +5732,70 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     if(resultados[1].status==='rejected') expect(resultados[1].reason.getStatus()).toBe(409);
     expect((await c.servico.obterVersao(tenantA,c.pacienteId,c.planoId,1,c.usuario)).hashConteudo).toBe(antiga.hashConteudo);
   });
+
+  /**
+   * E3 (auditoria R4 FOOD06): corrida real entre a confirmação de uma restrição e a publicação do plano com a conferência
+   * ligada. As duas transações travam a linha do paciente (pessimistic_write); quem chega depois espera e relê. Dados sintéticos.
+   */
+  async function prepararCorridaConferenciaE3(sufixo: string) {
+    const c = await prepararCenarioPa06(sufixo);
+    const identidade = { rascunhoIdEsperado: c.versaoId, rascunhoRevisaoEsperada: 0 };
+    await c.servico.salvarEdicaoRascunho(tenantA, c.pacienteId, c.planoId, c.usuario, { ...identidade, documento: c.documento });
+    await c.servico.revisar(tenantA, c.pacienteId, c.planoId, c.usuario, { ...identidade, rascunhoRevisaoEsperada: 1 });
+    await comoTenant(tenantA);
+    await cliente!.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenantA, c.usuarioId]);
+    const restricaoId = randomUUID();
+    const conteudo = { schemaVersao: 1, natureza: 'clinica', subtipoClinico: 'alergia_alimentar', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: 'Alimento sintético E3' };
+    const vinculo = { tenantId: tenantA, pacienteId: c.pacienteId, restricaoId, revisao: 1 };
+    await cliente!.query(`insert into restricoes_pacientes (id, tenant_id, paciente_id, autor_usuario_id, chave_criacao, origem, conteudo_criptografado)
+      values ($1,$2,$3,$4,$5,'profissional',$6)`, [restricaoId, tenantA, c.pacienteId, c.usuarioId, randomUUID(),
+      cifrarConteudoRestricao(c.cripto, conteudo, { ...vinculo, finalidade: 'restricao' })]);
+    await cliente!.query(`insert into restricoes_pacientes_revisoes (tenant_id,paciente_id,restricao_id,numero,evento,autor_usuario_id,conteudo_criptografado)
+      values ($1,$2,$3,1,'criacao',$4,$5)`, [tenantA, c.pacienteId, restricaoId, c.usuarioId,
+      cifrarConteudoRestricao(c.cripto, conteudo, { ...vinculo, finalidade: 'revisao_restricao' })]);
+    const concessoes = new ServicoConcessoesPermissao(executorTenant!);
+    const flags = { habilitada: async (tenant: string, chave: string) => tenant === tenantA && chave === 'restricoes.clinicas' } as unknown as ServicoFeatureFlags;
+    const conferencia = new ConferenciaRestricoesPublicacao(flags, concessoes, c.cripto, executorTenant!);
+    const impressao = async () => (await executorTenant!.executar(tenantA, g => conferencia.ler(g, c.usuario, c.pacienteId))).impressao;
+    const publicar = (executor: ExecutorTenant, restricoesConferidas: string) =>
+      new ServicoPlanosAlimentares(executor, c.cripto, undefined, undefined, undefined, undefined, undefined, conferencia)
+        .publicar(tenantA, c.pacienteId, c.planoId, c.usuario, { ...identidade, rascunhoRevisaoEsperada: 2, restricoesConferidas });
+    const confirmar = (executor: ExecutorTenant) => new ServicoConfirmacaoRestricao(executor, c.cripto, concessoes).confirmar(c.usuario, c.pacienteId, restricaoId, 1);
+    const estado = async () => {
+      await comoTenant(tenantA);
+      const versao = await cliente!.query<{ publicada: boolean }>('select publicada_em is not null as publicada from plano_alimentar_versoes where id=$1', [c.versaoId]);
+      const restricao = await cliente!.query<{ revisao: number; confirmacao: string }>('select revisao, confirmacao from restricoes_pacientes where id=$1', [restricaoId]);
+      return { publicada: versao.rows[0]?.publicada, restricao: restricao.rows[0] };
+    };
+    return { c, restricaoId, impressao, publicar, confirmar, estado };
+  }
+
+  it('E3: confirmação que trava o paciente antes faz a publicação com a conferência antiga responder 409 sem publicar', async () => {
+    const e = await prepararCorridaConferenciaE3(`e3-confirmacao-primeiro-${randomUUID()}`);
+    const antes = await e.impressao();
+    const resultados = await disputarPa06(exec => e.confirmar(exec), () => e.publicar(executorTenant!, antes), PacienteOrm);
+    expect(resultados[0]).toMatchObject({ status: 'fulfilled', value: { id: e.restricaoId, revisao: 2, confirmacao: 'confirmada' } });
+    expect(resultados[1].status).toBe('rejected');
+    if (resultados[1].status === 'rejected') expect(resultados[1].reason.getStatus()).toBe(409);
+    expect(await e.estado()).toEqual({ publicada: false, restricao: { revisao: 2, confirmacao: 'confirmada' } });
+    // A conferência da lista atual (já com a restrição confirmada) publica.
+    const depois = await e.impressao();
+    expect(depois).not.toBe(antes);
+    await expect(e.publicar(executorTenant!, depois)).resolves.toBeDefined();
+    expect((await e.estado()).publicada).toBe(true);
+  }, 60000);
+
+  it('E3: publicação que trava o paciente antes conclui com a lista conferida e a confirmação espera e conclui depois', async () => {
+    const e = await prepararCorridaConferenciaE3(`e3-publicacao-primeiro-${randomUUID()}`);
+    const antes = await e.impressao();
+    const resultados = await disputarPa06(exec => e.publicar(exec, antes), () => e.confirmar(executorTenant!), PacienteOrm);
+    expect(resultados.map(r => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(resultados[1]).toMatchObject({ value: { id: e.restricaoId, revisao: 2, confirmacao: 'confirmada' } });
+    expect(await e.estado()).toEqual({ publicada: true, restricao: { revisao: 2, confirmacao: 'confirmada' } });
+    // Depois da confirmação, a impressão antiga não vale mais para uma nova publicação.
+    expect(await e.impressao()).not.toBe(antes);
+  }, 60000);
 
   it('PA06c mantém leitura consistente enquanto transferência aguarda lock compartilhado', async () => {
     const c=await prepararCenarioPa06('pa06c-concorrencia-transferencia'); await publicarCenarioPa06(c);

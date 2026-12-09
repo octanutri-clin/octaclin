@@ -1593,6 +1593,25 @@ test('FOOD06 M12-3 aplicar cenário: destino, encode, corpo, autorização, no-s
  }finally{restaurarFetch(original);__clearCookies();}
 });
 
+test('FOOD06 R4-F06-03 cenários: envelope com tenantId, pacienteId, não objeto ou JSON inválido dá 400 sem chamar o backend',async()=>{
+ __setCookies(cookiesSessaoValida(['planos_alimentares.gerenciar']));
+ const original=global.fetch;let chamadas=0;
+ global.fetch=(async()=>{chamadas++;return Response.json({schemaVersao:1});}) as typeof global.fetch;
+ const params={params:Promise.resolve({id:'paciente',planoId:'plano'})};
+ try{
+  for(const rota of [cenariosRascunho,aplicarCenarioRascunho]){
+   for(const body of ['{"tenantId":"tenant-sintetico","alternativas":[]}','{"pacienteId":"paciente-sintetico","operacoes":[]}','[]','null','"texto"','{nao-json']){
+    const r=await rota(new Request('http://localhost/api/cenarios',{method:'POST',body}),params);
+    assert.equal(r.status,400,body);assert.match(r.headers.get('Cache-Control')??'',/no-store/);
+    assert.deepEqual(await r.json(),{mensagem:'Solicitação inválida.'});
+   }
+  }
+  assert.equal(chamadas,0);
+  assert.equal((await cenariosRascunho(new Request('http://localhost/api/cenarios',{method:'POST',body:'{"alternativas":[{"tenantIdSintetico":1}]}'}),params)).status,200);
+  assert.equal(chamadas,1);
+ }finally{restaurarFetch(original);__clearCookies();}
+});
+
 for (const [nome,rota,sufixo] of [['prévia',previaMicros,''],['confirmação',confirmarMicros,'/confirmar']] as const) {
  test(`FOOD06 ${nome}: destino, encode, corpo, autorização e no-store`,async()=>{
   __setCookies(cookiesSessaoValida(['planos_alimentares.gerenciar']));

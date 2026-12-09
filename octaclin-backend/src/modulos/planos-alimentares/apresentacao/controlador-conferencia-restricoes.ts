@@ -5,6 +5,7 @@ import { GuardaJwt } from '../../auth/apresentacao/guarda-jwt';
 import { GuardaPapeis } from '../../auth/apresentacao/guarda-papeis';
 import { GuardaPermissoes } from '../../auth/apresentacao/guarda-permissoes';
 import { FeatureFlag, GuardaFeatureFlag } from '../../../infraestrutura/feature-flags/guarda-feature-flag';
+import { GuardaChavesProibidasCorpo } from '../../../infraestrutura/http/guarda-chaves-proibidas-corpo';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { ConferenciaRestricoesPublicacao } from '../aplicacao/conferencia-restricoes-publicacao';
 import { FiltroRestricoesClinicas } from './controlador-restricoes-clinicas';
@@ -43,7 +44,7 @@ export function projetarConferencia(entrada: unknown): Record<string, unknown> {
  * carteira e concessão provadas no serviço, na transação. A publicação refaz a mesma leitura e compara a impressão.
  */
 @Controller('pacientes/:pacienteId/restricoes/conferencia-publicacao')
-@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag)
+@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag, GuardaChavesProibidasCorpo)
 @FeatureFlag('restricoes.clinicas')
 @Papeis('Professional')
 @UseFilters(FiltroRestricoesClinicas)

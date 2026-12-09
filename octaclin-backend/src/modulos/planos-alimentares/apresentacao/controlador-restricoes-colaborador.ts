@@ -4,6 +4,7 @@ import { GuardaJwt } from '../../auth/apresentacao/guarda-jwt';
 import { GuardaPapeis } from '../../auth/apresentacao/guarda-papeis';
 import { GuardaPermissoes } from '../../auth/apresentacao/guarda-permissoes';
 import { FeatureFlag, GuardaFeatureFlag } from '../../../infraestrutura/feature-flags/guarda-feature-flag';
+import { GuardaChavesProibidasCorpo } from '../../../infraestrutura/http/guarda-chaves-proibidas-corpo';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { validarConteudoRestricao } from '../dominio/conteudo-restricao';
 import { ServicoLeituraRestricao } from '../aplicacao/servico-leitura-restricao';
@@ -16,7 +17,7 @@ import { ConsultarRestricaoDto, FiltroRestricoesClinicas, projetarConsulta, proj
  * mesma transação; a guarda só filtra papel, permissão de leitura e a flag `restricoes.clinicas` (padrão desligada).
  */
 @Controller('colaborador/pacientes/:pacienteId/restricoes')
-@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag)
+@UseGuards(GuardaJwt, GuardaPapeis, GuardaPermissoes, GuardaFeatureFlag, GuardaChavesProibidasCorpo)
 @FeatureFlag('restricoes.clinicas')
 @Papeis('Collaborator')
 @UseFilters(FiltroRestricoesClinicas)

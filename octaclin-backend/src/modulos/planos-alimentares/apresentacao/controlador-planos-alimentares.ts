@@ -9,6 +9,7 @@ import { Papeis, Permissoes, UsuarioAtual } from '../../auth/apresentacao/decora
 import { GuardaJwt } from '../../auth/apresentacao/guarda-jwt';
 import { GuardaPapeis } from '../../auth/apresentacao/guarda-papeis';
 import { GuardaPermissoes } from '../../auth/apresentacao/guarda-permissoes';
+import { GuardaChavesProibidasCorpo } from '../../../infraestrutura/http/guarda-chaves-proibidas-corpo';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import {
   AtualizarRascunhoPlanoAlimentarDto,
@@ -101,6 +102,7 @@ export class ControladorPlanosAlimentares {
   }
 
   @Post(':planoId/rascunho/cenarios')
+  @UseGuards(GuardaChavesProibidasCorpo)
   @Papeis('Professional')
   @Permissoes('planos_alimentares.gerenciar')
   @Header('Cache-Control', 'private, no-store')
@@ -114,6 +116,7 @@ export class ControladorPlanosAlimentares {
   }
 
   @Post(':planoId/rascunho/cenarios/aplicar')
+  @UseGuards(GuardaChavesProibidasCorpo)
   @Papeis('Professional')
   @Permissoes('planos_alimentares.gerenciar')
   @Header('Cache-Control', 'private, no-store')
@@ -297,6 +300,7 @@ export class ControladorPlanosAlimentares {
   }
 
   @Post(':planoId/publicacao')
+  @UseGuards(GuardaChavesProibidasCorpo)
   @Permissoes('planos_alimentares.gerenciar')
   publicar(
     @UsuarioAtual() usuario: UsuarioAutenticado,
