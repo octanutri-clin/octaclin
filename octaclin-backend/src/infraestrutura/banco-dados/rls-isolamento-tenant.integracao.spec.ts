@@ -59,6 +59,8 @@ const protecaoSemCota = { consumirTentativa: async () => undefined } as unknown 
 import { ProfissionalOrm } from '../../modulos/profissionais/infraestrutura/profissional.orm';
 import { TenantConfiguracaoOrm } from '../../modulos/tenancy/infraestrutura/tenant-configuracao.orm';
 import { TenantOrm } from '../../modulos/tenancy/infraestrutura/tenant.orm';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { UsuarioOrm } from '../../modulos/usuarios/infraestrutura/usuario.orm';
 import { TombstoneExclusaoLgpdOrm } from '../lgpd/tombstone-exclusao-lgpd.orm';
 import { NotificacaoOrm } from '../../modulos/notificacoes/infraestrutura/notificacao.orm';
@@ -235,6 +237,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
   let cliente: Client | undefined;
   let container: StartedTestContainer | undefined;
   let fonteDadosAdministrativa: DataSource | undefined;
+  // R4-681-04: marca do banco descartavel criada pelo proprio harness (Testcontainers) ou pelo workflow (CI).
+  let marcadorBancoDescartavel: string | undefined;
   let fonteDadosRuntime: DataSource | undefined;
   let fonteDadosCatalogos: DataSource | undefined;
   let executorTenant: ExecutorTenant | undefined;
@@ -448,6 +452,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     } as DataSourceOptions);
     await fonteDadosAdministrativa.initialize();
     await fonteDadosAdministrativa.runMigrations({ transaction: 'all' });
+    marcadorBancoDescartavel = `descartavel-testcontainers-${randomUUID()}`;
+    await fonteDadosAdministrativa.query(`comment on database octaclin is '${marcadorBancoDescartavel}'`);
     await fonteDadosAdministrativa.query(`
       create role octaclin_rls_prova
         with login password 'octaclin_rls_prova_testcontainers'
@@ -6451,5 +6457,252 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       [tenantA,patient.usuarioId,profissionalIdTenantA,Buffer.from('vinculo-ambiguo-sintetico')])).rejects.toMatchObject({ code: '23505' });
     await comoTenant(tenantB);expect((await cliente.query('select id from consentimentos_gestacao where gestacao_id = $1',[g.id])).rows).toHaveLength(0);
   },60000);
+
+
+  /**
+   * CV-01 (revisao Codex R4-681-01/02/03): os scripts de `scripts/lgpd/` rodam como no runbook, com a role DONA das
+   * tabelas, sem SUPERUSER e sem BYPASSRLS, sob FORCE RLS. Os dois bancos sinteticos (service container do CI e
+   * Testcontainers) recebem a mesma prova. A conexao administrativa so existe no banco descartavel: Testcontainers
+   * (owner do container) ou CI (RLS_PROVA_ADMIN_BANCO_*, superusuario do service container). Sem ela o caso falha,
+   * nunca pula. A propriedade de tenants, pacientes e tombstones_exclusao_lgpd passa para uma role de prova durante o
+   * caso e volta ao owner original no finally.
+   */
+  async function lerMarcadorBanco(conexao: Client): Promise<{ banco: string; marcador: string | null }> {
+    return (await conexao.query<{ banco: string; marcador: string | null }>(
+      `select current_database() as banco, shobj_description(d.oid, 'pg_database') as marcador
+         from pg_database d where d.datname = current_database()`)).rows[0];
+  }
+
+  /**
+   * R4-681-04: so conecta como administrador depois de provar, pela conexao runtime, que o destino e o banco
+   * descartavel deste job. Testcontainers: a marca foi gravada pelo proprio harness neste processo. CI: so com
+   * GITHUB_ACTIONS=true, host local e a marca `descartavel-ci-<run>-<tentativa>` gravada pelo passo de provisionamento
+   * do workflow. Qualquer divergencia falha antes de abrir a conexao administrativa.
+   */
+  async function abrirAdministracaoDescartavel(): Promise<Client> {
+    if (!configuracaoRuntime || !cliente) throw new Error('Conexao da prova RLS nao foi inicializada.');
+    let usuario: string | undefined;
+    let senha: string | undefined;
+    let esperado: string | undefined;
+    if (usarTestcontainers) {
+      const opcoes = fonteDadosAdministrativa?.options as { username?: string; password?: string } | undefined;
+      usuario = opcoes?.username;
+      senha = typeof opcoes?.password === 'string' ? opcoes.password : undefined;
+      esperado = marcadorBancoDescartavel;
+    } else {
+      const hostLocal = ['localhost', '127.0.0.1', '::1'].includes(configuracaoRuntime.host);
+      if (process.env.GITHUB_ACTIONS !== 'true' || !hostLocal || !process.env.GITHUB_RUN_ID || !process.env.GITHUB_RUN_ATTEMPT) {
+        throw new Error('Conexao administrativa recusada: fora do Testcontainers, so no service container local do CI.');
+      }
+      usuario = process.env.RLS_PROVA_ADMIN_BANCO_USUARIO;
+      senha = process.env.RLS_PROVA_ADMIN_BANCO_SENHA;
+      esperado = `descartavel-ci-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+    }
+    if (!usuario || !senha || !esperado) throw new Error('Conexao administrativa do banco descartavel nao configurada.');
+    const alvo = await lerMarcadorBanco(cliente);
+    if (alvo.banco !== configuracaoRuntime.banco || alvo.marcador !== esperado) {
+      throw new Error('Conexao administrativa recusada: o destino nao tem a marca do banco descartavel deste job.');
+    }
+    const admin = new Client({ host: configuracaoRuntime.host, port: configuracaoRuntime.porta, user: usuario, password: senha, database: configuracaoRuntime.banco });
+    await admin.connect();
+    try {
+      const confirmado = await lerMarcadorBanco(admin);
+      if (confirmado.banco !== alvo.banco || confirmado.marcador !== esperado) {
+        throw new Error('Conexao administrativa recusada: marca divergente apos conectar.');
+      }
+    } catch (erro) {
+      // R4-681-06: a sessao administrativa nunca fica aberta se a propria verificacao falhar.
+      await admin.end().catch(() => undefined);
+      throw erro;
+    }
+    return admin;
+  }
+
+  type ResultadoScript = { numeros: Record<string, number>; linhas: Record<string, unknown>[] };
+  async function executarScriptLgpd(conexao: Client, nome: string, prefixo: string, variaveis: Record<string, string> = {}): Promise<ResultadoScript> {
+    // Mesmo arquivo do runbook, sem os metacomandos do psql; variaveis psql (:'nome') viram literais sinteticos.
+    let sql = readFileSync(join(__dirname, '../../../../scripts/lgpd', nome), 'utf8')
+      .split('\n').filter((linha) => !linha.startsWith('\\')).join('\n');
+    for (const [chave, valor] of Object.entries(variaveis)) sql = sql.split(`:'${chave}'`).join(`'${valor.replace(/'/g, "''")}'`);
+    const avisos: string[] = [];
+    const ouvir = (m: { message?: string }) => { avisos.push(String(m.message ?? '')); };
+    conexao.on('notice', ouvir);
+    let resultado: unknown;
+    try { resultado = await conexao.query(sql); } finally { conexao.removeListener('notice', ouvir); }
+    const linha = avisos.find((a) => a.startsWith(prefixo));
+    if (!linha) throw new Error('Script sem linha de resultado.');
+    const blocos = (Array.isArray(resultado) ? resultado : [resultado]) as { rows?: Record<string, unknown>[] }[];
+    return {
+      numeros: Object.fromEntries([...linha.matchAll(/(\w+)=(\d+)/g)].map(([, k, v]) => [k, Number(v)])),
+      linhas: blocos.flatMap((b) => b.rows ?? [])
+    };
+  }
+
+  it('CV-01 scripts de residuos e listagem de tombstones: owner sem SUPERUSER/BYPASSRLS sob FORCE RLS, todos os tenants, inventario vazio aborta', async () => {
+    if (!cliente || !configuracaoRuntime) throw new Error('Banco descartavel indisponivel.');
+    const runtime = configuracaoRuntime;
+    // Nomes unicos por execucao: o caso so remove o que ele mesmo criou.
+    const sufixo = randomUUID().replace(/-/g, '').slice(0, 12);
+    const roleDono = `cv01_dono_prova_${sufixo}`;
+    const senhaDono = `cv01_dono_prova_sintetica_${sufixo}`;
+    const bancoVazio = `cv01_prova_vazio_${sufixo}`;
+    let roleCriada = false;
+    let bancoVazioCriado = false;
+    const tabelas = ['tenants', 'pacientes', 'tombstones_exclusao_lgpd'];
+    const admin = await abrirAdministracaoDescartavel();
+    let donosOriginais: { relname: string; dono: string }[] = [];
+    const trocadas: string[] = [];
+    let erroDoCaso: unknown;
+    const conexoes: Client[] = [];
+    const conectarComoDono = async (banco: string) => {
+      const c = new Client({ host: runtime.host, port: runtime.porta, user: roleDono, password: senhaDono, database: banco });
+      await c.connect(); conexoes.push(c); return c;
+    };
+    try {
+      await admin.query(`create role ${roleDono} login password '${senhaDono}' nosuperuser nocreatedb nocreaterole nobypassrls`);
+      roleCriada = true;
+      await admin.query(`grant connect on database ${runtime.banco} to ${roleDono}`);
+      await admin.query(`grant usage on schema public to ${roleDono}`);
+      await admin.query(`grant select, insert, update, delete on all tables in schema public to ${roleDono}`);
+      donosOriginais = (await admin.query<{ relname: string; dono: string }>(
+        `select relname, pg_get_userbyid(relowner) as dono from pg_class
+          where relnamespace = 'public'::regnamespace and relname = any($1) order by relname`, [tabelas])).rows;
+      expect(donosOriginais.map((d) => d.relname)).toEqual([...tabelas].sort());
+      for (const tabela of tabelas) {
+        await admin.query(`alter table ${tabela} owner to ${roleDono}`);
+        trocadas.push(tabela);
+      }
+
+      // Pre-condicoes da prova: dona das tabelas, sem SUPERUSER, sem BYPASSRLS, com RLS forcada.
+      const perfil = (await admin.query(`select rolsuper, rolbypassrls from pg_roles where rolname = $1`, [roleDono])).rows[0];
+      expect(perfil).toEqual({ rolsuper: false, rolbypassrls: false });
+      const rls = (await admin.query(
+        `select relname, relrowsecurity, relforcerowsecurity, pg_get_userbyid(relowner) as dono from pg_class
+          where relnamespace = 'public'::regnamespace and relname = any($1) order by relname`,
+        [['pacientes', 'tombstones_exclusao_lgpd']])).rows;
+      expect(rls).toEqual([
+        { relname: 'pacientes', relrowsecurity: true, relforcerowsecurity: true, dono: roleDono },
+        { relname: 'tombstones_exclusao_lgpd', relrowsecurity: true, relforcerowsecurity: true, dono: roleDono }
+      ]);
+      const dono = await conectarComoDono(runtime.banco);
+
+      // Fixtures sinteticas gravadas pela role runtime como antes da #680: DELETED com residuo em A e em B; controles
+      // ACTIVE, ARCHIVED, RETENTION_HELD e DELETION_PENDING com dados que nao podem mudar.
+      const inserir = async (tenant: string, profissional: string, status: string, extra = '') => {
+        await comoTenant(tenant);
+        return (await cliente!.query<{ id: string }>(
+          `insert into pacientes(tenant_id,profissional_responsavel_id,nome_criptografado,contato_criptografado,data_nascimento,referencia_externa,
+             status_ciclo_vida,retention_reason,retention_until,deleted_at)
+           values ($1,$2,$3,$4,'1990-01-01',$5,$6,'prontuario_clinico_20_anos','2040-01-01T00:00:00Z',${extra || 'null'}) returning id`,
+          [tenant, profissional, Buffer.from('cv01-script-nome'), Buffer.from('cv01-script-contato'), `cv01-script-${randomUUID()}`, status])).rows[0].id;
+      };
+      const sujaA = await inserir(tenantA, profissionalIdTenantA, 'DELETED', 'now()');
+      const sujaB = await inserir(tenantB, profissionalIdTenantB, 'DELETED', 'now()');
+      const controles = {
+        ativa: await inserir(tenantA, profissionalIdTenantA, 'ACTIVE'),
+        arquivada: await inserir(tenantA, profissionalIdTenantA, 'ARCHIVED'),
+        retida: await inserir(tenantA, profissionalIdTenantA, 'RETENTION_HELD'),
+        pendente: await inserir(tenantB, profissionalIdTenantB, 'DELETION_PENDING')
+      };
+      const tenantDe: Record<string, string> = { ativa: tenantA, arquivada: tenantA, retida: tenantA, pendente: tenantB };
+      const colunas = 'status_ciclo_vida,contato_criptografado,data_nascimento,referencia_externa,retention_reason,retention_until,deleted_at,nome_criptografado';
+      const ler = async (tenant: string, id: string) => { await comoTenant(tenant); return (await cliente!.query(`select ${colunas} from pacientes where id=$1`, [id])).rows[0]; };
+      const antes = { sujaA: await ler(tenantA, sujaA), sujaB: await ler(tenantB, sujaB) };
+      // Sequencial: as leituras dividem a conexao runtime e o app.tenant_id de sessao.
+      const antesControles: Record<string, unknown> = {};
+      for (const [k, id] of Object.entries(controles)) antesControles[k] = await ler(tenantDe[k], id);
+      expect(antes.sujaA.contato_criptografado).not.toBeNull();
+
+      // Tombstones posteriores a um ponto no tempo, em A e em B.
+      const desde = (await admin.query<{ agora: string }>(`select (clock_timestamp() - interval '1 second')::text as agora`)).rows[0].agora;
+      for (const [tenant, id] of [[tenantA, sujaA], [tenantB, sujaB]] as const) {
+        await comoTenant(tenant);
+        await cliente.query(`insert into tombstones_exclusao_lgpd (tenant_id, tabela, registro_id, motivo) values ($1,'pacientes',$2,'lgpd_solicitacao_eliminacao')`, [tenant, id]);
+      }
+      // R4-681-03: o SELECT direto do owner sem contexto nao enxerga nada; a listagem por tenant enxerga A e B.
+      expect((await dono.query(`select count(*)::int as total from tombstones_exclusao_lgpd where registro_id = any($1)`, [[sujaA, sujaB]])).rows[0].total).toBe(0);
+      expect((await dono.query(`select count(*)::int as total from pacientes where id = any($1)`, [[sujaA, sujaB]])).rows[0].total).toBe(0);
+      const listagem = await executarScriptLgpd(dono, 'listar-tombstones-desde.sql', 'tombstones_listagem', { desde });
+      expect(listagem.numeros.tenants_existentes).toBeGreaterThan(0);
+      expect(listagem.numeros.tenants_verificados).toBe(listagem.numeros.tenants_existentes);
+      expect(listagem.numeros.tombstones_pendentes).toBeGreaterThanOrEqual(2);
+      expect(listagem.linhas).toEqual(expect.arrayContaining([
+        expect.objectContaining({ tenant_id: tenantA, tabela: 'pacientes', registro_id: sujaA }),
+        expect.objectContaining({ tenant_id: tenantB, tabela: 'pacientes', registro_id: sujaB })
+      ]));
+
+      const contagem = await executarScriptLgpd(dono, 'cv01-contar-residuos-eliminacao.sql', 'cv01_contagem');
+      expect(contagem.numeros.tenants_existentes).toBeGreaterThan(0);
+      expect(contagem.numeros.tenants_verificados).toBe(contagem.numeros.tenants_existentes);
+      expect(contagem.numeros.fichas_com_residuo).toBeGreaterThanOrEqual(2);
+      expect(contagem.numeros.tenants_afetados).toBeGreaterThanOrEqual(2);
+      // A contagem e somente leitura.
+      expect(await ler(tenantA, sujaA)).toEqual(antes.sujaA);
+      expect(await ler(tenantB, sujaB)).toEqual(antes.sujaB);
+
+      const limpeza = await executarScriptLgpd(dono, 'cv01-limpar-residuos-eliminacao.sql', 'cv01_limpeza');
+      expect(limpeza.numeros.tenants_existentes).toBe(contagem.numeros.tenants_existentes);
+      expect(limpeza.numeros.tenants_percorridos).toBe(limpeza.numeros.tenants_existentes);
+      expect(limpeza.numeros.fichas_limpas).toBe(contagem.numeros.fichas_com_residuo);
+      for (const [tenant, id, original] of [[tenantA, sujaA, antes.sujaA], [tenantB, sujaB, antes.sujaB]] as const) {
+        const depois = await ler(tenant, id);
+        expect(depois).toMatchObject({ status_ciclo_vida: 'DELETED', contato_criptografado: null, data_nascimento: null, referencia_externa: null, retention_reason: null, retention_until: null });
+        expect(depois.deleted_at).toEqual(original.deleted_at);
+        expect(depois.nome_criptografado).toEqual(original.nome_criptografado);
+      }
+      for (const [k, id] of Object.entries(controles)) expect(await ler(tenantDe[k], id)).toEqual(antesControles[k]);
+
+      expect((await executarScriptLgpd(dono, 'cv01-contar-residuos-eliminacao.sql', 'cv01_contagem')).numeros).toMatchObject({ fichas_com_residuo: 0, tenants_afetados: 0 });
+      expect((await executarScriptLgpd(dono, 'cv01-limpar-residuos-eliminacao.sql', 'cv01_limpeza')).numeros).toMatchObject({ fichas_limpas: 0 });
+      // A role runtime nao enxerga outros tenants.
+      await comoTenant(tenantA);
+      expect((await cliente.query('select id from pacientes where id=$1', [sujaB])).rows).toHaveLength(0);
+
+      // R4-681-02: alvo sem tenants nao produz linha de sucesso; os tres scripts abortam.
+      await admin.query(`create database ${bancoVazio} owner ${roleDono}`);
+      bancoVazioCriado = true;
+      const vazio = await conectarComoDono(bancoVazio);
+      await vazio.query(`
+        create table tenants (id uuid primary key);
+        create table pacientes (id uuid primary key, tenant_id uuid not null, status_ciclo_vida varchar(30) not null,
+          contato_criptografado bytea, data_nascimento date, referencia_externa varchar(180), retention_reason varchar(60), retention_until timestamptz);
+        create table tombstones_exclusao_lgpd (id uuid primary key, tenant_id uuid not null, tabela varchar(80) not null,
+          registro_id uuid not null, motivo varchar(60) not null, excluido_em timestamptz not null);
+        alter table pacientes enable row level security; alter table pacientes force row level security;
+        alter table tombstones_exclusao_lgpd enable row level security; alter table tombstones_exclusao_lgpd force row level security;`);
+      await expect(executarScriptLgpd(vazio, 'cv01-contar-residuos-eliminacao.sql', 'cv01_contagem')).rejects.toThrow('nenhum tenant no alvo');
+      await vazio.query('rollback');
+      await expect(executarScriptLgpd(vazio, 'cv01-limpar-residuos-eliminacao.sql', 'cv01_limpeza')).rejects.toThrow('nenhum tenant no alvo');
+      await vazio.query('rollback');
+      await expect(executarScriptLgpd(vazio, 'listar-tombstones-desde.sql', 'tombstones_listagem', { desde })).rejects.toThrow('nenhum tenant no alvo');
+      await vazio.query('rollback');
+    } catch (erro) {
+      erroDoCaso = erro;
+      throw erro;
+    } finally {
+      // Cada etapa roda mesmo se outra falhar; as falhas sao reunidas e relancadas no fim.
+      const falhas: unknown[] = [];
+      for (const c of conexoes) await c.end().catch((erro: unknown) => falhas.push(erro));
+      const tentar = async (sql: string) => { try { await admin.query(sql); } catch (erro) { falhas.push(erro); } };
+      for (const { relname, dono } of donosOriginais) {
+        if (trocadas.includes(relname)) await tentar(`alter table ${relname} owner to "${dono.replace(/"/g, '""')}"`);
+      }
+      if (bancoVazioCriado) await tentar(`drop database ${bancoVazio}`);
+      if (roleCriada) {
+        await tentar(`revoke all on all tables in schema public from ${roleDono}`);
+        await tentar(`revoke usage on schema public from ${roleDono}`);
+        await tentar(`revoke connect on database ${runtime.banco} from ${roleDono}`);
+        // Sem `drop owned`: se a propriedade nao tiver voltado, o drop falha alto em vez de apagar tabelas.
+        await tentar(`drop role ${roleDono}`);
+      }
+      await admin.end().catch((erro: unknown) => falhas.push(erro));
+      // R4-681-06: o erro do caso vem primeiro e nunca e substituido pelas falhas da limpeza.
+      if (falhas.length > 0) {
+        throw new AggregateError(erroDoCaso === undefined ? falhas : [erroDoCaso, ...falhas],
+          erroDoCaso === undefined ? 'Limpeza do caso CV-01 incompleta no banco descartavel.'
+            : 'Caso CV-01 falhou e a limpeza do banco descartavel ficou incompleta (erro do caso no indice 0).');
+      }
+    }
+  }, 120000);
 
 });
