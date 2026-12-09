@@ -4,6 +4,7 @@ import { conferenciaPortalDisponivel } from '../../modulos/planos-alimentares/ap
 import { porcionarReceita } from '../../modulos/planos-alimentares/dominio/porcionamento-receita';
 import { ServicoEquivalenciasPlano } from '../../modulos/planos-alimentares/aplicacao/servico-equivalencias-plano';
 import { ServicoRegistrosAnaliseFactual } from '../../modulos/planos-alimentares/aplicacao/servico-registros-analise-factual';
+import { RegistroAnaliseFactualOrm } from '../../modulos/planos-alimentares/infraestrutura/registro-analise-factual.orm';
 import { ServicoPreferenciasEquivalencia } from '../../modulos/planos-alimentares/aplicacao/servico-preferencias-equivalencia';
 import { PREFERENCIAS_EQUIVALENCIA_PADRAO } from '../../modulos/planos-alimentares/dominio/preferencias-equivalencia';
 import { ServicoGruposSubstituicoes } from '../../modulos/planos-alimentares/aplicacao/servico-grupos-substituicoes';
@@ -288,6 +289,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       synchronize: false,
       logging: false,
       entities: [
+        // Ciclo de vida A (revisão Codex R4-679-01): o cenário lê registros factuais pela fonte runtime.
+        RegistroAnaliseFactualOrm,
         ReceitaNutricionalOrm,
         PerfilCadastroPacienteOrm,
         PacienteOrm,
@@ -5974,7 +5977,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(equivalencias.prever(tenantA,c.pacienteId,c.planoId,c.usuario,pedido)).rejects.toThrow('O rascunho mudou');
     await expect(portal.listarPlanosAlimentares(tenantA,usuarioPortal,{pagina:1,limite:10})).resolves.toMatchObject({total:1});
     await expect(portal.obterPlanoAlimentar(tenantA,usuarioPortal,c.planoId)).resolves.toMatchObject({id:c.planoId});
-    await expect(portal.obterResumoPortal(tenantA,usuarioPortal)).resolves.toBeDefined();
+    // O resumo positivo lê famílias de CV-02 (agenda, tarefas, materiais, diário) fora desta fonte runtime; ele fica no teste
+    // de unidade. A recusa em DELETED abaixo para na consulta da ficha e roda aqui.
 
     // Eliminada: nenhum caminho FOOD06 da equipe ou do portal alcança a ficha, e nada muda no banco.
     await estado('DELETED');

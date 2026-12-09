@@ -49,3 +49,15 @@ migration nem mudança de contrato HTTP.
 
 Revert da PR. A mudança só adiciona predicados de leitura e não grava dados, então o rollback não deixa estado
 persistente para trás.
+
+## Revisão Codex R4 (2026-12-09): achado P2 da prova
+
+O primeiro HEAD (`bcdd995c`) foi reprovado só pela prova PostgreSQL. A inspeção estática do delta de produção passou nas
+propriedades 1 a 6, 8 e 9.
+
+- **R4-679-01.** A fonte runtime da suíte de RLS não registrava `RegistroAnaliseFactualOrm`, e `factual.listar` falhava
+  com `EntityMetadataNotFoundError` antes das recusas. A entidade foi registrada.
+- **Resumo do portal.** O caso positivo do resumo lê famílias de CV-02 (agenda, envio de questionários, tarefas,
+  materiais e diário rápido) que não estão na fonte runtime. Por isso, o resumo positivo fica no teste de unidade.
+  No PostgreSQL fica só a recusa em `DELETED`, que para na consulta da ficha e depende apenas de `PacienteOrm`. O controle
+  positivo do portal no banco continua sendo feito por lista e detalhe em `RETENTION_HELD`.
