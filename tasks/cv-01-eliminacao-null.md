@@ -93,3 +93,20 @@ Reprovada no HEAD `065edc51` com três P2. Correções no HEAD seguinte:
   - o `SELECT` direto devolve 0 tombstones e a listagem devolve 2 (A e B), excluindo o anterior ao ponto no tempo;
   - o executor do teste, com o cliente `pg`, devolve números e linhas iguais aos do `psql`.
 - `validar-documentacao.ps1` falha igual na base e no HEAD (checklist da Fase 321). É preexistente e fica fora desta PR.
+
+### Re-revisão Codex R4 da PR #681 (2026-12-09)
+
+Reprovada no HEAD `01b7485a`: R4-681-01/02/03 resolvidos, CI verde nos dois modos de PostgreSQL, dois achados novos.
+Correções no HEAD seguinte:
+
+- **R4-681-04 (P2).** Fora do Testcontainers, a conexão administrativa aceitava qualquer destino configurado. Agora o
+  destino é validado pela conexão runtime **antes** de conectar como administrador e conferido de novo depois:
+  - Testcontainers: a marca `descartavel-testcontainers-<uuid>` é gravada pelo próprio harness em
+    `comment on database`;
+  - CI: exige `GITHUB_ACTIONS=true`, host local e a marca `descartavel-ci-<run>-<tentativa>`, gravada pelo passo de
+    provisionamento do workflow.
+
+  Role e banco vazio têm nomes únicos por execução e o caso só remove o que criou, sem `drop ... if exists`. No
+  `finally`, cada restauração e cada revogação rodam mesmo se outra falhar; as falhas são reunidas num `AggregateError`.
+- **R4-681-05 (P3).** O NOTICE da limpeza passou a emitir `tenants_existentes`. O teste confere esse número contra a
+  contagem e contra `tenants_percorridos`. O runbook cita os campos da limpeza.

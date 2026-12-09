@@ -213,8 +213,8 @@ Antes de promover qualquer banco restaurado como fonte de producao:
      a contagem registrada batendo com `M`;
    - ultima contagem do passo 5 com `fichas_com_residuo=0`;
    - nas tres saidas (`tombstones_listagem`, `cv01_contagem` e, se houve,
-     `cv01_limpeza`), `tenants_verificados` (ou `tenants_percorridos`) igual a
-     `tenants_existentes` **e maior que zero**, conferido com o inventario de
+     `cv01_limpeza`), `tenants_verificados` (na limpeza, `tenants_percorridos`)
+     igual a `tenants_existentes` **e maior que zero**, conferido com o inventario de
      tenants esperado no alvo (por exemplo, o do manifesto do backup). Um
      alvo sem tenants nao prova nada: os scripts abortam nesse caso, e um
      `0` registrado a mao nunca promove.

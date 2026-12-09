@@ -237,6 +237,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
   let cliente: Client | undefined;
   let container: StartedTestContainer | undefined;
   let fonteDadosAdministrativa: DataSource | undefined;
+  // R4-681-04: marca do banco descartavel criada pelo proprio harness (Testcontainers) ou pelo workflow (CI).
+  let marcadorBancoDescartavel: string | undefined;
   let fonteDadosRuntime: DataSource | undefined;
   let fonteDadosCatalogos: DataSource | undefined;
   let executorTenant: ExecutorTenant | undefined;
@@ -450,6 +452,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     } as DataSourceOptions);
     await fonteDadosAdministrativa.initialize();
     await fonteDadosAdministrativa.runMigrations({ transaction: 'all' });
+    marcadorBancoDescartavel = `descartavel-testcontainers-${randomUUID()}`;
+    await fonteDadosAdministrativa.query(`comment on database octaclin is '${marcadorBancoDescartavel}'`);
     await fonteDadosAdministrativa.query(`
       create role octaclin_rls_prova
         with login password 'octaclin_rls_prova_testcontainers'
@@ -6463,21 +6467,49 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
    * nunca pula. A propriedade de tenants, pacientes e tombstones_exclusao_lgpd passa para uma role de prova durante o
    * caso e volta ao owner original no finally.
    */
+  async function lerMarcadorBanco(conexao: Client): Promise<{ banco: string; marcador: string | null }> {
+    return (await conexao.query<{ banco: string; marcador: string | null }>(
+      `select current_database() as banco, shobj_description(d.oid, 'pg_database') as marcador
+         from pg_database d where d.datname = current_database()`)).rows[0];
+  }
+
+  /**
+   * R4-681-04: so conecta como administrador depois de provar, pela conexao runtime, que o destino e o banco
+   * descartavel deste job. Testcontainers: a marca foi gravada pelo proprio harness neste processo. CI: so com
+   * GITHUB_ACTIONS=true, host local e a marca `descartavel-ci-<run>-<tentativa>` gravada pelo passo de provisionamento
+   * do workflow. Qualquer divergencia falha antes de abrir a conexao administrativa.
+   */
   async function abrirAdministracaoDescartavel(): Promise<Client> {
-    if (!configuracaoRuntime) throw new Error('Conexao da prova RLS nao foi inicializada.');
+    if (!configuracaoRuntime || !cliente) throw new Error('Conexao da prova RLS nao foi inicializada.');
     let usuario: string | undefined;
     let senha: string | undefined;
+    let esperado: string | undefined;
     if (usarTestcontainers) {
       const opcoes = fonteDadosAdministrativa?.options as { username?: string; password?: string } | undefined;
       usuario = opcoes?.username;
       senha = typeof opcoes?.password === 'string' ? opcoes.password : undefined;
+      esperado = marcadorBancoDescartavel;
     } else {
+      const hostLocal = ['localhost', '127.0.0.1', '::1'].includes(configuracaoRuntime.host);
+      if (process.env.GITHUB_ACTIONS !== 'true' || !hostLocal || !process.env.GITHUB_RUN_ID || !process.env.GITHUB_RUN_ATTEMPT) {
+        throw new Error('Conexao administrativa recusada: fora do Testcontainers, so no service container local do CI.');
+      }
       usuario = process.env.RLS_PROVA_ADMIN_BANCO_USUARIO;
       senha = process.env.RLS_PROVA_ADMIN_BANCO_SENHA;
+      esperado = `descartavel-ci-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
     }
-    if (!usuario || !senha) throw new Error('Conexao administrativa do banco descartavel nao configurada (RLS_PROVA_ADMIN_BANCO_*).');
+    if (!usuario || !senha || !esperado) throw new Error('Conexao administrativa do banco descartavel nao configurada.');
+    const alvo = await lerMarcadorBanco(cliente);
+    if (alvo.banco !== configuracaoRuntime.banco || alvo.marcador !== esperado) {
+      throw new Error('Conexao administrativa recusada: o destino nao tem a marca do banco descartavel deste job.');
+    }
     const admin = new Client({ host: configuracaoRuntime.host, port: configuracaoRuntime.porta, user: usuario, password: senha, database: configuracaoRuntime.banco });
     await admin.connect();
+    const confirmado = await lerMarcadorBanco(admin);
+    if (confirmado.banco !== alvo.banco || confirmado.marcador !== esperado) {
+      await admin.end();
+      throw new Error('Conexao administrativa recusada: marca divergente apos conectar.');
+    }
     return admin;
   }
 
@@ -6504,21 +6536,25 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
   it('CV-01 scripts de residuos e listagem de tombstones: owner sem SUPERUSER/BYPASSRLS sob FORCE RLS, todos os tenants, inventario vazio aborta', async () => {
     if (!cliente || !configuracaoRuntime) throw new Error('Banco descartavel indisponivel.');
     const runtime = configuracaoRuntime;
-    const roleDono = 'cv01_dono_prova';
-    const senhaDono = 'cv01_dono_prova_sintetica';
-    const bancoVazio = 'cv01_prova_inventario_vazio';
+    // Nomes unicos por execucao: o caso so remove o que ele mesmo criou.
+    const sufixo = randomUUID().replace(/-/g, '').slice(0, 12);
+    const roleDono = `cv01_dono_prova_${sufixo}`;
+    const senhaDono = `cv01_dono_prova_sintetica_${sufixo}`;
+    const bancoVazio = `cv01_prova_vazio_${sufixo}`;
+    let roleCriada = false;
+    let bancoVazioCriado = false;
     const tabelas = ['tenants', 'pacientes', 'tombstones_exclusao_lgpd'];
     const admin = await abrirAdministracaoDescartavel();
     let donosOriginais: { relname: string; dono: string }[] = [];
+    const trocadas: string[] = [];
     const conexoes: Client[] = [];
     const conectarComoDono = async (banco: string) => {
       const c = new Client({ host: runtime.host, port: runtime.porta, user: roleDono, password: senhaDono, database: banco });
       await c.connect(); conexoes.push(c); return c;
     };
     try {
-      await admin.query(`drop database if exists ${bancoVazio}`);
-      await admin.query(`drop role if exists ${roleDono}`);
       await admin.query(`create role ${roleDono} login password '${senhaDono}' nosuperuser nocreatedb nocreaterole nobypassrls`);
+      roleCriada = true;
       await admin.query(`grant connect on database ${runtime.banco} to ${roleDono}`);
       await admin.query(`grant usage on schema public to ${roleDono}`);
       await admin.query(`grant select, insert, update, delete on all tables in schema public to ${roleDono}`);
@@ -6526,7 +6562,10 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
         `select relname, pg_get_userbyid(relowner) as dono from pg_class
           where relnamespace = 'public'::regnamespace and relname = any($1) order by relname`, [tabelas])).rows;
       expect(donosOriginais.map((d) => d.relname)).toEqual([...tabelas].sort());
-      for (const tabela of tabelas) await admin.query(`alter table ${tabela} owner to ${roleDono}`);
+      for (const tabela of tabelas) {
+        await admin.query(`alter table ${tabela} owner to ${roleDono}`);
+        trocadas.push(tabela);
+      }
 
       // Pre-condicoes da prova: dona das tabelas, sem SUPERUSER, sem BYPASSRLS, com RLS forcada.
       const perfil = (await admin.query(`select rolsuper, rolbypassrls from pg_roles where rolname = $1`, [roleDono])).rows[0];
@@ -6596,7 +6635,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       expect(await ler(tenantB, sujaB)).toEqual(antes.sujaB);
 
       const limpeza = await executarScriptLgpd(dono, 'cv01-limpar-residuos-eliminacao.sql', 'cv01_limpeza');
-      expect(limpeza.numeros.tenants_percorridos).toBe(contagem.numeros.tenants_existentes);
+      expect(limpeza.numeros.tenants_existentes).toBe(contagem.numeros.tenants_existentes);
+      expect(limpeza.numeros.tenants_percorridos).toBe(limpeza.numeros.tenants_existentes);
       expect(limpeza.numeros.fichas_limpas).toBe(contagem.numeros.fichas_com_residuo);
       for (const [tenant, id, original] of [[tenantA, sujaA, antes.sujaA], [tenantB, sujaB, antes.sujaB]] as const) {
         const depois = await ler(tenant, id);
@@ -6614,6 +6654,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
 
       // R4-681-02: alvo sem tenants nao produz linha de sucesso; os tres scripts abortam.
       await admin.query(`create database ${bancoVazio} owner ${roleDono}`);
+      bancoVazioCriado = true;
       const vazio = await conectarComoDono(bancoVazio);
       await vazio.query(`
         create table tenants (id uuid primary key);
@@ -6631,15 +6672,22 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       await vazio.query('rollback');
     } finally {
       for (const c of conexoes) await c.end().catch(() => undefined);
-      try {
-        for (const { relname, dono } of donosOriginais) await admin.query(`alter table ${relname} owner to "${dono.replace(/"/g, '""')}"`);
-        await admin.query(`drop database if exists ${bancoVazio}`);
-        await admin.query(`revoke all on all tables in schema public from ${roleDono}`);
-        await admin.query(`revoke usage on schema public from ${roleDono}`);
-        await admin.query(`revoke connect on database ${runtime.banco} from ${roleDono}`);
+      // Cada etapa roda mesmo se outra falhar; as falhas sao reunidas e relancadas no fim.
+      const falhas: unknown[] = [];
+      const tentar = async (sql: string) => { try { await admin.query(sql); } catch (erro) { falhas.push(erro); } };
+      for (const { relname, dono } of donosOriginais) {
+        if (trocadas.includes(relname)) await tentar(`alter table ${relname} owner to "${dono.replace(/"/g, '""')}"`);
+      }
+      if (bancoVazioCriado) await tentar(`drop database ${bancoVazio}`);
+      if (roleCriada) {
+        await tentar(`revoke all on all tables in schema public from ${roleDono}`);
+        await tentar(`revoke usage on schema public from ${roleDono}`);
+        await tentar(`revoke connect on database ${runtime.banco} from ${roleDono}`);
         // Sem `drop owned`: se a propriedade nao tiver voltado, o drop falha alto em vez de apagar tabelas.
-        await admin.query(`drop role if exists ${roleDono}`);
-      } finally { await admin.end(); }
+        await tentar(`drop role ${roleDono}`);
+      }
+      await admin.end().catch((erro: unknown) => falhas.push(erro));
+      if (falhas.length > 0) throw new AggregateError(falhas, 'Limpeza do caso CV-01 incompleta no banco descartavel.');
     }
   }, 120000);
 

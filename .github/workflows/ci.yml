@@ -211,12 +211,14 @@ jobs:
         env:
           PGPASSWORD: octaclin_local
         run: |
-          psql -h localhost -U octaclin -d octaclin -v ON_ERROR_STOP=1 <<'SQL'
+          # Marca o banco como descartavel deste job (R4-681-04); o caso CV-01 so usa a conexao administrativa com ela.
+          psql -h localhost -U octaclin -d octaclin -v ON_ERROR_STOP=1 -v marcador="descartavel-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" <<'SQL'
             drop role if exists octaclin_rls_prova;
             create role octaclin_rls_prova with login password 'octaclin_rls_prova_ci' nosuperuser nocreatedb nocreaterole nobypassrls;
             grant connect on database octaclin to octaclin_rls_prova;
             grant usage on schema public to octaclin_rls_prova;
             grant select, insert, update, delete on all tables in schema public to octaclin_rls_prova;
+            comment on database octaclin is :'marcador';
           SQL
 
       - name: Suite completa

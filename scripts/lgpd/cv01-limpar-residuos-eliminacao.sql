@@ -59,7 +59,7 @@ begin
   if v_tenants <> v_existentes then
     raise exception 'cv01_limpeza abortada: tenants percorridos divergem dos existentes';
   end if;
-  raise notice 'cv01_limpeza tenants_percorridos=% fichas_limpas=%', v_tenants, v_limpas;
+  raise notice 'cv01_limpeza tenants_existentes=% tenants_percorridos=% fichas_limpas=%', v_existentes, v_tenants, v_limpas;
 end
 $cv01$;
 
