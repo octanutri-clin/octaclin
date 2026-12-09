@@ -44,7 +44,7 @@ describe('início da análise', () => {
   it('passa de criada para em_analise com CAS, autorização na transação e auditoria sem conteúdo', async () => {
     const c = preparar('criada');
     await expect(c.servico.iniciarAnalise(ator as never, PACIENTE, SOLICITACAO, 2)).resolves.toEqual({ id: SOLICITACAO, revisao: 3, estado: 'em_analise' });
-    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, PACIENTE);
+    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, PACIENTE, 'escrita_clinica');
     expect(c.repo.update).toHaveBeenCalledWith(expect.objectContaining({ id: SOLICITACAO, tenantId: TENANT, pacienteId: PACIENTE, revisao: 2, estado: 'criada' }),
       expect.objectContaining({ estado: 'em_analise', revisao: 3 }));
     expect(registrarAuditoriaNaTransacao).toHaveBeenCalledWith(c.g, expect.objectContaining({ acao: 'restricoes.solicitacao_iniciar_analise', metadados: {} }));

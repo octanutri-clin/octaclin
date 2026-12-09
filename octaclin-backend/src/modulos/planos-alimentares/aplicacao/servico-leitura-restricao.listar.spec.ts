@@ -54,7 +54,7 @@ describe('listar restrições (P3-0a)', () => {
   it('profissional com a concessão vê todas as do paciente, com projeção mínima e uma auditoria', async () => {
     const c = preparar([linha(1), linha(2, { origem: 'declaracao_paciente' })]);
     const r = await c.servico.listar(profissional as never, paciente) as { escopo: string; itens: Array<Record<string, unknown>> };
-    expect(autorizarPendenciaRestricao).toHaveBeenCalledWith(c.g, profissional, paciente);
+    expect(autorizarPendenciaRestricao).toHaveBeenCalledWith(c.g, profissional, paciente, 'leitura');
     expect(c.concessoes.exigir).toHaveBeenCalledWith(profissional.tenantId, profissional.usuarioId, 'restricoes.confirmar', c.g);
     expect(c.restricoes.find).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId: profissional.tenantId, pacienteId: paciente } }));
     expect(r.escopo).toBe('completo');
@@ -127,7 +127,7 @@ describe('consultar avaliação (P3-0a)', () => {
   it('com a concessão devolve situação, revisão e vencimento, sem quem confirmou', async () => {
     const c = preparar();
     const r = await c.servico.consultarAvaliacao(profissional as never, paciente);
-    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), profissional, paciente);
+    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), profissional, paciente, 'leitura');
     expect(exigirHistoricoConsistente).toHaveBeenCalled();
     expect(r).toEqual({ avaliacao: { id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', revisao: 3, situacao: 'restricoes_registradas',
       confirmadoEm: '2026-09-12T10:00:00.000Z', venceEm: '2027-03-11T10:00:00.000Z', ultimaReconfirmacaoGeral: null } });

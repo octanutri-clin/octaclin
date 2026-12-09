@@ -102,7 +102,7 @@ export class ConferenciaRestricoesPublicacao {
     pacienteId = pacienteId.toLowerCase();
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      if (await autorizarPendenciaRestricao(g, usuario, pacienteId) !== 'profissional') throw new ForbiddenException('Operação não autorizada.');
+      if (await autorizarPendenciaRestricao(g, usuario, pacienteId, 'leitura') !== 'profissional') throw new ForbiddenException('Operação não autorizada.');
       const conferencia = await this.ler(g, usuario, pacienteId);
       await registrarAuditoriaNaTransacao(g, { tenantId: usuario.tenantId, usuarioId: usuario.usuarioId,
         acao: 'restricoes.conferencia_consultar', recursoTipo: 'paciente', recursoId: pacienteId, metadados: {} });

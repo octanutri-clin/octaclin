@@ -63,7 +63,7 @@ describe('ServicoVinculosRepresentacao (P2d-3a)', () => {
       .resolves.toEqual({ id: vinculoId, representanteUsuarioId: representante, tipoVerificacao: 'presencial', verificadoEm: new Date(0), identificacao: MASCARADO });
     expect(c.usuario.findOne.mock.invocationCallOrder[0]).toBeLessThan(c.autorizar.mock.invocationCallOrder[0]);
     expect(c.usuario.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
-    expect(c.autorizar).toHaveBeenCalledWith(c.g, expect.objectContaining({ usuarioId: ator, tenantId: tenant }), pacienteId);
+    expect(c.autorizar).toHaveBeenCalledWith(c.g, expect.objectContaining({ usuarioId: ator, tenantId: tenant }), pacienteId, 'leitura');
     expect(c.query.mock.calls.find(([sql]) => sql.includes('insert into vinculos'))?.[1]).toEqual([tenant, pacienteId, representante, ator, 'presencial']);
   });
   it('colaborador delegado também registra (prova delegada pela autorização da equipe)', async () => {
@@ -196,7 +196,7 @@ describe('ServicoVinculosRepresentacao — pessoas (P3-0b)', () => {
     await expect(c.s.buscarCandidato(profissional, pacienteId, '  Helena.Souza@Example.TEST ')).resolves
       .toEqual({ candidato: { usuarioId: representante, identificacao: MASCARADO } });
     expect(c.usuario.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId: tenant, emailHash: 'h:helena.souza@example.test' } }));
-    expect(c.autorizar).toHaveBeenCalledWith(c.g, expect.objectContaining({ usuarioId: ator }), pacienteId);
+    expect(c.autorizar).toHaveBeenCalledWith(c.g, expect.objectContaining({ usuarioId: ator }), pacienteId, 'leitura');
     expect(c.auditoria.create).toHaveBeenCalledWith(expect.objectContaining({ acao: 'representacao.candidato.buscar', recursoId: pacienteId, metadados: {} }));
     expect(JSON.stringify([c.auditoria.create.mock.calls, c.protecao.consumirTentativa.mock.calls])).not.toMatch(/helena|example/i);
   });

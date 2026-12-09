@@ -926,7 +926,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     };
     const concessoes = new ServicoConcessoesPermissao(executorTenant);
     const pendencia = (paciente: string) => executorTenant!.executar(tenantP2, g =>
-      autorizarPendenciaRestricao(g, usuario, paciente));
+      autorizarPendenciaRestricao(g, usuario, paciente, 'escrita_clinica'));
     await expect(pendencia(dados.pacienteId)).resolves.toBe('profissional');
     await expect(pendencia(outro.pacienteId)).rejects.toMatchObject({ status: 403 });
     await expect(pendencia(pacienteIdTenantB)).rejects.toMatchObject({ status: 403 });
@@ -987,7 +987,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect((await cliente.query('select count(*)::int n from restricoes_pacientes where tenant_id=$1 and autor_usuario_id=$2 and chave_criacao=$3',
       [tenantP2, dados.usuarioId, chaveConcorrente])).rows).toEqual([{ n: 1 }]);
     const conferir = (paciente: string) => executorTenant!.executar(tenantP2, g =>
-      autorizarRestricaoClinica(g, concessoes, usuario, paciente));
+      autorizarRestricaoClinica(g, concessoes, usuario, paciente, 'escrita_clinica'));
     await expect(conferir(dados.pacienteId)).rejects.toMatchObject({ status: 403 });
     const reconfirmarSemConcessao = new ServicoReconfirmacaoRestricao(executorTenant, crypto, concessoes);
     await expect(new ServicoLeituraRestricao(executorTenant, crypto, concessoes).consultar(usuario, dados.pacienteId, pendenteId))
@@ -1879,7 +1879,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
         await g.query("set local statement_timeout = '12s'");
         const pid = await g.query('select pg_backend_pid()::int as pid');
         if (primeiro === 'ausencia') {
-          await autorizarRestricaoClinica(g, concessoes, usuario, caso.paciente);
+          await autorizarRestricaoClinica(g, concessoes, usuario, caso.paciente, 'escrita_clinica');
           avisarEscritor(pid[0].pid as number); await espera;
           return fn(g);
         }
@@ -2536,7 +2536,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const aguardandoPaciente = new Promise<void>(resolve => { liberarPaciente = resolve; });
     const pacienteBloqueado = new Promise<void>(resolve => { avisarPaciente = resolve; });
     const detentor = executorTenant.executar(tenantP2, async g => {
-      await autorizarRestricaoClinica(g, concessoes, usuario, dados.pacienteId);
+      await autorizarRestricaoClinica(g, concessoes, usuario, dados.pacienteId, 'escrita_clinica');
       avisarPaciente();
       await aguardandoPaciente;
     });
@@ -3055,7 +3055,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const representante = comoUsuario(representanteId, 'Patient'), contaPaciente = comoUsuario(contaPacienteId, 'Patient');
     const vinculos = new ServicoVinculosRepresentacao(executorTenant, new CriptografiaDadosSensiveis(), protecaoSemCota);
     const portal = new ServicoPortalRestricoes(executorTenant, crypto);
-    const acessar = (u: UsuarioAutenticado, paciente: string, executor: ExecutorTenant = executorTenant!) => executor.executar(tenant, g => autorizarPacientePortal(g, u, paciente));
+    const acessar = (u: UsuarioAutenticado, paciente: string, executor: ExecutorTenant = executorTenant!) => executor.executar(tenant, g => autorizarPacientePortal(g, u, paciente, 'leitura'));
     const vigentes = async (paciente: string) => { await comoTenant(tenant); return (await cliente!.query('select id from vinculos_representacao_paciente where paciente_id=$1 and revogado_em is null', [paciente])).rows; };
 
     // Conta do próprio paciente acessa sem vínculo; o representante ainda não.
@@ -3098,7 +3098,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     // Corrida 1: acesso do representante em curso → a revogação espera.
     let liberar!: () => void, avisar!: () => void;
     const espera = new Promise<void>(r => { liberar = r; }), pronta = new Promise<void>(r => { avisar = r; });
-    const acesso = executorTenant.executar(tenant, async g => { const r = await autorizarPacientePortal(g, representante, dados.pacienteId); avisar(); await espera; return r; });
+    const acesso = executorTenant.executar(tenant, async g => { const r = await autorizarPacientePortal(g, representante, dados.pacienteId, 'leitura'); avisar(); await espera; return r; });
     try {
       await Promise.race([pronta, acesso.then(() => { throw new Error('Transação encerrou cedo.'); })]);
       await expect(new ServicoVinculosRepresentacao(prazo as ExecutorTenant, new CriptografiaDadosSensiveis(), protecaoSemCota).revogar(titular, dados.pacienteId, vinculoA.id)).rejects.toMatchObject({ status: 409 });
@@ -6059,6 +6059,69 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(portal.obterPlanoAlimentar(tenantA,usuarioPortal,c.planoId)).rejects.toThrow('Usuario nao possui');
     await expect(portal.registrarEscolhaSubstituicao(tenantA,usuarioPortal,itemId,{})).rejects.toThrow('Usuario nao possui');
     await expect(portal.obterResumoPortal(tenantA,usuarioPortal)).rejects.toThrow('Usuario nao possui');
+    expect(await retrato()).toEqual(antes);
+  },120000);
+
+  it('Ciclo de vida B: ficha DELETION_PENDING mantém leituras da equipe e do portal e nega escrita clínica (409) sem tocar o banco', async () => {
+    const c=await prepararCenarioPa06('cv-b-pending');
+    await publicarCenarioPa06(c);
+    const {portal,usuarioPortal}=await vincularPortalPa06(c);
+    const itemId=(await portal.obterPlanoAlimentar(tenantA,usuarioPortal,c.planoId)).refeicoes[0].itens[0].id;
+    const factual=new ServicoRegistrosAnaliseFactual(executorTenant!,c.cripto);
+    const concessoes=new ServicoConcessoesPermissao(executorTenant!);
+    const registro=new ServicoRegistroPendenciaRestricao(executorTenant!,c.cripto);
+    const leitura=new ServicoLeituraRestricao(executorTenant!,c.cripto,concessoes);
+    const portalRestricoes=new ServicoPortalRestricoes(executorTenant!,c.cripto);
+    const paciente:UsuarioAutenticado={tenantId:tenantA,usuarioId:usuarioPortal,papel:'Patient',emailHash:'',permissoes:[]};
+    await comoTenant(tenantA);
+    await cliente!.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`,[tenantA,c.usuario.usuarioId]);
+    const conteudo={schemaVersao:1,natureza:'clinica',subtipoClinico:'alergia_alimentar',alvo:{tipo:'nao_catalogado'},alvoDeclarado:'Item sintético'};
+    const pendencia=(u:UsuarioAutenticado)=>registro.registrar(u,c.pacienteId,{chaveCriacao:randomUUID(),conteudo}) as Promise<{id:string}>;
+    const existente=await pendencia(c.usuario);
+
+    // Estado intermediário da eliminação: não arquivada, mesmo responsável, sem deleted_at.
+    await comoTenant(tenantA);
+    await cliente!.query("update pacientes set status_ciclo_vida='DELETION_PENDING' where id=$1",[c.pacienteId]);
+    expect((await cliente!.query('select arquivado_em, deleted_at, profissional_responsavel_id, usuario_id from pacientes where id=$1',[c.pacienteId])).rows)
+      .toEqual([{arquivado_em:null,deleted_at:null,profissional_responsavel_id:c.profissionalId,usuario_id:usuarioPortal}]);
+
+    // Decisão do proprietário (2026-12-08): a equipe e o portal continuam lendo.
+    await expect(c.servico.listar(tenantA,c.pacienteId,c.usuario)).resolves.toMatchObject({itens:[expect.objectContaining({id:c.planoId})]});
+    await expect(c.servico.obter(tenantA,c.pacienteId,c.planoId,c.usuario)).resolves.toMatchObject({id:c.planoId});
+    await expect(factual.listar(tenantA,c.pacienteId,c.usuario)).resolves.toMatchObject({total:0});
+    await expect(leitura.consultar(c.usuario,c.pacienteId,existente.id)).resolves.toMatchObject({id:existente.id});
+    await expect(portal.listarPlanosAlimentares(tenantA,usuarioPortal,{pagina:1,limite:10})).resolves.toMatchObject({total:1});
+    await expect(portal.obterPlanoAlimentar(tenantA,usuarioPortal,c.planoId)).resolves.toMatchObject({id:c.planoId});
+    await expect(portalRestricoes.resumo(paciente,c.pacienteId)).resolves.toBeDefined();
+
+    // Novas escritas clínicas: 409, antes de qualquer gravação.
+    const retrato=async()=>{
+      await comoTenant(tenantA);
+      const q=async(sql:string)=>(await cliente!.query(sql,[tenantA,c.pacienteId])).rows;
+      return {
+        planos:await q('select id, ativo_para_paciente, versao_publicada_atual_id, arquivado_em from planos_alimentares where tenant_id=$1 and paciente_id=$2 order by id'),
+        versoes:await q(`select v.id, v.rascunho_revisao, v.publicada_em, v.descartada_em from plano_alimentar_versoes v
+          join planos_alimentares p on p.tenant_id=v.tenant_id and p.id=v.plano_id where v.tenant_id=$1 and p.paciente_id=$2 order by v.id`),
+        escolhas:await q(`select count(*)::int as total from plano_alimentar_escolhas_paciente e join plano_alimentar_versoes v
+          on v.tenant_id=e.tenant_id and v.id=e.versao_id join planos_alimentares p on p.tenant_id=v.tenant_id and p.id=v.plano_id
+          where e.tenant_id=$1 and p.paciente_id=$2`),
+        factuais:await q('select count(*)::int as total from registros_analises_factuais where tenant_id=$1 and paciente_id=$2'),
+        restricoes:await q('select id, revisao, estado, confirmacao from restricoes_pacientes where tenant_id=$1 and paciente_id=$2 order by id'),
+        auditoria:await q('select count(*)::int as total from user_action_logs where tenant_id=$1 and $2::uuid is not null'),
+        ficha:await q('select status_ciclo_vida, deleted_at from pacientes where tenant_id=$1 and id=$2')
+      };
+    };
+    const antes=await retrato();
+    const carregar=jest.fn();
+    const origem={planoId:c.planoId,versaoId:c.versaoId,numero:1,status:'publicada' as const};
+    await expect(c.servico.criar(tenantA,c.pacienteId,c.usuario,{titulo:'Plano sintético recusado'})).rejects.toMatchObject({status:409});
+    await expect(c.servico.arquivar(tenantA,c.pacienteId,c.planoId,c.usuario)).rejects.toMatchObject({status:409});
+    await expect(factual.registrar(tenantA,c.pacienteId,c.usuario,{chaveIdempotencia:randomUUID(),origem},carregar)).rejects.toMatchObject({status:409});
+    expect(carregar).not.toHaveBeenCalled();
+    await expect(pendencia(c.usuario)).rejects.toMatchObject({status:409});
+    await expect(pendencia(paciente)).rejects.toMatchObject({status:409});
+    await expect(portal.registrarEscolhaSubstituicao(tenantA,usuarioPortal,itemId,{})).rejects.toMatchObject({status:409});
     expect(await retrato()).toEqual(antes);
   },120000);
 

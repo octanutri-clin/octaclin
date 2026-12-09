@@ -4,10 +4,11 @@ import type { ServicoConcessoesPermissao } from '../../auth/aplicacao/servico-co
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
+import { exigirFichaAceitaEscritaClinica, type FinalidadeAcessoClinico } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 
 export async function autorizarRestricaoClinica(
   gerenciador: EntityManager, concessoes: ServicoConcessoesPermissao,
-  usuario: UsuarioAutenticado, pacienteId: string
+  usuario: UsuarioAutenticado, pacienteId: string, finalidade: FinalidadeAcessoClinico
 ): Promise<void> {
   const negar = () => new ForbiddenException('Operação não autorizada.');
   if (!gerenciador.queryRunner?.isTransactionActive || usuario?.papel !== 'Professional') throw negar();
@@ -24,4 +25,6 @@ export async function autorizarRestricaoClinica(
     lock: { mode: 'pessimistic_write' }
   });
   if (!paciente) throw negar();
+  // FOOD06 ciclo de vida B: DELETION_PENDING mantém a leitura e nega escrita clínica (allowlist, falha fechado).
+  if (finalidade !== 'leitura') exigirFichaAceitaEscritaClinica(paciente.statusCicloVida);
 }

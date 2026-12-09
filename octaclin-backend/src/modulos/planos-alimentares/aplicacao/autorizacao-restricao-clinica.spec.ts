@@ -1,5 +1,5 @@
 import { Not } from 'typeorm';
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
@@ -8,14 +8,15 @@ import { autorizarRestricaoClinica } from './autorizacao-restricao-clinica';
 const usuario: UsuarioAutenticado = { usuarioId: 'usuario', tenantId: 'tenant', papel: 'Professional', emailHash: '', permissoes: [] };
 function preparar() {
   const profissional = { findOne: jest.fn(async () => ({ id: 'profissional' })) };
-  const paciente = { findOne: jest.fn(async () => ({ id: 'paciente' })) };
+  const paciente = { findOne: jest.fn(async (): Promise<unknown> => ({ id: 'paciente', statusCicloVida: 'ACTIVE' })) };
   const g = { queryRunner: { isTransactionActive: true }, getRepository: jest.fn((entidade: unknown) => {
     if (entidade === ProfissionalOrm) return profissional;
     if (entidade === PacienteOrm) return paciente;
     throw new Error('Repositório inesperado');
   }) };
   const concessoes = { exigir: jest.fn(async () => undefined) };
-  const executar = (u = usuario) => autorizarRestricaoClinica(g as never, concessoes as never, u, 'paciente');
+  const executar = (u = usuario, finalidade: 'leitura' | 'escrita_clinica' = 'escrita_clinica') =>
+    autorizarRestricaoClinica(g as never, concessoes as never, u, 'paciente', finalidade);
   return { g, profissional, paciente, concessoes, executar };
 }
 describe('Autorização da ação clínica de restrição', () => {
@@ -47,5 +48,14 @@ describe('Autorização da ação clínica de restrição', () => {
   it('nega profissional sem vínculo', async () => {
     const c = preparar(); c.profissional.findOne.mockResolvedValueOnce(null as never);
     await expect(c.executar()).rejects.toBeInstanceOf(ForbiddenException);
+  });
+  it('DELETION_PENDING: leitura da equipe segue; nova escrita clínica dá 409', async () => {
+    const c = preparar(); c.paciente.findOne.mockResolvedValue({ id: 'paciente', statusCicloVida: 'DELETION_PENDING' });
+    await expect(c.executar(usuario, 'leitura')).resolves.toBeUndefined();
+    await expect(c.executar(usuario, 'escrita_clinica')).rejects.toBeInstanceOf(ConflictException);
+  });
+  it('RETENTION_HELD aceita escrita clínica', async () => {
+    const c = preparar(); c.paciente.findOne.mockResolvedValue({ id: 'paciente', statusCicloVida: 'RETENTION_HELD' });
+    await expect(c.executar(usuario, 'escrita_clinica')).resolves.toBeUndefined();
   });
 });

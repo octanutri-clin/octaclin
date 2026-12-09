@@ -1,3 +1,4 @@
+import { type FinalidadeAcessoClinico } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { conferenciaPortalDisponivel, exigirConferenciaPortalDisponivel } from './conferencia-portal-disponivel';
 import { isUUID } from 'class-validator';
@@ -87,12 +88,12 @@ export class ServicoPortalRestricoes {
     } catch (erro) { return falharRestricao(erro); }
   }
 
-  private async noPaciente<T>(usuario: UsuarioAutenticado, ids: unknown[], fn: (g: EntityManager, u: UsuarioAutenticado, ids: string[]) => Promise<T>): Promise<T> {
+  private async noPaciente<T>(usuario: UsuarioAutenticado, finalidade: FinalidadeAcessoClinico, ids: unknown[], fn: (g: EntityManager, u: UsuarioAutenticado, ids: string[]) => Promise<T>): Promise<T> {
     const n = normalizar(usuario, ...ids);
     try {
       return await this.executor.executar(n.u.tenantId, async g => {
         await exigirReadCommitted(g);
-        await autorizarPacientePortal(g, n.u, n.ids[0]);
+        await autorizarPacientePortal(g, n.u, n.ids[0], finalidade);
         return fn(g, n.u, n.ids);
       });
     } catch (erro) { return falharRestricao(erro, true); }
@@ -110,7 +111,7 @@ export class ServicoPortalRestricoes {
 
   /** Resumo Q11: restrições visíveis ao paciente (allowlist em `projetarResumoPortal`), sem observação nem dado interno. */
   async resumo(usuario: UsuarioAutenticado, pacienteId: string): Promise<ResumoPortal & { envioDisponivel: boolean }> {
-    return this.noPaciente(usuario, [pacienteId], async (g, u, [paciente]) => {
+    return this.noPaciente(usuario, 'leitura', [pacienteId], async (g, u, [paciente]) => {
       const linhas = await g.getRepository(RestricaoPacienteOrm).find({
         where: { tenantId: u.tenantId, pacienteId: paciente, estado: In(['ativa', 'em_reavaliacao']), confirmacao: In(['pendente', 'confirmada']) },
         select: { id: true, origem: true, estado: true, confirmacao: true, revisao: true, conteudoCriptografado: true },
@@ -145,7 +146,7 @@ export class ServicoPortalRestricoes {
 
   /** Os 100 pedidos mais recentes; `maisAntigos` avisa quando há mais (a lista nunca corta em silêncio). */
   async listarPedidos(usuario: UsuarioAutenticado, pacienteId: string): Promise<{ itens: PedidoPortal[]; maisAntigos: boolean }> {
-    return this.noPaciente(usuario, [pacienteId], async (g, u, [paciente]) => {
+    return this.noPaciente(usuario, 'leitura', [pacienteId], async (g, u, [paciente]) => {
       const linhas = await g.getRepository(SolicitacaoRestricaoPacienteOrm).find({ where: { tenantId: u.tenantId, pacienteId: paciente },
         order: { criadoEm: 'DESC', id: 'DESC' }, take: LIMITE_PEDIDOS + 1 });
       const itens = { itens: linhas.slice(0, LIMITE_PEDIDOS).map(s => this.projetarPedido(u, s)), maisAntigos: linhas.length > LIMITE_PEDIDOS };
@@ -165,7 +166,7 @@ export class ServicoPortalRestricoes {
     let pedido: PedidoSolicitacao;
     try { pedido = validarPedidoSolicitacao({ itens: entrada.itens }); } catch { return invalido(); }
     const tipo = entrada.tipo as 'correcao' | 'remocao';
-    return this.noPaciente(usuario, [pacienteId, entrada.restricaoId, entrada.chaveCriacao], async (g, u, [paciente, restricaoId, chave]) => {
+    return this.noPaciente(usuario, 'escrita_clinica', [pacienteId, entrada.restricaoId, entrada.chaveCriacao], async (g, u, [paciente, restricaoId, chave]) => {
       await g.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`solicitacao:${u.tenantId}:${u.usuarioId}:${chave}`]);
       const repo = g.getRepository(SolicitacaoRestricaoPacienteOrm);
       const existente = await repo.findOne({ where: { tenantId: u.tenantId, autorUsuarioId: u.usuarioId, chaveCriacao: chave } });
@@ -198,7 +199,7 @@ export class ServicoPortalRestricoes {
 
   /** Só o AUTOR cancela, enquanto o pedido está enviado ou em análise. Trava a linha; a transição é a do domínio. */
   async cancelarPedido(usuario: UsuarioAutenticado, pacienteId: string, solicitacaoId: string): Promise<PedidoPortal> {
-    return this.noPaciente(usuario, [pacienteId, solicitacaoId], async (g, u, [paciente, id]) => {
+    return this.noPaciente(usuario, 'escrita_clinica', [pacienteId, solicitacaoId], async (g, u, [paciente, id]) => {
       const repo = g.getRepository(SolicitacaoRestricaoPacienteOrm);
       const s = await repo.findOne({ where: { id, tenantId: u.tenantId, pacienteId: paciente }, lock: { mode: 'pessimistic_write' } });
       if (!s || s.autorUsuarioId !== u.usuarioId) throw new ForbiddenException('Operação não autorizada.');

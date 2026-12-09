@@ -1,3 +1,4 @@
+import { exigirFichaAceitaEscritaClinica } from './ciclo-vida-escrita-clinica';
 import { resumirNutrientesItensEfetivos, ResumoNutricionalPlano } from '../../planos-alimentares/dominio/resumo-nutricional-plano';
 import { ListarPlanosAtivosPortalDto } from './dtos-planos-portal';
 import { lerEstadosRefeicoes } from '../../planos-alimentares/infraestrutura/estados-refeicoes';
@@ -690,6 +691,8 @@ export class ServicoPortalPaciente {
         lock: { mode: 'pessimistic_read' }
       });
       if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      // FOOD06 ciclo de vida B: DELETION_PENDING mantém a leitura do portal e nega novo registro clínico.
+      exigirFichaAceitaEscritaClinica(paciente.statusCicloVida);
 
       const item = await gerenciador.getRepository(PlanoAlimentarItemOrm).findOne({
         where: { tenantId, id: itemId }

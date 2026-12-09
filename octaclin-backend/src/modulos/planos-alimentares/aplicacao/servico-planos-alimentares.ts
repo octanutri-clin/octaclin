@@ -1,3 +1,4 @@
+import { exigirFichaAceitaEscritaClinica } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { lerEstadoEdicaoPersistida } from './estado-edicao-persistida';
 import {projetarAjudaDietetica} from './projecao-ajuda-dietetica';
 import { ServicoPorcionamentoReceita } from './servico-porcionamento-receita';
@@ -2050,6 +2051,9 @@ export class ServicoPlanosAlimentares {
     if (!paciente.profissionalResponsavelId) {
       throw new BadRequestException('Paciente precisa ter profissional responsavel para receber um plano alimentar.');
     }
+    // FOOD06 ciclo de vida B: lock de escrita (`true`) marca escrita clínica no plano; DELETION_PENDING mantém a leitura e
+    // nega a escrita (allowlist, falha fechado). Leituras e a origem de cópia usam `pessimistic_read` ou nenhum lock.
+    if (bloquear === true) exigirFichaAceitaEscritaClinica(paciente.statusCicloVida);
     return paciente;
   }
 

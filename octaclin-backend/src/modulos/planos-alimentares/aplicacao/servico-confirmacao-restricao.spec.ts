@@ -93,7 +93,7 @@ describe('rejeição de pendência clínica', () => {
   it('rejeita com justificativa cifrada, revisão e auditoria sem conteúdo', async () => {
     const c = preparar();
     await expect(c.rejeitar()).resolves.toEqual({ id: c.linha.id, revisao: 2, confirmacao: 'rejeitada' });
-    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, c.linha.pacienteId);
+    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, c.linha.pacienteId, 'escrita_clinica');
     expect(cifrarCampo).toHaveBeenCalledWith(expect.anything(), 'restricoes_pacientes_revisoes.justificativa_criptografada', 'Justificativa sintética',
       expect.objectContaining({ tenantId: ator.tenantId, pacienteId: c.linha.pacienteId, registroId: c.linha.id, revisao: 2 }));
     expect(c.atual.update).toHaveBeenCalledWith(expect.objectContaining({ id: c.linha.id, tenantId: ator.tenantId, pacienteId: c.linha.pacienteId, revisao: 1 }),
@@ -181,12 +181,12 @@ describe('confirmação de restrição', () => {
     try {
       const servico = modulo.get(ServicoConfirmacaoRestricao);
       await expect(servico.confirmar(ator as never, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 1)).rejects.toBeInstanceOf(ForbiddenException);
-      expect(autorizarRestricaoClinica).toHaveBeenCalledWith(g, concessoes, ator, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+      expect(autorizarRestricaoClinica).toHaveBeenCalledWith(g, concessoes, ator, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'escrita_clinica');
     } finally { await modulo.close(); }
   });
   it('autoriza na mesma transação, preserva histórico cifrado e audita sem conteúdo', async () => {
     const c = preparar(); await expect(c.confirmar()).resolves.toEqual({ id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', revisao: 2, confirmacao: 'confirmada' });
-    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'escrita_clinica');
     expect(decifrarConteudoRestricao).toHaveBeenCalled();
     expect(cifrarConteudoRestricao).toHaveBeenCalledTimes(2);
     expect(c.atual.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', tenantId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', pacienteId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', revisao: 1 }), expect.objectContaining({ confirmacao: 'confirmada', revisao: 2, atualizadoEm: expect.any(Function) }));
@@ -199,7 +199,7 @@ describe('confirmação de restrição', () => {
   });
   it('normaliza identificadores antes da autorização e do vínculo do codec', async () => {
     const c = preparar(); await c.confirmarMaiusculo();
-    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'escrita_clinica');
     expect(decifrarConteudoRestricao).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ pacienteId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', restricaoId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }));
   });
   it('falha fechado se a autorização for negada', async () => {
@@ -260,7 +260,7 @@ describe('confirmação de restrição', () => {
   it('normaliza UUIDs da inativação antes da autorização e da cifra', async () => {
     const c = preparar(); c.linha.confirmacao = 'confirmada';
     await c.inativarMaiusculo({ motivo: 'outro', justificativa: 'Sintético', confirmacaoEmDoisPassos: true });
-    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'escrita_clinica');
     expect(cifrarCampo).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'Sintético', expect.objectContaining({ pacienteId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', registroId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }));
   });
   it.each([{ motivo: '', justificativa: 'x', confirmacaoEmDoisPassos: true }, { motivo: 'outro', justificativa: '', confirmacaoEmDoisPassos: true }, { motivo: 'outro', justificativa: 'x', confirmacaoEmDoisPassos: false }])('recusa inativação sem pré-condições %p', async dados => {

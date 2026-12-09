@@ -36,7 +36,7 @@ export class ServicoRegistroPendenciaRestricao {
     const chaveCriacao = (entrada.chaveCriacao as string).toLowerCase();
     try {
       return await this.executor.executar(usuario.tenantId, async g => {
-      const origem = await autorizarPendenciaRestricao(g, usuario, pacienteId);
+      const origem = await autorizarPendenciaRestricao(g, usuario, pacienteId, 'escrita_clinica');
       let conteudo: ReturnType<typeof validarConteudoRestricao>;
       try { conteudo = validarConteudoRestricao(entrada.conteudo); } catch { throw new BadRequestException('Solicitação inválida.'); }
       if (conteudo.natureza === 'preferencia') throw new BadRequestException('Preferência indisponível neste fluxo.');

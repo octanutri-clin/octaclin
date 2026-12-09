@@ -1,3 +1,4 @@
+import { exigirFichaAceitaEscritaClinica, type FinalidadeAcessoClinico } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { In, IsNull, Not, type EntityManager } from 'typeorm';
@@ -210,7 +211,7 @@ export class ServicoDelegacoesCarteira {
  * reconfere tudo. Troca de responsável no meio falha fechado. Deixa o paciente travado para escrita.
  */
 export async function autorizarColaboradorDelegado(g: EntityManager, tenantId: string, colaboradorUsuarioId: string,
-  pacienteId: string): Promise<void> {
+  pacienteId: string, finalidade: FinalidadeAcessoClinico): Promise<void> {
   const previo: Array<{ profissional_id: string; usuario_id: string }> = await g.query(`select p.id as profissional_id, p.usuario_id
     from pacientes pa join profissionais p on p.tenant_id = pa.tenant_id and p.id = pa.profissional_responsavel_id
     where pa.tenant_id = $1 and pa.id = $2`, [tenantId, pacienteId]);
@@ -228,6 +229,8 @@ export async function autorizarColaboradorDelegado(g: EntityManager, tenantId: s
   // R4-F06-04 (auditoria Codex 2026-12-08): ficha eliminada por LGPD (`DELETED`) não fica arquivada nem perde o responsável;
   // sem este filtro a equipe ainda a alcançaria por id. `RETENTION_HELD` continua acessível (guarda do prontuário).
   const paciente = await g.getRepository(PacienteOrm).findOne({ where: { id: pacienteId, tenantId, arquivadoEm: IsNull(),
-    profissionalResponsavelId: profissionalId, statusCicloVida: Not('DELETED') }, select: { id: true }, lock: { mode: 'pessimistic_write' } });
+    profissionalResponsavelId: profissionalId, statusCicloVida: Not('DELETED') }, select: { id: true, statusCicloVida: true }, lock: { mode: 'pessimistic_write' } });
   if (!paciente) throw negar();
+  // FOOD06 ciclo de vida B: DELETION_PENDING mantém a leitura e nega escrita clínica (allowlist, falha fechado).
+  if (finalidade !== 'leitura') exigirFichaAceitaEscritaClinica(paciente.statusCicloVida);
 }
