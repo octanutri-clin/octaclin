@@ -59,6 +59,8 @@ const protecaoSemCota = { consumirTentativa: async () => undefined } as unknown 
 import { ProfissionalOrm } from '../../modulos/profissionais/infraestrutura/profissional.orm';
 import { TenantConfiguracaoOrm } from '../../modulos/tenancy/infraestrutura/tenant-configuracao.orm';
 import { TenantOrm } from '../../modulos/tenancy/infraestrutura/tenant.orm';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { UsuarioOrm } from '../../modulos/usuarios/infraestrutura/usuario.orm';
 import { TombstoneExclusaoLgpdOrm } from '../lgpd/tombstone-exclusao-lgpd.orm';
 import { NotificacaoOrm } from '../../modulos/notificacoes/infraestrutura/notificacao.orm';
@@ -6450,6 +6452,70 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(cliente.query('insert into pacientes(tenant_id,usuario_id,profissional_responsavel_id,nome_criptografado) values ($1,$2,$3,$4)',
       [tenantA,patient.usuarioId,profissionalIdTenantA,Buffer.from('vinculo-ambiguo-sintetico')])).rejects.toMatchObject({ code: '23505' });
     await comoTenant(tenantB);expect((await cliente.query('select id from consentimentos_gestacao where gestacao_id = $1',[g.id])).rows).toHaveLength(0);
+  },60000);
+
+
+  it('CV-01 scripts de residuos: contagem so le; limpeza anula so DELETED com residuo, em todos os tenants, idempotente', async () => {
+    if (!cliente || !fonteDadosAdministrativa) throw new Error('Banco descartavel indisponivel.');
+    // Os scripts sao executados como no runbook (role de administracao), sem os metacomandos do psql.
+    const script = (nome: string) => readFileSync(join(__dirname,'../../../../scripts/lgpd',nome),'utf8')
+      .split('\n').filter((linha) => !linha.startsWith('\\')).join('\n');
+    const executar = async (nome: string) => {
+      const runner = fonteDadosAdministrativa!.createQueryRunner();
+      await runner.connect();
+      const pg = (runner as unknown as { databaseConnection: { query(sql: string): Promise<unknown>; on(e: 'notice',f: (m: { message?: string }) => void): void; removeListener(e: 'notice',f: (m: { message?: string }) => void): void } }).databaseConnection;
+      const avisos: string[] = [];
+      const ouvir = (m: { message?: string }) => { avisos.push(String(m.message ?? '')); };
+      pg.on('notice',ouvir);
+      try { await pg.query(script(nome)); } finally { pg.removeListener('notice',ouvir); await runner.release(); }
+      const linha = avisos.find((a) => a.startsWith('cv01_'));
+      if (!linha) throw new Error('Script sem linha de resultado.');
+      return Object.fromEntries([...linha.matchAll(/(\w+)=(\d+)/g)].map(([,k,v]) => [k,Number(v)]));
+    };
+    // Fixtures sinteticas gravadas como antes da #680: DELETED com residuo em A e em B; ACTIVE e RETENTION_HELD com dados.
+    const inserir = async (tenant: string,profissional: string,status: string,extra = '') => {
+      await comoTenant(tenant);
+      return (await cliente!.query<{ id: string }>(
+        `insert into pacientes(tenant_id,profissional_responsavel_id,nome_criptografado,contato_criptografado,data_nascimento,referencia_externa,
+           status_ciclo_vida,retention_reason,retention_until,deleted_at)
+         values ($1,$2,$3,$4,'1990-01-01',$5,$6,'prontuario_clinico_20_anos','2040-01-01T00:00:00Z',${extra || 'null'}) returning id`,
+        [tenant,profissional,Buffer.from('cv01-script-nome'),Buffer.from('cv01-script-contato'),`cv01-script-${randomUUID()}`,status])).rows[0].id;
+    };
+    const sujaA = await inserir(tenantA,profissionalIdTenantA,'DELETED','now()');
+    const sujaB = await inserir(tenantB,profissionalIdTenantB,'DELETED','now()');
+    const ativa = await inserir(tenantA,profissionalIdTenantA,'ACTIVE');
+    const retida = await inserir(tenantA,profissionalIdTenantA,'RETENTION_HELD');
+    const colunas = 'status_ciclo_vida,contato_criptografado,data_nascimento,referencia_externa,retention_reason,retention_until,deleted_at,nome_criptografado';
+    const ler = async (tenant: string,id: string) => { await comoTenant(tenant); return (await cliente!.query(`select ${colunas} from pacientes where id=$1`,[id])).rows[0]; };
+    const antes = { sujaA: await ler(tenantA,sujaA),sujaB: await ler(tenantB,sujaB),ativa: await ler(tenantA,ativa),retida: await ler(tenantA,retida) };
+    expect(antes.sujaA.contato_criptografado).not.toBeNull();
+
+    const contagem = await executar('cv01-contar-residuos-eliminacao.sql');
+    expect(contagem.tenants_existentes).toBeGreaterThan(0);
+    expect(contagem.tenants_verificados).toBe(contagem.tenants_existentes);
+    expect(contagem.fichas_com_residuo).toBeGreaterThanOrEqual(2);
+    expect(contagem.tenants_afetados).toBeGreaterThanOrEqual(2);
+    // A contagem e somente leitura.
+    expect(await ler(tenantA,sujaA)).toEqual(antes.sujaA);
+    expect(await ler(tenantB,sujaB)).toEqual(antes.sujaB);
+
+    const limpeza = await executar('cv01-limpar-residuos-eliminacao.sql');
+    expect(limpeza.tenants_percorridos).toBe(contagem.tenants_existentes);
+    expect(limpeza.fichas_limpas).toBe(contagem.fichas_com_residuo);
+    for (const [tenant,id,original] of [[tenantA,sujaA,antes.sujaA],[tenantB,sujaB,antes.sujaB]] as const) {
+      const depois = await ler(tenant,id);
+      expect(depois).toMatchObject({ status_ciclo_vida: 'DELETED',contato_criptografado: null,data_nascimento: null,referencia_externa: null,retention_reason: null,retention_until: null });
+      expect(depois.deleted_at).toEqual(original.deleted_at);
+      expect(depois.nome_criptografado).toEqual(original.nome_criptografado);
+    }
+    expect(await ler(tenantA,ativa)).toEqual(antes.ativa);
+    expect(await ler(tenantA,retida)).toEqual(antes.retida);
+
+    expect(await executar('cv01-contar-residuos-eliminacao.sql')).toMatchObject({ fichas_com_residuo: 0,tenants_afetados: 0 });
+    expect(await executar('cv01-limpar-residuos-eliminacao.sql')).toMatchObject({ fichas_limpas: 0 });
+    // A role runtime nao enxerga outros tenants: a limpeza depende da role de administracao do runbook.
+    await comoTenant(tenantA);
+    expect((await cliente.query('select id from pacientes where id=$1',[sujaB])).rows).toHaveLength(0);
   },60000);
 
 });

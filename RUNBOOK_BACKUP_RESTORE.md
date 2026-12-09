@@ -187,13 +187,62 @@ Antes de promover qualquer banco restaurado como fonte de producao:
    `registro_id` listado. Isso garante que a mesma lógica de negocio (cifra
    do marcador de eliminacao, limpeza de campos, novo tombstone) seja usada
    -- nunca reescreva a coluna cifrada a mao.
-5. So depois de zero tombstone pendente de reaplicacao e que o banco
-   restaurado pode ser promovido como fonte de producao.
+5. Limpar residuos de fichas ja `DELETED` no banco restaurado (CV-01). O passo 4
+   nao alcanca essas fichas: a aplicacao recusa eliminar de novo uma ficha
+   `DELETED`. Um backup anterior ao backfill do CV-01 (secao abaixo) pode trazer
+   fichas `DELETED` ainda com contato, nascimento, referencia externa ou
+   retencao. Rodar, com a role owner apontada para o banco restaurado:
+   ```bash
+   psql "<url-owner-do-restore>" -f scripts/lgpd/cv01-contar-residuos-eliminacao.sql
+   # se fichas_com_residuo > 0:
+   psql "<url-owner-do-restore>" -f scripts/lgpd/cv01-limpar-residuos-eliminacao.sql
+   psql "<url-owner-do-restore>" -f scripts/lgpd/cv01-contar-residuos-eliminacao.sql
+   ```
+   Este e o unico `UPDATE` direto aceito neste procedimento: script versionado,
+   revisado e testado, que so grava `NULL` em fichas ja eliminadas. Nao use SQL
+   manual no lugar dele.
+6. So depois de zero tombstone pendente de reaplicacao, `fichas_com_residuo=0`
+   e `tenants_verificados` igual a `tenants_existentes`, o banco restaurado pode
+   ser promovido como fonte de producao.
 
 Isto ainda nao tem automacao dedicada (script ou etapa do
 `executar-restore-dedicado.ps1`); e um procedimento manual documentado,
 registrado aqui como pendente explicito enquanto a Fase 261 nao tiver uma
 restauracao real para validar a automacao contra dado de verdade.
+
+### CV-01: residuos em fichas eliminadas antes da correcao
+
+Ate a PR #680, a eliminacao LGPD marcava a ficha `DELETED` mas nao gravava
+`NULL` em `contato_criptografado`, `data_nascimento`, `referencia_externa`,
+`retention_reason` e `retention_until`. Fichas eliminadas antes dessa correcao
+podem manter esses valores. A eliminacao nova ja grava `NULL`.
+
+Scripts versionados (`scripts/lgpd/`):
+
+- `cv01-contar-residuos-eliminacao.sql`: somente leitura, transacao `read only`,
+  devolve uma linha `NOTICE` com numeros (nunca valores).
+- `cv01-limpar-residuos-eliminacao.sql`: escrita irreversivel e idempotente;
+  grava `NULL` so em fichas `DELETED` com residuo e aborta tudo se sobrar residuo.
+
+`pacientes` tem RLS forcada, inclusive para o owner sem `BYPASSRLS`. Os dois
+scripts percorrem a tabela `tenants` e fixam `app.tenant_id` de cada tenant
+dentro da propria transacao.
+
+Procedimento de backfill (uma vez por ambiente, fora de banda):
+
+1. Confirmar banco, branch do provider e role owner. Nunca a role runtime.
+2. Rodar a contagem. Resultado valido so com `tenants_verificados` igual a
+   `tenants_existentes` e maior que zero. Registrar os numeros.
+3. `fichas_com_residuo=0`: nada a fazer; registrar a evidencia e encerrar.
+4. `fichas_com_residuo>0`: rodar primeiro em ambiente de ensaio (copia ou
+   staging), depois em producao, a limpeza seguida de nova contagem. Esperado:
+   `fichas_limpas` igual ao `fichas_com_residuo` anterior e nova contagem com
+   `fichas_com_residuo=0`.
+5. Nao ha rollback: desfazer recriaria dado eliminado. Copiar para o registro da
+   operacao somente as linhas `cv01_contagem`/`cv01_limpeza`.
+
+Backups anteriores ao backfill continuam com os residuos; por isso o passo 5 da
+reaplicacao de exclusoes apos restore roda os mesmos scripts.
 
 ## Tabelas criticas para conferencias manuais
 
