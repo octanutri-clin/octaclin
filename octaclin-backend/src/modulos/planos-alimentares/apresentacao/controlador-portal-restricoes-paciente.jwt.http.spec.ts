@@ -32,8 +32,8 @@ const CHAVES = ['APP_AMBIENTE', 'JWT_SEGREDO', 'JWT_REFRESH_SEGREDO', 'JWT_EMISS
 const conteudo = { schemaVersao: 1, natureza: 'clinica', subtipoClinico: 'alergia_alimentar', alvo: { tipo: 'alergeno', id: 'alvo-sintetico' } };
 const pedidoPortal = { id: pedido, tipo: 'correcao', chaveTexto: 'restricoes.solicitacao.enviada', criadoEm: new Date(0).toISOString(), podeCancelar: true, autor: 'CANARIO_INTERNO' };
 const portal = {
-  resumo: jest.fn(async (): Promise<unknown> => ({ restricoes: [{ id: restricao, selo: 'restricoes.portal.registrada', natureza: 'clinica', alvo: { tipo: 'alergeno', id: 'alvo-sintetico' },
-    observacao: 'CANARIO_OBSERVACAO' }], ultimaConfirmacaoEm: new Date(0).toISOString(), envioDisponivel: false, motivo: 'CANARIO_MOTIVO' })),
+  resumo: jest.fn(async (): Promise<unknown> => ({ restricoes: [{ id: restricao, selo: 'restricoes.portal.registrada', natureza: 'clinica', alvo: { tipo: 'alergeno', id: 'CANARIO_ALVO_CATALOGO' },
+    gravidade: 'CANARIO_GRAVIDADE', observacao: 'CANARIO_OBSERVACAO' }], ultimaConfirmacaoEm: new Date(0).toISOString(), envioDisponivel: false, motivo: 'CANARIO_MOTIVO' })),
   listarPedidos: jest.fn(async (): Promise<unknown> => ({ itens: [pedidoPortal], maisAntigos: false })),
   criarPedido: jest.fn(async (): Promise<unknown> => pedidoPortal),
   cancelarPedido: jest.fn(async (): Promise<unknown> => ({ ...pedidoPortal, chaveTexto: 'restricoes.solicitacao.cancelada', podeCancelar: false }))
@@ -81,8 +81,11 @@ describe('portal de restrições por paciente com guardas reais (P2d-3b)', () =>
   it('Patient usa as cinco rotas com a identidade do token; respostas só com a allowlist', async () => {
     const resumo = await post('resumo', 'Patient', {});
     expect(resumo.status).toBe(200); expect(resumo.headers.get('cache-control')).toBe('private, no-store');
-    expect(await resumo.json()).toEqual({ restricoes: [{ id: restricao, selo: 'restricoes.portal.registrada', natureza: 'clinica', alvo: { tipo: 'alergeno', id: 'alvo-sintetico' } }],
+    // R4-F06-01: mesmo se o serviço devolver gravidade e id de catálogo, a resposta HTTP não os leva.
+    const corpoResumo = await resumo.json();
+    expect(corpoResumo).toEqual({ restricoes: [{ id: restricao, selo: 'restricoes.portal.registrada', natureza: 'clinica', alvo: { tipo: 'alergeno' } }],
       ultimaConfirmacaoEm: new Date(0).toISOString(), envioDisponivel: false });
+    expect(JSON.stringify(corpoResumo)).not.toMatch(/CANARIO_|gravidade/);
     expect(portal.resumo).toHaveBeenCalledWith(expect.objectContaining({ tenantId: tenant, usuarioId: usuario, papel: 'Patient' }), paciente);
     const dec = await post('declarar', 'Patient', { chaveCriacao: randomUUID(), conteudo });
     // Mesmo se a repetição da chave cair numa declaração já rejeitada, o portal não revela revisão nem desfecho.

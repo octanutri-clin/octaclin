@@ -1,3 +1,4 @@
+import { Not } from 'typeorm';
 import { ForbiddenException } from '@nestjs/common';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
@@ -184,7 +185,7 @@ describe('autorizarColaboradorDelegado (P2d-2)', () => {
     await expect(chamar(c)).resolves.toBeUndefined();
     expect(ordem).toEqual([...[titular, colaborador].sort().map(id => `usuario:${id}`), 'delegacao', 'profissional', 'paciente']);
     expect(c.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: pacienteId, tenantId: tenant,
-      profissionalResponsavelId: profissionalId }), lock: { mode: 'pessimistic_write' } }));
+      profissionalResponsavelId: profissionalId, statusCicloVida: Not('DELETED') }), lock: { mode: 'pessimistic_write' } }));
     expect(c.delegacao.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ tenantId: tenant, profissionalId,
       colaboradorUsuarioId: colaborador, revogadaEm: expect.anything() }), lock: { mode: 'pessimistic_read' } }));
     expect(c.profissional.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));

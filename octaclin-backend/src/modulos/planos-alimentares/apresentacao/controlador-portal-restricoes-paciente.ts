@@ -54,9 +54,9 @@ function projetarResumo(valor: unknown): Record<string, unknown> {
     if (!x || typeof x.id !== 'string' || !isUUID(x.id) || !CHAVES_SELO_PORTAL_RESTRICAO.includes(x.selo as string) || typeof x.natureza !== 'string' ||
       !alvo || typeof alvo.tipo !== 'string') return indisponivel();
     return { id: x.id, selo: x.selo, natureza: x.natureza, ...(typeof x.subtipoClinico === 'string' ? { subtipoClinico: x.subtipoClinico } : {}),
-      alvo: typeof alvo.id === 'string' ? { tipo: alvo.tipo, id: alvo.id } : { tipo: alvo.tipo },
-      ...(typeof x.alvoDeclarado === 'string' ? { alvoDeclarado: x.alvoDeclarado } : {}),
-      ...(typeof x.gravidade === 'string' ? { gravidade: x.gravidade } : {}) };
+      // R4-F06-01 (Q-E): nunca gravidade nem id de catálogo do alvo, mesmo que o serviço os traga.
+      alvo: { tipo: alvo.tipo },
+      ...(typeof x.alvoDeclarado === 'string' ? { alvoDeclarado: x.alvoDeclarado } : {}) };
   });
   return { restricoes, ...(r.ultimaConfirmacaoEm !== undefined ? { ultimaConfirmacaoEm: r.ultimaConfirmacaoEm } : {}), envioDisponivel: r.envioDisponivel };
 }

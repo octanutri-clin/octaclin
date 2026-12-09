@@ -2931,6 +2931,93 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect((await cliente.query('select id from delegacoes_carteira_profissional where colaborador_usuario_id=$1', [colaboradorId])).rows).toEqual([]);
   }, 120_000);
 
+  it('R4-F06-04: ficha eliminada (DELETED), não arquivada e ainda na carteira, fica fora da equipe; RETENTION_HELD continua acessível, sob RLS e locks reais', async () => {
+    if (!cliente || !executorTenant) throw new Error('ExecutorTenant da prova RLS nao foi inicializado.');
+    const tenant = randomUUID();
+    await cliente.query('insert into tenants (id, nome, slug) values ($1, $2, $3)', [tenant, 'Prova R4-F06-04 sintetica', `prova-f0604-${tenant}`]);
+    const dados = await prepararDadosRepresentativos(tenant, `f0604-${randomUUID()}`);
+    await comoTenant(tenant);
+    const colaboradorId = (await cliente.query<{ id: string }>(`insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role)
+      values ($1, $2, $3, 'prova-rls-senha', 'Collaborator') returning id`, [tenant, `prova-f0604-${randomUUID()}`,
+      new CriptografiaDadosSensiveis().criptografar(`f0604-${randomUUID()}@example.test`)])).rows[0].id;
+    const titular: UsuarioAutenticado = { tenantId: tenant, usuarioId: dados.usuarioId, papel: 'Professional', emailHash: '', permissoes: [] };
+    const colaborador: UsuarioAutenticado = { tenantId: tenant, usuarioId: colaboradorId, papel: 'Collaborator', emailHash: '', permissoes: [] };
+    const crypto = new CriptografiaDadosSensiveis();
+    const concessoes = new ServicoConcessoesPermissao(executorTenant);
+    const registro = new ServicoRegistroPendenciaRestricao(executorTenant, crypto);
+    const leitura = new ServicoLeituraRestricao(executorTenant, crypto, concessoes);
+    const confirmar = new ServicoConfirmacaoRestricao(executorTenant, crypto, concessoes);
+    await new ServicoDelegacoesCarteira(executorTenant, new CriptografiaDadosSensiveis()).conceder(titular, colaboradorId);
+    await comoTenant(tenant);
+    await cliente.query(`insert into concessoes_permissao_usuario (tenant_id, usuario_id, permissao, concedida_por, motivo)
+      values ($1, $2, 'restricoes.confirmar', $2, 'habilitacao_administrativa')`, [tenant, dados.usuarioId]);
+    const conteudo = { schemaVersao: 1, natureza: 'clinica', subtipoClinico: 'alergia_alimentar', alvo: { tipo: 'nao_catalogado' }, alvoDeclarado: 'Item sintético' };
+    const pendencia = (u: UsuarioAutenticado) => registro.registrar(u, dados.pacienteId, { chaveCriacao: randomUUID(), conteudo }) as Promise<{ id: string }>;
+    const estado = async (status: string) => {
+      await comoTenant(tenant);
+      await cliente!.query(status === 'DELETED' ? 'update pacientes set status_ciclo_vida=$2, deleted_at=now() where id=$1'
+        : 'update pacientes set status_ciclo_vida=$2 where id=$1', [dados.pacienteId, status]);
+      expect((await cliente!.query('select arquivado_em, profissional_responsavel_id from pacientes where id=$1', [dados.pacienteId])).rows)
+        .toEqual([{ arquivado_em: null, profissional_responsavel_id: dados.profissionalId }]);
+    };
+    const existente = await pendencia(titular);
+
+    // Guarda do prontuário: a ficha continua acessível à equipe.
+    await estado('RETENTION_HELD');
+    await expect(pendencia(titular)).resolves.toMatchObject({ revisao: 1 });
+    const doColaborador = await pendencia(colaborador);
+    expect(doColaborador).toMatchObject({ revisao: 1 });
+    await expect(leitura.consultar(titular, dados.pacienteId, existente.id)).resolves.toMatchObject({ id: existente.id });
+    // Leituras de autoria do colaborador delegado (revisão Codex, achado 3) também seguem acessíveis.
+    await expect(leitura.consultarAutoria(colaborador, dados.pacienteId, doColaborador.id)).resolves.toMatchObject({ id: doColaborador.id });
+    const autoria = await leitura.listar(colaborador, dados.pacienteId);
+    expect(autoria.escopo).toBe('autoria');
+    expect((autoria.itens as Array<{ id: string }>).map(i => i.id)).toContain(doColaborador.id);
+
+    // Eliminada: mesmo sem arquivar e com o mesmo responsável, nenhum caminho da equipe a alcança por id.
+    await estado('DELETED');
+    // Avaliação global elegível (revisão Codex, achado 3 da re-revisão): `sem_restricoes_confirmadas` com histórico arma a
+    // invalidação condicional que `confirmar` e `registrar` fariam no caminho autorizado; a recusa precisa deixá-la intacta.
+    await comoTenant(tenant);
+    const avaliacaoId = (await cliente.query<{ id: string }>(`insert into avaliacoes_restricoes_pacientes
+      (tenant_id,paciente_id,situacao,confirmado_por_usuario_id,confirmado_em,vence_em)
+      values ($1,$2,'sem_restricoes_confirmadas',$3,now(),now() + interval '10 days') returning id`,
+      [tenant, dados.pacienteId, dados.usuarioId])).rows[0].id;
+    await cliente.query(`insert into avaliacoes_restricoes_revisoes
+      (tenant_id,paciente_id,avaliacao_id,numero,situacao,autor_usuario_id,vence_em)
+      select tenant_id,paciente_id,id,1,situacao,$2,vence_em from avaliacoes_restricoes_pacientes where id=$1`,
+      [avaliacaoId, dados.usuarioId]);
+    // Retrato completo antes das recusas: linhas (revisão, estados, conteúdo, data), histórico, avaliação e auditoria do tenant.
+    const retrato = async () => {
+      await comoTenant(tenant);
+      const q = async (sql: string) => (await cliente!.query(sql, [tenant, dados.pacienteId])).rows;
+      return {
+        restricoes: await q(`select id, revisao, estado, confirmacao, md5(conteudo_criptografado::text) as conteudo, atualizado_em
+          from restricoes_pacientes where tenant_id=$1 and paciente_id=$2 order by id`),
+        historico: await q(`select restricao_id, numero, evento from restricoes_pacientes_revisoes where tenant_id=$1 and paciente_id=$2
+          order by restricao_id, numero`),
+        avaliacoes: await q(`select id, revisao, situacao, confirmado_por_usuario_id, confirmado_em, vence_em, atualizado_em
+          from avaliacoes_restricoes_pacientes where tenant_id=$1 and paciente_id=$2`),
+        historicoAvaliacao: await q(`select avaliacao_id, numero, situacao, vence_em from avaliacoes_restricoes_revisoes
+          where tenant_id=$1 and paciente_id=$2 order by numero`),
+        auditoria: await q(`select count(*)::int as total from user_action_logs where tenant_id=$1 and $2::uuid is not null`)
+      };
+    };
+    const antes = await retrato();
+    expect(antes.restricoes).toHaveLength(3);
+    expect(antes.avaliacoes).toMatchObject([{ id: avaliacaoId, revisao: 1, situacao: 'sem_restricoes_confirmadas', confirmado_por_usuario_id: dados.usuarioId }]);
+    expect(antes.historicoAvaliacao).toMatchObject([{ avaliacao_id: avaliacaoId, numero: 1, situacao: 'sem_restricoes_confirmadas' }]);
+    await expect(leitura.consultar(titular, dados.pacienteId, existente.id)).rejects.toMatchObject({ status: 403 });
+    await expect(leitura.listar(titular, dados.pacienteId)).rejects.toMatchObject({ status: 403 });
+    await expect(confirmar.confirmar(titular, dados.pacienteId, existente.id, 1)).rejects.toMatchObject({ status: 403 });
+    await expect(pendencia(titular)).rejects.toMatchObject({ status: 403 });
+    await expect(pendencia(colaborador)).rejects.toMatchObject({ status: 403 });
+    await expect(leitura.consultarAutoria(colaborador, dados.pacienteId, doColaborador.id)).rejects.toMatchObject({ status: 403 });
+    await expect(leitura.listar(colaborador, dados.pacienteId)).rejects.toMatchObject({ status: 403 });
+    // Nenhuma recusa alterou linha, revisão, confirmação, histórico, avaliação ou auditoria.
+    expect(await retrato()).toEqual(antes);
+  }, 120_000);
+
   it('P2d-3a: vínculo de representação pela equipe e acesso do paciente no portal, sob RLS e locks reais', async () => {
     if (!cliente || !executorTenant) throw new Error('ExecutorTenant da prova RLS nao foi inicializado.');
     const tenant = randomUUID();
@@ -3209,6 +3296,9 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const resumo = await portal.resumo(contaPaciente, dados.pacienteId);
     expect(resumo.restricoes.map(r => [r.id, r.selo]).sort()).toEqual([[confirmada.id, 'restricoes.portal.registrada'], [declarada.id, 'restricoes.portal.informada_por_voce']].sort());
     expect(JSON.stringify(resumo)).not.toMatch(/CANARIO_|observacao/);
+    // R4-F06-01 (Q-E): a alergia confirmada é grave e de catálogo; nada disso sai pelo portal.
+    expect(JSON.stringify(resumo)).not.toMatch(/gravidade|grave|alvo-sintetico/);
+    expect(resumo.restricoes.find(r => r.id === confirmada.id)?.alvo).toEqual({ tipo: 'alergeno' });
     expect((await portal.resumo(representante, outro.pacienteId)).restricoes.map(r => r.id)).toEqual([deOutro.id]);
     await expect(portal.resumo(contaPaciente, outro.pacienteId)).rejects.toMatchObject({ status: 403 });
     // Patient de outro tenant com o pacienteId deste tenant: negado (o tenant vem do token; RLS esconde o paciente).

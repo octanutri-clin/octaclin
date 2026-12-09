@@ -148,7 +148,7 @@ describe('portal do paciente: pedidos (P2d-3b)', () => {
     c.avaliacoes.findOne.mockResolvedValueOnce({ id: 'a', situacao: 'restricoes_registradas', confirmadoEm: new Date('2026-11-01T00:00:00.000Z') });
     const r = await c.s.resumo(ator as never, paciente);
     expect(r).toEqual({ restricoes: [{ id: restricao, selo: 'restricoes.portal.informada_por_voce', natureza: 'clinica', subtipoClinico: 'alergia_alimentar',
-      alvo: { tipo: 'alergeno', id: 'alvo-sintetico' } }], ultimaConfirmacaoEm: '2026-11-01T00:00:00.000Z', envioDisponivel: true });
+      alvo: { tipo: 'alergeno' } }], ultimaConfirmacaoEm: '2026-11-01T00:00:00.000Z', envioDisponivel: true });
     expect(c.restricoes.find).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ tenantId: tenant, pacienteId: paciente }) }));
     expect(decifrarConteudoRestricao).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ restricaoId: restricao, revisao: 1, finalidade: 'restricao' }));
     expect(inspect(r)).not.toMatch(/CANARIO_/);
