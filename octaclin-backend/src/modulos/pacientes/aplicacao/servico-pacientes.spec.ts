@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import * as vinculosRepresentacao from './servico-vinculos-representacao';
 import { QueryFailedError } from 'typeorm';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
@@ -3617,7 +3617,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     const repositorioRefreshToken = { update: jest.fn(async () => undefined) };
     const repositorioSessao = { update: jest.fn(async () => undefined) };
     const query = jest.fn(async (sql: string) => sql.includes('as ultimo') ? [{ ultimo: opcoes.ultimoRegistroClinico ?? 'epoch' }]
-      : /^\s*update\s/i.test(sql) ? [[], 0] : []);
+      : /^\s*update pacientes\s/i.test(sql) ? [[], 1] : /^\s*update\s/i.test(sql) ? [[], 0] : []);
 
     const gerenciador = {
       query,
@@ -3708,6 +3708,61 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     expect(repositorioTombstone.save).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-1', tabela: 'pacientes', registroId: 'paciente-1' })
     );
+  });
+
+  it('CV-01: eliminacao grava NULL explicito nas colunas que o save com undefined ignoraria', async () => {
+    // Ficha que ja passou por RETENTION_HELD e voltou a pedir eliminacao depois do prazo: os campos
+    // de retencao e os dados pessoais ja estao preenchidos na linha carregada.
+    const { servico, gerenciador } = montarServicoLgpd({
+      paciente: {
+        id: 'paciente-1',
+        tenantId: 'tenant-1',
+        statusCicloVida: 'RETENTION_HELD',
+        retentionReason: 'prontuario_clinico_20_anos',
+        retentionUntil: new Date('2020-01-01T00:00:00.000Z'),
+        nomeCriptografado: Buffer.from('cripto:Ana Souza'),
+        contatoCriptografado: Buffer.from('cripto:contato'),
+        dataNascimento: '1990-01-01',
+        referenciaExterna: 'erp-123'
+      }
+    });
+
+    const resultado = await servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador);
+
+    expect(resultado.status).toBe('DELETED');
+    const limpeza = (gerenciador.query.mock.calls as unknown[][]).filter(([sql]) => /update pacientes/i.test(String(sql)));
+    expect(limpeza).toHaveLength(1);
+    const [sql, parametros] = limpeza[0] as [string, unknown[]];
+    for (const coluna of ['contato_criptografado', 'data_nascimento', 'referencia_externa', 'retention_reason', 'retention_until']) {
+      expect(sql).toMatch(new RegExp(`${coluna}\\s*=\\s*null`, 'i'));
+    }
+    expect(sql).toMatch(/where\s+tenant_id\s*=\s*\$1\s+and\s+id\s*=\s*\$2/i);
+    expect(sql).toMatch(/status_ciclo_vida\s*=\s*'DELETED'/i);
+    expect(parametros).toEqual(['tenant-1', 'paciente-1']);
+  });
+
+  it('CV-01: limpeza que nao atinge exatamente a ficha desfaz a eliminacao', async () => {
+    const { servico, gerenciador, repositorioTombstone } = montarServicoLgpd({
+      paciente: { id: 'paciente-1', tenantId: 'tenant-1', contatoCriptografado: Buffer.from('cripto:contato') }
+    });
+    const original = gerenciador.query.getMockImplementation()!;
+    gerenciador.query.mockImplementation(async (sql: string) => /^\s*update pacientes\s/i.test(sql) ? [[], 0] : original(sql));
+
+    await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador))
+      .rejects.toBeInstanceOf(InternalServerErrorException);
+    expect(repositorioTombstone.save).not.toHaveBeenCalled();
+  });
+
+  it('CV-01: guarda vigente nao limpa dados pessoais', async () => {
+    const { servico, gerenciador } = montarServicoLgpd({
+      paciente: { id: 'paciente-1', tenantId: 'tenant-1', contatoCriptografado: Buffer.from('cripto:contato') },
+      ultimoRegistroClinico: new Date().toISOString()
+    });
+
+    const resultado = await servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador);
+
+    expect(resultado.status).toBe('RETENTION_HELD');
+    expect((gerenciador.query.mock.calls as unknown[][]).some(([sql]) => /update pacientes/i.test(String(sql)))).toBe(false);
   });
 
   it('recusa solicitar eliminacao de paciente ja eliminado', async () => {

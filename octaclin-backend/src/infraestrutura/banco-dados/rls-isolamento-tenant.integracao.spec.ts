@@ -58,6 +58,7 @@ import { ProfissionalOrm } from '../../modulos/profissionais/infraestrutura/prof
 import { TenantConfiguracaoOrm } from '../../modulos/tenancy/infraestrutura/tenant-configuracao.orm';
 import { TenantOrm } from '../../modulos/tenancy/infraestrutura/tenant.orm';
 import { UsuarioOrm } from '../../modulos/usuarios/infraestrutura/usuario.orm';
+import { TombstoneExclusaoLgpdOrm } from '../lgpd/tombstone-exclusao-lgpd.orm';
 import { NotificacaoOrm } from '../../modulos/notificacoes/infraestrutura/notificacao.orm';
 import { PreferenciaNotificacaoUsuarioOrm } from '../../modulos/notificacoes/infraestrutura/preferencia-notificacao-usuario.orm';
 import { ResumoNotificacaoUsuarioOrm } from '../../modulos/notificacoes/infraestrutura/resumo-notificacao-usuario.orm';
@@ -298,6 +299,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
         TenantOrm,
         TenantConfiguracaoOrm,
         ConsentimentoLgpdOrm,
+        TombstoneExclusaoLgpdOrm,
         UsuarioOrm,
         ConcessaoPermissaoUsuarioOrm,
         RestricaoPacienteOrm,
@@ -4439,6 +4441,41 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       try {await expect(new AcompanhamentoGestacional1720000001068().down(runner)).rejects.toThrow('Rollback recusado');}
       finally {await runner.rollbackTransaction();await runner.release();}
     }
+  },60000);
+
+  it('CV-01 eliminacao LGPD grava NULL nas colunas pessoais e de retencao, relido no banco', async () => {
+    if (!executorTenant || !cliente) throw new Error('Banco descartavel indisponivel.');
+    await comoTenant(tenantA);
+    // Ficha que ficou em RETENTION_HELD com prazo ja vencido e sem registro clinico: a nova solicitacao elimina.
+    const inserir = (sufixo: string) => cliente!.query<{ id: string }>(
+      `insert into pacientes(tenant_id,profissional_responsavel_id,nome_criptografado,contato_criptografado,data_nascimento,
+         referencia_externa,status_ciclo_vida,retention_reason,retention_until,legal_basis,deletion_requested_at)
+       values ($1,$2,$3,$4,'1990-01-01',$5,'RETENTION_HELD','prontuario_clinico_20_anos','2020-01-01T00:00:00Z',
+         'cfm_guarda_prontuario','2001-01-01T00:00:00Z') returning id`,
+      [tenantA,profissionalIdTenantA,Buffer.from('cv01-nome-sintetico'),Buffer.from('cv01-contato-sintetico'),`cv01-${sufixo}-${randomUUID()}`]);
+    const id = (await inserir('alvo')).rows[0].id;
+    const vizinho = (await inserir('vizinho')).rows[0].id;
+    const colunas = 'status_ciclo_vida,contato_criptografado,data_nascimento,referencia_externa,retention_reason,retention_until,legal_basis,deleted_at,nome_criptografado,busca_hashes';
+    const ler = async (alvo: string) => (await cliente!.query(`select ${colunas} from pacientes where id=$1`,[alvo])).rows[0];
+    const vizinhoAntes = await ler(vizinho);
+    const u: UsuarioAutenticado = { tenantId: tenantA,usuarioId: usuarioIdTenantA,papel: 'Professional',permissoes: ['pacientes.ler','pacientes.gerenciar'],emailHash: 'sintetico' };
+    const servico = new ServicoPacientes(executorTenant,new CriptografiaDadosSensiveis(),{} as ServicoPortalCliente);
+
+    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA,id,u)).resolves.toMatchObject({ status: 'DELETED' });
+
+    const depois = await ler(id);
+    expect(depois).toMatchObject({ status_ciclo_vida: 'DELETED',contato_criptografado: null,data_nascimento: null,referencia_externa: null,
+      retention_reason: null,retention_until: null,legal_basis: 'lgpd_art_18_v_eliminacao' });
+    expect(depois.deleted_at).toBeInstanceOf(Date);
+    expect(Buffer.from(depois.nome_criptografado).equals(Buffer.from('cv01-nome-sintetico'))).toBe(false);
+    expect(depois.busca_hashes ?? []).toEqual([]);
+    expect((await cliente.query("select 1 from tombstones_exclusao_lgpd where tabela='pacientes' and registro_id=$1",[id])).rows).toHaveLength(1);
+    // A limpeza fica restrita a esta ficha e a este tenant.
+    expect(await ler(vizinho)).toEqual(vizinhoAntes);
+    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA,id,u)).rejects.toThrow('ja foram eliminados');
+    await expect(servico.solicitarEliminacaoDadosLgpd(tenantB,vizinho,{ ...u,tenantId: tenantB })).rejects.toThrow();
+    await comoTenant(tenantA);
+    expect(await ler(vizinho)).toEqual(vizinhoAntes);
   },60000);
 
   it('Fase 314 preserva snapshot, concorrencia, RLS e recusa DELETE fisico', async () => {

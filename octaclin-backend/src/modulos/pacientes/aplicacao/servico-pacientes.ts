@@ -7,7 +7,7 @@ import { calcularAntropometriaGestacional } from '../dominio/antropometria-gesta
 import { ServicoGestacoesPaciente, dataGestacionalValida, fingerprintGestacional } from './servico-gestacoes-paciente';
 import { ReferenciaGestacional } from '../dominio/contexto-gestacional';
 import { garantirEscopoPaciente } from './escopo-paciente';
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { ArrayContains, EntityManager, FindOptionsWhere, In, IsNull, LessThan, MoreThan, Not, QueryFailedError, Raw } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
@@ -540,6 +540,16 @@ export class ServicoPacientes {
       paciente.dataNascimento = undefined;
       paciente.referenciaExterna = undefined;
       await repositorio.save(paciente);
+      // CV-01: o save do TypeORM ignora propriedades `undefined` e deixaria contato, nascimento, referência
+      // externa e retenção anterior gravados. A limpeza usa NULL explícito, na mesma transação e sob o lock da
+      // ficha; se não atingir exatamente esta linha já marcada DELETED, a eliminação inteira é desfeita.
+      const [, limpas] = await gerenciador.query<[unknown[], number]>(
+        `update pacientes set contato_criptografado = null, data_nascimento = null, referencia_externa = null,
+           retention_reason = null, retention_until = null
+         where tenant_id = $1 and id = $2 and status_ciclo_vida = 'DELETED'`,
+        [tenantId, pacienteId]
+      );
+      if (limpas !== 1) throw new InternalServerErrorException('Nao foi possivel concluir a eliminacao.');
 
       const repositorioTombstone = gerenciador.getRepository(TombstoneExclusaoLgpdOrm);
       await repositorioTombstone.save(
