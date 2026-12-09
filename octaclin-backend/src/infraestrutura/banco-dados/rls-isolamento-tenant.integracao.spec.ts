@@ -6505,10 +6505,15 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     }
     const admin = new Client({ host: configuracaoRuntime.host, port: configuracaoRuntime.porta, user: usuario, password: senha, database: configuracaoRuntime.banco });
     await admin.connect();
-    const confirmado = await lerMarcadorBanco(admin);
-    if (confirmado.banco !== alvo.banco || confirmado.marcador !== esperado) {
-      await admin.end();
-      throw new Error('Conexao administrativa recusada: marca divergente apos conectar.');
+    try {
+      const confirmado = await lerMarcadorBanco(admin);
+      if (confirmado.banco !== alvo.banco || confirmado.marcador !== esperado) {
+        throw new Error('Conexao administrativa recusada: marca divergente apos conectar.');
+      }
+    } catch (erro) {
+      // R4-681-06: a sessao administrativa nunca fica aberta se a propria verificacao falhar.
+      await admin.end().catch(() => undefined);
+      throw erro;
     }
     return admin;
   }
@@ -6547,6 +6552,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const admin = await abrirAdministracaoDescartavel();
     let donosOriginais: { relname: string; dono: string }[] = [];
     const trocadas: string[] = [];
+    let erroDoCaso: unknown;
     const conexoes: Client[] = [];
     const conectarComoDono = async (banco: string) => {
       const c = new Client({ host: runtime.host, port: runtime.porta, user: roleDono, password: senhaDono, database: banco });
@@ -6670,10 +6676,13 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       await vazio.query('rollback');
       await expect(executarScriptLgpd(vazio, 'listar-tombstones-desde.sql', 'tombstones_listagem', { desde })).rejects.toThrow('nenhum tenant no alvo');
       await vazio.query('rollback');
+    } catch (erro) {
+      erroDoCaso = erro;
+      throw erro;
     } finally {
-      for (const c of conexoes) await c.end().catch(() => undefined);
       // Cada etapa roda mesmo se outra falhar; as falhas sao reunidas e relancadas no fim.
       const falhas: unknown[] = [];
+      for (const c of conexoes) await c.end().catch((erro: unknown) => falhas.push(erro));
       const tentar = async (sql: string) => { try { await admin.query(sql); } catch (erro) { falhas.push(erro); } };
       for (const { relname, dono } of donosOriginais) {
         if (trocadas.includes(relname)) await tentar(`alter table ${relname} owner to "${dono.replace(/"/g, '""')}"`);
@@ -6687,7 +6696,12 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
         await tentar(`drop role ${roleDono}`);
       }
       await admin.end().catch((erro: unknown) => falhas.push(erro));
-      if (falhas.length > 0) throw new AggregateError(falhas, 'Limpeza do caso CV-01 incompleta no banco descartavel.');
+      // R4-681-06: o erro do caso vem primeiro e nunca e substituido pelas falhas da limpeza.
+      if (falhas.length > 0) {
+        throw new AggregateError(erroDoCaso === undefined ? falhas : [erroDoCaso, ...falhas],
+          erroDoCaso === undefined ? 'Limpeza do caso CV-01 incompleta no banco descartavel.'
+            : 'Caso CV-01 falhou e a limpeza do banco descartavel ficou incompleta (erro do caso no indice 0).');
+      }
     }
   }, 120000);
 

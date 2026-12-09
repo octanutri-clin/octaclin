@@ -110,3 +110,15 @@ Correções no HEAD seguinte:
   `finally`, cada restauração e cada revogação rodam mesmo se outra falhar; as falhas são reunidas num `AggregateError`.
 - **R4-681-05 (P3).** O NOTICE da limpeza passou a emitir `tenants_existentes`. O teste confere esse número contra a
   contagem e contra `tenants_percorridos`. O runbook cita os campos da limpeza.
+
+### Segunda re-revisão Codex R4 da PR #681 (2026-12-09)
+
+Aprovável no HEAD `fb08d69a`: R4-681-04 e R4-681-05 resolvidos e CI verde nos dois modos de PostgreSQL (Testcontainers
+15/15 suítes, 410/410 testes). Um P3 de diagnóstico, corrigido no HEAD seguinte:
+
+- **R4-681-06.** Se a limpeza falhasse depois de uma falha do caso, o erro da limpeza substituía o do caso. Os erros ao
+  fechar conexões eram descartados, e uma falha na conferência da marca, depois de conectar como administrador, deixava
+  a sessão aberta. Correção:
+  - o erro do caso fica no índice 0 do `AggregateError` e só é relançado sozinho quando a limpeza não falha;
+  - as falhas de `end()` entram na agregação;
+  - a sessão administrativa é encerrada se a própria conferência lançar erro.
