@@ -19,11 +19,12 @@ describe('resumo de restrições do portal (Q11, P2d-3b)', () => {
       [id(3), 'restricoes.portal.anotada_pela_equipe'], [id(4), 'restricoes.portal.anotada_pela_equipe'], [id(5), 'restricoes.portal.registrada']]);
     expect(r.ultimaConfirmacaoEm).toBe('2026-11-10T12:00:00.000Z');
   });
-  it('só a allowlist: natureza, subtipo, alvo, alvo declarado e gravidade; nunca observação, origem, estado ou confirmação crus', () => {
+  // R4-F06-01 (auditoria Codex 2026-12-08) e Q-E: o portal nunca recebe gravidade nem o id de catálogo do alvo.
+  it('só a allowlist: natureza, subtipo, tipo do alvo e alvo declarado; nunca gravidade, id de catálogo, observação, origem, estado ou confirmação crus', () => {
     const r = projetarResumoPortal([linha(1)], null);
     expect(r).toEqual({ restricoes: [{ id: id(1), selo: 'restricoes.portal.registrada', natureza: 'clinica', subtipoClinico: 'alergia_alimentar',
-      alvo: { tipo: 'alergeno', id: 'alvo-sintetico' }, gravidade: 'grave' }] });
-    expect(JSON.stringify(r)).not.toMatch(/CANARIO_|observacao|origem|"estado"|confirmacao|revisao|autor/);
+      alvo: { tipo: 'alergeno' } }] });
+    expect(JSON.stringify(r)).not.toMatch(/CANARIO_|observacao|origem|"estado"|confirmacao|revisao|autor|gravidade|grave|alvo-sintetico/);
   });
   it('rejeitadas, inativas e preferências não aparecem', () => {
     const r = projetarResumoPortal([
