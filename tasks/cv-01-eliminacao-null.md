@@ -42,3 +42,11 @@ O caminho `RETENTION_HELD` (guarda vigente) não muda e não limpa dados pessoai
 
 Revert da PR. Sem migration. Linhas eliminadas depois desta correção ficam com as colunas em `NULL`; o revert não
 recupera esses valores, e isso é o comportamento pedido pela eliminação LGPD.
+
+## Revisão Codex R4 (2026-12-09)
+
+Aprovável no HEAD `c0aa0462`, com um P3 de cobertura, corrigido no HEAD seguinte:
+
+- **R4-680-01.** O negativo entre tenants reutilizava o usuário do tenant A e aceitava qualquer erro. Agora usa o usuário
+  e o profissional válidos do tenant B, exige `NotFoundException` de ficha e confirma, por SQL na role runtime com o
+  contexto do tenant B, que os ids das fichas de A não aparecem.

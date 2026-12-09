@@ -4473,7 +4473,15 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     // A limpeza fica restrita a esta ficha e a este tenant.
     expect(await ler(vizinho)).toEqual(vizinhoAntes);
     await expect(servico.solicitarEliminacaoDadosLgpd(tenantA,id,u)).rejects.toThrow('ja foram eliminados');
-    await expect(servico.solicitarEliminacaoDadosLgpd(tenantB,vizinho,{ ...u,tenantId: tenantB })).rejects.toThrow();
+    // R4-680-01: ator valido do tenant B (usuario e profissional do proprio B). A recusa precisa ser de escopo da ficha.
+    const uB: UsuarioAutenticado = { ...u,tenantId: tenantB,usuarioId: usuarioIdTenantB };
+    expect(profissionalIdTenantB).toBeTruthy();
+    const recusaB = servico.solicitarEliminacaoDadosLgpd(tenantB,vizinho,uB);
+    await expect(recusaB).rejects.toBeInstanceOf(NotFoundException);
+    await expect(recusaB).rejects.toThrow('Paciente nao encontrado');
+    // A barreira e do banco, nao so do filtro da aplicacao: sob a role runtime no contexto de B, o id de A nao existe.
+    await comoTenant(tenantB);
+    expect((await cliente.query('select id from pacientes where id = any($1::uuid[])',[[id,vizinho]])).rows).toHaveLength(0);
     await comoTenant(tenantA);
     expect(await ler(vizinho)).toEqual(vizinhoAntes);
   },60000);
