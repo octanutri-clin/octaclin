@@ -63,8 +63,17 @@ Na #682, a administração de vínculos ficou como leitura, como ponto aberto. D
 O motivo é que um vínculo novo dá leitura de PHI pelo portal a mais uma pessoa justamente quando a ficha está sendo
 eliminada. Isso contraria a minimização e o próprio pedido de eliminação.
 
-Caso legítimo, como um responsável legal durante o processo: quem administra devolve a ficha ao estado anterior,
-cadastra o representante e retoma a eliminação, de forma deliberada e auditável.
+Comportamento no estado pendente:
+
+- Repetir o cadastro de um vínculo que já existe também responde 409.
+- Os vínculos existentes continuam visíveis pela listagem e podem ser revogados.
+
+**Exceção pendente de decisão (revisão Codex R4-683-01).** Um caso legítimo, como um responsável legal que precise ser
+cadastrado durante uma eliminação pendente, **não tem fluxo definido**. Hoje não existe transição de saída de
+`DELETION_PENDING` nem procedimento autorizado para essa exceção, e este documento **não autoriza** alterar
+manualmente o ciclo de vida da ficha no banco.
+
+Se o caso surgir, ele exige decisão do proprietário e um fluxo próprio, auditado e testado, em PR separada.
 
 Testes:
 
