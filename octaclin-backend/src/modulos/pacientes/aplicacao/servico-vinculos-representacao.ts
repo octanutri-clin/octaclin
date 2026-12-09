@@ -123,7 +123,7 @@ export class ServicoVinculosRepresentacao {
   }
 
   private async pacienteDaEquipe(g: EntityManager, u: UsuarioAutenticado, paciente: string): Promise<PacienteOrm> {
-    const equipe = await autorizarPendenciaRestricao(g, u, paciente);
+    const equipe = await autorizarPendenciaRestricao(g, u, paciente, 'leitura');
     if (equipe !== 'profissional' && equipe !== 'colaborador') throw negar();
     // A autorização já travou esta linha; aqui só se lê o responsável e a conta do próprio paciente.
     const linha = await g.getRepository(PacienteOrm).findOne({ where: { id: paciente, tenantId: u.tenantId },
@@ -190,7 +190,7 @@ export class ServicoVinculosRepresentacao {
         // Usuários primeiro (ordem global). Só travas compartilhadas; a conta do ator é relida pela autorização.
         const usuarios = await travarUsuariosAtivos(g, u.tenantId, [representante]);
         if (usuarios.get(representante)?.role !== 'Patient') throw negar();
-        const equipe = await autorizarPendenciaRestricao(g, u, paciente);
+        const equipe = await autorizarPendenciaRestricao(g, u, paciente, 'leitura');
         if (equipe !== 'profissional' && equipe !== 'colaborador') throw negar();
         // Trava explícita (a autorização já trava a mesma linha; não depender disso em silêncio).
         const linhaPaciente = await g.getRepository(PacienteOrm).findOne({ where: { id: paciente, tenantId: u.tenantId },
@@ -230,7 +230,7 @@ export class ServicoVinculosRepresentacao {
     try {
       return await this.executor.executar(u.tenantId, async g => {
         await exigirReadCommitted(g);
-        const equipe = await autorizarPendenciaRestricao(g, u, paciente);
+        const equipe = await autorizarPendenciaRestricao(g, u, paciente, 'leitura');
         if (equipe !== 'profissional' && equipe !== 'colaborador') throw negar();
         const repo = g.getRepository(VinculoRepresentacaoPacienteOrm);
         const linha = await repo.findOne({ where: { id, tenantId: u.tenantId, pacienteId: paciente }, select: { id: true, revogadoEm: true },

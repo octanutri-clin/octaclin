@@ -1,5 +1,5 @@
 import { Not } from 'typeorm';
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
@@ -174,18 +174,20 @@ describe('ServicoDelegacoesCarteira — pessoas (P3-0b)', () => {
 });
 
 describe('autorizarColaboradorDelegado (P2d-2)', () => {
-  const chamar = (c: ReturnType<typeof preparar>, u = colaborador) => autorizarColaboradorDelegado(c.g as never, tenant, u, pacienteId);
+  const chamar = (c: ReturnType<typeof preparar>, u = colaborador, finalidade: 'leitura' | 'escrita_clinica' = 'escrita_clinica') =>
+    autorizarColaboradorDelegado(c.g as never, tenant, u, pacienteId, finalidade);
   it('com delegação vigente do responsável atual trava na ordem usuários → delegação → profissional → paciente', async () => {
     const c = preparar();
     const ordem: string[] = [];
     c.usuario.findOne.mockImplementation(async ({ where }: { where: { id: string } }) => { ordem.push(`usuario:${where.id}`); return { id: where.id, ...c.papeis[where.id]! }; });
     c.delegacao.findOne.mockImplementationOnce(async () => { ordem.push('delegacao'); return { id: delegacaoId }; });
     c.profissional.findOne.mockImplementationOnce(async () => { ordem.push('profissional'); return { id: profissionalId }; });
-    c.paciente.findOne.mockImplementationOnce(async () => { ordem.push('paciente'); return { id: pacienteId }; });
+    c.paciente.findOne.mockImplementationOnce(async () => { ordem.push('paciente'); return { id: pacienteId, statusCicloVida: 'ACTIVE' }; });
     await expect(chamar(c)).resolves.toBeUndefined();
     expect(ordem).toEqual([...[titular, colaborador].sort().map(id => `usuario:${id}`), 'delegacao', 'profissional', 'paciente']);
     expect(c.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: pacienteId, tenantId: tenant,
-      profissionalResponsavelId: profissionalId, statusCicloVida: Not('DELETED') }), lock: { mode: 'pessimistic_write' } }));
+      profissionalResponsavelId: profissionalId, statusCicloVida: Not('DELETED') }), select: { id: true, statusCicloVida: true },
+      lock: { mode: 'pessimistic_write' } }));
     expect(c.delegacao.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ tenantId: tenant, profissionalId,
       colaboradorUsuarioId: colaborador, revogadaEm: expect.anything() }), lock: { mode: 'pessimistic_read' } }));
     expect(c.profissional.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
@@ -201,6 +203,12 @@ describe('autorizarColaboradorDelegado (P2d-2)', () => {
   ])('%s: nega', async (_caso, ajustar) => {
     const c = preparar(); c.delegacao.findOne.mockResolvedValue({ id: delegacaoId }); ajustar(c);
     await expect(chamar(c)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+  it('DELETION_PENDING: colaborador delegado lê; nova escrita clínica dá 409', async () => {
+    const c = preparar(); c.delegacao.findOne.mockResolvedValue({ id: delegacaoId });
+    c.paciente.findOne.mockResolvedValue({ id: pacienteId, statusCicloVida: 'DELETION_PENDING' });
+    await expect(chamar(c, colaborador, 'leitura')).resolves.toBeUndefined();
+    await expect(chamar(c, colaborador, 'escrita_clinica')).rejects.toBeInstanceOf(ConflictException);
   });
   it('o próprio titular nunca passa pelo caminho de colaborador', async () => {
     const c = preparar(); c.delegacao.findOne.mockResolvedValueOnce({ id: delegacaoId });

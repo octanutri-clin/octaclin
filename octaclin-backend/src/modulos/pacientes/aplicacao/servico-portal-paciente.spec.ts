@@ -108,6 +108,8 @@ function criarServico(dados: Record<string, any>) {
   // Fixtures anteriores representam publicações ativas; testes de retirada
   // informam false explicitamente. Runtime nunca infere true de campo ausente.
   for (const plano of dados.planoAlimentars ?? []) if (plano.ativoParaPaciente === undefined) plano.ativoParaPaciente = true;
+  // Como no banco (coluna NOT NULL, default ACTIVE): ficha sem estado explícito é ACTIVE; o runtime falha fechado se faltar.
+  for (const paciente of dados.pacientes ?? []) if (paciente.statusCicloVida === undefined) paciente.statusCicloVida = 'ACTIVE';
   const repositorios = {
     paciente: criarRepositorioFake('paciente', dados),
     consulta: criarRepositorioFake('consulta', dados),
@@ -287,6 +289,17 @@ describe('ServicoPortalPaciente', () => {
       await expect(eliminada.obterPlanoAlimentar('tenant-1','usuario-1','plano-1')).rejects.toBeInstanceOf(ForbiddenException);
       await expect(eliminada.registrarEscolhaSubstituicao('tenant-1','usuario-1','item-1',{})).rejects.toBeInstanceOf(ForbiddenException);
       await expect(eliminada.obterResumoPortal('tenant-1','usuario-1')).rejects.toBeInstanceOf(ForbiddenException);
+    });
+    it('DELETION_PENDING: o portal segue lendo os planos; nova escolha de substituição dá 409', async () => {
+      const {servico}=criarServico({
+        pacientes: [{id:'paciente-1',tenantId:'tenant-1',usuarioId:'usuario-1',statusCicloVida:'DELETION_PENDING',nomeCriptografado:Buffer.from('cripto:Sintético')}],
+        planoAlimentars: [{id:'plano-1',tenantId:'tenant-1',pacienteId:'paciente-1',ativoParaPaciente:true,tituloCriptografado:Buffer.from('cripto:Plano sintético'),versaoPublicadaAtualId:'versao-1'}],
+        planoAlimentarVersaos: [{id:'versao-1',tenantId:'tenant-1',planoId:'plano-1',numero:1,publicadaEm:new Date('2026-10-15T12:00:00Z')}],
+        planoAlimentarRefeicaos: [{id:'refeicao-1',tenantId:'tenant-1',versaoId:'versao-1',semVinculoOperacional:false,ativaParaPaciente:true,ordem:0,nomeCriptografado:Buffer.from('cripto:Refeição sintética')}],
+        planoAlimentarItems: [{id:'item-1',tenantId:'tenant-1',refeicaoId:'refeicao-1',ordem:0,descricaoCriptografada:Buffer.from('cripto:Item sintético'),quantidade:'1',unidade:'porção',porcaoGramas:'100'}]
+      });
+      expect(await servico.listarPlanosAlimentares('tenant-1','usuario-1',{pagina:1,limite:10})).toMatchObject({total:1});
+      await expect(servico.registrarEscolhaSubstituicao('tenant-1','usuario-1','item-1',{})).rejects.toBeInstanceOf(ConflictException);
     });
     it('não entrega plano OFF nem aceita escolha por ID conhecido', async () => {
       const {servico}=cenario(false);

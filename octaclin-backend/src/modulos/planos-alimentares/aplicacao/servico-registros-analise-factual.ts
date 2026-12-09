@@ -1,3 +1,4 @@
+import { exigirFichaAceitaEscritaClinica } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { carregarContextoConfirmado, validarConfirmacoesContexto, type ConfirmacoesContextoRegistro } from './contexto-confirmado-registro';
 import { resumirFontesRegistro } from './fontes-relatorio-factual';
 import { prepararRelatorioFactual } from './relatorio-analise-factual';
@@ -193,14 +194,16 @@ export class ServicoRegistrosAnaliseFactual {
    (escrita&&!u.permissoes.includes('planos_alimentares.gerenciar')))throw new ForbiddenException('Operação não autorizada.');
   uuid(u.usuarioId);
  }
- private async carteira(g:EntityManager,tenantId:string,pacienteId:string,u:UsuarioAutenticado):Promise<string> {
+ private async carteira(g:EntityManager,tenantId:string,pacienteId:string,u:UsuarioAutenticado,escrita=false):Promise<string> {
   const profissional=await g.getRepository(ProfissionalOrm).findOne({select:{id:true},
    where:{usuarioId:uuid(u.usuarioId),tenantId,arquivadoEm:IsNull()},lock:{mode:'pessimistic_read'}});
   if(!profissional)throw new NotFoundException('Paciente indisponível.');
   const profissionalId=profissional.id;
-  const paciente=await g.getRepository(PacienteOrm).findOne({select:{id:true,profissionalResponsavelId:true},
+  const paciente=await g.getRepository(PacienteOrm).findOne({select:{id:true,profissionalResponsavelId:true,statusCicloVida:true},
    where:{id:pacienteId,tenantId,profissionalResponsavelId:profissionalId,arquivadoEm:IsNull(),statusCicloVida:Not('DELETED')},lock:{mode:'pessimistic_read'}});
   if(!paciente)throw new NotFoundException('Paciente indisponível.');
+  // FOOD06 ciclo de vida B: DELETION_PENDING mantém a leitura e nega novo registro (allowlist, falha fechado).
+  if(escrita)exigirFichaAceitaEscritaClinica(paciente.statusCicloVida);
   return profissionalId;
  }
  private vinculo(r:RegistroAnaliseFactualOrm) {
@@ -221,7 +224,7 @@ export class ServicoRegistrosAnaliseFactual {
   const comando=validarComando(entrada),usuarioId=uuid(usuario.usuarioId);
   if(typeof carregar!=='function'||(confirmacaoOrigem!==undefined&&(typeof confirmacaoOrigem!=='string'||!confirmacaoOrigem||confirmacaoOrigem.length>4096)))throw new BadRequestException('Carregador indisponível.');
   return this.executor.executar(tenantId,async g=>{
-   const profissionalId=await this.carteira(g,tenantId,pacienteId,usuario);
+   const profissionalId=await this.carteira(g,tenantId,pacienteId,usuario,true);
    // Mesma ordem: profissional -> paciente -> chave. Sem retries cegos.
    await g.query('select pg_advisory_xact_lock(hashtextextended($1, 0))',[`${tenantId}:${usuarioId}:${comando.chaveIdempotencia}`]);
    const registro=construirAnaliseFactual(await carregar(g)),v=registro.versao,o=comando.origem;

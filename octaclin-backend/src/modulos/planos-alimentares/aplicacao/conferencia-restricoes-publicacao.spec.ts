@@ -212,7 +212,7 @@ describe('ConferenciaRestricoesPublicacao', () => {
     const conf = await c.servico.consultar({ ...profissional, tenantId: tenant.toUpperCase() } as never, paciente.toUpperCase());
     expect(c.executor.executar).toHaveBeenCalledWith(tenant, expect.any(Function));
     expect(exigirReadCommitted).toHaveBeenCalledWith(g);
-    expect(autorizarPendenciaRestricao).toHaveBeenCalledWith(g, expect.objectContaining({ tenantId: tenant }), paciente);
+    expect(autorizarPendenciaRestricao).toHaveBeenCalledWith(g, expect.objectContaining({ tenantId: tenant }), paciente, 'leitura');
     expect(lerRestricoesVerificadas).toHaveBeenCalledWith(g, {}, tenant, paciente);
     expect(registrarAuditoriaNaTransacao).toHaveBeenCalledWith(g, expect.objectContaining({ acao: 'restricoes.conferencia_consultar',
       recursoTipo: 'paciente', recursoId: paciente, metadados: {} }));

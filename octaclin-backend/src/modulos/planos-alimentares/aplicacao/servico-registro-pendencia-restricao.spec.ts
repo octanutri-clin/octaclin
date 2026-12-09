@@ -37,7 +37,7 @@ beforeEach(() => jest.clearAllMocks());
 describe('registro de pendência de restrição', () => {
   it('cria somente pendente com conteúdo e histórico cifrados, sem eco e com auditoria', async () => {
     const c = preparar(); const resposta = await c.registrar();
-    expect(autorizarPendenciaRestricao).toHaveBeenCalledWith(c.g, ator, pacienteId);
+    expect(autorizarPendenciaRestricao).toHaveBeenCalledWith(c.g, ator, pacienteId, 'escrita_clinica');
     expect(cifrarConteudoRestricao).toHaveBeenCalledTimes(2);
     expect(c.atuais.insert).toHaveBeenCalledWith(expect.objectContaining({ tenantId: ator.tenantId, pacienteId, autorUsuarioId: ator.usuarioId, chaveCriacao, origem: 'profissional', confirmacao: 'pendente', revisao: 1 }));
     expect(c.historico.insert).toHaveBeenCalledWith(expect.objectContaining({ evento: 'criacao', numero: 1, tenantId: ator.tenantId, pacienteId }));
@@ -143,7 +143,7 @@ describe('registro de pendência de restrição', () => {
   });
   it('normaliza paciente antes do vínculo cifrado e autorização', async () => {
     const c = preparar(); await c.registrar({ chaveCriacao, conteudo }, pacienteId.toUpperCase());
-    expect(autorizarPendenciaRestricao).toHaveBeenCalledWith(c.g, ator, pacienteId);
+    expect(autorizarPendenciaRestricao).toHaveBeenCalledWith(c.g, ator, pacienteId, 'escrita_clinica');
     expect(cifrarConteudoRestricao).toHaveBeenCalledWith(expect.anything(), conteudo, expect.objectContaining({ pacienteId }));
   });
   it('traduz conflito de unicidade sem expor detalhes do banco', async () => {

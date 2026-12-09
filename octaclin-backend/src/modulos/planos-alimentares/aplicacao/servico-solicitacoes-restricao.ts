@@ -51,7 +51,7 @@ export class ServicoSolicitacoesRestricao {
     const { usuario, ids: [pacienteId] } = normalizar(usuarioEntrada, pacienteEntrada);
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'leitura');
       const linhas = await g.getRepository(SolicitacaoRestricaoPacienteOrm).find({
         where: { tenantId: usuario.tenantId, pacienteId }, order: { criadoEm: 'DESC', id: 'DESC' }, take: LIMITE_LISTA });
       const vinculo = (s: SolicitacaoRestricaoPacienteOrm, revisao: number) => ({ tenantId: usuario.tenantId, pacienteId, registroId: s.id, revisao });
@@ -80,7 +80,7 @@ export class ServicoSolicitacoesRestricao {
     const revisao = revisaoValida(revisaoEntrada);
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'escrita_clinica');
       const repo = g.getRepository(SolicitacaoRestricaoPacienteOrm);
       const where = { id: solicitacaoId, tenantId: usuario.tenantId, pacienteId };
       const s = await repo.findOne({ where, lock: { mode: 'pessimistic_write' } });
@@ -109,7 +109,7 @@ export class ServicoSolicitacoesRestricao {
     if (alterados.some(a => !isUUID(a.restricaoId))) return invalido();
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'escrita_clinica');
       const repo = g.getRepository(SolicitacaoRestricaoPacienteOrm);
       const where = { id: solicitacaoId, tenantId: usuario.tenantId, pacienteId };
       const s = await repo.findOne({ where, lock: { mode: 'pessimistic_write' } });

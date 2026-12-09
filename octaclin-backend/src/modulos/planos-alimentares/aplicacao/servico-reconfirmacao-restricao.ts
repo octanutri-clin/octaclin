@@ -31,7 +31,7 @@ export class ServicoReconfirmacaoRestricao {
     try {
       return await this.executor.executar(usuario.tenantId, async g => {
         await exigirReadCommitted(g);
-        await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+        await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'escrita_clinica');
         const repo = g.getRepository(AvaliacaoRestricoesPacienteOrm);
         const existente = await repo.findOne({ where: { tenantId: usuario.tenantId, pacienteId }, lock: { mode: 'pessimistic_write' } });
         if (existente) {
@@ -112,7 +112,7 @@ export class ServicoReconfirmacaoRestricao {
     try {
       return await this.executor.executar(usuario.tenantId, async g => {
         await exigirReadCommitted(g);
-        await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+        await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'escrita_clinica');
         await g.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`reconfirmacao:${usuario.tenantId}:${usuario.usuarioId}:${chaveIdempotencia}`]);
         const repo = g.getRepository(ReconfirmacaoRestricoesOrm);
         const existente = await repo.findOne({ where: { tenantId: usuario.tenantId, atestadoPorUsuarioId: usuario.usuarioId, chaveIdempotencia } });

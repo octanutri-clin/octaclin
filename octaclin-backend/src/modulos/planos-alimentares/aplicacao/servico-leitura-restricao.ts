@@ -77,7 +77,7 @@ export class ServicoLeituraRestricao {
     pacienteId = pacienteId.toLowerCase(); restricaoId = restricaoId.toLowerCase();
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'leitura');
       return this.lerVerificada(g, usuario, pacienteId, restricaoId, {}, 'restricoes.consultar');
     }); } catch (erro) { return falharRestricao(erro); }
   }
@@ -93,7 +93,7 @@ export class ServicoLeituraRestricao {
     pacienteId = pacienteId.toLowerCase(); restricaoId = restricaoId.toLowerCase();
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      if (await autorizarPendenciaRestricao(g, usuario, pacienteId) !== 'colaborador') throw new ForbiddenException('Operação não autorizada.');
+      if (await autorizarPendenciaRestricao(g, usuario, pacienteId, 'leitura') !== 'colaborador') throw new ForbiddenException('Operação não autorizada.');
       return this.lerVerificada(g, usuario, pacienteId, restricaoId, { autorUsuarioId: usuario.usuarioId }, 'restricoes.consultar_autoria');
     }); } catch (erro) { return falharRestricao(erro); }
   }
@@ -111,7 +111,7 @@ export class ServicoLeituraRestricao {
     pacienteId = pacienteId.toLowerCase();
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      const papel = await autorizarPendenciaRestricao(g, usuario, pacienteId);
+      const papel = await autorizarPendenciaRestricao(g, usuario, pacienteId, 'leitura');
       if (papel !== (usuario.papel === 'Professional' ? 'profissional' : 'colaborador')) throw new ForbiddenException('Operação não autorizada.');
       let completo = false;
       if (papel === 'profissional') {
@@ -136,7 +136,7 @@ export class ServicoLeituraRestricao {
     pacienteId = pacienteId.toLowerCase();
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'leitura');
       const avaliacao = await g.getRepository(AvaliacaoRestricoesPacienteOrm).findOne({ where: { tenantId: usuario.tenantId, pacienteId } });
       if (!avaliacao) return { avaliacao: null };
       await exigirHistoricoConsistente(g, usuario.tenantId, pacienteId, avaliacao);

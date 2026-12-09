@@ -31,7 +31,7 @@ beforeEach(() => jest.clearAllMocks());
 describe('leitura clínica de restrição', () => {
   it('autoriza antes de ler e retorna projeção mínima, sem cifra nem chave interna', async () => {
     const c = preparar(); const resposta = await c.consultar();
-    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, paciente);
+    expect(autorizarRestricaoClinica).toHaveBeenCalledWith(c.g, expect.anything(), ator, paciente, 'leitura');
     expect(c.atual.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id, tenantId: ator.tenantId, pacienteId: paciente } }));
     expect(jest.mocked(autorizarRestricaoClinica).mock.invocationCallOrder[0]).toBeLessThan(c.atual.findOne.mock.invocationCallOrder[0]);
     expect(resposta).toEqual({ id, revisao: 1, origem: 'profissional', estado: 'ativa', confirmacao: 'pendente', conteudo: { schemaVersao: 1, natureza: 'clinica', subtipoClinico: 'alergia_alimentar', alvo: { tipo: 'alimento', id: 'sintetico' } } });
@@ -92,7 +92,7 @@ describe('leitura de autoria do colaborador (P2d-2)', () => {
   it('prova a delegação antes de ler e filtra pela autoria do próprio colaborador, sem concessão clínica', async () => {
     const c = preparar(); c.linha.origem = 'colaborador';
     const r = await c.servico.consultarAutoria(colaborador as never, paciente, id);
-    expect(autorizarPendenciaRestricao).toHaveBeenCalledWith(c.g, colaborador, paciente);
+    expect(autorizarPendenciaRestricao).toHaveBeenCalledWith(c.g, colaborador, paciente, 'leitura');
     expect(autorizarRestricaoClinica).not.toHaveBeenCalled();
     expect(c.atual.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id, tenantId: ator.tenantId, pacienteId: paciente, autorUsuarioId: ator.usuarioId } }));
     expect(jest.mocked(autorizarPendenciaRestricao).mock.invocationCallOrder[0]).toBeLessThan(c.atual.findOne.mock.invocationCallOrder[0]);

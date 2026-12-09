@@ -284,7 +284,8 @@ describe('ServicoPlanosAlimentares', () => {
         id: PACIENTE_ID,
         tenantId: TENANT_ID,
         profissionalResponsavelId: PROFISSIONAL_ID,
-        arquivadoEm: undefined
+        arquivadoEm: undefined,
+        statusCicloVida: 'ACTIVE'
       }
     ]);
     registrar(PlanoAlimentarOrm, [
@@ -1158,6 +1159,15 @@ describe('ServicoPlanosAlimentares', () => {
     paciente.statusCicloVida = 'DELETED';
     await expect(servico.listar(TENANT_ID, PACIENTE_ID, usuarioProfissional())).rejects.toBeInstanceOf(NotFoundException);
     await expect(servico.criar(TENANT_ID, PACIENTE_ID, usuarioProfissional(), { titulo: 'Plano sintético' })).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('DELETION_PENDING: a equipe segue lendo planos; nova escrita clínica dá 409 sem gravar', async () => {
+    const paciente = repositorios.get(PacienteOrm)!.registros[0];
+    paciente.statusCicloVida = 'DELETION_PENDING';
+    const planosAntes = repositorios.get(PlanoAlimentarOrm)!.registros.length;
+    await expect(servico.listar(TENANT_ID, PACIENTE_ID, usuarioProfissional())).resolves.toBeDefined();
+    await expect(servico.criar(TENANT_ID, PACIENTE_ID, usuarioProfissional(), { titulo: 'Plano sintético' })).rejects.toBeInstanceOf(ConflictException);
+    expect(repositorios.get(PlanoAlimentarOrm)!.registros).toHaveLength(planosAntes);
   });
 
   it('lista a trilha de trocas do plano em ordem decrescente, com o contexto descriptografado', async () => {

@@ -49,7 +49,7 @@ export class ServicoConfirmacaoRestricao {
     if (!Number.isSafeInteger(revisao) || revisao < 1 || !['em_reavaliacao', 'ativa'].includes(destino)) throw new BadRequestException('Solicitação inválida.');
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'escrita_clinica');
       const avaliacao = await g.getRepository(AvaliacaoRestricoesPacienteOrm).findOne({ where: { tenantId: usuario.tenantId, pacienteId }, lock: { mode: 'pessimistic_write' } });
       if (avaliacao) {
         await exigirHistoricoConsistente(g, usuario.tenantId, pacienteId, avaliacao);
@@ -91,7 +91,7 @@ export class ServicoConfirmacaoRestricao {
     try { justificativa = validarTextoProtegido(descritores.justificativa.value); } catch { throw new BadRequestException('Solicitação inválida.'); }
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'escrita_clinica');
       const avaliacoes = g.getRepository(AvaliacaoRestricoesPacienteOrm);
       const avaliacao = await avaliacoes.findOne({ where: { tenantId: usuario.tenantId, pacienteId }, lock: { mode: 'pessimistic_write' } });
       if (avaliacao) await exigirHistoricoConsistente(g, usuario.tenantId, pacienteId, avaliacao);
@@ -142,7 +142,7 @@ export class ServicoConfirmacaoRestricao {
     try { justificativa = validarTextoProtegido(dados.justificativa); } catch { throw new BadRequestException('Solicitação inválida.'); }
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'escrita_clinica');
       const avaliacoes = g.getRepository(AvaliacaoRestricoesPacienteOrm);
       const avaliacao = await avaliacoes.findOne({ where: { tenantId: usuario.tenantId, pacienteId }, lock: { mode: 'pessimistic_write' } });
       if (avaliacao) await exigirHistoricoConsistente(g, usuario.tenantId, pacienteId, avaliacao);
@@ -196,7 +196,7 @@ export class ServicoConfirmacaoRestricao {
     if (!Number.isSafeInteger(revisao) || revisao < 1) throw new ConflictException('Revisão inválida.');
     try { return await this.executor.executar(usuario.tenantId, async g => {
       await exigirReadCommitted(g);
-      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId);
+      await autorizarRestricaoClinica(g, this.concessoes, usuario, pacienteId, 'escrita_clinica');
       // Todos os escritores de avaliação/restrição devem serializar pelo paciente.
       const avaliacoes = g.getRepository(AvaliacaoRestricoesPacienteOrm);
       const avaliacao = await avaliacoes.findOne({

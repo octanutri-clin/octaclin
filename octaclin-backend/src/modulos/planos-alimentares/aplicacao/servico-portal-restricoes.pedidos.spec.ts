@@ -60,7 +60,7 @@ describe('portal do paciente: pedidos (P2d-3b)', () => {
     const c = preparar();
     const r = await c.s.criarPedido(ator as never, paciente, { chaveCriacao: chave, tipo: 'correcao', restricaoId: restricao, itens });
     expect(r).toEqual({ id: expect.any(String), tipo: 'correcao', chaveTexto: 'restricoes.solicitacao.enviada', criadoEm: '2026-11-17T11:00:00.000Z', podeCancelar: true });
-    expect(autorizarPacientePortal).toHaveBeenCalledWith(c.g, expect.objectContaining({ usuarioId: conta }), paciente);
+    expect(autorizarPacientePortal).toHaveBeenCalledWith(c.g, expect.objectContaining({ usuarioId: conta }), paciente, 'escrita_clinica');
     expect(jest.mocked(autorizarPacientePortal).mock.invocationCallOrder[0]).toBeLessThan(c.solicitacoes.findOne.mock.invocationCallOrder[0]);
     expect(c.query.mock.calls.find(([sql]) => sql.includes('pg_advisory_xact_lock'))?.[1]).toEqual([`solicitacao:${tenant}:${conta}:${chave}`]);
     expect(c.restricoes.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: restricao, tenantId: tenant, pacienteId: paciente }) }));
