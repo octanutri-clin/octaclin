@@ -48,8 +48,9 @@ apenas a mensagem, porque agora vale para qualquer escrita.
   recusa `DELETED`.
 - **`desativarContaAcesso`** fica inalterada. É uma ação que reduz acesso, como revogar um vínculo (CV-B, decisão de
   2026-12-09). Ela continua alcançando `DELETION_PENDING` e também `DELETED`. Uma conta de acesso ainda ativa numa ficha
-  eliminada pode precisar ser desativada. **Pendente de confirmação do proprietário:** se esse caso deve continuar
-  permitido em `DELETED`, como exceção protetiva a "DELETED bloqueia tudo".
+  eliminada pode precisar ser desativada. **Decisão do proprietário (2026-12-10):** manter a desativação em `DELETED`,
+  como exceção protetiva a "DELETED bloqueia tudo". Decidido também: a própria eliminação deve desativar a conta do
+  paciente e encerrar as sessões. Isso sai numa PR própria, depois da CV-02b, sem depender de ação manual.
 - **Ficam para a CV-02b:** documentos clínicos, exames, condutas, fotos e consentimento, comunicações, dashboard
   clínico, portal legado (perfil, check-in, exportação própria), compartilhamento de receitas e notificações internas.
   Também ficam para a 02b as demais escritas da agenda sobre consultas já existentes (reagendar, cancelar, atualizar).
