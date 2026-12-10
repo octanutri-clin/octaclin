@@ -65,7 +65,22 @@ Decisão: medir antes de mexer; limpar fora de banda só se houver resíduo; cob
 - Prova: teste "CV-01 scripts de resíduos" na suíte de RLS (CI) e execução local em PostgreSQL 16 descartável com
   schema reduzido, RLS forçada e owner sem `BYPASSRLS`: contagem 2 resíduos em 2 tenants, limpeza de 2, recontagem 0,
   segunda limpeza 0, fichas `ACTIVE` e `RETENTION_HELD` intactas.
-- Execução em ensaio e produção: pendente, pelo proprietário, conforme o runbook.
+- Execução em ensaio e produção: feita pelo proprietário em 2026-12-10, só a contagem (somente leitura, transação
+  encerrada em `ROLLBACK`), com a versão versionada do script e a role owner de cada alvo. Saída copiada só com os
+  números:
+
+  | Alvo | `tenants_existentes` | `tenants_verificados` | `fichas_eliminadas` | `fichas_com_residuo` | `tenants_afetados` |
+  | --- | --- | --- | --- | --- | --- |
+  | Staging | 2 | 2 | 0 | 0 | 0 |
+  | Produção | 1 | 1 | 0 | 0 | 0 |
+
+  Nas duas linhas, `com_contato`, `com_nascimento`, `com_referencia_externa` e `com_retencao` também deram 0. O passo 3
+  do runbook se aplica: não há resíduo, a limpeza não foi executada e o backfill está encerrado nos dois alvos.
+  - **Por que deu zero:** nenhum dos dois alvos tinha ficha eliminada. Por isso, o resultado não exercita o caminho de
+    resíduo real; esse caminho continua provado só pelo teste de CI.
+  - **Conferência do número de tenants:** a comparação com o inventário esperado de cada alvo, pedida no passo 2 do
+    runbook, é feita pelo proprietário fora do script.
+  - **Backups anteriores à PR #680:** continuam cobertos pelo passo 5 da reaplicação após restore.
 
 ### Revisão Codex R4 da PR #681 (2026-12-09)
 
