@@ -78,8 +78,8 @@ Decisão: medir antes de mexer; limpar fora de banda só se houver resíduo; cob
   do runbook se aplica: não há resíduo, a limpeza não foi executada e o backfill está encerrado nos dois alvos.
   - **Por que deu zero:** nenhum dos dois alvos tinha ficha eliminada. Por isso, o resultado não exercita o caminho de
     resíduo real; esse caminho continua provado só pelo teste de CI.
-  - **Conferência do número de tenants:** a comparação com o inventário esperado de cada alvo, pedida no passo 2 do
-    runbook, é feita pelo proprietário fora do script.
+  - **Conferência do número de tenants (passo 2 do runbook):** o proprietário confirmou em 2026-12-10 ("Tenants
+    conferem") que 2 em staging e 1 em produção batem com o inventário esperado de cada alvo.
   - **Backups anteriores à PR #680:** continuam cobertos pelo passo 5 da reaplicação após restore.
 
 ### Revisão Codex R4 da PR #681 (2026-12-09)
