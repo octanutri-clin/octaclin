@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "repositorio": "octanutri-clin/octaclin",
-  "commitBase": "6d17fb2f1d1fb6000efa6ae658b3adfd42d8823d",
-  "capturadoEm": "2026-12-07T22:15:18.952Z",
+  "commitBase": "d2d082d16e3c99c3c67c6afdfc1345e9090fe953",
+  "capturadoEm": "2026-12-10T18:43:16.068Z",
   "snapshot": {
     "codeScanning": {
-      "total": 241,
+      "total": 233,
       "alertas": [
         {
           "numero": 154,
@@ -206,7 +206,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -218,7 +218,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -230,7 +230,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -242,7 +242,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -254,7 +254,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -266,7 +266,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -278,7 +278,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -290,7 +290,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -302,7 +302,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -314,7 +314,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -326,7 +326,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -338,7 +338,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -350,7 +350,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -362,7 +362,7 @@
           "categoria": "trivy-imagem-ia-service",
           "caminho": "library/octaclin-ia-service",
           "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
+          "versaoInstalada": "2.41-12+deb13u6",
           "versaoCorrigida": null,
           "severidade": "low",
           "severidadeQualidade": "note"
@@ -1592,30 +1592,6 @@
           "severidadeQualidade": "warning"
         },
         {
-          "numero": 553,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-84243",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
-        },
-        {
-          "numero": 554,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-84243",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
-        },
-        {
           "numero": 555,
           "ferramenta": "Semgrep OSS",
           "regra": "javascript.lang.security.insecure-object-assign.insecure-object-assign",
@@ -2072,54 +2048,6 @@
           "severidadeQualidade": "warning"
         },
         {
-          "numero": 607,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-100290",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "low",
-          "severidadeQualidade": "note"
-        },
-        {
-          "numero": 608,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-115819",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
-        },
-        {
-          "numero": 609,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-100290",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "low",
-          "severidadeQualidade": "note"
-        },
-        {
-          "numero": 610,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-115819",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
-        },
-        {
           "numero": 611,
           "ferramenta": "Trivy",
           "regra": "CVE-2026-91094",
@@ -2276,78 +2204,6 @@
           "severidadeQualidade": "warning"
         },
         {
-          "numero": 628,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-121757",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
-        },
-        {
-          "numero": 629,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-121758",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
-        },
-        {
-          "numero": 630,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-124024",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
-        },
-        {
-          "numero": 631,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-121757",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
-        },
-        {
-          "numero": 632,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-121758",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
-        },
-        {
-          "numero": 633,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-124024",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "medium",
-          "severidadeQualidade": "warning"
-        },
-        {
           "numero": 634,
           "ferramenta": "Trivy",
           "regra": "CVE-2026-84786",
@@ -2418,30 +2274,6 @@
           "versaoCorrigida": null,
           "severidade": "medium",
           "severidadeQualidade": "warning"
-        },
-        {
-          "numero": 660,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-126765",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc-bin",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "low",
-          "severidadeQualidade": "note"
-        },
-        {
-          "numero": 661,
-          "ferramenta": "Trivy",
-          "regra": "CVE-2026-126765",
-          "categoria": "trivy-imagem-ia-service",
-          "caminho": "library/octaclin-ia-service",
-          "pacote": "libc6",
-          "versaoInstalada": "2.41-12+deb13u5",
-          "versaoCorrigida": null,
-          "severidade": "low",
-          "severidadeQualidade": "note"
         },
         {
           "numero": 662,
@@ -2896,13 +2728,85 @@
           "pacote": "libsqlite3-0",
           "versaoInstalada": "3.46.1-7+deb13u2",
           "versaoCorrigida": null,
+          "severidade": "medium",
+          "severidadeQualidade": "warning"
+        },
+        {
+          "numero": 718,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-145112",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libc-bin",
+          "versaoInstalada": "2.41-12+deb13u6",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 719,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-146837",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libc-bin",
+          "versaoInstalada": "2.41-12+deb13u6",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 720,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-146838",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libc-bin",
+          "versaoInstalada": "2.41-12+deb13u6",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 721,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-145112",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libc6",
+          "versaoInstalada": "2.41-12+deb13u6",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 722,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-146837",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libc6",
+          "versaoInstalada": "2.41-12+deb13u6",
+          "versaoCorrigida": null,
+          "severidade": "none",
+          "severidadeQualidade": "note"
+        },
+        {
+          "numero": 723,
+          "ferramenta": "Trivy",
+          "regra": "CVE-2026-146838",
+          "categoria": "trivy-imagem-ia-service",
+          "caminho": "library/octaclin-ia-service",
+          "pacote": "libc6",
+          "versaoInstalada": "2.41-12+deb13u6",
+          "versaoCorrigida": null,
           "severidade": "none",
           "severidadeQualidade": "note"
         }
       ],
       "porFerramenta": {
         "Semgrep OSS": 1,
-        "Trivy": 240
+        "Trivy": 232
       }
     },
     "dependabot": {
@@ -3069,8 +2973,6 @@
         "code-scanning:491",
         "code-scanning:492",
         "code-scanning:493",
-        "code-scanning:553",
-        "code-scanning:554",
         "code-scanning:556",
         "code-scanning:558",
         "code-scanning:559",
@@ -3093,25 +2995,13 @@
         "code-scanning:579",
         "code-scanning:580",
         "code-scanning:581",
-        "code-scanning:607",
-        "code-scanning:608",
-        "code-scanning:609",
-        "code-scanning:610",
         "code-scanning:611",
         "code-scanning:612",
         "code-scanning:613",
         "code-scanning:614",
-        "code-scanning:628",
-        "code-scanning:629",
-        "code-scanning:630",
-        "code-scanning:631",
-        "code-scanning:632",
-        "code-scanning:633",
         "code-scanning:635",
         "code-scanning:637",
         "code-scanning:639",
-        "code-scanning:660",
-        "code-scanning:661",
         "code-scanning:663",
         "code-scanning:665",
         "code-scanning:667",
@@ -3131,12 +3021,18 @@
         "code-scanning:712",
         "code-scanning:713",
         "code-scanning:714",
-        "code-scanning:715"
+        "code-scanning:715",
+        "code-scanning:718",
+        "code-scanning:719",
+        "code-scanning:720",
+        "code-scanning:721",
+        "code-scanning:722",
+        "code-scanning:723"
       ],
       "disposicao": "aguardando_upstream",
       "severidadeContextual": "critical",
       "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "revisarEm": "2026-12-21",
+      "revisarEm": "2026-12-24",
       "ondaDestino": "SQ-1A",
       "evidencia": [
         "Recaptura da main 98b6e5f em 2026-09-08: 173 alertas Trivy na imagem final library/octaclin-ia-service; 3 critical, 51 high, 57 medium, 57 low e 5 none.",
@@ -3167,8 +3063,8 @@
         "RATIFICACAO DO PROPRIETARIO em 21/11/2026 (mensagem \"Pode seguir, estamos em sol medio\", apos proposta explicita ate 28/11): captura autenticada da main 60bbe01f em 2026-11-21T10:29:37.744Z, run 44894581678, job Capturar snapshot PASS; 232 alertas Trivy IA, sem versaoCorrigida informada. Os zlib1g #289/#400/#578 sairam da lista de abertos. Severidade contextual critical preservada. Bytes e SHA-256 na revisao 2026-11-21; prazo de revisao ratificado ate 28/11, sem reduzir a severidade ou encerrar alertas.",
         "Captura autenticada da main e43107dbb278eba345d41399dd3fc2d29f015923 em 2026-11-30T14:07:01.097Z, run 46435352304 (workflow_dispatch), job Capturar snapshot PASS; SHA-256 dc9878288bbf07ffd6d8dbba2a265d39192cebe2161bf244ad52350702f60640, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (34 partes, 74969 bytes): 274 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-11-30/inventario-capturado.json. Imagem IA: 253 alertas Trivy abertos {'high': 54, 'low': 79, 'medium': 105, 'none': 15}. Sairam da lista de abertos #238 e #247 (libsystemd0/libudev1, CVE-2026-40228, low), sem alegacao de correcao tecnica. Entram 23 novos, todos pacotes Debian da imagem IA: #662 a #667, #675, #677, #678, #680, #683 e #684 (OpenSSL 3.5.7-1~deb13u3: CVE-2026-107494 high, 121482 e 84785 medium, 121481 low; sem versao corrigida), #668 a #674 (libseccomp2, none, sem versao corrigida), #681 (libzstd1, high, corrigida em 1.5.7+dfsg-1+deb13u1), #682 e #685 (login.defs/passwd, none, corrigida em 1:4.17.4-2+deb13u1) e #686 (perl-base, none). Os tres com versao corrigida (#681, #682 e #685) foram separados na SQ-2026-260 (corrigir), para esta causa continuar so com o que aguarda upstream.",
         "RATIFICACAO DO PROPRIETARIO em 30/11/2026 (resposta explicita \"Ratifico ate 14/12\" a proposta apresentada nesta sessao): reconciliacao da captura de 2026-11-30T14:07:01.097Z aplicada; revisao ate 14/12/2026 dentro do SLA contado do snapshot. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-11-30.md.",
-        "Captura autenticada da main 6d17fb2f1d1fb6000efa6ae658b3adfd42d8823d em 2026-12-07T22:15:18.952Z, run 47932016850 (schedule), job Capturar snapshot PASS; SHA-256 03ec0a68d9365e0b35c7596dd89b73c296989e72121a0e4384d4ffd2eaab617d, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (30 partes, 66448 bytes): 241 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-12-07/inventario-capturado.json. A recaptura de 2026-12-10 (run 48444762875) falhou com 401 no INVENTARIO_GITHUB_TOKEN; por decisao do proprietario a revisao segue com a captura de 07/12. Imagem IA: 234 alertas Trivy abertos. Entram 9 novos sem versao corrigida: #687 a #690 (libpam CVE-2026-137898, low), #711 a #713 (liblzma5, none) e #714/#715 (libsqlite3-0, none). Saem desta causa 36 alertas OpenSSL (libssl3t64, openssl e openssl-provider-legacy 3.5.9-1~deb13u1) que passaram a informar correcao 3.5.10-1~deb13u1: vao para a SQ-2026-262 (corrigir), porque deixaram de aguardar upstream. Ficam 195 sem versao corrigida {'high': 47, 'low': 72, 'medium': 64, 'none': 12}.",
-        "PROPOSTA DE REVISAO ate 21/12/2026 (teto do SLA critical de 14 dias contado da captura de 2026-12-07), apresentada ao proprietario em 10/12/2026; PENDENTE DE RATIFICACAO EXPLICITA. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-12-10.md."
+        "Captura autenticada da main d2d082d16e3c99c3c67c6afdfc1345e9090fe953 em 2026-12-10T18:43:16.068Z, run 48619485624 (workflow_dispatch), job Capturar snapshot PASS; SHA-256 52b23a52aab55f506bdde652fbdc24c4c3bc9cb2d03deb9a459cce20637043ef, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (29 partes, 64277 bytes): 233 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-12-10/inventario-capturado.json. Feita depois que o proprietario renovou o INVENTARIO_GITHUB_TOKEN (a tentativa anterior do mesmo dia, run 48444762875, falhou com 401). Imagem IA: 226 alertas Trivy abertos. Entram 15 novos sem versao corrigida: #687 a #690 (libpam CVE-2026-137898, low), #711 a #713 (liblzma5, none), #714 (libsqlite3-0, none), #715 (libsqlite3-0 CVE-2026-145576, medium; era none na captura de 07/12) e #718 a #723 (libc-bin/libc6, none). Sairam da lista de abertos 14 alertas de glibc (#553, #554, #607 a #610, #628 a #633, #660 e #661), sem alegacao de correcao tecnica. Saem desta causa 36 alertas OpenSSL (libssl3t64, openssl e openssl-provider-legacy 3.5.9-1~deb13u1) que passaram a informar correcao 3.5.10-1~deb13u1: vao para a SQ-2026-262 (corrigir), porque deixaram de aguardar upstream. Ficam 187 sem versao corrigida {'high': 47, 'low': 68, 'medium': 55, 'none': 17}.",
+        "PROPOSTA DE REVISAO ate 24/12/2026 (teto do SLA critical de 14 dias contado da captura de 2026-12-10), apresentada ao proprietario em 10/12/2026; PENDENTE DE RATIFICACAO EXPLICITA. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-12-10.md."
       ],
       "preCondicoes": [
         "A exploracao depende do pacote Debian estar alcancavel pelo fluxo do servico; ausencia de patch nao demonstra falso positivo.",
@@ -3178,7 +3074,7 @@
         "Runtime final executado como usuario nao-root octaclin; dependencias da aplicacao permanecem travadas por hash. A remocao do pip global regrediu depois da #481, foi corrigida na #500 e confirmada na recaptura de 2026-11-11 (SQ-2026-257 aposentada).",
         "A integracao de IA e opcional e exige IA_SERVICE_URL e IA_SERVICE_TOKEN em conjunto; configuracao parcial degrada de forma visivel sem expor token."
       ],
-      "impacto": "195 alertas Debian da imagem IA abertos, todos sem versao corrigida informada no scanner: {'high': 47, 'low': 72, 'medium': 64, 'none': 12}. Isso nao prova ausencia de vulnerabilidade ou seguranca de producao. Critical contextual preservado. Os alertas OpenSSL da imagem IA com correcao publicada estao na SQ-2026-262.",
+      "impacto": "187 alertas Debian da imagem IA abertos, todos sem versao corrigida informada no scanner: {'high': 47, 'low': 68, 'medium': 55, 'none': 17}. Isso nao prova ausencia de vulnerabilidade ou seguranca de producao. Critical contextual preservado. Os alertas OpenSSL da imagem IA com correcao publicada estao na SQ-2026-262.",
       "condicaoSaida": "Reavaliar patches oficiais e digest suportado; testar compatibilidade, runtime, SBOM e Trivy em PR propria; recapturar a main apos integracao autorizada e reconciliar o fechamento. Nao usar base alpha nem atualizar producao automaticamente."
     },
     {
@@ -3219,11 +3115,11 @@
       "disposicao": "corrigir",
       "severidadeContextual": "high",
       "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "revisarEm": "2026-12-21",
+      "revisarEm": "2026-12-24",
       "ondaDestino": "SQ-1A",
       "evidencia": [
-        "Captura autenticada da main 6d17fb2f1d1fb6000efa6ae658b3adfd42d8823d em 2026-12-07T22:15:18.952Z, run 47932016850 (schedule), job Capturar snapshot PASS; SHA-256 03ec0a68d9365e0b35c7596dd89b73c296989e72121a0e4384d4ffd2eaab617d, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (30 partes, 66448 bytes): 241 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-12-07/inventario-capturado.json. A recaptura de 2026-12-10 (run 48444762875) falhou com 401 no INVENTARIO_GITHUB_TOKEN; por decisao do proprietario a revisao segue com a captura de 07/12. Seis alertas Trivy high #702 a #707: busybox, busybox-binsh e ssl_client 1.37.0-r31, tres no backend e tres na Web; scanner informa correcao 1.37.0-r32. Nenhum alerta foi dispensado ou encerrado.",
-        "PROPOSTA DE REVISAO ate 21/12/2026 (teto do SLA critical de 14 dias contado da captura de 2026-12-07), apresentada ao proprietario em 10/12/2026; PENDENTE DE RATIFICACAO EXPLICITA. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-12-10.md."
+        "Captura autenticada da main d2d082d16e3c99c3c67c6afdfc1345e9090fe953 em 2026-12-10T18:43:16.068Z, run 48619485624 (workflow_dispatch), job Capturar snapshot PASS; SHA-256 52b23a52aab55f506bdde652fbdc24c4c3bc9cb2d03deb9a459cce20637043ef, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (29 partes, 64277 bytes): 233 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-12-10/inventario-capturado.json. Feita depois que o proprietario renovou o INVENTARIO_GITHUB_TOKEN (a tentativa anterior do mesmo dia, run 48444762875, falhou com 401). Seis alertas Trivy high #702 a #707: busybox, busybox-binsh e ssl_client 1.37.0-r31, tres no backend e tres na Web; scanner informa correcao 1.37.0-r32. Nenhum alerta foi dispensado ou encerrado.",
+        "PROPOSTA DE REVISAO ate 24/12/2026 (teto do SLA critical de 14 dias contado da captura de 2026-12-10), apresentada ao proprietario em 10/12/2026; PENDENTE DE RATIFICACAO EXPLICITA. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-12-10.md."
       ],
       "preCondicoes": [
         "Comprovar pacote e camada da imagem final e a disponibilidade do patch no repositorio Alpine oficial antes de alterar o Dockerfile."
@@ -3281,11 +3177,11 @@
       "disposicao": "corrigir",
       "severidadeContextual": "high",
       "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "revisarEm": "2026-12-21",
+      "revisarEm": "2026-12-24",
       "ondaDestino": "SQ-1A",
       "evidencia": [
-        "Captura autenticada da main 6d17fb2f1d1fb6000efa6ae658b3adfd42d8823d em 2026-12-07T22:15:18.952Z, run 47932016850 (schedule), job Capturar snapshot PASS; SHA-256 03ec0a68d9365e0b35c7596dd89b73c296989e72121a0e4384d4ffd2eaab617d, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (30 partes, 66448 bytes): 241 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-12-07/inventario-capturado.json. A recaptura de 2026-12-10 (run 48444762875) falhou com 401 no INVENTARIO_GITHUB_TOKEN; por decisao do proprietario a revisao segue com a captura de 07/12. 39 alertas Trivy em libssl3t64, openssl e openssl-provider-legacy 3.5.9-1~deb13u1 informam correcao 3.5.10-1~deb13u1, severidades {'high': 6, 'low': 15, 'medium': 18}: 36 vieram da SQ-2026-004 (nao informavam correcao em 30/11) e #708 a #710 (CVE-2026-120666, low) sao novos. Saem da SQ-2026-004 porque deixaram de aguardar upstream, como a SQ-2026-260 em 30/11.",
-        "PROPOSTA DE REVISAO ate 21/12/2026 (teto do SLA critical de 14 dias contado da captura de 2026-12-07), apresentada ao proprietario em 10/12/2026; PENDENTE DE RATIFICACAO EXPLICITA. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-12-10.md."
+        "Captura autenticada da main d2d082d16e3c99c3c67c6afdfc1345e9090fe953 em 2026-12-10T18:43:16.068Z, run 48619485624 (workflow_dispatch), job Capturar snapshot PASS; SHA-256 52b23a52aab55f506bdde652fbdc24c4c3bc9cb2d03deb9a459cce20637043ef, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (29 partes, 64277 bytes): 233 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-12-10/inventario-capturado.json. Feita depois que o proprietario renovou o INVENTARIO_GITHUB_TOKEN (a tentativa anterior do mesmo dia, run 48444762875, falhou com 401). 39 alertas Trivy em libssl3t64, openssl e openssl-provider-legacy 3.5.9-1~deb13u1 informam correcao 3.5.10-1~deb13u1, severidades {'high': 6, 'low': 15, 'medium': 18}: 36 vieram da SQ-2026-004 (nao informavam correcao em 30/11) e #708 a #710 (CVE-2026-120666, low) sao novos. Saem da SQ-2026-004 porque deixaram de aguardar upstream, como a SQ-2026-260 em 30/11.",
+        "PROPOSTA DE REVISAO ate 24/12/2026 (teto do SLA critical de 14 dias contado da captura de 2026-12-10), apresentada ao proprietario em 10/12/2026; PENDENTE DE RATIFICACAO EXPLICITA. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-12-10.md."
       ],
       "preCondicoes": [
         "Comprovar pacote e camada da imagem final e a disponibilidade do patch no repositorio Debian oficial antes de alterar o Dockerfile.",
@@ -3307,12 +3203,12 @@
       "disposicao": "corrigir",
       "severidadeContextual": "low",
       "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "revisarEm": "2026-12-21",
+      "revisarEm": "2026-12-24",
       "ondaDestino": "SQ-1A",
       "evidencia": [
-        "Captura autenticada da main 6d17fb2f1d1fb6000efa6ae658b3adfd42d8823d em 2026-12-07T22:15:18.952Z, run 47932016850 (schedule), job Capturar snapshot PASS; SHA-256 03ec0a68d9365e0b35c7596dd89b73c296989e72121a0e4384d4ffd2eaab617d, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (30 partes, 66448 bytes): 241 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-12-07/inventario-capturado.json. A recaptura de 2026-12-10 (run 48444762875) falhou com 401 no INVENTARIO_GITHUB_TOKEN; por decisao do proprietario a revisao segue com a captura de 07/12. Dependabot #191 (backend) e #192 (web): minimatch 11.0.9 afetado, versao corrigida 11.0.10. Os alertas #172 e #173 da SQ-2026-255 (GHSA-g3hv-75wg-m249) sairam da lista de abertos depois do override para 11.0.9 (commit e80bbeed, 01/12); a SQ-2026-255 foi encerrada.",
+        "Captura autenticada da main d2d082d16e3c99c3c67c6afdfc1345e9090fe953 em 2026-12-10T18:43:16.068Z, run 48619485624 (workflow_dispatch), job Capturar snapshot PASS; SHA-256 52b23a52aab55f506bdde652fbdc24c4c3bc9cb2d03deb9a459cce20637043ef, remontado do eco do log do job e conferido contra o hash e a contagem de partes declarados (29 partes, 64277 bytes): 233 Code Scanning, 2 Dependabot e zero Secret Scanning. Bytes em docs/governance/evidencias/2026-12-10/inventario-capturado.json. Feita depois que o proprietario renovou o INVENTARIO_GITHUB_TOKEN (a tentativa anterior do mesmo dia, run 48444762875, falhou com 401). Dependabot #191 (backend) e #192 (web): minimatch 11.0.9 afetado, versao corrigida 11.0.10. Os alertas #172 e #173 da SQ-2026-255 (GHSA-g3hv-75wg-m249) sairam da lista de abertos depois do override para 11.0.9 (commit e80bbeed, 01/12); a SQ-2026-255 foi encerrada.",
         "Correcao nesta revisao (commit 645b003c, branch claude/sq-2026-255-revisao): override minimatch@>=9.0.0 <11.0.10 -> 11.0.10 em octaclin-backend e octaclin-web, no molde do mobile; pnpm audit sem advisories nos dois pacotes (antes acusava GHSA-3924-r96c-gp9w), jest do backend 5925 PASS, build e typecheck PASS. O fechamento dos alertas so se comprova na recaptura da main apos o merge.",
-        "PROPOSTA DE REVISAO ate 21/12/2026 (teto do SLA critical de 14 dias contado da captura de 2026-12-07), apresentada ao proprietario em 10/12/2026; PENDENTE DE RATIFICACAO EXPLICITA. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-12-10.md."
+        "PROPOSTA DE REVISAO ate 24/12/2026 (teto do SLA critical de 14 dias contado da captura de 2026-12-10), apresentada ao proprietario em 10/12/2026; PENDENTE DE RATIFICACAO EXPLICITA. Sem reduzir severidade, sem dispensar alertas e sem alterar o validador. Registro em docs/governance/REVISAO_SECURITY_QUALITY_2026-12-10.md."
       ],
       "preCondicoes": [
         "Pacote presente so em ferramentas de build, teste e lint; nao conferido contra o artefato de producao do web."
