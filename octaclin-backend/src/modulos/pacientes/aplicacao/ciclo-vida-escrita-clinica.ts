@@ -16,3 +16,17 @@ export function exigirFichaAceitaEscritaClinica(status: string | null | undefine
     throw new ConflictException(MENSAGEM_ESCRITA_CLINICA_BLOQUEADA);
   }
 }
+
+/**
+ * CV-02 (decisão do proprietário, 2026-12-10): em DELETION_PENDING toda escrita é bloqueada, não só a
+ * clínica (cadastro, agenda, tarefas, gestações...). Leitura e listagem continuam. Mesma allowlist.
+ */
+export const MENSAGEM_ESCRITA_FICHA_BLOQUEADA = 'Ficha em processo de eliminação: novas alterações estão bloqueadas.';
+
+export type FinalidadeAcessoFicha = 'leitura' | 'escrita';
+
+export function exigirFichaAceitaEscrita(status: string | null | undefined): void {
+  if (!status || !ESTADOS_QUE_ACEITAM_ESCRITA_CLINICA.has(status)) {
+    throw new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA);
+  }
+}

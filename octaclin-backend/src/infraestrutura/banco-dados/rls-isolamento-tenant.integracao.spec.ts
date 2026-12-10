@@ -6152,6 +6152,53 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect((await cliente!.query('select revogado_em is not null as revogado from vinculos_representacao_paciente where id=$1',[vinculoAtivo.id])).rows).toEqual([{revogado:true}]);
   },120000);
 
+  it('CV-02a: escopo comum da ficha — DELETION_PENDING lê e lista, nega toda escrita (409) sem tocar o banco; DELETED some (404)', async () => {
+    const c=await prepararCenarioPa06('cv-02a');
+    const gestacoes=new ServicoGestacoesPaciente(executorTenant!,c.cripto);
+    const pacientes=new ServicoPacientes(executorTenant!,c.cripto,{} as ServicoPortalCliente,gestacoes);
+    const u:UsuarioAutenticado={...c.usuario,permissoes:['pacientes.ler','pacientes.gerenciar']};
+    await comoTenant(tenantA);
+    await cliente!.query("update pacientes set status_ciclo_vida='DELETION_PENDING' where id=$1",[c.pacienteId]);
+
+    // Decisão do proprietário (2026-12-10): leitura e listagem continuam.
+    await expect(pacientes.obterPorId(tenantA,c.pacienteId,u)).resolves.toMatchObject({id:c.pacienteId});
+    expect((await pacientes.listar(tenantA,u,1,100)).itens.map(p=>p.id)).toContain(c.pacienteId);
+    await expect(pacientes.listarEvolucoesClinicas(tenantA,c.pacienteId,u)).resolves.toBeDefined();
+    await expect(pacientes.listarTarefasAcompanhamento(tenantA,c.pacienteId,u)).resolves.toBeDefined();
+    await expect(gestacoes.listar(tenantA,c.pacienteId,u)).resolves.toBeDefined();
+
+    const retrato=async()=>{
+      await comoTenant(tenantA);
+      const q=async(sql:string)=>(await cliente!.query(sql,[tenantA,c.pacienteId])).rows;
+      return {
+        ficha:await q('select status_ciclo_vida, arquivado_em, nome_criptografado, atualizado_em from pacientes where tenant_id=$1 and id=$2'),
+        evolucoes:await q('select count(*)::int as total from evolucoes_clinicas where tenant_id=$1 and paciente_id=$2'),
+        tarefas:await q('select count(*)::int as total from acompanhamento_tarefas where tenant_id=$1 and paciente_id=$2'),
+        avaliacoes:await q('select id, excluida_em from avaliacoes_antropometricas where tenant_id=$1 and paciente_id=$2 order by id'),
+        gestacoes:await q('select count(*)::int as total from gestacoes_pacientes where tenant_id=$1 and paciente_id=$2'),
+        prioridade:await q('select count(*)::int as total from prioridades_acompanhamento_historico where tenant_id=$1 and paciente_id=$2')
+      };
+    };
+    const antes=await retrato();
+    const conflito={status:409};
+    await expect(pacientes.atualizar(tenantA,c.pacienteId,{nome:'Nome sintético recusado'} as never,u)).rejects.toMatchObject(conflito);
+    await expect(pacientes.criarEvolucaoClinica(tenantA,c.pacienteId,u.usuarioId,{titulo:'Sintético',conteudo:'Evolução sintética recusada'} as never,u)).rejects.toMatchObject(conflito);
+    await expect(pacientes.criarTarefaAcompanhamento(tenantA,c.pacienteId,c.profissionalId,{titulo:'Tarefa sintética'} as never,u)).rejects.toMatchObject(conflito);
+    await expect(pacientes.registrarAvaliacaoAntropometrica(tenantA,c.pacienteId,u.usuarioId,{chaveCriacao:randomUUID(),avaliadaEm:'2026-10-10',pesoKg:70,alturaCm:170} as never,u)).rejects.toMatchObject(conflito);
+    await expect(pacientes.arquivar(tenantA,c.pacienteId,u)).rejects.toMatchObject(conflito);
+    await expect(gestacoes.criar(tenantA,c.pacienteId,u,{confirmar:true,chaveCriacao:randomUUID(),referencia:{pesoKg:60,alturaCm:160,origem:'peso_habitual_informado',pesoHabitualAnteriorConfirmado:true}} as never)).rejects.toMatchObject(conflito);
+    expect(await retrato()).toEqual(antes);
+
+    // DELETED: nenhuma finalidade alcança a ficha; mesmo 404 de ficha inexistente, e some da lista.
+    await comoTenant(tenantA);
+    await cliente!.query("update pacientes set status_ciclo_vida='DELETED' where id=$1",[c.pacienteId]);
+    await expect(pacientes.obterPorId(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
+    await expect(pacientes.listarEvolucoesClinicas(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
+    await expect(gestacoes.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
+    await expect(pacientes.criarEvolucaoClinica(tenantA,c.pacienteId,u.usuarioId,{titulo:'Sintético',conteudo:'Evolução sintética recusada'} as never,u)).rejects.toMatchObject({status:404});
+    expect((await pacientes.listar(tenantA,u,1,100)).itens.map(p=>p.id)).not.toContain(c.pacienteId);
+  },120000);
+
   it('PA06 apaga observação removida na edição e não a restaura ao publicar', async () => {
     const c = await prepararCenarioPa06('pa06-limpeza-observacao');
     const identidade = { rascunhoIdEsperado: c.versaoId, rascunhoRevisaoEsperada: 0 };

@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, QueryFailedError } from 'typeorm';
+import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
+import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -1005,10 +1006,14 @@ export class ServicoAgenda {
           id: dados.pacienteId,
           tenantId,
           arquivadoEm: IsNull(),
+          statusCicloVida: Not('DELETED'),
           ...(profissionalIdDoUsuario ? { profissionalResponsavelId: profissionalIdDoUsuario } : {})
-        }
+        },
+        // CV-02a: lock compartilhado serializa com a eliminação; DELETION_PENDING não ganha consulta nova.
+        lock: { mode: 'pessimistic_read' }
       });
       if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
 
       const profissionalId = profissionalIdDoUsuario ?? dados.profissionalId ?? paciente.profissionalResponsavelId;
       const profissional = profissionalId

@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { QueryFailedError } from 'typeorm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
@@ -72,6 +72,8 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
         const pacientes =
           (dados.pacientes as Array<Record<string, unknown>> | undefined) ??
           (dados.paciente ? [dados.paciente as Record<string, unknown>] : []);
+        // A coluna é NOT NULL DEFAULT 'ACTIVE' no banco; fixture sem estado espelha esse padrão.
+        for (const paciente of pacientes) paciente.statusCicloVida ??= 'ACTIVE';
         return (
           pacientes.find((paciente) =>
             Object.entries(criterios?.where ?? {}).every(([chave, valor]) => {
@@ -504,6 +506,23 @@ describe('ServicoAgenda', () => {
         usuarioColaborador
       )
     ).rejects.toBe(erroTecnico);
+  });
+
+  it('CV-02a: ficha em DELETION_PENDING não ganha consulta nova (409, nada gravado nem enviado)', async () => {
+    const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({
+      paciente: { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'DELETION_PENDING',
+        nomeCriptografado: Buffer.from('cripto:Paciente Sintetico') },
+      profissional: { id: 'profissional-1', tenantId: 'tenant-1', nomeCriptografado: Buffer.from('cripto:Profissional Sintetico') }
+    });
+    await expect(servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(repositorios.consulta.save).not.toHaveBeenCalled();
+    expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    const [[{ where, lock }]] = repositorios.paciente.findOne.mock.calls as unknown as Array<[{ where: Record<string, { _type?: string; _value?: unknown }>; lock: unknown }]>;
+    expect(where.statusCicloVida).toMatchObject({ _type: 'not', _value: 'DELETED' });
+    expect(lock).toEqual({ mode: 'pessimistic_read' });
   });
 
   it('deve criar consulta, sincronizar Google Calendar e disparar notificacoes', async () => {

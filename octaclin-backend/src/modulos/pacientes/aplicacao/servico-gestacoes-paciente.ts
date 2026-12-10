@@ -93,7 +93,7 @@ export class ServicoGestacoesPaciente {
     const referencia = this.validarReferencia(d.referencia);
     const fingerprint = fingerprintGestacional({ pacienteId,referencia });
     return this.executor.executar(tenantId,async m => {
-      await garantirEscopoPaciente(m,tenantId,pacienteId,u,true);
+      await garantirEscopoPaciente(m,tenantId,pacienteId,u,true,'escrita');
       // Serialize keys across patients as the uniqueness is per tenant/author.
       await m.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[`${tenantId}:${u.usuarioId}:${d.chaveCriacao}`]);
       const repo = m.getRepository(GestacaoPacienteOrm);
@@ -111,7 +111,7 @@ export class ServicoGestacoesPaciente {
   async mudar(tenantId: string, pacienteId: string, id: string, u: UsuarioAutenticado, d: ConfirmarGestacaoDto, acao: 'encerrar'|'reabrir'|'referencia'|'compartilhar') {
     this.autorizar(u,tenantId,true);
     return this.executor.executar(tenantId,async m => {
-      await garantirEscopoPaciente(m,tenantId,pacienteId,u,true);
+      await garantirEscopoPaciente(m,tenantId,pacienteId,u,true,'escrita');
       const g = await this.episodio(m,tenantId,pacienteId,id,true);
       this.confirmar(g,d);
       if (acao === 'encerrar') g.status = 'encerrada';

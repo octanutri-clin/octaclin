@@ -79,6 +79,7 @@ const usuarioProfissional: UsuarioAutenticado = {
 describe('ServicoPacientes', () => {
   it('aceita o score legado no PATCH sem persistir nem expor seu valor', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -114,6 +115,7 @@ describe('ServicoPacientes', () => {
 
   it('ignora score legado em PATCH misto e preserva o valor histórico', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -154,7 +156,7 @@ describe('ServicoPacientes', () => {
   });
 
   it('projeta leitura longitudinal factual apenas depois de validar paciente e permissões', async () => {
-    const paciente = { id: 'paciente-1' };
+    const paciente = { statusCicloVida: 'ACTIVE' as const, id: 'paciente-1' };
     const envio = {
       id: 'envio-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'respondido',
       respondidoEm: new Date('2026-09-01T12:00:00.000Z'),
@@ -681,6 +683,7 @@ describe('ServicoPacientes', () => {
 
   it('deve impedir atualizar paciente para profissional responsavel de outro tenant', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -810,6 +813,7 @@ describe('ServicoPacientes', () => {
 
   it('deve falhar ao arquivar paciente inexistente', async () => {
     const repositorio = {
+      findOne: jest.fn(async () => null),
       update: jest.fn(async () => ({ affected: 0 }))
     };
     const servico = new ServicoPacientes(
@@ -855,7 +859,7 @@ describe('ServicoPacientes', () => {
     });
 
     it('arquiva sem apagar o status clinico anterior', async () => {
-      const repositorio = { update: jest.fn(async () => ({ affected: 1 })) };
+      const repositorio = { findOne: jest.fn(async () => ({ id: 'paciente-1', statusCicloVida: 'ACTIVE' })), update: jest.fn(async () => ({ affected: 1 })) };
       const servico = new ServicoPacientes(
         { executar: jest.fn((_tenantId: string, operacao: (gerenciador: unknown) => Promise<unknown>) => operacao(criarGerenciadorFake(repositorio))) } as never,
         {} as never,
@@ -872,7 +876,7 @@ describe('ServicoPacientes', () => {
     });
 
     it('restaura paciente arquivado somente se houver vaga no plano', async () => {
-      const repositorio = { update: jest.fn(async () => ({ affected: 1 })) };
+      const repositorio = { findOne: jest.fn(async () => ({ id: 'paciente-1', statusCicloVida: 'ACTIVE' })), update: jest.fn(async () => ({ affected: 1 })) };
       const portalCliente = { checarLimite: jest.fn(async () => ({ permitido: true })) };
       const servico = new ServicoPacientes(
         { executar: jest.fn((_tenantId: string, operacao: (gerenciador: unknown) => Promise<unknown>) => operacao(criarGerenciadorFake(repositorio))) } as never,
@@ -892,6 +896,7 @@ describe('ServicoPacientes', () => {
 
   it('deve montar prontuario longitudinal do paciente com agenda, formularios, respostas e mensagens', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -1143,6 +1148,7 @@ describe('ServicoPacientes', () => {
 
   it('nao deve incluir mensagens na linha do tempo do prontuario sem a permissao comunicacoes.mensagens.ler', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -1207,6 +1213,7 @@ describe('ServicoPacientes', () => {
 
   it('prioriza falha de comunicacao e projeta contexto operacional conforme permissoes', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -1334,6 +1341,7 @@ describe('ServicoPacientes', () => {
 
   it('deve criar evolucao clinica privada criptografada e listar no prontuario', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -1444,6 +1452,7 @@ describe('ServicoPacientes', () => {
 
   describe('PB-24 (Fase 275): vinculo opcional com consulta', () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -1530,6 +1539,7 @@ describe('ServicoPacientes', () => {
 
   it('deve criar tarefa de acompanhamento e exibir pendencia no prontuario', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -1651,6 +1661,7 @@ describe('ServicoPacientes', () => {
 
   it('monta leituraClinica no resumo: deltas antropometricos, objetivo do plano vigente e condutas vencendo (PB-16)', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -1826,6 +1837,7 @@ describe('ServicoPacientes', () => {
 
   it('nao computa deltaDesdeInicio quando so ha uma avaliacao antropometrica registrada (PB-16)', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -1892,6 +1904,7 @@ describe('ServicoPacientes', () => {
 
   it('monta preparacaoConsulta com contadores desde o ultimo atendimento concluido e trocas do plano vigente (PB-25)', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -2077,6 +2090,7 @@ describe('ServicoPacientes', () => {
 
   it('preparacaoConsulta fica indefinido sem atendimento concluido anterior (PB-25)', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -2121,6 +2135,7 @@ describe('ServicoPacientes', () => {
 
   it('preparacaoConsulta computa contadores sem permissao de planos, deixando escolhasSubstituicao indefinido (PB-25)', async () => {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -2185,7 +2200,7 @@ describe('ServicoPacientes', () => {
   });
 
   it('le titulo de evolucao historica (so em claro) e marca ilegivel a decifrada com falha', async () => {
-    const paciente = { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' };
+    const paciente = { statusCicloVida: 'ACTIVE' as const, id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' };
     const evolucoes = [
       {
         id: 'evolucao-legado',
@@ -2240,7 +2255,7 @@ describe('ServicoPacientes', () => {
   });
 
   it('le titulo de tarefa historica (so em claro) e marca ilegivel a decifrada com falha', async () => {
-    const paciente = { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' };
+    const paciente = { statusCicloVida: 'ACTIVE' as const, id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' };
     const tarefas = [
       {
         id: 'tarefa-legado',
@@ -2375,6 +2390,7 @@ describe('ServicoPacientes', () => {
 
     it('deve tratar paciente de outro profissional como nao encontrado para um Professional', async () => {
       const paciente = {
+        statusCicloVida: 'ACTIVE' as const,
         id: 'paciente-2',
         tenantId: 'tenant-1',
         profissionalResponsavelId: 'profissional-outro-2',
@@ -2409,6 +2425,7 @@ describe('ServicoPacientes', () => {
 
     it('deve impedir Professional de reatribuir paciente para outro profissional', async () => {
       const paciente = {
+        statusCicloVida: 'ACTIVE' as const,
         id: 'paciente-1',
         tenantId: 'tenant-1',
         profissionalResponsavelId: 'profissional-1',
@@ -2441,6 +2458,7 @@ describe('ServicoPacientes', () => {
 
     it('deve travar a linha do paciente durante reatribuicao administrativa', async () => {
       const paciente = {
+        statusCicloVida: 'ACTIVE' as const,
         id: 'paciente-1',
         tenantId: 'tenant-1',
         profissionalResponsavelId: 'profissional-1',
@@ -2489,6 +2507,7 @@ describe('ServicoPacientes - avaliacao antropometrica', () => {
 
   function montarServico(opcoes: { avaliacoes?: Record<string, unknown>[]; agenda?: Record<string, unknown>[] } = {}) {
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1',
       tenantId: 'tenant-1',
       profissionalResponsavelId: 'profissional-1',
@@ -2822,6 +2841,7 @@ describe('ServicoPacientes - avaliacao antropometrica', () => {
       }
     ]);
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1',
       nomeCriptografado: Buffer.from('criptografado:Maria'), statusAdesao: 'novo', scoreRisco: '0',
       criadoEm: new Date(), atualizadoEm: new Date()
@@ -2957,6 +2977,7 @@ describe('ServicoPacientes - avaliacao antropometrica', () => {
       }
     ]);
     const paciente = {
+      statusCicloVida: 'ACTIVE' as const,
       id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1',
       nomeCriptografado: Buffer.from('criptografado:Maria'), statusAdesao: 'novo', scoreRisco: '0',
       criadoEm: new Date(), atualizadoEm: new Date()
@@ -2999,6 +3020,7 @@ describe('ServicoPacientes - timeline canonica do prontuario (Fase 264.2)', () =
   });
 
   const pacientePadrao = {
+    statusCicloVida: 'ACTIVE',
     id: 'paciente-1',
     tenantId: 'tenant-1',
     profissionalResponsavelId: 'profissional-1',
@@ -3281,6 +3303,7 @@ describe('ServicoPacientes - prioridade de acompanhamento (Fase 265.4)', () => {
   });
 
   const pacientePadrao = {
+    statusCicloVida: 'ACTIVE',
     id: 'paciente-1',
     tenantId: 'tenant-1',
     profissionalResponsavelId: 'profissional-1'
@@ -3341,6 +3364,22 @@ describe('ServicoPacientes - prioridade de acompanhamento (Fase 265.4)', () => {
 
     return { servico, repositorioPrioridadeAtual, repositorioHistorico, historicoSalvo, criptografia };
   }
+
+  it('CV-02a: ficha em DELETION_PENDING mantém a leitura e recusa criar ou remover override com 409', async () => {
+    const pendente = { ...pacientePadrao, statusCicloVida: 'DELETION_PENDING' };
+    const leitura = montarServicoPrioridade({ paciente: pendente, prioridadeAtual: null });
+    await expect(leitura.servico.obterPrioridadeAcompanhamento('tenant-1', 'paciente-1', usuarioColaborador)).resolves.toMatchObject({ apurado: false });
+
+    const criar = montarServicoPrioridade({ paciente: pendente, prioridadeAtual: null });
+    await expect(criar.servico.solicitarOverridePrioridadeAcompanhamento('tenant-1', 'paciente-1', 'usuario-profissional-1',
+      { faixa: 'alta', codigoMotivo: 'acompanhamento_intensificado', justificativa: 'texto sintetico', expiraEm: new Date(AGORA.getTime() + 30 * DIA_MS).toISOString() },
+      usuarioColaborador)).rejects.toBeInstanceOf(ConflictException);
+    expect(criar.repositorioPrioridadeAtual.save).not.toHaveBeenCalled();
+
+    const remover = montarServicoPrioridade({ paciente: pendente, prioridadeAtual: null });
+    await expect(remover.servico.removerOverridePrioridadeAcompanhamento('tenant-1', 'paciente-1', usuarioColaborador)).rejects.toBeInstanceOf(ConflictException);
+    expect(remover.historicoSalvo).toHaveLength(0);
+  });
 
   it('sem calculo ainda, devolve baixa/score 0 como valor efetivo, sem override', async () => {
     const { servico } = montarServicoPrioridade({ prioridadeAtual: null });
@@ -3846,5 +3885,54 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     await expect(
       servico.desativarContaAcesso('tenant-1', 'paciente-1', usuarioColaborador)
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('ServicoPacientes — ciclo de vida da ficha (CV-02a)', () => {
+  function servicoCom(repositorio: Record<string, unknown>) {
+    return new ServicoPacientes(
+      { executar: jest.fn((_t: string, op: (g: unknown) => Promise<unknown>) => op(criarGerenciadorFake(repositorio))) } as never,
+      {} as never,
+      limitesPermitidos as never
+    );
+  }
+
+  it.each([
+    ['arquivar', (s: ServicoPacientes) => s.arquivar('tenant-1', 'paciente-1', usuarioColaborador)],
+    ['restaurar', (s: ServicoPacientes) => s.restaurar('tenant-1', 'paciente-1', usuarioColaborador)]
+  ])('%s em DELETION_PENDING devolve 409 sem gravar', async (_nome, acao) => {
+    const repositorio = {
+      findOne: jest.fn(async () => ({ id: 'paciente-1', statusCicloVida: 'DELETION_PENDING' })),
+      update: jest.fn(async () => ({ affected: 1 }))
+    };
+    await expect(acao(servicoCom(repositorio))).rejects.toBeInstanceOf(ConflictException);
+    expect(repositorio.update).not.toHaveBeenCalled();
+  });
+
+  it('arquivar e restaurar nunca alcançam ficha DELETED: o filtro está na consulta e no update', async () => {
+    const repositorio = { findOne: jest.fn(async () => null), update: jest.fn(async () => ({ affected: 0 })) };
+    const servico = servicoCom(repositorio);
+    await expect(servico.arquivar('tenant-1', 'paciente-1', usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(servico.restaurar('tenant-1', 'paciente-1', usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
+    for (const [where] of [...repositorio.update.mock.calls as unknown as Array<[Record<string, { type?: string; value?: unknown }>]>]) {
+      expect(where.statusCicloVida).toMatchObject({ type: 'not', value: 'DELETED' });
+    }
+    for (const [opcoes] of repositorio.findOne.mock.calls as unknown as Array<[{ where: Record<string, { type?: string; value?: unknown }> }]>) {
+      expect(opcoes.where.statusCicloVida).toMatchObject({ type: 'not', value: 'DELETED' });
+    }
+  });
+
+  it('lista, busca e CSV filtram DELETED na consulta e mantêm DELETION_PENDING', async () => {
+    const repositorio = { findAndCount: jest.fn(async () => [[], 0]), find: jest.fn(async () => []) };
+    await servicoCom(repositorio).listar('tenant-1', usuarioColaborador, 1, 25);
+    const [[{ where }]] = repositorio.findAndCount.mock.calls as unknown as Array<[{ where: Record<string, { type?: string; value?: unknown }> }]>;
+    expect(where.statusCicloVida).toMatchObject({ type: 'not', value: 'DELETED' });
+  });
+
+  it('lixeira (arquivados) também não mostra DELETED', async () => {
+    const repositorio = { findAndCount: jest.fn(async () => [[], 0]) };
+    await servicoCom(repositorio).listarArquivados('tenant-1', usuarioColaborador, 1, 25);
+    const [[{ where }]] = repositorio.findAndCount.mock.calls as unknown as Array<[{ where: Record<string, { type?: string; value?: unknown }> }]>;
+    expect(where.statusCicloVida).toMatchObject({ type: 'not', value: 'DELETED' });
   });
 });
