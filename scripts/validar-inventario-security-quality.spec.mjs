@@ -241,7 +241,7 @@ test('valida estrutura e cobertura do inventario real na data da captura', () =>
   const inventario = JSON.parse(readFileSync(INVENTARIO_REAL, 'utf8'));
   // Captura autenticada de 10/12: 187 IA sem correcao publicada, 1 Semgrep,
   // 6 busybox Alpine corrigiveis, 39 OpenSSL IA corrigiveis e 2 Dependabot
-  // (minimatch, corrigido no lockfile desta revisao). Prazo proposto ate 24/12.
+  // (minimatch, corrigido no lockfile desta revisao). Prazo ratificado ate 24/12.
   assert.equal(inventario.gateEncerramentoSq4, undefined);
   assert.deepEqual(inventario.causas.map(({ id }) => id), [
     'SQ-2026-004', 'SQ-2026-258', 'SQ-2026-261', 'SQ-2026-262', 'SQ-2026-263',

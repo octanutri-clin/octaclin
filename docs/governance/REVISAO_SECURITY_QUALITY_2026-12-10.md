@@ -1,14 +1,14 @@
 # Revisão SQ — 10/12/2026
 
-## Estado vigente: proposta pendente de ratificação
+## Estado vigente: ratificação e aplicação
 
 - **Sintoma:** em 10/12 venceu a causa `SQ-2026-255`, com `revisarEm` em 09/12. O check "Governança de repositório" passou a
   reprovar a `main` e todo PR aberto. As causas `SQ-2026-004`, `SQ-2026-259` e `SQ-2026-260` venceriam em 14/12.
 - **Diagnóstico:** não há defeito no validador nem no PR. A `SQ-2026-255` já tinha sido corrigida na `main` em 01/12 (commit
   `e80bbeed`, override de minimatch para 11.0.9), mas o inventário ainda guardava a captura de 30/11.
-- **Ratificação:** **PENDENTE.** A proposta abaixo, com revisão até 24/12, foi apresentada ao proprietário em 10/12. Segue a regra
-  da [revisão anterior](REVISAO_SECURITY_QUALITY_2026-11-30.md): autorizar a correção do CI não equivale a aceitar o risco. A PR
-  fica em Draft até a resposta explícita.
+- **Ratificação:** o proprietário respondeu **"Ratifico até 24/12"** depois de receber a proposta explícita abaixo, em 10/12. Segue
+  a regra da [revisão anterior](REVISAO_SECURITY_QUALITY_2026-11-30.md): autorizar a correção do CI não equivale a aceitar o
+  risco.
 
 ## Evidência autenticada
 
@@ -25,7 +25,7 @@
   - O proprietário renovou o token e a captura acima passou.
   - A captura agendada de 07/12 (run 47932016850) serviu só para o diagnóstico inicial e não é a base desta revisão.
 
-## Reconciliação proposta
+## Reconciliação aplicada
 
 | Causa | Alertas | Disposição | Severidade contextual | Revisão |
 | --- | --- | --- | --- | --- |
@@ -61,7 +61,7 @@
   fechamento de #191 e #192 só se comprova na recaptura da `main` depois do merge.
 - **Fora desta PR:** as correções de imagem (busybox e OpenSSL) seguem em PR própria, com build, runtime, SBOM e Trivy.
 
-## Prazo proposto
+## Prazo ratificado
 
 - **24/12/2026** para as causas tocadas. É o teto do SLA critical da `SQ-2026-004`: 14 dias contados da captura de 10/12.
 - Para as causas novas, o SLA permitiria mais tempo (high, 30 dias; low, 180). Mesmo assim, todas foram alinhadas em 24/12 para
@@ -79,4 +79,4 @@
   - Backend: jest PASS (5925 testes), tsc PASS e build PASS.
   - Web: typecheck PASS, lint PASS (0 erros) e build PASS.
 - **O que não foi feito:** nenhuma exceção, mudança no validador, supressão ou dispensa de alerta.
-- **Escopo:** a ratificação, quando houver, não cobre merge, deploy nem mudança de imagem.
+- **Escopo:** a ratificação não cobre merge, deploy nem mudança de imagem.
