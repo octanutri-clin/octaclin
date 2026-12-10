@@ -25,8 +25,12 @@ export const MENSAGEM_ESCRITA_FICHA_BLOQUEADA = 'Ficha em processo de elimina√ß√
 
 export type FinalidadeAcessoFicha = 'leitura' | 'escrita';
 
+export function fichaAceitaEscrita(status: string | null | undefined): boolean {
+  return !!status && ESTADOS_QUE_ACEITAM_ESCRITA_CLINICA.has(status);
+}
+
 export function exigirFichaAceitaEscrita(status: string | null | undefined): void {
-  if (!status || !ESTADOS_QUE_ACEITAM_ESCRITA_CLINICA.has(status)) {
+  if (!fichaAceitaEscrita(status)) {
     throw new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA);
   }
 }

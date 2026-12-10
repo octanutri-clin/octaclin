@@ -85,3 +85,24 @@ apenas a mensagem, porque agora vale para qualquer escrita.
 
 Não há migration nem dado alterado. Para reverter, basta o revert da PR. O estado `DELETION_PENDING` não é gravado
 por nenhum fluxo atual.
+
+## Revisão R4 do Codex (2026-12-10, `3dd9cd7a`: REPROVADA) e correções
+
+| Achado | Correção | Teste (RED no código revisado → GREEN) |
+| --- | --- | --- |
+| R4-684-01 (P1): o GET de prioridade gravava a expiração do override em ficha bloqueada | Persistir a expiração passou a ser escrita. A ficha é travada (`FOR SHARE`) antes da prioridade, na mesma ordem das escritas. Se a ficha não aceita escrita, o GET devolve o valor efetivo já sem o override vencido e não grava nada | Unidade: override vencido em `DELETION_PENDING` não salva prioridade nem histórico; em `ACTIVE`, continua gravando `override_expirado` |
+| R4-684-02 (P1): a série recorrente era gravada antes da validação da ficha | `exigirPacienteAgendavel` (carteira, sem `DELETED`, `FOR SHARE`, 409 em `DELETION_PENDING`) roda na mesma transação que cria a série. A guarda por ocorrência continua | Unidade: 409 e 404 sem série, sem consulta, sem Google e sem notificação |
+| R4-684-03 (P1): a fixture do PostgreSQL tinha o nome sem cifra | O caso cifra o nome com `c.cripto` antes da primeira leitura | Só no CI (sem Docker local). A falha anterior no CI foi exatamente "Conteudo cifrado invalido" na linha da primeira leitura |
+| R4-684-04 (P2): o replay de paciente devolvia ficha `DELETED` a papel sem carteira | `mapearPacienteExistenteDaCarteira` devolve 404 para `DELETED` também no ramo sem profissional. Os três caminhos de replay passam por ele | Unidade: Collaborator recebe 404 e nada é salvo |
+| R4-684-05 (P2): o replay da agenda devolvia consulta de ficha `DELETED` | `exigirConsultaNaCarteira` sempre consulta a ficha com `Not('DELETED')`. A restrição de carteira do Professional é mantida. A ficha em `DELETION_PENDING` segue como leitura sem efeitos | Unidade: Collaborator e Professional recebem 404. O mock da agenda passou a aplicar o operador `Not` |
+| R4-684-06 (P2): as integrações da agenda rodavam depois do commit sem revalidar a ficha | Antes de despachar Google e notificações, a ficha é relida: se já não aceita escrita, nada externo sai. A gravação do resultado revalida a ficha com `FOR SHARE` na mesma transação e não grava se ela entrou em eliminação. **Janela residual aceita:** entre a releitura e a chamada externa ainda há um intervalo. Segurar o lock da ficha durante chamadas HTTP poderia causar deadlock entre conexões, que o PostgreSQL não detecta. Por isso a compensação fica com a própria eliminação: cancelar consultas futuras e eventos externos, na PR "eliminação desativa a conta" ou na CV-04 | Unidade: ficha que entra em `DELETION_PENDING` logo após salvar a consulta não gera evento nem notificação |
+| R4-684-07 (P2): arquivar e restaurar podiam executar o UPDATE sem a linha travada | Busca travada vazia encerra com o 404 da operação. O UPDATE só roda com a ficha travada e validada | Unidade: busca vazia, nenhum UPDATE |
+
+Pedidos adicionais da revisão no caso PostgreSQL:
+
+- **Disputa de transações.** Outra conexão segura `FOR UPDATE` na ficha. A evolução fica esperando o lock: o teste confirma a espera em `pg_locks`. Quando a outra transação confirma `DELETION_PENDING`, a evolução recebe 409 e nada é gravado.
+- **Outro profissional do mesmo tenant.** Recebe 404, não 409, em ler, escrever e arquivar.
+
+Fora da PR:
+
+- **Governança de repositório (CI).** O job falha porque `SQ-2026-255` (minimatch em dependência de desenvolvimento) passou da data de revisão em 2026-12-09. A falha depende só da data e afeta qualquer branch. Essa revisão precisa de uma PR própria.

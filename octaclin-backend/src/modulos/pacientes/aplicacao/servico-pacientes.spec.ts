@@ -3381,6 +3381,26 @@ describe('ServicoPacientes - prioridade de acompanhamento (Fase 265.4)', () => {
     expect(remover.historicoSalvo).toHaveLength(0);
   });
 
+  it('CV-02a (R4-684-01): GET com override vencido em DELETION_PENDING devolve o calculado sem gravar prioridade nem histórico', async () => {
+    const prioridadeAtual = {
+      pacienteId: 'paciente-1', tenantId: 'tenant-1', score: 10, faixa: 'baixa', fatores: [], versaoFormula: '1.1.0', calculadoEm: AGORA,
+      overrideFaixa: 'alta', overrideCodigoMotivo: 'acompanhamento_intensificado',
+      overrideJustificativaCriptografada: Buffer.from('cripto:texto sintetico'),
+      overrideExpiraEm: new Date(AGORA.getTime() - DIA_MS), overrideAtorUsuarioId: 'usuario-profissional-1',
+      overrideCriadoEm: new Date(AGORA.getTime() - 10 * DIA_MS)
+    };
+    const pendente = montarServicoPrioridade({ paciente: { ...pacientePadrao, statusCicloVida: 'DELETION_PENDING' }, prioridadeAtual: { ...prioridadeAtual } });
+    const resposta = await pendente.servico.obterPrioridadeAcompanhamento('tenant-1', 'paciente-1', usuarioColaborador);
+    expect(resposta.valorEfetivo).toEqual({ faixa: 'baixa', origem: 'calculado' });
+    expect(pendente.repositorioPrioridadeAtual.save).not.toHaveBeenCalled();
+    expect(pendente.historicoSalvo).toHaveLength(0);
+
+    const ativa = montarServicoPrioridade({ prioridadeAtual: { ...prioridadeAtual } });
+    await ativa.servico.obterPrioridadeAcompanhamento('tenant-1', 'paciente-1', usuarioColaborador);
+    expect(ativa.repositorioPrioridadeAtual.save).toHaveBeenCalledTimes(1);
+    expect(ativa.historicoSalvo[0]).toEqual(expect.objectContaining({ tipoEvento: 'override_expirado' }));
+  });
+
   it('sem calculo ainda, devolve baixa/score 0 como valor efetivo, sem override', async () => {
     const { servico } = montarServicoPrioridade({ prioridadeAtual: null });
 
@@ -3934,5 +3954,29 @@ describe('ServicoPacientes — ciclo de vida da ficha (CV-02a)', () => {
     await servicoCom(repositorio).listarArquivados('tenant-1', usuarioColaborador, 1, 25);
     const [[{ where }]] = repositorio.findAndCount.mock.calls as unknown as Array<[{ where: Record<string, { type?: string; value?: unknown }> }]>;
     expect(where.statusCicloVida).toMatchObject({ type: 'not', value: 'DELETED' });
+  });
+
+  it('R4-684-07: arquivar e restaurar não executam UPDATE quando a busca travada não acha a ficha', async () => {
+    const repositorio = { findOne: jest.fn(async () => null), update: jest.fn(async () => ({ affected: 1 })) };
+    const servico = servicoCom(repositorio);
+    await expect(servico.arquivar('tenant-1', 'paciente-1', usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(servico.restaurar('tenant-1', 'paciente-1', usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
+    expect(repositorio.update).not.toHaveBeenCalled();
+  });
+
+  it('R4-684-04: replay por referência externa não devolve ficha DELETED a papel sem carteira profissional', async () => {
+    const repositorio = {
+      findOne: jest.fn(async () => ({ id: 'paciente-1', tenantId: 'tenant-1', referenciaExterna: 'ref-sintetica', statusCicloVida: 'DELETED',
+        nomeCriptografado: Buffer.from('x') })),
+      save: jest.fn()
+    };
+    const servico = new ServicoPacientes(
+      { executar: jest.fn((_t: string, op: (g: unknown) => Promise<unknown>) => op(criarGerenciadorFake(repositorio))) } as never,
+      { descriptografar: jest.fn(() => 'Nome Sintetico'), criptografar: jest.fn() } as never,
+      limitesPermitidos as never
+    );
+    await expect(servico.criar('tenant-1', { nome: 'Nome Sintetico', referenciaExterna: 'ref-sintetica' } as never, usuarioColaborador))
+      .rejects.toBeInstanceOf(NotFoundException);
+    expect(repositorio.save).not.toHaveBeenCalled();
   });
 });

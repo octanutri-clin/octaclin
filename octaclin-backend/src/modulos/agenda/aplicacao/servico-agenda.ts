@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
-import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -328,6 +328,9 @@ export class ServicoAgenda {
       return this.mapearResposta(existente);
     }
     if (contexto.reutilizada) return this.mapearResposta(contexto.consulta);
+    if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
+      return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
+    }
     const credenciais = contexto.consulta.profissionalId
       ? await this.servicoConexao.obterConexaoAtiva(tenantId, contexto.consulta.profissionalId)
       : undefined;
@@ -351,6 +354,48 @@ export class ServicoAgenda {
     return this.mapearResposta(consultaAtualizada, contexto.pacienteNome, contexto.profissionalNome);
   }
 
+  /**
+   * CV-02a: escopo de escrita da agenda sobre a ficha. Carteira primeiro (404 uniforme, DELETED incluída);
+   * depois 409 em DELETION_PENDING. O lock compartilhado serializa com a eliminação (FOR UPDATE) até o
+   * commit da transação que chama.
+   */
+  private async exigirPacienteAgendavel(
+    gerenciador: EntityManager,
+    tenantId: string,
+    pacienteId: string,
+    profissionalIdDoUsuario: string | undefined
+  ): Promise<PacienteOrm> {
+    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      where: {
+        id: pacienteId,
+        tenantId,
+        arquivadoEm: IsNull(),
+        statusCicloVida: Not('DELETED'),
+        ...(profissionalIdDoUsuario ? { profissionalResponsavelId: profissionalIdDoUsuario } : {})
+      },
+      lock: { mode: 'pessimistic_read' }
+    });
+    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    exigirFichaAceitaEscrita(paciente.statusCicloVida);
+    return paciente;
+  }
+
+  /**
+   * CV-02a (R4-684-06): a consulta já foi gravada com a ficha travada, mas as integrações rodam depois
+   * do commit. Antes de despachar, a ficha é relida; se ela entrou em eliminação, nada externo sai.
+   * A janela entre esta leitura e a chamada externa é residual e fica com a eliminação (cancelar
+   * consultas futuras e eventos externos), registrada no documento da tarefa.
+   */
+  private async fichaAindaAceitaEfeitos(tenantId: string, pacienteId: string): Promise<boolean> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+        select: { id: true, statusCicloVida: true },
+        where: { id: pacienteId, tenantId }
+      });
+      return fichaAceitaEscrita(paciente?.statusCicloVida);
+    });
+  }
+
   private async exigirConsultaNaCarteira(
     gerenciador: EntityManager,
     tenantId: string,
@@ -358,14 +403,16 @@ export class ServicoAgenda {
     consulta: AgendaConsultaOrm
   ): Promise<void> {
     const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-    if (!profissionalId) return;
-    if (consulta.profissionalId !== profissionalId) throw new NotFoundException('Consulta nao encontrada.');
+    if (profissionalId && consulta.profissionalId !== profissionalId) throw new NotFoundException('Consulta nao encontrada.');
+    // CV-02a (R4-684-05): o replay de qualquer papel nunca devolve consulta de ficha DELETED (404 uniforme).
+    // DELETION_PENDING segue como leitura sem efeitos; a restrição de carteira do Professional continua.
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      select: { id: true },
       where: {
         id: consulta.pacienteId,
         tenantId,
-        profissionalResponsavelId: profissionalId,
-        arquivadoEm: IsNull()
+        statusCicloVida: Not('DELETED'),
+        ...(profissionalId ? { profissionalResponsavelId: profissionalId, arquivadoEm: IsNull() } : {})
       }
     });
     if (!paciente) throw new NotFoundException('Consulta nao encontrada.');
@@ -402,6 +449,9 @@ export class ServicoAgenda {
     const duracaoMinutos = Math.round((fimPrimeiraOcorrencia.getTime() - inicioPrimeiraOcorrencia.getTime()) / 60000);
 
     const recorrencia = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      // CV-02a (R4-684-02): a série só nasce para ficha agendável, na mesma transação e sob o mesmo lock.
+      const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
+      await this.exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
       const repositorio = gerenciador.getRepository(AgendaRecorrenciaOrm);
       return repositorio.save(
         repositorio.create({
@@ -1001,19 +1051,7 @@ export class ServicoAgenda {
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: {
-          id: dados.pacienteId,
-          tenantId,
-          arquivadoEm: IsNull(),
-          statusCicloVida: Not('DELETED'),
-          ...(profissionalIdDoUsuario ? { profissionalResponsavelId: profissionalIdDoUsuario } : {})
-        },
-        // CV-02a: lock compartilhado serializa com a eliminação; DELETION_PENDING não ganha consulta nova.
-        lock: { mode: 'pessimistic_read' }
-      });
-      if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-      exigirFichaAceitaEscrita(paciente.statusCicloVida);
+      const paciente = await this.exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
 
       const profissionalId = profissionalIdDoUsuario ?? dados.profissionalId ?? paciente.profissionalResponsavelId;
       const profissional = profissionalId
@@ -1171,6 +1209,14 @@ export class ServicoAgenda {
         lock: { mode: 'pessimistic_write' }
       });
       if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
+      // CV-02a (R4-684-06): gravar o resultado é escrita na ficha; serializa com a eliminação e não
+      // grava se ela entrou em eliminação no meio do caminho.
+      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+        select: { id: true, statusCicloVida: true },
+        where: { id: consulta.pacienteId, tenantId },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!fichaAceitaEscrita(ficha?.statusCicloVida)) return consulta;
 
       if (google.sincronizado) {
         consulta.googleCalendarId = google.calendarId;

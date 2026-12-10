@@ -6157,8 +6157,35 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const gestacoes=new ServicoGestacoesPaciente(executorTenant!,c.cripto);
     const pacientes=new ServicoPacientes(executorTenant!,c.cripto,{} as ServicoPortalCliente,gestacoes);
     const u:UsuarioAutenticado={...c.usuario,permissoes:['pacientes.ler','pacientes.gerenciar']};
+    // R4-684-03: o nome da fixture representativa não é cifrado; a leitura real decifra.
     await comoTenant(tenantA);
+    await cliente!.query('update pacientes set nome_criptografado=$2 where id=$1',[c.pacienteId,c.cripto.criptografar('Paciente sintético CV-02a')]);
+
+    // Serialização com a eliminação: a escrita espera o FOR UPDATE da transação concorrente e, quando
+    // ela confirma DELETION_PENDING, recusa com 409 sem gravar.
+    const evolucao={titulo:'Sintético',conteudo:'Evolução sintética recusada'} as never;
+    await cliente!.query('begin');
+    await cliente!.query("select set_config('app.tenant_id',$1,true)",[tenantA]);
+    await cliente!.query('select id from pacientes where id=$1 for update',[c.pacienteId]);
+    const escritaEmEspera=pacientes.criarEvolucaoClinica(tenantA,c.pacienteId,u.usuarioId,evolucao,u).then(()=>'gravou',(e:{status?:number})=>e.status);
+    let aguardando=false;
+    for(let i=0;i<100&&!aguardando;i+=1){
+      aguardando=(await cliente!.query<{n:number}>("select count(*)::int as n from pg_locks where not granted and locktype in ('transactionid','tuple')")).rows[0].n>0;
+      if(!aguardando) await new Promise(r=>setTimeout(r,50));
+    }
+    expect(aguardando).toBe(true);
     await cliente!.query("update pacientes set status_ciclo_vida='DELETION_PENDING' where id=$1",[c.pacienteId]);
+    await cliente!.query('commit');
+    await expect(escritaEmEspera).resolves.toBe(409);
+    await comoTenant(tenantA);
+    expect((await cliente!.query('select count(*)::int as total from evolucoes_clinicas where tenant_id=$1 and paciente_id=$2',[tenantA,c.pacienteId])).rows).toEqual([{total:0}]);
+
+    // Outro profissional do mesmo tenant: o 404 de carteira vem antes do 409 de ciclo de vida.
+    const outro=await prepararDadosRepresentativos(tenantA,'cv-02a-outro');
+    const alheio:UsuarioAutenticado={tenantId:tenantA,usuarioId:outro.usuarioId,papel:'Professional',permissoes:['pacientes.ler','pacientes.gerenciar'],emailHash:'sintetico-cv02a'};
+    await expect(pacientes.obterPorId(tenantA,c.pacienteId,alheio)).rejects.toMatchObject({status:404});
+    await expect(pacientes.criarEvolucaoClinica(tenantA,c.pacienteId,alheio.usuarioId,evolucao,alheio)).rejects.toMatchObject({status:404});
+    await expect(pacientes.arquivar(tenantA,c.pacienteId,alheio)).rejects.toMatchObject({status:404});
 
     // Decisão do proprietário (2026-12-10): leitura e listagem continuam.
     await expect(pacientes.obterPorId(tenantA,c.pacienteId,u)).resolves.toMatchObject({id:c.pacienteId});

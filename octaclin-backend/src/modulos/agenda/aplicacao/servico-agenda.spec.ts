@@ -78,9 +78,10 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
           pacientes.find((paciente) =>
             Object.entries(criterios?.where ?? {}).every(([chave, valor]) => {
               if (valor && typeof valor === 'object' && '_type' in (valor as Record<string, unknown>)) {
-                return (valor as { _type?: string })._type === 'isNull'
-                  ? paciente[chave] === undefined || paciente[chave] === null
-                  : true;
+                const operador = valor as { _type?: string; _value?: unknown };
+                if (operador._type === 'isNull') return paciente[chave] === undefined || paciente[chave] === null;
+                if (operador._type === 'not') return paciente[chave] !== operador._value;
+                return true;
               }
               return paciente[chave] === valor;
             })
@@ -523,6 +524,53 @@ describe('ServicoAgenda', () => {
     const [[{ where, lock }]] = repositorios.paciente.findOne.mock.calls as unknown as Array<[{ where: Record<string, { _type?: string; _value?: unknown }>; lock: unknown }]>;
     expect(where.statusCicloVida).toMatchObject({ _type: 'not', _value: 'DELETED' });
     expect(lock).toEqual({ mode: 'pessimistic_read' });
+  });
+
+  const pacienteSintetico = (statusCicloVida: string) => ({ id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1',
+    statusCicloVida, nomeCriptografado: Buffer.from('cripto:Paciente Sintetico') });
+  const profissionalSintetico = { id: 'profissional-1', tenantId: 'tenant-1', nomeCriptografado: Buffer.from('cripto:Profissional Sintetico') };
+
+  it('CV-02a (R4-684-02): série recorrente não é gravada para ficha DELETION_PENDING (409) nem DELETED (404)', async () => {
+    for (const [status, erro] of [['DELETION_PENDING', ConflictException], ['DELETED', NotFoundException]] as const) {
+      const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente: pacienteSintetico(status), profissional: profissionalSintetico });
+      await expect(servico.criarConsultasRecorrentes('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+        inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, frequencia: 'semanal', totalOcorrencias: 2 } as never, usuarioColaborador))
+        .rejects.toBeInstanceOf(erro);
+      expect(repositorios.recorrencia.save).not.toHaveBeenCalled();
+      expect(repositorios.consulta.save).not.toHaveBeenCalled();
+      expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
+      expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    }
+  });
+
+  it('CV-02a (R4-684-05): replay por referência externa não devolve consulta de ficha DELETED a nenhum papel', async () => {
+    for (const usuario of [usuarioColaborador, usuarioProfissional]) {
+      const { servico, repositorios } = criarServico({
+        paciente: pacienteSintetico('DELETED'), profissional: profissionalSintetico,
+        consultas: [{ id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', profissionalId: 'profissional-1', referenciaExterna: 'ref-sintetica',
+          status: 'agendada', inicioEm: new Date('2026-07-22T12:00:00.000Z'), fimEm: new Date('2026-07-22T13:00:00.000Z') }]
+      });
+      repositorios.profissional.findOne.mockImplementation(async () => (usuario === usuarioProfissional ? profissionalSintetico : null));
+      await expect(servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1', referenciaExterna: 'ref-sintetica',
+        inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60 }, usuario)).rejects.toBeInstanceOf(NotFoundException);
+      expect(repositorios.consulta.save).not.toHaveBeenCalled();
+    }
+  });
+
+  it('CV-02a (R4-684-06): se a ficha entra em eliminação depois do commit, nada externo sai e o resultado não é gravado', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    const salvar = repositorios.consulta.save.getMockImplementation()!;
+    repositorios.consulta.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+      const salva = await salvar(entrada);
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return salva;
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
+    expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
   });
 
   it('deve criar consulta, sincronizar Google Calendar e disparar notificacoes', async () => {

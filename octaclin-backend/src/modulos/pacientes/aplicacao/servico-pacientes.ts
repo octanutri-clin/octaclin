@@ -215,6 +215,8 @@ export class ServicoPacientes {
       if (!visivel) throw new NotFoundException('Paciente nao encontrado.');
       return this.mapearResposta(visivel);
     }
+    // CV-02a (R4-684-04): papel sem carteira profissional também não recebe ficha DELETED pelo replay.
+    if (paciente.statusCicloVida === 'DELETED') throw new NotFoundException('Paciente nao encontrado.');
     return this.mapearResposta(paciente);
   }
 
@@ -439,7 +441,7 @@ export class ServicoPacientes {
         statusCicloVida: Not('DELETED'),
         ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
       };
-      await this.exigirEscritaNaFichaLocalizada(gerenciador, escopo);
+      await this.exigirEscritaNaFichaLocalizada(gerenciador, escopo, 'Paciente nao encontrado.');
       const resultado = await gerenciador.getRepository(PacienteOrm).update(escopo, { arquivadoEm: new Date() });
 
       if (!resultado.affected) {
@@ -465,7 +467,7 @@ export class ServicoPacientes {
         statusCicloVida: Not('DELETED'),
         ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
       };
-      await this.exigirEscritaNaFichaLocalizada(gerenciador, escopo);
+      await this.exigirEscritaNaFichaLocalizada(gerenciador, escopo, 'Paciente arquivado nao encontrado.');
       const resultado = await gerenciador.getRepository(PacienteOrm).update(escopo, { arquivadoEm: null });
       if (!resultado.affected) throw new NotFoundException('Paciente arquivado nao encontrado.');
     });
@@ -890,6 +892,12 @@ export class ServicoPacientes {
       }
 
       if (atual.overrideExpiraEm && atual.overrideExpiraEm <= new Date()) {
+        // CV-02a (R4-684-01): persistir a expiração é escrita. A ficha é travada antes da prioridade
+        // (mesma ordem das escritas); se não aceita escrita, o GET responde o efetivo sem gravar nada.
+        if (!(await this.fichaAceitaEscritaSobLock(gerenciador, tenantId, pacienteId, usuario))) {
+          this.limparOverridePrioridade(atual);
+          return this.montarRespostaPrioridade(atual, await this.prioridadeFoiApurada(gerenciador, tenantId, pacienteId));
+        }
         // A primeira leitura evita lock exclusivo no caminho comum. Quando
         // parece vencido, reler com FOR UPDATE serializa GETs concorrentes:
         // somente o primeiro ainda encontra o override e grava o evento.
@@ -2118,15 +2126,36 @@ export class ServicoPacientes {
 
   /**
    * CV-02a: arquivar e restaurar são escrita. A ficha só recebe 409 depois de achada no escopo
-   * (carteira); fora dele o update continua sem linha afetada e devolve o 404 de sempre.
+   * (carteira). R4-684-07: busca vazia encerra com o 404 da operação; o UPDATE só roda com a linha
+   * já travada e validada.
    */
-  private async exigirEscritaNaFichaLocalizada(gerenciador: EntityManager, escopo: FindOptionsWhere<PacienteOrm>) {
+  private async exigirEscritaNaFichaLocalizada(
+    gerenciador: EntityManager,
+    escopo: FindOptionsWhere<PacienteOrm>,
+    mensagemNaoEncontrado: string
+  ) {
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
       where: escopo,
       select: { id: true, statusCicloVida: true },
       lock: { mode: 'pessimistic_write' }
     });
-    if (paciente) exigirFichaAceitaEscrita(paciente.statusCicloVida);
+    if (!paciente) throw new NotFoundException(mensagemNaoEncontrado);
+    exigirFichaAceitaEscrita(paciente.statusCicloVida);
+  }
+
+  private async fichaAceitaEscritaSobLock(
+    gerenciador: EntityManager,
+    tenantId: string,
+    pacienteId: string,
+    usuario: UsuarioAutenticado
+  ): Promise<boolean> {
+    try {
+      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
+      return true;
+    } catch (erro) {
+      if (erro instanceof ConflictException) return false;
+      throw erro;
+    }
   }
 
   private async garantirPacienteExiste(
