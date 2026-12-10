@@ -29,6 +29,7 @@ import { OutboxEventoOrm } from '../outbox/outbox-evento.orm';
 import { ProtegerRetencaoAvaliacoes1720000001069 } from './migracoes/1720000001069-ProtegerRetencaoAvaliacoes';
 import { PerfilCadastroPacienteOrm } from '../../modulos/pacientes/infraestrutura/perfil-cadastro-paciente.orm';
 import { PacienteOrm } from '../../modulos/pacientes/infraestrutura/paciente.orm';
+import { AgendaConsultaOrm } from '../../modulos/agenda/infraestrutura/agenda-consulta.orm';
 import { AvaliacaoAntropometricaOrm } from '../../modulos/pacientes/infraestrutura/avaliacao-antropometrica.orm';
 import { ConsentimentoGestacaoOrm } from '../../modulos/pacientes/infraestrutura/consentimento-gestacao.orm';
 import { ReferenciaGestacaoOrm } from '../../modulos/pacientes/infraestrutura/referencia-gestacao.orm';
@@ -299,6 +300,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
         ReceitaNutricionalOrm,
         PerfilCadastroPacienteOrm,
         PacienteOrm,
+        // CV-02a: listar pacientes projeta a proxima consulta (agenda_consultas).
+        AgendaConsultaOrm,
         AvaliacaoAntropometricaOrm,
         ConsentimentoGestacaoOrm,
         ReferenciaGestacaoOrm,
@@ -6164,18 +6167,34 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     // Serialização com a eliminação: a escrita espera o FOR UPDATE da transação concorrente e, quando
     // ela confirma DELETION_PENDING, recusa com 409 sem gravar.
     const evolucao={titulo:'Sintético',conteudo:'Evolução sintética recusada'} as never;
+    // R4-684-08: a prova exige que a sessão da escrita esteja bloqueada especificamente pelo PID desta
+    // transação (pg_blocking_pids), com espera limitada; se algo falhar, a transação é desfeita no finally
+    // e a escrita pendente é aguardada depois de liberar o lock.
     await cliente!.query('begin');
-    await cliente!.query("select set_config('app.tenant_id',$1,true)",[tenantA]);
-    await cliente!.query('select id from pacientes where id=$1 for update',[c.pacienteId]);
-    const escritaEmEspera=pacientes.criarEvolucaoClinica(tenantA,c.pacienteId,u.usuarioId,evolucao,u).then(()=>'gravou',(e:{status?:number})=>e.status);
-    let aguardando=false;
-    for(let i=0;i<100&&!aguardando;i+=1){
-      aguardando=(await cliente!.query<{n:number}>("select count(*)::int as n from pg_locks where not granted and locktype in ('transactionid','tuple')")).rows[0].n>0;
-      if(!aguardando) await new Promise(r=>setTimeout(r,50));
+    let transacaoAberta=true;
+    let escritaEmEspera:Promise<unknown>|undefined;
+    try{
+      await cliente!.query("select set_config('app.tenant_id',$1,true)",[tenantA]);
+      const pidBloqueador=(await cliente!.query<{pid:number}>('select pg_backend_pid() as pid')).rows[0].pid;
+      await cliente!.query('select id from pacientes where id=$1 for update',[c.pacienteId]);
+      escritaEmEspera=pacientes.criarEvolucaoClinica(tenantA,c.pacienteId,u.usuarioId,evolucao,u).then(()=>'gravou',(e:{status?:number})=>e.status);
+      let pidEscrita:number|undefined;
+      for(let i=0;i<100&&pidEscrita===undefined;i+=1){
+        pidEscrita=(await cliente!.query<{pid:number}>(
+          "select a.pid from pg_stat_activity a where a.datname=current_database() and a.wait_event_type='Lock' and $1 = any(pg_blocking_pids(a.pid))",
+          [pidBloqueador]
+        )).rows[0]?.pid;
+        if(pidEscrita===undefined) await new Promise(r=>setTimeout(r,50));
+      }
+      expect(pidEscrita).toEqual(expect.any(Number));
+      expect(pidEscrita).not.toBe(pidBloqueador);
+      await cliente!.query("update pacientes set status_ciclo_vida='DELETION_PENDING' where id=$1",[c.pacienteId]);
+      await cliente!.query('commit');
+      transacaoAberta=false;
+    } finally {
+      if(transacaoAberta) await cliente!.query('rollback');
+      if(transacaoAberta&&escritaEmEspera) await escritaEmEspera.catch(()=>undefined);
     }
-    expect(aguardando).toBe(true);
-    await cliente!.query("update pacientes set status_ciclo_vida='DELETION_PENDING' where id=$1",[c.pacienteId]);
-    await cliente!.query('commit');
     await expect(escritaEmEspera).resolves.toBe(409);
     await comoTenant(tenantA);
     expect((await cliente!.query('select count(*)::int as total from evolucoes_clinicas where tenant_id=$1 and paciente_id=$2',[tenantA,c.pacienteId])).rows).toEqual([{total:0}]);

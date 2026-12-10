@@ -105,4 +105,23 @@ Pedidos adicionais da revisão no caso PostgreSQL:
 
 Fora da PR:
 
-- **Governança de repositório (CI).** O job falha porque `SQ-2026-255` (minimatch em dependência de desenvolvimento) passou da data de revisão em 2026-12-09. A falha depende só da data e afeta qualquer branch. Essa revisão precisa de uma PR própria.
+- **Governança de repositório (CI).** O job falha porque `SQ-2026-255` (minimatch em dependência de desenvolvimento) passou da data de revisão em 2026-12-09. A falha depende só da data e afeta qualquer branch. A correção está na PR #685 (inventário reconciliado e ratificado até 24/12).
+
+## Re-revisão do Codex (2026-12-10, `cf860db4`: REPROVADA) e correções
+
+Resolvidos na re-revisão: 01, 04, 05 e 07. Parcial: 02 e 03. Bloqueantes: 06 (parcial), 08 e 09 (novos).
+
+| Achado | Correção | Teste |
+| --- | --- | --- |
+| R4-684-06 (P2): Google e notificações dividiam uma só checagem; uma eliminação durante a chamada ao Google ainda deixava as notificações saírem e perdia o id do evento | **Decisão do proprietário (2026-12-10): opção C.** A ficha é relida antes de cada efeito externo: antes do Google (já existia) e de novo antes das notificações. Se a ficha deixou de aceitar escrita depois que o evento foi criado, as notificações não saem e o evento é removido na hora com o id ainda em memória (`compensarEventoGoogleCriado`). Se a gravação do resultado é descartada porque a ficha mudou durante as notificações, o evento também é removido | Unidade RED → GREEN: eliminação durante a chamada ao Google (sem notificação, `cancelarEvento` com o id criado); eliminação durante as notificações (resultado descartado, `cancelarEvento`). Controle: ficha ativa não aciona compensação |
+| R4-684-08 (P2): a prova de lock contava qualquer lock em espera no `pg_locks` e uma falha deixava a transação aberta | A espera é provada pelo PID: a sessão da escrita precisa estar em `wait_event_type='Lock'` com o PID da transação de teste em `pg_blocking_pids`, com espera limitada. `rollback` no `finally` se algo falhar, e a escrita pendente é aguardada depois de liberar o lock | Só no CI (sem daemon Docker local; o PostgreSQL 16 local não tem TimescaleDB) |
+| R4-684-09 (P2): mudança de estado entre o commit da série e a primeira ocorrência deixava série vazia | Qualquer erro que não seja conflito de horário remove a série antes de propagar, mas só se nenhuma ocorrência foi gravada com ela; a conferência é feita no banco, na mesma transação da remoção. O caminho "todas as ocorrências puladas" usa a mesma remoção condicional | Unidade RED → GREEN: eliminação logo depois de gravar a série (409, nenhuma consulta, série removida). Controle: com uma ocorrência gravada, a série não é apagada |
+
+Correção de CI no mesmo ciclo: o caso PostgreSQL "CV-02a" falhava com `No metadata for "AgendaConsultaOrm"` porque `listar` projeta a próxima consulta e o DataSource da suíte não registrava essa entidade. A entidade entrou na lista do DataSource da suíte.
+
+### Janela residual aceita (decisão do proprietário, opção C, até a CV-04)
+
+- **O que continua possível:** a remoção do evento no Google é de melhor esforço. Se a chamada de remoção falhar, ou se a eliminação acontecer depois da última releitura e antes do envio de uma notificação, um evento ou uma notificação pode sair para uma ficha já em eliminação.
+- **Sem log da falha:** o evento carrega o nome do paciente.
+- **Até quando vale:** até a CV-04, que traz o envio durável. Lá, Google e notificações passam a ser trabalho gravado na transação da consulta, e a eliminação cancela o que estiver pendente.
+- **O que não muda:** nenhum dado é gravado na ficha depois que ela entra em eliminação.

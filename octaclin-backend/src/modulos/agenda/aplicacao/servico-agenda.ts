@@ -41,7 +41,7 @@ import {
 } from './dtos';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import { ServicoFollowupsAgenda } from './servico-followups-agenda';
-import { ResultadoGoogleCalendar, ServicoGoogleCalendar } from './servico-google-calendar';
+import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from './servico-google-calendar';
 import { registrarEventoWebhook } from '../../integracoes/aplicacao/registrar-evento-webhook';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../dominio/reagendamento-apos-falta';
 
@@ -345,13 +345,40 @@ export class ServicoAgenda {
       consultaId: contexto.consulta.id,
       credenciais
     });
+    // CV-02a (R4-684-06, opção C): a ficha é relida antes de cada efeito externo. Se ela entrou em
+    // eliminação durante a chamada ao Google, as notificações não saem e o evento recém-criado é removido.
+    if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
+      await this.compensarEventoGoogleCriado(google, credenciais);
+      return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
+    }
     const notificacoes: NotificacoesConsultaAgenda =
       dados.enviarNotificacoes === false
         ? { email: { status: 'ignorado', motivo: 'notificacoes_desativadas' }, whatsapp: { status: 'ignorado', motivo: 'notificacoes_desativadas' } }
         : await this.enviarNotificacoes(tenantId, contexto, EVENTO_CONSULTA_AGENDADA);
 
-    const consultaAtualizada = await this.atualizarResultadoIntegracoes(tenantId, contexto.consulta.id, google, notificacoes);
+    const { consulta: consultaAtualizada, gravado } =
+      await this.atualizarResultadoIntegracoes(tenantId, contexto.consulta.id, google, notificacoes);
+    // Resultado descartado porque a ficha entrou em eliminação durante as notificações: o id do evento
+    // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
+    if (!gravado) await this.compensarEventoGoogleCriado(google, credenciais);
     return this.mapearResposta(consultaAtualizada, contexto.pacienteNome, contexto.profissionalNome);
+  }
+
+  /**
+   * CV-02a (R4-684-06, opção C): remove o evento criado no Google quando a ficha deixou de aceitar
+   * efeitos depois da criação. Melhor esforço e sem lançar: a falha da remoção é a janela residual
+   * aceita pelo proprietário até o envio durável da CV-04 (registrada no documento da tarefa).
+   */
+  private async compensarEventoGoogleCriado(
+    google: ResultadoGoogleCalendar,
+    credenciais: CredenciaisGoogleCalendar | undefined
+  ): Promise<void> {
+    if (!google.sincronizado) return;
+    try {
+      await this.googleCalendar.cancelarEvento({ calendarId: google.calendarId, eventId: google.eventId, credenciais });
+    } catch {
+      // Sem log: o evento carrega o nome do paciente; a janela residual está documentada.
+    }
   }
 
   /**
@@ -481,7 +508,12 @@ export class ServicoAgenda {
         );
         criadas.push(consulta);
       } catch (erro) {
-        if (!(erro instanceof BadRequestException)) throw erro;
+        if (!(erro instanceof BadRequestException)) {
+          // CV-02a (R4-684-09): a série é gravada antes das ocorrências; se a ficha entrou em eliminação
+          // (ou outro erro aborta) antes da primeira ocorrência, a série vazia não fica para trás.
+          await this.removerSerieSemOcorrencias(tenantId, recorrencia.id);
+          throw erro;
+        }
         const resposta = erro.getResponse();
         const motivo = typeof resposta === 'string' ? resposta : (resposta as { message?: string }).message ?? erro.message;
         puladas.push({ inicioEm: data.toISOString(), motivo });
@@ -489,13 +521,26 @@ export class ServicoAgenda {
     }
 
     if (criadas.length === 0) {
-      await this.executorTenant.executar(tenantId, (gerenciador) =>
-        gerenciador.getRepository(AgendaRecorrenciaOrm).delete({ id: recorrencia.id, tenantId })
-      );
+      await this.removerSerieSemOcorrencias(tenantId, recorrencia.id);
       throw new BadRequestException('Nenhuma ocorrencia pode ser criada: todos os horarios da serie estao indisponiveis.');
     }
 
     return { recorrenciaId: recorrencia.id, criadas, puladas };
+  }
+
+  /**
+   * Remove a série só se nenhuma ocorrência foi gravada com ela. A conferência é feita no banco, na
+   * mesma transação da remoção, para não apagar uma série que já tenha ocorrência.
+   */
+  private async removerSerieSemOcorrencias(tenantId: string, recorrenciaId: string): Promise<void> {
+    await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const ocorrencia = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+        select: { id: true },
+        where: { tenantId, recorrenciaId }
+      });
+      if (ocorrencia) return;
+      await gerenciador.getRepository(AgendaRecorrenciaOrm).delete({ id: recorrenciaId, tenantId });
+    });
   }
 
   /**
@@ -1201,7 +1246,7 @@ export class ServicoAgenda {
     consultaId: string,
     google: ResultadoGoogleCalendar,
     notificacoes: NotificacoesConsultaAgenda
-  ): Promise<AgendaConsultaOrm> {
+  ): Promise<{ consulta: AgendaConsultaOrm; gravado: boolean }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
       const consulta = await repositorio.findOne({
@@ -1216,7 +1261,7 @@ export class ServicoAgenda {
         where: { id: consulta.pacienteId, tenantId },
         lock: { mode: 'pessimistic_read' }
       });
-      if (!fichaAceitaEscrita(ficha?.statusCicloVida)) return consulta;
+      if (!fichaAceitaEscrita(ficha?.statusCicloVida)) return { consulta, gravado: false };
 
       if (google.sincronizado) {
         consulta.googleCalendarId = google.calendarId;
@@ -1225,7 +1270,7 @@ export class ServicoAgenda {
       }
       consulta.notificacoes = { ...notificacoes, googleCalendar: google };
       consulta.payload = { ...consulta.payload, googleCalendar: google };
-      return repositorio.save(consulta);
+      return { consulta: await repositorio.save(consulta), gravado: true };
     });
   }
 
