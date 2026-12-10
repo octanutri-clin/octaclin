@@ -15,7 +15,9 @@ overrides:
   # 14.0.6); minimatch GHSA-g3hv-75wg-m249 (corrige em 11.0.1, SQ-2026-255).
   cross-spawn@<7.1.0: 7.1.2
   glob@>=10.0.0 <14.0.6: 14.0.6
-  minimatch@>=9.0.0 <11.0.1: 11.0.9
+  # GHSA-3924-r96c-gp9w (2026-12-10, Dependabot #191 backend e #192 web): minimatch
+  # 11.0.6 a 11.0.9 (chave __proto__ no cache compartilhado), corrigido em 11.0.10.
+  minimatch@>=9.0.0 <11.0.10: 11.0.10
   # GHSA-6jpm-p5cq-9q44 (2026-12-01): terser corrigido em 5.51.3 (cadeia @nestjs/cli > webpack).
   terser@>=5.0.0 <5.51.3: 5.51.3
   body-parser@2: 2.4.0
