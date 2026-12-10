@@ -1,3 +1,14 @@
+import { AcompanhamentoTarefaOrm } from '../../modulos/pacientes/infraestrutura/acompanhamento-tarefa.orm';
+import { CondutaTerapeuticaOrm } from '../../modulos/pacientes/infraestrutura/conduta-terapeutica.orm';
+import { CondutaTerapeuticaVersaoOrm } from '../../modulos/pacientes/infraestrutura/conduta-terapeutica-versao.orm';
+import { EvolucaoClinicaOrm } from '../../modulos/pacientes/infraestrutura/evolucao-clinica.orm';
+import { PrioridadeAcompanhamentoHistoricoOrm } from '../../modulos/pacientes/infraestrutura/prioridade-acompanhamento-historico.orm';
+import { PrioridadeAcompanhamentoPacienteOrm } from '../../modulos/pacientes/infraestrutura/prioridade-acompanhamento-paciente.orm';
+import { EnvioQuestionarioOrm } from '../../modulos/questionarios/infraestrutura/envio-questionario.orm';
+import { QuestionarioOrm } from '../../modulos/questionarios/infraestrutura/questionario.orm';
+import { RespostaCheckinOrm } from '../../modulos/questionarios/infraestrutura/resposta-checkin.orm';
+import { RespostaValorOrm } from '../../modulos/questionarios/infraestrutura/resposta-valor.orm';
+import { LogDiarioRapidoOrm } from '../../modulos/mobile/infraestrutura/log-diario-rapido.orm';
 import { ReceitaNutricionalOrm } from '../../modulos/planos-alimentares/infraestrutura/receita-nutricional.orm';
 import { ServicoReceitasNutricionais } from '../../modulos/planos-alimentares/aplicacao/servico-receitas-nutricionais';
 import { conferenciaPortalDisponivel } from '../../modulos/planos-alimentares/aplicacao/conferencia-portal-disponivel';
@@ -302,6 +313,18 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
         PacienteOrm,
         // CV-02a: listar pacientes projeta a proxima consulta (agenda_consultas).
         AgendaConsultaOrm,
+        // CV-02a (R4-684-11): leituras e escritas da ficha usadas pelo caso de escopo comum.
+        EvolucaoClinicaOrm,
+        AcompanhamentoTarefaOrm,
+        CondutaTerapeuticaOrm,
+        CondutaTerapeuticaVersaoOrm,
+        PrioridadeAcompanhamentoPacienteOrm,
+        PrioridadeAcompanhamentoHistoricoOrm,
+        QuestionarioOrm,
+        EnvioQuestionarioOrm,
+        RespostaCheckinOrm,
+        RespostaValorOrm,
+        LogDiarioRapidoOrm,
         AvaliacaoAntropometricaOrm,
         ConsentimentoGestacaoOrm,
         ReferenciaGestacaoOrm,
@@ -6177,12 +6200,17 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       await cliente!.query("select set_config('app.tenant_id',$1,true)",[tenantA]);
       const pidBloqueador=(await cliente!.query<{pid:number}>('select pg_backend_pid() as pid')).rows[0].pid;
       await cliente!.query('select id from pacientes where id=$1 for update',[c.pacienteId]);
-      escritaEmEspera=pacientes.criarEvolucaoClinica(tenantA,c.pacienteId,u.usuarioId,evolucao,u).then(()=>'gravou',(e:{status?:number})=>e.status);
+      // R4-684-08: os PIDs vêm das transações da própria escrita, não de qualquer sessão em espera.
+      const pidsEscrita:number[]=[];
+      const executorObservado={executar:<T>(t:string,fn:(g:EntityManager)=>Promise<T>)=>
+        executorTenant!.executar(t,async g=>{pidsEscrita.push((await g.query('select pg_backend_pid()::int as pid'))[0].pid as number);return fn(g);})};
+      const pacientesObservado=new ServicoPacientes(executorObservado as ExecutorTenant,c.cripto,{} as ServicoPortalCliente,gestacoes);
+      escritaEmEspera=pacientesObservado.criarEvolucaoClinica(tenantA,c.pacienteId,u.usuarioId,evolucao,u).then(()=>'gravou',(e:{status?:number})=>e.status);
       let pidEscrita:number|undefined;
       for(let i=0;i<100&&pidEscrita===undefined;i+=1){
         pidEscrita=(await cliente!.query<{pid:number}>(
-          "select a.pid from pg_stat_activity a where a.datname=current_database() and a.wait_event_type='Lock' and $1 = any(pg_blocking_pids(a.pid))",
-          [pidBloqueador]
+          'select p.pid from unnest($2::int[]) as p(pid) where $1::int = any(pg_blocking_pids(p.pid))',
+          [pidBloqueador,pidsEscrita]
         )).rows[0]?.pid;
         if(pidEscrita===undefined) await new Promise(r=>setTimeout(r,50));
       }

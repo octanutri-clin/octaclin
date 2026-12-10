@@ -119,9 +119,20 @@ Resolvidos na re-revisão: 01, 04, 05 e 07. Parcial: 02 e 03. Bloqueantes: 06 (p
 
 Correção de CI no mesmo ciclo: o caso PostgreSQL "CV-02a" falhava com `No metadata for "AgendaConsultaOrm"` porque `listar` projeta a próxima consulta e o DataSource da suíte não registrava essa entidade. A entidade entrou na lista do DataSource da suíte.
 
+## Segunda re-revisão do Codex (2026-12-10, `201b731d`: REPROVADA) e correções
+
+Sem regressão em 01, 02, 04, 05 e 07. Parciais: 03 (prova incompleta, ver 11), 06 (ver 10), 08 e 09. Bloqueantes novos: 10 e 11.
+
+| Achado | Correção | Teste |
+| --- | --- | --- |
+| R4-684-10 (P2): o WhatsApp usava a releitura feita antes do e-mail; uma eliminação durante o e-mail ainda deixava o WhatsApp sair | Na criação da consulta, a ficha é relida antes de criar a mensagem de cada canal e de novo antes de publicá-la. Se a ficha deixou de aceitar escrita, o canal devolve `ignorado` (`ficha_indisponivel`), sem `mensagemId`, para o reprocessamento não republicar. A compensação do Google segue igual | Unidade RED → GREEN: eliminação durante o e-mail (um único disparo, só o e-mail publicado); eliminação entre criar e publicar a mensagem (nada publicado) |
+| R4-684-11 (P1): o DataSource do caso PostgreSQL "CV-02a" ainda não registrava `EvolucaoClinicaOrm` e outras entidades lidas pela ficha | Registradas todas as entidades que `ServicoPacientes` e `ServicoGestacoesPaciente` usam e que faltavam: evoluções, tarefas, condutas e versões, prioridade e histórico, questionários, envios, respostas e log diário. Nenhuma tem relação ORM com outra entidade | Só no CI (sem daemon Docker local) |
+| R4-684-08 (P2, parcial): a prova aceitava qualquer sessão bloqueada pelo PID do teste | A escrita da prova roda com um executor que registra o `pg_backend_pid()` de cada transação dela. A asserção exige que um desses PIDs esteja bloqueado pelo PID do teste (`pg_blocking_pids`), como no padrão já usado na suíte | Só no CI |
+| R4-684-09 (P2, corrida com FK): uma ocorrência inserida entre a conferência e o DELETE fazia a limpeza falhar com 23503 e trocar o erro original | A limpeza trava a série com `FOR UPDATE` antes de conferir as ocorrências: o INSERT de uma ocorrência pega `FOR KEY SHARE` na série pela FK e espera. A limpeza é de melhor esforço: a falha dela nunca substitui o erro original. Resíduo aceito: se a limpeza falhar, sobra uma série sem ocorrências, só com metadados de agendamento e sem efeito externo | Unidade RED → GREEN: trava antes de apagar; DELETE que falha mantém o 409 original |
+
 ### Janela residual aceita (decisão do proprietário, opção C, até a CV-04)
 
-- **O que continua possível:** a remoção do evento no Google é de melhor esforço. Se a chamada de remoção falhar, ou se a eliminação acontecer depois da última releitura e antes do envio de uma notificação, um evento ou uma notificação pode sair para uma ficha já em eliminação.
+- **O que continua possível:** a remoção do evento no Google é de melhor esforço. Se a chamada de remoção falhar, ou se a eliminação acontecer entre a releitura de um efeito e o próprio efeito (o Google, a criação ou a publicação da mensagem de cada canal), um evento ou uma notificação pode sair para uma ficha já em eliminação. Uma mensagem criada e não publicada fica no banco sem ser enviada.
 - **Sem log da falha:** o evento carrega o nome do paciente.
 - **Até quando vale:** até a CV-04, que traz o envio durável. Lá, Google e notificações passam a ser trabalho gravado na transação da consulta, e a eliminação cancela o que estiver pendente.
 - **O que não muda:** nenhum dado é gravado na ficha depois que ela entra em eliminação.

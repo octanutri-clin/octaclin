@@ -354,7 +354,9 @@ export class ServicoAgenda {
     const notificacoes: NotificacoesConsultaAgenda =
       dados.enviarNotificacoes === false
         ? { email: { status: 'ignorado', motivo: 'notificacoes_desativadas' }, whatsapp: { status: 'ignorado', motivo: 'notificacoes_desativadas' } }
-        : await this.enviarNotificacoes(tenantId, contexto, EVENTO_CONSULTA_AGENDADA);
+        : await this.enviarNotificacoes(tenantId, contexto, EVENTO_CONSULTA_AGENDADA, () =>
+            this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
+          );
 
     const { consulta: consultaAtualizada, gravado } =
       await this.atualizarResultadoIntegracoes(tenantId, contexto.consulta.id, google, notificacoes);
@@ -529,18 +531,31 @@ export class ServicoAgenda {
   }
 
   /**
-   * Remove a série só se nenhuma ocorrência foi gravada com ela. A conferência é feita no banco, na
-   * mesma transação da remoção, para não apagar uma série que já tenha ocorrência.
+   * Remove a série só se nenhuma ocorrência foi gravada com ela (CV-02a, R4-684-09). A série é travada
+   * com FOR UPDATE antes de conferir as ocorrências: o INSERT de uma ocorrência pega FOR KEY SHARE na
+   * série pela FK, então a conferência e a remoção não disputam com uma ocorrência sendo vinculada.
+   * Melhor esforço: a falha da limpeza nunca substitui o erro original de quem chamou.
    */
   private async removerSerieSemOcorrencias(tenantId: string, recorrenciaId: string): Promise<void> {
-    await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const ocorrencia = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
-        select: { id: true },
-        where: { tenantId, recorrenciaId }
+    try {
+      await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        const serie = await gerenciador.getRepository(AgendaRecorrenciaOrm).findOne({
+          select: { id: true },
+          where: { id: recorrenciaId, tenantId },
+          lock: { mode: 'pessimistic_write' }
+        });
+        if (!serie) return;
+        const ocorrencia = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+          select: { id: true },
+          where: { tenantId, recorrenciaId }
+        });
+        if (ocorrencia) return;
+        await gerenciador.getRepository(AgendaRecorrenciaOrm).delete({ id: recorrenciaId, tenantId });
       });
-      if (ocorrencia) return;
-      await gerenciador.getRepository(AgendaRecorrenciaOrm).delete({ id: recorrenciaId, tenantId });
-    });
+    } catch {
+      // Sem log nem efeito externo: a série vazia que sobra só guarda metadados de agendamento e fica
+      // como resíduo registrado no documento da tarefa (R4-684-09).
+    }
   }
 
   /**
@@ -1411,14 +1426,23 @@ export class ServicoAgenda {
     };
   }
 
-  private async enviarNotificacoes(tenantId: string, contexto: ContextoConsultaCriada, evento: string) {
+  /**
+   * `podeDespachar` (CV-02a, R4-684-10): quando informado, a ficha é relida antes de criar e antes de
+   * publicar a mensagem de cada canal. Se ela deixou de aceitar efeitos, o canal e os seguintes não saem.
+   */
+  private async enviarNotificacoes(
+    tenantId: string,
+    contexto: ContextoConsultaCriada,
+    evento: string,
+    podeDespachar?: () => Promise<boolean>
+  ) {
     const [canais, templates] = await Promise.all([
       this.comunicacoes.listarCanais(tenantId),
       this.comunicacoes.listarTemplates(tenantId)
     ]);
 
-    const email = await this.enviarNotificacao(tenantId, 'email', contexto, canais, templates, evento);
-    const whatsapp = await this.enviarNotificacao(tenantId, 'whatsapp', contexto, canais, templates, evento);
+    const email = await this.enviarNotificacao(tenantId, 'email', contexto, canais, templates, evento, podeDespachar);
+    const whatsapp = await this.enviarNotificacao(tenantId, 'whatsapp', contexto, canais, templates, evento, podeDespachar);
     return { email, whatsapp };
   }
 
@@ -1492,7 +1516,8 @@ export class ServicoAgenda {
     contexto: ContextoConsultaCriada,
     canais: CanalNotificacaoOrm[],
     templates: TemplateMensagemOrm[],
-    evento: string
+    evento: string,
+    podeDespachar?: () => Promise<boolean>
   ): Promise<ResultadoNotificacaoAgenda> {
     const destino = tipo === 'email' ? contexto.emailContato : contexto.whatsappContato;
     if (!destino) return { status: 'ignorado', motivo: 'contato_ausente' };
@@ -1503,6 +1528,7 @@ export class ServicoAgenda {
     const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
     if (!template) return { status: 'ignorado', motivo: 'template_ausente' };
     const payload = this.montarPayloadNotificacao(tipo, template, contexto, destino, evento);
+    if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
 
     try {
       const mensagem = await this.comunicacoes.dispararMensagemSistema(tenantId, {
@@ -1511,6 +1537,8 @@ export class ServicoAgenda {
         templateId: template.id,
         payload
       });
+      // Sem mensagemId: um resultado 'falhou' com id seria republicado pelo reprocessamento.
+      if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
       try {
         await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id);
       } catch (erro) {

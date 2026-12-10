@@ -142,6 +142,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
         atualizadoEm: new Date(),
         ...entrada
       })),
+      findOne: jest.fn(async () => ({ id: 'recorrencia-1', tenantId: 'tenant-1' })),
       delete: jest.fn(async () => ({ affected: 1 }))
     }
   };
@@ -560,6 +561,42 @@ describe('ServicoAgenda', () => {
     expect(repositorios.recorrencia.delete).toHaveBeenCalledWith({ id: 'recorrencia-1', tenantId: 'tenant-1' });
   });
 
+  it('CV-02a (R4-684-09): a limpeza trava a série antes de conferir as ocorrências', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios } = criarServico({ paciente, profissional: profissionalSintetico });
+    const ordem: string[] = [];
+    repositorios.recorrencia.findOne.mockImplementation(async () => { ordem.push('trava'); return { id: 'recorrencia-1', tenantId: 'tenant-1' }; });
+    repositorios.recorrencia.delete.mockImplementation(async () => { ordem.push('apaga'); return { affected: 1 }; });
+    const salvarSerie = repositorios.recorrencia.save.getMockImplementation()!;
+    repositorios.recorrencia.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+      const salva = await salvarSerie(entrada);
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return salva;
+    });
+    await expect(servico.criarConsultasRecorrentes('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, frequencia: 'semanal', totalOcorrencias: 2 } as never, usuarioColaborador))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(repositorios.recorrencia.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'recorrencia-1', tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_write' }
+    }));
+    expect(ordem).toEqual(['trava', 'apaga']);
+  });
+
+  it('CV-02a (R4-684-09): falha da limpeza não substitui o erro original', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios } = criarServico({ paciente, profissional: profissionalSintetico });
+    repositorios.recorrencia.delete.mockRejectedValue(new Error('violacao de FK sintetica'));
+    const salvarSerie = repositorios.recorrencia.save.getMockImplementation()!;
+    repositorios.recorrencia.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+      const salva = await salvarSerie(entrada);
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return salva;
+    });
+    await expect(servico.criarConsultasRecorrentes('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, frequencia: 'semanal', totalOcorrencias: 2 } as never, usuarioColaborador))
+      .rejects.toBeInstanceOf(ConflictException);
+  });
+
   it('CV-02a (R4-684-09): série com ocorrência gravada não é apagada quando a eliminação interrompe as seguintes', async () => {
     const paciente = pacienteSintetico('ACTIVE');
     const { servico, repositorios } = criarServico({ paciente, profissional: profissionalSintetico });
@@ -638,6 +675,37 @@ describe('ServicoAgenda', () => {
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
       expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' })
     );
+  });
+
+  it('CV-02a (R4-684-10): eliminação durante o e-mail não dispara nem publica o WhatsApp', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return undefined;
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
+      emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
+    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ canalId: 'canal-email' }));
+    expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledTimes(1);
+  });
+
+  it('CV-02a (R4-684-10): eliminação entre criar e publicar a mensagem não publica', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    const disparar = comunicacoes.dispararMensagemSistema.getMockImplementation()!;
+    comunicacoes.dispararMensagemSistema.mockImplementationOnce(async (...args: Parameters<typeof disparar>) => {
+      const mensagem = await disparar(...args);
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return mensagem;
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
+      emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
+    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
   });
 
   it('CV-02a (R4-684-06, opção C): ficha que segue aceitando escrita não aciona a compensação', async () => {
