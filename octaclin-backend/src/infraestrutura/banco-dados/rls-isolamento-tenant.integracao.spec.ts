@@ -6079,6 +6079,12 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const conteudo={schemaVersao:1,natureza:'clinica',subtipoClinico:'alergia_alimentar',alvo:{tipo:'nao_catalogado'},alvoDeclarado:'Item sintético'};
     const pendencia=(u:UsuarioAutenticado)=>registro.registrar(u,c.pacienteId,{chaveCriacao:randomUUID(),conteudo}) as Promise<{id:string}>;
     const existente=await pendencia(c.usuario);
+    // Representante cadastrado com a ficha ativa: em DELETION_PENDING ele pode ser revogado, mas ninguém novo entra.
+    const vinculos=new ServicoVinculosRepresentacao(executorTenant!,c.cripto,protecaoSemCota);
+    const novaContaPatient=async(rotulo:string)=>{ await comoTenant(tenantA); return (await cliente!.query<{id:string}>(`insert into usuarios
+      (tenant_id, email_hash, email_criptografado, senha_hash, role) values ($1, $2, $3, 'prova-rls-senha', 'Patient') returning id`,
+      [tenantA,`prova-cvb-${rotulo}-${randomUUID()}`,c.cripto.criptografar(`cvb-${rotulo}-${randomUUID()}@example.test`)])).rows[0].id; };
+    const vinculoAtivo=await vinculos.registrar(c.usuario,c.pacienteId,await novaContaPatient('rep'),'presencial');
 
     // Estado intermediário da eliminação: não arquivada, mesmo responsável, sem deleted_at.
     await comoTenant(tenantA);
@@ -6109,6 +6115,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
         factuais:await q('select count(*)::int as total from registros_analises_factuais where tenant_id=$1 and paciente_id=$2'),
         restricoes:await q('select id, revisao, estado, confirmacao from restricoes_pacientes where tenant_id=$1 and paciente_id=$2 order by id'),
         solicitacoes:await q('select id, estado, revisao from solicitacoes_restricoes_pacientes where tenant_id=$1 and paciente_id=$2 order by id'),
+        vinculos:await q('select id, revogado_em from vinculos_representacao_paciente where tenant_id=$1 and paciente_id=$2 order by id'),
         auditoria:await q('select count(*)::int as total from user_action_logs where tenant_id=$1 and $2::uuid is not null'),
         ficha:await q('select status_ciclo_vida, deleted_at from pacientes where tenant_id=$1 and id=$2')
       };
@@ -6130,15 +6137,19 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       itens:[{item:'i1',texto:'Texto sintético'}]})).rejects.toMatchObject({status:409});
     await expect(portalRestricoes.cancelarPedido(paciente,c.pacienteId,randomUUID())).rejects.toMatchObject({status:409});
     // R4-682-01: conta Patient sem titularidade nem vínculo recebe o mesmo 403 de sempre; o 409 só aparece depois do vínculo.
-    await comoTenant(tenantA);
-    const alheiaId=(await cliente!.query<{id:string}>(`insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role)
-      values ($1, $2, $3, 'prova-rls-senha', 'Patient') returning id`,[tenantA,`prova-cvb-${randomUUID()}`,
-      c.cripto.criptografar(`cvb-${randomUUID()}@example.test`)])).rows[0].id;
+    const alheiaId=await novaContaPatient('alheia');
     const alheia:UsuarioAutenticado={...paciente,usuarioId:alheiaId};
     await expect(pendencia(alheia)).rejects.toMatchObject({status:403});
     await expect(portalRestricoes.cancelarPedido(alheia,c.pacienteId,randomUUID())).rejects.toMatchObject({status:403});
     await expect(portalRestricoes.resumo(alheia,c.pacienteId)).rejects.toMatchObject({status:403});
+    // Decisão do proprietário (2026-12-09): nenhum representante novo; a lista segue legível.
+    await expect(vinculos.registrar(c.usuario,c.pacienteId,await novaContaPatient('rep-novo'),'presencial')).rejects.toMatchObject({status:409});
+    await expect(vinculos.listar(c.usuario,c.pacienteId)).resolves.toEqual([expect.objectContaining({id:vinculoAtivo.id})]);
     expect(await retrato()).toEqual(antes);
+    // Revogar reduz o acesso e continua permitido na ficha em eliminação.
+    await expect(vinculos.revogar(c.usuario,c.pacienteId,vinculoAtivo.id)).resolves.toEqual({id:vinculoAtivo.id,revogado:true});
+    await comoTenant(tenantA);
+    expect((await cliente!.query('select revogado_em is not null as revogado from vinculos_representacao_paciente where id=$1',[vinculoAtivo.id])).rows).toEqual([{revogado:true}]);
   },120000);
 
   it('PA06 apaga observação removida na edição e não a restaura ao publicar', async () => {
