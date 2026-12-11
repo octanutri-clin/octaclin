@@ -45,7 +45,12 @@ const usuarioColaborador: UsuarioAutenticado = {
 };
 
 /** R4-688-11: a cópia confirmada tem chave própria por tentativa de confirmação. */
-const chaveDaTentativa = (base: string) => expect.stringMatching(new RegExp(`^${base}/[0-9a-f-]{36}$`));
+const SUFIXO_TENTATIVA = /^\/[0-9a-f-]{36}$/;
+const chaveDaTentativa = (base: string) => ({
+  asymmetricMatch: (valor: unknown) =>
+    typeof valor === 'string' && valor.startsWith(base) && SUFIXO_TENTATIVA.test(valor.slice(base.length)),
+  toAsymmetricMatcher: () => `chaveDaTentativa(${base})`
+});
 
 /** JPEG minimo e estruturalmente valido (SOI + SOF0 4x4 + SOS + EOI), usado onde o pipeline de imagem precisa de bytes reais. */
 const JPEG_SINTETICO_VALIDO = Buffer.from([
