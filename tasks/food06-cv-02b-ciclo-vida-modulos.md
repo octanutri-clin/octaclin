@@ -54,22 +54,46 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
 - **Excluir série fotográfica é bloqueado em `DELETION_PENDING`**, pela regra "toda escrita". Há três motivos:
   - a ficha pendente pode terminar em `RETENTION_HELD`, e apagar as fotos antes quebraria uma retenção obrigatória;
   - uma exclusão concorrente apagaria objetos do storage fora da transação da eliminação;
-  - a própria eliminação já trata as fotos.
+  - ~~a própria eliminação já trata as fotos~~ (corrigido na revisão R4: a eliminação ainda não limpa fotos nem
+    storage; isso fica para a PR "eliminação desativa a conta" / CV-04). A decisão não muda.
 
 ### Detalhes
 
 - **Encaminhamento.** A consulta travada ganhou `status_ciclo_vida <> 'DELETED'`. O retry com a mesma chave e o mesmo
   pedido continua devolvendo o documento já emitido também em `DELETION_PENDING`, porque é leitura do que já existe
   (mesmo critério do replay da agenda, R4-684-05). Uma emissão nova recebe 409 antes de ler configurações ou gravar.
-- **Envio por e-mail.** A primeira transação é escrita: em `DELETION_PENDING` dá 409 e nada é enviado. Se a ficha
-  entrar em eliminação depois dela, a mensagem já criada é cancelada pelo processador de notificações (R4-684-12, na
-  #684). A transação final relê a ficha com `FOR SHARE` e não marca o documento como enviado.
-- **Excluir foto.** A exclusão tem duas transações com a remoção do storage no meio. A primeira é escrita e bloqueia
-  `DELETION_PENDING`. A segunda só conclui a limpeza dos metadados de objetos que já foram apagados, então exige
-  apenas a ficha visível (leitura). Assim, uma eliminação iniciada no meio não deixa linhas apontando para objetos
-  inexistentes. Em `DELETED`, a segunda transação dá 404 e as linhas ficam para a eliminação; esse resíduo já existia.
-- **Falha do upload.** A compensação de `solicitarUpload`, quando o upload falha, só marca `excluidaEm` na série que a
-  própria chamada criou. Ela fica como está.
+- **Envio por e-mail.** A primeira transação é escrita: em `DELETION_PENDING` dá 409 e nada é enviado. A mensagem e
+  a outbox são gravadas por `dispararMensagemDocumentoClinico`, método interno (não exposto por HTTP, sem campo novo no
+  DTO) que relê a ficha sem `DELETED`, com `FOR SHARE`, e exige que ela aceite escrita na mesma transação do insert
+  (R4-688-03). Se a ficha entrar em eliminação depois do insert, o processador cancela a mensagem (R4-684-12, na #684)
+  e a transação final relê a ficha com `FOR SHARE` e não marca o documento como enviado.
+- **Anexo clínico no mobile (R4-688-01).** A reserva de mídia com `vinculoClinico` trava a ficha `FOR SHARE` e exige
+  que ela aceite escrita (409 em `DELETION_PENDING`, 404 em `DELETED`). Antes de assinar a URL, a ficha é relida; se
+  ela entrou em eliminação, a reserva vira `excluido` e não há URL. A confirmação revalida a ficha na transação que
+  grava `confirmado`; se falhar, a cópia promovida é removida do storage e a reserva pendente expira pela limpeza de
+  24 h. Upload sem vínculo clínico fica para o lote do portal.
+- **Excluir foto (R4-688-02).** A primeira transação trava a ficha `FOR UPDATE` e grava a decisão (`excluidaEm`)
+  enquanto a ficha aceita escrita, antes de qualquer efeito no storage: uma exclusão nova em `DELETION_PENDING` dá 409.
+  A continuação de uma exclusão já decidida (retentativa depois de falha no storage) é protetiva e segue em
+  `DELETION_PENDING`. A segunda transação também trava `FOR UPDATE` e remove as linhas; se a ficha já estiver
+  `DELETED`, as linhas ficam como lápide (`excluidaEm`, fora das listagens) para a eliminação, e a resposta é sucesso,
+  porque os objetos já foram apagados. Limite conhecido: o fluxo de eliminação ainda não limpa fotos nem storage; isso
+  entra na PR "eliminação desativa a conta" / CV-04.
+- **Falha do upload (R4-688-01).** A compensação de `solicitarUpload` só marca `excluidaEm` na série que a própria
+  chamada criou. Ela trava a ficha `FOR UPDATE` (ordem ficha → série), vale em `DELETION_PENDING` por ser protetiva,
+  não toca ficha `DELETED` e sempre devolve o erro original.
+- **Revogar consentimento (R4-688-04).** Trava a ficha `FOR UPDATE` antes do consentimento (mesma ordem da
+  eliminação), então não grava depois de `DELETED`.
+
+## Revisão R4 do Codex (2026-12-11, `86292d96`: REPROVADA) e correções
+
+| ID | Achado | Correção | Prova |
+| --- | --- | --- | --- |
+| R4-688-01 (P1) | Upload de foto reservava mídia e emitia URL depois da transição; compensação sem guarda | Reserva, recheck antes da URL e confirmação exigem ficha que aceita escrita; compensação sob `FOR UPDATE`, pula `DELETED` | `servico-mobile.spec.ts` (6 casos novos); `ciclo-vida-prontuario-clinico.spec.ts` (2 de compensação) |
+| R4-688-02 (P1) | Excluir foto apagava storage depois da transição; tx2 sob leitura; `DELETED` deixava referências | Decisão gravada sob `FOR UPDATE` antes do storage; continuação protetiva; tx2 sob `FOR UPDATE`; lápide em `DELETED` | 3 casos novos + tabela de escritas |
+| R4-688-03 (P2) | Mensagem e outbox do e-mail gravadas sem checar o ciclo de vida | `dispararMensagemDocumentoClinico` com `FOR SHARE` e 409 na transação do insert | `servico-comunicacoes.spec.ts` (4 casos) |
+| R4-688-04 (P2) | `revogar` sem lock podia gravar depois de `DELETED` | `FOR UPDATE` na ficha (ordem ficha → consentimento) | caso de lock |
+| R4-688-05 (P3) | Negativo PG de revogar em `DELETED` aceitava o 404 de consentimento já revogado | Segundo consentimento ativo; espera "Paciente nao encontrado." e `revogado_em` nulo | caso PG "CV-02b" |
 
 ## Testes
 
@@ -84,9 +108,17 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
   - revogar consentimento continua em `DELETION_PENDING`;
   - eliminação durante o envio por e-mail: o documento não é carimbado como enviado (controle: ficha ativa carimba);
   - eliminação durante a exclusão de foto: os metadados são limpos (controle).
+  - Correções R4-688 (+6 casos): decisão de excluir gravada antes do storage e sob `FOR UPDATE`, continuação em
+    `DELETION_PENDING`, lápide em `DELETED`, compensação do upload (pendente e `DELETED`), lock de `revogar`.
+- **Unidade, `servico-mobile.spec.ts` (+6):** reserva de anexo clínico em `DELETION_PENDING` (409, sem gravar nem URL)
+  e em `DELETED` (404); lock `FOR SHARE`; transição depois da reserva (reserva descartada, sem URL); confirmação em
+  `DELETION_PENDING` (sem `confirmado`, cópia promovida removida); upload sem vínculo inalterado.
+- **Unidade, `servico-comunicacoes.spec.ts` (+4):** envio de documento em `DELETION_PENDING` (409, sem mensagem nem
+  outbox), `DELETED` (404), ficha ativa (`FOR SHARE`, grava) e disparo manual genérico inalterado (lote 3).
 - **Unidade, `servico-documentos-clinicos-encaminhamento.spec.ts`:** em `DELETION_PENDING`, o retry devolve o documento
   original e uma chave nova recebe 409 sem gravar.
-- **RED conferido:** 34 casos falhavam no código anterior. Os três casos de corrida e replay falhavam sem a guarda
+- **RED conferido:** 34 casos falhavam no código anterior; nas correções R4-688, 5 (mobile), 5 (fotos), 1 (revogar) e
+  o método novo de comunicações (inexistente) falhavam antes da implementação. Os três casos de corrida e replay falhavam sem a guarda
   correspondente.
 - **Fixtures** sem `statusCicloVida` passam a usar `'ACTIVE'`, como o banco (`NOT NULL DEFAULT 'ACTIVE'`).
 - **PostgreSQL** (`rls-isolamento-tenant.integracao.spec.ts`, caso "CV-02b"):
@@ -97,7 +129,8 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
   - emitir documento, criar exame, criar conduta, registrar consentimento e pedir upload de foto dão 409, e o retrato
     do banco fica igual;
   - revogar o consentimento existente continua permitido;
-  - em `DELETED`, leituras, revogação e escrita dão 404.
+  - em `DELETED`, leituras, revogação e escrita dão 404; a revogação usa um segundo consentimento ainda ativo e o banco
+    confirma `revogado_em` nulo (R4-688-05).
   - Esse caso roda só no CI (sem Docker local).
 
 ## Rollback

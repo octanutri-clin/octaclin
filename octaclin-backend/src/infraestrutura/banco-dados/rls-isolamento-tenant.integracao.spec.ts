@@ -6309,6 +6309,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const conduta={tipo:'orientacao',titulo:'Conduta sintética',conteudo:'Conteúdo sintético'} as never;
     // Consentimento ativo criado antes da eliminação: a revogação (protetiva) continua permitida depois.
     const consentimento=await s.consentimentos.registrar(tenantA,c.pacienteId,{versao:'foto-v1',retencaoAte:'2099-01-01'} as never,u);
+    // R4-688-05: segundo consentimento ativo, só para provar que a revogação depois de DELETED é negada pela ficha.
+    const consentimentoAposEliminacao=await s.consentimentos.registrar(tenantA,c.pacienteId,{versao:'foto-v1b',retencaoAte:'2099-01-01'} as never,u);
 
     // Serialização com a eliminação (mesma prova por PID da CV-02a): exames.criar espera o FOR UPDATE e,
     // quando a transação concorrente confirma DELETION_PENDING, recusa com 409 sem gravar.
@@ -6353,7 +6355,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(s.exames.listar(tenantA,c.pacienteId,u)).resolves.toBeDefined();
     await expect(s.condutas.listar(tenantA,c.pacienteId,u)).resolves.toBeDefined();
     await expect(s.fotos.listar(tenantA,c.pacienteId,u)).resolves.toBeDefined();
-    await expect(s.consentimentos.listar(tenantA,c.pacienteId,u)).resolves.toHaveLength(1);
+    await expect(s.consentimentos.listar(tenantA,c.pacienteId,u)).resolves.toHaveLength(2);
 
     const retrato=async()=>{
       await comoTenant(tenantA);
@@ -6387,7 +6389,10 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(s.condutas.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
     await expect(s.fotos.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
     await expect(s.consentimentos.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
-    await expect(s.consentimentos.revogar(tenantA,c.pacienteId,consentimento.id,u)).rejects.toMatchObject({status:404});
+    await expect(s.consentimentos.revogar(tenantA,c.pacienteId,consentimentoAposEliminacao.id,u)).rejects.toThrow('Paciente nao encontrado.');
+    await comoTenant(tenantA);
+    expect((await cliente!.query('select revogado_em from consentimentos_evolucao_fotografica where tenant_id=$1 and id=$2',[tenantA,consentimentoAposEliminacao.id])).rows)
+      .toEqual([{revogado_em:null}]);
     await expect(s.exames.criar(tenantA,c.pacienteId,coleta,u)).rejects.toMatchObject({status:404});
   },120000);
 

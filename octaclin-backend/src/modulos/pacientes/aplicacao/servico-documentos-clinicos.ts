@@ -507,7 +507,7 @@ export class ServicoDocumentosClinicos {
       throw new BadRequestException('Conteudo do documento nao pode ser recuperado. Emita outro antes de enviar.');
     }
 
-    const mensagem = await this.comunicacoes.dispararMensagem(tenantId, {
+    const mensagem = await this.comunicacoes.dispararMensagemDocumentoClinico(tenantId, {
       pacienteId,
       canalId: canal.id,
       templateId: template.id,

@@ -56,7 +56,9 @@ export class ServicoConsentimentosEvolucaoFotografica {
     this.garantirPapelClinico(usuario);
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       // CV-02b: revogar reduz o tratamento (como revogar vínculo, CV-B); segue em DELETION_PENDING.
-      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario);
+      // R4-688-04: FOR UPDATE na ficha (ordem ficha → consentimento) serializa com a eliminação, que
+      // também trava a ficha FOR UPDATE; depois de DELETED, o 404 uniforme.
+      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, true, 'leitura');
       const repositorio = gerenciador.getRepository(ConsentimentoEvolucaoFotograficaOrm);
       const registro = await repositorio.findOne({ where: { id: consentimentoId, tenantId, pacienteId, revogadoEm: IsNull() } });
       if (!registro) throw new NotFoundException('Consentimento ativo nao encontrado.');

@@ -3,6 +3,7 @@ import { FindOperator } from 'typeorm';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { ArquivoMidiaOrm } from '../../mobile/infraestrutura/arquivo-midia.orm';
+import { ConsentimentoEvolucaoFotograficaOrm } from '../infraestrutura/consentimento-evolucao-fotografica.orm';
 import { DocumentoEmitidoOrm } from '../infraestrutura/documento-emitido.orm';
 import { EvolucaoFotograficaArquivoOrm } from '../infraestrutura/evolucao-fotografica-arquivo.orm';
 import { EvolucaoFotograficaOrm } from '../infraestrutura/evolucao-fotografica.orm';
@@ -90,7 +91,7 @@ function montar(status: Status) {
   const comunicacoes = {
     listarCanais: jest.fn(async () => [{ id: 'canal-1', tipo: 'email', ativo: true }]),
     listarTemplates: jest.fn(async () => [{ id: 'tpl-1', canal: 'email' }]),
-    dispararMensagem: jest.fn(async () => ({ id: 'mensagem-1' })),
+    dispararMensagemDocumentoClinico: jest.fn(async () => ({ id: 'mensagem-1' })),
     publicarEventoNotificacao: jest.fn(async () => undefined)
   };
   const mobile = { solicitarUploadMidia: jest.fn(async () => ({ url: 'https://upload.example.test' })) };
@@ -127,7 +128,10 @@ const escritas: Array<[string, (c: Ctx) => Promise<unknown>]> = [
   ['fotos.solicitarUpload', (c) => c.fotos.solicitarUpload('t-1', 'p-1', {
     consentimentoId: 'consentimento-1', protocolo: 'frente', capturadaEm: '2026-01-01', mimeType: 'image/jpeg', tamanhoBytes: 10, nomeArquivo: 'sintetico.jpg'
   } as never, superAdmin)],
-  ['fotos.excluir', (c) => c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)],
+  ['fotos.excluir', (c) => {
+    c.repo(EvolucaoFotograficaOrm).findOne.mockResolvedValue({ id: 'evolucao-1', tenantId: 't-1', pacienteId: 'p-1', excluidaEm: null } as never);
+    return c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin);
+  }],
   ['consentimentos.registrar', (c) => c.consentimentos.registrar('t-1', 'p-1', { versao: 'v1', retencaoAte: '2099-01-01' } as never, superAdmin)]
 ];
 
@@ -146,7 +150,7 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
     expect(erro).toBeInstanceOf(ConflictException);
     expect((erro as Error).message).toBe(MENSAGEM_ESCRITA_FICHA_BLOQUEADA);
     expect(c.gravacoes).toEqual([]);
-    expect(c.comunicacoes.dispararMensagem).not.toHaveBeenCalled();
+    expect(c.comunicacoes.dispararMensagemDocumentoClinico).not.toHaveBeenCalled();
     expect(c.mobile.solicitarUploadMidia).not.toHaveBeenCalled();
     expect(c.armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
   });
@@ -200,7 +204,7 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
       id: 'doc-1', tenantId: 't-1', pacienteId: 'p-1', tipo: 'declaracao_comparecimento', titulo: 'Declaracao',
       corpoCriptografado: Buffer.from('corpo sintetico'), cabecalhoCriptografado: Buffer.from('{}'), emitidoEm: new Date()
     } as never);
-    c.comunicacoes.dispararMensagem.mockImplementation(async () => {
+    c.comunicacoes.dispararMensagemDocumentoClinico.mockImplementation(async () => {
       c.ficha.statusCicloVida = 'DELETION_PENDING';
       return { id: 'mensagem-1' };
     });
@@ -228,5 +232,78 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
     c.armazenamento.excluirObjetoVerificado.mockImplementation(async () => { c.ficha.statusCicloVida = 'DELETION_PENDING'; });
     await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).resolves.toEqual({ arquivosRemovidos: 1 });
     expect(c.repo(EvolucaoFotograficaOrm).delete).toHaveBeenCalledTimes(1);
+  });
+  it('revogar trava a ficha FOR UPDATE antes do consentimento (R4-688-04: serializa com a eliminação)', async () => {
+    const c = montar('ACTIVE');
+    await c.consentimentos.revogar('t-1', 'p-1', 'consentimento-1', superAdmin).catch(() => undefined);
+    expect(c.locksPaciente[0]).toEqual({ mode: 'pessimistic_write' });
+  });
+
+  describe('excluir série fotográfica (R4-688-02)', () => {
+    const prepararSerie = (c: Ctx, excluidaEm: Date | null = null) => {
+      const serie = { id: 'evolucao-1', tenantId: 't-1', pacienteId: 'p-1', excluidaEm };
+      c.repo(EvolucaoFotograficaOrm).findOne.mockResolvedValue(serie as never);
+      c.repo(EvolucaoFotograficaArquivoOrm).find.mockResolvedValue([{ arquivoMidiaId: 'arquivo-1' }] as never);
+      c.repo(ArquivoMidiaOrm).find.mockResolvedValue([{ id: 'arquivo-1', bucket: 'b', chaveObjeto: 'k' }] as never);
+      return serie;
+    };
+
+    it('grava a decisão (excluidaEm) sob FOR UPDATE da ficha antes de apagar o storage', async () => {
+      const c = montar('ACTIVE');
+      prepararSerie(c);
+      await c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin);
+      expect(c.locksPaciente[0]).toEqual({ mode: 'pessimistic_write' });
+      const salvar = c.repo(EvolucaoFotograficaOrm).save;
+      expect(salvar).toHaveBeenCalledWith(expect.objectContaining({ id: 'evolucao-1', excluidaEm: expect.any(Date) }));
+      expect(salvar.mock.invocationCallOrder[0]).toBeLessThan(c.armazenamento.excluirObjetoVerificado.mock.invocationCallOrder[0]);
+    });
+
+    it('continuação de exclusão já decidida segue em DELETION_PENDING (protetiva)', async () => {
+      const c = montar('DELETION_PENDING');
+      prepararSerie(c, new Date('2026-01-01T00:00:00Z'));
+      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).resolves.toEqual({ arquivosRemovidos: 1 });
+      expect(c.armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('b', 'k');
+      expect(c.repo(EvolucaoFotograficaOrm).delete).toHaveBeenCalledTimes(1);
+      expect(c.repo(EvolucaoFotograficaOrm).save).not.toHaveBeenCalled();
+    });
+
+    it('ficha eliminada (DELETED) depois do storage: linhas ficam como lápide para a eliminação', async () => {
+      const c = montar('ACTIVE');
+      prepararSerie(c);
+      c.armazenamento.excluirObjetoVerificado.mockImplementation(async () => { c.ficha.statusCicloVida = 'DELETED'; });
+      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).resolves.toEqual({ arquivosRemovidos: 1 });
+      expect(c.repo(EvolucaoFotograficaOrm).delete).not.toHaveBeenCalled();
+      expect(c.repo(EvolucaoFotograficaArquivoOrm).delete).not.toHaveBeenCalled();
+      expect(c.repo(ArquivoMidiaOrm).delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('compensação do upload de foto (R4-688-01)', () => {
+    const dadosUpload = {
+      consentimentoId: 'consentimento-1', protocolo: 'frente', capturadaEm: '2026-01-01', mimeType: 'image/jpeg', tamanhoBytes: 10, nomeArquivo: 'sintetico.jpg'
+    } as never;
+    const preparar = (c: Ctx) => {
+      c.repo(ConsentimentoEvolucaoFotograficaOrm).findOne.mockResolvedValue({ id: 'consentimento-1', retencaoAte: '2099-01-01' } as never);
+      c.repo(EvolucaoFotograficaOrm).findOne.mockResolvedValue({ id: 'gravado-1', tenantId: 't-1', pacienteId: 'p-1', excluidaEm: null } as never);
+    };
+
+    it('ficha em eliminação durante a reserva: esconde a série sob FOR UPDATE e devolve o erro original', async () => {
+      const c = montar('ACTIVE');
+      preparar(c);
+      const original = new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA);
+      c.mobile.solicitarUploadMidia.mockImplementation(async () => { c.ficha.statusCicloVida = 'DELETION_PENDING'; throw original; });
+      await expect(c.fotos.solicitarUpload('t-1', 'p-1', dadosUpload, superAdmin)).rejects.toBe(original);
+      expect(c.locksPaciente.at(-1)).toEqual({ mode: 'pessimistic_write' });
+      expect(c.repo(EvolucaoFotograficaOrm).save).toHaveBeenLastCalledWith(expect.objectContaining({ excluidaEm: expect.any(Date) }));
+    });
+
+    it('ficha eliminada (DELETED) durante a reserva: não grava compensação e devolve o erro original', async () => {
+      const c = montar('ACTIVE');
+      preparar(c);
+      const original = new NotFoundException('Paciente nao encontrado.');
+      c.mobile.solicitarUploadMidia.mockImplementation(async () => { c.ficha.statusCicloVida = 'DELETED'; throw original; });
+      await expect(c.fotos.solicitarUpload('t-1', 'p-1', dadosUpload, superAdmin)).rejects.toBe(original);
+      expect(c.repo(EvolucaoFotograficaOrm).save).toHaveBeenCalledTimes(1); // só a criação da série
+    });
   });
 });

@@ -4,6 +4,7 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { ServicoArmazenamentoObjetos } from '../../../infraestrutura/armazenamento/servico-armazenamento-objetos';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { exigirFichaAceitaEscrita } from './ciclo-vida-escrita-clinica';
 import { garantirEscopoPaciente } from './escopo-paciente';
 import { ServicoMobile } from '../../mobile/aplicacao/servico-mobile';
 import { ArquivoMidiaOrm } from '../../mobile/infraestrutura/arquivo-midia.orm';
@@ -67,13 +68,22 @@ export class ServicoEvolucoesFotograficas {
       );
       return { evolucaoId, upload };
     } catch (erro) {
+      // CV-02b (R4-688-01): a compensação só esconde a série que este pedido criou; é protetiva, então
+      // vale em DELETION_PENDING, mas trava a ficha FOR UPDATE (ordem ficha → série) e não toca ficha
+      // DELETED, cujos dados pertencem à eliminação. O erro original é sempre o que volta.
       await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        try {
+          await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, true, 'leitura');
+        } catch (erroEscopo) {
+          if (erroEscopo instanceof NotFoundException) return;
+          throw erroEscopo;
+        }
         const evolucao = await gerenciador.getRepository(EvolucaoFotograficaOrm).findOne({ where: { id: evolucaoId, tenantId, pacienteId } });
         if (evolucao && !evolucao.excluidaEm) {
           evolucao.excluidaEm = new Date();
           await gerenciador.getRepository(EvolucaoFotograficaOrm).save(evolucao);
         }
-      });
+      }).catch(() => undefined);
       throw erro;
     }
   }
@@ -124,10 +134,13 @@ export class ServicoEvolucoesFotograficas {
 
   async excluir(tenantId: string, pacienteId: string, evolucaoId: string, usuario: UsuarioAutenticado): Promise<{ arquivosRemovidos: number }> {
     this.garantirPapelClinico(usuario);
+    // CV-02b (R4-688-02): a decisão de excluir é gravada (excluidaEm) sob FOR UPDATE da ficha enquanto
+    // ela aceita escrita, antes de qualquer efeito no storage. Uma nova exclusão em DELETION_PENDING é 409;
+    // a continuação de uma exclusão já decidida (retentativa) é protetiva e segue.
     const arquivos = await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
+      const ficha = await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, true, 'leitura');
       const evolucao = await gerenciador.getRepository(EvolucaoFotograficaOrm).findOne({
-        where: { id: evolucaoId, tenantId, pacienteId, excluidaEm: IsNull() }
+        where: { id: evolucaoId, tenantId, pacienteId }
       });
       if (!evolucao) throw new NotFoundException('Serie fotografica nao encontrada.');
 
@@ -135,12 +148,18 @@ export class ServicoEvolucoesFotograficas {
         where: { tenantId, evolucaoFotograficaId: evolucaoId }
       });
       const arquivoIds = vinculos.map((vinculo) => vinculo.arquivoMidiaId);
-      if (!arquivoIds.length) return [];
-      const arquivosMidia = await gerenciador.getRepository(ArquivoMidiaOrm).find({
-        where: { tenantId, pacienteId, id: In(arquivoIds), categoria: 'foto' }
-      });
+      const arquivosMidia = arquivoIds.length
+        ? await gerenciador.getRepository(ArquivoMidiaOrm).find({
+          where: { tenantId, pacienteId, id: In(arquivoIds), categoria: 'foto' }
+        })
+        : [];
       if (arquivosMidia.length !== arquivoIds.length) {
         throw new BadRequestException('A serie fotografica possui arquivos inconsistentes e nao pode ser excluida.');
+      }
+      if (!evolucao.excluidaEm) {
+        exigirFichaAceitaEscrita(ficha.statusCicloVida);
+        evolucao.excluidaEm = new Date();
+        await gerenciador.getRepository(EvolucaoFotograficaOrm).save(evolucao);
       }
       return arquivosMidia.map((arquivo) => ({ id: arquivo.id, bucket: arquivo.bucket, chaveObjeto: arquivo.chaveObjeto }));
     });
@@ -148,14 +167,14 @@ export class ServicoEvolucoesFotograficas {
     await Promise.all(arquivos.map((arquivo) => this.armazenamento.excluirObjetoVerificado(arquivo.bucket, arquivo.chaveObjeto)));
 
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      // CV-02b: os objetos já foram apagados do storage; concluir a limpeza dos metadados não é
-      // escrita nova, então só exige a ficha visível (DELETED continua 404).
-      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario);
-      const evolucao = await gerenciador.getRepository(EvolucaoFotograficaOrm).findOne({
-        where: { id: evolucaoId, tenantId, pacienteId, excluidaEm: IsNull() }
-      });
-      if (!evolucao) throw new NotFoundException('Serie fotografica nao encontrada.');
-
+      // Concluir a limpeza é protetivo: vale em DELETION_PENDING, sob FOR UPDATE. Se a ficha já foi
+      // eliminada (DELETED), as linhas ficam como lápide (excluidaEm) para o fluxo de eliminação.
+      try {
+        await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, true, 'leitura');
+      } catch (erro) {
+        if (erro instanceof NotFoundException) return;
+        throw erro;
+      }
       await gerenciador.getRepository(EvolucaoFotograficaArquivoOrm).delete({ tenantId, evolucaoFotograficaId: evolucaoId });
       if (arquivos.length) await gerenciador.getRepository(ArquivoMidiaOrm).delete({ tenantId, pacienteId, id: In(arquivos.map((arquivo) => arquivo.id)) });
       await gerenciador.getRepository(EvolucaoFotograficaOrm).delete({ id: evolucaoId, tenantId, pacienteId });

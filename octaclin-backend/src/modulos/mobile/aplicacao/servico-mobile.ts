@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { EntityManager, In, IsNull } from 'typeorm';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { EntityManager, In, IsNull, Not } from 'typeorm';
 import { ServicoArmazenamentoObjetos, validarUploadSolicitado } from '../../../infraestrutura/armazenamento/servico-armazenamento-objetos';
 import { ServicoAntimalware } from '../../../infraestrutura/armazenamento/servico-antimalware';
 import { removerMetadadosImagem, validarDimensoesImagem } from '../../../infraestrutura/armazenamento/sanitizacao-imagem';
@@ -16,6 +16,7 @@ import { DocumentoEmitidoOrm } from '../../pacientes/infraestrutura/documento-em
 import { ConsentimentoEvolucaoFotograficaOrm } from '../../pacientes/infraestrutura/consentimento-evolucao-fotografica.orm';
 import { EvolucaoFotograficaArquivoOrm } from '../../pacientes/infraestrutura/evolucao-fotografica-arquivo.orm';
 import { EvolucaoFotograficaOrm } from '../../pacientes/infraestrutura/evolucao-fotografica.orm';
+import { exigirFichaAceitaEscrita, fichaAceitaEscrita, MENSAGEM_ESCRITA_FICHA_BLOQUEADA } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { validarDuracaoMidia } from '../dominio/validacao-midia';
 import { AcompanhanteOrm } from '../infraestrutura/acompanhante.orm';
@@ -203,6 +204,8 @@ export class ServicoMobile {
     const { arquivo, expirados } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       await gerenciador.query('SELECT pg_advisory_xact_lock(hashtext($1))', [tenantId]);
       await autorizarPaciente(gerenciador);
+      // CV-02b (R4-688-01): anexo clínico é escrita na ficha; a reserva grava sob FOR SHARE da ficha.
+      if (dados.vinculoClinico) await this.garantirFichaAceitaAnexoClinico(gerenciador, tenantId, dados.pacienteId);
       const vinculoClinico = dados.vinculoClinico
         ? await this.validarVinculoClinico(gerenciador, tenantId, dados.pacienteId, dados.vinculoClinico)
         : undefined;
@@ -245,6 +248,18 @@ export class ServicoMobile {
     });
 
     await Promise.allSettled(expirados.map((item) => this.armazenamento.excluirObjeto(item.bucket, item.chaveObjeto)));
+
+    // CV-02b (R4-688-01): se a ficha entrou em eliminação depois da reserva, a URL não é emitida e a
+    // reserva é descartada. A confirmação também revalida (abaixo), então um upload tardio nunca vira anexo.
+    if (dados.vinculoClinico && !(await this.fichaAindaAceitaAnexoClinico(tenantId, dados.pacienteId))) {
+      await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        await gerenciador.getRepository(ArquivoMidiaOrm).update(
+          { id: arquivo.id, tenantId, status: 'pendente' },
+          { status: 'excluido', excluidoEm: new Date() }
+        );
+      });
+      throw new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA);
+    }
 
     const metadadosUpload = {
       tenantid: tenantId,
@@ -432,6 +447,11 @@ export class ServicoMobile {
           return this.resumirArquivo(atual);
         }
         if (atual.status !== 'pendente') throw new BadRequestException('Anexo nao pode ser confirmado.');
+        // CV-02b (R4-688-01): confirmar um anexo clínico é escrita na ficha. Em falha, o catch abaixo
+        // remove a cópia confirmada; a reserva pendente expira pela limpeza de 24 h.
+        if (this.extrairVinculoClinico(atual.metadados?.vinculoClinico)) {
+          await this.garantirFichaAceitaAnexoClinico(gerenciador, tenantId, atual.pacienteId);
+        }
         Object.assign(atual, {
           tamanhoBytes: String(inspecao.tamanhoBytes),
           mimeType: inspecao.mimeType,
@@ -681,6 +701,27 @@ export class ServicoMobile {
 
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where });
     if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+  }
+
+  /** CV-02b: ficha visível (sem DELETED), travada FOR SHARE, e aceitando escrita (409 em DELETION_PENDING). */
+  private async garantirFichaAceitaAnexoClinico(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<void> {
+    const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+      where: { id: pacienteId, tenantId, statusCicloVida: Not('DELETED') },
+      select: { id: true, statusCicloVida: true },
+      lock: { mode: 'pessimistic_read' }
+    });
+    if (!ficha) throw new NotFoundException('Paciente nao encontrado.');
+    exigirFichaAceitaEscrita(ficha.statusCicloVida);
+  }
+
+  private async fichaAindaAceitaAnexoClinico(tenantId: string, pacienteId: string): Promise<boolean> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+        where: { id: pacienteId, tenantId },
+        select: { id: true, statusCicloVida: true }
+      });
+      return fichaAceitaEscrita(ficha?.statusCicloVida);
+    });
   }
 
   private async garantirPacienteExistente(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<void> {
