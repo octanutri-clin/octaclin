@@ -121,6 +121,11 @@ function textoEnv(valor: unknown): string | undefined {
   return typeof valor === 'string' && valor.trim() ? valor.trim() : undefined;
 }
 
+/** Id determinístico do evento que o OctaClin cria para a consulta (o mesmo usado no POST idempotente). */
+export function identificadorEventoGoogleDaConsulta(consultaId: string): string {
+  return `octaclin${createHash('sha256').update(consultaId).digest('hex')}`;
+}
+
 @Injectable()
 export class ServicoGoogleCalendar {
   async criarEvento(entrada: CriarEventoGoogleEntrada): Promise<ResultadoGoogleCalendar> {
@@ -332,7 +337,7 @@ export class ServicoGoogleCalendar {
   }
 
   private identificadorEvento(consultaId: string): string {
-    return `octaclin${createHash('sha256').update(consultaId).digest('hex')}`;
+    return identificadorEventoGoogleDaConsulta(consultaId);
   }
 
   private async recuperarEventoCriado(

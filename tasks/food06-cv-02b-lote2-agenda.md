@@ -81,16 +81,31 @@ cancelamento do Professional travava consulta → ficha.
 
   Em `DELETION_PENDING` não há remoção síncrona: o evento fica sem vínculo no banco, para a reconciliação. Se a
   ficha voltar a aceitar escrita, o próximo reprocessamento de saída (reprocessar integrações no console ou
-  reprocessar Google pela central) adota o mesmo id (409 + GET); a sincronização de entrada não adota. Se a ficha
-  for eliminada, a limpeza de eventos externos fica com a eliminação (CV-04).
-- **Sincronização de entrada com evento sem vínculo (R4-691-13).** O evento sem vínculo continua marcado como da
-  consulta no Google. Antes, a sincronização chamava a remarcação com o id externo, recebia 404 (o id não está
-  gravado), contava falha e preservava o sync token, reaplicando o mesmo evento a cada rodada. Agora, quando a
-  consulta existe no escopo do tenant e do profissional e não tem `googleEventId`, o evento é ignorado: nada é
-  remarcado, cancelado ou gravado, e o token avança. Consulta fora do escopo continua na rejeição existente (falha,
-  token preservado). Consulta com o vínculo segue aplicada como antes. **Janela residual:** evento com o nome do paciente
+  reprocessar Google pela central) adota o mesmo id (409 + GET), e a sincronização de entrada também adota o
+  próprio evento (R4-691-14, abaixo). Se a ficha for eliminada, a limpeza de eventos externos fica com a
+  eliminação (CV-04).
+- **Sincronização de entrada com evento sem vínculo (R4-691-13 e 14).** O evento sem vínculo continua marcado como
+  da consulta no Google. Antes, a sincronização chamava a remarcação com o id externo, recebia 404 (o id não está
+  gravado), contava falha e preservava o sync token, reaplicando o mesmo evento a cada rodada (13). Ignorar o
+  evento e avançar o token, a primeira correção, perdia uma edição legítima feita no Google antes do commit do
+  vínculo (14). Agora, quando a consulta existe no escopo do tenant e do profissional e não tem `googleEventId`:
+  - id diferente do determinístico da consulta (`identificadorEventoGoogleDaConsulta`): o evento não é deste
+    sistema para essa consulta; é ignorado e o token avança;
+  - id determinístico: a sincronização **adota** o evento (`adotarEventoGoogleComoSistema`), travando ficha →
+    consulta como toda escrita da agenda (`travarConsultaComFicha`, ficha `FOR SHARE` sem `DELETED`), grava o
+    vínculo e aplica o evento na mesma rodada. Finalidade `escrita` para evento ativo, `cancelamento` para
+    evento cancelado, então em `DELETION_PENDING` só o cancelamento é adotado;
+  - ficha bloqueada para a finalidade (`DELETION_PENDING` em escrita, `DELETED` ou ausente): nada é adotado nem
+    aplicado, e o token avança, como já acontece com evento vinculado de ficha bloqueada;
+  - consulta que ganhou outro vínculo entre a leitura e o lock: só segue se o vínculo é o mesmo id.
+  Ficha `DELETED` nunca adota, o que preserva a exclusividade da compensação (R4-691-10). Consulta fora do escopo
+  continua na rejeição existente (falha, token preservado). Consulta com o vínculo segue aplicada como antes.
+  **Janela residual:** evento com o nome do paciente
   pode permanecer no Google de ficha em eliminação até essa limpeza; a eliminação de hoje já não remove nem os
-  eventos vinculados. Coordenação durável entre adoção e compensação (sem migration nesta PR) fica para a CV-04.
+  eventos vinculados. **Coordenação durável entre adoção e compensação fica para a CV-04 (decisão do
+  proprietário, 2026-12-11, "Coordenação na cv 4").** Sem migration nesta PR. A CV-04 também remove os eventos
+  Google (vinculados ou não) na eliminação; os dois itens bloqueiam a ativação da eliminação com dados de agenda
+  integrados ao Google.
 - **Resposta sem gravar (R4-691-11).** Quando a ficha deixa de aceitar escrita entre o commit e o fim das chamadas
   externas, a saída distingue o estado:
   - `DELETION_PENDING`: devolve a consulta como está (leitura sem efeitos), sem gravar;
@@ -148,6 +163,18 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da quarta re-revisão R4 da #691 (2026-12-11, R4-691-14)
+
+- Testes escritos antes da implementação; falharam na compilação (método de adoção e id determinístico ausentes).
+- Agenda (4): ficha ativa grava o vínculo com a ordem de lock ficha → consulta; `DELETION_PENDING` recusa em
+  escrita e aceita em cancelamento; `DELETED` recusa; consulta já vinculada devolve `true` só para o mesmo id,
+  sem gravar.
+- Sincronização: id não determinístico ignorado com token avançando; evento próprio adotado e aplicado na mesma
+  rodada (`escrita`); evento próprio cancelado adotado com `cancelamento`; adoção recusada não aplica e o token
+  avança; controles de evento vinculado e consulta fora do escopo inalterados.
+- Backend completo: 6129 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
 
 ### Correções da terceira re-revisão R4 da #691 (2026-12-11, R4-691-12 e 13)
 

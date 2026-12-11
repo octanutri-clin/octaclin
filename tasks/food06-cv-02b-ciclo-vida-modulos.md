@@ -21,6 +21,13 @@ A lista da CV-02b é grande. Para manter PRs pequenas e revisáveis, ela sai em 
 
 Workers ficam na CV-04. Mobile segue NO-GO.
 
+Pendências que a CV-04 herda do lote 2 e que bloqueiam a ativação da eliminação com agenda integrada ao Google
+(decisão do proprietário de 2026-12-11, "Coordenação na cv 4"):
+
+- coordenação durável entre a adoção do evento Google (reprocessamento e sincronização) e a remoção
+  compensatória;
+- remoção dos eventos Google da ficha na eliminação, vinculados ou não.
+
 ## Fato observado (lote 1)
 
 Os cinco serviços tinham um helper próprio de escopo: `garantirPacienteNoEscopo` ou `garantirPacienteAcessivel`. Esse

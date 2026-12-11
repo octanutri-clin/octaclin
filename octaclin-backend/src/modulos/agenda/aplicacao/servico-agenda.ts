@@ -788,6 +788,35 @@ export class ServicoAgenda {
     return remarcada;
   }
 
+  /**
+   * CV-02b lote 2 (R4-691-14): a sincronização de entrada adota o evento que o OctaClin criou para a consulta quando a
+   * importação chega antes do commit do vínculo. Trava ficha → consulta (escopo do profissional) e só grava o vínculo
+   * se a ficha aceitar a finalidade; DELETED nunca grava (a compensação da R4-691-10 continua exclusiva). Devolve
+   * `true` quando a consulta fica vinculada a este evento.
+   */
+  async adotarEventoGoogleComoSistema(
+    tenantId: string,
+    consultaId: string,
+    profissionalId: string,
+    googleEventId: string,
+    googleCalendarId: string,
+    finalidade: FinalidadeEscritaConsulta
+  ): Promise<boolean> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade,
+        escopo: { profissionalId },
+        ignorarFichaBloqueada: true
+      });
+      if (!consulta) return false;
+      if (consulta.googleEventId) return consulta.googleEventId === googleEventId;
+      consulta.googleEventId = googleEventId;
+      consulta.googleCalendarId = googleCalendarId;
+      await gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
+      return true;
+    });
+  }
+
   async remarcarConsultaComoSistema(
     tenantId: string,
     consultaId: string,

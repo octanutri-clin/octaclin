@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { GoogleCanalWatchOrm } from '../infraestrutura/google-canal-watch.orm';
-import { SyncTokenExpiradoError, TokenRevogadoError } from './servico-google-calendar';
+import { identificadorEventoGoogleDaConsulta, SyncTokenExpiradoError, TokenRevogadoError } from './servico-google-calendar';
 import { ServicoSincronizacaoGoogleCalendar } from './servico-sincronizacao-google-calendar';
 
 describe('ServicoSincronizacaoGoogleCalendar', () => {
@@ -49,7 +49,8 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
 
     const servicoAgenda = {
       remarcarConsultaComoSistema: jest.fn(async () => undefined),
-      cancelarConsultaComoSistema: jest.fn(async () => undefined)
+      cancelarConsultaComoSistema: jest.fn(async () => undefined),
+      adotarEventoGoogleComoSistema: jest.fn(async (..._args: unknown[]) => true)
     };
 
     const executorTenant = {
@@ -122,11 +123,59 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       return { deps, servico, chamadasSave };
     }
 
-    it('consulta do profissional sem googleEventId: não remarca nem cancela e o token avança', async () => {
+    it('evento sem vínculo com id que não é o da consulta: não adota, não aplica e o token avança', async () => {
       const { deps, servico, chamadasSave } = montar({ id: 'consulta-1', googleEventId: null });
       await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).not.toHaveBeenCalled();
       expect(deps.servicoAgenda.remarcarConsultaComoSistema).not.toHaveBeenCalled();
-      expect(deps.servicoAgenda.cancelarConsultaComoSistema).not.toHaveBeenCalled();
+      expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
+    });
+
+    it('R4-691-14: alteração do próprio evento antes do vínculo é adotada e aplicada na mesma rodada', async () => {
+      const idProprio = identificadorEventoGoogleDaConsulta('consulta-1');
+      const { deps, servico, chamadasSave } = montar({ id: 'consulta-1', googleEventId: null });
+      deps.googleCalendar.listarEventosAlterados = jest.fn(async () => ({
+        eventos: [
+          { id: idProprio, status: 'confirmed', octaclinConsultaId: 'consulta-1', inicioEm: new Date('2026-08-01T14:00:00Z'), fimEm: new Date('2026-08-01T14:50:00Z') }
+        ],
+        proximoSyncToken: 'novo-sync-token'
+      })) as never;
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).toHaveBeenCalledWith(
+        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'escrita'
+      );
+      expect(deps.servicoAgenda.remarcarConsultaComoSistema).toHaveBeenCalledWith(
+        'tenant-1', 'consulta-1', { inicioEm: '2026-08-01T14:00:00.000Z', fimEm: '2026-08-01T14:50:00.000Z' }, 'prof-1', idProprio
+      );
+      expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
+    });
+
+    it('R4-691-14: cancelamento do próprio evento antes do vínculo adota com a finalidade de cancelamento', async () => {
+      const idProprio = identificadorEventoGoogleDaConsulta('consulta-1');
+      const { deps, servico } = montar({ id: 'consulta-1', googleEventId: null });
+      deps.googleCalendar.listarEventosAlterados = jest.fn(async () => ({
+        eventos: [{ id: idProprio, status: 'cancelled', octaclinConsultaId: 'consulta-1' }],
+        proximoSyncToken: 'novo-sync-token'
+      })) as never;
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).toHaveBeenCalledWith(
+        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento'
+      );
+      expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalled();
+    });
+
+    it('R4-691-13/14: próprio evento com ficha bloqueada (adoção recusada) não aplica e o token avança', async () => {
+      const idProprio = identificadorEventoGoogleDaConsulta('consulta-1');
+      const { deps, servico, chamadasSave } = montar({ id: 'consulta-1', googleEventId: null });
+      deps.servicoAgenda.adotarEventoGoogleComoSistema = jest.fn(async () => false);
+      deps.googleCalendar.listarEventosAlterados = jest.fn(async () => ({
+        eventos: [
+          { id: idProprio, status: 'confirmed', octaclinConsultaId: 'consulta-1', inicioEm: new Date('2026-08-01T14:00:00Z'), fimEm: new Date('2026-08-01T14:50:00Z') }
+        ],
+        proximoSyncToken: 'novo-sync-token'
+      })) as never;
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.remarcarConsultaComoSistema).not.toHaveBeenCalled();
       expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
     });
 

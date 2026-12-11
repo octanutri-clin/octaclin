@@ -12,6 +12,7 @@ import {
   EventoGoogleAlterado,
   JanelaSincronizacaoGoogleCalendar,
   ServicoGoogleCalendar,
+  identificadorEventoGoogleDaConsulta,
   SyncTokenExpiradoError,
   TokenRevogadoError
 } from './servico-google-calendar';
@@ -80,7 +81,7 @@ export class ServicoSincronizacaoGoogleCalendar {
 
     for (const evento of eventos) {
       try {
-        await this.aplicarEvento(tenantId, profissionalId, evento);
+        await this.aplicarEvento(tenantId, profissionalId, evento, credenciais.calendarId);
       } catch (erro) {
         houveFalha = true;
         this.logger.warn(
@@ -156,10 +157,11 @@ export class ServicoSincronizacaoGoogleCalendar {
   private async aplicarEvento(
     tenantId: string,
     profissionalId: string,
-    evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date }
+    evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date },
+    calendarId: string
   ): Promise<void> {
     if (evento.octaclinConsultaId) {
-      await this.aplicarEventoDeConsulta(tenantId, profissionalId, evento);
+      await this.aplicarEventoDeConsulta(tenantId, profissionalId, evento, calendarId);
       return;
     }
     await this.aplicarBloqueioExterno(tenantId, profissionalId, evento);
@@ -168,10 +170,11 @@ export class ServicoSincronizacaoGoogleCalendar {
   private async aplicarEventoDeConsulta(
     tenantId: string,
     profissionalId: string,
-    evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date }
+    evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date },
+    calendarId: string
   ): Promise<void> {
     const consultaId = evento.octaclinConsultaId as string;
-    if (await this.eventoGerenciadoSemVinculo(tenantId, profissionalId, consultaId, evento.id)) return;
+    if (!(await this.vinculoPermiteAplicar(tenantId, profissionalId, consultaId, evento, calendarId))) return;
     if (evento.status === 'cancelled') {
       await this.servicoAgenda.cancelarConsultaComoSistema(
         tenantId,
@@ -194,25 +197,40 @@ export class ServicoSincronizacaoGoogleCalendar {
   }
 
   /**
-   * CV-02b lote 2 (R4-691-13): evento criado pelo OctaClin para uma consulta deste profissional, mas cujo id nunca foi
-   * gravado (a ficha deixou de aceitar escrita durante a criação, R4-691-10). Não há o que remarcar ou cancelar, e
-   * o 404 da remarcação prenderia o sync token. O evento fica pendente de reconciliação: o reprocessamento de saída
-   * (agenda ou central) o adota por 409 + GET quando a ficha volta a aceitar escrita; a limpeza na eliminação fica
-   * com a CV-04. Consulta fora do escopo (outro tenant ou profissional) não entra aqui e segue a rejeição existente.
+   * CV-02b lote 2 (R4-691-13/14): evento de consulta deste profissional cujo id ainda não está gravado na consulta.
+   * Acontece quando a ficha deixou de aceitar escrita durante a criação (R4-691-10) ou quando a importação chega
+   * antes do commit do vínculo da criação ou do 409 + GET. Descartar a alteração perderia uma edição legítima
+   * (o token avança); falhar prenderia o token em laço.
+   * - Só o evento que o próprio OctaClin criou para essa consulta (id determinístico) é adotado. A adoção trava
+   *   ficha → consulta e só grava o vínculo se a ficha aceitar a finalidade (remarcar: escrita; cancelado:
+   *   cancelamento). Adotado, o evento é aplicado na mesma rodada pelas guardas existentes.
+   * - Ficha bloqueada para a finalidade: nada é aplicado, como num evento já vinculado; o token avança.
+   * - Id que não é o da consulta: ignorado, sem gravar. Consulta fora do escopo ou vinculada a outro id: segue
+   *   para a rejeição existente (falha, token preservado).
    */
-  private async eventoGerenciadoSemVinculo(
+  private async vinculoPermiteAplicar(
     tenantId: string,
     profissionalId: string,
     consultaId: string,
-    eventId: string
+    evento: { id: string; status: string },
+    calendarId: string
   ): Promise<boolean> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+    const consulta = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      gerenciador.getRepository(AgendaConsultaOrm).findOne({
         select: { id: true, googleEventId: true },
         where: { id: consultaId, tenantId, profissionalId }
-      });
-      return Boolean(consulta) && !consulta?.googleEventId && Boolean(eventId);
-    });
+      })
+    );
+    if (!consulta || consulta.googleEventId) return true;
+    if (evento.id !== identificadorEventoGoogleDaConsulta(consultaId)) return false;
+    return this.servicoAgenda.adotarEventoGoogleComoSistema(
+      tenantId,
+      consultaId,
+      profissionalId,
+      evento.id,
+      calendarId,
+      evento.status === 'cancelled' ? 'cancelamento' : 'escrita'
+    );
   }
 
   private async aplicarBloqueioExterno(

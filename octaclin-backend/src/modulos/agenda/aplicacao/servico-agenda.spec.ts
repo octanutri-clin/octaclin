@@ -1353,6 +1353,53 @@ describe('ServicoAgenda', () => {
         expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
       });
 
+      describe('R4-691-14: adoção do próprio evento pela sincronização', () => {
+        const semVinculo = () => consultaFixture({ googleCalendarId: undefined, googleEventId: undefined });
+
+        it('ficha que aceita escrita: grava o vínculo travando ficha → consulta', async () => {
+          const montado = cenario('ACTIVE', semVinculo());
+          await expect(
+            montado.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-proprio', 'primary', 'escrita')
+          ).resolves.toBe(true);
+          expect(montado.repositorios.consulta.save).toHaveBeenCalledWith(
+            expect.objectContaining({ googleEventId: 'event-proprio', googleCalendarId: 'primary' })
+          );
+          ordemDeLocks(montado);
+        });
+
+        it('DELETION_PENDING: recusa a adoção para remarcar e aceita para cancelar', async () => {
+          const escrita = cenario('DELETION_PENDING', semVinculo());
+          await expect(
+            escrita.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-proprio', 'primary', 'escrita')
+          ).resolves.toBe(false);
+          expect(escrita.repositorios.consulta.save).not.toHaveBeenCalled();
+
+          const cancelamento = cenario('DELETION_PENDING', semVinculo());
+          await expect(
+            cancelamento.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-proprio', 'primary', 'cancelamento')
+          ).resolves.toBe(true);
+        });
+
+        it('DELETED: recusa sem gravar', async () => {
+          const montado = cenario('DELETED', semVinculo());
+          await expect(
+            montado.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-proprio', 'primary', 'cancelamento')
+          ).resolves.toBe(false);
+          expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+        });
+
+        it('já vinculada: confirma o mesmo evento sem gravar e recusa outro', async () => {
+          const montado = cenario('ACTIVE');
+          await expect(
+            montado.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-1', 'primary', 'escrita')
+          ).resolves.toBe(true);
+          await expect(
+            montado.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-outro', 'primary', 'escrita')
+          ).resolves.toBe(false);
+          expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+        });
+      });
+
       it('R4-691-05: aviso de cancelamento não cria o segundo canal se a eliminação começa depois do primeiro', async () => {
         const montado = cenario('ACTIVE');
         montado.comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
