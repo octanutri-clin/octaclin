@@ -11,6 +11,7 @@ import { OcorrenciaFollowupAgendaOrm } from '../../agenda/infraestrutura/ocorren
 import { PoliticaFollowupAgendaOrm } from '../../agenda/infraestrutura/politica-followup-agenda.orm';
 import { canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao } from '../dominio/preferencias-comunicacao';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
+import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
 import { FILA_NOTIFICACOES } from './servico-comunicacoes';
 import { AdaptadorEmailSmtp } from '../infraestrutura/adaptadores/adaptador-email-smtp';
@@ -99,6 +100,23 @@ export class ProcessadorNotificacoes extends WorkerHost {
           throw new Error('Template WhatsApp nao aprovado para envio.');
         }
         const payload = lerPayloadMensagem(mensagem, this.criptografia);
+        // CV-02a (R4-684-12): a mensagem e o evento da outbox são gravados juntos, então uma mensagem
+        // de paciente pode chegar aqui depois que a ficha entrou em eliminação. A ficha é relida antes
+        // de qualquer envio; fora da allowlist de escrita, a mensagem é cancelada sem chamar o provedor.
+        // Leitura sem lock: o adaptador roda nesta transação e um lock na ficha seguraria a eliminação
+        // durante a chamada externa. A janela entre esta leitura e o envio fica aceita até a CV-04.
+        if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
+          mensagem.status = 'cancelado';
+          mensagem.erro = 'ficha_indisponivel';
+          await repositorioMensagens.save(mensagem);
+          if (mensagem.payload.evento === 'agenda.consulta.followup' && typeof payload.followupOcorrenciaId === 'string') {
+            await gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update(
+              { id: payload.followupOcorrenciaId, tenantId },
+              { status: 'suprimida', motivo: 'ficha_indisponivel' }
+            );
+          }
+          return;
+        }
         if (mensagem.chaveIdempotencia?.startsWith('plano-acompanhamento:') ||
             mensagem.chaveIdempotencia?.startsWith('tarefa-acompanhamento:')) {
           const motivo = await this.motivoSupressaoAcompanhamento(gerenciador, tenantId, mensagem, canal, template, payload);
@@ -181,6 +199,14 @@ export class ProcessadorNotificacoes extends WorkerHost {
     });
 
     if (erroProcessamento && opcoes.propagarErro !== false) throw erroProcessamento;
+  }
+
+  private async fichaAceitaEnvio(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<boolean> {
+    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      select: { id: true, statusCicloVida: true },
+      where: { id: pacienteId, tenantId }
+    });
+    return fichaAceitaEscrita(paciente?.statusCicloVida);
   }
 
   private async motivoSupressaoAcompanhamento(

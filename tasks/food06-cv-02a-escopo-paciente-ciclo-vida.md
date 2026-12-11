@@ -130,9 +130,17 @@ Sem regressão em 01, 02, 04, 05 e 07. Parciais: 03 (prova incompleta, ver 11), 
 | R4-684-08 (P2, parcial): a prova aceitava qualquer sessão bloqueada pelo PID do teste | A escrita da prova roda com um executor que registra o `pg_backend_pid()` de cada transação dela. A asserção exige que um desses PIDs esteja bloqueado pelo PID do teste (`pg_blocking_pids`), como no padrão já usado na suíte | Só no CI |
 | R4-684-09 (P2, corrida com FK): uma ocorrência inserida entre a conferência e o DELETE fazia a limpeza falhar com 23503 e trocar o erro original | A limpeza trava a série com `FOR UPDATE` antes de conferir as ocorrências: o INSERT de uma ocorrência pega `FOR KEY SHARE` na série pela FK e espera. A limpeza é de melhor esforço: a falha dela nunca substitui o erro original. Resíduo aceito: se a limpeza falhar, sobra uma série sem ocorrências, só com metadados de agendamento e sem efeito externo | Unidade RED → GREEN: trava antes de apagar; DELETE que falha mantém o 409 original |
 
+## Terceira re-revisão do Codex (2026-12-10, `65f1d514`: REPROVADA) e correção
+
+Corrigidos com CI PASS: 03, 08 e 11 (suíte RLS no PostgreSQL de serviço e no Testcontainers). Corrigido com resíduo aceito: 09. Sem regressão: 01, 02, 04, 05 e 07. Resíduo em 06 e 10 via 12, o único bloqueante novo.
+
+| Achado | Correção | Teste |
+| --- | --- | --- |
+| R4-684-12 (P1): `dispararMensagemSistema` grava a mensagem e o evento `notificacao.enviar` da outbox na mesma transação; quando a agenda detectava o bloqueio e pulava a publicação direta, a rotina da outbox ainda podia entregar a mensagem | O processador de notificações relê a ficha de toda mensagem com paciente, logo antes do adaptador, com a mesma allowlist de escrita. Fora dela, a mensagem vira `cancelado` (`ficha_indisponivel`) sem chamar o provedor; num follow-up, a ocorrência vira `suprimida`. A guarda vale para toda mensagem de paciente, não só `agenda.consulta.agendada`: a mensagem da agenda não grava o evento nos metadados, e a decisão do proprietário bloqueia efeitos em `DELETION_PENDING` e `DELETED` em qualquer finalidade. Leitura sem lock, porque o adaptador roda dentro da transação | Unidade RED → GREEN: mensagem pendente com ficha em `DELETION_PENDING` e em `DELETED` (adaptador não chamado, `cancelado`); follow-up suprimido. Controle: ficha `ACTIVE` envia |
+
 ### Janela residual aceita (decisão do proprietário, opção C, até a CV-04)
 
-- **O que continua possível:** a remoção do evento no Google é de melhor esforço. Se a chamada de remoção falhar, ou se a eliminação acontecer entre a releitura de um efeito e o próprio efeito (o Google, a criação ou a publicação da mensagem de cada canal), um evento ou uma notificação pode sair para uma ficha já em eliminação. Uma mensagem criada e não publicada fica no banco sem ser enviada.
+- **O que continua possível:** a remoção do evento no Google é de melhor esforço. Se a chamada de remoção falhar, ou se a eliminação acontecer entre a releitura de um efeito e o próprio efeito (o Google, a criação ou a publicação da mensagem de cada canal), um evento ou uma notificação pode sair para uma ficha já em eliminação. Uma mensagem criada e não publicada continua na outbox, mas o processador de notificações relê a ficha antes do envio e a cancela (R4-684-12); resta só a janela entre essa leitura e a chamada ao provedor.
 - **Sem log da falha:** o evento carrega o nome do paciente.
 - **Até quando vale:** até a CV-04, que traz o envio durável. Lá, Google e notificações passam a ser trabalho gravado na transação da consulta, e a eliminação cancela o que estiver pendente.
 - **O que não muda:** nenhum dado é gravado na ficha depois que ela entra em eliminação.
