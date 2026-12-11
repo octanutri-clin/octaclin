@@ -27,7 +27,7 @@ describe('ServicoEvolucoesFotograficas', () => {
     };
     const gerenciador = {
       getRepository: jest.fn((entidade: unknown) => {
-        if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1' })) };
+        if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1', statusCicloVida: 'ACTIVE' })) };
         if (entidade === ConsentimentoEvolucaoFotograficaOrm) return { findOne: jest.fn(async () => revogadoEm ? null : ({ id: 'consentimento-1', retencaoAte })) };
         if (entidade === EvolucaoFotograficaOrm) return repositorioEvolucoes;
         if (entidade === EvolucaoFotograficaArquivoOrm) return repositorioVinculos;

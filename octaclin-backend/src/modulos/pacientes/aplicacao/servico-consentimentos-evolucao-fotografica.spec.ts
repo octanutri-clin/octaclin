@@ -24,7 +24,7 @@ describe('ServicoConsentimentosEvolucaoFotografica', () => {
     };
     const gerenciador = {
       getRepository: jest.fn((entidade: unknown) => {
-        if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1' })) };
+        if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1', statusCicloVida: 'ACTIVE' })) };
         if (entidade === ConsentimentoEvolucaoFotograficaOrm) return repositorioConsentimentos;
         throw new Error('Repositorio nao mapeado');
       })
