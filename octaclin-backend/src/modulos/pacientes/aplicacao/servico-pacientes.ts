@@ -7,6 +7,7 @@ import { calcularAntropometriaGestacional } from '../dominio/antropometria-gesta
 import { ServicoGestacoesPaciente, dataGestacionalValida, fingerprintGestacional } from './servico-gestacoes-paciente';
 import { ReferenciaGestacional } from '../dominio/contexto-gestacional';
 import { garantirEscopoPaciente } from './escopo-paciente';
+import { exigirFichaAceitaEscrita, FinalidadeAcessoFicha } from './ciclo-vida-escrita-clinica';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { ArrayContains, EntityManager, FindOptionsWhere, In, IsNull, LessThan, MoreThan, Not, QueryFailedError, Raw } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
@@ -207,12 +208,15 @@ export class ServicoPacientes {
           id: paciente.id,
           tenantId,
           profissionalResponsavelId: profissionalId,
-          arquivadoEm: IsNull()
+          arquivadoEm: IsNull(),
+          statusCicloVida: Not('DELETED')
         }
       });
       if (!visivel) throw new NotFoundException('Paciente nao encontrado.');
       return this.mapearResposta(visivel);
     }
+    // CV-02a (R4-684-04): papel sem carteira profissional também não recebe ficha DELETED pelo replay.
+    if (paciente.statusCicloVida === 'DELETED') throw new NotFoundException('Paciente nao encontrado.');
     return this.mapearResposta(paciente);
   }
 
@@ -285,6 +289,7 @@ export class ServicoPacientes {
         where: {
           tenantId,
           arquivadoEm: Not(IsNull()),
+          statusCicloVida: Not('DELETED'),
           ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
         },
         order: { arquivadoEm: 'DESC' },
@@ -375,7 +380,8 @@ export class ServicoPacientes {
         tenantId,
         pacienteId,
         usuario,
-        dados.profissionalResponsavelId !== undefined
+        dados.profissionalResponsavelId !== undefined,
+        'escrita'
       );
       const responsavelAnterior = paciente.profissionalResponsavelId;
       const nascimentoAnterior = paciente.dataNascimento;
@@ -428,15 +434,15 @@ export class ServicoPacientes {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       await bloquearContextoPiloto317(gerenciador, tenantId);
       const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      const resultado = await gerenciador.getRepository(PacienteOrm).update(
-        {
-          id: pacienteId,
-          tenantId,
-          arquivadoEm: IsNull(),
-          ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
-        },
-        { arquivadoEm: new Date() }
-      );
+      const escopo: FindOptionsWhere<PacienteOrm> = {
+        id: pacienteId,
+        tenantId,
+        arquivadoEm: IsNull(),
+        statusCicloVida: Not('DELETED'),
+        ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
+      };
+      await this.exigirEscritaNaFichaLocalizada(gerenciador, escopo, 'Paciente nao encontrado.');
+      const resultado = await gerenciador.getRepository(PacienteOrm).update(escopo, { arquivadoEm: new Date() });
 
       if (!resultado.affected) {
         throw new NotFoundException('Paciente nao encontrado.');
@@ -454,15 +460,15 @@ export class ServicoPacientes {
     await this.garantirLimitePermitido(tenantId, 'pacientes');
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      const resultado = await gerenciador.getRepository(PacienteOrm).update(
-        {
-          id: pacienteId,
-          tenantId,
-          arquivadoEm: Not(IsNull()),
-          ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
-        },
-        { arquivadoEm: null }
-      );
+      const escopo: FindOptionsWhere<PacienteOrm> = {
+        id: pacienteId,
+        tenantId,
+        arquivadoEm: Not(IsNull()),
+        statusCicloVida: Not('DELETED'),
+        ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
+      };
+      await this.exigirEscritaNaFichaLocalizada(gerenciador, escopo, 'Paciente arquivado nao encontrado.');
+      const resultado = await gerenciador.getRepository(PacienteOrm).update(escopo, { arquivadoEm: null });
       if (!resultado.affected) throw new NotFoundException('Paciente arquivado nao encontrado.');
     });
   }
@@ -681,6 +687,8 @@ export class ServicoPacientes {
     const base: FindOptionsWhere<PacienteOrm> = {
       tenantId,
       arquivadoEm: IsNull(),
+      // CV-02a: DELETED nunca aparece na lista, busca ou CSV; DELETION_PENDING continua listada.
+      statusCicloVida: Not('DELETED'),
       ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}),
       ...(filtros.status ? { statusAdesao: filtros.status } : {}),
       ...(hashesBusca?.length ? { buscaHashes: ArrayContains(hashesBusca) } : {}),
@@ -753,7 +761,7 @@ export class ServicoPacientes {
     usuario: UsuarioAutenticado
   ): Promise<EvolucaoClinicaRespostaDto> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario);
+      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       const evolucao = await criarEvolucaoNoContexto(gerenciador, this.criptografia, tenantId, pacienteId, autorUsuarioId, dados);
       return this.mapearEvolucao(evolucao);
     });
@@ -784,7 +792,7 @@ export class ServicoPacientes {
     usuario: UsuarioAutenticado
   ): Promise<TarefaAcompanhamentoRespostaDto> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario);
+      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
 
       const categoria = dados.categoria ?? 'tarefa';
       if (dados.exibirNoProgresso && categoria !== 'meta') {
@@ -834,7 +842,7 @@ export class ServicoPacientes {
     usuario: UsuarioAutenticado
   ): Promise<TarefaAcompanhamentoRespostaDto> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario);
+      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       const repositorio = gerenciador.getRepository(AcompanhamentoTarefaOrm);
       const tarefa = await repositorio.findOne({ where: { id: tarefaId, tenantId, pacienteId } });
 
@@ -884,6 +892,12 @@ export class ServicoPacientes {
       }
 
       if (atual.overrideExpiraEm && atual.overrideExpiraEm <= new Date()) {
+        // CV-02a (R4-684-01): persistir a expiração é escrita. A ficha é travada antes da prioridade
+        // (mesma ordem das escritas); se não aceita escrita, o GET responde o efetivo sem gravar nada.
+        if (!(await this.fichaAceitaEscritaSobLock(gerenciador, tenantId, pacienteId, usuario))) {
+          this.limparOverridePrioridade(atual);
+          return this.montarRespostaPrioridade(atual, await this.prioridadeFoiApurada(gerenciador, tenantId, pacienteId));
+        }
         // A primeira leitura evita lock exclusivo no caminho comum. Quando
         // parece vencido, reler com FOR UPDATE serializa GETs concorrentes:
         // somente o primeiro ainda encontra o override e grava o evento.
@@ -930,7 +944,7 @@ export class ServicoPacientes {
     }
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario);
+      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       const repositorio = gerenciador.getRepository(PrioridadeAcompanhamentoPacienteOrm);
       const atual =
         (await repositorio.findOne({ where: { tenantId, pacienteId }, lock: { mode: 'pessimistic_write' } })) ??
@@ -978,7 +992,7 @@ export class ServicoPacientes {
     usuario: UsuarioAutenticado
   ): Promise<PrioridadeAcompanhamentoRespostaDto> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario);
+      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       const repositorio = gerenciador.getRepository(PrioridadeAcompanhamentoPacienteOrm);
       const atual = await repositorio.findOne({ where: { tenantId, pacienteId }, lock: { mode: 'pessimistic_write' } });
       if (!atual || !atual.overrideFaixa) {
@@ -1864,7 +1878,7 @@ export class ServicoPacientes {
     usuario: UsuarioAutenticado
   ): Promise<AvaliacaoAntropometricaRespostaDto> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, true);
+      const paciente = await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, true, 'escrita');
       // CL10 REV9: o contexto opcional não pode servir de bypass; autorização antecede replay.
       const idadeParaAutorizacao = idadeNaData(paciente.dataNascimento, dados.avaliadaEm ?? dataCivil(new Date()));
       if (dados.pediatrico || (idadeParaAutorizacao !== undefined && idadeParaAutorizacao < 20)) {
@@ -2039,7 +2053,7 @@ export class ServicoPacientes {
     usuario: UsuarioAutenticado
   ): Promise<{ id: string }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario);
+      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       const repositorio = gerenciador.getRepository(AvaliacaoAntropometricaOrm);
       const avaliacao = await repositorio.findOne({
         where: { id: avaliacaoId, tenantId, pacienteId, excluidaEm: IsNull() }
@@ -2060,7 +2074,7 @@ export class ServicoPacientes {
     usuario: UsuarioAutenticado
   ): Promise<AvaliacaoAntropometricaRespostaDto> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario);
+      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       const repositorio = gerenciador.getRepository(AvaliacaoAntropometricaOrm);
       const avaliacao = await repositorio.findOne({
         where: { id: avaliacaoId, tenantId, pacienteId, excluidaEm: IsNull() }
@@ -2110,14 +2124,49 @@ export class ServicoPacientes {
     }
   }
 
+  /**
+   * CV-02a: arquivar e restaurar são escrita. A ficha só recebe 409 depois de achada no escopo
+   * (carteira). R4-684-07: busca vazia encerra com o 404 da operação; o UPDATE só roda com a linha
+   * já travada e validada.
+   */
+  private async exigirEscritaNaFichaLocalizada(
+    gerenciador: EntityManager,
+    escopo: FindOptionsWhere<PacienteOrm>,
+    mensagemNaoEncontrado: string
+  ) {
+    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      where: escopo,
+      select: { id: true, statusCicloVida: true },
+      lock: { mode: 'pessimistic_write' }
+    });
+    if (!paciente) throw new NotFoundException(mensagemNaoEncontrado);
+    exigirFichaAceitaEscrita(paciente.statusCicloVida);
+  }
+
+  private async fichaAceitaEscritaSobLock(
+    gerenciador: EntityManager,
+    tenantId: string,
+    pacienteId: string,
+    usuario: UsuarioAutenticado
+  ): Promise<boolean> {
+    try {
+      await this.garantirPacienteExiste(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
+      return true;
+    } catch (erro) {
+      if (erro instanceof ConflictException) return false;
+      throw erro;
+    }
+  }
+
   private async garantirPacienteExiste(
     gerenciador: EntityManager,
     tenantId: string,
     pacienteId: string,
     usuario: UsuarioAutenticado,
-    bloquear = false
+    bloquear = false,
+    finalidade: FinalidadeAcessoFicha = 'leitura'
   ) {
-    return garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, bloquear);
+    return garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, bloquear, finalidade);
   }
 
   private async garantirProfissionalResponsavelExiste(

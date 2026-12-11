@@ -13,6 +13,7 @@ function montar() {
   for (const metodo of ['where','andWhere','orderBy','addOrderBy','take']) qb[metodo] = jest.fn(() => qb);
   qb.getMany = jest.fn(async () => []);
   const repo = { createQueryBuilder: jest.fn(() => qb), findOne: jest.fn(async () => registro ?? null), create: (r: any) => r, save: jest.fn(async (r: any) => registro = { ...r, id: 'registro', criadoEm: new Date('2024-02-01') }) };
+  (paciente as { statusCicloVida?: string }).statusCicloVida ??= 'ACTIVE';
   const gerente = { query: jest.fn(async () => []), getRepository: (tipo: unknown) => tipo === ProfissionalOrm ? { findOne: async () => ({ id: 'profissional' }) } : tipo === PacienteOrm ? { findOne: async (q: any) => q.where.tenantId === paciente.tenantId ? paciente : null } : tipo === AvaliacaoAntropometricaOrm ? repo : { findOne: async () => null } };
   const executor = { executar: async (_: string, f: any) => f(gerente) };
   const crypto = { criptografar: (v: string) => Buffer.from(v), descriptografar: (v: Buffer) => v.toString() };

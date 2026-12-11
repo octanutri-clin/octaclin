@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { QueryFailedError } from 'typeorm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
@@ -72,13 +72,16 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
         const pacientes =
           (dados.pacientes as Array<Record<string, unknown>> | undefined) ??
           (dados.paciente ? [dados.paciente as Record<string, unknown>] : []);
+        // A coluna é NOT NULL DEFAULT 'ACTIVE' no banco; fixture sem estado espelha esse padrão.
+        for (const paciente of pacientes) paciente.statusCicloVida ??= 'ACTIVE';
         return (
           pacientes.find((paciente) =>
             Object.entries(criterios?.where ?? {}).every(([chave, valor]) => {
               if (valor && typeof valor === 'object' && '_type' in (valor as Record<string, unknown>)) {
-                return (valor as { _type?: string })._type === 'isNull'
-                  ? paciente[chave] === undefined || paciente[chave] === null
-                  : true;
+                const operador = valor as { _type?: string; _value?: unknown };
+                if (operador._type === 'isNull') return paciente[chave] === undefined || paciente[chave] === null;
+                if (operador._type === 'not') return paciente[chave] !== operador._value;
+                return true;
               }
               return paciente[chave] === valor;
             })
@@ -139,6 +142,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
         atualizadoEm: new Date(),
         ...entrada
       })),
+      findOne: jest.fn(async () => ({ id: 'recorrencia-1', tenantId: 'tenant-1' })),
       delete: jest.fn(async () => ({ affected: 1 }))
     }
   };
@@ -504,6 +508,212 @@ describe('ServicoAgenda', () => {
         usuarioColaborador
       )
     ).rejects.toBe(erroTecnico);
+  });
+
+  it('CV-02a: ficha em DELETION_PENDING não ganha consulta nova (409, nada gravado nem enviado)', async () => {
+    const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({
+      paciente: { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'DELETION_PENDING',
+        nomeCriptografado: Buffer.from('cripto:Paciente Sintetico') },
+      profissional: { id: 'profissional-1', tenantId: 'tenant-1', nomeCriptografado: Buffer.from('cripto:Profissional Sintetico') }
+    });
+    await expect(servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(repositorios.consulta.save).not.toHaveBeenCalled();
+    expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    const [[{ where, lock }]] = repositorios.paciente.findOne.mock.calls as unknown as Array<[{ where: Record<string, { _type?: string; _value?: unknown }>; lock: unknown }]>;
+    expect(where.statusCicloVida).toMatchObject({ _type: 'not', _value: 'DELETED' });
+    expect(lock).toEqual({ mode: 'pessimistic_read' });
+  });
+
+  const pacienteSintetico = (statusCicloVida: string) => ({ id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1',
+    statusCicloVida, nomeCriptografado: Buffer.from('cripto:Paciente Sintetico') });
+  const profissionalSintetico = { id: 'profissional-1', tenantId: 'tenant-1', nomeCriptografado: Buffer.from('cripto:Profissional Sintetico') };
+
+  it('CV-02a (R4-684-02): série recorrente não é gravada para ficha DELETION_PENDING (409) nem DELETED (404)', async () => {
+    for (const [status, erro] of [['DELETION_PENDING', ConflictException], ['DELETED', NotFoundException]] as const) {
+      const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente: pacienteSintetico(status), profissional: profissionalSintetico });
+      await expect(servico.criarConsultasRecorrentes('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+        inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, frequencia: 'semanal', totalOcorrencias: 2 } as never, usuarioColaborador))
+        .rejects.toBeInstanceOf(erro);
+      expect(repositorios.recorrencia.save).not.toHaveBeenCalled();
+      expect(repositorios.consulta.save).not.toHaveBeenCalled();
+      expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
+      expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    }
+  });
+
+  it('CV-02a (R4-684-09): eliminação entre o commit da série e a primeira ocorrência não deixa série vazia', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios, googleCalendar } = criarServico({ paciente, profissional: profissionalSintetico });
+    const salvarSerie = repositorios.recorrencia.save.getMockImplementation()!;
+    repositorios.recorrencia.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+      const salva = await salvarSerie(entrada);
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return salva;
+    });
+    await expect(servico.criarConsultasRecorrentes('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, frequencia: 'semanal', totalOcorrencias: 2 } as never, usuarioColaborador))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(repositorios.consulta.save).not.toHaveBeenCalled();
+    expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
+    expect(repositorios.recorrencia.delete).toHaveBeenCalledWith({ id: 'recorrencia-1', tenantId: 'tenant-1' });
+  });
+
+  it('CV-02a (R4-684-09): a limpeza trava a série antes de conferir as ocorrências', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios } = criarServico({ paciente, profissional: profissionalSintetico });
+    const ordem: string[] = [];
+    repositorios.recorrencia.findOne.mockImplementation(async () => { ordem.push('trava'); return { id: 'recorrencia-1', tenantId: 'tenant-1' }; });
+    repositorios.recorrencia.delete.mockImplementation(async () => { ordem.push('apaga'); return { affected: 1 }; });
+    const salvarSerie = repositorios.recorrencia.save.getMockImplementation()!;
+    repositorios.recorrencia.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+      const salva = await salvarSerie(entrada);
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return salva;
+    });
+    await expect(servico.criarConsultasRecorrentes('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, frequencia: 'semanal', totalOcorrencias: 2 } as never, usuarioColaborador))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(repositorios.recorrencia.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'recorrencia-1', tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_write' }
+    }));
+    expect(ordem).toEqual(['trava', 'apaga']);
+  });
+
+  it('CV-02a (R4-684-09): falha da limpeza não substitui o erro original', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios } = criarServico({ paciente, profissional: profissionalSintetico });
+    repositorios.recorrencia.delete.mockRejectedValue(new Error('violacao de FK sintetica'));
+    const salvarSerie = repositorios.recorrencia.save.getMockImplementation()!;
+    repositorios.recorrencia.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+      const salva = await salvarSerie(entrada);
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return salva;
+    });
+    await expect(servico.criarConsultasRecorrentes('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, frequencia: 'semanal', totalOcorrencias: 2 } as never, usuarioColaborador))
+      .rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('CV-02a (R4-684-09): série com ocorrência gravada não é apagada quando a eliminação interrompe as seguintes', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios } = criarServico({ paciente, profissional: profissionalSintetico });
+    const salvar = repositorios.consulta.save.getMockImplementation()!;
+    repositorios.consulta.save.mockImplementation(async (entrada: Record<string, unknown>) => {
+      const salva = await salvar(entrada);
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return salva;
+    });
+    await expect(servico.criarConsultasRecorrentes('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, frequencia: 'semanal', totalOcorrencias: 2 } as never, usuarioColaborador))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
+    expect(repositorios.recorrencia.delete).not.toHaveBeenCalled();
+  });
+
+  it('CV-02a (R4-684-05): replay por referência externa não devolve consulta de ficha DELETED a nenhum papel', async () => {
+    for (const usuario of [usuarioColaborador, usuarioProfissional]) {
+      const { servico, repositorios } = criarServico({
+        paciente: pacienteSintetico('DELETED'), profissional: profissionalSintetico,
+        consultas: [{ id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', profissionalId: 'profissional-1', referenciaExterna: 'ref-sintetica',
+          status: 'agendada', inicioEm: new Date('2026-07-22T12:00:00.000Z'), fimEm: new Date('2026-07-22T13:00:00.000Z') }]
+      });
+      repositorios.profissional.findOne.mockImplementation(async () => (usuario === usuarioProfissional ? profissionalSintetico : null));
+      await expect(servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1', referenciaExterna: 'ref-sintetica',
+        inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60 }, usuario)).rejects.toBeInstanceOf(NotFoundException);
+      expect(repositorios.consulta.save).not.toHaveBeenCalled();
+    }
+  });
+
+  it('CV-02a (R4-684-06): se a ficha entra em eliminação depois do commit, nada externo sai e o resultado não é gravado', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    const salvar = repositorios.consulta.save.getMockImplementation()!;
+    repositorios.consulta.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+      const salva = await salvar(entrada);
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return salva;
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
+    expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+  });
+
+  it('CV-02a (R4-684-06, opção C): eliminação durante a chamada ao Google bloqueia notificações e remove o evento criado', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    googleCalendar.criarEvento.mockImplementationOnce(async () => {
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return { sincronizado: true, calendarId: 'primary', eventId: 'event-em-voo', htmlLink: 'https://calendar.google/event' };
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
+    expect(googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
+      expect.objectContaining({ calendarId: 'primary', eventId: 'event-em-voo' })
+    );
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('CV-02a (R4-684-06, opção C): eliminação durante as notificações descarta o resultado e remove o evento criado', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    const disparar = comunicacoes.dispararMensagemSistema.getMockImplementation()!;
+    comunicacoes.dispararMensagemSistema.mockImplementation(async (...args: Parameters<typeof disparar>) => {
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return disparar(...args);
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true, emailContato: 'sintetico@example.com' },
+      usuarioColaborador);
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
+    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
+      expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' })
+    );
+  });
+
+  it('CV-02a (R4-684-10): eliminação durante o e-mail não dispara nem publica o WhatsApp', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return undefined;
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
+      emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
+    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ canalId: 'canal-email' }));
+    expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledTimes(1);
+  });
+
+  it('CV-02a (R4-684-10): eliminação entre criar e publicar a mensagem não publica', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    const disparar = comunicacoes.dispararMensagemSistema.getMockImplementation()!;
+    comunicacoes.dispararMensagemSistema.mockImplementationOnce(async (...args: Parameters<typeof disparar>) => {
+      const mensagem = await disparar(...args);
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return mensagem;
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
+      emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
+    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+  });
+
+  it('CV-02a (R4-684-06, opção C): ficha que segue aceitando escrita não aciona a compensação', async () => {
+    const { servico, googleCalendar } = criarServico({ paciente: pacienteSintetico('ACTIVE'), profissional: profissionalSintetico });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
+    expect(googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
+    expect(googleCalendar.cancelarEvento).not.toHaveBeenCalled();
   });
 
   it('deve criar consulta, sincronizar Google Calendar e disparar notificacoes', async () => {
