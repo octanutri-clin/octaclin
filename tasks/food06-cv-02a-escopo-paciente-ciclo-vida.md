@@ -146,6 +146,12 @@ Todos os achados 01–12 corrigidos (09 com resíduo aceito; 06 no escopo da op�
 | --- | --- | --- |
 | R4-684-13 (P3): um `failed` tardio do WhatsApp, de uma tentativa anterior, transformava `cancelado` (`ficha_indisponivel`) em `falhou` e devolvia a mensagem à fila de reenvio manual | O webhook grava os metadados de entrega com `update` sem tocar em `status` e `erro`. A troca para `falhou` não acontece quando a mensagem está cancelada pela ficha e é condicional ao status lido (`update ... where id and status = <lido>`), então também perde para um cancelamento do worker entre a leitura e a gravação | Unidade RED → GREEN: failed tardio sobre `cancelado`/`ficha_indisponivel`; disputa em que o worker cancela depois da leitura do webhook. O teste existente de `failed` continua marcando `falhou` |
 
+## Confirmação final do Codex (2026-12-11, `5538c362`: APROVÁVEL)
+
+R4-684-13 corrigido, nenhum achado novo. CI do backend PASS (suíte completa no PostgreSQL de serviço e RLS no Testcontainers). Governança segue FAIL só pela revisão vencida de SQ-2026-255, corrigida na PR #685.
+
+**Backlog fora do escopo (preexistente):** o webhook do WhatsApp regrava o `payload` JSONB inteiro a partir do que leu. Se outro processo gravar `resultadoEnvio` entre a leitura e a escrita, esse campo pode voltar ao valor antigo. O `save` anterior tinha o mesmo comportamento. A correção é atualizar só `ultimoStatusMeta` no JSONB, numa PR separada.
+
 ### Janela residual aceita (decisão do proprietário, opção C, até a CV-04)
 
 - **O que continua possível:** a remoção do evento no Google é de melhor esforço. Se a chamada de remoção falhar, ou se a eliminação acontecer entre a releitura de um efeito e o próprio efeito (o Google, a criação ou a publicação da mensagem de cada canal), um evento ou uma notificação pode sair para uma ficha já em eliminação. Uma mensagem criada e não publicada continua na outbox, mas o processador de notificações relê a ficha antes do envio e a cancela (R4-684-12); resta só a janela entre essa leitura e a chamada ao provedor.
