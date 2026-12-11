@@ -13,7 +13,9 @@ overrides:
   # Seguranca (2026-12-01), cadeia eslint-config-next (so lint): minimatch
   # GHSA-g3hv-75wg-m249 (corrige em 11.0.1, SQ-2026-255) e zod GHSA-mrhx-c7xc-m3w5
   # (corrige em 4.6.6).
-  minimatch@>=9.0.0 <11.0.1: 11.0.9
+  # GHSA-3924-r96c-gp9w (2026-12-10, Dependabot #191 backend e #192 web): minimatch
+  # 11.0.6 a 11.0.9 (chave __proto__ no cache compartilhado), corrigido em 11.0.10.
+  minimatch@>=9.0.0 <11.0.10: 11.0.10
   zod@>=4.0.0 <4.6.6: 4.6.7
   fast-uri@3: 3.1.7
   js-yaml@3: 3.15.2
