@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
@@ -43,6 +44,14 @@ const usuarioColaborador: UsuarioAutenticado = {
   permissoes: []
 };
 
+/** R4-688-11: a cópia confirmada tem chave própria por tentativa de confirmação. */
+const SUFIXO_TENTATIVA = /^\/[0-9a-f-]{36}$/;
+const chaveDaTentativa = (base: string) => ({
+  asymmetricMatch: (valor: unknown) =>
+    typeof valor === 'string' && valor.startsWith(base) && SUFIXO_TENTATIVA.test(valor.slice(base.length)),
+  toAsymmetricMatcher: () => `chaveDaTentativa(${base})`
+});
+
 /** JPEG minimo e estruturalmente valido (SOI + SOF0 4x4 + SOS + EOI), usado onde o pipeline de imagem precisa de bytes reais. */
 const JPEG_SINTETICO_VALIDO = Buffer.from([
   0xff, 0xd8,
@@ -70,6 +79,7 @@ function correspondeValor(atual: unknown, esperado: unknown): boolean {
   const operador = esperado as { _type?: string; _value?: unknown };
   if (operador._type === 'in') return Array.isArray(operador._value) && operador._value.includes(atual);
   if (operador._type === 'isNull') return atual === null || atual === undefined;
+  if (operador._type === 'not') return atual !== operador._value;
   return atual === esperado;
 }
 
@@ -83,7 +93,12 @@ function criarRepositorioFake(nome: string, itens: Record<string, unknown>[]) {
     create: jest.fn((entrada: Record<string, unknown>) => ({ id: `${nome}-1`, criadoEm: new Date(), ...entrada })),
     save: jest.fn(async (entrada: Record<string, unknown>) => entrada),
     find: jest.fn(async (opcoes?: { where?: Record<string, unknown> }) => filtrar(itens, opcoes)),
-    findOne: jest.fn(async (opcoes?: { where?: Record<string, unknown> }) => filtrar(itens, opcoes)[0] ?? null)
+    findOne: jest.fn(async (opcoes?: { where?: Record<string, unknown> }) => filtrar(itens, opcoes)[0] ?? null),
+    update: jest.fn(async (where: Record<string, unknown>, alteracao: Record<string, unknown>) => {
+      const alvos = filtrar(itens, { where });
+      alvos.forEach((item) => Object.assign(item, alteracao));
+      return { affected: alvos.length };
+    })
   };
 }
 
@@ -171,13 +186,15 @@ describe('ServicoMobile', () => {
       id: 'paciente-1',
       tenantId: 'tenant-1',
       usuarioId: 'usuario-paciente-1',
-      profissionalResponsavelId: 'profissional-1'
+      profissionalResponsavelId: 'profissional-1',
+      statusCicloVida: 'ACTIVE'
     },
     {
       id: 'paciente-2',
       tenantId: 'tenant-1',
       usuarioId: 'usuario-paciente-2',
-      profissionalResponsavelId: 'profissional-2'
+      profissionalResponsavelId: 'profissional-2',
+      statusCicloVida: 'ACTIVE'
     }
   ];
 
@@ -438,7 +455,7 @@ describe('ServicoMobile', () => {
     };
     const { servico, repositorios, armazenamento } = criarServico({ pacientes, arquivos: [arquivo] });
     const chavePendente = arquivo.chaveObjeto;
-    const chaveConfirmada = 'confirmados/tenant-1/paciente-1/documento/arquivo-1';
+    const chaveConfirmada = chaveDaTentativa('confirmados/tenant-1/paciente-1/documento/arquivo-1');
 
     const confirmado = await servico.confirmarUploadMidia('tenant-1', 'arquivo-1', usuarioPaciente);
 
@@ -458,7 +475,7 @@ describe('ServicoMobile', () => {
     expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', chavePendente);
     expect(repositorios.arquivo.save).toHaveBeenCalledWith(
       expect.objectContaining({
-        chaveObjeto: 'confirmados/tenant-1/paciente-1/documento/arquivo-1',
+        chaveObjeto: chaveConfirmada,
         status: 'confirmado',
         tamanhoBytes: '321',
         mimeType: 'application/pdf',
@@ -605,7 +622,7 @@ describe('ServicoMobile', () => {
     };
     const { servico, repositorios, armazenamento } = criarServico({ pacientes, arquivos: [arquivo] });
     armazenamento.inspecionarObjeto.mockRejectedValueOnce(new Error('conteudo invalido'));
-    const chaveConfirmada = 'confirmados/tenant-1/paciente-1/documento/arquivo-1';
+    const chaveConfirmada = chaveDaTentativa('confirmados/tenant-1/paciente-1/documento/arquivo-1');
 
     await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-1', usuarioPaciente)).rejects.toThrow('conteudo invalido');
 
@@ -652,7 +669,7 @@ describe('ServicoMobile', () => {
       'Conteudo rejeitado pela inspecao antimalware.'
     );
 
-    expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', 'confirmados/tenant-1/paciente-1/documento/arquivo-1');
+    expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', chaveDaTentativa('confirmados/tenant-1/paciente-1/documento/arquivo-1'));
     expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', arquivo.chaveObjeto);
     expect(repositorios.arquivo.save).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'excluido', metadados: expect.objectContaining({ motivoRejeicao: 'antimalware' }) })
@@ -682,7 +699,7 @@ describe('ServicoMobile', () => {
 
     expect(armazenamento.substituirObjeto).toHaveBeenCalledWith(
       'bucket',
-      'confirmados/tenant-1/paciente-1/imagem/arquivo-foto-1',
+      chaveDaTentativa('confirmados/tenant-1/paciente-1/imagem/arquivo-foto-1'),
       expect.any(Buffer),
       'image/jpeg',
       expect.any(Object)
@@ -807,5 +824,484 @@ describe('ServicoMobile', () => {
     expect(repositorios.sincronizacao.save).toHaveBeenCalledWith(
       expect.objectContaining({ pacienteId: 'paciente-2', idLocal: 'local-repetido' })
     );
+  });
+  describe('CV-02b (R4-688-01): anexo clinico respeita o ciclo de vida da ficha', () => {
+    const MENSAGEM_BLOQUEIO = 'Ficha em processo de eliminação: novas alterações estão bloqueadas.';
+    const fichaEm = (status: string) => pacientes.map((p) => (p.id === 'paciente-1' ? { ...p, statusCicloVida: status } : { ...p }));
+    const dadosUploadClinico = {
+      pacienteId: 'paciente-1',
+      tipo: 'documento',
+      mimeType: 'application/pdf',
+      tamanhoBytes: 1024,
+      vinculoClinico: { tipo: 'consulta', recursoId: 'consulta-1' }
+    };
+    const contexto = (status: string) => ({
+      pacientes: fichaEm(status),
+      profissionais: [{ id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' }],
+      consultas: [{ id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1' }]
+    });
+    const arquivoFotoPendente = () => ({
+      id: 'arquivo-foto-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', tipo: 'imagem', categoria: 'foto',
+      bucket: 'bucket', chaveObjeto: 'pendentes/foto', mimeType: 'image/jpeg', tamanhoBytes: '0', status: 'pendente',
+      metadados: { vinculoClinico: { tipo: 'evolucao_fotografica', recursoId: 'evolucao-1' } }
+    });
+
+    it('recusa reservar anexo clinico com a ficha em eliminacao, sem gravar nem emitir URL', async () => {
+      const { servico, repositorios, armazenamento } = criarServico(contexto('DELETION_PENDING'));
+
+      await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional))
+        .rejects.toThrow(MENSAGEM_BLOQUEIO);
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+      expect(armazenamento.criarUploadAssinado).not.toHaveBeenCalled();
+    });
+
+    it('trava a ficha FOR SHARE ao reservar anexo clinico', async () => {
+      const { servico, repositorios } = criarServico(contexto('ACTIVE'));
+
+      await servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional);
+
+      expect(repositorios.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: expect.objectContaining({ _type: 'not', _value: 'DELETED' }) }),
+        lock: { mode: 'pessimistic_read' }
+      }));
+    });
+
+    it('responde como inexistente para anexo clinico de ficha eliminada', async () => {
+      const { servico, repositorios, armazenamento } = criarServico(contexto('DELETED'));
+
+      await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional))
+        .rejects.toThrow('Paciente nao encontrado.');
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+      expect(armazenamento.criarUploadAssinado).not.toHaveBeenCalled();
+    });
+
+    it('descarta a reserva e nao emite URL quando a ficha entra em eliminacao depois da reserva', async () => {
+      const dados = contexto('ACTIVE');
+      const { servico, repositorios, armazenamento } = criarServico({ ...dados, arquivos: [] });
+      repositorios.arquivo.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+        dados.pacientes[0].statusCicloVida = 'DELETION_PENDING';
+        return entrada;
+      });
+
+      await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional))
+        .rejects.toThrow(MENSAGEM_BLOQUEIO);
+      expect(repositorios.arquivo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: 'tenant-1', status: 'pendente' }),
+        expect.objectContaining({ status: 'excluido' })
+      );
+      expect(armazenamento.criarUploadAssinado).not.toHaveBeenCalled();
+    });
+
+    it('nao confirma anexo clinico quando a ficha entrou em eliminacao (recusa antes do storage, R4-688-06)', async () => {
+      const { servico, repositorios, armazenamento } = criarServico({
+        pacientes: fichaEm('DELETION_PENDING'),
+        arquivos: [arquivoFotoPendente()],
+        evolucoesFotograficas: [{ id: 'evolucao-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', consentimentoId: 'consentimento-1' }],
+        consentimentosFotograficos: [{ id: 'consentimento-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', retencaoAte: '2030-01-01' }]
+      });
+      armazenamento.inspecionarObjeto.mockResolvedValueOnce({ tamanhoBytes: JPEG_SINTETICO_VALIDO.length, mimeType: 'image/jpeg', hashConteudo: 'sha256-foto', conteudo: JPEG_SINTETICO_VALIDO });
+
+      await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)).rejects.toThrow(MENSAGEM_BLOQUEIO);
+      expect(repositorios.arquivo.save).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'confirmado' }));
+      expect(repositorios.vinculoFotografico.save).not.toHaveBeenCalled();
+      expect(armazenamento.promoverObjeto).not.toHaveBeenCalled();
+    });
+
+    // ---- Re-revisão R4 (f2f1008a): R4-688-06 a 11 ----
+    const fotoConfirmada = () => ({
+      id: 'arquivo-foto-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', tipo: 'imagem', categoria: 'foto',
+      bucket: 'bucket', chaveObjeto: 'confirmados/tenant-1/paciente-1/imagem/arquivo-foto-1/anterior', mimeType: 'image/jpeg',
+      tamanhoBytes: '10', status: 'confirmado',
+      metadados: { vinculoClinico: { tipo: 'evolucao_fotografica', recursoId: 'evolucao-1' } }
+    });
+    const serieFotografica = {
+      evolucoesFotograficas: [{ id: 'evolucao-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', consentimentoId: 'consentimento-1' }],
+      consentimentosFotograficos: [{ id: 'consentimento-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', retencaoAte: '2099-01-01' }],
+      vinculosFotograficos: [{ tenantId: 'tenant-1', evolucaoFotograficaId: 'evolucao-1', arquivoMidiaId: 'arquivo-foto-1' }]
+    };
+
+    it.each([
+      ['DELETION_PENDING', MENSAGEM_BLOQUEIO],
+      ['DELETED', 'Paciente nao encontrado.']
+    ])('R4-688-06: ficha ja em %s nao promove nem regrava o objeto clinico', async (status, mensagem) => {
+      const { servico, repositorios, armazenamento } = criarServico({
+        pacientes: fichaEm(status), arquivos: [arquivoFotoPendente()], ...serieFotografica, vinculosFotograficos: []
+      });
+
+      await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)).rejects.toThrow(mensagem);
+      expect(armazenamento.promoverObjeto).not.toHaveBeenCalled();
+      expect(armazenamento.substituirObjeto).not.toHaveBeenCalled();
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-06: ficha entra em eliminacao depois da promocao: nao regrava a imagem e apaga so a copia da tentativa', async () => {
+      const comExif = Buffer.concat([
+        Buffer.from([0xff, 0xd8]), Buffer.from([0xff, 0xe1, 0x00, 0x10]),
+        Buffer.from('Exif\0\0GPS FALSO', 'ascii').subarray(0, 14), JPEG_SINTETICO_VALIDO.subarray(2)
+      ]);
+      const dados = { pacientes: fichaEm('ACTIVE'), arquivos: [arquivoFotoPendente()], ...serieFotografica, vinculosFotograficos: [] };
+      const { servico, repositorios, armazenamento } = criarServico(dados);
+      armazenamento.inspecionarObjeto.mockImplementationOnce(async () => {
+        dados.pacientes[0].statusCicloVida = 'DELETION_PENDING';
+        return { tamanhoBytes: comExif.length, mimeType: 'image/jpeg', hashConteudo: 'sha256-exif', conteudo: comExif };
+      });
+
+      await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)).rejects.toThrow(MENSAGEM_BLOQUEIO);
+      expect(armazenamento.substituirObjeto).not.toHaveBeenCalled();
+      const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
+      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', destino);
+      expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', 'pendentes/foto');
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-08: ficha eliminada (DELETED) depois da reserva: 404 uniforme, sem alterar a midia nem emitir URL', async () => {
+      const dados = contexto('ACTIVE');
+      const { servico, repositorios, armazenamento } = criarServico({ ...dados, arquivos: [] });
+      repositorios.arquivo.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+        dados.pacientes[0].statusCicloVida = 'DELETED';
+        return entrada;
+      });
+
+      await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional))
+        .rejects.toThrow('Paciente nao encontrado.');
+      expect(repositorios.arquivo.update).not.toHaveBeenCalled();
+      expect(armazenamento.criarUploadAssinado).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-08: o descarte da reserva relê a ficha sob FOR SHARE na mesma transação', async () => {
+      const dados = contexto('ACTIVE');
+      const { servico, repositorios } = criarServico({ ...dados, arquivos: [] });
+      repositorios.arquivo.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+        dados.pacientes[0].statusCicloVida = 'DELETION_PENDING';
+        return entrada;
+      });
+
+      await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional)).rejects.toThrow(MENSAGEM_BLOQUEIO);
+      const ultimaLeitura = repositorios.paciente.findOne.mock.calls.at(-1)?.[0] as { lock?: unknown };
+      expect(ultimaLeitura.lock).toEqual({ mode: 'pessimistic_read' });
+      expect(repositorios.paciente.findOne.mock.invocationCallOrder.at(-1)).toBeLessThan(repositorios.arquivo.update.mock.invocationCallOrder[0]);
+    });
+
+    it.each(['confirmar', 'baixar'])('R4-688-09: %s anexo clinico ja confirmado de ficha DELETED responde 404', async (acao) => {
+      const { servico, armazenamento } = criarServico({ pacientes: fichaEm('DELETED'), arquivos: [fotoConfirmada()], ...serieFotografica });
+      const executar = acao === 'confirmar'
+        ? servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)
+        : servico.gerarAcessoArquivoMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin);
+      await expect(executar).rejects.toThrow('Paciente nao encontrado.');
+      expect(armazenamento.criarDownloadAssinado).not.toHaveBeenCalled();
+    });
+
+    it.each(['confirmar', 'baixar'])('R4-688-09: %s anexo clinico confirmado continua em DELETION_PENDING (leitura)', async (acao) => {
+      const { servico, armazenamento } = criarServico({ pacientes: fichaEm('DELETION_PENDING'), arquivos: [fotoConfirmada()], ...serieFotografica });
+      const executar = acao === 'confirmar'
+        ? servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)
+        : servico.gerarAcessoArquivoMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin);
+      await expect(executar).resolves.toBeDefined();
+      if (acao === 'baixar') expect(armazenamento.criarDownloadAssinado).toHaveBeenCalled();
+    });
+
+    it('R4-688-09: listagem omite foto clinica de ficha DELETED', async () => {
+      const { servico } = criarServico({ pacientes: fichaEm('DELETED'), arquivos: [fotoConfirmada()], ...serieFotografica });
+      await expect(servico.listarArquivosMidia('tenant-1', usuarioSuperAdmin)).resolves.toEqual([]);
+    });
+
+    it('R4-688-10: carteira reatribuida antes da trava da ficha: 404 sem reservar', async () => {
+      const dados = contexto('ACTIVE');
+      const { servico, repositorios, armazenamento } = criarServico({ ...dados, arquivos: [] });
+      const original = repositorios.paciente.findOne.getMockImplementation()!;
+      repositorios.paciente.findOne.mockImplementationOnce(async (opcoes) => {
+        const resultado = await original(opcoes);
+        dados.pacientes[0].profissionalResponsavelId = 'profissional-2';
+        return resultado;
+      });
+
+      await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional))
+        .rejects.toThrow('Paciente nao encontrado.');
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+      expect(armazenamento.criarUploadAssinado).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-10: ficha arquivada antes da trava: 404 sem reservar', async () => {
+      const dados = contexto('ACTIVE');
+      const { servico, repositorios } = criarServico({ ...dados, arquivos: [] });
+      const original = repositorios.paciente.findOne.getMockImplementation()!;
+      repositorios.paciente.findOne.mockImplementationOnce(async (opcoes) => {
+        const resultado = await original(opcoes);
+        (dados.pacientes[0] as Record<string, unknown>).arquivadoEm = new Date();
+        return resultado;
+      });
+
+      await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional))
+        .rejects.toThrow('Paciente nao encontrado.');
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-11: outra chamada confirmou antes: a tentativa apaga so a propria copia, nunca a publicada', async () => {
+      const arquivo = {
+        id: 'arquivo-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', tipo: 'documento', bucket: 'bucket',
+        chaveObjeto: 'pendentes/doc', mimeType: 'application/pdf', tamanhoBytes: '0', status: 'pendente', metadados: {}
+      };
+      const { servico, armazenamento } = criarServico({ pacientes, arquivos: [arquivo] });
+      const chaveVencedora = 'confirmados/tenant-1/paciente-1/documento/arquivo-1/vencedora';
+      armazenamento.inspecionarObjeto.mockImplementationOnce(async () => {
+        Object.assign(arquivo, { status: 'confirmado', chaveObjeto: chaveVencedora });
+        return { tamanhoBytes: 3, mimeType: 'application/pdf', hashConteudo: 'h', conteudo: Buffer.from('%PDF') };
+      });
+
+      await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-1', usuarioPaciente)).resolves.toMatchObject({ status: 'confirmado' });
+      const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
+      expect(destino).not.toBe(chaveVencedora);
+      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', destino);
+      expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', chaveVencedora);
+    });
+
+    it('R4-688-11: recusa tardia de ciclo de vida apaga so a copia da propria tentativa', async () => {
+      const dados = { pacientes: fichaEm('ACTIVE'), arquivos: [arquivoFotoPendente()], ...serieFotografica, vinculosFotograficos: [] };
+      const { servico, armazenamento, antimalware } = criarServico(dados);
+      antimalware.garantirConteudoLimpo.mockImplementationOnce(async () => { dados.pacientes[0].statusCicloVida = 'DELETION_PENDING'; });
+      armazenamento.inspecionarObjeto.mockResolvedValueOnce({ tamanhoBytes: JPEG_SINTETICO_VALIDO.length, mimeType: 'image/jpeg', hashConteudo: 'h', conteudo: JPEG_SINTETICO_VALIDO });
+
+      await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)).rejects.toThrow(MENSAGEM_BLOQUEIO);
+      const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
+      expect(destino).toMatch(/^confirmados\/tenant-1\/paciente-1\/imagem\/arquivo-foto-1\/[0-9a-f-]{36}$/);
+      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', destino);
+    });
+
+    // ---- Segunda re-revisão R4 (467e4516): R4-688-12 a 15 ----
+    const docClinico = (status: 'pendente' | 'confirmado') => ({
+      id: 'arquivo-doc-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', tipo: 'documento', categoria: 'documento',
+      bucket: 'bucket', chaveObjeto: status === 'pendente' ? 'pendentes/doc' : 'confirmados/tenant-1/paciente-1/documento/arquivo-doc-1/anterior',
+      mimeType: 'application/pdf', tamanhoBytes: '3', status,
+      metadados: { vinculoClinico: { tipo: 'documento_emitido', recursoId: 'documento-1' } }
+    });
+    const pdfInspecionado = { tamanhoBytes: 4, mimeType: 'application/pdf', hashConteudo: 'h', conteudo: Buffer.from('%PDF') };
+    const leuComTrava = (repositorio: { findOne: jest.Mock }, modo: string) =>
+      repositorio.findOne.mock.calls.some(([opcoes]) => (opcoes as { lock?: { mode?: string } } | undefined)?.lock?.mode === modo);
+
+    it('R4-688-12: duas confirmacoes leem pendente antes do primeiro commit: a linha travada elege a vencedora', async () => {
+      const arquivo = docClinico('pendente');
+      const { servico, repositorios, armazenamento } = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [arquivo] });
+      armazenamento.inspecionarObjeto.mockResolvedValue(pdfInspecionado);
+      const original = repositorios.arquivo.findOne.getMockImplementation()!;
+      // A primeira confirmação grava na linha compartilhada (o fake de save devolve a entrada; aqui ela persiste).
+      repositorios.arquivo.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => Object.assign(arquivo, entrada));
+      await servico.confirmarUploadMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin);
+      const chaveVencedora = arquivo.chaveObjeto;
+      expect(arquivo.status).toBe('confirmado');
+
+      // A segunda leu a linha antes do commit da primeira: toda leitura sem trava devolve o snapshot pendente;
+      // só a leitura travada (FOR UPDATE) enxerga o estado confirmado.
+      const snapshot = docClinico('pendente');
+      repositorios.arquivo.findOne.mockImplementation(async (opcoes?: { where?: Record<string, unknown> }) =>
+        (opcoes as { lock?: unknown } | undefined)?.lock ? original(opcoes) : { ...snapshot });
+      repositorios.arquivo.save.mockClear();
+      armazenamento.excluirObjeto.mockClear();
+      armazenamento.promoverObjeto.mockClear();
+
+      await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).resolves.toMatchObject({ status: 'confirmado' });
+      const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+      expect(arquivo.chaveObjeto).toBe(chaveVencedora);
+      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', destino);
+      expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', chaveVencedora);
+      expect(leuComTrava(repositorios.arquivo, 'pessimistic_write')).toBe(true);
+    });
+
+    it.each([
+      ['DELETION_PENDING', MENSAGEM_BLOQUEIO],
+      ['DELETED', 'Paciente nao encontrado.']
+    ])('R4-688-13: rota generica nao exclui anexo clinico declarado com a ficha em %s', async (status, mensagem) => {
+      const { servico, repositorios, armazenamento } = criarServico({ pacientes: fichaEm(status), arquivos: [docClinico('confirmado')] });
+
+      await expect(servico.excluirArquivoMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow(mensagem);
+      expect(armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-13: rota generica nao exclui foto com vinculo persistido (sem metadado) com a ficha em eliminacao', async () => {
+      const foto = { ...fotoConfirmada(), metadados: {} };
+      const { servico, repositorios, armazenamento } = criarServico({ pacientes: fichaEm('DELETION_PENDING'), arquivos: [foto], ...serieFotografica });
+
+      await expect(servico.excluirArquivoMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)).rejects.toThrow(MENSAGEM_BLOQUEIO);
+      expect(armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-13: rota generica aplica a restricao de foto clinica (serie excluida: 404 sem storage)', async () => {
+      const serie = { ...serieFotografica, evolucoesFotograficas: [] };
+      const { servico, armazenamento } = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [fotoConfirmada()], ...serie });
+
+      await expect(servico.excluirArquivoMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)).rejects.toThrow('Serie fotografica nao encontrada.');
+      expect(armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-13: anexo clinico com ficha ativa: relê a ficha FOR SHARE antes do storage e marca excluido', async () => {
+      const { servico, repositorios, armazenamento } = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [docClinico('confirmado')] });
+
+      await servico.excluirArquivoMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin);
+      expect(leuComTrava(repositorios.paciente, 'pessimistic_read')).toBe(true);
+      const primeiraTrava = repositorios.paciente.findOne.mock.calls.findIndex(([o]) => (o as { lock?: unknown } | undefined)?.lock);
+      expect(repositorios.paciente.findOne.mock.invocationCallOrder[primeiraTrava])
+        .toBeLessThan(armazenamento.excluirObjetoVerificado.mock.invocationCallOrder[0]);
+      expect(repositorios.arquivo.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'excluido' }));
+    });
+
+    it('R4-688-13: ficha eliminada depois da remocao do objeto: 404 sem gravar na ficha eliminada', async () => {
+      const dados = { pacientes: fichaEm('ACTIVE'), arquivos: [docClinico('confirmado')] };
+      const { servico, repositorios, armazenamento } = criarServico(dados);
+      armazenamento.excluirObjetoVerificado.mockImplementationOnce(async () => { dados.pacientes[0].statusCicloVida = 'DELETED'; });
+
+      await expect(servico.excluirArquivoMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow('Paciente nao encontrado.');
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-13: ficha em eliminacao depois da remocao do objeto: registra a exclusao ja decidida', async () => {
+      const dados = { pacientes: fichaEm('ACTIVE'), arquivos: [docClinico('confirmado')] };
+      const { servico, repositorios, armazenamento } = criarServico(dados);
+      armazenamento.excluirObjetoVerificado.mockImplementationOnce(async () => { dados.pacientes[0].statusCicloVida = 'DELETION_PENDING'; });
+
+      await servico.excluirArquivoMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin);
+      expect(repositorios.arquivo.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'excluido' }));
+      expect(leuComTrava(repositorios.arquivo, 'pessimistic_write')).toBe(true);
+    });
+
+    it.each([
+      ['DELETED', usuarioSuperAdmin, 0],
+      ['DELETED', usuarioPaciente, 0],
+      ['DELETION_PENDING', usuarioSuperAdmin, 1],
+      ['ACTIVE', usuarioPaciente, 1]
+    ])('R4-688-14: listagem de anexo clinico declarado (documento) com a ficha em %s', async (status, usuario, quantidade) => {
+      const { servico } = criarServico({ pacientes: fichaEm(status), arquivos: [docClinico('confirmado')] });
+      await expect(servico.listarArquivosMidia('tenant-1', usuario)).resolves.toHaveLength(quantidade);
+    });
+
+    it('R4-688-15: falha comum depois da ficha virar DELETED: apaga so a copia da tentativa e preserva a reserva', async () => {
+      const dados = { pacientes: fichaEm('ACTIVE'), arquivos: [docClinico('pendente')] };
+      const { servico, repositorios, armazenamento, antimalware } = criarServico(dados);
+      armazenamento.inspecionarObjeto.mockResolvedValueOnce(pdfInspecionado);
+      antimalware.garantirConteudoLimpo.mockImplementationOnce(async () => {
+        dados.pacientes[0].statusCicloVida = 'DELETED';
+        throw new Error('Conteudo rejeitado pela inspecao antimalware.');
+      });
+
+      await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow('Conteudo rejeitado');
+      const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
+      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', destino);
+      expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', 'pendentes/doc');
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+      expect(dados.arquivos[0].status).toBe('pendente');
+    });
+
+    it('R4-688-15: falha comum enquanto outra confirmacao venceu: nao apaga o pendente nem rebaixa a vencedora', async () => {
+      const arquivo = docClinico('pendente');
+      const { servico, repositorios, armazenamento, antimalware } = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [arquivo] });
+      const chaveVencedora = 'confirmados/tenant-1/paciente-1/documento/arquivo-doc-1/vencedora';
+      armazenamento.inspecionarObjeto.mockResolvedValueOnce(pdfInspecionado);
+      antimalware.garantirConteudoLimpo.mockImplementationOnce(async () => {
+        Object.assign(arquivo, { status: 'confirmado', chaveObjeto: chaveVencedora });
+        throw new Error('Conteudo rejeitado pela inspecao antimalware.');
+      });
+
+      await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow('Conteudo rejeitado');
+      expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', 'pendentes/doc');
+      expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', chaveVencedora);
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+      expect(arquivo.status).toBe('confirmado');
+    });
+
+    it('R4-688-15: falha comum com a ficha em eliminacao: descarte protetivo relê a ficha sob trava e transiciona a reserva', async () => {
+      const dados = { pacientes: fichaEm('ACTIVE'), arquivos: [docClinico('pendente')] };
+      const { servico, repositorios, armazenamento, antimalware } = criarServico(dados);
+      armazenamento.inspecionarObjeto.mockResolvedValueOnce(pdfInspecionado);
+      antimalware.garantirConteudoLimpo.mockImplementationOnce(async () => {
+        dados.pacientes[0].statusCicloVida = 'DELETION_PENDING';
+        repositorios.paciente.findOne.mockClear();
+        throw new Error('Conteudo rejeitado pela inspecao antimalware.');
+      });
+
+      await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow('Conteudo rejeitado');
+      expect(leuComTrava(repositorios.paciente, 'pessimistic_read')).toBe(true);
+      expect(leuComTrava(repositorios.arquivo, 'pessimistic_write')).toBe(true);
+      expect(repositorios.arquivo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'excluido', metadados: expect.objectContaining({ motivoRejeicao: 'antimalware' }) })
+      );
+      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', 'pendentes/doc');
+      const chaves = armazenamento.excluirObjeto.mock.calls.map((chamada) => (chamada as unknown[])[1]);
+      const ordemCopia = chaves.findIndex((chave) => chave !== 'pendentes/doc');
+      const ordemPendente = chaves.indexOf('pendentes/doc');
+      expect(ordemCopia).toBeLessThan(ordemPendente);
+    });
+
+    // ---- Terceira re-revisão R4 (e93a12f4): R4-688-16 e 17 ----
+    it('R4-688-16: confirmacao troca a chave antes do storage da exclusao: 409 sem rebaixar a vencedora', async () => {
+      const arquivo = docClinico('pendente');
+      const { servico, repositorios, armazenamento } = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [arquivo] });
+      const chaveVencedora = 'confirmados/tenant-1/paciente-1/documento/arquivo-doc-1/vencedora';
+      armazenamento.excluirObjetoVerificado.mockImplementationOnce(async () => {
+        Object.assign(arquivo, { status: 'confirmado', chaveObjeto: chaveVencedora });
+      });
+
+      await expect(servico.excluirArquivoMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow(ConflictException);
+      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', 'pendentes/doc');
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+      expect(arquivo).toMatchObject({ status: 'confirmado', chaveObjeto: chaveVencedora });
+    });
+
+    it('R4-688-16: a decisao usa a chave lida sob FOR UPDATE, com o lock liberado antes do storage', async () => {
+      const { servico, repositorios, armazenamento } = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [docClinico('confirmado')] });
+
+      await servico.excluirArquivoMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin);
+      const travas = repositorios.arquivo.findOne.mock.calls
+        .map((chamada, indice) => ({ chamada: chamada[0] as { lock?: { mode?: string } } | undefined, ordem: repositorios.arquivo.findOne.mock.invocationCallOrder[indice] }))
+        .filter(({ chamada }) => chamada?.lock?.mode === 'pessimistic_write');
+      expect(travas.length).toBeGreaterThanOrEqual(2);
+      expect(travas[0].ordem).toBeLessThan(armazenamento.excluirObjetoVerificado.mock.invocationCallOrder[0]);
+      expect(repositorios.arquivo.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'excluido' }));
+    });
+
+    it('R4-688-16: reserva ja descartada pela compensacao da confirmacao (mesma chave): sucesso sem regravar', async () => {
+      const arquivo = docClinico('pendente');
+      const { servico, repositorios, armazenamento } = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [arquivo] });
+      armazenamento.excluirObjetoVerificado.mockImplementationOnce(async () => { Object.assign(arquivo, { status: 'excluido' }); });
+
+      await expect(servico.excluirArquivoMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).resolves.toBeUndefined();
+      expect(repositorios.arquivo.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['DELETED', 'Paciente nao encontrado.'],
+      ['DELETION_PENDING', null]
+    ])('R4-688-17: exclusao repetida de anexo clinico ja excluido com a ficha em %s', async (status, mensagem) => {
+      const { servico, armazenamento } = criarServico({ pacientes: fichaEm(status), arquivos: [{ ...docClinico('confirmado'), status: 'excluido' }] });
+      const execucao = servico.excluirArquivoMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin);
+      if (mensagem) await expect(execucao).rejects.toThrow(mensagem);
+      else await expect(execucao).resolves.toBeUndefined();
+      expect(armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+    });
+
+    it.each(['excluir', 'baixar', 'confirmar'])('R4-688-17: %s foto de serie excluida em ficha DELETED responde o 404 uniforme', async (acao) => {
+      const serie = { ...serieFotografica, evolucoesFotograficas: [] };
+      const { servico, armazenamento } = criarServico({ pacientes: fichaEm('DELETED'), arquivos: [fotoConfirmada()], ...serie });
+      const execucao = acao === 'excluir'
+        ? servico.excluirArquivoMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)
+        : acao === 'baixar'
+          ? servico.gerarAcessoArquivoMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)
+          : servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin);
+      await expect(execucao).rejects.toThrow('Paciente nao encontrado.');
+      expect(armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+      expect(armazenamento.criarDownloadAssinado).not.toHaveBeenCalled();
+    });
+
+    it('upload sem vinculo clinico segue o fluxo atual', async () => {
+      const { servico, armazenamento } = criarServico({ pacientes: fichaEm('DELETION_PENDING') });
+
+      await servico.solicitarUploadMidia(
+        'tenant-1',
+        { pacienteId: 'paciente-1', tipo: 'documento', mimeType: 'application/pdf', tamanhoBytes: 1024 } as never,
+        usuarioPaciente
+      );
+
+      expect(armazenamento.criarUploadAssinado).toHaveBeenCalled();
+    });
   });
 });

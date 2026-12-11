@@ -2,15 +2,14 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { EntityManager, In, IsNull } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
-import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { numeroDecimal, situacaoFaixa, type ResultadoMarcador, type SituacaoFaixa } from '../dominio/resultado-exame-laboratorial';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { garantirEscopoPaciente } from './escopo-paciente';
 import { CriarColetaExameLaboratorialDto } from './dtos';
 import { resolverConsultaOpcional } from './vinculo-consulta';
 import { ColetaExameLaboratorialOrm } from '../infraestrutura/coleta-exame-laboratorial.orm';
 import { MarcadorExameLaboratorialOrm } from '../infraestrutura/marcador-exame-laboratorial.orm';
 import { CatalogoMarcadorExameOrm } from '../infraestrutura/catalogo-marcador-exame.orm';
-import { PacienteOrm } from '../infraestrutura/paciente.orm';
 
 type DefinicaoCatalogo = { nome: string; unidade?: string; limiteInferior?: string; limiteSuperior?: string };
 export type ColetaExameLaboratorialResposta = {
@@ -25,7 +24,7 @@ export class ServicoExamesLaboratoriais {
   async criar(tenantId: string, pacienteId: string, dados: CriarColetaExameLaboratorialDto, usuario: UsuarioAutenticado): Promise<ColetaExameLaboratorialResposta> {
     this.garantirTenantDaCredencial(tenantId, usuario);
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteAcessivel(gerenciador, tenantId, pacienteId, usuario);
+      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       const consultaId = await resolverConsultaOpcional(gerenciador, tenantId, pacienteId, dados.consultaId);
       const marcadoresPreparados = await Promise.all(dados.marcadores.map((marcador) =>
         this.prepararMarcador(gerenciador, tenantId, marcador)
@@ -50,7 +49,7 @@ export class ServicoExamesLaboratoriais {
   async listar(tenantId: string, pacienteId: string, usuario: UsuarioAutenticado): Promise<ColetaExameLaboratorialResposta[]> {
     this.garantirTenantDaCredencial(tenantId, usuario);
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteAcessivel(gerenciador, tenantId, pacienteId, usuario);
+      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario);
       const coletas = await gerenciador.getRepository(ColetaExameLaboratorialOrm).find({
         where: { tenantId, pacienteId, excluidaEm: IsNull() }, order: { coletadaEm: 'DESC', criadoEm: 'DESC' }
       });
@@ -62,13 +61,6 @@ export class ServicoExamesLaboratoriais {
     });
   }
 
-  private async garantirPacienteAcessivel(gerenciador: EntityManager, tenantId: string, pacienteId: string, usuario: UsuarioAutenticado) {
-    const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: { id: pacienteId, tenantId, arquivadoEm: IsNull(), ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) }
-    });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-  }
 
   private garantirTenantDaCredencial(tenantId: string, usuario: UsuarioAutenticado) {
     if (tenantId !== usuario.tenantId) throw new ForbiddenException('Tenant nao corresponde a credencial.');

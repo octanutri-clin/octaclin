@@ -21,7 +21,7 @@ describe('ServicoExamesLaboratoriais', () => {
     const repositorios = { coleta: criarRepositorio('coleta'), marcador: criarRepositorio('marcador') };
     const gerenciador = {
       getRepository: jest.fn((entidade: { name: string }) => {
-        if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1' })) };
+        if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1', statusCicloVida: 'ACTIVE' })) };
         if (entidade === ColetaExameLaboratorialOrm) return repositorios.coleta;
         if (entidade === MarcadorExameLaboratorialOrm) return repositorios.marcador;
         throw new Error('Repositorio nao mapeado');
@@ -61,7 +61,7 @@ describe('ServicoExamesLaboratoriais', () => {
       const consultaCatalogo = jest.fn(async () => entradaCatalogo);
       const gerenciador = {
         getRepository: jest.fn((entidade: { name: string }) => {
-          if (entidade === PacienteOrm) return { findOne: jest.fn(async () => pacienteAcessivel ? { id: 'paciente-1' } : null) };
+          if (entidade === PacienteOrm) return { findOne: jest.fn(async () => pacienteAcessivel ? { id: 'paciente-1', statusCicloVida: 'ACTIVE' } : null) };
           if (entidade === ColetaExameLaboratorialOrm) return repositorioColetas;
           if (entidade === MarcadorExameLaboratorialOrm) return repositorioMarcadores;
           if (entidade.name === 'CatalogoMarcadorExameOrm') return { findOne: consultaCatalogo };
@@ -172,7 +172,7 @@ describe('ServicoExamesLaboratoriais', () => {
       const repositorios = { coleta: criarRepositorio('coleta'), marcador: criarRepositorio('marcador') };
       const gerenciador = {
         getRepository: jest.fn((entidade: unknown) => {
-          if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1' })) };
+          if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1', statusCicloVida: 'ACTIVE' })) };
           if (entidade === ColetaExameLaboratorialOrm) return repositorios.coleta;
           if (entidade === MarcadorExameLaboratorialOrm) return repositorios.marcador;
           if (entidade === AgendaConsultaOrm) return { findOne: jest.fn(async ({ where }: any) => agenda.find((c) => c.id === where.id && c.tenantId === where.tenantId && c.pacienteId === where.pacienteId) ?? null) };
