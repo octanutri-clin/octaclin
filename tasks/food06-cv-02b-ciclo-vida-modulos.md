@@ -14,8 +14,8 @@ A lista da CV-02b é grande. Para manter PRs pequenas e revisáveis, ela sai em 
 
 | Lote | Escopo | Estado |
 | --- | --- | --- |
-| **1 (esta PR)** | Prontuário clínico do módulo pacientes: documentos clínicos, exames, condutas, fotos e consentimento fotográfico | Em revisão |
-| 2 | Agenda sobre consultas já existentes (reagendar, cancelar, atualizar, financeiro, follow-ups) | Próximo |
+| 1 (#688) | Prontuário clínico do módulo pacientes: documentos clínicos, exames, condutas, fotos e consentimento fotográfico | Mergeado |
+| 2 (#691) | Agenda sobre consultas já existentes (reagendar, cancelar, atualizar, financeiro, follow-ups). Detalhes em [`food06-cv-02b-lote2-agenda.md`](food06-cv-02b-lote2-agenda.md) | Em revisão |
 | 3 | Comunicações manuais, notificações internas, compartilhamento de receitas, dashboard clínico | Depois |
 | 4 | Portal legado (perfil, check-in, exportação própria) | Depois |
 
