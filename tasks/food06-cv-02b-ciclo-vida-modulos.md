@@ -46,14 +46,15 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
 | Fotos | `listar` | `solicitarUpload`, `excluir` |
 | Consentimento fotográfico | `listar`, **`revogar`** | `registrar` |
 
-### Pontos que pedem ratificação do proprietário
+### Decisões do proprietário (2026-12-11, ratificadas)
 
-- **Revogar consentimento fotográfico continua em `DELETION_PENDING`.** Revogar reduz o tratamento, como revogar um
-  vínculo de representação (CV-B, decisão de 2026-12-09) e como desativar a conta de acesso (CV-02a). É também
-  direito do titular (LGPD, art. 8º, §5º). Em `DELETED` dá 404, como o resto.
-- **Excluir série fotográfica é bloqueado em `DELETION_PENDING`**, seguindo a regra literal "toda escrita". A
-  eliminação vai tratar as fotos. Uma exclusão concorrente apagaria objetos do storage fora da transação da
-  eliminação.
+- **Revogar consentimento fotográfico continua em `DELETION_PENDING`.** Revogar não apaga dados, só impede novas
+  fotos. Reduz o tratamento, como revogar um vínculo de representação (CV-B, decisão de 2026-12-09) e como desativar
+  a conta de acesso (CV-02a). É também direito do titular (LGPD, art. 8º, §5º). Em `DELETED` dá 404, como o resto.
+- **Excluir série fotográfica é bloqueado em `DELETION_PENDING`**, pela regra "toda escrita". Há três motivos:
+  - a ficha pendente pode terminar em `RETENTION_HELD`, e apagar as fotos antes quebraria uma retenção obrigatória;
+  - uma exclusão concorrente apagaria objetos do storage fora da transação da eliminação;
+  - a própria eliminação já trata as fotos.
 
 ### Detalhes
 
