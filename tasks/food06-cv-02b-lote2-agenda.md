@@ -100,6 +100,30 @@ cancelamento do Professional travava consulta → ficha.
   - consulta que ganhou outro vínculo entre a leitura e o lock: só segue se o vínculo é o mesmo id.
   Ficha `DELETED` nunca adota, o que preserva a exclusividade da compensação (R4-691-10). Consulta fora do escopo
   continua na rejeição existente (falha, token preservado). Consulta com o vínculo segue aplicada como antes.
+- **Cancelamento sem marcador (R4-691-16).** O Google pode devolver o evento excluído só com `id` e `status:
+  cancelled`, sem `extendedProperties.private.octaclinConsultaId`. Antes, esse item ia para o fluxo de bloqueio
+  externo, terminava sem erro e o token avançava com a consulta ainda agendada. Agora o cancelamento sem marcador
+  procura, no mesmo tenant e profissional: a consulta já vinculada a esse id; senão, só para id no formato do
+  OctaClin (`octaclin` + 64 hex), a consulta aberta e sem vínculo cujo id determinístico é esse. Achou: segue o
+  fluxo de evento de consulta (adoção com finalidade `cancelamento`, quando sem vínculo, e cancelamento de sistema).
+  Não achou: continua como bloqueio externo.
+- **Consulta encerrada (R4-691-17).** Consulta cancelada localmente antes do vínculo deixa o evento ativo no
+  Google. A adoção gravava o vínculo e a remarcação de sistema lançava 400, preservando o token a cada rodada.
+  Agora:
+  - evento ativo de consulta encerrada (cancelada, concluída, falta), vinculada ou não, é inaplicável: nada é
+    adotado nem aplicado, e o token avança;
+  - a adoção recusa consulta encerrada (verificado também sob o lock);
+  - remarcação e cancelamento **vindos do Google** para consulta encerrada devolvem a consulta sem gravar, em vez de
+    400. Quem remarca ou cancela pelo OctaClin continua recebendo 400.
+  O evento ativo que sobra no Google para consulta cancelada é o mesmo resíduo da limpeza de eventos (CV-04).
+- **Avisos com o estado atual (R4-691-15).** A sincronização pode adotar o evento e remarcar enquanto o `POST` da
+  criação está em voo. A confirmação de agendamento usava o contexto montado antes do Google. Agora:
+  - criação: a consulta é relida depois do Google; consulta ausente ou encerrada não recebe confirmação
+    (`consulta_encerrada`); senão, horário e texto vêm do estado atual (contatos informados na criação mantidos);
+  - reprocessamento: a consulta é relida depois do Google; o aviso só sai se a situação ainda é a tratada
+    (cancelada para aviso de cancelamento; aberta para agendamento), com o horário atual; os resultados de
+    notificação usados como base são os atuais, preservando os de quem mudou a consulta no meio.
+  Resta a janela entre essa releitura e o disparo, sem lock durante o envio (mesma natureza da opção C).
   **Janela residual:** evento com o nome do paciente
   pode permanecer no Google de ficha em eliminação até essa limpeza; a eliminação de hoje já não remove nem os
   eventos vinculados. **Coordenação durável entre adoção e compensação fica para a CV-04 (decisão do
@@ -163,6 +187,19 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da quinta re-revisão R4 da #691 (2026-12-11, R4-691-15 a 17)
+
+- 11 testes vistos falhando antes da correção: 4 de aviso com estado atual (criação remarcada e cancelada durante o
+  `POST`; reprocessamento remarcado e cancelado durante o Google), 3 de consulta encerrada na agenda (adoção,
+  remarcação e cancelamento vindos do Google) e 4 na sincronização (cancelamento sem marcador vinculado e sem
+  vínculo; evento ativo de consulta cancelada sem vínculo em duas rodadas e vinculada).
+- Controles que já passavam: reprocessamento sem mudança concorrente mantém o aviso; chamadores humanos seguem com
+  400 para consulta encerrada; cancelamento sem marcador de outro profissional não é correlacionado; bloqueio
+  externo cancelado continua no fluxo de bloqueio.
+- Agenda e operações: 379/379.
+- Backend completo: 6144 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
 
 ### Correções da quarta re-revisão R4 da #691 (2026-12-11, R4-691-14)
 

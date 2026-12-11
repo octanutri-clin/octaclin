@@ -680,6 +680,40 @@ describe('ServicoAgenda', () => {
     expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
   });
 
+  it('R4-691-15: remarcação importada antes do retorno do POST é a que vai na confirmação', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    googleCalendar.criarEvento.mockImplementationOnce(async () => {
+      const gravada = (await repositorios.consulta.findOne({})) as Record<string, unknown>;
+      await repositorios.consulta.save({ ...gravada, status: 'reagendada',
+        inicioEm: new Date('2026-07-22T16:00:00.000Z'), fimEm: new Date('2026-07-22T17:00:00.000Z') });
+      return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true, emailContato: 'sintetico@example.invalid' },
+      usuarioColaborador);
+    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalled();
+    for (const chamada of comunicacoes.dispararMensagemSistema.mock.calls) {
+      const entrada = chamada[1] as unknown as { payload: Record<string, unknown> };
+      expect(entrada.payload.consultaInicioEm).toBe('2026-07-22T16:00:00.000Z');
+      expect(JSON.stringify(entrada.payload)).not.toContain('2026-07-22T12:00:00.000Z');
+    }
+  });
+
+  it('R4-691-15: consulta cancelada antes do retorno do POST não recebe confirmação de agendamento', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    googleCalendar.criarEvento.mockImplementationOnce(async () => {
+      const gravada = (await repositorios.consulta.findOne({})) as Record<string, unknown>;
+      await repositorios.consulta.save({ ...gravada, status: 'cancelada' });
+      return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true, emailContato: 'sintetico@example.invalid' },
+      usuarioColaborador);
+    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+  });
+
   it('CV-02a (R4-684-06, opção C; R4-691-10): eliminação confirmada durante as notificações descarta o resultado e remove o evento criado', async () => {
     const paciente = pacienteSintetico('ACTIVE');
     const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
@@ -1397,6 +1431,83 @@ describe('ServicoAgenda', () => {
             montado.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-outro', 'primary', 'escrita')
           ).resolves.toBe(false);
           expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+        });
+      });
+
+      describe('R4-691-15: avisos usam o estado atual da consulta depois do Google', () => {
+        const falhaEmail = { email: { status: 'falhou', erro: 'falha sintetica' } };
+
+        it('reprocessar: remarcação importada durante o Google é a que vai no aviso', async () => {
+          const montado = cenario('ACTIVE', consultaFixture({ notificacoes: falhaEmail }));
+          montado.googleCalendar.atualizarEvento.mockImplementationOnce(async () => {
+            await montado.repositorios.consulta.save({ ...montado.consulta, status: 'reagendada',
+              inicioEm: new Date('2026-07-22T16:00:00.000Z'), fimEm: new Date('2026-07-22T17:00:00.000Z') });
+            return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event' };
+          });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalled();
+          for (const chamada of montado.comunicacoes.dispararMensagemSistema.mock.calls) {
+            const entrada = chamada[1] as unknown as { payload: Record<string, unknown> };
+            expect(entrada.payload.consultaInicioEm).toBe('2026-07-22T16:00:00.000Z');
+          }
+        });
+
+        it('reprocessar: consulta cancelada durante o Google não recebe confirmação de agendamento', async () => {
+          const montado = cenario('ACTIVE', consultaFixture({ notificacoes: falhaEmail }));
+          montado.googleCalendar.atualizarEvento.mockImplementationOnce(async () => {
+            await montado.repositorios.consulta.save({ ...montado.consulta, status: 'cancelada' });
+            return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event' };
+          });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        });
+
+        it('reprocessar sem mudança concorrente mantém o aviso (controle)', async () => {
+          const montado = cenario('ACTIVE', consultaFixture({ notificacoes: falhaEmail }));
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+          expect(entrada.payload.consultaInicioEm).toBe('2026-07-22T12:00:00.000Z');
+        });
+      });
+
+      describe('R4-691-17: consulta encerrada não prende a sincronização', () => {
+        it('adoção recusa consulta encerrada sem vínculo, para remarcar ou cancelar', async () => {
+          for (const status of ['cancelada', 'concluida', 'falta']) {
+            for (const finalidade of ['escrita', 'cancelamento'] as const) {
+              const montado = cenario('ACTIVE', consultaFixture({ status, googleCalendarId: undefined, googleEventId: undefined }));
+              await expect(
+                montado.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-proprio', 'primary', finalidade)
+              ).resolves.toBe(false);
+              expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+            }
+          }
+        });
+
+        it('remarcação vinda do Google para consulta encerrada é inaplicável, sem erro e sem gravar', async () => {
+          const montado = cenario('ACTIVE', consultaFixture({ status: 'cancelada' }));
+          await expect(
+            montado.servico.remarcarConsultaComoSistema('tenant-1', 'consulta-1',
+              { inicioEm: '2026-07-22T16:00:00.000Z', fimEm: '2026-07-22T17:00:00.000Z' }, 'profissional-1', 'event-1')
+          ).resolves.toBeDefined();
+          expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+          expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
+        });
+
+        it('cancelamento vindo do Google para consulta concluída é inaplicável, sem erro e sem gravar', async () => {
+          const montado = cenario('ACTIVE', consultaFixture({ status: 'concluida' }));
+          await expect(
+            montado.servico.cancelarConsultaComoSistema('tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'profissional-1', 'event-1')
+          ).resolves.toBeDefined();
+          expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+        });
+
+        it('chamadores humanos continuam recebendo 400 para consulta encerrada (controle)', async () => {
+          const remarcar = cenario('ACTIVE', consultaFixture({ status: 'cancelada' }));
+          await expect(remarcar.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador))
+            .rejects.toBeInstanceOf(BadRequestException);
+          const cancelar = cenario('ACTIVE', consultaFixture({ status: 'concluida' }));
+          await expect(cancelar.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador))
+            .rejects.toBeInstanceOf(BadRequestException);
         });
       });
 

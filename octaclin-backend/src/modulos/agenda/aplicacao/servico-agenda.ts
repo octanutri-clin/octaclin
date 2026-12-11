@@ -63,7 +63,7 @@ const MENSAGEM_CONFLITO_HORARIO = 'Ja existe consulta agendada neste horario par
 const STATUS_CONSULTA_ATIVOS: StatusAgendaConsulta[] = ['agendada', 'reagendada'];
 /** PB-19 (Fase 277): teto de ocorrencias por serie, independente do criterio de termino escolhido. */
 const MAX_OCORRENCIAS_RECORRENCIA = 52;
-const STATUS_CONSULTA_TERMINAIS: StatusAgendaConsulta[] = ['concluida', 'falta', 'cancelada'];
+export const STATUS_CONSULTA_TERMINAIS: StatusAgendaConsulta[] = ['concluida', 'falta', 'cancelada'];
 
 interface ContextoConsultaCriada {
   consulta: AgendaConsultaOrm;
@@ -360,12 +360,17 @@ export class ServicoAgenda {
       await this.compensarEventoGoogleCriado(tenantId, contexto.consulta, google, credenciais);
       return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
     }
+    // R4-691-15: a sincronização pode ter adotado o evento e remarcado (ou a consulta pode ter sido cancelada)
+    // enquanto o POST estava em voo. A confirmação usa o estado atual, nunca o contexto montado antes do Google.
+    const contextoAtual = await this.contextoAtualParaConfirmacao(tenantId, contexto);
     const notificacoes: NotificacoesConsultaAgenda =
       dados.enviarNotificacoes === false
         ? { email: { status: 'ignorado', motivo: 'notificacoes_desativadas' }, whatsapp: { status: 'ignorado', motivo: 'notificacoes_desativadas' } }
-        : await this.enviarNotificacoes(tenantId, contexto, EVENTO_CONSULTA_AGENDADA, () =>
-            this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
-          );
+        : !contextoAtual
+          ? { email: { status: 'ignorado', motivo: 'consulta_encerrada' }, whatsapp: { status: 'ignorado', motivo: 'consulta_encerrada' } }
+          : await this.enviarNotificacoes(tenantId, contextoAtual, EVENTO_CONSULTA_AGENDADA, () =>
+              this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
+            );
 
     const { consulta: consultaAtualizada, gravado } =
       await this.atualizarResultadoIntegracoes(tenantId, contexto.consulta.id, google, notificacoes);
@@ -373,6 +378,26 @@ export class ServicoAgenda {
     // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
     if (!gravado) await this.compensarEventoGoogleCriado(tenantId, contexto.consulta, google, credenciais);
     return this.mapearResposta(consultaAtualizada, contexto.pacienteNome, contexto.profissionalNome);
+  }
+
+  /**
+   * R4-691-15: relê a consulta (sem lock) depois das chamadas externas. Consulta ausente ou encerrada não recebe
+   * confirmação de agendamento; senão, horário e texto vêm do estado atual. Os contatos informados na criação
+   * continuam valendo.
+   */
+  private async contextoAtualParaConfirmacao(
+    tenantId: string,
+    contexto: ContextoConsultaCriada
+  ): Promise<ContextoConsultaCriada | undefined> {
+    const atual = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: contexto.consulta.id, tenantId } })
+    );
+    if (!atual || STATUS_CONSULTA_TERMINAIS.includes(atual.status)) return undefined;
+    return {
+      ...contexto,
+      consulta: atual,
+      textoMensagem: this.montarTextoMensagem(contexto.pacienteNome, atual.inicioEm, atual.linkTeleconsulta)
+    };
   }
 
   /**
@@ -743,17 +768,29 @@ export class ServicoAgenda {
       return this.responderSemEfeito(consulta, estadoDepois);
     }
 
-    const notificacoesAtuais = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
-    const contexto = this.contextoDeConsultaExistente(consulta, cancelamento);
-    const notificacoesReprocessadas = await this.reprocessarNotificacoes(
-      tenantId,
-      contexto,
-      cancelamento ? EVENTO_CONSULTA_CANCELADA : EVENTO_CONSULTA_AGENDADA,
-      cancelamento
-        ? { email: notificacoesAtuais.cancelamentoEmail, whatsapp: notificacoesAtuais.cancelamentoWhatsapp }
-        : { email: notificacoesAtuais.email, whatsapp: notificacoesAtuais.whatsapp },
-      podeDespachar
+    // R4-691-15: a consulta é relida depois do Google. O aviso usa o horário atual e só sai se a situação ainda
+    // é a que esta operação tratou (cancelada ↔ cancelamento; aberta ↔ agendamento). Mudou no meio: sem aviso, e
+    // os resultados de notificação gravados por quem mudou são preservados.
+    const atual = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: consulta.id, tenantId } })
     );
+    if (!atual) throw new NotFoundException('Consulta nao encontrada.');
+    const avisoAindaCabe = cancelamento
+      ? atual.status === 'cancelada'
+      : !STATUS_CONSULTA_TERMINAIS.includes(atual.status);
+    const notificacoesAtuais = (atual.notificacoes ?? {}) as NotificacoesConsultaAgenda;
+    const anteriores = cancelamento
+      ? { email: notificacoesAtuais.cancelamentoEmail, whatsapp: notificacoesAtuais.cancelamentoWhatsapp }
+      : { email: notificacoesAtuais.email, whatsapp: notificacoesAtuais.whatsapp };
+    const notificacoesReprocessadas = avisoAindaCabe
+      ? await this.reprocessarNotificacoes(
+          tenantId,
+          this.contextoDeConsultaExistente(atual, cancelamento),
+          cancelamento ? EVENTO_CONSULTA_CANCELADA : EVENTO_CONSULTA_AGENDADA,
+          anteriores,
+          podeDespachar
+        )
+      : (anteriores as { email: ResultadoNotificacaoAgenda; whatsapp: ResultadoNotificacaoAgenda });
     const notificacoes: NotificacoesConsultaAgenda = cancelamento
       ? {
           ...notificacoesAtuais,
@@ -810,6 +847,8 @@ export class ServicoAgenda {
       });
       if (!consulta) return false;
       if (consulta.googleEventId) return consulta.googleEventId === googleEventId;
+      // R4-691-17: consulta encerrada não ganha vínculo novo; o evento é inaplicável e a importação segue.
+      if (STATUS_CONSULTA_TERMINAIS.includes(consulta.status)) return false;
       consulta.googleEventId = googleEventId;
       consulta.googleCalendarId = googleCalendarId;
       await gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
@@ -851,6 +890,9 @@ export class ServicoAgenda {
       if (!atual) return undefined;
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (STATUS_CONSULTA_TERMINAIS.includes(atual.status)) {
+        // R4-691-17: o evento do Google de uma consulta encerrada é inaplicável. Falhar prenderia o sync token
+        // do profissional em laço; quem remarca pelo OctaClin continua recebendo 400.
+        if (!propagarParaGoogle) return atual;
         throw new BadRequestException('Consulta encerrada nao pode ser remarcada.');
       }
       if (
@@ -1104,6 +1146,8 @@ export class ServicoAgenda {
       if (!atual) return undefined;
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) return atual;
+      // R4-691-17: cancelamento vindo do Google para consulta concluída ou com falta é inaplicável, sem falhar.
+      if (origem === 'google' && STATUS_CONSULTA_TERMINAIS.includes(atual.status)) return atual;
       if (STATUS_CONSULTA_TERMINAIS.includes(atual.status)) {
         throw new BadRequestException(
           permitirCancelamentoIdempotente

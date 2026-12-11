@@ -200,6 +200,151 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
     });
   });
 
+  describe('R4-691-16/17: cancelamento sem marcador e consulta encerrada', () => {
+    type Consulta = { id: string; tenantId: string; profissionalId: string; googleEventId: string | null; status: string };
+
+    function casa(consulta: Consulta, where: Record<string, unknown>): boolean {
+      return Object.entries(where).every(([chave, valor]) => {
+        const atual = (consulta as Record<string, unknown>)[chave];
+        const operador = valor as { _type?: string; _value?: unknown; _child?: { _type?: string; _value?: unknown } } | null;
+        if (operador && typeof operador === 'object' && '_type' in operador) {
+          if (operador._type === 'isNull') return atual === null || atual === undefined;
+          if (operador._type === 'in') return (operador._value as unknown[]).includes(atual);
+          if (operador._type === 'not' && operador._value && typeof operador._value === 'object') {
+            const interno = operador._value as { _type?: string; _value?: unknown };
+            if (interno._type === 'in') return !(interno._value as unknown[]).includes(atual);
+          }
+          throw new Error(`operador nao suportado no fake: ${String(operador._type)}`);
+        }
+        return atual === valor;
+      });
+    }
+
+    function montar(consultas: Consulta[], eventos: Array<Record<string, unknown>>) {
+      const deps = construirDependencias();
+      const chamadasSave: any[] = [];
+      const bloqueiosRemovidos: unknown[] = [];
+      deps.googleCalendar.listarEventosAlterados = jest.fn(async () => ({ eventos, proximoSyncToken: 'novo-sync-token' })) as never;
+      deps.executorTenant.executar = jest.fn((_tenantId: string, callback: (gerenciador: any) => any) =>
+        callback({
+          getRepository: (entidade: unknown) => {
+            if (entidade === AgendaConsultaOrm) {
+              return {
+                findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) => consultas.find((c) => casa(c, where)) ?? null),
+                find: jest.fn(async ({ where }: { where: Record<string, unknown> }) => consultas.filter((c) => casa(c, where)))
+              };
+            }
+            if (entidade === AgendaBloqueioExternoOrm) {
+              return {
+                findOne: jest.fn(async () => null),
+                create: jest.fn((dados: any) => dados),
+                save: jest.fn(async (dados: any) => dados),
+                delete: jest.fn(async (criterio: unknown) => {
+                  bloqueiosRemovidos.push(criterio);
+                  return undefined;
+                })
+              };
+            }
+            return {
+              findOne: jest.fn(async () => ({ tenantId: 'tenant-1', profissionalId: 'prof-1', ultimoSyncToken: 'sync-antigo' })),
+              create: jest.fn((dados: any) => dados),
+              save: jest.fn(async (dados: any) => {
+                chamadasSave.push(dados);
+                return dados;
+              }),
+              delete: jest.fn(async () => undefined)
+            };
+          }
+        })
+      );
+      const servico = new ServicoSincronizacaoGoogleCalendar(
+        deps.fonteDados as any,
+        deps.executorTenant as any,
+        deps.servicoConexao as any,
+        deps.googleCalendar as any,
+        deps.servicoAgenda as any
+      );
+      const tokenAvancou = () => chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token');
+      return { deps, servico, tokenAvancou };
+    }
+
+    const consulta = (sobrescrever: Partial<Consulta> = {}): Consulta => ({
+      id: 'consulta-1', tenantId: 'tenant-1', profissionalId: 'prof-1', googleEventId: null, status: 'agendada', ...sobrescrever
+    });
+
+    it('16: cancelado sem marcador de consulta já vinculada é cancelado na agenda', async () => {
+      const { deps, servico, tokenAvancou } = montar(
+        [consulta({ googleEventId: 'evt-vinculado' })],
+        [{ id: 'evt-vinculado', status: 'cancelled' }]
+      );
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
+        'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', 'evt-vinculado'
+      );
+      expect(tokenAvancou()).toBe(true);
+    });
+
+    it('16: cancelado sem marcador com o id determinístico de consulta sem vínculo é adotado e cancelado', async () => {
+      const idProprio = identificadorEventoGoogleDaConsulta('consulta-1');
+      const { deps, servico } = montar(
+        [consulta({ id: 'consulta-outra' }), consulta()],
+        [{ id: idProprio, status: 'cancelled' }]
+      );
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).toHaveBeenCalledWith(
+        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento'
+      );
+      expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
+        'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', idProprio
+      );
+    });
+
+    it('16: consulta de outro profissional não é correlacionada (controle de escopo)', async () => {
+      const idProprio = identificadorEventoGoogleDaConsulta('consulta-1');
+      const { deps, servico, tokenAvancou } = montar(
+        [consulta({ profissionalId: 'prof-outro' })],
+        [{ id: idProprio, status: 'cancelled' }]
+      );
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).not.toHaveBeenCalled();
+      expect(deps.servicoAgenda.cancelarConsultaComoSistema).not.toHaveBeenCalled();
+      expect(tokenAvancou()).toBe(true);
+    });
+
+    it('16: bloqueio externo cancelado continua removido como bloqueio (controle)', async () => {
+      const { deps, servico, tokenAvancou } = montar([consulta()], [{ id: 'evt-externo-qualquer', status: 'cancelled' }]);
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.cancelarConsultaComoSistema).not.toHaveBeenCalled();
+      expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).not.toHaveBeenCalled();
+      expect(tokenAvancou()).toBe(true);
+    });
+
+    it('17: evento ativo de consulta já cancelada e sem vínculo não é adotado nem aplicado, em duas rodadas', async () => {
+      const idProprio = identificadorEventoGoogleDaConsulta('consulta-1');
+      const { deps, servico, tokenAvancou } = montar(
+        [consulta({ status: 'cancelada' })],
+        [{ id: idProprio, status: 'confirmed', octaclinConsultaId: 'consulta-1',
+          inicioEm: new Date('2026-08-01T14:00:00Z'), fimEm: new Date('2026-08-01T14:50:00Z') }]
+      );
+      await servico.reconciliar('tenant-1', 'prof-1');
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).not.toHaveBeenCalled();
+      expect(deps.servicoAgenda.remarcarConsultaComoSistema).not.toHaveBeenCalled();
+      expect(tokenAvancou()).toBe(true);
+    });
+
+    it('17: evento ativo de consulta já cancelada e vinculada não é aplicado e o token avança', async () => {
+      const { deps, servico, tokenAvancou } = montar(
+        [consulta({ status: 'cancelada', googleEventId: 'evt-consulta' })],
+        [{ id: 'evt-consulta', status: 'confirmed', octaclinConsultaId: 'consulta-1',
+          inicioEm: new Date('2026-08-01T14:00:00Z'), fimEm: new Date('2026-08-01T14:50:00Z') }]
+      );
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.remarcarConsultaComoSistema).not.toHaveBeenCalled();
+      expect(tokenAvancou()).toBe(true);
+    });
+  });
+
   it('aplica evento cancelado com octaclinConsultaId via cancelarConsultaComoSistema', async () => {
     const deps = construirDependencias();
     const servico = new ServicoSincronizacaoGoogleCalendar(

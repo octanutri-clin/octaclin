@@ -1,12 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, In, IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { ServicoExclusaoProcessador } from '../../../infraestrutura/processamento/servico-exclusao-processador';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { GoogleCanalWatchOrm } from '../infraestrutura/google-canal-watch.orm';
 import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-google-conexao.orm';
-import { ServicoAgenda } from './servico-agenda';
+import { ServicoAgenda, STATUS_CONSULTA_TERMINAIS } from './servico-agenda';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import {
   EventoGoogleAlterado,
@@ -18,6 +18,9 @@ import {
 } from './servico-google-calendar';
 
 export const FILA_SINCRONIZACAO_GOOGLE = 'sincronizacao-google-calendar';
+
+/** Formato do id determinístico que o OctaClin dá ao evento da consulta (`identificadorEventoGoogleDaConsulta`). */
+const FORMATO_ID_EVENTO_CONSULTA = /^octaclin[0-9a-f]{64}$/;
 
 @Injectable()
 export class ServicoSincronizacaoGoogleCalendar {
@@ -164,7 +167,44 @@ export class ServicoSincronizacaoGoogleCalendar {
       await this.aplicarEventoDeConsulta(tenantId, profissionalId, evento, calendarId);
       return;
     }
+    // R4-691-16: o Google pode devolver o evento excluído só com id e status, sem as propriedades privadas.
+    // Antes de tratá-lo como bloqueio externo, procura a consulta deste profissional que ele representa.
+    if (evento.status === 'cancelled') {
+      const consultaId = await this.consultaDoCancelamentoSemMarcador(tenantId, profissionalId, evento.id);
+      if (consultaId) {
+        await this.aplicarEventoDeConsulta(tenantId, profissionalId, { ...evento, octaclinConsultaId: consultaId }, calendarId);
+        return;
+      }
+    }
     await this.aplicarBloqueioExterno(tenantId, profissionalId, evento);
+  }
+
+  /**
+   * R4-691-16: correlação inequívoca de um cancelamento sem marcador com uma consulta do mesmo tenant e profissional:
+   * 1. consulta já vinculada a este id de evento;
+   * 2. senão, só para id no formato do OctaClin, consulta aberta e sem vínculo cujo id determinístico é este
+   *    (sha256 do id da consulta; não há colisão prática). A busca fica restrita às consultas abertas sem vínculo
+   *    do profissional, e só roda para eventos cancelados com esse formato.
+   */
+  private async consultaDoCancelamentoSemMarcador(
+    tenantId: string,
+    profissionalId: string,
+    eventoId: string
+  ): Promise<string | undefined> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
+      const vinculada = await repositorio.findOne({
+        select: { id: true },
+        where: { tenantId, profissionalId, googleEventId: eventoId }
+      });
+      if (vinculada) return vinculada.id;
+      if (!FORMATO_ID_EVENTO_CONSULTA.test(eventoId)) return undefined;
+      const semVinculo = await repositorio.find({
+        select: { id: true },
+        where: { tenantId, profissionalId, googleEventId: IsNull(), status: Not(In(STATUS_CONSULTA_TERMINAIS)) }
+      });
+      return semVinculo.find((consulta) => identificadorEventoGoogleDaConsulta(consulta.id) === eventoId)?.id;
+    });
   }
 
   private async aplicarEventoDeConsulta(
@@ -217,11 +257,17 @@ export class ServicoSincronizacaoGoogleCalendar {
   ): Promise<boolean> {
     const consulta = await this.executorTenant.executar(tenantId, (gerenciador) =>
       gerenciador.getRepository(AgendaConsultaOrm).findOne({
-        select: { id: true, googleEventId: true },
+        select: { id: true, googleEventId: true, status: true },
         where: { id: consultaId, tenantId, profissionalId }
       })
     );
-    if (!consulta || consulta.googleEventId) return true;
+    if (!consulta) return true;
+    // R4-691-17: consulta encerrada não aceita remarcação; o evento ainda ativo é inaplicável (sem vínculo novo e
+    // sem falha que prenderia o token). O cancelamento de consulta vinculada segue o fluxo idempotente.
+    const encerrada = STATUS_CONSULTA_TERMINAIS.includes(consulta.status);
+    if (encerrada && evento.status !== 'cancelled') return false;
+    if (consulta.googleEventId) return true;
+    if (encerrada) return false;
     if (evento.id !== identificadorEventoGoogleDaConsulta(consultaId)) return false;
     return this.servicoAgenda.adotarEventoGoogleComoSistema(
       tenantId,
