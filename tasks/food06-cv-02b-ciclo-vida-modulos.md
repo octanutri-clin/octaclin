@@ -67,7 +67,7 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
   DTO) que relê a ficha sem `DELETED`, com `FOR SHARE`, e exige que ela aceite escrita na mesma transação do insert
   (R4-688-03). Se a ficha entrar em eliminação depois do insert, o processador cancela a mensagem (R4-684-12, na #684)
   e a transação final relê a ficha com `FOR SHARE` e não marca o documento como enviado.
-- **Anexo clínico no mobile (R4-688-01, 06, 08–15).** Toda consulta da ficha de anexo clínico repete a prova de
+- **Anexo clínico no mobile (R4-688-01, 06, 08–17).** Toda consulta da ficha de anexo clínico repete a prova de
   papel, carteira e arquivamento e exclui `DELETED` (404 uniforme).
   - **Reserva:** a ficha é travada `FOR SHARE` e precisa aceitar escrita.
   - **Antes de assinar a URL:** a ficha é relida sob `FOR SHARE`. Em `DELETED` ou fora do escopo, a resposta é 404 e
@@ -88,9 +88,13 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
     quando esta tentativa fez a transição.
   - **Exclusão pela rota genérica (R4-688-13):** o vínculo clínico efetivo (declarado ou persistido como foto de
     série) decide. Anexo clínico exige, sob `FOR SHARE`, ficha que aceita escrita (`DELETED` 404, `DELETION_PENDING`
-    409) e, se for foto, a mesma restrição de acesso da leitura, antes do storage. Depois da remoção do objeto, a ficha
-    é relida sob trava (`DELETED`: 404 sem gravar; `DELETION_PENDING`: registra a exclusão já decidida) e a mídia
-    `FOR UPDATE`. A ordem de locks é sempre ficha → mídia.
+    409) e, se for foto, a mesma restrição de acesso da leitura, antes do storage. A visibilidade da ficha vem
+    primeiro (R4-688-17): `DELETED` dá o 404 uniforme mesmo para mídia já excluída e antes do 404 de série ou
+    retenção. A decisão fica presa ao estado e à chave lidos sob `FOR UPDATE` (R4-688-16), e os locks terminam antes
+    do storage. Depois da remoção do objeto, a ficha é relida sob trava (`DELETED`: 404 sem gravar;
+    `DELETION_PENDING`: registra a exclusão já decidida) e a mídia `FOR UPDATE`; só a mesma chave é reconciliada. Se
+    uma confirmação publicou outra chave no meio, a resposta é 409 sem gravar e o objeto publicado exige nova decisão.
+    A ordem de locks é sempre ficha → mídia.
   - **Leituras:** o replay de anexo já confirmado, o download e a listagem são leitura. Na listagem, qualquer vínculo
     clínico, declarado ou persistido (R4-688-14), passa pela guarda; a restrição de papel continua só para fotos.
     `DELETED` some; `DELETION_PENDING` continua.
@@ -157,6 +161,23 @@ briefing foram aceitos:
 | R4-688-14 (P2) | A listagem só tratava foto como clínica | Guarda de visibilidade para qualquer vínculo clínico, uma leitura por ficha | 4 casos (`DELETED` some para equipe e paciente; `DELETION_PENDING` e ativa aparecem) |
 | R4-688-15 (P2) | Falha comum apagava o pendente compartilhado e gravava `excluido` sem reler a ficha | Cópia própria primeiro; descarte sob trava da ficha e da mídia; pendente só sai após a transição | 3 casos: `DELETED` preserva a reserva; vencedora concorrente intacta; `DELETION_PENDING` descarta com locks e ordem cópia → pendente |
 
+## Terceira re-revisão R4 do Codex (2026-12-11, `e93a12f4`: REPROVADA) e correções
+
+01, 06, 11, 12, 14 e 15 foram resolvidos; 02, 09 e 13 ficaram parciais e se desdobram em 16 e 17. As quatro perguntas
+do briefing foram aceitas:
+- fechar a exclusão genérica de foto de série excluída ou com retenção vencida, desde que `DELETED` venha primeiro;
+- reconciliar como exclusão protetiva quando a linha ainda representa o mesmo objeto;
+- 409 para a tentativa que começou como confirmação pendente;
+- sem gate PostgreSQL só para duas confirmações (a disputa exclusão × confirmação é a relevante).
+
+| ID | Achado | Correção | Prova |
+| --- | --- | --- | --- |
+| R4-688-16 (P1) | A exclusão capturava a chave sem lock e salvava `excluido` mesmo se uma confirmação tivesse publicado outra chave | Decisão presa à chave lida sob `FOR UPDATE` (ficha → mídia, locks liberados antes do storage); finalização só reconcilia a mesma chave; chave divergente → 409 sem gravar | Confirmação troca a chave durante o storage (409, vencedora intacta); lock antes do storage; reserva já descartada com a mesma chave (sucesso sem regravar) |
+| R4-688-17 (P2) | Exclusão idempotente e guardas de foto vinham antes da visibilidade da ficha `DELETED` | Visibilidade da ficha primeiro na exclusão, no download e no replay da confirmação | Mídia já excluída em `DELETED` (404) e em `DELETION_PENDING` (sucesso); foto de série excluída em `DELETED` (excluir, baixar e confirmar: 404 uniforme) |
+
+Limite: a disputa exclusão × confirmação tem prova unitária com barreira no storage; um caso PostgreSQL dela fica
+como backlog do lote 4 (mídia), por depender de um fake de storage na suíte de integração.
+
 ## Testes
 
 - **Unidade, `ciclo-vida-prontuario-clinico.spec.ts` (novo, 45 casos):**
@@ -181,6 +202,8 @@ briefing foram aceitos:
   original e uma chave nova recebe 409 sem gravar.
 - **Unidade, `servico-mobile.spec.ts`, segunda re-revisão (+15):** R4-688-12 a 15 conforme a tabela acima; 13
   falhavam antes da implementação (os 2 casos positivos da listagem já passavam).
+- **Unidade, `servico-mobile.spec.ts`, terceira re-revisão (+8):** R4-688-16 e 17 conforme a tabela acima; 7
+  falhavam antes da implementação (o caso idempotente em `DELETION_PENDING` é controle).
 - **RED conferido:** 34 casos falhavam no código anterior; nas correções R4-688, 5 (mobile), 5 (fotos), 1 (revogar) e
   o método novo de comunicações (inexistente) falhavam antes da implementação. Os três casos de corrida e replay falhavam sem a guarda
   correspondente.
