@@ -133,12 +133,28 @@ export class ServicoWebhookWhatsapp {
     mensagem.statusEntregaWhatsapp = status.status;
     mensagem.statusEntregaAtualizadoEm = this.converterTimestampMeta(status.timestamp) ?? new Date();
 
-    if (status.status === 'failed') {
-      mensagem.status = 'falhou';
-      mensagem.erro = this.resumirErro(status.errors);
-    }
+    // Os metadados de entrega são gravados sem tocar em status/erro, para não devolver ao banco o
+    // status lido antes de um cancelamento concorrente do worker.
+    const metadadosEntrega = {
+      payload: mensagem.payload,
+      statusEntregaWhatsapp: mensagem.statusEntregaWhatsapp,
+      statusEntregaAtualizadoEm: mensagem.statusEntregaAtualizadoEm
+    } as Parameters<Repository<MensagemNotificacaoOrm>['update']>[1];
+    await repositorioMensagens.update({ id: mensagem.id }, metadadosEntrega);
 
-    await repositorioMensagens.save(mensagem);
+    // CV-02a (R4-684-13): um failed tardio de uma tentativa anterior não desfaz o cancelamento por
+    // ficha em eliminação; se desfizesse, a mensagem voltaria à fila de reenvio manual. A troca para
+    // 'falhou' é condicional ao status lido, então também perde para um cancelamento feito pelo
+    // worker entre a leitura e esta gravação.
+    const canceladaPelaFicha = mensagem.status === 'cancelado' && mensagem.erro === 'ficha_indisponivel';
+    if (status.status === 'failed' && !canceladaPelaFicha) {
+      const erro = this.resumirErro(status.errors);
+      const resultado = await repositorioMensagens.update({ id: mensagem.id, status: mensagem.status }, { status: 'falhou', erro });
+      if (resultado.affected) {
+        mensagem.status = 'falhou';
+        mensagem.erro = erro;
+      }
+    }
     return true;
   }
 

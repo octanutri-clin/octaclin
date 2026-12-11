@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, QueryFailedError } from 'typeorm';
+import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
+import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -40,7 +41,7 @@ import {
 } from './dtos';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import { ServicoFollowupsAgenda } from './servico-followups-agenda';
-import { ResultadoGoogleCalendar, ServicoGoogleCalendar } from './servico-google-calendar';
+import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from './servico-google-calendar';
 import { registrarEventoWebhook } from '../../integracoes/aplicacao/registrar-evento-webhook';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../dominio/reagendamento-apos-falta';
 
@@ -327,6 +328,9 @@ export class ServicoAgenda {
       return this.mapearResposta(existente);
     }
     if (contexto.reutilizada) return this.mapearResposta(contexto.consulta);
+    if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
+      return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
+    }
     const credenciais = contexto.consulta.profissionalId
       ? await this.servicoConexao.obterConexaoAtiva(tenantId, contexto.consulta.profissionalId)
       : undefined;
@@ -341,13 +345,84 @@ export class ServicoAgenda {
       consultaId: contexto.consulta.id,
       credenciais
     });
+    // CV-02a (R4-684-06, opção C): a ficha é relida antes de cada efeito externo. Se ela entrou em
+    // eliminação durante a chamada ao Google, as notificações não saem e o evento recém-criado é removido.
+    if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
+      await this.compensarEventoGoogleCriado(google, credenciais);
+      return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
+    }
     const notificacoes: NotificacoesConsultaAgenda =
       dados.enviarNotificacoes === false
         ? { email: { status: 'ignorado', motivo: 'notificacoes_desativadas' }, whatsapp: { status: 'ignorado', motivo: 'notificacoes_desativadas' } }
-        : await this.enviarNotificacoes(tenantId, contexto, EVENTO_CONSULTA_AGENDADA);
+        : await this.enviarNotificacoes(tenantId, contexto, EVENTO_CONSULTA_AGENDADA, () =>
+            this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
+          );
 
-    const consultaAtualizada = await this.atualizarResultadoIntegracoes(tenantId, contexto.consulta.id, google, notificacoes);
+    const { consulta: consultaAtualizada, gravado } =
+      await this.atualizarResultadoIntegracoes(tenantId, contexto.consulta.id, google, notificacoes);
+    // Resultado descartado porque a ficha entrou em eliminação durante as notificações: o id do evento
+    // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
+    if (!gravado) await this.compensarEventoGoogleCriado(google, credenciais);
     return this.mapearResposta(consultaAtualizada, contexto.pacienteNome, contexto.profissionalNome);
+  }
+
+  /**
+   * CV-02a (R4-684-06, opção C): remove o evento criado no Google quando a ficha deixou de aceitar
+   * efeitos depois da criação. Melhor esforço e sem lançar: a falha da remoção é a janela residual
+   * aceita pelo proprietário até o envio durável da CV-04 (registrada no documento da tarefa).
+   */
+  private async compensarEventoGoogleCriado(
+    google: ResultadoGoogleCalendar,
+    credenciais: CredenciaisGoogleCalendar | undefined
+  ): Promise<void> {
+    if (!google.sincronizado) return;
+    try {
+      await this.googleCalendar.cancelarEvento({ calendarId: google.calendarId, eventId: google.eventId, credenciais });
+    } catch {
+      // Sem log: o evento carrega o nome do paciente; a janela residual está documentada.
+    }
+  }
+
+  /**
+   * CV-02a: escopo de escrita da agenda sobre a ficha. Carteira primeiro (404 uniforme, DELETED incluída);
+   * depois 409 em DELETION_PENDING. O lock compartilhado serializa com a eliminação (FOR UPDATE) até o
+   * commit da transação que chama.
+   */
+  private async exigirPacienteAgendavel(
+    gerenciador: EntityManager,
+    tenantId: string,
+    pacienteId: string,
+    profissionalIdDoUsuario: string | undefined
+  ): Promise<PacienteOrm> {
+    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      where: {
+        id: pacienteId,
+        tenantId,
+        arquivadoEm: IsNull(),
+        statusCicloVida: Not('DELETED'),
+        ...(profissionalIdDoUsuario ? { profissionalResponsavelId: profissionalIdDoUsuario } : {})
+      },
+      lock: { mode: 'pessimistic_read' }
+    });
+    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    exigirFichaAceitaEscrita(paciente.statusCicloVida);
+    return paciente;
+  }
+
+  /**
+   * CV-02a (R4-684-06): a consulta já foi gravada com a ficha travada, mas as integrações rodam depois
+   * do commit. Antes de despachar, a ficha é relida; se ela entrou em eliminação, nada externo sai.
+   * A janela entre esta leitura e a chamada externa é residual e fica com a eliminação (cancelar
+   * consultas futuras e eventos externos), registrada no documento da tarefa.
+   */
+  private async fichaAindaAceitaEfeitos(tenantId: string, pacienteId: string): Promise<boolean> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+        select: { id: true, statusCicloVida: true },
+        where: { id: pacienteId, tenantId }
+      });
+      return fichaAceitaEscrita(paciente?.statusCicloVida);
+    });
   }
 
   private async exigirConsultaNaCarteira(
@@ -357,14 +432,16 @@ export class ServicoAgenda {
     consulta: AgendaConsultaOrm
   ): Promise<void> {
     const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-    if (!profissionalId) return;
-    if (consulta.profissionalId !== profissionalId) throw new NotFoundException('Consulta nao encontrada.');
+    if (profissionalId && consulta.profissionalId !== profissionalId) throw new NotFoundException('Consulta nao encontrada.');
+    // CV-02a (R4-684-05): o replay de qualquer papel nunca devolve consulta de ficha DELETED (404 uniforme).
+    // DELETION_PENDING segue como leitura sem efeitos; a restrição de carteira do Professional continua.
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      select: { id: true },
       where: {
         id: consulta.pacienteId,
         tenantId,
-        profissionalResponsavelId: profissionalId,
-        arquivadoEm: IsNull()
+        statusCicloVida: Not('DELETED'),
+        ...(profissionalId ? { profissionalResponsavelId: profissionalId, arquivadoEm: IsNull() } : {})
       }
     });
     if (!paciente) throw new NotFoundException('Consulta nao encontrada.');
@@ -401,6 +478,9 @@ export class ServicoAgenda {
     const duracaoMinutos = Math.round((fimPrimeiraOcorrencia.getTime() - inicioPrimeiraOcorrencia.getTime()) / 60000);
 
     const recorrencia = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      // CV-02a (R4-684-02): a série só nasce para ficha agendável, na mesma transação e sob o mesmo lock.
+      const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
+      await this.exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
       const repositorio = gerenciador.getRepository(AgendaRecorrenciaOrm);
       return repositorio.save(
         repositorio.create({
@@ -430,7 +510,12 @@ export class ServicoAgenda {
         );
         criadas.push(consulta);
       } catch (erro) {
-        if (!(erro instanceof BadRequestException)) throw erro;
+        if (!(erro instanceof BadRequestException)) {
+          // CV-02a (R4-684-09): a série é gravada antes das ocorrências; se a ficha entrou em eliminação
+          // (ou outro erro aborta) antes da primeira ocorrência, a série vazia não fica para trás.
+          await this.removerSerieSemOcorrencias(tenantId, recorrencia.id);
+          throw erro;
+        }
         const resposta = erro.getResponse();
         const motivo = typeof resposta === 'string' ? resposta : (resposta as { message?: string }).message ?? erro.message;
         puladas.push({ inicioEm: data.toISOString(), motivo });
@@ -438,13 +523,39 @@ export class ServicoAgenda {
     }
 
     if (criadas.length === 0) {
-      await this.executorTenant.executar(tenantId, (gerenciador) =>
-        gerenciador.getRepository(AgendaRecorrenciaOrm).delete({ id: recorrencia.id, tenantId })
-      );
+      await this.removerSerieSemOcorrencias(tenantId, recorrencia.id);
       throw new BadRequestException('Nenhuma ocorrencia pode ser criada: todos os horarios da serie estao indisponiveis.');
     }
 
     return { recorrenciaId: recorrencia.id, criadas, puladas };
+  }
+
+  /**
+   * Remove a série só se nenhuma ocorrência foi gravada com ela (CV-02a, R4-684-09). A série é travada
+   * com FOR UPDATE antes de conferir as ocorrências: o INSERT de uma ocorrência pega FOR KEY SHARE na
+   * série pela FK, então a conferência e a remoção não disputam com uma ocorrência sendo vinculada.
+   * Melhor esforço: a falha da limpeza nunca substitui o erro original de quem chamou.
+   */
+  private async removerSerieSemOcorrencias(tenantId: string, recorrenciaId: string): Promise<void> {
+    try {
+      await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        const serie = await gerenciador.getRepository(AgendaRecorrenciaOrm).findOne({
+          select: { id: true },
+          where: { id: recorrenciaId, tenantId },
+          lock: { mode: 'pessimistic_write' }
+        });
+        if (!serie) return;
+        const ocorrencia = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+          select: { id: true },
+          where: { tenantId, recorrenciaId }
+        });
+        if (ocorrencia) return;
+        await gerenciador.getRepository(AgendaRecorrenciaOrm).delete({ id: recorrenciaId, tenantId });
+      });
+    } catch {
+      // Sem log nem efeito externo: a série vazia que sobra só guarda metadados de agendamento e fica
+      // como resíduo registrado no documento da tarefa (R4-684-09).
+    }
   }
 
   /**
@@ -1000,15 +1111,7 @@ export class ServicoAgenda {
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: {
-          id: dados.pacienteId,
-          tenantId,
-          arquivadoEm: IsNull(),
-          ...(profissionalIdDoUsuario ? { profissionalResponsavelId: profissionalIdDoUsuario } : {})
-        }
-      });
-      if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+      const paciente = await this.exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
 
       const profissionalId = profissionalIdDoUsuario ?? dados.profissionalId ?? paciente.profissionalResponsavelId;
       const profissional = profissionalId
@@ -1158,7 +1261,7 @@ export class ServicoAgenda {
     consultaId: string,
     google: ResultadoGoogleCalendar,
     notificacoes: NotificacoesConsultaAgenda
-  ): Promise<AgendaConsultaOrm> {
+  ): Promise<{ consulta: AgendaConsultaOrm; gravado: boolean }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
       const consulta = await repositorio.findOne({
@@ -1166,6 +1269,14 @@ export class ServicoAgenda {
         lock: { mode: 'pessimistic_write' }
       });
       if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
+      // CV-02a (R4-684-06): gravar o resultado é escrita na ficha; serializa com a eliminação e não
+      // grava se ela entrou em eliminação no meio do caminho.
+      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+        select: { id: true, statusCicloVida: true },
+        where: { id: consulta.pacienteId, tenantId },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!fichaAceitaEscrita(ficha?.statusCicloVida)) return { consulta, gravado: false };
 
       if (google.sincronizado) {
         consulta.googleCalendarId = google.calendarId;
@@ -1174,7 +1285,7 @@ export class ServicoAgenda {
       }
       consulta.notificacoes = { ...notificacoes, googleCalendar: google };
       consulta.payload = { ...consulta.payload, googleCalendar: google };
-      return repositorio.save(consulta);
+      return { consulta: await repositorio.save(consulta), gravado: true };
     });
   }
 
@@ -1315,14 +1426,23 @@ export class ServicoAgenda {
     };
   }
 
-  private async enviarNotificacoes(tenantId: string, contexto: ContextoConsultaCriada, evento: string) {
+  /**
+   * `podeDespachar` (CV-02a, R4-684-10): quando informado, a ficha é relida antes de criar e antes de
+   * publicar a mensagem de cada canal. Se ela deixou de aceitar efeitos, o canal e os seguintes não saem.
+   */
+  private async enviarNotificacoes(
+    tenantId: string,
+    contexto: ContextoConsultaCriada,
+    evento: string,
+    podeDespachar?: () => Promise<boolean>
+  ) {
     const [canais, templates] = await Promise.all([
       this.comunicacoes.listarCanais(tenantId),
       this.comunicacoes.listarTemplates(tenantId)
     ]);
 
-    const email = await this.enviarNotificacao(tenantId, 'email', contexto, canais, templates, evento);
-    const whatsapp = await this.enviarNotificacao(tenantId, 'whatsapp', contexto, canais, templates, evento);
+    const email = await this.enviarNotificacao(tenantId, 'email', contexto, canais, templates, evento, podeDespachar);
+    const whatsapp = await this.enviarNotificacao(tenantId, 'whatsapp', contexto, canais, templates, evento, podeDespachar);
     return { email, whatsapp };
   }
 
@@ -1396,7 +1516,8 @@ export class ServicoAgenda {
     contexto: ContextoConsultaCriada,
     canais: CanalNotificacaoOrm[],
     templates: TemplateMensagemOrm[],
-    evento: string
+    evento: string,
+    podeDespachar?: () => Promise<boolean>
   ): Promise<ResultadoNotificacaoAgenda> {
     const destino = tipo === 'email' ? contexto.emailContato : contexto.whatsappContato;
     if (!destino) return { status: 'ignorado', motivo: 'contato_ausente' };
@@ -1407,6 +1528,7 @@ export class ServicoAgenda {
     const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
     if (!template) return { status: 'ignorado', motivo: 'template_ausente' };
     const payload = this.montarPayloadNotificacao(tipo, template, contexto, destino, evento);
+    if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
 
     try {
       const mensagem = await this.comunicacoes.dispararMensagemSistema(tenantId, {
@@ -1415,6 +1537,8 @@ export class ServicoAgenda {
         templateId: template.id,
         payload
       });
+      // Sem mensagemId: um resultado 'falhou' com id seria republicado pelo reprocessamento.
+      if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
       try {
         await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id);
       } catch (erro) {

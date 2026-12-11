@@ -43,7 +43,7 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
   const consulta = { id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', inicioEm: new Date(Date.now() + 86400000), status: 'agendada', followupPoliticaId: 'politica-1', notificacoes: {} };
   const ocorrencia = { id: 'ocorrencia-1', tenantId: 'tenant-1', consultaId: 'consulta-1', politicaId: 'politica-1', status: 'enfileirada', chaveIdempotencia: 'chave-1', politicaVersao: 1, condicao: 'somente_se_nao_confirmada' };
   const politica = { id: 'politica-1', tenantId: 'tenant-1', ativo: true, versao: 1 };
-  const paciente = { id: 'paciente-1', tenantId: 'tenant-1', contatoCriptografado: Buffer.from(JSON.stringify({ email: 'paciente@example.com', preferencias: { email: true, whatsapp: false } })) };
+  const paciente = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' as string, contatoCriptografado: Buffer.from(JSON.stringify({ email: 'paciente@example.com', preferencias: { email: true, whatsapp: false } })) };
   const repoConsulta = { findOne: jest.fn(async () => consulta) };
   const repoOcorrencia = { findOne: jest.fn(async () => ocorrencia), update: jest.fn(async () => undefined) };
   const repoPolitica = { findOne: jest.fn(async () => politica) };
@@ -84,6 +84,46 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
 
 describe('ProcessadorNotificacoes', () => {
   afterEach(() => jest.restoreAllMocks());
+
+  it.each(['DELETION_PENDING', 'DELETED'])(
+    'CV-02a (R4-684-12): mensagem já na outbox não sai quando a ficha está em %s',
+    async (estado) => {
+      const email = { enviar: jest.fn() };
+      const { processador, mensagem, paciente } = criarProcessador(email);
+      mensagem.pacienteId = 'paciente-1';
+      mensagem.payload = { destino: 'paciente@example.com', consultaId: 'consulta-1' };
+      paciente.statusCicloVida = estado;
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('cancelado');
+      expect(mensagem.erro).toBe('ficha_indisponivel');
+    }
+  );
+
+  it('CV-02a (R4-684-12): ficha que aceita escrita segue para o envio', async () => {
+    const email = { enviar: jest.fn(async () => ({ id: 'provedor-1' })) };
+    const { processador, mensagem } = criarProcessador(email);
+    mensagem.pacienteId = 'paciente-1';
+    mensagem.payload = { destino: 'paciente@example.com', consultaId: 'consulta-1' };
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).toHaveBeenCalledTimes(1);
+    expect(mensagem.status).toBe('enviado');
+  });
+
+  it('CV-02a (R4-684-12): follow-up suprimido pela ficha marca a ocorrência como suprimida', async () => {
+    const email = { enviar: jest.fn() };
+    const { processador, mensagem, consulta, paciente, repoOcorrencia } = criarProcessador(email);
+    mensagem.pacienteId = 'paciente-1';
+    mensagem.chaveIdempotencia = 'chave-1';
+    mensagem.payload = { evento: 'agenda.consulta.followup', consultaId: 'consulta-1', consultaInicioEm: consulta.inicioEm.toISOString(), destino: 'paciente@example.com' };
+    mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({ followupOcorrenciaId: 'ocorrencia-1' }));
+    paciente.statusCicloVida = 'DELETION_PENDING';
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.status).toBe('cancelado');
+    expect(mensagem.erro).toBe('ficha_indisponivel');
+    expect(repoOcorrencia.update).toHaveBeenCalledWith({ id: 'ocorrencia-1', tenantId: 'tenant-1' }, expect.objectContaining({ status: 'suprimida', motivo: 'ficha_indisponivel' }));
+  });
 
   it('cancela lembrete de acompanhamento quando a origem mudou antes da entrega', async () => {
     jest.spyOn(origemAcompanhamento, 'validarOrigemLembreteAcompanhamento').mockResolvedValue(null);

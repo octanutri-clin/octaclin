@@ -18,6 +18,7 @@ describe('ServicoWebhookWhatsapp', () => {
   ) {
     const entidadeMensagem:
       | {
+          id?: string;
           status: string;
           payload: Record<string, unknown>;
           erro?: string;
@@ -26,10 +27,14 @@ describe('ServicoWebhookWhatsapp', () => {
         }
       | null = mensagem
       ? {
+          id: 'mensagem-1',
           status: 'enviado',
           payload: mensagem
         }
       : null;
+    // Estado no banco, separado da cópia em memória lida pelo webhook: permite simular a disputa
+    // com o cancelamento feito pelo worker entre a leitura e a gravação.
+    const linhaBanco = { status: entidadeMensagem?.status, erro: entidadeMensagem?.erro as string | undefined };
 
     const repositorioMensagens = {
       createQueryBuilder: jest.fn(() => ({
@@ -39,7 +44,13 @@ describe('ServicoWebhookWhatsapp', () => {
       })),
       find: jest.fn(async () => opcoes?.mensagensRecentes ?? []),
       create: jest.fn((registro) => registro),
-      save: jest.fn(async (registro) => registro)
+      save: jest.fn(async (registro) => registro),
+      update: jest.fn(async (criterio: { status?: string }, valores: { status?: string; erro?: string }) => {
+        if (criterio.status !== undefined && criterio.status !== linhaBanco.status) return { affected: 0 };
+        if (valores.status !== undefined) linhaBanco.status = valores.status;
+        if (valores.erro !== undefined) linhaBanco.erro = valores.erro;
+        return { affected: 1 };
+      })
     };
     const repositorioCanais = {
       find: jest.fn(async () => [
@@ -121,6 +132,7 @@ describe('ServicoWebhookWhatsapp', () => {
     return {
       servico: new ServicoWebhookWhatsapp(fonteDados as never, executorTenant as never, criptografia as never),
       entidadeMensagem,
+      linhaBanco,
       repositorioMensagens,
       repositorioCanais,
       repositorioPacientes,
@@ -152,7 +164,12 @@ describe('ServicoWebhookWhatsapp', () => {
       statusEntregaWhatsapp: 'delivered',
       statusEntregaAtualizadoEm: new Date(1780000000 * 1000)
     });
-    expect(repositorioMensagens.save).toHaveBeenCalledWith(entidadeMensagem);
+    expect(repositorioMensagens.update).toHaveBeenCalledWith({ id: 'mensagem-1' }, {
+      payload: entidadeMensagem?.payload,
+      statusEntregaWhatsapp: 'delivered',
+      statusEntregaAtualizadoEm: new Date(1780000000 * 1000)
+    });
+    expect(repositorioMensagens.save).not.toHaveBeenCalled();
   });
 
   it('usa o instante do processamento como statusEntregaAtualizadoEm quando a Meta nao informa timestamp', async () => {
@@ -180,6 +197,30 @@ describe('ServicoWebhookWhatsapp', () => {
 
     expect(entidadeMensagem?.status).toBe('falhou');
     expect(entidadeMensagem?.erro).toBe('Telefone indisponivel');
+  });
+
+  it('CV-02a (R4-684-13): failed tardio não desfaz o cancelamento por ficha em eliminação', async () => {
+    const { servico, entidadeMensagem, linhaBanco } = criarServico({ resultadoEnvio: { idExterno: 'wamid-1' } });
+    entidadeMensagem!.status = 'cancelado';
+    entidadeMensagem!.erro = 'ficha_indisponivel';
+    linhaBanco.status = 'cancelado';
+    linhaBanco.erro = 'ficha_indisponivel';
+    await servico.registrarStatus([{ id: 'wamid-1', status: 'failed', errors: [{ title: 'Falha sintetica' }] }]);
+    expect(linhaBanco).toEqual({ status: 'cancelado', erro: 'ficha_indisponivel' });
+    expect(entidadeMensagem?.status).toBe('cancelado');
+    expect(entidadeMensagem?.statusEntregaWhatsapp).toBe('failed');
+  });
+
+  it('CV-02a (R4-684-13): failed tardio não sobrescreve cancelamento feito pelo worker depois da leitura', async () => {
+    const { servico, linhaBanco, repositorioMensagens } = criarServico({ resultadoEnvio: { idExterno: 'wamid-1' } });
+    // O worker cancela entre a leitura do webhook (que viu 'enviado') e a gravação do status.
+    linhaBanco.status = 'cancelado';
+    linhaBanco.erro = 'ficha_indisponivel';
+    await servico.registrarStatus([{ id: 'wamid-1', status: 'failed', errors: [{ title: 'Falha sintetica' }] }]);
+    expect(linhaBanco).toEqual({ status: 'cancelado', erro: 'ficha_indisponivel' });
+    for (const [registro] of repositorioMensagens.save.mock.calls as unknown as Array<[Record<string, unknown>]>) {
+      expect(registro.status).not.toBe('falhou');
+    }
   });
 
   it('deve ignorar status sem mensagem correspondente', async () => {
