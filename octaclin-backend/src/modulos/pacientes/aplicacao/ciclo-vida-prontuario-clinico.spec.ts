@@ -276,6 +276,45 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
       expect(c.repo(EvolucaoFotograficaArquivoOrm).delete).not.toHaveBeenCalled();
       expect(c.repo(ArquivoMidiaOrm).delete).not.toHaveBeenCalled();
     });
+    it('R4-688-07: eliminação depois da decisão e antes do storage: nenhum objeto removido, 404, lápide mantida', async () => {
+      const c = montar('ACTIVE');
+      prepararSerie(c);
+      c.repo(EvolucaoFotograficaOrm).save.mockImplementation(async (valor?: unknown) => { c.ficha.statusCicloVida = 'DELETED'; return valor as never; });
+      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).rejects.toThrow(new NotFoundException('Paciente nao encontrado.'));
+      expect(c.armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+      expect(c.repo(EvolucaoFotograficaOrm).delete).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-07: continuação iniciada em DELETION_PENDING para se a ficha vira DELETED antes do storage', async () => {
+      const c = montar('DELETION_PENDING');
+      prepararSerie(c, new Date('2026-01-01T00:00:00Z'));
+      c.repo(ArquivoMidiaOrm).find.mockImplementation(async () => {
+        c.ficha.statusCicloVida = 'DELETED';
+        return [{ id: 'arquivo-1', bucket: 'b', chaveObjeto: 'k' }] as never;
+      });
+      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).rejects.toThrow('Paciente nao encontrado.');
+      expect(c.armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+    });
+
+    it('R4-688-07: relê a ficha antes de cada remoção e para ao observar DELETED', async () => {
+      const c = montar('ACTIVE');
+      prepararSerie(c);
+      c.repo(EvolucaoFotograficaArquivoOrm).find.mockResolvedValue([{ arquivoMidiaId: 'arquivo-1' }, { arquivoMidiaId: 'arquivo-2' }] as never);
+      c.repo(ArquivoMidiaOrm).find.mockResolvedValue([
+        { id: 'arquivo-1', bucket: 'b', chaveObjeto: 'k1' }, { id: 'arquivo-2', bucket: 'b', chaveObjeto: 'k2' }
+      ] as never);
+      c.armazenamento.excluirObjetoVerificado.mockImplementation(async () => { c.ficha.statusCicloVida = 'DELETED'; });
+      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).rejects.toThrow('Paciente nao encontrado.');
+      expect(c.armazenamento.excluirObjetoVerificado).toHaveBeenCalledTimes(1);
+      expect(c.repo(EvolucaoFotograficaOrm).delete).not.toHaveBeenCalled();
+    });
+
+    it('exclusão nova em DELETION_PENDING dá 409 antes da conferência de integridade dos anexos', async () => {
+      const c = montar('DELETION_PENDING');
+      prepararSerie(c);
+      c.repo(ArquivoMidiaOrm).find.mockResolvedValue([] as never); // inconsistente: daria 400
+      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).rejects.toThrow(MENSAGEM_ESCRITA_FICHA_BLOQUEADA);
+    });
   });
 
   describe('compensação do upload de foto (R4-688-01)', () => {

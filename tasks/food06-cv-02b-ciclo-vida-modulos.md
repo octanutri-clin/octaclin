@@ -67,18 +67,32 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
   DTO) que relê a ficha sem `DELETED`, com `FOR SHARE`, e exige que ela aceite escrita na mesma transação do insert
   (R4-688-03). Se a ficha entrar em eliminação depois do insert, o processador cancela a mensagem (R4-684-12, na #684)
   e a transação final relê a ficha com `FOR SHARE` e não marca o documento como enviado.
-- **Anexo clínico no mobile (R4-688-01).** A reserva de mídia com `vinculoClinico` trava a ficha `FOR SHARE` e exige
-  que ela aceite escrita (409 em `DELETION_PENDING`, 404 em `DELETED`). Antes de assinar a URL, a ficha é relida; se
-  ela entrou em eliminação, a reserva vira `excluido` e não há URL. A confirmação revalida a ficha na transação que
-  grava `confirmado`; se falhar, a cópia promovida é removida do storage e a reserva pendente expira pela limpeza de
-  24 h. Upload sem vínculo clínico fica para o lote do portal.
-- **Excluir foto (R4-688-02).** A primeira transação trava a ficha `FOR UPDATE` e grava a decisão (`excluidaEm`)
-  enquanto a ficha aceita escrita, antes de qualquer efeito no storage: uma exclusão nova em `DELETION_PENDING` dá 409.
-  A continuação de uma exclusão já decidida (retentativa depois de falha no storage) é protetiva e segue em
-  `DELETION_PENDING`. A segunda transação também trava `FOR UPDATE` e remove as linhas; se a ficha já estiver
-  `DELETED`, as linhas ficam como lápide (`excluidaEm`, fora das listagens) para a eliminação, e a resposta é sucesso,
-  porque os objetos já foram apagados. Limite conhecido: o fluxo de eliminação ainda não limpa fotos nem storage; isso
-  entra na PR "eliminação desativa a conta" / CV-04.
+- **Anexo clínico no mobile (R4-688-01, 06, 08–11).** Toda consulta da ficha de anexo clínico repete a prova de
+  papel, carteira e arquivamento e exclui `DELETED` (404 uniforme).
+  - **Reserva:** a ficha é travada `FOR SHARE` e precisa aceitar escrita.
+  - **Antes de assinar a URL:** a ficha é relida sob `FOR SHARE`. Em `DELETED` ou fora do escopo, a resposta é 404 e
+    a mídia fica intocada. Em `DELETION_PENDING`, a reserva é descartada na mesma transação e a resposta é 409.
+  - **Confirmação:** a ficha é conferida antes de promover o objeto, numa releitura curta antes de regravar a imagem
+    sanitizada e sob `FOR SHARE` na gravação de `confirmado`.
+  - **Recusa por ciclo de vida:** só a cópia da tentativa é apagada. A reserva e o objeto pendente expiram pela limpeza
+    de 24 h.
+  - **Chave por tentativa:** cada tentativa promove para uma chave própria
+    (`confirmados/{tenant}/{paciente}/{tipo}/{arquivoId}/{tentativa}`). A gravação final escolhe a vencedora, e
+    nenhuma compensação apaga a cópia publicada por outra chamada. Isso está registrado no `RUNBOOK_PRODUCAO.md`.
+  - **Leituras:** o replay de anexo já confirmado, o download e a listagem de fotos clínicas são leitura. `DELETED`
+    some; `DELETION_PENDING` continua.
+  - **Fora deste lote:** upload, listagem e exclusão de anexos sem vínculo clínico ficam para o lote do portal.
+- **Excluir foto (R4-688-02, 07).** A primeira transação trava a ficha `FOR UPDATE`.
+  - **Exclusão nova:** em `DELETION_PENDING` dá 409 antes de qualquer outra conferência. Fora disso, a decisão
+    (`excluidaEm`) é gravada antes de qualquer efeito no storage.
+  - **Continuação:** a de uma exclusão já decidida é protetiva e segue em `DELETION_PENDING`.
+  - **Antes de cada remoção no storage:** uma releitura curta, sem lock durante o storage, confirma que a ficha continua
+    visível e que a decisão continua registrada. Se observar `DELETED`, a exclusão para sem tocar os objetos restantes,
+    mantém a lápide e responde 404.
+  - **Transação final:** trava `FOR UPDATE` e remove as linhas. Se a ficha virou `DELETED` depois da última remoção,
+    as linhas ficam como lápide e a resposta é sucesso, porque os objetos foram de fato removidos.
+  - **Limite conhecido:** o fluxo de eliminação ainda não limpa fotos nem storage. Isso entra na PR "eliminação
+    desativa a conta" / CV-04.
 - **Falha do upload (R4-688-01).** A compensação de `solicitarUpload` só marca `excluidaEm` na série que a própria
   chamada criou. Ela trava a ficha `FOR UPDATE` (ordem ficha → série), vale em `DELETION_PENDING` por ser protetiva,
   não toca ficha `DELETED` e sempre devolve o erro original.
@@ -94,6 +108,24 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
 | R4-688-03 (P2) | Mensagem e outbox do e-mail gravadas sem checar o ciclo de vida | `dispararMensagemDocumentoClinico` com `FOR SHARE` e 409 na transação do insert | `servico-comunicacoes.spec.ts` (4 casos) |
 | R4-688-04 (P2) | `revogar` sem lock podia gravar depois de `DELETED` | `FOR UPDATE` na ficha (ordem ficha → consentimento) | caso de lock |
 | R4-688-05 (P3) | Negativo PG de revogar em `DELETED` aceitava o 404 de consentimento já revogado | Segundo consentimento ativo; espera "Paciente nao encontrado." e `revogado_em` nulo | caso PG "CV-02b" |
+
+## Re-revisão R4 do Codex (2026-12-11, `f2f1008a`: REPROVADA) e correções
+
+03, 04 e 05 foram resolvidos; 01 e 02 ficaram parciais e se desdobram em 06–11. Os pontos do briefing foram aceitos:
+- a janela da URL é aceitável com condições;
+- a lápide é aceitável neste lote;
+- a continuação é aceitável;
+- não há ciclo de locks.
+
+| ID | Achado | Correção | Prova |
+| --- | --- | --- | --- |
+| R4-688-06 (P1) | Confirmação promovia e regravava o objeto antes de revalidar a ficha | Guarda de escrita na primeira transação (antes de promover) e releitura curta antes de regravar | `servico-mobile.spec.ts`: ficha já pendente ou `DELETED` (sem promoção nem substituição); transição depois da promoção (sem substituição; só a cópia da tentativa sai) |
+| R4-688-07 (P1) | Exclusão de foto chamava o storage sem releitura após decidir | Releitura curta antes de cada remoção; `DELETED` para sem tocar objetos e mantém a lápide (404) | `ciclo-vida-prontuario-clinico.spec.ts`: transição após a decisão, continuação pendente → `DELETED`, parada entre dois objetos |
+| R4-688-08 (P2) | Recheck da URL tratava `DELETED` como 409 e descartava a reserva sem trava | Releitura sob `FOR SHARE` na transação do descarte; `DELETED` → 404 sem gravar | 2 casos (404 sem `update`; ordem lock → descarte) |
+| R4-688-09 (P1) | Replay da confirmação e download expunham anexo de ficha `DELETED` | Guarda de leitura clínica no replay inicial, no replay da transação final, no download e na listagem de fotos | 5 casos (`DELETED` 404 e `DELETION_PENDING` legível) |
+| R4-688-10 (P2) | Prova de carteira antes da consulta travada | A consulta travada repete papel, carteira e `arquivadoEm` | Reatribuição e arquivamento antes do lock → 404 sem reservar |
+| R4-688-11 (P1) | Compensação podia apagar a cópia confirmada por outra chamada | Chave de promoção por tentativa; a perdedora apaga só a própria cópia | Vencedora concorrente preservada; recusa tardia apaga só a cópia da tentativa |
+| Ponto 3 | Exclusão nova pendente deve dar 409 antes da conferência de integridade | `exigirFichaAceitaEscrita` antes de ler os anexos | 1 caso |
 
 ## Testes
 
@@ -134,6 +166,9 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
   - Esse caso roda só no CI (sem Docker local).
 
 ## Rollback
+
+A chave de confirmação por tentativa só vale para novas confirmações; um revert volta à chave determinística sem
+afetar as linhas já gravadas, porque cada linha guarda a própria chave.
 
 Não há migration nem dado alterado. Para reverter, basta o revert da PR. Nenhum fluxo atual grava `DELETION_PENDING`;
 o bloqueio é preventivo, como na CV-B e na CV-02a.

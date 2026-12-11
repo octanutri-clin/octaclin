@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { EntityManager, In, IsNull } from 'typeorm';
+import { EntityManager, In, IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { ServicoArmazenamentoObjetos } from '../../../infraestrutura/armazenamento/servico-armazenamento-objetos';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -143,6 +143,8 @@ export class ServicoEvolucoesFotograficas {
         where: { id: evolucaoId, tenantId, pacienteId }
       });
       if (!evolucao) throw new NotFoundException('Serie fotografica nao encontrada.');
+      // Exclusão nova numa ficha bloqueada: 409 antes de qualquer outra conferência.
+      if (!evolucao.excluidaEm) exigirFichaAceitaEscrita(ficha.statusCicloVida);
 
       const vinculos = await gerenciador.getRepository(EvolucaoFotograficaArquivoOrm).find({
         where: { tenantId, evolucaoFotograficaId: evolucaoId }
@@ -157,14 +159,25 @@ export class ServicoEvolucoesFotograficas {
         throw new BadRequestException('A serie fotografica possui arquivos inconsistentes e nao pode ser excluida.');
       }
       if (!evolucao.excluidaEm) {
-        exigirFichaAceitaEscrita(ficha.statusCicloVida);
         evolucao.excluidaEm = new Date();
         await gerenciador.getRepository(EvolucaoFotograficaOrm).save(evolucao);
       }
       return arquivosMidia.map((arquivo) => ({ id: arquivo.id, bucket: arquivo.bucket, chaveObjeto: arquivo.chaveObjeto }));
     });
 
-    await Promise.all(arquivos.map((arquivo) => this.armazenamento.excluirObjetoVerificado(arquivo.bucket, arquivo.chaveObjeto)));
+    // R4-688-07: antes de cada remoção, uma releitura curta (sem lock durante o storage) confirma que a
+    // ficha continua visível e a decisão continua registrada. DELETED: para sem tocar os objetos restantes,
+    // mantém a lápide e responde o 404 uniforme.
+    for (const arquivo of arquivos) {
+      await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario);
+        const decidida = await gerenciador.getRepository(EvolucaoFotograficaOrm).findOne({
+          where: { id: evolucaoId, tenantId, pacienteId, excluidaEm: Not(IsNull()) }
+        });
+        if (!decidida) throw new NotFoundException('Serie fotografica nao encontrada.');
+      });
+      await this.armazenamento.excluirObjetoVerificado(arquivo.bucket, arquivo.chaveObjeto);
+    }
 
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       // Concluir a limpeza é protetivo: vale em DELETION_PENDING, sob FOR UPDATE. Se a ficha já foi
