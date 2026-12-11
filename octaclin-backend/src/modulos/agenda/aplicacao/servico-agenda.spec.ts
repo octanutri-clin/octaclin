@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { MENSAGEM_ESCRITA_FICHA_BLOQUEADA } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { QueryFailedError } from 'typeorm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
@@ -128,6 +129,11 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
 }
 
 function criarServico(dados: Record<string, unknown> = {}) {
+  // CV-02b lote 2: toda escrita sobre consulta existente trava a ficha. Fixture sem paciente ganha a ficha
+  // ACTIVE da consulta padrão (como no banco: toda consulta tem paciente, FK NOT NULL).
+  if (dados.paciente === undefined && dados.pacientes === undefined) {
+    dados.pacientes = [{ id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' }];
+  }
   const repositorios = {
     consulta: criarRepositorioFake('consulta', dados),
     paciente: criarRepositorioFake('paciente', dados),
@@ -795,6 +801,266 @@ describe('ServicoAgenda', () => {
     expect(consulta.googleEventId).toBe('event-1');
     expect(consulta.notificacoes.email).toEqual(expect.objectContaining({ status: 'pendente' }));
     expect(consulta.notificacoes.whatsapp).toEqual(expect.objectContaining({ status: 'pendente' }));
+  });
+
+  describe('CV-02b lote 2: escritas sobre consulta existente respeitam o ciclo de vida da ficha', () => {
+    const usuarioAdmin: UsuarioAutenticado = {
+      usuarioId: 'usuario-admin-1',
+      tenantId: 'tenant-1',
+      papel: 'SuperAdmin',
+      emailHash: 'hash-admin',
+      permissoes: []
+    };
+
+    function consultaFixture(sobrescrever: Record<string, unknown> = {}) {
+      return {
+        id: 'consulta-1',
+        tenantId: 'tenant-1',
+        pacienteId: 'paciente-1',
+        profissionalId: 'profissional-1',
+        titulo: 'Consulta - Paciente Sintetico',
+        inicioEm: new Date('2026-07-22T12:00:00.000Z'),
+        fimEm: new Date('2026-07-22T13:00:00.000Z'),
+        timezone: 'America/Sao_Paulo',
+        status: 'agendada',
+        googleCalendarId: 'primary',
+        googleEventId: 'event-1',
+        notificacoes: {},
+        payload: {
+          pacienteNome: 'Paciente Sintetico',
+          emailContato: 'sintetico@example.invalid',
+          whatsappContato: '5500000000000'
+        },
+        criadoEm: new Date('2026-07-20T12:00:00.000Z'),
+        atualizadoEm: new Date('2026-07-20T12:00:00.000Z'),
+        ...sobrescrever
+      };
+    }
+
+    function cenario(statusCicloVida: string, consulta = consultaFixture()) {
+      const paciente: Record<string, unknown> = {
+        id: 'paciente-1',
+        tenantId: 'tenant-1',
+        usuarioId: 'usuario-paciente-1',
+        profissionalResponsavelId: 'profissional-1',
+        statusCicloVida
+      };
+      const montado = criarServico({ consultas: [consulta], pacientes: [paciente] });
+      return { ...montado, paciente, consulta };
+    }
+
+    function semEfeitos(montado: ReturnType<typeof cenario>) {
+      expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
+      expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+    }
+
+    function ordemDeLocks(montado: ReturnType<typeof cenario>) {
+      const ordem = (mock: jest.Mock, modo: string) => {
+        const indice = mock.mock.calls.findIndex(
+          (chamada) => (chamada[0] as { lock?: { mode?: string } } | undefined)?.lock?.mode === modo
+        );
+        expect(indice).toBeGreaterThanOrEqual(0);
+        return mock.mock.invocationCallOrder[indice];
+      };
+      expect(ordem(montado.repositorios.paciente.findOne, 'pessimistic_read')).toBeLessThan(
+        ordem(montado.repositorios.consulta.findOne, 'pessimistic_write')
+      );
+    }
+
+    const remarcacao = { inicioEm: '2026-07-23T12:00:00.000Z', duracaoMinutos: 60 };
+
+    it('remarcar: DELETION_PENDING responde 409 sem gravar nem propagar; DELETED responde 404', async () => {
+      const pendente = cenario('DELETION_PENDING');
+      await expect(pendente.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador)).rejects.toThrow(
+        new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA)
+      );
+      semEfeitos(pendente);
+
+      const eliminada = cenario('DELETED');
+      await expect(eliminada.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador)).rejects.toThrow(
+        new NotFoundException('Consulta nao encontrada.')
+      );
+      semEfeitos(eliminada);
+    });
+
+    it('remarcar: trava a ficha (FOR SHARE) antes da consulta (FOR UPDATE)', async () => {
+      const ativo = cenario('ACTIVE');
+      await ativo.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador);
+      ordemDeLocks(ativo);
+      expect(ativo.repositorios.paciente.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: expect.objectContaining({ _type: 'not', _value: 'DELETED' }) }),
+          lock: { mode: 'pessimistic_read' }
+        })
+      );
+    });
+
+    it('remarcar: ficha que entra em eliminação depois do commit não propaga ao Google', async () => {
+      const montado = cenario('ACTIVE');
+      montado.repositorios.consulta.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+        montado.paciente.statusCicloVida = 'DELETION_PENDING';
+        return entrada;
+      });
+      await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador);
+      expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
+    });
+
+    it('remarcação vinda do Google é ignorada (sem erro, sem gravar) em DELETION_PENDING e DELETED', async () => {
+      for (const status of ['DELETION_PENDING', 'DELETED']) {
+        const montado = cenario(status);
+        await expect(
+          montado.servico.remarcarConsultaComoSistema('tenant-1', 'consulta-1', remarcacao, 'profissional-1', 'event-1')
+        ).resolves.toBeUndefined();
+        semEfeitos(montado);
+      }
+    });
+
+    it('registrar desfecho: DELETION_PENDING responde 409; DELETED responde 404', async () => {
+      const pendente = cenario('DELETION_PENDING');
+      await expect(
+        pendente.servico.registrarDesfecho('tenant-1', 'consulta-1', { status: 'concluida' }, usuarioColaborador)
+      ).rejects.toThrow(new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA));
+      semEfeitos(pendente);
+
+      const eliminada = cenario('DELETED');
+      await expect(
+        eliminada.servico.registrarDesfecho('tenant-1', 'consulta-1', { status: 'concluida' }, usuarioColaborador)
+      ).rejects.toThrow(new NotFoundException('Consulta nao encontrada.'));
+      semEfeitos(eliminada);
+    });
+
+    it('decidir reagendamento após falta: DELETION_PENDING responde 409; DELETED responde o 404 da falta', async () => {
+      const falta = consultaFixture({
+        status: 'falta',
+        payload: { reagendamentoAposFalta: { estado: 'pendente', registradoEm: '2026-07-22T13:00:00.000Z' } }
+      });
+      const pendente = cenario('DELETION_PENDING', falta);
+      await expect(pendente.servico.decidirReagendamentoAposFalta('tenant-1', 'consulta-1', 'aprovar', usuarioAdmin)).rejects.toThrow(
+        new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA)
+      );
+      semEfeitos(pendente);
+
+      const eliminada = cenario('DELETED', consultaFixture({ ...falta }));
+      await expect(eliminada.servico.decidirReagendamentoAposFalta('tenant-1', 'consulta-1', 'aprovar', usuarioAdmin)).rejects.toThrow(
+        new NotFoundException('Falta nao encontrada.')
+      );
+      semEfeitos(eliminada);
+    });
+
+    it('cancelar em DELETION_PENDING é permitido: cancela no Google e não notifica o paciente', async () => {
+      const montado = cenario('DELETION_PENDING');
+      const consulta = await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+      expect(consulta.status).toBe('cancelada');
+      expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith({ calendarId: 'primary', eventId: 'event-1' });
+      expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+      ordemDeLocks(montado);
+    });
+
+    it('cancelar em ficha ACTIVE continua notificando o paciente (controle)', async () => {
+      const montado = cenario('ACTIVE');
+      await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+      expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalled();
+    });
+
+    it('cancelar: ficha que entra em eliminação depois do commit não notifica o paciente', async () => {
+      const montado = cenario('ACTIVE');
+      montado.googleCalendar.cancelarEvento.mockImplementationOnce(async () => {
+        montado.paciente.statusCicloVida = 'DELETION_PENDING';
+        return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' };
+      });
+      await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+      expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+    });
+
+    it('cancelar em DELETED responde 404 sem gravar nem propagar, por qualquer caminho humano', async () => {
+      const console = cenario('DELETED');
+      await expect(console.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador)).rejects.toThrow(
+        new NotFoundException('Consulta nao encontrada.')
+      );
+      semEfeitos(console);
+
+      const desfecho = cenario('DELETED');
+      await expect(
+        desfecho.servico.registrarDesfecho('tenant-1', 'consulta-1', { status: 'cancelada' }, usuarioColaborador)
+      ).rejects.toBeInstanceOf(NotFoundException);
+      semEfeitos(desfecho);
+
+      const portal = cenario('DELETED');
+      await expect(portal.servico.desmarcarConsultaPeloPaciente('tenant-1', 'consulta-1', 'usuario-paciente-1')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
+      semEfeitos(portal);
+    });
+
+    it('desmarcar pelo portal e desfecho cancelada continuam em DELETION_PENDING, sem notificar', async () => {
+      const portal = cenario('DELETION_PENDING');
+      await expect(portal.servico.desmarcarConsultaPeloPaciente('tenant-1', 'consulta-1', 'usuario-paciente-1')).resolves.toEqual({
+        id: 'consulta-1',
+        status: 'cancelada'
+      });
+      expect(portal.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+
+      const desfecho = cenario('DELETION_PENDING');
+      const consulta = await desfecho.servico.registrarDesfecho('tenant-1', 'consulta-1', { status: 'cancelada' }, usuarioColaborador);
+      expect(consulta.status).toBe('cancelada');
+      expect(desfecho.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    });
+
+    it('cancelamento vindo do Google: aplica em DELETION_PENDING e é ignorado em DELETED', async () => {
+      const pendente = cenario('DELETION_PENDING');
+      const cancelada = await pendente.servico.cancelarConsultaComoSistema('tenant-1', 'consulta-1', {}, 'profissional-1', 'event-1');
+      expect(cancelada?.status).toBe('cancelada');
+
+      const eliminada = cenario('DELETED');
+      await expect(
+        eliminada.servico.cancelarConsultaComoSistema('tenant-1', 'consulta-1', {}, 'profissional-1', 'event-1')
+      ).resolves.toBeUndefined();
+      semEfeitos(eliminada);
+    });
+
+    it('reprocessar integrações: DELETION_PENDING responde 409; DELETED responde 404; nada externo sai', async () => {
+      const pendente = cenario('DELETION_PENDING');
+      await expect(pendente.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)).rejects.toThrow(
+        new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA)
+      );
+      semEfeitos(pendente);
+
+      const eliminada = cenario('DELETED');
+      await expect(eliminada.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)).rejects.toThrow(
+        new NotFoundException('Consulta nao encontrada.')
+      );
+      semEfeitos(eliminada);
+    });
+
+    it('reprocessar integrações: eliminação durante a chamada externa não grava o resultado', async () => {
+      const montado = cenario('ACTIVE');
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce(async () => {
+        montado.paciente.statusCicloVida = 'DELETION_PENDING';
+        return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' };
+      });
+      await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+      expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+    });
+
+    it('duplicar: origem de ficha DELETED responde 404 da consulta; DELETION_PENDING responde 409', async () => {
+      const eliminada = cenario('DELETED');
+      await expect(
+        eliminada.servico.duplicarConsulta('tenant-1', 'consulta-1', { inicioEm: '2026-07-29T12:00:00.000Z' }, usuarioColaborador)
+      ).rejects.toThrow(new NotFoundException('Consulta nao encontrada.'));
+      semEfeitos(eliminada);
+
+      const pendente = cenario('DELETION_PENDING');
+      await expect(
+        pendente.servico.duplicarConsulta('tenant-1', 'consulta-1', { inicioEm: '2026-07-29T12:00:00.000Z' }, usuarioColaborador)
+      ).rejects.toThrow(new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA));
+      semEfeitos(pendente);
+    });
   });
 
   describe('criarConsultasRecorrentes (PB-19, Fase 277)', () => {
@@ -1592,7 +1858,7 @@ describe('ServicoAgenda', () => {
     );
 
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
-      where: {
+      where: { pacienteId: 'paciente-1',
         id: 'consulta-1',
         tenantId: 'tenant-1',
         profissionalId: 'prof-1',
@@ -1600,9 +1866,9 @@ describe('ServicoAgenda', () => {
       },
       lock: { mode: 'pessimistic_write' }
     });
-    expect(consulta.inicioEm).toEqual(new Date('2026-07-23T14:00:00.000Z'));
-    expect(consulta.fimEm).toEqual(new Date('2026-07-23T14:45:00.000Z'));
-    expect(consulta.payload.historico).toEqual(
+    expect(consulta?.inicioEm).toEqual(new Date('2026-07-23T14:00:00.000Z'));
+    expect(consulta?.fimEm).toEqual(new Date('2026-07-23T14:45:00.000Z'));
+    expect(consulta?.payload.historico).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           acao: 'remarcada',
@@ -1664,7 +1930,7 @@ describe('ServicoAgenda', () => {
       })
     );
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
-      where: { id: 'consulta-1', tenantId: 'tenant-1' },
+      where: { pacienteId: 'paciente-1', id: 'consulta-1', tenantId: 'tenant-1' },
       lock: { mode: 'pessimistic_write' }
     });
     expect(consulta.inicioEm).toEqual(new Date('2026-07-23T14:00:00.000Z'));
@@ -1713,7 +1979,7 @@ describe('ServicoAgenda', () => {
 
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith({ calendarId: 'primary', eventId: 'event-1' });
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
-      where: { id: 'consulta-1', tenantId: 'tenant-1' },
+      where: { pacienteId: 'paciente-1', id: 'consulta-1', tenantId: 'tenant-1' },
       lock: { mode: 'pessimistic_write' }
     });
     expect(consulta.status).toBe('cancelada');
@@ -1949,7 +2215,7 @@ describe('ServicoAgenda', () => {
       'google-event-1'
     );
 
-    expect(consulta.payload.historico).toEqual(
+    expect(consulta?.payload.historico).toEqual(
       expect.arrayContaining([expect.objectContaining({ acao: 'cancelada', origem: 'google' })])
     );
   });
@@ -1986,7 +2252,7 @@ describe('ServicoAgenda', () => {
 
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith({ calendarId: 'primary', eventId: 'event-1' });
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
-      where: { id: 'consulta-1', tenantId: 'tenant-1' },
+      where: { pacienteId: 'paciente-1', id: 'consulta-1', tenantId: 'tenant-1' },
       lock: { mode: 'pessimistic_write' }
     });
     expect(consulta).toEqual(
@@ -2041,7 +2307,7 @@ describe('ServicoAgenda', () => {
       servico.registrarDesfecho('tenant-1', 'consulta-2', { status: 'falta' }, usuarioProfissional)
     ).rejects.toThrow('Consulta nao encontrada.');
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
-      where: {
+      where: { pacienteId: 'paciente-1',
         id: 'consulta-1',
         tenantId: 'tenant-1',
         profissionalId: 'profissional-1'
@@ -2350,8 +2616,7 @@ describe('ServicoAgenda', () => {
       ).rejects.toThrow('Consulta nao encontrada.');
 
       expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
-        where: { id: 'consulta-1', tenantId: 'tenant-1', profissionalId: 'profissional-1' },
-        lock: { mode: 'pessimistic_write' }
+        where: { id: 'consulta-1', tenantId: 'tenant-1', profissionalId: 'profissional-1' }
       });
     });
 
@@ -2405,8 +2670,7 @@ describe('ServicoAgenda', () => {
           tenantId: 'tenant-atacante',
           profissionalId: 'profissional-atacante',
           googleEventId: 'google-event-atacante'
-        },
-        lock: { mode: 'pessimistic_write' }
+        }
       });
     });
   });

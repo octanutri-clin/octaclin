@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
 import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { travarConsultaComFicha } from './ficha-da-consulta';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -595,9 +596,17 @@ export class ServicoAgenda {
   ): Promise<ConsultaAgendaRespostaDto> {
     const origem = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      return gerenciador.getRepository(AgendaConsultaOrm).findOne({
+      const encontrada = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
         where: { id: consultaId, tenantId, ...(profissionalIdDoUsuario ? { profissionalId: profissionalIdDoUsuario } : {}) }
       });
+      if (!encontrada) return null;
+      // CV-02b lote 2: origem de ficha DELETED responde o mesmo 404 da consulta. DELETION_PENDING segue para
+      // `criarConsulta`, que trava a ficha e responde 409.
+      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+        select: { id: true },
+        where: { id: encontrada.pacienteId, tenantId, statusCicloVida: Not('DELETED') }
+      });
+      return ficha ? encontrada : null;
     });
     if (!origem) throw new NotFoundException('Consulta nao encontrada.');
 
@@ -630,13 +639,11 @@ export class ServicoAgenda {
     const profissionalIdDoUsuario = await this.executorTenant.executar(tenantId, (gerenciador) =>
       resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
     );
+    // CV-02b lote 2: reprocessar dispara efeitos externos; ficha DELETED responde 404 e DELETION_PENDING, 409.
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const atual = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
-        where: {
-          id: consultaId,
-          tenantId,
-          ...(profissionalIdDoUsuario ? { profissionalId: profissionalIdDoUsuario } : {})
-        }
+      const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        escopo: { profissionalId: profissionalIdDoUsuario }
       });
       if (!atual) throw new NotFoundException('Consulta nao encontrada.');
       return atual;
@@ -722,7 +729,9 @@ export class ServicoAgenda {
     const profissionalIdDoUsuario = await this.executorTenant.executar(tenantId, (gerenciador) =>
       resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
     );
-    return this.executarRemarcacao(tenantId, consultaId, dados, profissionalIdDoUsuario, true);
+    const remarcada = await this.executarRemarcacao(tenantId, consultaId, dados, profissionalIdDoUsuario, true);
+    if (!remarcada) throw new NotFoundException('Consulta nao encontrada.');
+    return remarcada;
   }
 
   async remarcarConsultaComoSistema(
@@ -731,7 +740,7 @@ export class ServicoAgenda {
     dados: RemarcarConsultaAgendaDto,
     profissionalId: string,
     googleEventId: string
-  ): Promise<ConsultaAgendaRespostaDto> {
+  ): Promise<ConsultaAgendaRespostaDto | undefined> {
     return this.executarRemarcacao(tenantId, consultaId, dados, profissionalId, false, googleEventId);
   }
 
@@ -742,23 +751,21 @@ export class ServicoAgenda {
     profissionalIdEscopo: string | undefined,
     propagarParaGoogle: boolean,
     googleEventIdEscopo?: string
-  ): Promise<ConsultaAgendaRespostaDto> {
+  ): Promise<ConsultaAgendaRespostaDto | undefined> {
     const inicioEm = dataValida(dados.inicioEm);
     const fimEm = this.calcularFim(inicioEm, dados);
     if (fimEm <= inicioEm) throw new BadRequestException('Horario final deve ser posterior ao inicio da consulta.');
 
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const atual = await repositorio.findOne({
-        where: {
-          id: consultaId,
-          tenantId,
-          ...(profissionalIdEscopo ? { profissionalId: profissionalIdEscopo } : {}),
-          ...(googleEventIdEscopo ? { googleEventId: googleEventIdEscopo } : {})
-        },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2: ficha antes da consulta. A remarcação vinda do Google não falha em ficha bloqueada:
+      // não há nada a aplicar e a sincronização não pode ficar presa no mesmo evento.
+      const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        escopo: { profissionalId: profissionalIdEscopo, googleEventId: googleEventIdEscopo },
+        ignorarFichaBloqueada: !propagarParaGoogle
       });
-      if (!atual) throw new NotFoundException('Consulta nao encontrada.');
+      if (!atual) return undefined;
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (STATUS_CONSULTA_TERMINAIS.includes(atual.status)) {
         throw new BadRequestException('Consulta encerrada nao pode ser remarcada.');
@@ -795,7 +802,11 @@ export class ServicoAgenda {
       return salva;
     });
 
+    if (!consulta) return undefined;
     if (!propagarParaGoogle) return this.mapearResposta(consulta);
+    // CV-02b lote 2 (opção C): a ficha é relida antes do efeito externo; se entrou em eliminação depois do
+    // commit, o Google não recebe a remarcação.
+    if (!(await this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId))) return this.mapearResposta(consulta);
 
     const credenciais = consulta.profissionalId
       ? await this.servicoConexao.obterConexaoAtiva(tenantId, consulta.profissionalId)
@@ -835,26 +846,25 @@ export class ServicoAgenda {
     );
 
     if (dados.status === 'cancelada') {
-      return this.executarCancelamento(
-        tenantId,
-        consultaId,
-        {},
-        { profissionalId: profissionalIdDoUsuario },
-        'profissional',
-        true,
-        false
+      return this.exigirConsultaCancelada(
+        await this.executarCancelamento(
+          tenantId,
+          consultaId,
+          {},
+          { profissionalId: profissionalIdDoUsuario },
+          'profissional',
+          true,
+          false
+        )
       );
     }
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const consulta = await repositorio.findOne({
-        where: {
-          id: consultaId,
-          tenantId,
-          ...(profissionalIdDoUsuario ? { profissionalId: profissionalIdDoUsuario } : {})
-        },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2: desfecho é escrita na ficha (409 em DELETION_PENDING, 404 em DELETED).
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        escopo: { profissionalId: profissionalIdDoUsuario }
       });
       if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
       await this.bloquearAgendaProfissional(gerenciador, tenantId, consulta.profissionalId);
@@ -896,9 +906,11 @@ export class ServicoAgenda {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const consulta = await repositorio.findOne({
-        where: { id: consultaId, tenantId, ...(profissionalId ? { profissionalId } : {}) },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2: aprovar dispara contato automático; é escrita na ficha.
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        escopo: { profissionalId },
+        mensagemNaoEncontrada: 'Falta nao encontrada.'
       });
       if (!consulta || consulta.status !== 'falta') throw new NotFoundException('Falta nao encontrada.');
       if (consulta.fimEm > new Date()) throw new ConflictException('A consulta ainda nao terminou.');
@@ -934,17 +946,25 @@ export class ServicoAgenda {
     const profissionalIdDoUsuario = await this.executorTenant.executar(tenantId, (gerenciador) =>
       resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
     );
-    return this.executarCancelamento(
-      tenantId,
-      consultaId,
-      dados,
-      {
-        profissionalId: profissionalIdDoUsuario,
-        pacienteResponsavelId: usuario.papel === 'Professional' ? profissionalIdDoUsuario : undefined
-      },
-      'profissional',
-      true
+    return this.exigirConsultaCancelada(
+      await this.executarCancelamento(
+        tenantId,
+        consultaId,
+        dados,
+        {
+          profissionalId: profissionalIdDoUsuario,
+          pacienteResponsavelId: usuario.papel === 'Professional' ? profissionalIdDoUsuario : undefined
+        },
+        'profissional',
+        true
+      )
     );
+  }
+
+  private exigirConsultaCancelada(consulta: ConsultaAgendaRespostaDto | undefined): ConsultaAgendaRespostaDto {
+    // Só o caminho do Google ignora ficha bloqueada; os caminhos humanos recebem 404/409 antes de chegar aqui.
+    if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
+    return consulta;
   }
 
   /**
@@ -960,7 +980,9 @@ export class ServicoAgenda {
     const pacienteId = await this.executorTenant.executar(tenantId, (gerenciador) =>
       resolverPacienteIdDoUsuario(gerenciador, tenantId, usuarioId)
     );
-    const consulta = await this.executarCancelamento(tenantId, consultaId, {}, { pacienteId }, 'paciente', true);
+    const consulta = this.exigirConsultaCancelada(
+      await this.executarCancelamento(tenantId, consultaId, {}, { pacienteId }, 'paciente', true)
+    );
     return { id: consulta.id, status: consulta.status };
   }
 
@@ -970,7 +992,7 @@ export class ServicoAgenda {
     dados: CancelarConsultaAgendaDto,
     profissionalId: string,
     googleEventId: string
-  ): Promise<ConsultaAgendaRespostaDto> {
+  ): Promise<ConsultaAgendaRespostaDto | undefined> {
     return this.executarCancelamento(tenantId, consultaId, dados, { profissionalId, googleEventId }, 'google', false);
   }
 
@@ -982,32 +1004,19 @@ export class ServicoAgenda {
     origem: OrigemCancelamentoConsulta,
     propagarParaGoogle: boolean,
     permitirCancelamentoIdempotente = true
-  ): Promise<ConsultaAgendaRespostaDto> {
+  ): Promise<ConsultaAgendaRespostaDto | undefined> {
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const atual = await repositorio.findOne({
-        where: {
-          id: consultaId,
-          tenantId,
-          ...(escopo.profissionalId ? { profissionalId: escopo.profissionalId } : {}),
-          ...(escopo.pacienteId ? { pacienteId: escopo.pacienteId } : {}),
-          ...(escopo.googleEventId ? { googleEventId: escopo.googleEventId } : {})
-        },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2: cancelar continua em DELETION_PENDING (decisão de 2026-12-11) e responde 404 em DELETED.
+      // A carteira do Professional (responsável, não arquivada) segue na mesma leitura travada da ficha. O
+      // cancelamento vindo do Google não falha em ficha DELETED: não há nada a aplicar.
+      const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'cancelamento',
+        escopo: { profissionalId: escopo.profissionalId, pacienteId: escopo.pacienteId, googleEventId: escopo.googleEventId },
+        pacienteResponsavelId: escopo.pacienteResponsavelId,
+        ignorarFichaBloqueada: origem === 'google'
       });
-      if (!atual) throw new NotFoundException('Consulta nao encontrada.');
-      if (escopo.pacienteResponsavelId) {
-        const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-          where: {
-            id: atual.pacienteId,
-            tenantId,
-            profissionalResponsavelId: escopo.pacienteResponsavelId,
-            arquivadoEm: IsNull()
-          },
-          lock: { mode: 'pessimistic_read' }
-        });
-        if (!paciente) throw new NotFoundException('Consulta nao encontrada.');
-      }
+      if (!atual) return undefined;
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) return atual;
       if (STATUS_CONSULTA_TERMINAIS.includes(atual.status)) {
@@ -1045,6 +1054,7 @@ export class ServicoAgenda {
       return cancelada;
     });
 
+    if (!consulta) return undefined;
     if (!propagarParaGoogle) return this.mapearResposta(consulta);
 
     const credenciais = consulta.profissionalId
@@ -1076,6 +1086,9 @@ export class ServicoAgenda {
     const emailContato = typeof payload.emailContato === 'string' ? payload.emailContato : undefined;
     const whatsappContato = typeof payload.whatsappContato === 'string' ? payload.whatsappContato : undefined;
     if (!emailContato && !whatsappContato) return consulta;
+    // CV-02b lote 2 (opção C): ficha em eliminação (ou que entrou nela depois do commit) não recebe aviso.
+    // O cancelamento em si continua valendo; só a notificação ao paciente não sai.
+    if (!(await this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId))) return consulta;
 
     const pacienteNome = this.nomePacientePayload(consulta);
     const contexto: ContextoConsultaCriada = {
@@ -1359,11 +1372,17 @@ export class ServicoAgenda {
   ): Promise<AgendaConsultaOrm> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const consulta = await repositorio.findOne({
-        where: { id: consultaId, tenantId },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2 (como R4-684-06): gravar o resultado é escrita na ficha. Se ela entrou em eliminação
+      // durante as chamadas externas, o resultado não é gravado.
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        ignorarFichaBloqueada: true
       });
-      if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
+      if (!consulta) {
+        const atual = await repositorio.findOne({ where: { id: consultaId, tenantId } });
+        if (!atual) throw new NotFoundException('Consulta nao encontrada.');
+        return atual;
+      }
       if (google.sincronizado) {
         consulta.googleCalendarId = google.calendarId;
         consulta.googleEventId = google.eventId;

@@ -1,0 +1,92 @@
+# CV-02b lote 2 — agenda sobre consultas já existentes (R4)
+
+Parte da CV-02b (os demais módulos respeitam o ciclo de vida da ficha). O lote 1 (prontuário clínico) está na PR
+#688. Este arquivo fica separado para não conflitar com ela e deve ser incorporado ao documento da CV-02b
+(`tasks/food06-cv-02b-ciclo-vida-modulos.md`) depois do merge da #688.
+
+## Regra (decisões do proprietário)
+
+- 2026-12-10, a mesma da CV-02a: em `DELETION_PENDING`, toda escrita responde 409
+  (`MENSAGEM_ESCRITA_FICHA_BLOQUEADA`); leitura continua. `DELETED` responde o mesmo 404 de consulta inexistente.
+- **2026-12-11 (nova): cancelar uma consulta continua permitido em `DELETION_PENDING`.** Cancelar reduz o
+  tratamento, como revogar o consentimento fotográfico. Vale para o profissional, para o paciente no portal e para o
+  cancelamento vindo do Google. O evento no Google é cancelado; **nenhuma notificação vai ao paciente**. Em
+  `DELETED` dá 404, como o resto.
+
+## Fato observado antes da mudança
+
+As escritas sobre consulta existente liam a consulta por id e escopo de profissional, sem olhar a ficha:
+
+- remarcar, registrar desfecho, decidir reagendamento após falta, reprocessar integrações, pagamento, cancelar
+  pacote e exceção de follow-up aceitavam ficha `DELETION_PENDING` e `DELETED`;
+- o cancelamento só olhava a ficha para a carteira do Professional, e mesmo assim sem o ciclo de vida;
+- criar pacote não filtrava `DELETED`;
+- o reprocessamento e o aviso de cancelamento disparavam mensagens e eventos externos para ficha em eliminação.
+
+## Regra aplicada
+
+Novo helper `travarConsultaComFicha` (`octaclin-backend/src/modulos/agenda/aplicacao/ficha-da-consulta.ts`):
+
+1. lê a consulta no escopo do chamador, sem lock, só para saber o paciente;
+2. trava a ficha em `FOR SHARE` com `statusCicloVida <> 'DELETED'` (404 uniforme de consulta), o que serializa com
+   a eliminação até o commit;
+3. na finalidade `escrita`, `DELETION_PENDING` responde 409; na finalidade `cancelamento`, segue;
+4. trava a consulta em `FOR UPDATE` com o mesmo escopo e o mesmo paciente.
+
+Ordem de lock: **ficha → consulta**, a mesma de criar consulta (CV-02a) e do lote 1 (ficha → mídia). Antes, o
+cancelamento do Professional travava consulta → ficha.
+
+| Operação | `DELETION_PENDING` | `DELETED` |
+| --- | --- | --- |
+| Remarcar (console) | 409 | 404 |
+| Remarcar vinda do Google | ignorada (sem erro, sem gravar) | ignorada |
+| Registrar desfecho (realizada, falta etc.) | 409 | 404 |
+| Desfecho `cancelada`, cancelar no console, desmarcar no portal | **permitido**, sem notificar o paciente | 404 |
+| Cancelamento vindo do Google | **permitido** | ignorado |
+| Decidir reagendamento após falta | 409 | 404 ("Falta nao encontrada.") |
+| Reprocessar integrações | 409 | 404 |
+| Duplicar consulta | 409 (via `criarConsulta`) | 404 da consulta de origem |
+| Registrar pagamento | 409 | 404 |
+| Criar pacote | 409 | 404 ("Paciente nao encontrado.") |
+| Cancelar pacote | 409 | 404 ("Pacote nao encontrado.") |
+| Salvar ou remover exceção de follow-up | 409 | 404 |
+| Ver exceção de follow-up (leitura) | continua | 404 |
+
+### Detalhes
+
+- **Caminhos do Google ignoram em vez de falhar.** A sincronização trata erro de evento como falha e preserva o
+  sync token. Um 404/409 permanente faria a mesma alteração ser reaplicada a cada sincronização e somaria falhas
+  consecutivas. Por isso `remarcarConsultaComoSistema` e `cancelarConsultaComoSistema` devolvem `undefined`
+  quando a ficha está bloqueada. A sincronização não usa o retorno.
+- **Efeitos externos depois do commit (opção C).** A ficha é relida antes de cada efeito:
+  - a remarcação não propaga ao Google se a ficha entrou em eliminação depois do commit;
+  - o aviso de cancelamento ao paciente não sai em ficha `DELETION_PENDING` ou `DELETED`, inclusive quando a
+    eliminação começa entre o commit e a notificação.
+- **Resultado de integrações.** `persistirResultadoIntegracoes` passou a usar o helper, como já fazia
+  `atualizarResultadoIntegracoes` desde a R4-684-06: se a ficha entrou em eliminação durante as chamadas
+  externas, o resultado não é gravado.
+- **Webhook `consulta.cancelada`.** Continua sendo registrado na mesma transação do cancelamento, também em
+  `DELETION_PENDING`. Ele avisa integrações que a consulta deixou de valer e leva só ids e horário, sem nome ou
+  contato. Ponto aberto à revisão.
+
+## Fora do escopo (registrado)
+
+- **Leituras e listagens da agenda** (lista, feed, CSV, financeiro, pacotes) ainda mostram consultas de ficha
+  `DELETED`. O `payload` da consulta guarda nome e contato do paciente no momento do agendamento, e a eliminação
+  não limpa esse payload. Fica para a PR "eliminação desativa a conta" / CV-04, que trata o que a eliminação
+  apaga.
+- **Workers** (follow-ups, lembretes, reagendamento após falta, renovação do Google): CV-04.
+- **Teste PostgreSQL da ordem de lock e da corrida com a eliminação:** não incluído. Não há daemon Docker neste
+  ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
+
+## Validações
+
+- Agenda: 250/250. Os 22 testes novos (14 de agenda, 5 de financeiro e 3 de follow-up) falharam antes da implementação; o de leitura em `DELETION_PENDING` dos
+  follow-ups falhou primeiro por falta de um método no mock.
+- Sete asserções antigas de formato exato da busca travada foram atualizadas: agora a leitura travada fixa também
+  o `pacienteId`, e nos casos sem consulta só a leitura prévia, sem lock, acontece.
+- Backend completo: 5984 passaram, 451 skipped.
+- `tsc` e `build` passaram.
+- `test:redacao-auditoria`: 24/24.
+- `audit:migracoes-fora-de-banda` passou (sem migration).
+- PostgreSQL local: SKIPPED, sem daemon Docker.
