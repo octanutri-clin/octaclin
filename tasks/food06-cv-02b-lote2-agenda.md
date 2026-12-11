@@ -66,10 +66,22 @@ cancelamento do Professional travava consulta → ficha.
   - reprocessar integrações relê a ficha antes do Google, de novo antes dos canais e antes de criar ou republicar
     cada canal (R4-691-02). Se a eliminação começou durante a criação de um evento novo, ou se o resultado não pôde
     ser gravado, o evento recém-criado é removido (contrato de compensação da CV-02a).
+- **Compensação só do evento próprio (R4-691-07).** O Google usa id determinístico por consulta, e o adaptador
+  recupera o evento existente quando o `POST` dá 409. Agora o resultado marca `criadoAgora: true` só quando o
+  `POST` desta chamada criou o evento. A compensação (agenda e central) exige `criadoAgora` e, numa transação
+  curta, lê a consulta em `FOR SHARE` (espera gravação concorrente em curso). Se outra operação já vinculou o
+  mesmo `googleEventId`, o evento não é removido. Nenhum lock fica aberto durante a chamada HTTP. Janela residual:
+  outra operação só grava o vínculo com a ficha aceitando escrita, e a compensação só ocorre com a ficha
+  bloqueada; o vínculo concorrente depois da conferência exigiria a ficha voltar a `ACTIVE` no intervalo.
 - **Aviso do próprio Google (R4-691-01).** O `DELETE` do evento usava sempre `sendUpdates=all`, e o Google avisava
   os convidados, inclusive o paciente. Agora o adaptador aceita `notificarConvidados: false` (`sendUpdates=none`).
-  O cancelamento usa essa opção quando a ficha não aceita efeitos (relida depois do commit, na fronteira da chamada),
-  e a remoção compensatória a usa sempre. Ficha ativa mantém o aviso normal.
+  O cancelamento relê o estado da ficha depois do commit, na fronteira da chamada (`lerEstadoFichaParaEfeitos`,
+  R4-691-09):
+  - ficha que aceita escrita: aviso normal;
+  - `DELETION_PENDING`: remove o evento sem aviso;
+  - `DELETED` ou ausente: **não chama o Google**, não notifica e responde o 404 uniforme ("Consulta nao
+    encontrada."), sem devolver dados da ficha eliminada. O cancelamento local já gravado permanece.
+  A remoção compensatória usa sempre a opção sem aviso.
 - **Resultado de integrações (R4-691-03).** `persistirResultadoIntegracoes` e `aplicarResultadoGoogle` travam
   ficha → consulta, como já fazia `atualizarResultadoIntegracoes` desde a R4-684-06. Na remarcação e no
   reprocessamento (finalidade `escrita`), nada é gravado se a ficha entrou em eliminação durante as chamadas
@@ -79,6 +91,8 @@ cancelamento do Professional travava consulta → ficha.
   `servico-operacoes.ts` usa o mesmo helper: `DELETED` responde o 404 da central ("Falha de Google Calendar nao
   encontrada."), `DELETION_PENDING` responde 409; a ficha é relida antes do Google; a gravação trava ficha →
   consulta e, se a eliminação começou durante a chamada, nada é gravado e o evento recém-criado é removido sem aviso.
+  Consulta cancelada nunca cria nem atualiza evento pela central: sem os ids do Google, o resultado é
+  `evento_google_ausente`, sem chamar o provedor (R4-691-08), como no reprocessamento da agenda.
 - **Webhook `consulta.cancelada` (R4-691-06).** Continua sendo registrado na mesma transação do cancelamento,
   também em `DELETION_PENDING`, para avisar integrações de que a consulta deixou de valer. O payload real é
   `consultaId`, `pacienteId`, `profissionalId`, `referenciaExterna`, `inicioEm` e `status`, sem nome ou contato.
@@ -103,6 +117,16 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da re-revisão R4 da #691 (2026-12-11, R4-691-07 a 09)
+
+- 6 testes novos, todos vistos falhando antes da correção: 4 na agenda (07: evento recuperado por 409 e evento
+  já vinculado por outra tentativa não são compensados; 09: cancelamento no console e no portal com ficha
+  `DELETED` depois do commit respondem 404 sem chamar o Google) e 2 na central (07: recuperado por 409; 08:
+  cancelada sem ids não chama o provedor).
+- Três asserções antigas passaram a esperar `criadoAgora: true` no resultado da criação efetiva (dois testes do
+  adaptador e o mock do CV-02a que testa a compensação). O teste de recuperação por 409 continua esperando o
+  resultado sem a marca.
 
 ### Correções da revisão R4 da #691 (2026-12-11)
 

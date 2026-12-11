@@ -47,6 +47,11 @@ export type ResultadoGoogleCalendar =
       calendarId: string;
       eventId: string;
       htmlLink?: string;
+      /**
+       * R4-691-07: presente só quando o POST desta chamada criou o evento (2xx). Na recuperação idempotente
+       * (POST 409 + GET do mesmo id), o evento pode ser de outra tentativa e não é marcado.
+       */
+      criadoAgora?: true;
     }
   | {
       sincronizado: false;
@@ -140,7 +145,8 @@ export class ServicoGoogleCalendar {
       if (resposta.status === 409) {
         return await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada.consultaId, accessToken);
       }
-      return await this.lerRespostaEvento(resposta, configuracao.calendarId, 'criar evento');
+      const criado = await this.lerRespostaEvento(resposta, configuracao.calendarId, 'criar evento');
+      return criado.sincronizado ? { ...criado, criadoAgora: true } : criado;
     } catch (erro) {
       return {
         sincronizado: false,

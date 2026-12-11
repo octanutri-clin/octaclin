@@ -1,7 +1,13 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
 import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
-import { fichaAceitaEfeitosExternos, FinalidadeEscritaConsulta, travarConsultaComFicha } from './ficha-da-consulta';
+import {
+  eventoCriadoAindaSemVinculo,
+  fichaAceitaEfeitosExternos,
+  FinalidadeEscritaConsulta,
+  lerEstadoFichaParaEfeitos,
+  travarConsultaComFicha
+} from './ficha-da-consulta';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -349,7 +355,7 @@ export class ServicoAgenda {
     // CV-02a (R4-684-06, opção C): a ficha é relida antes de cada efeito externo. Se ela entrou em
     // eliminação durante a chamada ao Google, as notificações não saem e o evento recém-criado é removido.
     if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
-      await this.compensarEventoGoogleCriado(google, credenciais);
+      await this.compensarEventoGoogleCriado(tenantId, contexto.consulta.id, google, credenciais);
       return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
     }
     const notificacoes: NotificacoesConsultaAgenda =
@@ -363,7 +369,7 @@ export class ServicoAgenda {
       await this.atualizarResultadoIntegracoes(tenantId, contexto.consulta.id, google, notificacoes);
     // Resultado descartado porque a ficha entrou em eliminação durante as notificações: o id do evento
     // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
-    if (!gravado) await this.compensarEventoGoogleCriado(google, credenciais);
+    if (!gravado) await this.compensarEventoGoogleCriado(tenantId, contexto.consulta.id, google, credenciais);
     return this.mapearResposta(consultaAtualizada, contexto.pacienteNome, contexto.profissionalNome);
   }
 
@@ -373,11 +379,18 @@ export class ServicoAgenda {
    * aceita pelo proprietário até o envio durável da CV-04 (registrada no documento da tarefa).
    */
   private async compensarEventoGoogleCriado(
+    tenantId: string,
+    consultaId: string,
     google: ResultadoGoogleCalendar,
     credenciais: CredenciaisGoogleCalendar | undefined
   ): Promise<void> {
-    if (!google.sincronizado) return;
+    // R4-691-07: só o evento criado por esta tentativa e ainda não vinculado por outra operação.
+    if (!google.sincronizado || !google.criadoAgora) return;
     try {
+      const semVinculo = await this.executorTenant.executar(tenantId, (gerenciador) =>
+        eventoCriadoAindaSemVinculo(gerenciador, tenantId, consultaId, google.eventId)
+      );
+      if (!semVinculo) return;
       // R4-691-01: a remoção compensatória não avisa os convidados (a ficha já está em eliminação).
       await this.googleCalendar.cancelarEvento({
         calendarId: google.calendarId,
@@ -658,7 +671,6 @@ export class ServicoAgenda {
     // antes do Google e antes de cada canal (criação e republicação).
     const podeDespachar = () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId);
     if (!(await podeDespachar())) return this.mapearResposta(consulta);
-    const eventoJaExistia = Boolean(consulta.googleCalendarId && consulta.googleEventId);
     const google = consulta.status === 'cancelada'
       ? consulta.googleCalendarId && consulta.googleEventId
         ? await this.googleCalendar.cancelarEvento({
@@ -704,10 +716,10 @@ export class ServicoAgenda {
           });
 
     const cancelamento = consulta.status === 'cancelada';
-    // Evento criado agora: se o resultado não for gravado, o id só existe em memória e o evento é removido.
-    const eventoCriadoAgora = !cancelamento && !eventoJaExistia;
+    // Evento criado por esta tentativa: se o resultado não for gravado, o id só existe em memória e o evento
+    // é removido (a compensação confere `criadoAgora` e se outra operação já o vinculou).
     if (!(await podeDespachar())) {
-      if (eventoCriadoAgora) await this.compensarEventoGoogleCriado(google, credenciais);
+      await this.compensarEventoGoogleCriado(tenantId, consulta.id, google, credenciais);
       return this.mapearResposta(consulta);
     }
 
@@ -737,7 +749,7 @@ export class ServicoAgenda {
       google,
       notificacoes
     );
-    if (!gravado && eventoCriadoAgora) await this.compensarEventoGoogleCriado(google, credenciais);
+    if (!gravado) await this.compensarEventoGoogleCriado(tenantId, consulta.id, google, credenciais);
     return this.mapearResposta(atualizada);
   }
 
@@ -1080,9 +1092,15 @@ export class ServicoAgenda {
     const credenciais = consulta.profissionalId
       ? await this.servicoConexao.obterConexaoAtiva(tenantId, consulta.profissionalId)
       : undefined;
-    // CV-02b lote 2 (R4-691-01): em ficha que não aceita efeitos (DELETION_PENDING, inclusive a que entrou nele
-    // depois do commit), o evento é removido sem o aviso do Google aos convidados, como na notificação OctaClin.
-    const notificarConvidados = await this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId);
+    // CV-02b lote 2 (R4-691-01/09): estado da ficha relido na fronteira do Google, depois do commit.
+    // - DELETION_PENDING (inclusive a que entrou nele depois do commit): remove o evento sem o aviso do Google
+    //   aos convidados, como na notificação OctaClin;
+    // - DELETED ou ausente: nenhum efeito externo e o 404 uniforme (sem devolver dados da ficha eliminada).
+    const estadoFicha = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      lerEstadoFichaParaEfeitos(gerenciador, tenantId, consulta.pacienteId)
+    );
+    if (estadoFicha === 'indisponivel') return undefined;
+    const notificarConvidados = estadoFicha === 'aceita';
     const google = consulta.googleCalendarId && consulta.googleEventId
       ? await this.googleCalendar.cancelarEvento({
           calendarId: consulta.googleCalendarId,

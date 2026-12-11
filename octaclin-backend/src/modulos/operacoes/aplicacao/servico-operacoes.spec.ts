@@ -282,7 +282,8 @@ function criarServico(
       sincronizado: true,
       calendarId: 'primary',
       eventId: 'google-event-1',
-      htmlLink: 'https://calendar.google/event'
+      htmlLink: 'https://calendar.google/event',
+      criadoAgora: true
     })),
     atualizarEvento: jest.fn(async () => ({
       sincronizado: true,
@@ -324,7 +325,8 @@ function criarServico(
     googleCalendar,
     servicoConexaoGoogle,
     servicoSaude,
-    paciente
+    paciente,
+    consultas
   };
 }
 
@@ -711,12 +713,40 @@ describe('ServicoOperacoes', () => {
       const montado = criarServico();
       montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
         montado.paciente.statusCicloVida = 'DELETION_PENDING';
-        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event' };
+        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true };
       });
       await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
       expect(montado.repositorios.consultas.save).not.toHaveBeenCalled();
       expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
         expect.objectContaining({ calendarId: 'primary', eventId: 'google-event-1', notificarConvidados: false })
+      );
+    });
+  });
+
+  describe('R4-691-07/08: reprocessar Google pela central sem efeito indevido', () => {
+    it('R4-691-07: evento recuperado por 409 não é compensado quando a ficha bloqueia durante a chamada', async () => {
+      const montado = criarServico();
+      montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
+        montado.paciente.statusCicloVida = 'DELETION_PENDING';
+        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event' } as never;
+      });
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+    });
+
+    it('R4-691-08: consulta cancelada sem evento não cria, não atualiza nem cancela no Google', async () => {
+      const montado = criarServico();
+      montado.consultas[0].status = 'cancelada';
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+      expect(montado.repositorios.consultas.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          notificacoes: expect.objectContaining({
+            googleCalendar: { sincronizado: false, motivo: 'evento_google_ausente' }
+          })
+        })
       );
     });
   });

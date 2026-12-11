@@ -175,7 +175,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
     criptografar: jest.fn((valor: string) => Buffer.from(`cripto:${valor}`, 'utf8'))
   } as unknown as CriptografiaDadosSensiveis;
   const googleCalendar = {
-    criarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event' })),
+    criarEvento: jest.fn(async (): Promise<Record<string, unknown>> => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true })),
     atualizarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' })),
     cancelarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' }))
   };
@@ -654,7 +654,7 @@ describe('ServicoAgenda', () => {
     const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
     googleCalendar.criarEvento.mockImplementationOnce(async () => {
       paciente.statusCicloVida = 'DELETION_PENDING';
-      return { sincronizado: true, calendarId: 'primary', eventId: 'event-em-voo', htmlLink: 'https://calendar.google/event' };
+      return { sincronizado: true, calendarId: 'primary', eventId: 'event-em-voo', htmlLink: 'https://calendar.google/event', criadoAgora: true };
     });
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
@@ -1132,7 +1132,7 @@ describe('ServicoAgenda', () => {
         const montado = cenario('ACTIVE', consultaFixture({ googleCalendarId: undefined, googleEventId: undefined }));
         montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
           montado.paciente.statusCicloVida = 'DELETION_PENDING';
-          return { sincronizado: true, calendarId: 'primary', eventId: 'event-novo', htmlLink: 'https://calendar.google/event' };
+          return { sincronizado: true, calendarId: 'primary', eventId: 'event-novo', htmlLink: 'https://calendar.google/event', criadoAgora: true };
         });
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
         expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
@@ -1160,6 +1160,54 @@ describe('ServicoAgenda', () => {
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
         expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledTimes(1);
         expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email-antiga');
+      });
+
+      it('R4-691-07: evento recuperado por 409 (não criado por esta tentativa) não é compensado', async () => {
+        const montado = cenario('ACTIVE', consultaFixture({ googleCalendarId: undefined, googleEventId: undefined }));
+        montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          return { sincronizado: true, calendarId: 'primary', eventId: 'event-novo', htmlLink: 'https://calendar.google/event' };
+        });
+        await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+        expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+      });
+
+      it('R4-691-07: evento criado por esta tentativa mas já vinculado por outra não é compensado', async () => {
+        const montado = cenario('ACTIVE', consultaFixture({ googleCalendarId: undefined, googleEventId: undefined }));
+        montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
+          // Outra tentativa gravou o vínculo antes de a ficha bloquear.
+          montado.consulta.googleCalendarId = 'primary';
+          montado.consulta.googleEventId = 'event-novo';
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          return { sincronizado: true, calendarId: 'primary', eventId: 'event-novo', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+        });
+        await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+        expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+      });
+
+      it('R4-691-09: ficha DELETED depois do commit do cancelamento: 404, sem Google e sem aviso', async () => {
+        const montado = cenario('ACTIVE');
+        montado.repositorios.consulta.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+          montado.paciente.statusCicloVida = 'DELETED';
+          return entrada;
+        });
+        await expect(montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador)).rejects.toThrow(
+          new NotFoundException('Consulta nao encontrada.')
+        );
+        expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      });
+
+      it('R4-691-09: desmarcar pelo portal com ficha DELETED depois do commit responde 404 sem chamar o Google', async () => {
+        const montado = cenario('ACTIVE');
+        montado.repositorios.consulta.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+          montado.paciente.statusCicloVida = 'DELETED';
+          return entrada;
+        });
+        await expect(
+          montado.servico.desmarcarConsultaPeloPaciente('tenant-1', 'consulta-1', 'usuario-paciente-1')
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
       });
 
       it('R4-691-05: aviso de cancelamento não cria o segundo canal se a eliminação começa depois do primeiro', async () => {

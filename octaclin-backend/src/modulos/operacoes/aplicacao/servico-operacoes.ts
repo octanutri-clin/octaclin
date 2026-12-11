@@ -10,7 +10,11 @@ import { cifrarDetalhesSolicitacaoLgpd, lerDetalhesSolicitacaoLgpd } from '../..
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
-import { fichaAceitaEfeitosExternos, travarConsultaComFicha } from '../../agenda/aplicacao/ficha-da-consulta';
+import {
+  eventoCriadoAindaSemVinculo,
+  fichaAceitaEfeitosExternos,
+  travarConsultaComFicha
+} from '../../agenda/aplicacao/ficha-da-consulta';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
 import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from '../../agenda/aplicacao/servico-google-calendar';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
@@ -1217,7 +1221,6 @@ export class ServicoOperacoes {
       );
     if (!(await fichaAceitaEfeitos())) return this.mapearFalhaGoogleSemGravar(consulta);
 
-    const eventoCriadoAgora = consulta.status !== 'cancelada' && !(consulta.googleCalendarId && consulta.googleEventId);
     const google = await this.executarSincronizacaoGoogle(consulta, credenciais);
 
     const salvo = await this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -1240,14 +1243,20 @@ export class ServicoOperacoes {
     });
 
     if (!salvo) {
-      if (eventoCriadoAgora && google.sincronizado) {
+      // R4-691-07: só remove o evento que esta chamada criou e que nenhuma outra operação já vinculou.
+      if (google.sincronizado && google.criadoAgora) {
         try {
-          await this.googleCalendar.cancelarEvento({
-            calendarId: google.calendarId,
-            eventId: google.eventId,
-            credenciais,
-            notificarConvidados: false
-          });
+          const semVinculo = await this.executorTenant.executar(tenantId, (gerenciador) =>
+            eventoCriadoAindaSemVinculo(gerenciador, tenantId, consulta.id, google.eventId)
+          );
+          if (semVinculo) {
+            await this.googleCalendar.cancelarEvento({
+              calendarId: google.calendarId,
+              eventId: google.eventId,
+              credenciais,
+              notificarConvidados: false
+            });
+          }
         } catch {
           // Sem log: o evento carrega o nome do paciente; janela residual documentada na tarefa.
         }
@@ -1285,7 +1294,11 @@ export class ServicoOperacoes {
       consultaId: consulta.id,
       credenciais
     };
-    if (consulta.status === 'cancelada' && consulta.googleCalendarId && consulta.googleEventId) {
+    // R4-691-08: consulta cancelada nunca cria nem atualiza evento; sem os ids, não há o que cancelar.
+    if (consulta.status === 'cancelada') {
+      if (!consulta.googleCalendarId || !consulta.googleEventId) {
+        return { sincronizado: false, motivo: 'evento_google_ausente' };
+      }
       return this.googleCalendar.cancelarEvento({ calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId, credenciais });
     }
     if (consulta.googleCalendarId && consulta.googleEventId) {

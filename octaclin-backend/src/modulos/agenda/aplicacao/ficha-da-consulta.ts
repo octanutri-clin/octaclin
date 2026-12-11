@@ -84,17 +84,53 @@ function definidos<T extends Record<string, string | undefined>>(valores: T): Pa
 }
 
 /**
+ * CV-02b lote 2 (R4-691-09): estado da ficha na fronteira de um efeito externo.
+ * - `aceita`: estados que aceitam escrita (allowlist da CV-02);
+ * - `em_eliminacao`: DELETION_PENDING (só efeitos protetivos, como remover o evento sem aviso);
+ * - `indisponivel`: DELETED, ausente ou desconhecido. Nenhum efeito externo.
+ */
+export type EstadoFichaParaEfeitos = 'aceita' | 'em_eliminacao' | 'indisponivel';
+
+export async function lerEstadoFichaParaEfeitos(
+  gerenciador: EntityManager,
+  tenantId: string,
+  pacienteId: string
+): Promise<EstadoFichaParaEfeitos> {
+  const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+    select: { id: true, statusCicloVida: true },
+    where: { id: pacienteId, tenantId }
+  });
+  if (fichaAceitaEscrita(ficha?.statusCicloVida)) return 'aceita';
+  return ficha?.statusCicloVida === 'DELETION_PENDING' ? 'em_eliminacao' : 'indisponivel';
+}
+
+/**
  * CV-02b lote 2 (opção C, R4-691-02/04): releitura da ficha antes de cada efeito externo, fora de transação
- * de escrita. `true` só para ficha que aceita escrita (ACTIVE); DELETION_PENDING, DELETED e ausente são `false`.
+ * de escrita. `true` só para ficha que aceita escrita; DELETION_PENDING, DELETED e ausente são `false`.
  */
 export async function fichaAceitaEfeitosExternos(
   gerenciador: EntityManager,
   tenantId: string,
   pacienteId: string
 ): Promise<boolean> {
-  const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
-    select: { id: true, statusCicloVida: true },
-    where: { id: pacienteId, tenantId }
+  return (await lerEstadoFichaParaEfeitos(gerenciador, tenantId, pacienteId)) === 'aceita';
+}
+
+/**
+ * CV-02b lote 2 (R4-691-07): a compensação só remove o evento que esta tentativa criou (`criadoAgora`) e que
+ * nenhuma outra operação já vinculou à consulta. A leitura em FOR SHARE espera a gravação concorrente em curso;
+ * nenhum lock fica aberto durante a chamada HTTP que vem depois.
+ */
+export async function eventoCriadoAindaSemVinculo(
+  gerenciador: EntityManager,
+  tenantId: string,
+  consultaId: string,
+  eventId: string
+): Promise<boolean> {
+  const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+    select: { id: true, googleEventId: true },
+    where: { id: consultaId, tenantId },
+    lock: { mode: 'pessimistic_read' }
   });
-  return fichaAceitaEscrita(ficha?.statusCicloVida);
+  return consulta?.googleEventId !== eventId;
 }

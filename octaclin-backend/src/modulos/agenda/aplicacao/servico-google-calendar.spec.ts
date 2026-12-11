@@ -92,11 +92,13 @@ describe('ServicoGoogleCalendar', () => {
         })
       })
     );
+    // R4-691-07: só a criação efetiva (POST 2xx) é marcada como desta tentativa.
     expect(resultado).toEqual({
       sincronizado: true,
       calendarId: 'octaclinsys@gmail.com',
       eventId: 'google-event-1',
-      htmlLink: 'https://calendar.google/event'
+      htmlLink: 'https://calendar.google/event',
+      criadoAgora: true
     });
   });
 
@@ -358,7 +360,13 @@ describe('ServicoGoogleCalendar', () => {
       }
     });
 
-    expect(resultado).toEqual({ sincronizado: true, calendarId: 'profissional-calendar-id', eventId: 'evento-2', htmlLink: undefined });
+    expect(resultado).toEqual({
+      sincronizado: true,
+      calendarId: 'profissional-calendar-id',
+      eventId: 'evento-2',
+      htmlLink: undefined,
+      criadoAgora: true
+    });
     expect(chamadas.some((url) => url.includes('profissional-calendar-id'))).toBe(true);
   });
 
