@@ -144,18 +144,24 @@ export class ServicoMobile {
         where: { tenantId, arquivoMidiaId: In(ids) }
       }) : [];
       const fotosClinicas = new Set(vinculos.map((vinculo) => vinculo.arquivoMidiaId));
+      // R4-688-14: qualquer vínculo clínico (declarado ou persistido) passa pela guarda de visibilidade da
+      // ficha (DELETED some); a restrição de papel continua só para fotos. Uma leitura de ficha por paciente.
+      const fichasVisiveis = new Map<string, boolean>();
       const permitidos: ArquivoMidiaOrm[] = [];
       for (const arquivo of arquivos) {
-        const clinico = fotosClinicas.has(arquivo.id)
-          || this.extrairVinculoClinico(arquivo.metadados?.vinculoClinico)?.tipo === 'evolucao_fotografica';
-        if (!clinico) {
+        const declarado = this.extrairVinculoClinico(arquivo.metadados?.vinculoClinico);
+        const foto = fotosClinicas.has(arquivo.id) || declarado?.tipo === 'evolucao_fotografica';
+        if (!foto && !declarado) {
           permitidos.push(arquivo);
           continue;
         }
-        if (usuario.papel === 'Patient') continue;
+        if (foto && usuario.papel === 'Patient') continue;
         try {
-          await this.garantirAcessoEvolucaoFotografica(gerenciador, tenantId, arquivo, usuario);
-          await this.garantirFichaVisivelSeAnexoClinico(gerenciador, tenantId, arquivo, usuario);
+          if (foto) await this.garantirAcessoEvolucaoFotografica(gerenciador, tenantId, arquivo, usuario);
+          if (!fichasVisiveis.has(arquivo.pacienteId)) {
+            fichasVisiveis.set(arquivo.pacienteId, await this.fichaAnexoClinicoVisivel(gerenciador, tenantId, arquivo.pacienteId, usuario));
+          }
+          if (!fichasVisiveis.get(arquivo.pacienteId)) continue;
           permitidos.push(arquivo);
         } catch (erro) {
           if (erro instanceof NotFoundException) continue;
@@ -335,9 +341,10 @@ export class ServicoMobile {
    * impressao de que protege. Duas confirmacoes concorrentes continuam
    * seguras porque cada tentativa promove para uma chave propria
    * (`confirmados/.../{arquivoId}/{tentativa}`, R4-688-11): a gravacao final
-   * no banco escolhe a vencedora, a perdedora apaga so a propria copia e
-   * nenhuma compensacao apaga a copia publicada por outra chamada — nunca
-   * duas versoes "ativas" do mesmo anexo. O custo e trabalho redundante de
+   * relê a linha da midia FOR UPDATE e so ela elege a vencedora (R4-688-12);
+   * a perdedora apaga so a propria copia, e a compensacao de falha so apaga o
+   * pendente compartilhado quando ela mesma transicionou a reserva (R4-688-15)
+   * — nunca duas versoes "ativas" do mesmo anexo. O custo e trabalho redundante de
    * S3 num duplo clique, nao um risco de seguranca.
    *
    * CV-02b: anexo clinico confere a ficha (escopo + ciclo de vida) antes de
@@ -434,24 +441,39 @@ export class ServicoMobile {
         await Promise.allSettled([this.armazenamento.excluirObjeto(bucket, chaveConfirmada)]);
         throw erro;
       }
-      await Promise.allSettled([
-        this.armazenamento.excluirObjeto(bucket, chaveConfirmada),
-        this.armazenamento.excluirObjeto(bucket, chavePendente),
-        this.executorTenant.executar(tenantId, async (gerenciador) => {
-          const atual = await obterArquivo(gerenciador);
-          if (atual.status !== 'pendente') return;
-          atual.status = 'excluido';
-          atual.excluidoEm = new Date();
-          atual.metadados = { ...atual.metadados, motivoRejeicao };
-          await gerenciador.getRepository(ArquivoMidiaOrm).save(atual);
-        })
-      ]);
+      // R4-688-15: primeiro só a cópia exclusiva desta tentativa. O descarte da reserva relê a ficha sob
+      // trava (DELETED: preserva a reserva para a expiração) e transiciona a mídia ainda pendente sob
+      // FOR UPDATE; o objeto pendente compartilhado só sai se esta tentativa fez a transição.
+      await Promise.allSettled([this.armazenamento.excluirObjeto(bucket, chaveConfirmada)]);
+      const reservaDescartada = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        const escopo = await obterArquivo(gerenciador);
+        if (anexoClinico && !(await this.travarFichaAnexoClinicoVisivel(gerenciador, tenantId, escopo.pacienteId, usuario))) {
+          return false;
+        }
+        const atual = await this.travarArquivoMidia(gerenciador, tenantId, escopo.id);
+        if (atual.status !== 'pendente') return false;
+        atual.status = 'excluido';
+        atual.excluidoEm = new Date();
+        atual.metadados = { ...atual.metadados, motivoRejeicao };
+        await gerenciador.getRepository(ArquivoMidiaOrm).save(atual);
+        return true;
+      }).catch(() => false);
+      if (reservaDescartada) await Promise.allSettled([this.armazenamento.excluirObjeto(bucket, chavePendente)]);
       throw erro;
     }
 
     try {
       const confirmado = await this.executorTenant.executar(tenantId, async (gerenciador) => {
-        const atual = await obterArquivo(gerenciador);
+        const escopo = await obterArquivo(gerenciador);
+        // CV-02b (R4-688-01): confirmar um anexo clínico é escrita na ficha, revalidada sob FOR SHARE na
+        // transação que grava `confirmado`. Em falha, o catch abaixo remove só a cópia desta tentativa.
+        if (escopo.status === 'pendente' && this.extrairVinculoClinico(escopo.metadados?.vinculoClinico)) {
+          await this.garantirFichaAceitaAnexoClinico(gerenciador, tenantId, escopo.pacienteId, usuario);
+        }
+        // R4-688-12: a vencedora é eleita na própria linha. Depois do lock da ficha (mesma ordem do descarte e
+        // da exclusão), a mídia é relida FOR UPDATE: uma confirmação concorrente já commitada aparece aqui como
+        // `confirmado` e esta tentativa vira replay, sem sobrescrever a chave publicada.
+        const atual = await this.travarArquivoMidia(gerenciador, tenantId, escopo.id);
         if (atual.status === 'confirmado') {
           confirmadoPorOutraChamada = true;
           await this.garantirFichaVisivelSeAnexoClinico(gerenciador, tenantId, atual, usuario);
@@ -469,11 +491,6 @@ export class ServicoMobile {
           return this.resumirArquivo(atual);
         }
         if (atual.status !== 'pendente') throw new BadRequestException('Anexo nao pode ser confirmado.');
-        // CV-02b (R4-688-01): confirmar um anexo clínico é escrita na ficha, revalidada sob FOR SHARE na
-        // transação que grava `confirmado`. Em falha, o catch abaixo remove só a cópia desta tentativa.
-        if (this.extrairVinculoClinico(atual.metadados?.vinculoClinico)) {
-          await this.garantirFichaAceitaAnexoClinico(gerenciador, tenantId, atual.pacienteId, usuario);
-        }
         Object.assign(atual, {
           tamanhoBytes: String(inspecao.tamanhoBytes),
           mimeType: inspecao.mimeType,
@@ -540,13 +557,25 @@ export class ServicoMobile {
 
   async excluirArquivoMidia(tenantId: string, arquivoId: string, usuario: UsuarioAutenticado): Promise<void> {
     if (usuario.papel === 'Patient') throw new ForbiddenException('Paciente nao pode excluir anexo do prontuario.');
-    const arquivo = await this.executorTenant.executar(tenantId, (gerenciador) =>
-      this.obterArquivoPermitido(gerenciador, tenantId, arquivoId, usuario)
-    );
+    // R4-688-13: anexo clínico (declarado ou vinculado a série) segue a regra do lote 1 também nesta rota:
+    // decisão sob FOR SHARE da ficha (DELETED 404, DELETION_PENDING 409) e restrição de foto clínica antes
+    // do storage; depois do storage, a ficha é relida sob trava (DELETED: 404 sem gravar) e a mídia FOR UPDATE.
+    // Mídia sem vínculo clínico mantém o comportamento legado (lote do portal).
+    const { arquivo, clinico } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const encontrado = await this.obterArquivoPermitido(gerenciador, tenantId, arquivoId, usuario);
+      const classe = await this.classificarAnexoClinico(gerenciador, tenantId, encontrado);
+      if (encontrado.status !== 'excluido' && classe.clinico) {
+        if (classe.foto) await this.garantirAcessoEvolucaoFotografica(gerenciador, tenantId, encontrado, usuario);
+        await this.garantirFichaAceitaAnexoClinico(gerenciador, tenantId, encontrado.pacienteId, usuario);
+      }
+      return { arquivo: encontrado, clinico: classe.clinico };
+    });
     if (arquivo.status === 'excluido') return;
     await this.armazenamento.excluirObjetoVerificado(arquivo.bucket, arquivo.chaveObjeto);
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const atual = await this.obterArquivoPermitido(gerenciador, tenantId, arquivoId, usuario);
+      const escopo = await this.obterArquivoPermitido(gerenciador, tenantId, arquivoId, usuario);
+      if (clinico) await this.obterFichaAnexoClinico(gerenciador, tenantId, escopo.pacienteId, usuario, true);
+      const atual = clinico ? await this.travarArquivoMidia(gerenciador, tenantId, escopo.id) : escopo;
       atual.status = 'excluido';
       atual.excluidoEm = new Date();
       await gerenciador.getRepository(ArquivoMidiaOrm).save(atual);
@@ -811,6 +840,62 @@ export class ServicoMobile {
       );
       return true;
     });
+  }
+
+  /** Leitura de anexo clínico já sabido clínico: false quando a ficha sumiu (DELETED ou fora do escopo). */
+  private async fichaAnexoClinicoVisivel(
+    gerenciador: EntityManager,
+    tenantId: string,
+    pacienteId: string,
+    usuario: UsuarioAutenticado | undefined
+  ): Promise<boolean> {
+    try {
+      await this.obterFichaAnexoClinico(gerenciador, tenantId, pacienteId, usuario, false);
+      return true;
+    } catch (erro) {
+      if (erro instanceof NotFoundException) return false;
+      throw erro;
+    }
+  }
+
+  /** Como `fichaAnexoClinicoVisivel`, sob FOR SHARE: base de um descarte protetivo (DELETION_PENDING permite). */
+  private async travarFichaAnexoClinicoVisivel(
+    gerenciador: EntityManager,
+    tenantId: string,
+    pacienteId: string,
+    usuario: UsuarioAutenticado | undefined
+  ): Promise<boolean> {
+    try {
+      await this.obterFichaAnexoClinico(gerenciador, tenantId, pacienteId, usuario, true);
+      return true;
+    } catch (erro) {
+      if (erro instanceof NotFoundException) return false;
+      throw erro;
+    }
+  }
+
+  /** R4-688-12/13/15: relê a mídia FOR UPDATE; o estado lido aqui é o que vale para a transição. */
+  private async travarArquivoMidia(gerenciador: EntityManager, tenantId: string, arquivoId: string): Promise<ArquivoMidiaOrm> {
+    const arquivo = await gerenciador.getRepository(ArquivoMidiaOrm).findOne({
+      where: { id: arquivoId, tenantId },
+      lock: { mode: 'pessimistic_write' }
+    });
+    if (!arquivo) throw new NotFoundException('Anexo nao encontrado.');
+    return arquivo;
+  }
+
+  /** Vínculo clínico efetivo do arquivo: declarado no metadado ou persistido como foto de série. */
+  private async classificarAnexoClinico(
+    gerenciador: EntityManager,
+    tenantId: string,
+    arquivo: ArquivoMidiaOrm
+  ): Promise<{ clinico: boolean; foto: boolean }> {
+    const declarado = this.extrairVinculoClinico(arquivo.metadados?.vinculoClinico);
+    const vinculado = await gerenciador.getRepository(EvolucaoFotograficaArquivoOrm).findOne({
+      where: { tenantId, arquivoMidiaId: arquivo.id }
+    });
+    const foto = Boolean(vinculado) || declarado?.tipo === 'evolucao_fotografica';
+    return { clinico: foto || Boolean(declarado), foto };
   }
 
   private ehRecusaCicloVida(erro: unknown): boolean {

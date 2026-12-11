@@ -67,7 +67,7 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
   DTO) que relê a ficha sem `DELETED`, com `FOR SHARE`, e exige que ela aceite escrita na mesma transação do insert
   (R4-688-03). Se a ficha entrar em eliminação depois do insert, o processador cancela a mensagem (R4-684-12, na #684)
   e a transação final relê a ficha com `FOR SHARE` e não marca o documento como enviado.
-- **Anexo clínico no mobile (R4-688-01, 06, 08–11).** Toda consulta da ficha de anexo clínico repete a prova de
+- **Anexo clínico no mobile (R4-688-01, 06, 08–15).** Toda consulta da ficha de anexo clínico repete a prova de
   papel, carteira e arquivamento e exclui `DELETED` (404 uniforme).
   - **Reserva:** a ficha é travada `FOR SHARE` e precisa aceitar escrita.
   - **Antes de assinar a URL:** a ficha é relida sob `FOR SHARE`. Em `DELETED` ou fora do escopo, a resposta é 404 e
@@ -77,11 +77,25 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
   - **Recusa por ciclo de vida:** só a cópia da tentativa é apagada. A reserva e o objeto pendente expiram pela limpeza
     de 24 h.
   - **Chave por tentativa:** cada tentativa promove para uma chave própria
-    (`confirmados/{tenant}/{paciente}/{tipo}/{arquivoId}/{tentativa}`). A gravação final escolhe a vencedora, e
-    nenhuma compensação apaga a cópia publicada por outra chamada. Isso está registrado no `RUNBOOK_PRODUCAO.md`.
-  - **Leituras:** o replay de anexo já confirmado, o download e a listagem de fotos clínicas são leitura. `DELETED`
-    some; `DELETION_PENDING` continua.
-  - **Fora deste lote:** upload, listagem e exclusão de anexos sem vínculo clínico ficam para o lote do portal.
+    (`confirmados/{tenant}/{paciente}/{tipo}/{arquivoId}/{tentativa}`), e nenhuma compensação apaga a cópia publicada
+    por outra chamada. Isso está registrado no `RUNBOOK_PRODUCAO.md`.
+  - **Eleição da vencedora (R4-688-12):** a gravação final trava a ficha (`FOR SHARE`) e relê a mídia `FOR UPDATE`.
+    Uma confirmação concorrente já commitada aparece como `confirmado`, e esta tentativa vira replay: não grava e
+    apaga só a própria cópia. Vale para todo tipo de anexo, não só para fotos.
+  - **Falha comum de validação (R4-688-15):** apaga primeiro só a cópia da tentativa. O descarte da reserva relê a
+    ficha sob `FOR SHARE` (em `DELETED`, preserva a reserva para a expiração; em `DELETION_PENDING`, o descarte é
+    protetivo e segue) e transiciona a mídia ainda pendente sob `FOR UPDATE`. O objeto pendente compartilhado só sai
+    quando esta tentativa fez a transição.
+  - **Exclusão pela rota genérica (R4-688-13):** o vínculo clínico efetivo (declarado ou persistido como foto de
+    série) decide. Anexo clínico exige, sob `FOR SHARE`, ficha que aceita escrita (`DELETED` 404, `DELETION_PENDING`
+    409) e, se for foto, a mesma restrição de acesso da leitura, antes do storage. Depois da remoção do objeto, a ficha
+    é relida sob trava (`DELETED`: 404 sem gravar; `DELETION_PENDING`: registra a exclusão já decidida) e a mídia
+    `FOR UPDATE`. A ordem de locks é sempre ficha → mídia.
+  - **Leituras:** o replay de anexo já confirmado, o download e a listagem são leitura. Na listagem, qualquer vínculo
+    clínico, declarado ou persistido (R4-688-14), passa pela guarda; a restrição de papel continua só para fotos.
+    `DELETED` some; `DELETION_PENDING` continua.
+  - **Fora deste lote:** upload, listagem e exclusão de anexos sem vínculo clínico ficam para o lote do portal
+    (aceito pelo Codex na segunda re-revisão); a divisão segue o vínculo efetivo do arquivo.
 - **Excluir foto (R4-688-02, 07).** A primeira transação trava a ficha `FOR UPDATE`.
   - **Exclusão nova:** em `DELETION_PENDING` dá 409 antes de qualquer outra conferência. Fora disso, a decisão
     (`excluidaEm`) é gravada antes de qualquer efeito no storage.
@@ -127,6 +141,22 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
 | R4-688-11 (P1) | Compensação podia apagar a cópia confirmada por outra chamada | Chave de promoção por tentativa; a perdedora apaga só a própria cópia | Vencedora concorrente preservada; recusa tardia apaga só a cópia da tentativa |
 | Ponto 3 | Exclusão nova pendente deve dar 409 antes da conferência de integridade | `exigirFichaAceitaEscrita` antes de ler os anexos | 1 caso |
 
+## Segunda re-revisão R4 do Codex (2026-12-11, `467e4516`: REPROVADA) e correções
+
+07, 08 e 10 foram resolvidos; 01, 02, 06, 09 e 11 ficaram parciais e se desdobram em 12–15. Os quatro pontos do
+briefing foram aceitos:
+- nenhum consumidor no repositório depende da profundidade antiga de `confirmados/`;
+- a reserva que sobra após recusa tardia em `DELETION_PENDING` é aceitável;
+- a janela por objeto é aceitável pela opção C;
+- a mídia sem vínculo clínico fica para o lote do portal.
+
+| ID | Achado | Correção | Prova |
+| --- | --- | --- | --- |
+| R4-688-12 (P1) | Duas confirmações que leram `pendente` antes do primeiro commit podiam publicar chaves diferentes | Releitura da mídia `FOR UPDATE` depois do lock da ficha; quem encontra `confirmado` vira replay e apaga só a própria cópia | Documento clínico com leitura sem trava defasada: a segunda não grava nem apaga a chave vencedora |
+| R4-688-13 (P1) | A rota genérica `DELETE midias/uploads/:id` excluía anexo clínico sem guarda | Classificação pelo vínculo efetivo; guarda de escrita e restrição de foto antes do storage; releitura sob trava depois | 7 casos: documento em `DELETION_PENDING`/`DELETED`, foto com vínculo só persistido, série excluída, ordem lock → storage, `DELETED` e `DELETION_PENDING` depois do storage |
+| R4-688-14 (P2) | A listagem só tratava foto como clínica | Guarda de visibilidade para qualquer vínculo clínico, uma leitura por ficha | 4 casos (`DELETED` some para equipe e paciente; `DELETION_PENDING` e ativa aparecem) |
+| R4-688-15 (P2) | Falha comum apagava o pendente compartilhado e gravava `excluido` sem reler a ficha | Cópia própria primeiro; descarte sob trava da ficha e da mídia; pendente só sai após a transição | 3 casos: `DELETED` preserva a reserva; vencedora concorrente intacta; `DELETION_PENDING` descarta com locks e ordem cópia → pendente |
+
 ## Testes
 
 - **Unidade, `ciclo-vida-prontuario-clinico.spec.ts` (novo, 45 casos):**
@@ -149,6 +179,8 @@ a carteira com a mesma mensagem 404. A semântica existente fica igual e o ciclo
   outbox), `DELETED` (404), ficha ativa (`FOR SHARE`, grava) e disparo manual genérico inalterado (lote 3).
 - **Unidade, `servico-documentos-clinicos-encaminhamento.spec.ts`:** em `DELETION_PENDING`, o retry devolve o documento
   original e uma chave nova recebe 409 sem gravar.
+- **Unidade, `servico-mobile.spec.ts`, segunda re-revisão (+15):** R4-688-12 a 15 conforme a tabela acima; 13
+  falhavam antes da implementação (os 2 casos positivos da listagem já passavam).
 - **RED conferido:** 34 casos falhavam no código anterior; nas correções R4-688, 5 (mobile), 5 (fotos), 1 (revogar) e
   o método novo de comunicações (inexistente) falhavam antes da implementação. Os três casos de corrida e replay falhavam sem a guarda
   correspondente.
