@@ -117,20 +117,45 @@ export async function fichaAceitaEfeitosExternos(
 }
 
 /**
- * CV-02b lote 2 (R4-691-07): a compensação só remove o evento que esta tentativa criou (`criadoAgora`) e que
- * nenhuma outra operação já vinculou à consulta. A leitura em FOR SHARE espera a gravação concorrente em curso;
- * nenhum lock fica aberto durante a chamada HTTP que vem depois.
+ * CV-02b lote 2 (R4-691-07/10): a remoção síncrona do evento recém-criado só acontece quando a propriedade
+ * exclusiva dele está provada sem lock durante o HTTP:
+ * - a ficha está DELETED ou ausente. É terminal, e toda escrita da agenda trava a ficha filtrando DELETED, então
+ *   nenhuma tentativa concorrente consegue vincular o evento depois desta leitura;
+ * - e a consulta ainda não tem esse evento vinculado. A ficha é lida antes da consulta: uma vinculação feita antes
+ *   da eliminação já terminou de gravar quando a eliminação confirma (FOR UPDATE espera o FOR SHARE).
+ * Em DELETION_PENDING a ficha pode voltar a aceitar escrita e outra tentativa pode adotar o mesmo id determinístico
+ * (409 + GET). Por isso não há remoção síncrona: o evento fica para a reconciliação (adoção pela próxima
+ * sincronização ou limpeza pela eliminação, CV-04), registrada como janela residual na tarefa.
  */
-export async function eventoCriadoAindaSemVinculo(
+export async function podeCompensarEventoCriado(
   gerenciador: EntityManager,
   tenantId: string,
+  pacienteId: string,
   consultaId: string,
   eventId: string
 ): Promise<boolean> {
+  if ((await lerEstadoFichaParaEfeitos(gerenciador, tenantId, pacienteId)) !== 'indisponivel') return false;
   const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
     select: { id: true, googleEventId: true },
     where: { id: consultaId, tenantId },
     lock: { mode: 'pessimistic_read' }
   });
   return consulta?.googleEventId !== eventId;
+}
+
+/**
+ * CV-02b lote 2 (R4-691-11): quando a gravação do resultado externo não trava a ficha, a consulta só volta para
+ * a resposta se a ficha ainda existe (DELETION_PENDING é leitura sem efeitos). Ficha DELETED ou ausente devolve
+ * `undefined`, para o chamador responder o 404 uniforme sem o payload anterior.
+ */
+export async function lerConsultaSemGravar(
+  gerenciador: EntityManager,
+  tenantId: string,
+  consultaId: string,
+  mensagemNaoEncontrada = 'Consulta nao encontrada.'
+): Promise<AgendaConsultaOrm | undefined> {
+  const atual = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: consultaId, tenantId } });
+  if (!atual) throw new NotFoundException(mensagemNaoEncontrada);
+  const estado = await lerEstadoFichaParaEfeitos(gerenciador, tenantId, atual.pacienteId);
+  return estado === 'indisponivel' ? undefined : atual;
 }

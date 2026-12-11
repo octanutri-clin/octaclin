@@ -709,17 +709,44 @@ describe('ServicoOperacoes', () => {
       semEfeitosGoogle(montado);
     });
 
-    it('eliminação durante a chamada: não grava e remove sem aviso o evento recém-criado', async () => {
+    it('R4-691-10: DELETION_PENDING durante a chamada: não grava e não remove o evento (outra tentativa pode adotá-lo)', async () => {
       const montado = criarServico();
       montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
         montado.paciente.statusCicloVida = 'DELETION_PENDING';
         return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true };
       });
-      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      await expect(
+        montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
+      ).resolves.toEqual(expect.objectContaining({ referenciaId: 'consulta-google-1' }));
+      expect(montado.repositorios.consultas.save).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+    });
+
+    it('R4-691-10/11: eliminação confirmada durante a chamada: remove sem aviso o evento recém-criado e responde 404', async () => {
+      const montado = criarServico();
+      montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
+        montado.paciente.statusCicloVida = 'DELETED';
+        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+      });
+      await expect(
+        montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
+      ).rejects.toThrow(new NotFoundException('Falha de Google Calendar nao encontrada.'));
       expect(montado.repositorios.consultas.save).not.toHaveBeenCalled();
       expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
         expect.objectContaining({ calendarId: 'primary', eventId: 'google-event-1', notificarConvidados: false })
       );
+    });
+
+    it('R4-691-11: ficha DELETED depois da trava e antes do Google responde 404 sem chamar o Google', async () => {
+      const montado = criarServico();
+      montado.servicoConexaoGoogle.obterConexaoAtiva = jest.fn(async () => {
+        montado.paciente.statusCicloVida = 'DELETED';
+        return undefined;
+      }) as never;
+      await expect(
+        montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
+      ).rejects.toThrow(new NotFoundException('Falha de Google Calendar nao encontrada.'));
+      semEfeitosGoogle(montado);
     });
   });
 

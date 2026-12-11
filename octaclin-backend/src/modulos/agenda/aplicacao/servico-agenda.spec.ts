@@ -649,7 +649,24 @@ describe('ServicoAgenda', () => {
     expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
   });
 
-  it('CV-02a (R4-684-06, opção C): eliminação durante a chamada ao Google bloqueia notificações e remove o evento criado', async () => {
+  it('CV-02a (R4-684-06, opção C; R4-691-10): eliminação confirmada durante a chamada ao Google bloqueia notificações e remove o evento criado', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    googleCalendar.criarEvento.mockImplementationOnce(async () => {
+      paciente.statusCicloVida = 'DELETED';
+      return { sincronizado: true, calendarId: 'primary', eventId: 'event-em-voo', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
+    expect(googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
+      expect.objectContaining({ calendarId: 'primary', eventId: 'event-em-voo', notificarConvidados: false })
+    );
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('R4-691-10: DELETION_PENDING durante a chamada ao Google bloqueia notificações sem remoção síncrona do evento', async () => {
     const paciente = pacienteSintetico('ACTIVE');
     const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
     googleCalendar.criarEvento.mockImplementationOnce(async () => {
@@ -658,20 +675,17 @@ describe('ServicoAgenda', () => {
     });
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
-    expect(googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
     expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
-    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
-      expect.objectContaining({ calendarId: 'primary', eventId: 'event-em-voo' })
-    );
+    expect(googleCalendar.cancelarEvento).not.toHaveBeenCalled();
     expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
   });
 
-  it('CV-02a (R4-684-06, opção C): eliminação durante as notificações descarta o resultado e remove o evento criado', async () => {
+  it('CV-02a (R4-684-06, opção C; R4-691-10): eliminação confirmada durante as notificações descarta o resultado e remove o evento criado', async () => {
     const paciente = pacienteSintetico('ACTIVE');
     const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
     const disparar = comunicacoes.dispararMensagemSistema.getMockImplementation()!;
     comunicacoes.dispararMensagemSistema.mockImplementation(async (...args: Parameters<typeof disparar>) => {
-      paciente.statusCicloVida = 'DELETION_PENDING';
+      paciente.statusCicloVida = 'DELETED';
       return disparar(...args);
     });
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
@@ -1102,13 +1116,52 @@ describe('ServicoAgenda', () => {
         expect(montado.repositorios.consulta.save).toHaveBeenCalledTimes(1);
       });
 
-      it('R4-691-03: cancelamento não grava o resultado do Google se a ficha foi eliminada durante a chamada', async () => {
+      it('R4-691-03/11: cancelamento com ficha eliminada durante a chamada não grava e responde 404, sem DTO nem aviso', async () => {
         const montado = cenario('ACTIVE');
         montado.googleCalendar.cancelarEvento.mockImplementationOnce(async () => {
           montado.paciente.statusCicloVida = 'DELETED';
           return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' };
         });
-        await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+        await expect(montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador)).rejects.toThrow(
+          new NotFoundException('Consulta nao encontrada.')
+        );
+        expect(montado.repositorios.consulta.save).toHaveBeenCalledTimes(1);
+        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      });
+
+      it('R4-691-11: remarcação com ficha eliminada durante a chamada responde 404 sem gravar o resultado', async () => {
+        const montado = cenario('ACTIVE');
+        montado.googleCalendar.atualizarEvento.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETED';
+          return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' };
+        });
+        await expect(montado.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador)).rejects.toThrow(
+          new NotFoundException('Consulta nao encontrada.')
+        );
+        expect(montado.repositorios.consulta.save).toHaveBeenCalledTimes(1);
+      });
+
+      it('R4-691-11: remarcação com ficha DELETED depois do commit responde 404 sem chamar o Google', async () => {
+        const montado = cenario('ACTIVE');
+        montado.servicoConexao.obterConexaoAtiva.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETED';
+          return undefined;
+        });
+        await expect(montado.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador)).rejects.toThrow(
+          new NotFoundException('Consulta nao encontrada.')
+        );
+        expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
+      });
+
+      it('R4-691-11: remarcação em DELETION_PENDING durante a chamada devolve a consulta sem gravar (controle)', async () => {
+        const montado = cenario('ACTIVE');
+        montado.googleCalendar.atualizarEvento.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' };
+        });
+        await expect(
+          montado.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador)
+        ).resolves.toEqual(expect.objectContaining({ id: 'consulta-1' }));
         expect(montado.repositorios.consulta.save).toHaveBeenCalledTimes(1);
       });
 
@@ -1128,7 +1181,7 @@ describe('ServicoAgenda', () => {
         semEfeitos(montado);
       });
 
-      it('R4-691-02: reprocessar não notifica e remove sem aviso o evento novo se a eliminação começa durante o Google', async () => {
+      it('R4-691-02/10: reprocessar em DELETION_PENDING durante o Google não notifica, não grava e não remove o evento', async () => {
         const montado = cenario('ACTIVE', consultaFixture({ googleCalendarId: undefined, googleEventId: undefined }));
         montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
           montado.paciente.statusCicloVida = 'DELETION_PENDING';
@@ -1138,9 +1191,70 @@ describe('ServicoAgenda', () => {
         expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
         expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
         expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+        // A ficha pode voltar a aceitar escrita e outra tentativa adotar o mesmo id: sem remoção síncrona.
+        expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+      });
+
+      it('R4-691-10: em DELETION_PENDING a ausência de vínculo não autoriza a remoção (outra tentativa pode adotar depois)', async () => {
+        const montado = cenario('ACTIVE', consultaFixture({ googleCalendarId: undefined, googleEventId: undefined }));
+        montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          return { sincronizado: true, calendarId: 'primary', eventId: 'event-novo', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+        });
+        await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+        // Sem vínculo no momento da decisão, mas a ficha não é terminal: nenhum DELETE sai.
+        expect(montado.consulta.googleEventId).toBeUndefined();
+        expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+        // Depois, a ficha volta a aceitar escrita e B adota o mesmo id (409 + GET): o evento continua existindo.
+        montado.paciente.statusCicloVida = 'RETENTION_HELD';
+        montado.googleCalendar.criarEvento.mockResolvedValueOnce({
+          sincronizado: true, calendarId: 'primary', eventId: 'event-novo', htmlLink: 'https://calendar.google/event'
+        });
+        await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+        expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+      });
+
+      it('R4-691-10/11: reprocessar com ficha eliminada durante o Google remove o evento novo sem aviso e responde 404', async () => {
+        const montado = cenario('ACTIVE', consultaFixture({ googleCalendarId: undefined, googleEventId: undefined }));
+        montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETED';
+          return { sincronizado: true, calendarId: 'primary', eventId: 'event-novo', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+        });
+        await expect(montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)).rejects.toThrow(
+          new NotFoundException('Consulta nao encontrada.')
+        );
+        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
         expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
           expect.objectContaining({ calendarId: 'primary', eventId: 'event-novo', notificarConvidados: false })
         );
+      });
+
+      it('R4-691-11: reprocessar com ficha DELETED depois do commit responde 404 sem chamar o Google', async () => {
+        const montado = cenario('ACTIVE');
+        montado.servicoConexao.obterConexaoAtiva.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETED';
+          return undefined;
+        });
+        await expect(montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)).rejects.toThrow(
+          new NotFoundException('Consulta nao encontrada.')
+        );
+        semEfeitos(montado);
+      });
+
+      it('R4-691-11: reprocessar com ficha eliminada durante as notificações não grava e responde 404', async () => {
+        const montado = cenario(
+          'ACTIVE',
+          consultaFixture({ notificacoes: { email: { status: 'falhou', mensagemId: 'mensagem-email-antiga', erro: 'falha' } } })
+        );
+        montado.comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETED';
+          return undefined;
+        });
+        await expect(montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)).rejects.toThrow(
+          new NotFoundException('Consulta nao encontrada.')
+        );
+        expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
       });
 
       it('R4-691-02: reprocessar não republica o segundo canal se a eliminação começa depois do primeiro', async () => {

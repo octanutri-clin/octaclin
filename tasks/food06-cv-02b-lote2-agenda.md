@@ -65,14 +65,33 @@ cancelamento do Professional travava consulta → ficha.
     releitura acontece antes de criar e antes de publicar cada canal, inclusive na republicação (R4-691-05);
   - reprocessar integrações relê a ficha antes do Google, de novo antes dos canais e antes de criar ou republicar
     cada canal (R4-691-02). Se a eliminação começou durante a criação de um evento novo, ou se o resultado não pôde
-    ser gravado, o evento recém-criado é removido (contrato de compensação da CV-02a).
-- **Compensação só do evento próprio (R4-691-07).** O Google usa id determinístico por consulta, e o adaptador
-  recupera o evento existente quando o `POST` dá 409. Agora o resultado marca `criadoAgora: true` só quando o
-  `POST` desta chamada criou o evento. A compensação (agenda e central) exige `criadoAgora` e, numa transação
-  curta, lê a consulta em `FOR SHARE` (espera gravação concorrente em curso). Se outra operação já vinculou o
-  mesmo `googleEventId`, o evento não é removido. Nenhum lock fica aberto durante a chamada HTTP. Janela residual:
-  outra operação só grava o vínculo com a ficha aceitando escrita, e a compensação só ocorre com a ficha
-  bloqueada; o vínculo concorrente depois da conferência exigiria a ficha voltar a `ACTIVE` no intervalo.
+    ser gravado, nada sai para os canais e o resultado não é gravado; a remoção do evento segue a regra de
+    propriedade exclusiva abaixo (R4-691-10).
+- **Compensação só com propriedade exclusiva provada (R4-691-07 e 10).** O Google usa id determinístico por
+  consulta, e o adaptador recupera o evento existente quando o `POST` dá 409. O resultado marca `criadoAgora: true`
+  só quando o `POST` desta chamada criou o evento. Ainda assim, outra tentativa pode recuperar o mesmo id e
+  vinculá-lo depois, se a ficha voltar a aceitar escrita (por exemplo, `DELETION_PENDING` → `RETENTION_HELD`).
+  Uma leitura da consulta sem vínculo não reserva a decisão até o `DELETE`, e não há lock durante o HTTP. Por
+  isso a remoção síncrona (agenda, criação da CV-02a e central) exige, em `podeCompensarEventoCriado`:
+  - `criadoAgora`;
+  - ficha `DELETED` ou ausente, lida **antes** da consulta. É terminal, e toda escrita da agenda trava a ficha
+    filtrando `DELETED`, então nenhuma tentativa consegue vincular o evento depois dessa leitura. Uma vinculação
+    anterior já está gravada, porque a eliminação (`FOR UPDATE`) espera o `FOR SHARE` de quem vincula;
+  - consulta ainda sem esse `googleEventId` (leitura em `FOR SHARE`, transação curta).
+
+  Em `DELETION_PENDING` não há remoção síncrona: o evento fica sem vínculo no banco, para a reconciliação. Se a
+  ficha voltar a aceitar escrita, a próxima sincronização adota o mesmo id (409 + GET). Se ela for eliminada, a
+  limpeza de eventos externos fica com a eliminação (CV-04). **Janela residual:** evento com o nome do paciente
+  pode permanecer no Google de ficha em eliminação até essa limpeza; a eliminação de hoje já não remove nem os
+  eventos vinculados. Coordenação durável entre adoção e compensação (sem migration nesta PR) fica para a CV-04.
+- **Resposta sem gravar (R4-691-11).** Quando a ficha deixa de aceitar escrita entre o commit e o fim das chamadas
+  externas, a saída distingue o estado:
+  - `DELETION_PENDING`: devolve a consulta como está (leitura sem efeitos), sem gravar;
+  - `DELETED` ou ausente: **404 uniforme**, sem devolver o DTO anterior (nome, contato, título), depois de tentar a
+    compensação acima.
+  Vale para as saídas antes e depois do Google e para a gravação final (`aplicarResultadoGoogle`,
+  `persistirResultadoIntegracoes`, via `lerConsultaSemGravar`) na remarcação, no cancelamento (inclusive depois do
+  aviso ao paciente), no reprocessamento da agenda e na central ("Falha de Google Calendar nao encontrada.").
 - **Aviso do próprio Google (R4-691-01).** O `DELETE` do evento usava sempre `sendUpdates=all`, e o Google avisava
   os convidados, inclusive o paciente. Agora o adaptador aceita `notificarConvidados: false` (`sendUpdates=none`).
   O cancelamento relê o estado da ficha depois do commit, na fronteira da chamada (`lerEstadoFichaParaEfeitos`,
@@ -90,7 +109,8 @@ cancelamento do Professional travava consulta → ficha.
 - **Central operacional (R4-691-04).** O reprocessamento de falha de Google Calendar em
   `servico-operacoes.ts` usa o mesmo helper: `DELETED` responde o 404 da central ("Falha de Google Calendar nao
   encontrada."), `DELETION_PENDING` responde 409; a ficha é relida antes do Google; a gravação trava ficha →
-  consulta e, se a eliminação começou durante a chamada, nada é gravado e o evento recém-criado é removido sem aviso.
+  consulta e, se a eliminação começou durante a chamada, nada é gravado; o evento recém-criado só é removido (sem
+  aviso) com a ficha `DELETED` (R4-691-10), e a resposta segue a R4-691-11.
   Consulta cancelada nunca cria nem atualiza evento pela central: sem os ids do Google, o resultado é
   `evento_google_ausente`, sem chamar o provedor (R4-691-08), como no reprocessamento da agenda.
 - **Webhook `consulta.cancelada` (R4-691-06).** Continua sendo registrado na mesma transação do cancelamento,
@@ -98,8 +118,7 @@ cancelamento do Professional travava consulta → ficha.
   `consultaId`, `pacienteId`, `profissionalId`, `referenciaExterna`, `inicioEm` e `status`, sem nome ou contato.
   `referenciaExterna` é a chave de idempotência enviada pelo sistema externo que criou a consulta (texto livre de
   até 180 caracteres, não gerado pelo OctaClin). Mantida no payload: é o que permite à integração casar o
-  cancelamento com o registro dela. **Pendente de confirmação do proprietário**; a alternativa é omiti-la em
-  `DELETION_PENDING`.
+  cancelamento com o registro dela. **Mantida por decisão do proprietário (2026-12-11, "mantém referência").**
 
 ## Fora do escopo (registrado)
 
@@ -111,12 +130,27 @@ cancelamento do Professional travava consulta → ficha.
 - **Reenvio de mensagem falha pela central operacional** (`reprocessarMensagemFalha`): republica a mensagem sem
   reler a ficha; o worker de notificações a cancela com `ficha_indisponivel`. Não apontado na revisão; fica com os
   workers na CV-04.
+- **Criação de consulta (CV-02a) com a ficha eliminada durante a chamada ao Google:** segue devolvendo o DTO
+  montado com os dados que o próprio chamador acabou de enviar; não é payload anterior de outra operação. A
+  compensação passou a seguir a R4-691-10 (só com a ficha `DELETED`).
 - **Reprocessar um cancelamento em `DELETION_PENDING`** responde 409, como as demais escritas. Se a remoção do
   evento no Google falhou no cancelamento, ela fica para a eliminação (CV-04).
 - **Teste PostgreSQL da ordem de lock e da corrida com a eliminação:** não incluído. Não há daemon Docker neste
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da segunda re-revisão R4 da #691 (2026-12-11, R4-691-10 e 11)
+
+- 12 testes vistos falhando antes da correção: 9 na agenda (10: sem remoção síncrona em `DELETION_PENDING` no
+  reprocessamento e na criação, inclusive quando outra tentativa adota o evento depois; 10/11: ficha `DELETED`
+  durante o Google remove o evento novo sem aviso e responde 404; 11: remarcação e reprocessamento com ficha
+  `DELETED` antes ou durante o Google, cancelamento com ficha eliminada durante a chamada e reprocessamento com
+  ficha eliminada durante as notificações respondem 404 sem gravar nem devolver DTO) e 3 na central (10 em
+  `DELETION_PENDING`; 10/11 em `DELETED` durante a chamada; 11 `DELETED` antes do Google).
+- Controles que já passavam: remarcação em `DELETION_PENDING` durante a chamada devolve a consulta sem gravar; a
+  compensação da CV-02a com a ficha `DELETED` continua removendo o evento sem aviso (os dois testes antigos da
+  CV-02a passaram a usar `DELETED`).
 
 ### Correções da re-revisão R4 da #691 (2026-12-11, R4-691-07 a 09)
 

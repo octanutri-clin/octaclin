@@ -11,8 +11,9 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import {
-  eventoCriadoAindaSemVinculo,
-  fichaAceitaEfeitosExternos,
+  lerConsultaSemGravar,
+  lerEstadoFichaParaEfeitos,
+  podeCompensarEventoCriado,
   travarConsultaComFicha
 } from '../../agenda/aplicacao/ficha-da-consulta';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
@@ -1215,22 +1216,23 @@ export class ServicoOperacoes {
     const credenciais = consulta.profissionalId
       ? await this.servicoConexaoGoogle.obterConexaoAtiva(tenantId, consulta.profissionalId)
       : undefined;
-    const fichaAceitaEfeitos = () =>
-      this.executorTenant.executar(tenantId, (gerenciador) =>
-        fichaAceitaEfeitosExternos(gerenciador, tenantId, consulta.pacienteId)
-      );
-    if (!(await fichaAceitaEfeitos())) return this.mapearFalhaGoogleSemGravar(consulta);
+    // R4-691-11: DELETION_PENDING responde sem efeito; DELETED ou ausente, o 404 da central (sem o título anterior).
+    const estadoFicha = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      lerEstadoFichaParaEfeitos(gerenciador, tenantId, consulta.pacienteId)
+    );
+    if (estadoFicha === 'indisponivel') throw new NotFoundException(mensagemNaoEncontrada);
+    if (estadoFicha !== 'aceita') return this.mapearFalhaGoogleSemGravar(consulta);
 
     const google = await this.executarSincronizacaoGoogle(consulta, credenciais);
 
-    const salvo = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const { salvo, visivel } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
       const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
         finalidade: 'escrita',
         mensagemNaoEncontrada,
         ignorarFichaBloqueada: true
       });
-      if (!atual) return undefined;
+      if (!atual) return { salvo: undefined, visivel: await lerConsultaSemGravar(gerenciador, tenantId, consultaId, mensagemNaoEncontrada) };
 
       if (google.sincronizado) {
         atual.googleCalendarId = google.calendarId;
@@ -1239,17 +1241,19 @@ export class ServicoOperacoes {
       }
       atual.notificacoes = { ...(atual.notificacoes ?? {}), googleCalendar: google };
       atual.payload = { ...(atual.payload ?? {}), googleCalendar: google };
-      return repositorio.save(atual);
+      const gravada = await repositorio.save(atual);
+      return { salvo: gravada, visivel: gravada };
     });
 
     if (!salvo) {
-      // R4-691-07: só remove o evento que esta chamada criou e que nenhuma outra operação já vinculou.
+      // R4-691-07/10: só remove o evento que esta chamada criou, com a ficha DELETED (ninguém mais o adota) e sem
+      // vínculo. Em DELETION_PENDING o evento fica para a reconciliação (janela residual documentada).
       if (google.sincronizado && google.criadoAgora) {
         try {
-          const semVinculo = await this.executorTenant.executar(tenantId, (gerenciador) =>
-            eventoCriadoAindaSemVinculo(gerenciador, tenantId, consulta.id, google.eventId)
+          const podeRemover = await this.executorTenant.executar(tenantId, (gerenciador) =>
+            podeCompensarEventoCriado(gerenciador, tenantId, consulta.pacienteId, consulta.id, google.eventId)
           );
-          if (semVinculo) {
+          if (podeRemover) {
             await this.googleCalendar.cancelarEvento({
               calendarId: google.calendarId,
               eventId: google.eventId,
@@ -1261,7 +1265,8 @@ export class ServicoOperacoes {
           // Sem log: o evento carrega o nome do paciente; janela residual documentada na tarefa.
         }
       }
-      return this.mapearFalhaGoogleSemGravar(consulta);
+      if (!visivel) throw new NotFoundException(mensagemNaoEncontrada);
+      return this.mapearFalhaGoogleSemGravar(visivel);
     }
     return this.mapearFalhasGoogleCalendar(salvo)[0] ?? this.mapearFalhaGoogleSemGravar(salvo);
   }
