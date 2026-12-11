@@ -58,16 +58,34 @@ cancelamento do Professional travava consulta → ficha.
   sync token. Um 404/409 permanente faria a mesma alteração ser reaplicada a cada sincronização e somaria falhas
   consecutivas. Por isso `remarcarConsultaComoSistema` e `cancelarConsultaComoSistema` devolvem `undefined`
   quando a ficha está bloqueada. A sincronização não usa o retorno.
-- **Efeitos externos depois do commit (opção C).** A ficha é relida antes de cada efeito:
+- **Efeitos externos depois do commit (opção C).** A ficha é relida (`fichaAceitaEfeitosExternos`) antes de cada
+  efeito, não uma vez por bloco:
   - a remarcação não propaga ao Google se a ficha entrou em eliminação depois do commit;
-  - o aviso de cancelamento ao paciente não sai em ficha `DELETION_PENDING` ou `DELETED`, inclusive quando a
-    eliminação começa entre o commit e a notificação.
-- **Resultado de integrações.** `persistirResultadoIntegracoes` passou a usar o helper, como já fazia
-  `atualizarResultadoIntegracoes` desde a R4-684-06: se a ficha entrou em eliminação durante as chamadas
-  externas, o resultado não é gravado.
-- **Webhook `consulta.cancelada`.** Continua sendo registrado na mesma transação do cancelamento, também em
-  `DELETION_PENDING`. Ele avisa integrações que a consulta deixou de valer e leva só ids e horário, sem nome ou
-  contato. Ponto aberto à revisão.
+  - o aviso de cancelamento ao paciente não sai em ficha `DELETION_PENDING` ou `DELETED`; com a ficha ativa, a
+    releitura acontece antes de criar e antes de publicar cada canal, inclusive na republicação (R4-691-05);
+  - reprocessar integrações relê a ficha antes do Google, de novo antes dos canais e antes de criar ou republicar
+    cada canal (R4-691-02). Se a eliminação começou durante a criação de um evento novo, ou se o resultado não pôde
+    ser gravado, o evento recém-criado é removido (contrato de compensação da CV-02a).
+- **Aviso do próprio Google (R4-691-01).** O `DELETE` do evento usava sempre `sendUpdates=all`, e o Google avisava
+  os convidados, inclusive o paciente. Agora o adaptador aceita `notificarConvidados: false` (`sendUpdates=none`).
+  O cancelamento usa essa opção quando a ficha não aceita efeitos (relida depois do commit, na fronteira da chamada),
+  e a remoção compensatória a usa sempre. Ficha ativa mantém o aviso normal.
+- **Resultado de integrações (R4-691-03).** `persistirResultadoIntegracoes` e `aplicarResultadoGoogle` travam
+  ficha → consulta, como já fazia `atualizarResultadoIntegracoes` desde a R4-684-06. Na remarcação e no
+  reprocessamento (finalidade `escrita`), nada é gravado se a ficha entrou em eliminação durante as chamadas
+  externas. No cancelamento (finalidade protetiva), o resultado do Google é gravado em `DELETION_PENDING` e não é
+  gravado em `DELETED`.
+- **Central operacional (R4-691-04).** O reprocessamento de falha de Google Calendar em
+  `servico-operacoes.ts` usa o mesmo helper: `DELETED` responde o 404 da central ("Falha de Google Calendar nao
+  encontrada."), `DELETION_PENDING` responde 409; a ficha é relida antes do Google; a gravação trava ficha →
+  consulta e, se a eliminação começou durante a chamada, nada é gravado e o evento recém-criado é removido sem aviso.
+- **Webhook `consulta.cancelada` (R4-691-06).** Continua sendo registrado na mesma transação do cancelamento,
+  também em `DELETION_PENDING`, para avisar integrações de que a consulta deixou de valer. O payload real é
+  `consultaId`, `pacienteId`, `profissionalId`, `referenciaExterna`, `inicioEm` e `status`, sem nome ou contato.
+  `referenciaExterna` é a chave de idempotência enviada pelo sistema externo que criou a consulta (texto livre de
+  até 180 caracteres, não gerado pelo OctaClin). Mantida no payload: é o que permite à integração casar o
+  cancelamento com o registro dela. **Pendente de confirmação do proprietário**; a alternativa é omiti-la em
+  `DELETION_PENDING`.
 
 ## Fora do escopo (registrado)
 
@@ -76,10 +94,27 @@ cancelamento do Professional travava consulta → ficha.
   não limpa esse payload. Fica para a PR "eliminação desativa a conta" / CV-04, que trata o que a eliminação
   apaga.
 - **Workers** (follow-ups, lembretes, reagendamento após falta, renovação do Google): CV-04.
+- **Reenvio de mensagem falha pela central operacional** (`reprocessarMensagemFalha`): republica a mensagem sem
+  reler a ficha; o worker de notificações a cancela com `ficha_indisponivel`. Não apontado na revisão; fica com os
+  workers na CV-04.
+- **Reprocessar um cancelamento em `DELETION_PENDING`** responde 409, como as demais escritas. Se a remoção do
+  evento no Google falhou no cancelamento, ela fica para a eliminação (CV-04).
 - **Teste PostgreSQL da ordem de lock e da corrida com a eliminação:** não incluído. Não há daemon Docker neste
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da revisão R4 da #691 (2026-12-11)
+
+- 14 testes novos, todos vistos falhando antes da correção, exceto os dois de controle (ficha ACTIVE mantém o aviso
+  do Google; cancelamento em `DELETION_PENDING` grava o resultado), que já passavam e seguem como guarda:
+  10 na agenda (01, 02, 03 e 05), 1 no adaptador do Google (`sendUpdates=none`, falhava na compilação) e 3 na
+  central operacional (04).
+- Uma asserção antiga atualizada: o cancelamento em `DELETION_PENDING` agora chama o Google com
+  `notificarConvidados: false`.
+- Resultados da rodada estão no corpo da PR.
+
+### Primeira versão
 
 - Agenda: 250/250. Os 22 testes novos (14 de agenda, 5 de financeiro e 3 de follow-up) falharam antes da implementação; o de leitura em `DELETION_PENDING` dos
   follow-ups falhou primeiro por falta de um método no mock.

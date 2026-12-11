@@ -33,6 +33,12 @@ interface CancelarEventoGoogleEntrada {
   calendarId: string;
   eventId: string;
   credenciais?: CredenciaisGoogleCalendar;
+  /**
+   * CV-02b lote 2 (R4-691-01): `false` cancela com `sendUpdates=none`, sem o aviso do Google aos convidados.
+   * Usado quando a ficha está em eliminação (o paciente não é avisado) e na remoção compensatória.
+   * Omitido ou `true`: comportamento normal (`sendUpdates=all`).
+   */
+  notificarConvidados?: boolean;
 }
 
 export type ResultadoGoogleCalendar =
@@ -179,7 +185,7 @@ export class ServicoGoogleCalendar {
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
       const resposta = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}?sendUpdates=all`,
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}?sendUpdates=${entrada.notificarConvidados === false ? 'none' : 'all'}`,
         {
           ...opcoesSegurasFetchExterno(),
           method: 'DELETE',

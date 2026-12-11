@@ -1,4 +1,4 @@
-import { Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { ServicoAuditoria, zerarTotalFalhasAuditoriaParaTeste } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
 import {
@@ -9,6 +9,8 @@ import {
 import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
+import { MENSAGEM_ESCRITA_FICHA_BLOQUEADA } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
 import { SincronizacaoMobileOrm } from '../../mobile/infraestrutura/sincronizacao-mobile.orm';
@@ -113,6 +115,7 @@ function criarServico(
       criadoEm: new Date('2026-07-22T10:00:00.000Z')
     }
   ];
+  const paciente = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' };
   const repositorios: Record<string, any> = {
     outbox: {
       count: jest.fn(async ({ where }: { where: { status: string } }) => {
@@ -156,6 +159,14 @@ function criarServico(
         consultas.find((consulta) => consulta.id === where.id && consulta.tenantId === where.tenantId) ?? null
       ),
       save: jest.fn(async (consulta: Record<string, unknown>) => consulta)
+    },
+    // CV-02b lote 2 (R4-691-04): ficha da consulta, com o filtro Not('DELETED') do helper da agenda.
+    paciente: {
+      findOne: jest.fn(async ({ where }: { where: { id: string; tenantId: string; statusCicloVida?: { _type?: string; _value?: string } } }) => {
+        if (where.id !== paciente.id || where.tenantId !== paciente.tenantId) return null;
+        if (where.statusCicloVida?._type === 'not' && paciente.statusCicloVida === where.statusCicloVida._value) return null;
+        return paciente;
+      })
     },
     mobile: {
       count: jest.fn(async ({ where }: { where: { status: string; criadoEm?: unknown } }) => {
@@ -248,6 +259,7 @@ function criarServico(
       if (entidade === MensagemNotificacaoOrm) return repositorios.mensagens;
       if (entidade === CanalNotificacaoOrm) return repositorios.canais;
       if (entidade === AgendaConsultaOrm) return repositorios.consultas;
+      if (entidade === PacienteOrm) return repositorios.paciente;
       if (entidade === SincronizacaoMobileOrm) return repositorios.mobile;
       if (entidade === UserActionLogOrm) return repositorios.auditoria;
       if (entidade === ConsentimentoLgpdOrm) return repositorios.consentimentos;
@@ -311,7 +323,8 @@ function criarServico(
     comunicacoes,
     googleCalendar,
     servicoConexaoGoogle,
-    servicoSaude
+    servicoSaude,
+    paciente
   };
 }
 
@@ -658,6 +671,54 @@ describe('ServicoOperacoes', () => {
         notificacoes: expect.objectContaining({ googleCalendar: expect.objectContaining({ sincronizado: true }) })
       })
     );
+  });
+
+  describe('R4-691-04: reprocessar Google pela central respeita o ciclo de vida da ficha', () => {
+    function semEfeitosGoogle(montado: ReturnType<typeof criarServico>) {
+      expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+      expect(montado.repositorios.consultas.save).not.toHaveBeenCalled();
+    }
+
+    it('DELETION_PENDING responde 409 e DELETED responde o 404 da central, sem chamar o Google nem gravar', async () => {
+      const pendente = criarServico();
+      pendente.paciente.statusCicloVida = 'DELETION_PENDING';
+      await expect(
+        pendente.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
+      ).rejects.toThrow(new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA));
+      semEfeitosGoogle(pendente);
+
+      const eliminada = criarServico();
+      eliminada.paciente.statusCicloVida = 'DELETED';
+      await expect(
+        eliminada.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
+      ).rejects.toThrow(new NotFoundException('Falha de Google Calendar nao encontrada.'));
+      semEfeitosGoogle(eliminada);
+    });
+
+    it('eliminação antes da chamada externa: o Google não é chamado', async () => {
+      const montado = criarServico();
+      montado.servicoConexaoGoogle.obterConexaoAtiva = jest.fn(async () => {
+        montado.paciente.statusCicloVida = 'DELETION_PENDING';
+        return undefined;
+      }) as never;
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      semEfeitosGoogle(montado);
+    });
+
+    it('eliminação durante a chamada: não grava e remove sem aviso o evento recém-criado', async () => {
+      const montado = criarServico();
+      montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
+        montado.paciente.statusCicloVida = 'DELETION_PENDING';
+        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event' };
+      });
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.repositorios.consultas.save).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
+        expect.objectContaining({ calendarId: 'primary', eventId: 'google-event-1', notificarConvidados: false })
+      );
+    });
   });
 
   it('deve listar fila LGPD consolidada por protocolo e status atual', async () => {

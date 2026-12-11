@@ -955,7 +955,7 @@ describe('ServicoAgenda', () => {
       const montado = cenario('DELETION_PENDING');
       const consulta = await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
       expect(consulta.status).toBe('cancelada');
-      expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith({ calendarId: 'primary', eventId: 'event-1' });
+      expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith({ calendarId: 'primary', eventId: 'event-1', notificarConvidados: false });
       expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
       expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
       ordemDeLocks(montado);
@@ -1060,6 +1060,117 @@ describe('ServicoAgenda', () => {
         pendente.servico.duplicarConsulta('tenant-1', 'consulta-1', { inicioEm: '2026-07-29T12:00:00.000Z' }, usuarioColaborador)
       ).rejects.toThrow(new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA));
       semEfeitos(pendente);
+    });
+
+    describe('revisão R4 da #691', () => {
+      it('R4-691-01: cancelar em DELETION_PENDING remove o evento do Google sem avisar os convidados', async () => {
+        const montado = cenario('DELETION_PENDING');
+        await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+        expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
+          expect.objectContaining({ calendarId: 'primary', eventId: 'event-1', notificarConvidados: false })
+        );
+      });
+
+      it('R4-691-01: ficha que entra em eliminação depois do commit também cancela no Google sem aviso', async () => {
+        const montado = cenario('ACTIVE');
+        montado.repositorios.consulta.save.mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          return entrada;
+        });
+        await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+        expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
+          expect.objectContaining({ notificarConvidados: false })
+        );
+      });
+
+      it('R4-691-01: ficha ACTIVE mantém o aviso normal do Google (controle)', async () => {
+        const montado = cenario('ACTIVE');
+        await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+        const entrada = (montado.googleCalendar.cancelarEvento.mock.calls as unknown[][])[0]?.[0] as Record<string, unknown> | undefined;
+        expect(entrada).toBeDefined();
+        expect(entrada?.notificarConvidados).not.toBe(false);
+      });
+
+      it('R4-691-03: remarcação não grava o resultado do Google se a ficha entrou em eliminação durante a chamada', async () => {
+        const montado = cenario('ACTIVE');
+        montado.googleCalendar.atualizarEvento.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' };
+        });
+        await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador);
+        // Um save só: o da remarcação, antes do Google.
+        expect(montado.repositorios.consulta.save).toHaveBeenCalledTimes(1);
+      });
+
+      it('R4-691-03: cancelamento não grava o resultado do Google se a ficha foi eliminada durante a chamada', async () => {
+        const montado = cenario('ACTIVE');
+        montado.googleCalendar.cancelarEvento.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETED';
+          return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' };
+        });
+        await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+        expect(montado.repositorios.consulta.save).toHaveBeenCalledTimes(1);
+      });
+
+      it('R4-691-03: cancelamento em DELETION_PENDING registra o resultado do Google (finalidade protetiva)', async () => {
+        const montado = cenario('DELETION_PENDING');
+        await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+        expect(montado.repositorios.consulta.save).toHaveBeenCalledTimes(2);
+      });
+
+      it('R4-691-02: reprocessar não chama o Google nem os canais se a ficha entrou em eliminação depois do commit', async () => {
+        const montado = cenario('ACTIVE');
+        montado.servicoConexao.obterConexaoAtiva.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          return undefined;
+        });
+        await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+        semEfeitos(montado);
+      });
+
+      it('R4-691-02: reprocessar não notifica e remove sem aviso o evento novo se a eliminação começa durante o Google', async () => {
+        const montado = cenario('ACTIVE', consultaFixture({ googleCalendarId: undefined, googleEventId: undefined }));
+        montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          return { sincronizado: true, calendarId: 'primary', eventId: 'event-novo', htmlLink: 'https://calendar.google/event' };
+        });
+        await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+        expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+        expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
+          expect.objectContaining({ calendarId: 'primary', eventId: 'event-novo', notificarConvidados: false })
+        );
+      });
+
+      it('R4-691-02: reprocessar não republica o segundo canal se a eliminação começa depois do primeiro', async () => {
+        const montado = cenario(
+          'ACTIVE',
+          consultaFixture({
+            notificacoes: {
+              email: { status: 'falhou', mensagemId: 'mensagem-email-antiga', erro: 'falha' },
+              whatsapp: { status: 'falhou', mensagemId: 'mensagem-whatsapp-antiga', erro: 'falha' }
+            }
+          })
+        );
+        montado.comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          return undefined;
+        });
+        await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+        expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledTimes(1);
+        expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email-antiga');
+      });
+
+      it('R4-691-05: aviso de cancelamento não cria o segundo canal se a eliminação começa depois do primeiro', async () => {
+        const montado = cenario('ACTIVE');
+        montado.comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          return undefined;
+        });
+        await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+        expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
+      });
     });
   });
 

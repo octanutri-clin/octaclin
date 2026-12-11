@@ -10,8 +10,9 @@ import { cifrarDetalhesSolicitacaoLgpd, lerDetalhesSolicitacaoLgpd } from '../..
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { fichaAceitaEfeitosExternos, travarConsultaComFicha } from '../../agenda/aplicacao/ficha-da-consulta';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
-import { ResultadoGoogleCalendar, ServicoGoogleCalendar } from '../../agenda/aplicacao/servico-google-calendar';
+import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from '../../agenda/aplicacao/servico-google-calendar';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { PlanoSaasId, resolverPlanoSaas } from '../../clientes/dominio/planos-saas';
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
@@ -1190,19 +1191,43 @@ export class ServicoOperacoes {
     });
   }
 
+  /**
+   * CV-02b lote 2 (R4-691-04): mesma guarda de ciclo de vida do reprocessamento da agenda. Ficha DELETED responde
+   * o 404 da central e DELETION_PENDING, 409. A ficha é relida antes do Google (opção C) e a gravação trava
+   * ficha → consulta; se a eliminação começou durante a chamada, nada é gravado e o evento recém-criado é
+   * removido sem aviso aos convidados.
+   */
   private async reprocessarGoogleCalendar(tenantId: string, consultaId: string): Promise<FalhaComunicacaoOperacional> {
+    const mensagemNaoEncontrada = 'Falha de Google Calendar nao encontrada.';
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const encontrada = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: consultaId, tenantId } });
-      if (!encontrada) throw new NotFoundException('Falha de Google Calendar nao encontrada.');
+      const encontrada = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        mensagemNaoEncontrada
+      });
+      if (!encontrada) throw new NotFoundException(mensagemNaoEncontrada);
       return encontrada;
     });
 
-    const google = await this.executarSincronizacaoGoogle(tenantId, consulta);
+    const credenciais = consulta.profissionalId
+      ? await this.servicoConexaoGoogle.obterConexaoAtiva(tenantId, consulta.profissionalId)
+      : undefined;
+    const fichaAceitaEfeitos = () =>
+      this.executorTenant.executar(tenantId, (gerenciador) =>
+        fichaAceitaEfeitosExternos(gerenciador, tenantId, consulta.pacienteId)
+      );
+    if (!(await fichaAceitaEfeitos())) return this.mapearFalhaGoogleSemGravar(consulta);
 
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const eventoCriadoAgora = consulta.status !== 'cancelada' && !(consulta.googleCalendarId && consulta.googleEventId);
+    const google = await this.executarSincronizacaoGoogle(consulta, credenciais);
+
+    const salvo = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const atual = await repositorio.findOne({ where: { id: consultaId, tenantId } });
-      if (!atual) throw new NotFoundException('Falha de Google Calendar nao encontrada.');
+      const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        mensagemNaoEncontrada,
+        ignorarFichaBloqueada: true
+      });
+      if (!atual) return undefined;
 
       if (google.sincronizado) {
         atual.googleCalendarId = google.calendarId;
@@ -1211,27 +1236,45 @@ export class ServicoOperacoes {
       }
       atual.notificacoes = { ...(atual.notificacoes ?? {}), googleCalendar: google };
       atual.payload = { ...(atual.payload ?? {}), googleCalendar: google };
-      const salvo = await repositorio.save(atual);
-      return (
-        this.mapearFalhasGoogleCalendar(salvo)[0] ?? {
-          id: `google_calendar:${salvo.id}`,
-          origem: 'google_calendar',
-          canal: 'google_calendar',
-          tipo: 'google_calendar_reprocessado',
-          referenciaId: salvo.id,
-          pacienteId: salvo.pacienteId,
-          criadoEm: salvo.atualizadoEm ?? new Date(),
-          reprocessavel: false,
-          resumo: salvo.titulo
-        }
-      );
+      return repositorio.save(atual);
     });
+
+    if (!salvo) {
+      if (eventoCriadoAgora && google.sincronizado) {
+        try {
+          await this.googleCalendar.cancelarEvento({
+            calendarId: google.calendarId,
+            eventId: google.eventId,
+            credenciais,
+            notificarConvidados: false
+          });
+        } catch {
+          // Sem log: o evento carrega o nome do paciente; janela residual documentada na tarefa.
+        }
+      }
+      return this.mapearFalhaGoogleSemGravar(consulta);
+    }
+    return this.mapearFalhasGoogleCalendar(salvo)[0] ?? this.mapearFalhaGoogleSemGravar(salvo);
   }
 
-  private async executarSincronizacaoGoogle(tenantId: string, consulta: AgendaConsultaOrm): Promise<ResultadoGoogleCalendar> {
-    const credenciais = consulta.profissionalId
-      ? await this.servicoConexaoGoogle.obterConexaoAtiva(tenantId, consulta.profissionalId)
-      : undefined;
+  private mapearFalhaGoogleSemGravar(consulta: AgendaConsultaOrm): FalhaComunicacaoOperacional {
+    return {
+      id: `google_calendar:${consulta.id}`,
+      origem: 'google_calendar',
+      canal: 'google_calendar',
+      tipo: 'google_calendar_reprocessado',
+      referenciaId: consulta.id,
+      pacienteId: consulta.pacienteId,
+      criadoEm: consulta.atualizadoEm ?? new Date(),
+      reprocessavel: false,
+      resumo: consulta.titulo
+    };
+  }
+
+  private async executarSincronizacaoGoogle(
+    consulta: AgendaConsultaOrm,
+    credenciais: CredenciaisGoogleCalendar | undefined
+  ): Promise<ResultadoGoogleCalendar> {
     const entrada = {
       resumo: consulta.titulo,
       descricao: this.montarDescricaoGoogleOperacional(consulta),

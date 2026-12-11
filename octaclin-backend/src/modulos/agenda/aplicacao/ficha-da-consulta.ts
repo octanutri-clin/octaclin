@@ -82,3 +82,19 @@ export async function travarConsultaComFicha(
 function definidos<T extends Record<string, string | undefined>>(valores: T): Partial<T> {
   return Object.fromEntries(Object.entries(valores).filter(([, valor]) => valor !== undefined)) as Partial<T>;
 }
+
+/**
+ * CV-02b lote 2 (opção C, R4-691-02/04): releitura da ficha antes de cada efeito externo, fora de transação
+ * de escrita. `true` só para ficha que aceita escrita (ACTIVE); DELETION_PENDING, DELETED e ausente são `false`.
+ */
+export async function fichaAceitaEfeitosExternos(
+  gerenciador: EntityManager,
+  tenantId: string,
+  pacienteId: string
+): Promise<boolean> {
+  const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+    select: { id: true, statusCicloVida: true },
+    where: { id: pacienteId, tenantId }
+  });
+  return fichaAceitaEscrita(ficha?.statusCicloVida);
+}
