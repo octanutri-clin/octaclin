@@ -14,7 +14,8 @@ const dockerfiles = [
 test('Node usa uma base compartilhada com zlib e OpenSSL corrigidos antes dos estagios de aplicacao', () => {
   for (const caminho of dockerfiles.slice(0, 2)) {
     const conteudo = readFileSync(caminho, 'utf8');
-    assert.match(conteudo, /^FROM node:[^\n]+ AS base\nRUN apk add --no-cache --upgrade zlib=1\.4-r0 'libssl3>=3\.5\.9-r1' 'libcrypto3>=3\.5\.9-r1'$/m);
+    // SQ-2026-261 (2026-12-11): busybox, busybox-binsh e ssl_client 1.37.0-r31 -> correcao 1.37.0-r32 (CVE-2026-140044).
+    assert.match(conteudo, /^FROM node:[^\n]+ AS base\nRUN apk add --no-cache --upgrade zlib=1\.4-r0 'libssl3>=3\.5\.9-r1' 'libcrypto3>=3\.5\.9-r1' 'busybox>=1\.37\.0-r32' 'busybox-binsh>=1\.37\.0-r32' 'ssl_client>=1\.37\.0-r32'$/m);
     assert.equal((conteudo.match(/^FROM .+ AS base$/gm) ?? []).length, 1);
     for (const estagio of ['deps', 'build', 'deps-prod', 'runtime']) {
       assert.match(conteudo, new RegExp(`^FROM base AS ${estagio}$`, 'm'));
@@ -311,7 +312,8 @@ test('servico de IA atualiza o zlib1g na base compartilhada e falha fechado abai
   assert.notEqual(base, '', 'base compartilhada com o passo de zlib1g ausente');
   assert.equal((dockerfile.match(/^FROM .+ AS base$/gm) ?? []).length, 1);
   // SQ-2026-260 (2026-12-01): glibc, libzstd1 e shadow (passwd, login.defs) tambem tem correcao no Debian.
-  assert.match(base, /apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libc6 libc-bin passwd login\.defs(?!=)/, 'atualiza so os pacotes com correcao, sem pin exato');
+  // SQ-2026-262 (2026-12-11): OpenSSL (libssl3t64, openssl, openssl-provider-legacy) 3.5.10-1~deb13u1.
+  assert.match(base, /apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libc6 libc-bin passwd login\.defs libssl3t64 openssl openssl-provider-legacy(?!=)/, 'atualiza so os pacotes com correcao, sem pin exato');
   for (const [pacote, versao] of [
     ['zlib1g', '1:1.3.dfsg+really1.3.1-1+deb13u1'],
     ['libzstd1', '1.5.7+dfsg-1+deb13u1'],
@@ -319,6 +321,9 @@ test('servico de IA atualiza o zlib1g na base compartilhada e falha fechado abai
     ['libc-bin', '2.41-12+deb13u5'],
     ['passwd', '1:4.17.4-2+deb13u1'],
     ['login.defs', '1:4.17.4-2+deb13u1'],
+    ['libssl3t64', '3.5.10-1~deb13u1'],
+    ['openssl', '3.5.10-1~deb13u1'],
+    ['openssl-provider-legacy', '3.5.10-1~deb13u1'],
   ]) {
     const esperado = `dpkg --compare-versions "$(dpkg-query -W -f='\${Version}' ${pacote})" ge '${versao}'`;
     assert.ok(base.includes(esperado), `reprova se ${pacote} ficar abaixo de ${versao}`);
