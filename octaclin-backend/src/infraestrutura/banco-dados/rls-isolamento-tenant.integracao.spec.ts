@@ -48,6 +48,16 @@ import { GestacaoPacienteOrm } from '../../modulos/pacientes/infraestrutura/gest
 import { AcompanhamentoGestacional1720000001068 } from './migracoes/1720000001068-AcompanhamentoGestacional';
 import { ServicoGestacoesPaciente } from '../../modulos/pacientes/aplicacao/servico-gestacoes-paciente';
 import { ServicoPacientes } from '../../modulos/pacientes/aplicacao/servico-pacientes';
+import { ServicoCondutasTerapeuticas } from '../../modulos/pacientes/aplicacao/servico-condutas-terapeuticas';
+import { ServicoConsentimentosEvolucaoFotografica } from '../../modulos/pacientes/aplicacao/servico-consentimentos-evolucao-fotografica';
+import { ServicoDocumentosClinicos } from '../../modulos/pacientes/aplicacao/servico-documentos-clinicos';
+import { ServicoEvolucoesFotograficas } from '../../modulos/pacientes/aplicacao/servico-evolucoes-fotograficas';
+import { ServicoExamesLaboratoriais } from '../../modulos/pacientes/aplicacao/servico-exames-laboratoriais';
+import { ColetaExameLaboratorialOrm } from '../../modulos/pacientes/infraestrutura/coleta-exame-laboratorial.orm';
+import { MarcadorExameLaboratorialOrm } from '../../modulos/pacientes/infraestrutura/marcador-exame-laboratorial.orm';
+import { ConsentimentoEvolucaoFotograficaOrm } from '../../modulos/pacientes/infraestrutura/consentimento-evolucao-fotografica.orm';
+import { EvolucaoFotograficaOrm } from '../../modulos/pacientes/infraestrutura/evolucao-fotografica.orm';
+import { DocumentoEmitidoOrm } from '../../modulos/pacientes/infraestrutura/documento-emitido.orm';
 import { ServicoPortalCliente } from '../../modulos/clientes/aplicacao/servico-portal-cliente';
 import { UsuarioAutenticado } from '../../modulos/auth/dominio/usuario-autenticado';
 import { TERMO_GESTACAO } from '../../modulos/pacientes/dominio/contexto-gestacional';
@@ -313,6 +323,12 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
         PacienteOrm,
         // CV-02a: listar pacientes projeta a proxima consulta (agenda_consultas).
         AgendaConsultaOrm,
+        // CV-02b (lote 1): prontuário clínico (exames, fotos e consentimento, documentos).
+        ColetaExameLaboratorialOrm,
+        MarcadorExameLaboratorialOrm,
+        ConsentimentoEvolucaoFotograficaOrm,
+        EvolucaoFotograficaOrm,
+        DocumentoEmitidoOrm,
         // CV-02a (R4-684-11): leituras e escritas da ficha usadas pelo caso de escopo comum.
         EvolucaoClinicaOrm,
         AcompanhamentoTarefaOrm,
@@ -6271,6 +6287,108 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(gestacoes.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
     await expect(pacientes.criarEvolucaoClinica(tenantA,c.pacienteId,u.usuarioId,{titulo:'Sintético',conteudo:'Evolução sintética recusada'} as never,u)).rejects.toMatchObject({status:404});
     expect((await pacientes.listar(tenantA,u,1,100)).itens.map(p=>p.id)).not.toContain(c.pacienteId);
+  },120000);
+
+  it('CV-02b: prontuário clínico (documentos, exames, condutas, fotos, consentimento) — DELETION_PENDING lê e nega escrita (409) sem tocar o banco; DELETED some (404)', async () => {
+    const c=await prepararCenarioPa06('cv-02b');
+    const u:UsuarioAutenticado={...c.usuario,permissoes:['pacientes.ler','pacientes.gerenciar']};
+    const portal={
+      obterConfiguracoes:async()=>({timezone:'America/Sao_Paulo',marca:{nomeExibido:'Clinica sintetica'}}),
+      obterPerfilEmpresa:async()=>({documento:'',nomeLegal:'Clinica',nomeFantasia:'Clinica',endereco:{cidade:'Cidade',logradouro:'',numero:'',bairro:'',uf:'',cep:''}}),
+      obterModelosDocumento:async()=>({tenantId:tenantA,modelos:[]})
+    };
+    const servicos=(executor:ExecutorTenant=executorTenant!)=>({
+      documentos:new ServicoDocumentosClinicos(executor,c.cripto,portal as never,{} as never),
+      exames:new ServicoExamesLaboratoriais(executor,c.cripto),
+      condutas:new ServicoCondutasTerapeuticas(executor,c.cripto),
+      fotos:new ServicoEvolucoesFotograficas(executor,c.cripto,{} as never,{} as never),
+      consentimentos:new ServicoConsentimentosEvolucaoFotografica(executor,c.cripto)
+    });
+    const s=servicos();
+    const coleta={coletadaEm:'2026-10-01',marcadores:[]} as never;
+    const conduta={tipo:'orientacao',titulo:'Conduta sintética',conteudo:'Conteúdo sintético'} as never;
+    // Consentimento ativo criado antes da eliminação: a revogação (protetiva) continua permitida depois.
+    const consentimento=await s.consentimentos.registrar(tenantA,c.pacienteId,{versao:'foto-v1',retencaoAte:'2099-01-01'} as never,u);
+
+    // Serialização com a eliminação (mesma prova por PID da CV-02a): exames.criar espera o FOR UPDATE e,
+    // quando a transação concorrente confirma DELETION_PENDING, recusa com 409 sem gravar.
+    await cliente!.query('begin');
+    let transacaoAberta=true;
+    let escritaEmEspera:Promise<unknown>|undefined;
+    try{
+      await cliente!.query("select set_config('app.tenant_id',$1,true)",[tenantA]);
+      const pidBloqueador=(await cliente!.query<{pid:number}>('select pg_backend_pid() as pid')).rows[0].pid;
+      await cliente!.query('select id from pacientes where id=$1 for update',[c.pacienteId]);
+      const pidsEscrita:number[]=[];
+      const executorObservado={executar:<T>(t:string,fn:(g:EntityManager)=>Promise<T>)=>
+        executorTenant!.executar(t,async g=>{pidsEscrita.push((await g.query('select pg_backend_pid()::int as pid'))[0].pid as number);return fn(g);})};
+      escritaEmEspera=servicos(executorObservado as ExecutorTenant).exames.criar(tenantA,c.pacienteId,coleta,u).then(()=>'gravou',(e:{status?:number})=>e.status);
+      let pidEscrita:number|undefined;
+      for(let i=0;i<100&&pidEscrita===undefined;i+=1){
+        pidEscrita=(await cliente!.query<{pid:number}>(
+          'select p.pid from unnest($2::int[]) as p(pid) where $1::int = any(pg_blocking_pids(p.pid))',
+          [pidBloqueador,pidsEscrita]
+        )).rows[0]?.pid;
+        if(pidEscrita===undefined) await new Promise(r=>setTimeout(r,50));
+      }
+      expect(pidEscrita).toEqual(expect.any(Number));
+      expect(pidEscrita).not.toBe(pidBloqueador);
+      await cliente!.query("update pacientes set status_ciclo_vida='DELETION_PENDING' where id=$1",[c.pacienteId]);
+      await cliente!.query('commit');
+      transacaoAberta=false;
+    } finally {
+      if(transacaoAberta) await cliente!.query('rollback');
+      if(transacaoAberta&&escritaEmEspera) await escritaEmEspera.catch(()=>undefined);
+    }
+    await expect(escritaEmEspera).resolves.toBe(409);
+
+    // Outro profissional do mesmo tenant: o 404 de carteira vem antes do 409 de ciclo de vida.
+    const outro=await prepararDadosRepresentativos(tenantA,'cv-02b-outro');
+    const alheio:UsuarioAutenticado={tenantId:tenantA,usuarioId:outro.usuarioId,papel:'Professional',permissoes:['pacientes.ler','pacientes.gerenciar'],emailHash:'sintetico-cv02b'};
+    await expect(s.exames.criar(tenantA,c.pacienteId,coleta,alheio)).rejects.toMatchObject({status:404});
+    await expect(s.condutas.listar(tenantA,c.pacienteId,alheio)).rejects.toMatchObject({status:404});
+
+    // Leitura continua em DELETION_PENDING.
+    await expect(s.documentos.listar(tenantA,c.pacienteId,u)).resolves.toBeDefined();
+    await expect(s.exames.listar(tenantA,c.pacienteId,u)).resolves.toBeDefined();
+    await expect(s.condutas.listar(tenantA,c.pacienteId,u)).resolves.toBeDefined();
+    await expect(s.fotos.listar(tenantA,c.pacienteId,u)).resolves.toBeDefined();
+    await expect(s.consentimentos.listar(tenantA,c.pacienteId,u)).resolves.toHaveLength(1);
+
+    const retrato=async()=>{
+      await comoTenant(tenantA);
+      const q=async(sql:string)=>(await cliente!.query(sql,[tenantA,c.pacienteId])).rows;
+      return {
+        ficha:await q('select status_ciclo_vida, arquivado_em, atualizado_em from pacientes where tenant_id=$1 and id=$2'),
+        coletas:await q('select count(*)::int as total from coletas_exames_laboratoriais where tenant_id=$1 and paciente_id=$2'),
+        condutas:await q('select count(*)::int as total from condutas_terapeuticas where tenant_id=$1 and paciente_id=$2'),
+        consentimentos:await q('select count(*)::int as total from consentimentos_evolucao_fotografica where tenant_id=$1 and paciente_id=$2'),
+        fotos:await q('select count(*)::int as total from evolucoes_fotograficas where tenant_id=$1 and paciente_id=$2'),
+        documentos:await q('select count(*)::int as total from documentos_emitidos where tenant_id=$1 and paciente_id=$2')
+      };
+    };
+    const antes=await retrato();
+    const conflito={status:409};
+    await expect(s.documentos.emitir(tenantA,c.pacienteId,u,{tipo:'declaracao_comparecimento'} as never)).rejects.toMatchObject(conflito);
+    await expect(s.exames.criar(tenantA,c.pacienteId,coleta,u)).rejects.toMatchObject(conflito);
+    await expect(s.condutas.criar(tenantA,c.pacienteId,u,conduta)).rejects.toMatchObject(conflito);
+    await expect(s.consentimentos.registrar(tenantA,c.pacienteId,{versao:'foto-v2',retencaoAte:'2099-01-01'} as never,u)).rejects.toMatchObject(conflito);
+    await expect(s.fotos.solicitarUpload(tenantA,c.pacienteId,{consentimentoId:consentimento.id,protocolo:'frente',capturadaEm:'2026-10-01',mimeType:'image/jpeg',tamanhoBytes:10,nomeArquivo:'sintetico.jpg'} as never,u)).rejects.toMatchObject(conflito);
+    expect(await retrato()).toEqual(antes);
+
+    // Revogar consentimento reduz o tratamento e segue permitido (como revogar vínculo, CV-B).
+    await expect(s.consentimentos.revogar(tenantA,c.pacienteId,consentimento.id,u)).resolves.toMatchObject({ativo:false});
+
+    // DELETED: nenhuma finalidade alcança a ficha; mesmo 404 de ficha inexistente.
+    await comoTenant(tenantA);
+    await cliente!.query("update pacientes set status_ciclo_vida='DELETED' where id=$1",[c.pacienteId]);
+    await expect(s.documentos.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
+    await expect(s.exames.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
+    await expect(s.condutas.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
+    await expect(s.fotos.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
+    await expect(s.consentimentos.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
+    await expect(s.consentimentos.revogar(tenantA,c.pacienteId,consentimento.id,u)).rejects.toMatchObject({status:404});
+    await expect(s.exames.criar(tenantA,c.pacienteId,coleta,u)).rejects.toMatchObject({status:404});
   },120000);
 
   it('PA06 apaga observação removida na edição e não a restaura ao publicar', async () => {

@@ -29,6 +29,8 @@ import type { TipoDocumentoClinico } from '../dominio/documentos-clinicos';
 import { AcompanhamentoTarefaOrm } from '../infraestrutura/acompanhamento-tarefa.orm';
 import { DocumentoEmitidoOrm } from '../infraestrutura/documento-emitido.orm';
 import { PacienteOrm } from '../infraestrutura/paciente.orm';
+import { exigirFichaAceitaEscrita, fichaAceitaEscrita, FinalidadeAcessoFicha } from './ciclo-vida-escrita-clinica';
+import { garantirEscopoPaciente } from './escopo-paciente';
 import {
   CancelarDocumentoClinicoDto,
   DocumentoClinicoRespostaDto,
@@ -93,7 +95,7 @@ export class ServicoDocumentosClinicos {
     ]);
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await this.garantirPacienteNoEscopo(gerenciador, tenantId, pacienteId, usuario);
+      const paciente = await this.garantirPacienteNoEscopo(gerenciador, tenantId, pacienteId, usuario, 'escrita');
       const consulta = await this.resolverConsultaDeOrigem(gerenciador, tenantId, paciente, dados);
       const profissional = await this.resolverProfissional(gerenciador, tenantId, paciente, consulta);
       await this.garantirAutoriaLegitima(gerenciador, tenantId, usuario, dados.tipo, profissional);
@@ -232,8 +234,8 @@ export class ServicoDocumentosClinicos {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const paciente = await gerenciador.getRepository(PacienteOrm).createQueryBuilder('paciente')
         .setLock('pessimistic_read')
-        .where('paciente.id = :pacienteId and paciente.tenant_id = :tenantId and paciente.arquivado_em is null',
-          { pacienteId, tenantId })
+        .where('paciente.id = :pacienteId and paciente.tenant_id = :tenantId and paciente.arquivado_em is null' +
+          " and paciente.status_ciclo_vida <> 'DELETED'", { pacienteId, tenantId })
         .getOne();
       if (!paciente || paciente.profissionalResponsavelId !== await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)) {
         throw new NotFoundException('Paciente nao encontrado.');
@@ -259,6 +261,8 @@ export class ServicoDocumentosClinicos {
         }
         return this.mapear(existente);
       }
+      // CV-02b: o replay acima só devolve o que já foi emitido; emitir um documento novo é escrita.
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
 
       const [configuracoes, perfil, modelos] = await Promise.all([
         this.portalCliente.obterConfiguracoes(tenantId),
@@ -453,7 +457,7 @@ export class ServicoDocumentosClinicos {
     dados: CancelarDocumentoClinicoDto
   ): Promise<DocumentoClinicoRespostaDto> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteNoEscopo(gerenciador, tenantId, pacienteId, usuario);
+      await this.garantirPacienteNoEscopo(gerenciador, tenantId, pacienteId, usuario, 'escrita');
       const repositorio = gerenciador.getRepository(DocumentoEmitidoOrm);
       const documento = await this.buscarDocumento(gerenciador, tenantId, pacienteId, documentoId);
       if (documento.canceladoEm) throw new ConflictException('Documento ja cancelado.');
@@ -472,7 +476,7 @@ export class ServicoDocumentosClinicos {
     usuario: UsuarioAutenticado
   ): Promise<ResultadoEnvioDocumentoDto> {
     const contexto = await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await this.garantirPacienteNoEscopo(gerenciador, tenantId, pacienteId, usuario);
+      const paciente = await this.garantirPacienteNoEscopo(gerenciador, tenantId, pacienteId, usuario, 'escrita');
       const documento = await this.buscarDocumento(gerenciador, tenantId, pacienteId, documentoId);
       if (documento.canceladoEm) throw new BadRequestException('Documento cancelado nao pode ser enviado.');
       if (!TIPOS_ENVIAVEIS_POR_EMAIL.includes(documento.tipo)) {
@@ -517,6 +521,14 @@ export class ServicoDocumentosClinicos {
     await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id);
 
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      // CV-02b: se a ficha entrou em eliminação depois da primeira transação, o processador de
+      // notificações cancela a mensagem (R4-684-12) e o documento não é marcado como enviado.
+      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+        where: { id: pacienteId, tenantId },
+        select: { id: true, statusCicloVida: true },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!fichaAceitaEscrita(ficha?.statusCicloVida)) return;
       await gerenciador
         .getRepository(DocumentoEmitidoOrm)
         .update({ id: contexto.documento.id, tenantId }, { enviadoEm: new Date() });
@@ -708,24 +720,15 @@ export class ServicoDocumentosClinicos {
     return documento;
   }
 
-  /** Mesmo escopo por profissional que o resto do prontuario aplica. */
+  /** Mesmo escopo por profissional que o resto do prontuario aplica (CV-02b: com o ciclo de vida). */
   private async garantirPacienteNoEscopo(
     gerenciador: EntityManager,
     tenantId: string,
     pacienteId: string,
-    usuario: UsuarioAutenticado
+    usuario: UsuarioAutenticado,
+    finalidade: FinalidadeAcessoFicha = 'leitura'
   ): Promise<PacienteOrm> {
-    const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: {
-        id: pacienteId,
-        tenantId,
-        arquivadoEm: IsNull(),
-        ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
-      }
-    });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-    return paciente;
+    return garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, false, finalidade);
   }
 
   /** O indice unico parcial e quem garante uma declaracao viva por consulta. */

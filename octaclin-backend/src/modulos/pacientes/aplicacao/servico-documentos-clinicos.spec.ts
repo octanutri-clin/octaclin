@@ -90,6 +90,7 @@ function montarServico(opcoes: {
             tenantId: 'tenant-1',
             profissionalResponsavelId: 'profissional-1',
             nomeCriptografado: Buffer.from('Ana Souza', 'utf8'),
+            statusCicloVida: 'ACTIVE',
             ...opcoes.paciente
           }))
         };

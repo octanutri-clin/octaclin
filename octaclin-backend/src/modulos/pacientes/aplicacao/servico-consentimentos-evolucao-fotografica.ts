@@ -1,11 +1,10 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { EntityManager, IsNull } from 'typeorm';
+import { IsNull } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
-import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { garantirEscopoPaciente } from './escopo-paciente';
 import { ConsentimentoEvolucaoFotograficaOrm } from '../infraestrutura/consentimento-evolucao-fotografica.orm';
-import { PacienteOrm } from '../infraestrutura/paciente.orm';
 import { RegistrarConsentimentoEvolucaoFotograficaDto } from './dtos';
 
 export interface ConsentimentoEvolucaoFotograficaResposta {
@@ -24,7 +23,7 @@ export class ServicoConsentimentosEvolucaoFotografica {
   async listar(tenantId: string, pacienteId: string, usuario: UsuarioAutenticado): Promise<ConsentimentoEvolucaoFotograficaResposta[]> {
     this.garantirPapelClinico(usuario);
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteAcessivel(gerenciador, tenantId, pacienteId, usuario);
+      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario);
       const itens = await gerenciador.getRepository(ConsentimentoEvolucaoFotograficaOrm).find({
         where: { tenantId, pacienteId }, order: { criadoEm: 'DESC' }
       });
@@ -38,7 +37,7 @@ export class ServicoConsentimentosEvolucaoFotografica {
       throw new BadRequestException('A data de retencao deve ser atual ou futura.');
     }
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteAcessivel(gerenciador, tenantId, pacienteId, usuario);
+      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       const repositorio = gerenciador.getRepository(ConsentimentoEvolucaoFotograficaOrm);
       const registro = await repositorio.save(repositorio.create({
         tenantId,
@@ -56,7 +55,8 @@ export class ServicoConsentimentosEvolucaoFotografica {
   async revogar(tenantId: string, pacienteId: string, consentimentoId: string, usuario: UsuarioAutenticado): Promise<ConsentimentoEvolucaoFotograficaResposta> {
     this.garantirPapelClinico(usuario);
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacienteAcessivel(gerenciador, tenantId, pacienteId, usuario);
+      // CV-02b: revogar reduz o tratamento (como revogar vínculo, CV-B); segue em DELETION_PENDING.
+      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario);
       const repositorio = gerenciador.getRepository(ConsentimentoEvolucaoFotograficaOrm);
       const registro = await repositorio.findOne({ where: { id: consentimentoId, tenantId, pacienteId, revogadoEm: IsNull() } });
       if (!registro) throw new NotFoundException('Consentimento ativo nao encontrado.');
@@ -65,13 +65,6 @@ export class ServicoConsentimentosEvolucaoFotografica {
     });
   }
 
-  private async garantirPacienteAcessivel(gerenciador: EntityManager, tenantId: string, pacienteId: string, usuario: UsuarioAutenticado) {
-    const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: { id: pacienteId, tenantId, arquivadoEm: IsNull(), ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) }
-    });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-  }
 
   private responder(registro: ConsentimentoEvolucaoFotograficaOrm): ConsentimentoEvolucaoFotograficaResposta {
     return {
