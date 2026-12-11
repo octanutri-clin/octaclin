@@ -138,6 +138,14 @@ Corrigidos com CI PASS: 03, 08 e 11 (suíte RLS no PostgreSQL de serviço e no T
 | --- | --- | --- |
 | R4-684-12 (P1): `dispararMensagemSistema` grava a mensagem e o evento `notificacao.enviar` da outbox na mesma transação; quando a agenda detectava o bloqueio e pulava a publicação direta, a rotina da outbox ainda podia entregar a mensagem | O processador de notificações relê a ficha de toda mensagem com paciente, logo antes do adaptador, com a mesma allowlist de escrita. Fora dela, a mensagem vira `cancelado` (`ficha_indisponivel`) sem chamar o provedor; num follow-up, a ocorrência vira `suprimida`. A guarda vale para toda mensagem de paciente, não só `agenda.consulta.agendada`: a mensagem da agenda não grava o evento nos metadados, e a decisão do proprietário bloqueia efeitos em `DELETION_PENDING` e `DELETED` em qualquer finalidade. Leitura sem lock, porque o adaptador roda dentro da transação | Unidade RED → GREEN: mensagem pendente com ficha em `DELETION_PENDING` e em `DELETED` (adaptador não chamado, `cancelado`); follow-up suprimido. Controle: ficha `ACTIVE` envia |
 
+## Quarta re-revisão do Codex (2026-12-11, `e390ff00`: APROVÁVEL) e correção do P3
+
+Todos os achados 01–12 corrigidos (09 com resíduo aceito; 06 no escopo da opção C). Um P3 novo, não bloqueante, corrigido no mesmo ciclo por ser pequeno e ligado ao cancelamento desta PR.
+
+| Achado | Correção | Teste |
+| --- | --- | --- |
+| R4-684-13 (P3): um `failed` tardio do WhatsApp, de uma tentativa anterior, transformava `cancelado` (`ficha_indisponivel`) em `falhou` e devolvia a mensagem à fila de reenvio manual | O webhook grava os metadados de entrega com `update` sem tocar em `status` e `erro`. A troca para `falhou` não acontece quando a mensagem está cancelada pela ficha e é condicional ao status lido (`update ... where id and status = <lido>`), então também perde para um cancelamento do worker entre a leitura e a gravação | Unidade RED → GREEN: failed tardio sobre `cancelado`/`ficha_indisponivel`; disputa em que o worker cancela depois da leitura do webhook. O teste existente de `failed` continua marcando `falhou` |
+
 ### Janela residual aceita (decisão do proprietário, opção C, até a CV-04)
 
 - **O que continua possível:** a remoção do evento no Google é de melhor esforço. Se a chamada de remoção falhar, ou se a eliminação acontecer entre a releitura de um efeito e o próprio efeito (o Google, a criação ou a publicação da mensagem de cada canal), um evento ou uma notificação pode sair para uma ficha já em eliminação. Uma mensagem criada e não publicada continua na outbox, mas o processador de notificações relê a ficha antes do envio e a cancela (R4-684-12); resta só a janela entre essa leitura e a chamada ao provedor.
