@@ -220,7 +220,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       });
     }
 
-    function montar(consultas: Consulta[], eventos: Array<Record<string, unknown>>) {
+    function montar(consultas: Consulta[], eventos: Array<Record<string, unknown>>, aposPrimeiraLeitura?: () => void) {
       const deps = construirDependencias();
       const chamadasSave: any[] = [];
       const bloqueiosRemovidos: unknown[] = [];
@@ -229,9 +229,20 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
         callback({
           getRepository: (entidade: unknown) => {
             if (entidade === AgendaConsultaOrm) {
+              // TypeORM: `where` em lista é OR numa única consulta (um snapshot).
+              const casaAlguma = (c: Consulta, where: Record<string, unknown> | Array<Record<string, unknown>>) =>
+                (Array.isArray(where) ? where : [where]).some((w) => casa(c, w));
+              const depois = <T>(valor: T): T => {
+                const gatilho = aposPrimeiraLeitura;
+                aposPrimeiraLeitura = undefined;
+                gatilho?.();
+                return valor;
+              };
               return {
-                findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) => consultas.find((c) => casa(c, where)) ?? null),
-                find: jest.fn(async ({ where }: { where: Record<string, unknown> }) => consultas.filter((c) => casa(c, where)))
+                findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+                  depois(consultas.find((c) => casaAlguma(c, where)) ?? null)),
+                find: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+                  depois(consultas.filter((c) => casaAlguma(c, where))))
               };
             }
             if (entidade === AgendaBloqueioExternoOrm) {
@@ -297,6 +308,25 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
         'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', idProprio
       );
+    });
+
+    it('19: vínculo confirmado entre leituras não faz o cancelamento escapar; cancela antes de avançar o token', async () => {
+      const idProprio = identificadorEventoGoogleDaConsulta('consulta-1');
+      const alvo = consulta();
+      const { deps, servico, tokenAvancou } = montar([alvo], [{ id: idProprio, status: 'cancelled' }], () => {
+        alvo.googleEventId = idProprio;
+      });
+      let tokenAntesDoCancelamento: boolean | undefined;
+      deps.servicoAgenda.cancelarConsultaComoSistema = jest.fn(async () => {
+        tokenAntesDoCancelamento = tokenAvancou();
+        return undefined;
+      });
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
+        'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', idProprio
+      );
+      expect(tokenAntesDoCancelamento).toBe(false);
+      expect(tokenAvancou()).toBe(true);
     });
 
     it('16: consulta de outro profissional não é correlacionada (controle de escopo)', async () => {

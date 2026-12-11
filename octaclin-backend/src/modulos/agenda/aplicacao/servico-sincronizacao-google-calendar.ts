@@ -191,20 +191,25 @@ export class ServicoSincronizacaoGoogleCalendar {
     profissionalId: string,
     eventoId: string
   ): Promise<string | undefined> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const vinculada = await repositorio.findOne({
-        select: { id: true },
-        where: { tenantId, profissionalId, googleEventId: eventoId }
-      });
-      if (vinculada) return vinculada.id;
-      if (!FORMATO_ID_EVENTO_CONSULTA.test(eventoId)) return undefined;
-      const semVinculo = await repositorio.find({
-        select: { id: true },
-        where: { tenantId, profissionalId, googleEventId: IsNull(), status: Not(In(STATUS_CONSULTA_TERMINAIS)) }
-      });
-      return semVinculo.find((consulta) => identificadorEventoGoogleDaConsulta(consulta.id) === eventoId)?.id;
-    });
+    // R4-691-19: as duas possibilidades numa única consulta (um snapshot). Com duas leituras, um vínculo confirmado
+    // entre elas fazia o evento escapar das duas e cair no fluxo de bloqueio externo.
+    const deterministico = FORMATO_ID_EVENTO_CONSULTA.test(eventoId);
+    const candidatas = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      gerenciador.getRepository(AgendaConsultaOrm).find({
+        select: { id: true, googleEventId: true },
+        where: [
+          { tenantId, profissionalId, googleEventId: eventoId },
+          ...(deterministico
+            ? [{ tenantId, profissionalId, googleEventId: IsNull(), status: Not(In(STATUS_CONSULTA_TERMINAIS)) }]
+            : [])
+        ]
+      })
+    );
+    const vinculada = candidatas.find((consulta) => consulta.googleEventId === eventoId);
+    if (vinculada) return vinculada.id;
+    return candidatas.find(
+      (consulta) => !consulta.googleEventId && identificadorEventoGoogleDaConsulta(consulta.id) === eventoId
+    )?.id;
   }
 
   private async aplicarEventoDeConsulta(

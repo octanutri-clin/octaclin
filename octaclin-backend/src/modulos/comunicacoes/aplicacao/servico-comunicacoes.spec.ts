@@ -32,6 +32,7 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
   return {
     create: jest.fn((entrada: Record<string, unknown>) => entrada),
     save: jest.fn(async (entrada: Record<string, unknown>) => ({ id: `${nome}-1`, ...entrada })),
+    update: jest.fn(async () => ({ affected: 1 })),
     find: jest.fn(async () => {
       if (nome === 'mensagem') return dados.mensagens ?? [];
       if (nome === 'paciente') return dados.pacientes ?? [];
@@ -1341,5 +1342,44 @@ describe('ServicoComunicacoes - envio de documento clinico respeita o ciclo de v
     const { servico, repositorios } = criarServico(contexto('DELETION_PENDING'));
     await servico.dispararMensagem('tenant-1', dadosEnvio, usuarioColaborador);
     expect(repositorios.mensagem.save).toHaveBeenCalled();
+  });
+});
+
+describe('ServicoComunicacoes - conferência antes de republicar aviso de consulta (R4-691-18)', () => {
+  const conteudo = (inicio: string) => Buffer.from(`cripto:${JSON.stringify({
+    consultaInicioEm: inicio, consultaFimEm: '2026-07-22T13:00:00.000Z', assunto: 'Consulta agendada - OctaClin', texto: 'sintetico'
+  })}`);
+  const esperado = {
+    consultaId: 'consulta-1',
+    consultaInicioEm: '2026-07-22T12:00:00.000Z',
+    consultaFimEm: '2026-07-22T13:00:00.000Z',
+    assunto: 'Consulta agendada - OctaClin'
+  };
+  const mensagem = (status: string, inicio: string) => ({
+    id: 'mensagem-1', tenantId: 'tenant-1', status,
+    payload: { destino: 'sintetico@example.test', consultaId: 'consulta-1' },
+    conteudoCriptografado: conteudo(inicio)
+  });
+
+  it('conteúdo ainda válido: republicar, sem alterar a mensagem', async () => {
+    const { servico, repositorios } = criarServico({ mensagem: mensagem('falhou', '2026-07-22T12:00:00.000Z') });
+    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('republicar');
+    expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+  });
+
+  it('horário mudou: cancela a mensagem obsoleta ainda não enviada e pede substituição', async () => {
+    const { servico, repositorios } = criarServico({ mensagem: mensagem('falhou', '2026-07-22T10:00:00.000Z') });
+    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
+    expect(repositorios.mensagem.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'mensagem-1', tenantId: 'tenant-1', status: expect.objectContaining({ _type: 'in', _value: ['pendente', 'falhou'] }) }),
+      { status: 'cancelado', erro: 'conteudo_obsoleto' }
+    );
+  });
+
+  it('mensagem ausente ou ilegível: pede substituição', async () => {
+    const ausente = criarServico({});
+    await expect(ausente.servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
+    const ilegivel = criarServico({ mensagem: { ...mensagem('falhou', ''), conteudoCriptografado: Buffer.from('cripto:{nao-json') } });
+    await expect(ilegivel.servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
   });
 });

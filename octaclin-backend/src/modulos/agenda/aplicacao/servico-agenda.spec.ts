@@ -195,7 +195,8 @@ function criarServico(dados: Record<string, unknown> = {}) {
     dispararMensagemSistema: jest.fn(async (_tenantId: string, entrada: { canalId: string }) => ({
       id: entrada.canalId === 'canal-email' ? 'mensagem-email' : 'mensagem-whatsapp'
     })),
-    publicarEventoNotificacao: jest.fn(async () => undefined)
+    publicarEventoNotificacao: jest.fn(async () => undefined),
+    conferirMensagemParaRepublicar: jest.fn(async (..._args: unknown[]): Promise<'republicar' | 'substituir'> => 'republicar')
   };
   const servicoConexao = {
     obterConexaoAtiva: jest.fn(async () => (dados.credenciaisGoogle as unknown) ?? undefined)
@@ -1467,6 +1468,56 @@ describe('ServicoAgenda', () => {
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
           expect(entrada.payload.consultaInicioEm).toBe('2026-07-22T12:00:00.000Z');
+        });
+      });
+
+      describe('R4-691-18: republicação confere o conteúdo persistido', () => {
+        const remarcada = () => consultaFixture({
+          status: 'reagendada',
+          inicioEm: new Date('2026-07-22T16:00:00.000Z'),
+          fimEm: new Date('2026-07-22T17:00:00.000Z'),
+          notificacoes: {
+            email: { status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' },
+            whatsapp: { status: 'pendente', mensagemId: 'mensagem-whatsapp' }
+          }
+        });
+
+        it('aviso persistido com outro horário: não republica o id antigo e envia o conteúdo atual', async () => {
+          const montado = cenario('ACTIVE', remarcada());
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce('substituir');
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', {
+            consultaId: 'consulta-1',
+            consultaInicioEm: '2026-07-22T16:00:00.000Z',
+            consultaFimEm: '2026-07-22T17:00:00.000Z',
+            assunto: 'Consulta agendada - OctaClin'
+          });
+          expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+          expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
+          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+          expect(entrada.payload.consultaInicioEm).toBe('2026-07-22T16:00:00.000Z');
+        });
+
+        it('aviso persistido ainda válido: republica o mesmo id (controle)', async () => {
+          const montado = cenario('ACTIVE', remarcada());
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledTimes(1);
+          expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        });
+
+        it('ficha em eliminação: nem confere nem republica (guarda mantida)', async () => {
+          const montado = cenario('ACTIVE', remarcada());
+          montado.googleCalendar.atualizarEvento.mockImplementationOnce(async () => ({
+            sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event'
+          }));
+          montado.comunicacoes.listarTemplates.mockImplementationOnce(async () => {
+            montado.paciente.statusCicloVida = 'DELETION_PENDING';
+            return [];
+          });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.conferirMensagemParaRepublicar).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
         });
       });
 

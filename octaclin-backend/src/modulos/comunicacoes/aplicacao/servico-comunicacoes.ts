@@ -31,7 +31,7 @@ import {
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { EVENTO_RETORNO, impedimentoRetorno } from '../dominio/politica-retorno';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
-import { aplicarConteudoMensagem, comPayloadCompleto } from './cripto-conteudo-mensagem';
+import { aplicarConteudoMensagem, comPayloadCompleto, lerPayloadMensagem } from './cripto-conteudo-mensagem';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import {
   instalarTemplatesIniciaisNoTenant,
@@ -831,6 +831,34 @@ export class ServicoComunicacoes {
     if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
     if (opcoes.exigirFichaAceitaEscrita) exigirFichaAceitaEscrita(paciente.statusCicloVida);
     return { paciente, profissionalId };
+  }
+
+  /**
+   * R4-691-18: antes de republicar uma mensagem que falhou, quem a criou confere se o conteúdo persistido ainda
+   * corresponde ao aviso atual (por exemplo, horário da consulta). O worker envia o payload gravado, não o do
+   * chamador. Conteúdo divergente, ilegível ou mensagem ausente: a mensagem ainda não enviada é cancelada
+   * (`conteudo_obsoleto`) e o chamador cria outra com o conteúdo atual. A troca de status é condicional, então uma
+   * mensagem já reservada pelo worker não é alterada.
+   */
+  async conferirMensagemParaRepublicar(
+    tenantId: string,
+    mensagemId: string,
+    esperado: Record<string, string>
+  ): Promise<'republicar' | 'substituir'> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
+      const mensagem = await repositorio.findOne({ where: { id: mensagemId, tenantId } });
+      if (!mensagem) return 'substituir';
+      const payload = lerPayloadMensagem(mensagem, this.criptografia);
+      const confere = !payload.conteudoIlegivel &&
+        Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
+      if (confere) return 'republicar';
+      await repositorio.update(
+        { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
+        { status: 'cancelado', erro: 'conteudo_obsoleto' }
+      );
+      return 'substituir';
+    });
   }
 
   async publicarEventoNotificacao(tenantId: string, mensagemId: string): Promise<void> {

@@ -1672,6 +1672,16 @@ export class ServicoAgenda {
     if (atual?.status === 'falhou' && atual.mensagemId) {
       // R4-691-02/05: republicar também é efeito; ficha que deixou de aceitar efeitos mantém o resultado atual.
       if (podeDespachar && !(await podeDespachar())) return atual;
+      // R4-691-18: o worker envia o payload gravado na mensagem. Se a consulta mudou (horário, tipo de aviso)
+      // desde então, a mensagem antiga é cancelada e sai uma nova com o conteúdo atual.
+      const decisao = await this.comunicacoes.conferirMensagemParaRepublicar(
+        tenantId,
+        atual.mensagemId,
+        this.camposConferidosDoAviso(contexto, evento)
+      );
+      if (decisao === 'substituir') {
+        return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento, podeDespachar);
+      }
       try {
         await this.comunicacoes.publicarEventoNotificacao(tenantId, atual.mensagemId);
         return { status: 'pendente', mensagemId: atual.mensagemId };
@@ -1684,6 +1694,20 @@ export class ServicoAgenda {
       }
     }
     return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento, podeDespachar);
+  }
+
+  private assuntoDoAviso(evento: string): string {
+    return evento === EVENTO_CONSULTA_CANCELADA ? 'Consulta cancelada - OctaClin' : 'Consulta agendada - OctaClin';
+  }
+
+  /** R4-691-18: campos do payload que precisam bater com o estado atual para republicar o mesmo aviso. */
+  private camposConferidosDoAviso(contexto: ContextoConsultaCriada, evento: string): Record<string, string> {
+    return {
+      consultaId: contexto.consulta.id,
+      consultaInicioEm: contexto.consulta.inicioEm.toISOString(),
+      consultaFimEm: contexto.consulta.fimEm.toISOString(),
+      assunto: this.assuntoDoAviso(evento)
+    };
   }
 
   private contextoDeConsultaExistente(consulta: AgendaConsultaOrm, cancelamento: boolean): ContextoConsultaCriada {
@@ -1771,7 +1795,7 @@ export class ServicoAgenda {
       consultaId: contexto.consulta.id,
       consultaInicioEm: contexto.consulta.inicioEm.toISOString(),
       consultaFimEm: contexto.consulta.fimEm.toISOString(),
-      assunto: evento === EVENTO_CONSULTA_CANCELADA ? 'Consulta cancelada - OctaClin' : 'Consulta agendada - OctaClin',
+      assunto: this.assuntoDoAviso(evento),
       texto: contexto.textoMensagem,
       observacao: contexto.textoMensagem,
       modalidade: normalizarModalidadeConsulta(contexto.consulta.modalidade),

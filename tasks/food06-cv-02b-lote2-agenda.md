@@ -106,7 +106,11 @@ cancelamento do Professional travava consulta → ficha.
   procura, no mesmo tenant e profissional: a consulta já vinculada a esse id; senão, só para id no formato do
   OctaClin (`octaclin` + 64 hex), a consulta aberta e sem vínculo cujo id determinístico é esse. Achou: segue o
   fluxo de evento de consulta (adoção com finalidade `cancelamento`, quando sem vínculo, e cancelamento de sistema).
-  Não achou: continua como bloqueio externo.
+  Não achou: continua como bloqueio externo. As duas possibilidades (vinculada ao id; aberta sem vínculo, só para id
+  no formato do OctaClin) são lidas numa única consulta (`where` em lista, um snapshot): com duas leituras, um
+  vínculo confirmado entre elas fazia o evento escapar das duas (R4-691-19). Custo: a busca por consultas abertas
+  sem vínculo do profissional só roda para cancelamento sem marcador com id no formato do OctaClin; não foi medida
+  com volumetria real.
 - **Consulta encerrada (R4-691-17).** Consulta cancelada localmente antes do vínculo deixa o evento ativo no
   Google. A adoção gravava o vínculo e a remarcação de sistema lançava 400, preservando o token a cada rodada.
   Agora:
@@ -124,6 +128,16 @@ cancelamento do Professional travava consulta → ficha.
     (cancelada para aviso de cancelamento; aberta para agendamento), com o horário atual; os resultados de
     notificação usados como base são os atuais, preservando os de quem mudou a consulta no meio.
   Resta a janela entre essa releitura e o disparo, sem lock durante o envio (mesma natureza da opção C).
+- **Republicação de aviso que falhou (R4-691-18).** O reprocessamento republicava pelo mesmo id uma mensagem cuja
+  publicação na fila falhou. O worker envia o payload gravado na mensagem, então um aviso montado para as 14h saía
+  mesmo com a consulta já às 16h. Agora, antes de republicar, a agenda pede a `ServicoComunicacoes.
+  conferirMensagemParaRepublicar` que compare o payload persistido (`consultaId`, `consultaInicioEm`,
+  `consultaFimEm`, `assunto`) com o aviso atual:
+  - confere: republica o mesmo id (idempotência mantida);
+  - diverge, ilegível ou ausente: a mensagem ainda não enviada (`pendente` ou `falhou`) é cancelada com
+    `conteudo_obsoleto`, por atualização condicional (não mexe em mensagem já reservada pelo worker), e uma nova
+    mensagem sai com o conteúdo atual.
+  A guarda da ficha continua antes da conferência: ficha que não aceita efeitos não confere nem republica.
   **Janela residual:** evento com o nome do paciente
   pode permanecer no Google de ficha em eliminação até essa limpeza; a eliminação de hoje já não remove nem os
   eventos vinculados. **Coordenação durável entre adoção e compensação fica para a CV-04 (decisão do
@@ -187,6 +201,17 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da sexta re-revisão R4 da #691 (2026-12-11, R4-691-18 e 19)
+
+- Testes vistos falhando antes da correção: agenda (aviso persistido com outro horário não é republicado e sai o
+  conteúdo atual; controle de aviso válido republicando o mesmo id), comunicações (a suíte não compilava sem
+  `conferirMensagemParaRepublicar`; 3 casos: válido, horário mudou cancela a obsoleta, ausente ou ilegível) e
+  sincronização (vínculo confirmado entre as leituras: o cancelamento é aplicado antes do avanço do token).
+- Controle que já passava: ficha em eliminação durante o reprocessamento não confere nem republica.
+- Agenda, operações e comunicações: 537/537.
+- Backend completo: 6151 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
 
 ### Correções da quinta re-revisão R4 da #691 (2026-12-11, R4-691-15 a 17)
 
