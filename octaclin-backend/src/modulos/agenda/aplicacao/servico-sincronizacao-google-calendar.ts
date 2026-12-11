@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { ServicoExclusaoProcessador } from '../../../infraestrutura/processamento/servico-exclusao-processador';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
+import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { GoogleCanalWatchOrm } from '../infraestrutura/google-canal-watch.orm';
 import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-google-conexao.orm';
 import { ServicoAgenda } from './servico-agenda';
@@ -170,6 +171,7 @@ export class ServicoSincronizacaoGoogleCalendar {
     evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date }
   ): Promise<void> {
     const consultaId = evento.octaclinConsultaId as string;
+    if (await this.eventoGerenciadoSemVinculo(tenantId, profissionalId, consultaId, evento.id)) return;
     if (evento.status === 'cancelled') {
       await this.servicoAgenda.cancelarConsultaComoSistema(
         tenantId,
@@ -189,6 +191,28 @@ export class ServicoSincronizacaoGoogleCalendar {
         evento.id
       );
     }
+  }
+
+  /**
+   * CV-02b lote 2 (R4-691-13): evento criado pelo OctaClin para uma consulta deste profissional, mas cujo id nunca foi
+   * gravado (a ficha deixou de aceitar escrita durante a criação, R4-691-10). Não há o que remarcar ou cancelar, e
+   * o 404 da remarcação prenderia o sync token. O evento fica pendente de reconciliação: o reprocessamento de saída
+   * (agenda ou central) o adota por 409 + GET quando a ficha volta a aceitar escrita; a limpeza na eliminação fica
+   * com a CV-04. Consulta fora do escopo (outro tenant ou profissional) não entra aqui e segue a rejeição existente.
+   */
+  private async eventoGerenciadoSemVinculo(
+    tenantId: string,
+    profissionalId: string,
+    consultaId: string,
+    eventId: string
+  ): Promise<boolean> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+        select: { id: true, googleEventId: true },
+        where: { id: consultaId, tenantId, profissionalId }
+      });
+      return Boolean(consulta) && !consulta?.googleEventId && Boolean(eventId);
+    });
   }
 
   private async aplicarBloqueioExterno(

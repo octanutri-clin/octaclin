@@ -1,10 +1,13 @@
 import { Logger } from '@nestjs/common';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
+import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { GoogleCanalWatchOrm } from '../infraestrutura/google-canal-watch.orm';
 import { SyncTokenExpiradoError, TokenRevogadoError } from './servico-google-calendar';
 import { ServicoSincronizacaoGoogleCalendar } from './servico-sincronizacao-google-calendar';
 
 describe('ServicoSincronizacaoGoogleCalendar', () => {
+  // Consulta local já vinculada ao evento de teste (R4-691-13: evento sem vínculo não é aplicado).
+  const consultaVinculada = { findOne: jest.fn(async () => ({ id: 'consulta-1', googleEventId: 'evt-consulta' })) };
   const tenantIdCanal = '11111111-1111-4111-8111-111111111111';
   const canalWatchId = `octaclin-gcal:${tenantIdCanal}:22222222-2222-4222-8222-222222222222`;
 
@@ -87,6 +90,65 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       'prof-1',
       'evt-consulta'
     );
+  });
+
+  describe('R4-691-13: evento gerenciado sem vínculo local', () => {
+    function montar(consultaLocal: Record<string, unknown> | null) {
+      const deps = construirDependencias();
+      const chamadasSave: any[] = [];
+      deps.executorTenant.executar = jest.fn((_tenantId: string, callback: (gerenciador: any) => any) =>
+        callback({
+          getRepository: (entidade: unknown) => {
+            if (entidade === AgendaConsultaOrm) return { findOne: jest.fn(async () => consultaLocal) };
+            return {
+              findOne: jest.fn(async () => ({ tenantId: 'tenant-1', profissionalId: 'prof-1', ultimoSyncToken: 'sync-antigo' })),
+              create: jest.fn((dados: any) => dados),
+              save: jest.fn(async (dados: any) => {
+                chamadasSave.push(dados);
+                return dados;
+              }),
+              delete: jest.fn(async () => undefined)
+            };
+          }
+        })
+      );
+      const servico = new ServicoSincronizacaoGoogleCalendar(
+        deps.fonteDados as any,
+        deps.executorTenant as any,
+        deps.servicoConexao as any,
+        deps.googleCalendar as any,
+        deps.servicoAgenda as any
+      );
+      return { deps, servico, chamadasSave };
+    }
+
+    it('consulta do profissional sem googleEventId: não remarca nem cancela e o token avança', async () => {
+      const { deps, servico, chamadasSave } = montar({ id: 'consulta-1', googleEventId: null });
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.remarcarConsultaComoSistema).not.toHaveBeenCalled();
+      expect(deps.servicoAgenda.cancelarConsultaComoSistema).not.toHaveBeenCalled();
+      expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
+    });
+
+    it('consulta vinculada ao evento continua sendo aplicada (controle)', async () => {
+      const { deps, servico } = montar({ id: 'consulta-1', googleEventId: 'evt-consulta' });
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.remarcarConsultaComoSistema).toHaveBeenCalled();
+    });
+
+    it('consulta fora do escopo do profissional segue para a rejeição existente (controle)', async () => {
+      const { deps, servico, chamadasSave } = montar(null);
+      deps.servicoAgenda.remarcarConsultaComoSistema = jest.fn(async () => {
+        throw new Error('Consulta nao encontrada.');
+      });
+      const loggerWarnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const loggerErrorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.remarcarConsultaComoSistema).toHaveBeenCalled();
+      expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(false);
+      loggerWarnSpy.mockRestore();
+      loggerErrorSpy.mockRestore();
+    });
   });
 
   it('aplica evento cancelado com octaclinConsultaId via cancelarConsultaComoSistema', async () => {
@@ -280,7 +342,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
     const chamadasSave: unknown[] = [];
     deps.executorTenant.executar = jest.fn((_tenantId: string, callback: (gerenciador: any) => any) =>
       callback({
-        getRepository: () => ({
+        getRepository: (entidade: unknown) => entidade === AgendaConsultaOrm ? consultaVinculada : ({
           findOne: jest.fn(async () => ({ tenantId: 'tenant-1', profissionalId: 'prof-1', ultimoSyncToken: 'sync-antigo' })),
           create: jest.fn((dados: any) => dados),
           save: jest.fn(async (dados: any) => {
@@ -378,7 +440,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
     };
     deps.executorTenant.executar = jest.fn((_tenantId: string, callback: (gerenciador: any) => any) =>
       callback({
-        getRepository: () => ({
+        getRepository: (entidade: unknown) => entidade === AgendaConsultaOrm ? consultaVinculada : ({
           findOne: jest.fn(async () => conexaoFake),
           create: jest.fn((dados: any) => dados),
           save: jest.fn(async (dados: any) => {

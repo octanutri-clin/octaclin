@@ -1324,6 +1324,35 @@ describe('ServicoAgenda', () => {
         expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
       });
 
+      it('R4-691-12: ficha eliminada depois de gravar o resultado do Google e antes do aviso responde 404 sem publicar', async () => {
+        const montado = cenario('ACTIVE');
+        montado.repositorios.consulta.save
+          .mockImplementationOnce(async (entrada: Record<string, unknown>) => entrada)
+          .mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+            montado.paciente.statusCicloVida = 'DELETED';
+            return entrada;
+          });
+        await expect(montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador)).rejects.toThrow(
+          new NotFoundException('Consulta nao encontrada.')
+        );
+        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+      });
+
+      it('R4-691-12: ficha em DELETION_PENDING antes do aviso devolve a consulta cancelada sem publicar (controle)', async () => {
+        const montado = cenario('ACTIVE');
+        montado.repositorios.consulta.save
+          .mockImplementationOnce(async (entrada: Record<string, unknown>) => entrada)
+          .mockImplementationOnce(async (entrada: Record<string, unknown>) => {
+            montado.paciente.statusCicloVida = 'DELETION_PENDING';
+            return entrada;
+          });
+        await expect(montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador)).resolves.toEqual(
+          expect.objectContaining({ id: 'consulta-1', status: 'cancelada' })
+        );
+        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      });
+
       it('R4-691-05: aviso de cancelamento não cria o segundo canal se a eliminação começa depois do primeiro', async () => {
         const montado = cenario('ACTIVE');
         montado.comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {

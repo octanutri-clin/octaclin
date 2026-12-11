@@ -80,8 +80,15 @@ cancelamento do Professional travava consulta → ficha.
   - consulta ainda sem esse `googleEventId` (leitura em `FOR SHARE`, transação curta).
 
   Em `DELETION_PENDING` não há remoção síncrona: o evento fica sem vínculo no banco, para a reconciliação. Se a
-  ficha voltar a aceitar escrita, a próxima sincronização adota o mesmo id (409 + GET). Se ela for eliminada, a
-  limpeza de eventos externos fica com a eliminação (CV-04). **Janela residual:** evento com o nome do paciente
+  ficha voltar a aceitar escrita, o próximo reprocessamento de saída (reprocessar integrações no console ou
+  reprocessar Google pela central) adota o mesmo id (409 + GET); a sincronização de entrada não adota. Se a ficha
+  for eliminada, a limpeza de eventos externos fica com a eliminação (CV-04).
+- **Sincronização de entrada com evento sem vínculo (R4-691-13).** O evento sem vínculo continua marcado como da
+  consulta no Google. Antes, a sincronização chamava a remarcação com o id externo, recebia 404 (o id não está
+  gravado), contava falha e preservava o sync token, reaplicando o mesmo evento a cada rodada. Agora, quando a
+  consulta existe no escopo do tenant e do profissional e não tem `googleEventId`, o evento é ignorado: nada é
+  remarcado, cancelado ou gravado, e o token avança. Consulta fora do escopo continua na rejeição existente (falha,
+  token preservado). Consulta com o vínculo segue aplicada como antes. **Janela residual:** evento com o nome do paciente
   pode permanecer no Google de ficha em eliminação até essa limpeza; a eliminação de hoje já não remove nem os
   eventos vinculados. Coordenação durável entre adoção e compensação (sem migration nesta PR) fica para a CV-04.
 - **Resposta sem gravar (R4-691-11).** Quando a ficha deixa de aceitar escrita entre o commit e o fim das chamadas
@@ -92,6 +99,8 @@ cancelamento do Professional travava consulta → ficha.
   Vale para as saídas antes e depois do Google e para a gravação final (`aplicarResultadoGoogle`,
   `persistirResultadoIntegracoes`, via `lerConsultaSemGravar`) na remarcação, no cancelamento (inclusive depois do
   aviso ao paciente), no reprocessamento da agenda e na central ("Falha de Google Calendar nao encontrada.").
+  No cancelamento, o aviso ao paciente lê o estado da ficha antes de qualquer retorno antecipado (R4-691-12): ficha
+  eliminada depois de gravar o resultado do Google e antes do aviso também responde 404, sem publicar.
 - **Aviso do próprio Google (R4-691-01).** O `DELETE` do evento usava sempre `sendUpdates=all`, e o Google avisava
   os convidados, inclusive o paciente. Agora o adaptador aceita `notificarConvidados: false` (`sendUpdates=none`).
   O cancelamento relê o estado da ficha depois do commit, na fronteira da chamada (`lerEstadoFichaParaEfeitos`,
@@ -139,6 +148,18 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da terceira re-revisão R4 da #691 (2026-12-11, R4-691-12 e 13)
+
+- 2 testes vistos falhando antes da correção: cancelamento com a ficha `DELETED` entre a gravação do resultado do
+  Google e o aviso responde 404 sem publicar (12); sincronização com evento da consulta sem vínculo local não
+  remarca e avança o token (13).
+- Controles: `DELETION_PENDING` antes do aviso devolve a consulta cancelada sem publicar; evento vinculado continua
+  aplicado; consulta fora do escopo segue falhando e preservando o token.
+- Dois testes antigos da sincronização usavam um mock único de repositório que devolvia o registro da conexão
+  também para a consulta (sem `googleEventId`); passaram a devolver a consulta vinculada ao evento de teste.
+- CI do head anterior (`ca59767a`): o job de RLS em Testcontainers falhou por HTTP 500 do Docker Hub ao obter a
+  imagem `testcontainers/ryuk` (infraestrutura); a suíte com PostgreSQL de serviço passou (parecer do Codex).
 
 ### Correções da segunda re-revisão R4 da #691 (2026-12-11, R4-691-10 e 11)
 

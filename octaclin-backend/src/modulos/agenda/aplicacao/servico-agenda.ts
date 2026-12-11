@@ -1151,13 +1151,16 @@ export class ServicoAgenda {
     consulta: AgendaConsultaOrm,
     google: ResultadoGoogleCalendar
   ): Promise<AgendaConsultaOrm | undefined> {
+    // CV-02b lote 2 (opção C; R4-691-12): o estado da ficha é lido antes de qualquer retorno antecipado.
+    // - DELETED ou ausente: undefined (404 uniforme no chamador, sem o DTO anterior);
+    // - DELETION_PENDING: o cancelamento continua valendo e a consulta é devolvida, sem aviso ao paciente.
+    const estadoFicha = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
+    if (estadoFicha === 'indisponivel') return undefined;
+    if (estadoFicha !== 'aceita') return consulta;
     const payload = (consulta.payload ?? {}) as Record<string, unknown>;
     const emailContato = typeof payload.emailContato === 'string' ? payload.emailContato : undefined;
     const whatsappContato = typeof payload.whatsappContato === 'string' ? payload.whatsappContato : undefined;
     if (!emailContato && !whatsappContato) return consulta;
-    // CV-02b lote 2 (opção C): ficha em eliminação (ou que entrou nela depois do commit) não recebe aviso.
-    // O cancelamento em si continua valendo; só a notificação ao paciente não sai.
-    if (!(await this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId))) return consulta;
 
     const pacienteNome = this.nomePacientePayload(consulta);
     const contexto: ContextoConsultaCriada = {
