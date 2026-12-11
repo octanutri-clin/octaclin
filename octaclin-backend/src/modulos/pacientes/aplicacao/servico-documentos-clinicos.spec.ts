@@ -90,6 +90,7 @@ function montarServico(opcoes: {
             tenantId: 'tenant-1',
             profissionalResponsavelId: 'profissional-1',
             nomeCriptografado: Buffer.from('Ana Souza', 'utf8'),
+            statusCicloVida: 'ACTIVE',
             ...opcoes.paciente
           }))
         };
@@ -334,7 +335,7 @@ describe('ServicoDocumentosClinicos - envio por email', () => {
     const comunicacoes = {
       listarCanais: jest.fn(async () => [{ id: 'canal-1', tipo: 'email', ativo: true }]),
       listarTemplates: jest.fn(async () => [{ id: 'template-1', canal: 'email' }]),
-      dispararMensagem: jest.fn(async () => ({ id: 'mensagem-1' })),
+      dispararMensagemDocumentoClinico: jest.fn(async () => ({ id: 'mensagem-1' })),
       publicarEventoNotificacao: jest.fn(async () => undefined)
     };
     const documentos = {
@@ -350,7 +351,7 @@ describe('ServicoDocumentosClinicos - envio por email', () => {
     const resultado = await servico.enviarPorEmail('tenant-1', 'paciente-1', 'documento-1', usuario);
 
     expect(resultado).toEqual({ status: 'pendente', mensagemId: 'mensagem-1' });
-    expect(comunicacoes.dispararMensagem).toHaveBeenCalledWith(
+    expect(comunicacoes.dispararMensagemDocumentoClinico).toHaveBeenCalledWith(
       'tenant-1',
       expect.objectContaining({
         canalId: 'canal-1',

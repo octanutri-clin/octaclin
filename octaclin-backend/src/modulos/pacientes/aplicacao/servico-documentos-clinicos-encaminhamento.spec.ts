@@ -12,7 +12,7 @@ const profissional = {
 };
 const paciente = {
   id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: profissional.id,
-  nomeCriptografado: Buffer.from('Ana Souza'), arquivadoEm: null
+  nomeCriptografado: Buffer.from('Ana Souza'), arquivadoEm: null, statusCicloVida: 'ACTIVE' as string
 };
 const profissionalUsuario: UsuarioAutenticado = {
   usuarioId: 'usuario-1', tenantId: 'tenant-1', papel: 'Professional', emailHash: 'hash', permissoes: []
@@ -111,5 +111,27 @@ describe('ServicoDocumentosClinicos - encaminhamento', () => {
     await service.emitir('tenant-1', 'paciente-1', profissionalUsuario, pedido);
     await service.emitir('tenant-1', 'paciente-1', profissionalUsuario, pedido);
     expect(repoDocumento.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('CV-02b: em DELETION_PENDING o retry devolve o documento já emitido e uma chave nova recebe 409', async () => {
+    const { service, repoDocumento } = montarServico();
+    const previa = await service.preverEncaminhamento('tenant-1', 'paciente-1', profissionalUsuario, entrada);
+    const pedido = {
+      ...entrada, hashPrevia: previa.hashPrevia,
+      chaveEmissao: 'a1111111-1111-4111-8111-111111111114', confirmacao: true
+    };
+    await service.emitir('tenant-1', 'paciente-1', profissionalUsuario, pedido);
+    const original = paciente.statusCicloVida;
+    paciente.statusCicloVida = 'DELETION_PENDING';
+    try {
+      await expect(service.emitir('tenant-1', 'paciente-1', profissionalUsuario, pedido)).resolves.toMatchObject({ id: 'documento-1' });
+      repoDocumento.findOne.mockResolvedValueOnce(null);
+      await expect(service.emitir('tenant-1', 'paciente-1', profissionalUsuario, {
+        ...pedido, chaveEmissao: 'a1111111-1111-4111-8111-111111111115'
+      })).rejects.toBeInstanceOf(ConflictException);
+      expect(repoDocumento.save).toHaveBeenCalledTimes(1);
+    } finally {
+      paciente.statusCicloVida = original;
+    }
   });
 });

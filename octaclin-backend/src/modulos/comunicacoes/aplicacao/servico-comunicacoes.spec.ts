@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { QueryFailedError } from 'typeorm';
+import { QueryFailedError, FindOperator } from 'typeorm';
 import { ServicoComunicacoes } from './servico-comunicacoes';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
@@ -57,7 +57,9 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
       if (nome === 'paciente') {
         const paciente = dados.paciente as Record<string, unknown> | undefined;
         if (!paciente) return null;
-        return Object.entries(consulta.where).every(([chave, valor]) => paciente[chave] === valor)
+        return Object.entries(consulta.where).every(([chave, valor]) => (valor instanceof FindOperator && valor.type === 'not'
+          ? paciente[chave] !== valor.value
+          : paciente[chave] === valor))
           ? paciente
           : null;
       }
@@ -1295,5 +1297,49 @@ describe('ServicoComunicacoes - conteudo fora do payload em claro', () => {
 
     expect(mensagem.payload.destino).toBe('ana@example.com');
     expect(mensagem.payload.conteudoIlegivel).toBe(true);
+  });
+});
+
+describe('ServicoComunicacoes - envio de documento clinico respeita o ciclo de vida (R4-688-03)', () => {
+  const dadosEnvio = {
+    pacienteId: 'paciente-1',
+    canalId: 'canal-1',
+    templateId: 'template-1',
+    payload: { destino: 'sintetico@example.test' }
+  };
+  const contexto = (statusCicloVida: string) => ({
+    canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+    template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
+    paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida }
+  });
+
+  it('DELETION_PENDING: 409 sem gravar mensagem nem outbox', async () => {
+    const { servico, repositorios } = criarServico(contexto('DELETION_PENDING'));
+    await expect(servico.dispararMensagemDocumentoClinico('tenant-1', dadosEnvio, usuarioColaborador))
+      .rejects.toThrow('Ficha em processo de eliminação: novas alterações estão bloqueadas.');
+    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.outbox.save).not.toHaveBeenCalled();
+  });
+
+  it('DELETED: 404 de ficha inexistente sem gravar', async () => {
+    const { servico, repositorios } = criarServico(contexto('DELETED'));
+    await expect(servico.dispararMensagemDocumentoClinico('tenant-1', dadosEnvio, usuarioColaborador))
+      .rejects.toThrow('Paciente nao encontrado.');
+    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.outbox.save).not.toHaveBeenCalled();
+  });
+
+  it('ficha ativa: grava sob FOR SHARE da ficha', async () => {
+    const { servico, repositorios } = criarServico(contexto('ACTIVE'));
+    await servico.dispararMensagemDocumentoClinico('tenant-1', dadosEnvio, usuarioColaborador);
+    expect(repositorios.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+    expect(repositorios.mensagem.save).toHaveBeenCalled();
+    expect(repositorios.outbox.save).toHaveBeenCalled();
+  });
+
+  it('disparo manual generico continua sem exigir ciclo de vida (lote posterior)', async () => {
+    const { servico, repositorios } = criarServico(contexto('DELETION_PENDING'));
+    await servico.dispararMensagem('tenant-1', dadosEnvio, usuarioColaborador);
+    expect(repositorios.mensagem.save).toHaveBeenCalled();
   });
 });

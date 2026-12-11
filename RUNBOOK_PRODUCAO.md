@@ -548,9 +548,13 @@ sanitizado, nunca o original.
 (apos eventual sanitizacao de imagem), nunca sobre o valor declarado pelo
 cliente.
 
-**Object key:** inalterado — `pendentes/{tenantId}/{pacienteId}/{tipo}/{uuid}`
-e depois `confirmados/{tenantId}/{pacienteId}/{tipo}/{arquivoId}`. Sempre
-gerado no backend; o cliente nunca escolhe bucket nem key.
+**Object key:** `pendentes/{tenantId}/{pacienteId}/{tipo}/{uuid}` e depois
+`confirmados/{tenantId}/{pacienteId}/{tipo}/{arquivoId}/{tentativa}` (desde a
+CV-02b, R4-688-11: cada tentativa de confirmacao promove para uma chave
+propria; o registro `arquivos_midia.chave_objeto` aponta a vencedora, e
+anexos confirmados antes disso continuam com a chave sem `{tentativa}`).
+Sempre gerado no backend; o cliente nunca escolhe bucket nem key. A regra de
+lifecycle continua so no prefixo `pendentes/`.
 
 **Download:** exige `status === 'confirmado'` e a mesma cadeia de
 autorizacao por tenant/carteira/paciente da Fase 200, inalterada.
