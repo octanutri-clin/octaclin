@@ -1,13 +1,14 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { EntityManager, In, IsNull, JsonContains, MoreThanOrEqual, QueryFailedError } from 'typeorm';
+import { EntityManager, In, IsNull, JsonContains, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
+import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../../agenda/dominio/reagendamento-apos-falta';
 import { PlanoAlimentarOrm } from '../../planos-alimentares/infraestrutura/plano-alimentar.orm';
@@ -65,6 +66,9 @@ export type ResultadoMensagemAutomacao =
         | 'contato_ausente'
         | 'contato_ilegivel';
     };
+
+/** Opção interna (nunca vem do DTO HTTP): exige que a ficha aceite escrita clínica. */
+type OpcoesEscopoFicha = { exigirFichaAceitaEscrita?: boolean };
 
 @Injectable()
 export class ServicoComunicacoes {
@@ -489,6 +493,19 @@ export class ServicoComunicacoes {
   }
 
   /**
+   * CV-02b (R4-688-03): envio de documento clinico. Mesmo escopo do disparo manual, mas a ficha
+   * e lida sem DELETED, travada FOR SHARE e precisa aceitar escrita (409 em DELETION_PENDING)
+   * na mesma transacao que grava a mensagem e a outbox. Nao e exposto por HTTP.
+   */
+  async dispararMensagemDocumentoClinico(
+    tenantId: string,
+    dados: DispararMensagemDto,
+    usuario: UsuarioAutenticado
+  ): Promise<MensagemNotificacaoOrm> {
+    return this.dispararMensagemNoEscopo(tenantId, dados, usuario, { exigirFichaAceitaEscrita: true });
+  }
+
+  /**
    * Uso exclusivo de fluxos internos que ja validaram o recurso de origem
    * (agenda, documentos e automacoes). Endpoints HTTP nunca devem chamar este
    * metodo, porque ele opera no escopo integral do tenant.
@@ -605,7 +622,8 @@ export class ServicoComunicacoes {
   private async dispararMensagemNoEscopo(
     tenantId: string,
     dados: DispararMensagemDto,
-    usuario?: UsuarioAutenticado
+    usuario?: UsuarioAutenticado,
+    opcoes: OpcoesEscopoFicha = {}
   ): Promise<MensagemNotificacaoOrm> {
     const chaveIdempotencia = dados.chaveIdempotencia?.trim() || undefined;
 
@@ -615,7 +633,7 @@ export class ServicoComunicacoes {
     }
 
     try {
-      return await this.criarMensagemNoEscopo(tenantId, dados, chaveIdempotencia, usuario);
+      return await this.criarMensagemNoEscopo(tenantId, dados, chaveIdempotencia, usuario, opcoes);
     } catch (erro) {
       if (!chaveIdempotencia || !this.ehConflitoIdempotenciaMensagem(erro)) throw erro;
       const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia);
@@ -637,7 +655,8 @@ export class ServicoComunicacoes {
     tenantId: string,
     dados: DispararMensagemDto,
     chaveIdempotencia: string | undefined,
-    usuario?: UsuarioAutenticado
+    usuario?: UsuarioAutenticado,
+    opcoes: OpcoesEscopoFicha = {}
   ): Promise<MensagemNotificacaoOrm> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       if (dados.payload.evento === 'agenda.consulta.lembrete' && chaveIdempotencia?.startsWith('agenda-followup:')) {
@@ -663,7 +682,8 @@ export class ServicoComunicacoes {
         gerenciador,
         tenantId,
         dados.pacienteId,
-        usuario
+        usuario,
+        opcoes
       );
 
       // A decisao humana autoriza apenas o fluxo; preferencias e janela podem mudar
@@ -793,7 +813,8 @@ export class ServicoComunicacoes {
     gerenciador: EntityManager,
     tenantId: string,
     pacienteId: string,
-    usuario?: UsuarioAutenticado
+    usuario?: UsuarioAutenticado,
+    opcoes: OpcoesEscopoFicha = {}
   ): Promise<{ paciente: PacienteOrm; profissionalId?: string }> {
     const profissionalId = usuario
       ? await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
@@ -802,10 +823,13 @@ export class ServicoComunicacoes {
       where: {
         id: pacienteId,
         tenantId,
+        ...(opcoes.exigirFichaAceitaEscrita ? { statusCicloVida: Not('DELETED') } : {}),
         ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {})
-      }
+      },
+      ...(opcoes.exigirFichaAceitaEscrita ? { lock: { mode: 'pessimistic_read' as const } } : {})
     });
     if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    if (opcoes.exigirFichaAceitaEscrita) exigirFichaAceitaEscrita(paciente.statusCicloVida);
     return { paciente, profissionalId };
   }
 

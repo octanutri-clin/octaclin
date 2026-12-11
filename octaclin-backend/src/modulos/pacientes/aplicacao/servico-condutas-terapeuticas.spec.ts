@@ -18,7 +18,7 @@ describe('ServicoCondutasTerapeuticas', () => {
       findOne: jest.fn(async () => versoes[versoes.length - 1] ?? null)
     };
     const gerenciador = { getRepository: jest.fn((entidade: unknown) => {
-      if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1', profissionalResponsavelId: 'profissional-1' })) };
+      if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE' })) };
       if (entidade === CondutaTerapeuticaOrm) return { ...repositorioCondutas, findOne: jest.fn(async () => condutas[0] ?? { id: 'conduta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', arquivadaEm: undefined }) };
       if (entidade === CondutaTerapeuticaVersaoOrm) return repositorioVersoes;
       if (entidade === AgendaConsultaOrm) return { findOne: jest.fn(async ({ where }: any) => agenda.find((c) => c.id === where.id && c.tenantId === where.tenantId && c.pacienteId === where.pacienteId) ?? null) };

@@ -2,13 +2,12 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { EntityManager, IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
-import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { garantirEscopoPaciente } from './escopo-paciente';
 import { AtualizarRascunhoCondutaTerapeuticaDto, CriarCondutaTerapeuticaDto } from './dtos';
 import { resolverConsultaOpcional } from './vinculo-consulta';
 import { CondutaTerapeuticaOrm, TipoCondutaTerapeutica } from '../infraestrutura/conduta-terapeutica.orm';
 import { CondutaTerapeuticaVersaoOrm } from '../infraestrutura/conduta-terapeutica-versao.orm';
-import { PacienteOrm } from '../infraestrutura/paciente.orm';
 
 export type CondutaTerapeuticaResposta = {
   id: string;
@@ -159,14 +158,9 @@ export class ServicoCondutasTerapeuticas {
     return conduta;
   }
 
+  /** CV-02b: toda escrita de conduta trava a ficha (`bloquear`), então lock exclusivo marca escrita. */
   private async garantirPacienteNoEscopo(gerenciador: EntityManager, tenantId: string, pacienteId: string, usuario: UsuarioAutenticado, bloquear = false) {
-    const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: { id: pacienteId, tenantId, arquivadoEm: IsNull(), ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) },
-      ...(bloquear ? { lock: { mode: 'pessimistic_write' as const } } : {})
-    });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-    return paciente;
+    return garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, bloquear, bloquear ? 'escrita' : 'leitura');
   }
 
   private validarPeriodo(inicio?: string, fim?: string) {
