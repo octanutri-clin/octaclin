@@ -264,6 +264,15 @@ cancelamento do Professional travava consulta → ficha.
   - o aviso de cancelamento passa `automatica`: publica de forma idempotente (`publicarEventoNotificacao`), e
     mensagem em falha final não volta à fila. O canal fica em `falhou` (preservado se já estava assim com o mesmo
     id), reprocessável pela ação explícita, e nunca aparece como `pendente` sem job.
+- **Falha preservada no caminho automático (R4-691-36) e falha atrasada (R4-691-37).**
+  - A conferência recebe `{ preservarFalha }`. A agenda passa `true` fora do reprocessamento explícito.
+    Mensagem divergente em `falhou` não é cancelada nem substituída. A conferência devolve
+    `falha_preservada`, e o canal fica (ou continua) em `falhou`, reprocessável.
+  - O aviso divergente ainda `pendente` (nunca tentou) e o suprimido pelo worker (`cancelado`) continuam sendo
+    substituídos automaticamente.
+  - No reprocessamento explícito, a conferência cancela e substitui como antes.
+  - Na gravação, sob o lock da consulta, um `falhou` não rebaixa um `enviado` já gravado para a mesma
+    mensagem.
 - **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
   existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
@@ -329,6 +338,23 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da décima sexta re-revisão R4 da #691 (2026-12-12, R4-691-36 e 37)
+
+- Testes vistos falhando antes da correção (8):
+  - conferência automática com a mensagem divergente em falha devolve `falha_preservada` sem cancelar;
+  - cancelamento repetido com template alterado e falha anterior não cria substituto, com o aviso gravado em
+    `falhou` e em `pendente`;
+  - o cancelamento passa `preservarFalha: true` e o reprocessamento passa `false` (3 asserções antigas foram
+    atualizadas para o novo argumento);
+  - um `falhou` atrasado não rebaixa `enviado`.
+- Os controles já passavam: divergente `pendente` e divergente `cancelado` continuam substituídos no
+  automático.
+- Agenda, operações e comunicações: 618/618.
+- Backend completo: 6232 PASS, 0 FAIL, 458 skipped.
+- `tsc`, `build`, Redis real local (`test:abuso:redis-real` 8/8), `test:redacao-auditoria` 24/24 e
+  `audit:migracoes-fora-de-banda`: PASS.
+- PostgreSQL local: SKIPPED (sem Docker).
 
 ### Correções da décima quinta re-revisão R4 da #691 (2026-12-12, R4-691-35)
 

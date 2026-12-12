@@ -1535,6 +1535,30 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
     expect(original).toEqual(expect.objectContaining({ status: 'cancelado', erro: 'conteudo_obsoleto' }));
   });
 
+  describe('R4-691-36: caminho automático preserva a falha de entrega', () => {
+    const conferirAutomatico = (servico: ReturnType<typeof criarServico>['servico']) =>
+      servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado, undefined, { preservarFalha: true });
+
+    it('divergente em falha: não cancela nem pede substituto (falha_preservada)', async () => {
+      const original = registro('mensagem-1', 'falhou', 'b'.repeat(64));
+      const { servico } = montar([original]);
+      await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-1' });
+      expect(original.status).toBe('falhou');
+    });
+
+    it('divergente ainda pendente (nunca tentou): cancela e substitui também no automático', async () => {
+      const original = registro('mensagem-1', 'pendente', 'b'.repeat(64));
+      const { servico } = montar([original]);
+      await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+      expect(original).toEqual(expect.objectContaining({ status: 'cancelado', erro: 'conteudo_obsoleto' }));
+    });
+
+    it('divergente suprimido pelo worker (cancelado): substituição automática continua', async () => {
+      const { servico } = montar([registro('mensagem-1', 'cancelado', 'b'.repeat(64))]);
+      await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+    });
+  });
+
   it('R4-691-21: divergente e o worker reivindicou primeiro: em_envio, sem cancelar', async () => {
     const original = registro('mensagem-1', 'processando', 'b'.repeat(64));
     const { servico } = montar([original]);

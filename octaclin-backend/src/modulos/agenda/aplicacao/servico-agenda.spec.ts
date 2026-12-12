@@ -15,7 +15,7 @@ import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 
 type DecisaoConferencia = {
-  situacao?: 'pendente' | 'falhou'; decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto'; mensagemId: string };
+  situacao?: 'pendente' | 'falhou'; decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto' | 'falha_preservada'; mensagemId: string };
 const REVISAO_TEMPLATE_EMAIL = revisaoTemplateMensagem({ id: 'template-email', canal: 'email', nome: 'Agendamento email', conteudo: {} } as never);
 
 const usuarioColaborador: UsuarioAutenticado = {
@@ -1538,7 +1538,7 @@ describe('ServicoAgenda', () => {
             avisoConsulta: 'agendamento',
             versaoAviso: versaoAvisoConsulta(montado.consulta as never, 'agendamento'),
             revisaoTemplate: REVISAO_TEMPLATE_EMAIL
-          }, 'template-email');
+          }, 'template-email', { preservarFalha: false });
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
           const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
@@ -1749,7 +1749,7 @@ describe('ServicoAgenda', () => {
           const montado = cenario('ACTIVE', falhaAntiga());
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.conferirMensagemParaRepublicar)
-            .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email');
+            .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false });
           expect(ultimoEmailGravado(montado)).toEqual({ status: 'pendente', mensagemId: 'mensagem-antiga' });
         });
       });
@@ -1845,6 +1845,63 @@ describe('ServicoAgenda', () => {
             });
           }
 
+          const canceladaCom = (cancelamentoEmail: Record<string, unknown>) => consultaFixture({
+            status: 'cancelada',
+            notificacoes: { cancelamentoEmail, cancelamentoWhatsapp: { status: 'pendente', mensagemId: 'mensagem-whatsapp' } }
+          });
+
+          it('R4-691-36: cancelamento repetido com template alterado e falha anterior não cria substituto', async () => {
+            const montado = cenario('ACTIVE', canceladaCom({ status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' }));
+            montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+              String(args[1]) === 'mensagem-antiga'
+                ? { decisao: 'falha_preservada', mensagemId: 'mensagem-antiga' }
+                : { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' }
+            ));
+            await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+            expect(montado.comunicacoes.conferirMensagemParaRepublicar)
+              .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: true });
+            expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+            expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+            expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
+            const atual = ultimoGravado(montado, 'cancelamentoEmail') ?? { status: 'falhou', mensagemId: 'mensagem-antiga' };
+            expect(atual).toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
+          });
+
+          it('R4-691-36: pendente gravado com falha preservada fica falhou, reprocessável', async () => {
+            const montado = cenario('ACTIVE', canceladaCom({ status: 'pendente', mensagemId: 'mensagem-antiga' }));
+            montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+              String(args[1]) === 'mensagem-antiga'
+                ? { decisao: 'falha_preservada', mensagemId: 'mensagem-antiga' }
+                : { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' }
+            ));
+            await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+            expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+            expect(ultimoGravado(montado, 'cancelamentoEmail'))
+              .toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
+          });
+
+          it('R4-691-36: reprocessamento explícito confere sem preservar a falha', async () => {
+            const montado = cenario('ACTIVE', falha('cancelada', 'cancelamentoEmail', 'cancelamentoWhatsapp'));
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(montado.comunicacoes.conferirMensagemParaRepublicar)
+              .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false });
+          });
+
+          it('R4-691-37: falha observada antes não rebaixa enviado gravado depois para o mesmo id', async () => {
+            const montado = cenario('ACTIVE', canceladaCom({ status: 'pendente', mensagemId: 'mensagem-antiga' }));
+            montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => {
+              if (String(args[1]) !== 'mensagem-antiga') return { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' };
+              const notificacoes = (montado.consulta.notificacoes ?? {}) as Record<string, unknown>;
+              await montado.repositorios.consulta.save({
+                ...montado.consulta,
+                notificacoes: { ...notificacoes, cancelamentoEmail: { status: 'enviado', mensagemId: 'mensagem-antiga' } }
+              });
+              return { decisao: 'republicar', mensagemId: 'mensagem-antiga', situacao: 'falhou' };
+            });
+            await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+            expect(ultimoGravado(montado, 'cancelamentoEmail')).toEqual({ status: 'enviado', mensagemId: 'mensagem-antiga' });
+          });
+
           it('controle: reprocessarIntegracoes do cancelamento retoma o job em falha', async () => {
             const montado = cenario('ACTIVE', falha('cancelada', 'cancelamentoEmail', 'cancelamentoWhatsapp'));
             comFalhaFinal(montado);
@@ -1904,7 +1961,7 @@ describe('ServicoAgenda', () => {
             .mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.conferirMensagemParaRepublicar)
-            .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email');
+            .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false });
           expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith('tenant-1',
             expect.objectContaining({ chaveIdempotencia: 'mensagem-substituta:mensagem-antiga' }));
           expect(ultimoEmail(montado)).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });

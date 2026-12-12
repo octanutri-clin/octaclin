@@ -44,7 +44,7 @@ import {
 export const FILA_NOTIFICACOES = 'notificacoes';
 
 export type DecisaoConferenciaMensagem = {
-  decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto';
+  decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto' | 'falha_preservada';
   mensagemId: string;
   /** R4-691-32: em `republicar`, se a mensagem ainda aguarda envio ou se a última tentativa falhou. */
   situacao?: 'pendente' | 'falhou';
@@ -876,7 +876,8 @@ export class ServicoComunicacoes {
     tenantId: string,
     mensagemId: string,
     esperado: Record<string, string>,
-    templateId?: string
+    templateId?: string,
+    opcoes: { preservarFalha?: boolean } = {}
   ): Promise<DecisaoConferenciaMensagem> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       if (!(await this.esperadoAindaVigente(gerenciador, tenantId, esperado, templateId))) {
@@ -902,13 +903,17 @@ export class ServicoComunicacoes {
             return { decisao: 'republicar', mensagemId: atualId, situacao: status };
           }
         } else {
+          // R4-691-36: no caminho automático, mensagem que já tentou sair e falhou não é cancelada nem substituída
+          // (a falha pode ter sido ambígua no provedor); só o reprocessamento explícito cria outro aviso.
+          const cancelaveis = opcoes.preservarFalha ? ['pendente'] : ['pendente', 'falhou'];
           const transicao = await repositorio.update(
-            { id: atualId, tenantId, status: In(['pendente', 'falhou']) },
+            { id: atualId, tenantId, status: In(cancelaveis) },
             { status: 'cancelado', erro: 'conteudo_obsoleto' }
           );
           if (transicao.affected) return { decisao: 'substituir', mensagemId: atualId };
           const situacao = await repositorio.findOne({ select: { id: true, status: true }, where: { id: atualId, tenantId } });
           status = situacao?.status ?? 'cancelado';
+          if (status === 'falhou' && opcoes.preservarFalha) return { decisao: 'falha_preservada', mensagemId: atualId };
         }
         if (status === 'processando') return { decisao: 'em_envio', mensagemId: atualId };
         if (confere && status === 'enviado') return { decisao: 'enviada', mensagemId: atualId };

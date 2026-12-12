@@ -1633,7 +1633,11 @@ export class ServicoAgenda {
     const mescladas: NotificacoesConsultaAgenda = { ...((consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda), googleCalendar: google };
     if (versaoAvisoConsulta(consulta, avisos.tipo) !== avisos.versao) return mescladas;
     for (const [canal, resultado] of Object.entries(avisos.canais) as Array<[CanalAvisoAgenda, ResultadoNotificacaoAgenda | null]>) {
-      if (resultado && !superados.has(canal)) mescladas[canal] = resultado;
+      if (!resultado || superados.has(canal)) continue;
+      // R4-691-37: falha observada antes não rebaixa o envio já gravado (sob este lock) para a mesma mensagem.
+      const gravado = mescladas[canal];
+      if (resultado.status === 'falhou' && gravado?.status === 'enviado' && gravado.mensagemId === resultado.mensagemId) continue;
+      mescladas[canal] = resultado;
     }
     return mescladas;
   }
@@ -1801,8 +1805,14 @@ export class ServicoAgenda {
       let elo = atual.mensagemId;
       for (let tentativa = 0; tentativa < LIMITE_SUBSTITUICOES_AVISO; tentativa += 1) {
         const { decisao, mensagemId, situacao } = await this.comunicacoes.conferirMensagemParaRepublicar(
-          tenantId, elo, esperado, template?.id
+          tenantId, elo, esperado, template?.id, { preservarFalha: intencao !== 'reprocessamento' }
         );
+        // R4-691-36: no caminho automático, o elo em falha com conteúdo divergente não é substituído; o canal
+        // fica em falha, reprocessável pela ação explícita.
+        if (decisao === 'falha_preservada') {
+          if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
+          return { status: 'falhou', mensagemId, erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
+        }
         // R4-691-29: esta operação ficou para trás (consulta ou template mudaram). Nada é criado nem cancelado,
         // e o resultado gravado (possivelmente por uma operação mais recente) é preservado (null).
         if (decisao === 'obsoleto') return null;
