@@ -127,6 +127,7 @@ jobs:
       - run: pnpm test:grupos-dependabot
       - run: pnpm test:versao-node
       - run: pnpm test:dockerfiles-runtime
+      - run: pnpm test:fixed-version-trivy
       - run: pnpm test:licencas
       - run: pnpm test:lock-python
       - run: pnpm test:sbom
