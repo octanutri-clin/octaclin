@@ -13,7 +13,7 @@ import { ServicoAgenda } from './servico-agenda';
 import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 
-type DecisaoConferencia = { decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada'; mensagemId: string };
+type DecisaoConferencia = { decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto'; mensagemId: string };
 const REVISAO_TEMPLATE_EMAIL = revisaoTemplateMensagem({ id: 'template-email', canal: 'email', nome: 'Agendamento email', conteudo: {} } as never);
 
 const usuarioColaborador: UsuarioAutenticado = {
@@ -1498,7 +1498,7 @@ describe('ServicoAgenda', () => {
             avisoConsulta: 'agendamento',
             versaoAviso: versaoAvisoConsulta(montado.consulta as never, 'agendamento'),
             revisaoTemplate: REVISAO_TEMPLATE_EMAIL
-          });
+          }, 'template-email');
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
           const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
@@ -1657,6 +1657,56 @@ describe('ServicoAgenda', () => {
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
             .toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
+        });
+      });
+
+      describe('R4-691-29: reprocessamento superado não mexe no aviso de uma operação mais recente', () => {
+        const falhaAntiga = () => consultaFixture({
+          status: 'reagendada',
+          notificacoes: {
+            email: { status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' },
+            whatsapp: { status: 'pendente', mensagemId: 'mensagem-whatsapp' }
+          }
+        });
+        const resultadoMaisNovo = { status: 'pendente', mensagemId: 'mensagem-c' };
+        const ultimoEmailGravado = (montado: ReturnType<typeof cenario>) => {
+          const chamadas = montado.repositorios.consulta.save.mock.calls;
+          return ((chamadas[chamadas.length - 1][0] as { notificacoes?: Record<string, unknown> }).notificacoes ?? {}).email;
+        };
+
+        it('conferência obsoleta: nada é criado e o resultado gravado pela outra operação é preservado', async () => {
+          const montado = cenario('ACTIVE', falhaAntiga());
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementationOnce(async () => {
+            await montado.repositorios.consulta.save({ ...montado.consulta, notificacoes: { ...montado.consulta.notificacoes, email: resultadoMaisNovo } });
+            return { decisao: 'obsoleto', mensagemId: 'mensagem-antiga' };
+          });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+          expect(ultimoEmailGravado(montado)).toEqual(resultadoMaisNovo);
+        });
+
+        it('consulta mudou depois da conferência: o resultado desta operação não sobrescreve o mais novo', async () => {
+          const montado = cenario('ACTIVE', falhaAntiga());
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementationOnce(async () => {
+            await montado.repositorios.consulta.save({
+              ...montado.consulta,
+              inicioEm: new Date('2026-07-23T12:00:00.000Z'),
+              fimEm: new Date('2026-07-23T13:00:00.000Z'),
+              notificacoes: { ...montado.consulta.notificacoes, email: resultadoMaisNovo }
+            });
+            return { decisao: 'republicar', mensagemId: 'mensagem-antiga' };
+          });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(ultimoEmailGravado(montado)).toEqual(resultadoMaisNovo);
+        });
+
+        it('sem concorrência, grava o resultado e confere com o template escolhido (controle)', async () => {
+          const montado = cenario('ACTIVE', falhaAntiga());
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.conferirMensagemParaRepublicar)
+            .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email');
+          expect(ultimoEmailGravado(montado)).toEqual({ status: 'pendente', mensagemId: 'mensagem-antiga' });
         });
       });
 

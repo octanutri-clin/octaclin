@@ -200,6 +200,18 @@ cancelamento do Professional travava consulta → ficha.
 - **Nome do template na revisão (R4-691-28).** Sem código externo, o WhatsApp usa o nome como identificador na
   Meta, e o e-mail usa o nome como assunto de reserva. A revisão (`template:v2`) passa a incluir o nome: renomear
   suprime avisos gravados com o nome anterior, com ou sem código externo.
+- **Reprocessamento superado não mexe no aviso mais recente (R4-691-29).** Uma operação que montou o aviso
+  para a versão B podia retomar depois de outra ter criado o aviso de C e, com o esperado B congelado, cancelar C
+  e gravar `pendente` para um B que o worker suprime: C se perdia. Agora:
+  - antes de mexer na cadeia, `conferirMensagemParaRepublicar` lê a consulta (e o template escolhido pela agenda)
+    no mesmo tenant sob lock compartilhado, como o worker, e confere se o esperado ainda é o aviso vigente. Se
+    não for, devolve `obsoleto` sem cancelar, seguir ou criar nada. Remarcação, cancelamento e edição do template
+    esperam o fim dessa transação. Ordem de locks: consulta, template, mensagens; o worker usa lock compartilhado
+    na consulta e não trava o template, então não há ciclo;
+  - a agenda trata `obsoleto` como "sem resultado" para o canal;
+  - o resultado do reprocessamento é aplicado sobre os resultados lidos sob o lock de escrita da gravação, não
+    sobre a leitura anterior às chamadas externas. Canal sem resultado mantém o gravado. Se a versão do aviso da
+    consulta travada já não é a desta operação, nenhum canal desta operação sobrescreve o resultado mais recente.
 - **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
   existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
@@ -265,6 +277,18 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da décima re-revisão R4 da #691 (2026-12-12, R4-691-29)
+
+- Testes vistos falhando antes da correção: comunicações (a suíte não compilava sem o parâmetro do template; 3
+  casos: esperado de versão superada não cancela o aviso vigente nem segue a cadeia, com lock compartilhado na
+  consulta; consulta ausente ou encerrada; revisão de template superada, com controle da vigente) e agenda (3
+  casos: conferência obsoleta preserva o resultado gravado por outra operação; consulta mudou depois da
+  conferência e o resultado desta operação não sobrescreve o mais novo; controle sem concorrência).
+- Agenda, operações e comunicações: 581/581. `tsc --noEmit` PASS.
+- Backend completo: 6195 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker); o interleaving
+  com locks reais não foi executado em banco.
 
 ### Correções da nona re-revisão R4 da #691 (2026-12-12, R4-691-27 e 28)
 

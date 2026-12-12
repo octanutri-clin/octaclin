@@ -12,7 +12,9 @@ import { PlanoAlimentarOrm } from '../../planos-alimentares/infraestrutura/plano
 import { EnvioMaterialPacienteOrm } from '../../materiais/infraestrutura/envio-material-paciente.orm';
 import * as origemAcompanhamento from './validar-origem-lembrete-acompanhamento';
 import { comPayloadCompleto } from './cripto-conteudo-mensagem';
-import { chaveMensagemSubstituta } from '../dominio/revisao-mensagem';
+import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
+import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
+import { versaoAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
 
 const usuarioColaborador: UsuarioAutenticado = {
   usuarioId: 'usuario-colaborador-1',
@@ -1348,7 +1350,13 @@ describe('ServicoComunicacoes - envio de documento clinico respeita o ciclo de v
 });
 
 describe('ServicoComunicacoes - conferência antes de republicar aviso de consulta (R4-691-18/21/24/25)', () => {
-  const VERSAO_ATUAL = 'a'.repeat(64);
+  const consultaAviso = () => ({
+    id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'agendada',
+    inicioEm: new Date('2026-12-20T13:00:00.000Z'), fimEm: new Date('2026-12-20T13:50:00.000Z'),
+    timezone: 'America/Sao_Paulo', modalidade: 'presencial', local: 'Sala sintetica', titulo: 'Consulta sintetica',
+    payload: { pacienteNome: 'Paciente Sintetico' }
+  });
+  const VERSAO_ATUAL = versaoAvisoConsulta(consultaAviso() as never, 'agendamento');
   const esperado = { consultaId: 'consulta-1', avisoConsulta: 'agendamento', versaoAviso: VERSAO_ATUAL };
   const conteudo = (versao: string) => Buffer.from(`cripto:${JSON.stringify({
     avisoConsulta: 'agendamento', versaoAviso: versao, assunto: 'Consulta agendada - OctaClin', texto: 'sintetico'
@@ -1361,8 +1369,20 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
   });
 
   /** Repositório de mensagens com transição condicional como no PostgreSQL. */
-  function montar(registros: Registro[]) {
-    const { servico, repositorios } = criarServico({});
+  function montar(
+    registros: Registro[],
+    opcoes: { consulta?: Record<string, unknown> | null; template?: Record<string, unknown> } = {}
+  ) {
+    const { servico, repositorios, gerenciador } = criarServico({});
+    const consulta = opcoes.consulta === undefined ? consultaAviso() : opcoes.consulta;
+    const repoConsulta = { findOne: jest.fn(async () => consulta) };
+    const repoTemplate = { findOne: jest.fn(async () => opcoes.template ?? null) };
+    const original = gerenciador.getRepository.getMockImplementation()!;
+    gerenciador.getRepository.mockImplementation((entidade: { name: string }) => {
+      if (entidade === AgendaConsultaOrm) return repoConsulta as never;
+      if (entidade === TemplateMensagemOrm && opcoes.template) return repoTemplate as never;
+      return original(entidade);
+    });
     repositorios.mensagem.findOne.mockImplementation(async (consulta: { where: Record<string, unknown> }) =>
       registros.find((item) => consulta.where.tenantId === 'tenant-1' && (
         consulta.where.id ? item.id === consulta.where.id : item.chaveIdempotencia === consulta.where.chaveIdempotencia
@@ -1373,7 +1393,7 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
       Object.assign(alvo, valores);
       return { affected: 1 };
     });
-    return { servico, repositorios };
+    return { servico, repositorios, repoConsulta, repoTemplate };
   }
   const conferir = (servico: ReturnType<typeof criarServico>['servico']) =>
     servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado);
@@ -1429,6 +1449,39 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
   it('R4-691-27: original ausente com substituto existente segue o substituto', async () => {
     const substituto = registro('mensagem-2', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
     await expect(conferir(montar([substituto]).servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2' });
+  });
+
+  it('R4-691-29: esperado de uma versão superada não cancela o aviso vigente nem segue a cadeia', async () => {
+    const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
+    const vigente = registro('mensagem-2', 'pendente', 'c'.repeat(64), chaveMensagemSubstituta('mensagem-1'));
+    const remarcada = { ...consultaAviso(), inicioEm: new Date('2026-12-21T13:00:00.000Z'), fimEm: new Date('2026-12-21T13:50:00.000Z') };
+    const { servico, repositorios, repoConsulta } = montar([original, vigente], { consulta: remarcada });
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'obsoleto', mensagemId: 'mensagem-1' });
+    expect(vigente.status).toBe('pendente');
+    expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+    expect(repoConsulta.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'consulta-1', tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_read' }
+    }));
+  });
+
+  it('R4-691-29: consulta ausente ou encerrada também torna o esperado obsoleto', async () => {
+    await expect(conferir(montar([registro('mensagem-1', 'falhou', 'b'.repeat(64))], { consulta: null }).servico))
+      .resolves.toEqual({ decisao: 'obsoleto', mensagemId: 'mensagem-1' });
+    await expect(conferir(montar([registro('mensagem-1', 'falhou', 'b'.repeat(64))], { consulta: { ...consultaAviso(), status: 'cancelada' } }).servico))
+      .resolves.toEqual({ decisao: 'obsoleto', mensagemId: 'mensagem-1' });
+  });
+
+  it('R4-691-29: revisão de template superada torna o esperado obsoleto; a vigente segue (controle)', async () => {
+    const template = { id: 'template-1', canal: 'email', nome: 'Agendamento', conteudo: { assunto: 'novo' } };
+    const comTemplate = (revisao: string) => ({ ...esperado, revisaoTemplate: revisao });
+    const antigo = montar([registro('mensagem-1', 'falhou', 'b'.repeat(64))], { template });
+    await expect(antigo.servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', comTemplate('r'.repeat(64)), 'template-1'))
+      .resolves.toEqual({ decisao: 'obsoleto', mensagemId: 'mensagem-1' });
+    expect(antigo.repositorios.mensagem.update).not.toHaveBeenCalled();
+    expect(antigo.repoTemplate.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+    const atual = montar([registro('mensagem-1', 'falhou', 'b'.repeat(64))], { template });
+    await expect(atual.servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', comTemplate(revisaoTemplateMensagem(template)), 'template-1'))
+      .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
   });
 
   it('mensagem ausente ou ilegível: pede substituição a partir dela', async () => {

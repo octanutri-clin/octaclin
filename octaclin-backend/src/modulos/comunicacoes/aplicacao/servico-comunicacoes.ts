@@ -33,7 +33,8 @@ import { EVENTO_RETORNO, impedimentoRetorno } from '../dominio/politica-retorno'
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { aplicarConteudoMensagem, comPayloadCompleto, lerPayloadMensagem } from './cripto-conteudo-mensagem';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
-import { chaveMensagemSubstituta } from '../dominio/revisao-mensagem';
+import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
+import { avisoConsultaVigente, lerAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
 import {
   instalarTemplatesIniciaisNoTenant,
   TEMPLATES_INICIAIS_EMAIL,
@@ -43,7 +44,7 @@ import {
 export const FILA_NOTIFICACOES = 'notificacoes';
 
 export type DecisaoConferenciaMensagem = {
-  decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada';
+  decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto';
   mensagemId: string;
 };
 const LIMITE_CADEIA_SUBSTITUTOS = 20;
@@ -861,13 +862,22 @@ export class ServicoComunicacoes {
    * - conteúdo diferente: cancela de forma condicional (só pendente/falhou) e pede substituto; se o worker
    *   reivindicou antes, `em_envio`; se já estava encerrado, segue a cadeia.
    * O `mensagemId` devolvido é o elo a republicar ou a substituir.
+   *
+   * R4-691-29: antes de mexer na cadeia, o esperado do chamador precisa ser o aviso vigente. A consulta (e o
+   * template, quando informado) é lida sob lock compartilhado, como no worker; remarcação e edição de template
+   * esperam o fim desta transação. Esperado superado devolve `obsoleto` sem cancelar nem criar nada: o aviso
+   * corrente, possivelmente de uma operação mais recente, é preservado.
    */
   async conferirMensagemParaRepublicar(
     tenantId: string,
     mensagemId: string,
-    esperado: Record<string, string>
+    esperado: Record<string, string>,
+    templateId?: string
   ): Promise<DecisaoConferenciaMensagem> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      if (!(await this.esperadoAindaVigente(gerenciador, tenantId, esperado, templateId))) {
+        return { decisao: 'obsoleto', mensagemId };
+      }
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
       let atualId = mensagemId;
       for (let elo = 0; elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
@@ -903,6 +913,30 @@ export class ServicoComunicacoes {
       // Cadeia longa demais: não cria mais um elo; o resultado fica como falha para nova conferência.
       return { decisao: 'em_envio', mensagemId: atualId };
     });
+  }
+
+  private async esperadoAindaVigente(
+    gerenciador: EntityManager,
+    tenantId: string,
+    esperado: Record<string, string>,
+    templateId?: string
+  ): Promise<boolean> {
+    const marca = lerAvisoConsulta(esperado);
+    if (marca) {
+      const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+        where: { id: marca.consultaId, tenantId },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!avisoConsultaVigente(consulta, consulta?.pacienteId, marca.tipo, marca.versao)) return false;
+    }
+    if (templateId) {
+      const template = await gerenciador.getRepository(TemplateMensagemOrm).findOne({
+        where: { id: templateId, tenantId },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!template || revisaoTemplateMensagem(template) !== esperado.revisaoTemplate) return false;
+    }
+    return true;
   }
 
   private async substitutoDe(
