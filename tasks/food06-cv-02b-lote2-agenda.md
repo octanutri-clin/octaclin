@@ -230,6 +230,18 @@ cancelamento do Professional travava consulta → ficha.
   - o agendamento inicial (`atualizarResultadoIntegracoes`) também relê o template de cada canal sob FOR SHARE
     depois do lock da consulta; template editado ou removido: o canal não entra como pendente e fica
     reprocessável.
+- **Mensagem em falha com o canal pendente na agenda (R4-691-32).** O worker grava `falhou` na mensagem sem mudar
+  o resumo da consulta; a conferência devolvia `republicar` igual para pendente e falhou, e a agenda tratava o
+  mesmo id como "ainda na fila" (null). Agora:
+  - em `republicar`, a conferência informa `situacao` (`pendente` ou `falhou`). Pendente gravado com mensagem
+    ainda pendente: null (como antes). Com mensagem em falha: publica de novo e grava `pendente`; erro ao
+    publicar grava `falhou`, reprocessável;
+  - `publicarEventoNotificacao` (comunicações, todos os chamadores): o jobId é estável e a fila retém jobs
+    `failed`/`completed`, então um `add` com o mesmo id era ignorado. O job retido nesses estados volta para a
+    fila com as tentativas zeradas (`retry` com `resetAttemptsMade`/`resetAttemptsStarted`); ativo, atrasado ou
+    aguardando não é duplicado nem reiniciado; retomada concorrente que já tirou o job do estado final não falha.
+    O worker só reivindica `pendente`/`falhou`, então retomar o job de uma mensagem enviada não reenvia. Isso
+    também vale para a republicação do `falhou` e para o reprocessamento da central, que tinham a mesma lacuna.
 - **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
   existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
@@ -295,6 +307,18 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da décima terceira re-revisão R4 da #691 (2026-12-12, R4-691-32)
+
+- Testes vistos falhando antes da correção (10): comunicações (conferência distingue pendente de falhou, em 4
+  expectativas; job retido em `failed` e em `completed` volta à fila sem `add`; job ativo, atrasado ou aguardando
+  não é duplicado; erro na retomada com o job ainda em `failed` propaga) e agenda (pendente com mensagem em
+  falha final republica e mantém pendente; erro ao republicar grava `falhou`). O caso de retomada concorrente já
+  passava antes (só ganhou cobertura).
+- Agenda, operações e comunicações: 602/602. `tsc --noEmit` PASS.
+- Backend completo: 6216 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker). Redis real local:
+  SKIPPED (sem Redis); a retomada do job retido foi coberta com a fila simulada.
 
 ### Correções da décima segunda re-revisão R4 da #691 (2026-12-12, R4-691-31)
 

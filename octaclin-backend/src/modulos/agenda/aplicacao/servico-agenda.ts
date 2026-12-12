@@ -1790,7 +1790,7 @@ export class ServicoAgenda {
       const esperado = this.camposConferidosDoAviso(contexto, evento, template);
       let elo = atual.mensagemId;
       for (let tentativa = 0; tentativa < LIMITE_SUBSTITUICOES_AVISO; tentativa += 1) {
-        const { decisao, mensagemId } = await this.comunicacoes.conferirMensagemParaRepublicar(
+        const { decisao, mensagemId, situacao } = await this.comunicacoes.conferirMensagemParaRepublicar(
           tenantId, elo, esperado, template?.id
         );
         // R4-691-29: esta operação ficou para trás (consulta ou template mudaram). Nada é criado nem cancelado,
@@ -1805,8 +1805,9 @@ export class ServicoAgenda {
         // R4-691-24: o elo atual da cadeia já saiu com o conteúdo de agora.
         if (decisao === 'enviada') return { status: 'enviado', mensagemId };
         if (decisao === 'republicar') {
-          // O pendente gravado continua valendo e já está na fila: não publica de novo nem regrava.
-          if (mensagemId === pendenteGravado) return null;
+          // O pendente gravado continua valendo e ainda aguarda o worker: não publica de novo nem regrava.
+          // R4-691-32: se a mensagem falhou (tentativas esgotadas), a publicação retoma o job retido.
+          if (mensagemId === pendenteGravado && situacao !== 'falhou') return null;
           try {
             await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
             return { status: 'pendente', mensagemId };

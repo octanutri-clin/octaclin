@@ -14,7 +14,8 @@ import { ServicoAgenda } from './servico-agenda';
 import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 
-type DecisaoConferencia = { decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto'; mensagemId: string };
+type DecisaoConferencia = {
+  situacao?: 'pendente' | 'falhou'; decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto'; mensagemId: string };
 const REVISAO_TEMPLATE_EMAIL = revisaoTemplateMensagem({ id: 'template-email', canal: 'email', nome: 'Agendamento email', conteudo: {} } as never);
 
 const usuarioColaborador: UsuarioAutenticado = {
@@ -1862,6 +1863,25 @@ describe('ServicoAgenda', () => {
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
           expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
           expect(ultimoEmail(montado)).toEqual(pendenteT1);
+        });
+
+        it('R4-691-32: pendente na agenda com a mensagem em falha final: publica de novo (retomada) e mantém pendente', async () => {
+          const montado = cenario('ACTIVE', com(pendenteT1));
+          montado.comunicacoes.conferirMensagemParaRepublicar
+            .mockResolvedValueOnce({ decisao: 'republicar', mensagemId: 'mensagem-antiga', situacao: 'falhou' });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(ultimoEmail(montado)).toEqual(pendenteT1);
+        });
+
+        it('R4-691-32: falha ao retomar a publicação grava falhou, reprocessável', async () => {
+          const montado = cenario('ACTIVE', com(pendenteT1));
+          montado.comunicacoes.conferirMensagemParaRepublicar
+            .mockResolvedValueOnce({ decisao: 'republicar', mensagemId: 'mensagem-antiga', situacao: 'falhou' });
+          montado.comunicacoes.publicarEventoNotificacao.mockRejectedValueOnce(new Error('fila indisponivel'));
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(ultimoEmail(montado)).toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
         });
 
         it('pendente vigente não sobrescreve um resultado gravado depois por outra operação', async () => {

@@ -106,7 +106,8 @@ function criarServico(dados: Record<string, unknown>) {
     )
   };
   const fila = {
-    add: jest.fn(async () => undefined)
+    add: jest.fn(async () => undefined),
+    getJob: jest.fn(async (_jobId: string): Promise<unknown> => undefined)
   };
 
   const criptografia = {
@@ -466,6 +467,55 @@ describe('ServicoComunicacoes', () => {
       { tenantId: 'tenant-1', mensagemId: 'mensagem-1' },
       expect.objectContaining({ jobId: 'mensagem-mensagem-1', attempts: 3 })
     );
+  });
+
+  describe('R4-691-32: publicar retoma o job retido com o mesmo id', () => {
+    const jobNoEstado = (estado: string, retry = jest.fn(async () => undefined)) => ({
+      getState: jest.fn(async () => estado),
+      retry
+    });
+
+    for (const estado of ['failed', 'completed']) {
+      it(`job retido em ${estado}: volta para a fila com as tentativas zeradas, sem add`, async () => {
+        const { servico, fila } = criarServico({});
+        process.env.REDIS_URL = 'rediss://default:senha@redis.example.com:6379';
+        const job = jobNoEstado(estado);
+        fila.getJob.mockResolvedValueOnce(job);
+        await servico.publicarEventoNotificacao('tenant-1', 'mensagem-1');
+        expect(fila.getJob).toHaveBeenCalledWith('mensagem-mensagem-1');
+        expect(job.retry).toHaveBeenCalledWith(estado, { resetAttemptsMade: true, resetAttemptsStarted: true });
+        expect(fila.add).not.toHaveBeenCalled();
+      });
+    }
+
+    it('job ainda ativo, atrasado ou aguardando: não duplica nem reinicia', async () => {
+      for (const estado of ['active', 'delayed', 'waiting']) {
+        const { servico, fila } = criarServico({});
+        process.env.REDIS_URL = 'rediss://default:senha@redis.example.com:6379';
+        const job = jobNoEstado(estado);
+        fila.getJob.mockResolvedValueOnce(job);
+        await servico.publicarEventoNotificacao('tenant-1', 'mensagem-1');
+        expect(job.retry).not.toHaveBeenCalled();
+        expect(fila.add).not.toHaveBeenCalled();
+      }
+    });
+
+    it('retomada concorrente: se outro já tirou o job de failed, não falha', async () => {
+      const { servico, fila } = criarServico({});
+      process.env.REDIS_URL = 'rediss://default:senha@redis.example.com:6379';
+      const job = jobNoEstado('failed', jest.fn(async () => { throw new Error('Job is not in the failed state'); }));
+      job.getState.mockResolvedValueOnce('failed').mockResolvedValueOnce('waiting');
+      fila.getJob.mockResolvedValueOnce(job);
+      await expect(servico.publicarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBeUndefined();
+    });
+
+    it('retomada que falha com o job ainda em failed propaga o erro', async () => {
+      const { servico, fila } = criarServico({});
+      process.env.REDIS_URL = 'rediss://default:senha@redis.example.com:6379';
+      const job = jobNoEstado('failed', jest.fn(async () => { throw new Error('redis indisponivel'); }));
+      fila.getJob.mockResolvedValueOnce(job);
+      await expect(servico.publicarEventoNotificacao('tenant-1', 'mensagem-1')).rejects.toThrow('redis indisponivel');
+    });
   });
 
   it('deve ignorar publicacao na fila quando Redis nao estiver configurado', async () => {
@@ -1400,8 +1450,15 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
 
   it('conteúdo igual e status reivindicável: republica o mesmo id, sem alterar a mensagem', async () => {
     const { servico, repositorios } = montar([registro('mensagem-1', 'falhou', VERSAO_ATUAL)]);
-    await expect(conferir(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-1' });
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-1', situacao: 'falhou' });
     expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+  });
+
+  it('R4-691-32: conteúdo igual distingue mensagem ainda pendente de mensagem em falha', async () => {
+    await expect(conferir(montar([registro('mensagem-1', 'pendente', VERSAO_ATUAL)]).servico))
+      .resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-1', situacao: 'pendente' });
+    await expect(conferir(montar([registro('mensagem-1', 'falhou', VERSAO_ATUAL)]).servico))
+      .resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-1', situacao: 'falhou' });
   });
 
   it('R4-691-24: conteúdo igual mas cancelado pelo worker (A → B → A): substitui a partir do id cancelado', async () => {
@@ -1435,7 +1492,7 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
     const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
     const substituto = registro('mensagem-2', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
     const { servico } = montar([original, substituto]);
-    await expect(conferir(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2' });
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2', situacao: 'pendente' });
   });
 
   it('R4-691-24: substituto também obsoleto é cancelado e a substituição parte dele', async () => {
@@ -1448,7 +1505,7 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
 
   it('R4-691-27: original ausente com substituto existente segue o substituto', async () => {
     const substituto = registro('mensagem-2', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
-    await expect(conferir(montar([substituto]).servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2' });
+    await expect(conferir(montar([substituto]).servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2', situacao: 'pendente' });
   });
 
   it('R4-691-29: esperado de uma versão superada não cancela o aviso vigente nem segue a cadeia', async () => {

@@ -46,6 +46,8 @@ export const FILA_NOTIFICACOES = 'notificacoes';
 export type DecisaoConferenciaMensagem = {
   decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto';
   mensagemId: string;
+  /** R4-691-32: em `republicar`, se a mensagem ainda aguarda envio ou se a última tentativa falhou. */
+  situacao?: 'pendente' | 'falhou';
 };
 const LIMITE_CADEIA_SUBSTITUTOS = 20;
 
@@ -894,7 +896,9 @@ export class ServicoComunicacoes {
           Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
         let status = mensagem.status;
         if (confere) {
-          if (status === 'pendente' || status === 'falhou') return { decisao: 'republicar', mensagemId: atualId };
+          if (status === 'pendente' || status === 'falhou') {
+            return { decisao: 'republicar', mensagemId: atualId, situacao: status };
+          }
         } else {
           const transicao = await repositorio.update(
             { id: atualId, tenantId, status: In(['pendente', 'falhou']) },
@@ -951,14 +955,34 @@ export class ServicoComunicacoes {
     return substituto?.id;
   }
 
+  /**
+   * O jobId é estável por mensagem. R4-691-32: com o job retido em `failed` ou `completed` (retenção da fila),
+   * um `add` com o mesmo id seria ignorado e a mensagem nunca sairia; o job retido volta para a fila com as
+   * tentativas zeradas. Job ainda ativo, atrasado ou aguardando não é duplicado nem reiniciado. O worker só
+   * reivindica mensagem `pendente`/`falhou`, então retomar um job de mensagem já enviada não reenvia.
+   */
   async publicarEventoNotificacao(tenantId: string, mensagemId: string): Promise<void> {
     if (!redisConfigurado()) return;
+
+    const jobId = `mensagem-${mensagemId}`;
+    const existente = await this.filaNotificacoes.getJob(jobId);
+    if (existente) {
+      const estado = await existente.getState();
+      if (estado !== 'failed' && estado !== 'completed') return;
+      try {
+        await existente.retry(estado, { resetAttemptsMade: true, resetAttemptsStarted: true });
+      } catch (erro) {
+        // Outra retomada concorrente já tirou o job do estado final: nada a fazer.
+        if ((await existente.getState()) === estado) throw erro;
+      }
+      return;
+    }
 
     await this.filaNotificacoes.add(
       'enviar',
       { tenantId, mensagemId },
       {
-        jobId: `mensagem-${mensagemId}`,
+        jobId,
         attempts: 3,
         backoff: { type: 'exponential', delay: 5000 },
         removeOnComplete: 1000,
