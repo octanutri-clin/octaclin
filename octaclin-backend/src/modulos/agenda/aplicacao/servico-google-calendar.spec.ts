@@ -301,6 +301,49 @@ describe('ServicoGoogleCalendar', () => {
     );
   });
 
+  describe('R4-691-44: o aviso do cancelamento é decidido depois do token, imediatamente antes do DELETE', () => {
+    function configurar() {
+      process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+      process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+      process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+      process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+        .mockResolvedValueOnce({ ok: true, status: 204 });
+    }
+    const url = (sendUpdates: string) =>
+      `https://www.googleapis.com/calendar/v3/calendars/octaclinsys%40gmail.com/events/google-event-1?sendUpdates=${sendUpdates}`;
+
+    it('ficha que entrou em eliminação durante o OAuth: DELETE sem aviso', async () => {
+      configurar();
+      const chamadasNoMomento: number[] = [];
+      const decidirAvisoNoEnvio = jest.fn(async () => {
+        chamadasNoMomento.push((fetch as jest.Mock).mock.calls.length);
+        return 'silencioso' as const;
+      });
+      await new ServicoGoogleCalendar().cancelarEvento({ calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', decidirAvisoNoEnvio });
+      expect(chamadasNoMomento).toEqual([1]);
+      expect(fetch).toHaveBeenNthCalledWith(2, url('none'), expect.objectContaining({ method: 'DELETE' }));
+    });
+
+    it('ficha eliminada durante o OAuth: nenhum DELETE', async () => {
+      configurar();
+      const resultado = await new ServicoGoogleCalendar().cancelarEvento({
+        calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', decidirAvisoNoEnvio: async () => 'abortar'
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+    });
+
+    it('controle: ficha que segue ativa avisa os convidados', async () => {
+      configurar();
+      await new ServicoGoogleCalendar().cancelarEvento({
+        calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', decidirAvisoNoEnvio: async () => 'notificar'
+      });
+      expect(fetch).toHaveBeenNthCalledWith(2, url('all'), expect.objectContaining({ method: 'DELETE' }));
+    });
+  });
+
   it('inclui extendedProperties.private.octaclinConsultaId ao criar evento', async () => {
     process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
     process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';

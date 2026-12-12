@@ -1051,7 +1051,9 @@ describe('ServicoAgenda', () => {
       const montado = cenario('DELETION_PENDING');
       const consulta = await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
       expect(consulta.status).toBe('cancelada');
-      expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith({ calendarId: 'primary', eventId: 'event-1', notificarConvidados: false });
+      expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith({
+        calendarId: 'primary', eventId: 'event-1', notificarConvidados: false, decidirAvisoNoEnvio: expect.any(Function)
+      });
       expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
       expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
       ordemDeLocks(montado);
@@ -1185,6 +1187,38 @@ describe('ServicoAgenda', () => {
         const entrada = (montado.googleCalendar.cancelarEvento.mock.calls as unknown[][])[0]?.[0] as Record<string, unknown> | undefined;
         expect(entrada).toBeDefined();
         expect(entrada?.notificarConvidados).not.toBe(false);
+      });
+
+      describe('R4-691-44: o aviso do Google no cancelamento é decidido pela leitura no momento do DELETE', () => {
+        type Decisao = 'notificar' | 'silencioso' | 'abortar';
+        async function cancelarComTransicao(inicial: 'ACTIVE' | 'DELETION_PENDING', duranteOAuth?: 'DELETION_PENDING' | 'DELETED') {
+          const montado = cenario(inicial);
+          let decisao: Decisao | undefined;
+          montado.googleCalendar.cancelarEvento.mockImplementationOnce((async (entrada: { decidirAvisoNoEnvio?: () => Promise<Decisao> }) => {
+            if (duranteOAuth) montado.paciente.statusCicloVida = duranteOAuth;
+            decisao = await entrada.decidirAvisoNoEnvio?.();
+            return decisao === 'abortar'
+              ? { sincronizado: false, motivo: 'ficha_indisponivel' }
+              : { sincronizado: true, calendarId: 'primary', eventId: 'event-1' };
+          }) as never);
+          const resposta = await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador).catch((erro: unknown) => erro);
+          return { decisao, resposta };
+        }
+
+        it('ficha que entra em eliminação durante o OAuth: DELETE sem aviso', async () => {
+          await expect(cancelarComTransicao('ACTIVE', 'DELETION_PENDING')).resolves.toEqual(expect.objectContaining({ decisao: 'silencioso' }));
+        });
+
+        it('ficha eliminada durante o OAuth: o DELETE é abortado e a resposta é o 404 uniforme', async () => {
+          const { decisao, resposta } = await cancelarComTransicao('ACTIVE', 'DELETED');
+          expect(decisao).toBe('abortar');
+          expect(resposta).toEqual(new NotFoundException('Consulta nao encontrada.'));
+        });
+
+        it('controles: ficha ativa avisa; ficha já em eliminação segue silenciosa', async () => {
+          await expect(cancelarComTransicao('ACTIVE')).resolves.toEqual(expect.objectContaining({ decisao: 'notificar' }));
+          await expect(cancelarComTransicao('DELETION_PENDING')).resolves.toEqual(expect.objectContaining({ decisao: 'silencioso' }));
+        });
       });
 
       it('R4-691-03: remarcação não grava o resultado do Google se a ficha entrou em eliminação durante a chamada', async () => {
@@ -1900,6 +1934,39 @@ describe('ServicoAgenda', () => {
             });
             await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
             expect(ultimoGravado(montado, 'cancelamentoEmail')).toEqual({ status: 'enviado', mensagemId: 'mensagem-antiga' });
+          });
+
+          describe('R4-691-41: a ficha é relida depois da conferência, antes de publicar ou retomar', () => {
+            const bloquearDuranteConferencia = (montado: ReturnType<typeof cenario>, resposta: DecisaoConferencia) =>
+              montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async () => {
+                montado.paciente.statusCicloVida = 'DELETION_PENDING';
+                return resposta;
+              });
+
+            it('reprocessamento explícito: não retoma o job', async () => {
+              const montado = cenario('ACTIVE', falha('cancelada', 'cancelamentoEmail', 'cancelamentoWhatsapp'));
+              bloquearDuranteConferencia(montado, { decisao: 'republicar', mensagemId: 'mensagem-antiga', situacao: 'falhou' });
+              await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador).catch(() => undefined);
+              expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
+              expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+            });
+
+            it('caminho automático com sucessor diferente do pendente gravado: não publica', async () => {
+              const montado = cenario('ACTIVE', canceladaCom({ status: 'pendente', mensagemId: 'mensagem-antiga' }));
+              bloquearDuranteConferencia(montado, { decisao: 'republicar', mensagemId: 'mensagem-sucessora', situacao: 'pendente' });
+              await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador).catch(() => undefined);
+              expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+              expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
+            });
+
+            it('controle: ficha ativa publica o sucessor', async () => {
+              const montado = cenario('ACTIVE', canceladaCom({ status: 'pendente', mensagemId: 'mensagem-antiga' }));
+              montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async () => (
+                { decisao: 'republicar', mensagemId: 'mensagem-sucessora', situacao: 'pendente' }
+              ));
+              await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+              expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-sucessora');
+            });
           });
 
           it('controle: reprocessarIntegracoes do cancelamento retoma o job em falha', async () => {
@@ -2991,7 +3058,9 @@ describe('ServicoAgenda', () => {
       usuarioColaborador
     );
 
-    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith({ calendarId: 'primary', eventId: 'event-1' });
+    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith({
+      calendarId: 'primary', eventId: 'event-1', decidirAvisoNoEnvio: expect.any(Function)
+    });
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
       where: { pacienteId: 'paciente-1', id: 'consulta-1', tenantId: 'tenant-1' },
       lock: { mode: 'pessimistic_write' }
@@ -3264,7 +3333,9 @@ describe('ServicoAgenda', () => {
       usuarioColaborador
     );
 
-    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith({ calendarId: 'primary', eventId: 'event-1' });
+    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith({
+      calendarId: 'primary', eventId: 'event-1', decidirAvisoNoEnvio: expect.any(Function)
+    });
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
       where: { pacienteId: 'paciente-1', id: 'consulta-1', tenantId: 'tenant-1' },
       lock: { mode: 'pessimistic_write' }

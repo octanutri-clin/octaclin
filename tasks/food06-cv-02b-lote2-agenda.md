@@ -290,6 +290,20 @@ cancelamento do Professional travava consulta → ficha.
     - Se o processo cai durante a chamada ao provedor, a transação desfaz a marca, como já acontecia com o
       status. Essa janela fica com a coordenação durável na CV-04.
     - Mensagens processadas antes desta versão não têm a marca. A flag segue desligada.
+- **Varredura completa da #691 (2026-12-12): achados desta PR.**
+  - **R4-691-39:** no caminho automático, o último elo da cadeia já `enviado` devolve `enviada`, mesmo com
+    template divergente. É o aviso lógico entregue, e outro id seria um segundo aviso ao paciente. O
+    reprocessamento explícito mantém a política anterior e substitui.
+  - **R4-691-41:** a agenda relê a ficha depois da conferência, imediatamente antes de publicar ou retomar o
+    job. Com a ficha bloqueada, mantém o resultado gravado e não mexe na fila. Vale para o caminho explícito e
+    para o automático.
+  - **R4-691-44 (parte desta PR):** no cancelamento, a escolha de `sendUpdates` é feita pelo adaptador do
+    Google, por `decidirAvisoNoEnvio`, depois de obter o token OAuth e imediatamente antes do DELETE. Esta
+    leitura final decide:
+    - ficha ativa: aviso aos convidados;
+    - ficha em eliminação: `sendUpdates=none`;
+    - ficha eliminada ou ausente: o Google não é chamado e a resposta é o 404 uniforme.
+    A leitura anterior ao OAuth continua e evita a chamada quando a ficha já estava eliminada.
 - **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
   existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
@@ -338,6 +352,21 @@ cancelamento do Professional travava consulta → ficha.
 
 ## Fora do escopo (registrado)
 
+- **Achados da varredura completa que já existiam antes desta PR.** Decisão do proprietário, 2026-12-12: corrigir
+  em uma PR independente, depois da #691.
+  - **R4-691-40:** `dispararMensagemSistema` usa o escopo padrão, sem lock na ficha nem validação de escrita.
+    Uma mensagem e a outbox podem ser gravadas logo depois de a ficha entrar em eliminação. O worker suprime
+    o envio.
+  - **R4-691-42:** a gravação tardia do agendamento sobrescreve o mapa `notificacoes` e apaga o canal de
+    cancelamento. Além disso, a primeira criação do aviso não tem chave estável.
+  - **R4-691-43:** um PATCH do Google atrasado, sem controle de revisão, desfaz a remarcação mais recente, e
+    a importação reaplica o horário antigo.
+  - **R4-691-44 (parte anterior):** a espera pelo token OAuth antes do POST e do PATCH. Nos casos abaixo, a
+    ficha não é relida depois de obter o token:
+    - criação, em que a leitura acontece antes da busca da conexão;
+    - remarcação;
+    - reprocessamento, inclusive o DELETE da central.
+
 - **Leituras e listagens da agenda** (lista, feed, CSV, financeiro, pacotes) ainda mostram consultas de ficha
   `DELETED`. O `payload` da consulta guarda nome e contato do paciente no momento do agendamento, e a eliminação
   não limpa esse payload. Fica para a PR "eliminação desativa a conta" / CV-04, que trata o que a eliminação
@@ -355,6 +384,29 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da varredura completa da #691 (2026-12-12, R4-691-39, 41 e 44)
+
+- Testes vistos falhando antes da correção (9):
+  - adaptador do Google: a decisão vem depois do token; ficha em eliminação → DELETE `none`; ficha eliminada →
+    sem DELETE;
+  - cancelamento na agenda: transição para `DELETION_PENDING` durante o OAuth → silencioso; transição para
+    `DELETED` → abortar e 404; controles de ficha ativa e de ficha já em eliminação;
+  - releitura da ficha depois da conferência, no reprocessamento explícito e no automático com sucessor;
+  - conferência automática: divergente `enviado` sem sucessor → `enviada`; o mesmo no fim de cadeia.
+- Os controles já passavam:
+  - adaptador com `notificar`;
+  - política do explícito para `enviado` divergente (substitui);
+  - ficha ativa publica o sucessor.
+- 3 asserções antigas de `cancelarEvento` passaram a incluir `decidirAvisoNoEnvio`.
+- Agenda, operações e comunicações: 639/639 (6 skipped).
+- Backend completo: 6253 PASS, 0 FAIL, 458 skipped.
+- PASS:
+  - `tsc` e `build`;
+  - Redis real local (`test:abuso:redis-real`): 8/8;
+  - `test:redacao-auditoria`: 24/24;
+  - `audit:migracoes-fora-de-banda`: sem migration nova.
+- SKIPPED: PostgreSQL local (sem Docker) e HawkScan (sem `HAWK_API_KEY`).
 
 ### Correções da décima sétima re-revisão R4 da #691 (2026-12-12, R4-691-38)
 

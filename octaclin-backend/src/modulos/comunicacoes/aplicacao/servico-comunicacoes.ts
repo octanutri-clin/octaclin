@@ -931,6 +931,9 @@ export class ServicoComunicacoes {
           if (opcoes.preservarFalha && tentouSair && status === 'cancelado') {
             return { decisao: 'falha_preservada', mensagemId: atualId };
           }
+          // R4-691-39: no caminho automático, o último elo já enviado (mesmo com template divergente) é o aviso
+          // lógico entregue; outro id seria um segundo aviso ao paciente. Só a ação explícita substitui.
+          if (opcoes.preservarFalha && status === 'enviado') return { decisao: 'enviada', mensagemId: atualId };
           return { decisao: 'substituir', mensagemId: atualId };
         }
         atualId = substituto;

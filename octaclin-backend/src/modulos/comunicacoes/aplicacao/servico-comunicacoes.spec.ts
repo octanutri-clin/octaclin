@@ -1596,6 +1596,28 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
         await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2', situacao: 'pendente' });
       });
 
+      describe('R4-691-39: aviso já enviado não ganha outro envio no caminho automático', () => {
+        it('divergente enviado sem sucessor: enviada, sem cancelar nem pedir substituto', async () => {
+          const enviado = tentou(registro('mensagem-1', 'enviado', 'b'.repeat(64)));
+          const { servico, repositorios } = montar([enviado]);
+          await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-1' });
+          expect(enviado.status).toBe('enviado');
+          expect(repositorios.mensagem.update).toHaveBeenCalledTimes(1);
+        });
+
+        it('fim de cadeia: substituto já enviado com conteúdo divergente também é preservado', async () => {
+          const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
+          const substituto = tentou(registro('mensagem-2', 'enviado', 'c'.repeat(64), chaveMensagemSubstituta('mensagem-1')));
+          await expect(conferirAutomatico(montar([original, substituto]).servico))
+            .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-2' });
+        });
+
+        it('política do explícito (inalterada): divergente enviado sem sucessor pede substituto', async () => {
+          const enviado = tentou(registro('mensagem-1', 'enviado', 'b'.repeat(64)));
+          await expect(conferir(montar([enviado]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+        });
+      });
+
       it('controle: o reprocessamento explícito substitui o elo que tentou', async () => {
         const original = tentou(registro('mensagem-1', 'cancelado', 'b'.repeat(64)));
         await expect(conferir(montar([original]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });

@@ -1246,7 +1246,16 @@ export class ServicoAgenda {
           calendarId: consulta.googleCalendarId,
           eventId: consulta.googleEventId,
           credenciais,
-          ...(notificarConvidados ? {} : { notificarConvidados: false })
+          ...(notificarConvidados ? {} : { notificarConvidados: false }),
+          // R4-691-44: a espera pelo token OAuth pode durar o bastante para a ficha mudar. A decisão final
+          // (avisar, remover sem aviso ou não chamar o Google) usa a leitura feita imediatamente antes do DELETE.
+          decidirAvisoNoEnvio: async () => {
+            const estadoNoEnvio = await this.executorTenant.executar(tenantId, (gerenciador) =>
+              lerEstadoFichaParaEfeitos(gerenciador, tenantId, consulta.pacienteId)
+            );
+            if (estadoNoEnvio === 'indisponivel') return 'abortar';
+            return estadoNoEnvio === 'aceita' ? 'notificar' : 'silencioso';
+          }
         })
       : { sincronizado: false as const, motivo: 'evento_google_ausente' };
 
@@ -1834,6 +1843,9 @@ export class ServicoAgenda {
             if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
             return { status: 'falhou', mensagemId, erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
           }
+          // R4-691-41: a conferência leu consulta, template e cadeia; a ficha pode ter mudado nesse meio-tempo.
+          // Releitura imediatamente antes de mexer na fila; ficha bloqueada mantém o resultado gravado.
+          if (podeDespachar && !(await podeDespachar())) return null;
           try {
             // R4-691-32/33: só o reprocessamento explícito retoma o job retido; o resto publica de forma idempotente.
             if (explicito) await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagemId);

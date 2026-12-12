@@ -39,6 +39,12 @@ interface CancelarEventoGoogleEntrada {
    * Omitido ou `true`: comportamento normal (`sendUpdates=all`).
    */
   notificarConvidados?: boolean;
+  /**
+   * R4-691-44: decisão tomada depois de obter o token OAuth, imediatamente antes de montar o DELETE (a espera pelo
+   * token pode durar o bastante para a ficha mudar). `silencioso` usa `sendUpdates=none`; `abortar` não chama o
+   * Google e devolve `ficha_indisponivel`; `notificar` segue `notificarConvidados`.
+   */
+  decidirAvisoNoEnvio?: () => Promise<'notificar' | 'silencioso' | 'abortar'>;
 }
 
 export type ResultadoGoogleCalendar =
@@ -195,8 +201,11 @@ export class ServicoGoogleCalendar {
 
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
+      const decisao = entrada.decidirAvisoNoEnvio ? await entrada.decidirAvisoNoEnvio() : 'notificar';
+      if (decisao === 'abortar') return { sincronizado: false, motivo: 'ficha_indisponivel' };
+      const silencioso = decisao === 'silencioso' || entrada.notificarConvidados === false;
       const resposta = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}?sendUpdates=${entrada.notificarConvidados === false ? 'none' : 'all'}`,
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}?sendUpdates=${silencioso ? 'none' : 'all'}`,
         {
           ...opcoesSegurasFetchExterno(),
           method: 'DELETE',
