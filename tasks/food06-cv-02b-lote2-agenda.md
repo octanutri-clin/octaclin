@@ -273,6 +273,23 @@ cancelamento do Professional travava consulta → ficha.
   - No reprocessamento explícito, a conferência cancela e substitui como antes.
   - Na gravação, sob o lock da consulta, um `falhou` não rebaixa um `enviado` já gravado para a mesma
     mensagem.
+- **Tentativa externa preservada depois da supressão (R4-691-38).**
+  - O worker grava `tentativa_externa_em` na mensagem antes de chamar o provedor nos avisos sem reserva
+    própria. A coluna já existia e os fluxos com reserva (follow-up, retorno, acompanhamento) já a gravavam. Não
+    há migration.
+  - A marca é salva junto com o resultado, `enviado` ou `falhou`, e uma supressão posterior troca só status e
+    erro. Por isso um retry cancelado por `template_alterado` mantém a evidência.
+  - No caminho automático (`preservarFalha`), a conferência não cancela nem substitui um elo que tentou sair.
+    Isso vale para qualquer elo da cadeia:
+    - divergente `pendente` com a marca: `falha_preservada`;
+    - `cancelado` com a marca e sem sucessor: `falha_preservada`;
+    - com sucessor, segue a cadeia.
+  - Só o reprocessamento explícito cria outro aviso.
+  - Sem a marca, um aviso suprimido antes de qualquer envio continua sendo substituído automaticamente.
+  - **Limites:**
+    - Se o processo cai durante a chamada ao provedor, a transação desfaz a marca, como já acontecia com o
+      status. Essa janela fica com a coordenação durável na CV-04.
+    - Mensagens processadas antes desta versão não têm a marca. A flag segue desligada.
 - **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
   existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
@@ -338,6 +355,30 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da décima sétima re-revisão R4 da #691 (2026-12-12, R4-691-38)
+
+- Testes vistos falhando antes da correção (6):
+  - worker:
+    - uma falha do provedor registra a tentativa, e o retry suprimido pelo template mantém a marca;
+    - o envio com sucesso também registra a tentativa;
+  - conferência automática:
+    - divergente cancelado depois de uma tentativa;
+    - conteúdo igual cancelado depois de uma tentativa (A → B → A);
+    - divergente pendente que já tentou;
+    - substituto intermediário suprimido depois de tentar.
+- Os controles já passavam:
+  - supressão antes de qualquer envio não marca tentativa;
+  - elo que tentou e já tem substituto segue a cadeia;
+  - o reprocessamento explícito substitui o elo que tentou.
+- Agenda, operações e comunicações: 627/627 (6 skipped).
+- Backend completo: 6241 PASS, 0 FAIL, 458 skipped.
+- PASS:
+  - `tsc` e `build`;
+  - Redis real local (`test:abuso:redis-real`): 8/8;
+  - `test:redacao-auditoria`: 24/24;
+  - `audit:migracoes-fora-de-banda`: sem migration nova.
+- SKIPPED: PostgreSQL local (sem Docker) e HawkScan (sem `HAWK_API_KEY`).
 
 ### Correções da décima sexta re-revisão R4 da #691 (2026-12-12, R4-691-36 e 37)
 

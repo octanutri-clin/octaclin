@@ -898,27 +898,41 @@ export class ServicoComunicacoes {
         const confere = !payload.conteudoIlegivel &&
           Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
         let status = mensagem.status;
+        let tentouSair = Boolean(mensagem.tentativaExternaEm);
         if (confere) {
           if (status === 'pendente' || status === 'falhou') {
             return { decisao: 'republicar', mensagemId: atualId, situacao: status };
           }
         } else {
-          // R4-691-36: no caminho automático, mensagem que já tentou sair e falhou não é cancelada nem substituída
-          // (a falha pode ter sido ambígua no provedor); só o reprocessamento explícito cria outro aviso.
-          const cancelaveis = opcoes.preservarFalha ? ['pendente'] : ['pendente', 'falhou'];
+          // R4-691-36/38: no caminho automático, mensagem que já tentou sair não é cancelada nem substituída
+          // (a falha pode ter sido ambígua no provedor); só o reprocessamento explícito cria outro aviso. A marca
+          // de tentativa externa sobrevive à supressão do worker, então vale também para o elo já cancelado.
           const transicao = await repositorio.update(
-            { id: atualId, tenantId, status: In(cancelaveis) },
+            opcoes.preservarFalha
+              ? { id: atualId, tenantId, status: In(['pendente']), tentativaExternaEm: IsNull() }
+              : { id: atualId, tenantId, status: In(['pendente', 'falhou']) },
             { status: 'cancelado', erro: 'conteudo_obsoleto' }
           );
           if (transicao.affected) return { decisao: 'substituir', mensagemId: atualId };
-          const situacao = await repositorio.findOne({ select: { id: true, status: true }, where: { id: atualId, tenantId } });
+          const situacao = await repositorio.findOne({
+            select: { id: true, status: true, tentativaExternaEm: true },
+            where: { id: atualId, tenantId }
+          });
           status = situacao?.status ?? 'cancelado';
-          if (status === 'falhou' && opcoes.preservarFalha) return { decisao: 'falha_preservada', mensagemId: atualId };
+          tentouSair = tentouSair || Boolean(situacao?.tentativaExternaEm);
+          if (opcoes.preservarFalha && (status === 'falhou' || (tentouSair && status === 'pendente'))) {
+            return { decisao: 'falha_preservada', mensagemId: atualId };
+          }
         }
         if (status === 'processando') return { decisao: 'em_envio', mensagemId: atualId };
         if (confere && status === 'enviado') return { decisao: 'enviada', mensagemId: atualId };
         const substituto = await this.substitutoDe(repositorio, tenantId, atualId);
-        if (!substituto) return { decisao: 'substituir', mensagemId: atualId };
+        if (!substituto) {
+          if (opcoes.preservarFalha && tentouSair && status === 'cancelado') {
+            return { decisao: 'falha_preservada', mensagemId: atualId };
+          }
+          return { decisao: 'substituir', mensagemId: atualId };
+        }
         atualId = substituto;
       }
       // Cadeia longa demais: não cria mais um elo; o resultado fica como falha para nova conferência.

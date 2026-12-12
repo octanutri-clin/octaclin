@@ -1494,6 +1494,8 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
     (repositorios.mensagem.update as jest.Mock).mockImplementation(async (criterio: { id: string; status: { _value: string[] } }, valores: Record<string, unknown>) => {
       const alvo = registros.find((item) => item.id === criterio.id);
       if (!alvo || !criterio.status._value.includes(alvo.status)) return { affected: 0 };
+      // IsNull() na marca de tentativa externa, como no PostgreSQL.
+      if ('tentativaExternaEm' in criterio && alvo.tentativaExternaEm) return { affected: 0 };
       Object.assign(alvo, valores);
       return { affected: 1 };
     });
@@ -1556,6 +1558,51 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
     it('divergente suprimido pelo worker (cancelado): substituição automática continua', async () => {
       const { servico } = montar([registro('mensagem-1', 'cancelado', 'b'.repeat(64))]);
       await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+    });
+
+    describe('R4-691-38: a marca de tentativa externa protege o elo mesmo depois de suprimido', () => {
+      const tentou = (item: Registro) => Object.assign(item, { tentativaExternaEm: new Date('2026-12-12T10:00:00.000Z') });
+
+      it('divergente cancelado pelo worker depois de uma tentativa em falha: falha_preservada, sem substituto', async () => {
+        const original = tentou(registro('mensagem-1', 'cancelado', 'b'.repeat(64)));
+        const { servico } = montar([original]);
+        await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-1' });
+        expect(original.status).toBe('cancelado');
+      });
+
+      it('conteúdo igual cancelado depois de uma tentativa (A → B → A): falha_preservada', async () => {
+        const { servico } = montar([tentou(registro('mensagem-1', 'cancelado', VERSAO_ATUAL))]);
+        await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-1' });
+      });
+
+      it('divergente pendente que já tentou sair: não cancela nem substitui', async () => {
+        const original = tentou(registro('mensagem-1', 'pendente', 'b'.repeat(64)));
+        const { servico } = montar([original]);
+        await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-1' });
+        expect(original.status).toBe('pendente');
+      });
+
+      it('elo intermediário: substituto suprimido depois de tentar também é preservado', async () => {
+        const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
+        const substituto = tentou(registro('mensagem-2', 'cancelado', 'c'.repeat(64), chaveMensagemSubstituta('mensagem-1')));
+        const { servico } = montar([original, substituto]);
+        await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-2' });
+      });
+
+      it('controle: elo que tentou mas já tem substituto segue a cadeia', async () => {
+        const original = tentou(registro('mensagem-1', 'cancelado', 'b'.repeat(64)));
+        const substituto = registro('mensagem-2', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
+        const { servico } = montar([original, substituto]);
+        await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2', situacao: 'pendente' });
+      });
+
+      it('controle: o reprocessamento explícito substitui o elo que tentou', async () => {
+        const original = tentou(registro('mensagem-1', 'cancelado', 'b'.repeat(64)));
+        await expect(conferir(montar([original]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+        const emFalha = tentou(registro('mensagem-1', 'falhou', 'b'.repeat(64)));
+        await expect(conferir(montar([emFalha]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+        expect(emFalha.status).toBe('cancelado');
+      });
     });
   });
 

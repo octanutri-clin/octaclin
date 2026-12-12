@@ -22,6 +22,7 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
     chaveIdempotencia: undefined as string | undefined,
     conteudoCriptografado: undefined as Buffer | undefined,
     erro: undefined as string | undefined,
+    tentativaExternaEm: undefined as Date | undefined,
     payload: { destino: 'paciente@example.com' } as Record<string, unknown>
   };
   const canal = { id: 'canal-1', tenantId: 'tenant-1', tipo: tipoCanal, ativo: true };
@@ -379,6 +380,41 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
     await processador.processarMensagem('tenant-1', mensagem.id);
     expect(email.enviar).not.toHaveBeenCalled();
     expect(mensagem.erro).toBe('template_alterado');
+  });
+
+  describe('R4-691-38: a tentativa externa fica registrada mesmo se uma tentativa posterior suprimir o aviso', () => {
+    it('falha do provedor marca a tentativa; o retry suprimido pelo template mantém a marca', async () => {
+      const { processador, mensagem, template, email } = prepararAviso('cancelamento', 'pendente');
+      email.enviar.mockRejectedValueOnce(new Error('resultado externo incerto'));
+      await processador.processarMensagem('tenant-1', mensagem.id, { propagarErro: false });
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('falhou');
+      expect(mensagem.tentativaExternaEm).toBeInstanceOf(Date);
+
+      template.conteudo = { idioma: 'en_US', parametros: ['dataConsulta', 'nomePaciente'] };
+      await processador.processarMensagem('tenant-1', mensagem.id, { propagarErro: false });
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('cancelado');
+      expect(mensagem.erro).toBe('template_alterado');
+      expect(mensagem.tentativaExternaEm).toBeInstanceOf(Date);
+    });
+
+    it('controle: supressão antes de qualquer envio não marca tentativa', async () => {
+      const { processador, mensagem, template, email } = prepararAviso('cancelamento', 'pendente');
+      template.conteudo = { idioma: 'en_US', parametros: ['dataConsulta', 'nomePaciente'] };
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('cancelado');
+      expect(mensagem.tentativaExternaEm ?? null).toBeNull();
+    });
+
+    it('controle: envio com sucesso também registra a tentativa', async () => {
+      const { processador, mensagem, email } = prepararAviso('cancelamento', 'pendente');
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('enviado');
+      expect(mensagem.tentativaExternaEm).toBeInstanceOf(Date);
+    });
   });
 
   it('conteúdo ilegível de mensagem ligada a consulta não é enviado às cegas', async () => {

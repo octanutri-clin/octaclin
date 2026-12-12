@@ -176,6 +176,11 @@ export class ProcessadorNotificacoes extends WorkerHost {
           }
         }
         const adaptador = this.obterAdaptador(canal.tipo);
+        // R4-691-38: a tentativa externa fica gravada junto com o resultado (enviado ou falhou) e sobrevive a uma
+        // supressão posterior (que só troca status e erro). A conferência da agenda usa a marca para não criar,
+        // sem ação explícita, outro aviso para uma mensagem que pode ter chegado ao provedor. Os fluxos com
+        // reserva própria (follow-up, retorno, acompanhamento) já gravam a marca ao reservar.
+        if (reservaFollowup === 'legado') mensagem.tentativaExternaEm = new Date();
         // Payload remontado vai so para o adaptador; a entidade continua com o
         // conteudo cifrado a parte, entao o save abaixo nao o escreve em claro.
         const resultado = await adaptador.enviar({
