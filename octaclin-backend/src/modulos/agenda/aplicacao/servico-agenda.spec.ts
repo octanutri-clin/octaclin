@@ -10,6 +10,7 @@ import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-exte
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { ServicoAgenda } from './servico-agenda';
+import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 
 const usuarioColaborador: UsuarioAutenticado = {
   usuarioId: 'usuario-colaborador-1',
@@ -196,7 +197,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
       id: entrada.canalId === 'canal-email' ? 'mensagem-email' : 'mensagem-whatsapp'
     })),
     publicarEventoNotificacao: jest.fn(async () => undefined),
-    conferirMensagemParaRepublicar: jest.fn(async (..._args: unknown[]): Promise<'republicar' | 'substituir'> => 'republicar')
+    conferirMensagemParaRepublicar: jest.fn(async (..._args: unknown[]): Promise<'republicar' | 'substituir' | 'em_envio'> => 'republicar')
   };
   const servicoConexao = {
     obterConexaoAtiva: jest.fn(async () => (dados.credenciaisGoogle as unknown) ?? undefined)
@@ -1488,9 +1489,8 @@ describe('ServicoAgenda', () => {
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', {
             consultaId: 'consulta-1',
-            consultaInicioEm: '2026-07-22T16:00:00.000Z',
-            consultaFimEm: '2026-07-22T17:00:00.000Z',
-            assunto: 'Consulta agendada - OctaClin'
+            avisoConsulta: 'agendamento',
+            versaoAviso: versaoAvisoConsulta(montado.consulta as never, 'agendamento')
           });
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
@@ -1518,6 +1518,69 @@ describe('ServicoAgenda', () => {
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.conferirMensagemParaRepublicar).not.toHaveBeenCalled();
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+        });
+      });
+
+      describe('R4-691-21/22: substituição única e conferência do conteúdo inteiro', () => {
+        const comLink = (link: string) => consultaFixture({
+          status: 'reagendada',
+          modalidade: 'online',
+          linkTeleconsulta: link,
+          notificacoes: {
+            email: { status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' },
+            whatsapp: { status: 'pendente', mensagemId: 'mensagem-whatsapp' }
+          }
+        });
+
+        it('R4-691-22: link trocado com horários iguais muda a versão conferida e o aviso novo leva o link atual', async () => {
+          const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce('substituir');
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          const [, , esperado] = montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls[0] as unknown as [string, string, Record<string, string>];
+          const anterior = versaoAvisoConsulta(comLink('https://sala.exemplo.test/sala-a') as never, 'agendamento');
+          expect(esperado.versaoAviso).toBe(versaoAvisoConsulta(montado.consulta as never, 'agendamento'));
+          expect(esperado.versaoAviso).not.toBe(anterior);
+          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+          expect(entrada.payload).toEqual(expect.objectContaining({
+            linkTeleconsulta: 'https://sala.exemplo.test/sala-b',
+            avisoConsulta: 'agendamento',
+            versaoAviso: esperado.versaoAviso
+          }));
+        });
+
+        it('R4-691-22: aviso de cancelamento grava a versão de cancelamento, sem sala (controle)', async () => {
+          const montado = cenario('ACTIVE', consultaFixture({ modalidade: 'online', linkTeleconsulta: 'https://sala.exemplo.test/sala-a' }));
+          await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+          expect(entrada.payload.linkTeleconsulta).toBeUndefined();
+          expect(entrada.payload.avisoConsulta).toBe('cancelamento');
+          expect(entrada.payload.versaoAviso).toBe(versaoAvisoConsulta(montado.consulta as never, 'cancelamento'));
+        });
+
+        it('R4-691-21: duas substituições do mesmo aviso usam a mesma chave de idempotência', async () => {
+          const chaves: unknown[] = [];
+          for (let rodada = 0; rodada < 2; rodada += 1) {
+            const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
+            montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce('substituir');
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { chaveIdempotencia?: string };
+            chaves.push(entrada.chaveIdempotencia);
+          }
+          const versao = versaoAvisoConsulta(comLink('https://sala.exemplo.test/sala-b') as never, 'agendamento');
+          expect(chaves).toEqual([
+            `agenda-aviso-substituto:mensagem-antiga:${versao}`,
+            `agenda-aviso-substituto:mensagem-antiga:${versao}`
+          ]);
+        });
+
+        it('R4-691-21: aviso antigo em envio pelo worker não gera outro; fica para nova conferência', async () => {
+          const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce('em_envio');
+          const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+          expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
+            .toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
         });
       });
 

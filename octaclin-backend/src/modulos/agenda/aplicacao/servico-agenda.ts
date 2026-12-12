@@ -24,6 +24,14 @@ import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
 import { AgendaBloqueioManualOrm, TipoBloqueioManualAgenda } from '../infraestrutura/agenda-bloqueio-manual.orm';
 import { AgendaConsultaOrm, StatusAgendaConsulta } from '../infraestrutura/agenda-consulta.orm';
+import {
+  ASSUNTO_AVISO_CONSULTA,
+  chaveAvisoSubstituto,
+  linkTeleconsultaDoAviso,
+  STATUS_CONSULTA_TERMINAIS as STATUS_TERMINAIS_DO_AVISO,
+  TipoAvisoConsulta,
+  versaoAvisoConsulta
+} from '../dominio/aviso-consulta';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { PacoteSessaoOrm } from '../infraestrutura/pacote-sessao.orm';
 import { calcularConsumoPacote, pacoteVencido } from '../dominio/financeiro-consulta';
@@ -63,7 +71,7 @@ const MENSAGEM_CONFLITO_HORARIO = 'Ja existe consulta agendada neste horario par
 const STATUS_CONSULTA_ATIVOS: StatusAgendaConsulta[] = ['agendada', 'reagendada'];
 /** PB-19 (Fase 277): teto de ocorrencias por serie, independente do criterio de termino escolhido. */
 const MAX_OCORRENCIAS_RECORRENCIA = 52;
-export const STATUS_CONSULTA_TERMINAIS: StatusAgendaConsulta[] = ['concluida', 'falta', 'cancelada'];
+export const STATUS_CONSULTA_TERMINAIS: StatusAgendaConsulta[] = [...STATUS_TERMINAIS_DO_AVISO];
 
 interface ContextoConsultaCriada {
   consulta: AgendaConsultaOrm;
@@ -1679,8 +1687,15 @@ export class ServicoAgenda {
         atual.mensagemId,
         this.camposConferidosDoAviso(contexto, evento)
       );
+      // R4-691-21: o worker já está enviando a mensagem antiga; nada novo agora, a próxima conferência decide.
+      if (decisao === 'em_envio') {
+        return { status: 'falhou', mensagemId: atual.mensagemId, erro: 'Envio anterior ainda em andamento.' };
+      }
+      // R4-691-21: o substituto tem chave derivada da mensagem original e da versão atual. Duas operações sobre
+      // o mesmo aviso obsoleto produzem uma única mensagem nova (a segunda recebe a existente).
       if (decisao === 'substituir') {
-        return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento, podeDespachar);
+        const chave = chaveAvisoSubstituto(atual.mensagemId, versaoAvisoConsulta(contexto.consulta, this.tipoAviso(evento)));
+        return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chave);
       }
       try {
         await this.comunicacoes.publicarEventoNotificacao(tenantId, atual.mensagemId);
@@ -1696,17 +1711,25 @@ export class ServicoAgenda {
     return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento, podeDespachar);
   }
 
-  private assuntoDoAviso(evento: string): string {
-    return evento === EVENTO_CONSULTA_CANCELADA ? 'Consulta cancelada - OctaClin' : 'Consulta agendada - OctaClin';
+  private tipoAviso(evento: string): TipoAvisoConsulta {
+    return evento === EVENTO_CONSULTA_CANCELADA ? 'cancelamento' : 'agendamento';
   }
 
-  /** R4-691-18: campos do payload que precisam bater com o estado atual para republicar o mesmo aviso. */
+  private assuntoDoAviso(evento: string): string {
+    return ASSUNTO_AVISO_CONSULTA[this.tipoAviso(evento)];
+  }
+
+  /**
+   * R4-691-18/22: o que precisa bater com o estado atual para republicar o mesmo aviso. A versão cobre o
+   * conteúdo inteiro usado pelos canais (horário, link de sala, local, nomes, contatos), com a mesma
+   * normalização da montagem do payload e da conferência do worker.
+   */
   private camposConferidosDoAviso(contexto: ContextoConsultaCriada, evento: string): Record<string, string> {
+    const tipo = this.tipoAviso(evento);
     return {
       consultaId: contexto.consulta.id,
-      consultaInicioEm: contexto.consulta.inicioEm.toISOString(),
-      consultaFimEm: contexto.consulta.fimEm.toISOString(),
-      assunto: this.assuntoDoAviso(evento)
+      avisoConsulta: tipo,
+      versaoAviso: versaoAvisoConsulta(contexto.consulta, tipo)
     };
   }
 
@@ -1731,7 +1754,8 @@ export class ServicoAgenda {
     canais: CanalNotificacaoOrm[],
     templates: TemplateMensagemOrm[],
     evento: string,
-    podeDespachar?: () => Promise<boolean>
+    podeDespachar?: () => Promise<boolean>,
+    chaveIdempotencia?: string
   ): Promise<ResultadoNotificacaoAgenda> {
     const destino = tipo === 'email' ? contexto.emailContato : contexto.whatsappContato;
     if (!destino) return { status: 'ignorado', motivo: 'contato_ausente' };
@@ -1749,7 +1773,8 @@ export class ServicoAgenda {
         pacienteId: contexto.consulta.pacienteId,
         canalId: canal.id,
         templateId: template.id,
-        payload
+        payload,
+        ...(chaveIdempotencia ? { chaveIdempotencia } : {})
       });
       // Sem mensagemId: um resultado 'falhou' com id seria republicado pelo reprocessamento.
       if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
@@ -1799,7 +1824,10 @@ export class ServicoAgenda {
       texto: contexto.textoMensagem,
       observacao: contexto.textoMensagem,
       modalidade: normalizarModalidadeConsulta(contexto.consulta.modalidade),
-      ...(linkTeleconsulta ? { linkTeleconsulta } : {})
+      ...(linkTeleconsulta ? { linkTeleconsulta } : {}),
+      // R4-691-20: o worker recalcula a versão a partir da consulta atual e suprime o aviso obsoleto.
+      avisoConsulta: this.tipoAviso(evento),
+      versaoAviso: versaoAvisoConsulta(contexto.consulta, this.tipoAviso(evento))
     };
 
     if (tipo !== 'whatsapp') return payload;
@@ -1867,9 +1895,7 @@ export class ServicoAgenda {
 
   /** Link so acompanha eventos que ainda vao acontecer: cancelamento nao leva sala. */
   private linkParaEnvio(consulta: AgendaConsultaOrm, evento: string) {
-    if (evento === EVENTO_CONSULTA_CANCELADA) return undefined;
-    if (normalizarModalidadeConsulta(consulta.modalidade) !== 'online') return undefined;
-    return normalizarLinkTeleconsulta(consulta.linkTeleconsulta);
+    return linkTeleconsultaDoAviso(consulta, this.tipoAviso(evento));
   }
 
   private montarTextoMensagemCancelamento(nomePaciente: string, inicioEm: Date) {

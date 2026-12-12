@@ -1346,15 +1346,11 @@ describe('ServicoComunicacoes - envio de documento clinico respeita o ciclo de v
 });
 
 describe('ServicoComunicacoes - conferência antes de republicar aviso de consulta (R4-691-18)', () => {
-  const conteudo = (inicio: string) => Buffer.from(`cripto:${JSON.stringify({
-    consultaInicioEm: inicio, consultaFimEm: '2026-07-22T13:00:00.000Z', assunto: 'Consulta agendada - OctaClin', texto: 'sintetico'
+  const VERSAO_ATUAL = 'a'.repeat(64);
+  const conteudo = (versao: string) => Buffer.from(`cripto:${JSON.stringify({
+    avisoConsulta: 'agendamento', versaoAviso: versao, assunto: 'Consulta agendada - OctaClin', texto: 'sintetico'
   })}`);
-  const esperado = {
-    consultaId: 'consulta-1',
-    consultaInicioEm: '2026-07-22T12:00:00.000Z',
-    consultaFimEm: '2026-07-22T13:00:00.000Z',
-    assunto: 'Consulta agendada - OctaClin'
-  };
+  const esperado = { consultaId: 'consulta-1', avisoConsulta: 'agendamento', versaoAviso: VERSAO_ATUAL };
   const mensagem = (status: string, inicio: string) => ({
     id: 'mensagem-1', tenantId: 'tenant-1', status,
     payload: { destino: 'sintetico@example.test', consultaId: 'consulta-1' },
@@ -1362,13 +1358,13 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
   });
 
   it('conteúdo ainda válido: republicar, sem alterar a mensagem', async () => {
-    const { servico, repositorios } = criarServico({ mensagem: mensagem('falhou', '2026-07-22T12:00:00.000Z') });
+    const { servico, repositorios } = criarServico({ mensagem: mensagem('falhou', VERSAO_ATUAL) });
     await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('republicar');
     expect(repositorios.mensagem.update).not.toHaveBeenCalled();
   });
 
-  it('horário mudou: cancela a mensagem obsoleta ainda não enviada e pede substituição', async () => {
-    const { servico, repositorios } = criarServico({ mensagem: mensagem('falhou', '2026-07-22T10:00:00.000Z') });
+  it('versão mudou (horário, link): cancela a mensagem obsoleta ainda não enviada e pede substituição', async () => {
+    const { servico, repositorios } = criarServico({ mensagem: mensagem('falhou', 'b'.repeat(64)) });
     await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
     expect(repositorios.mensagem.update).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'mensagem-1', tenantId: 'tenant-1', status: expect.objectContaining({ _type: 'in', _value: ['pendente', 'falhou'] }) }),
@@ -1381,5 +1377,44 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
     await expect(ausente.servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
     const ilegivel = criarServico({ mensagem: { ...mensagem('falhou', ''), conteudoCriptografado: Buffer.from('cripto:{nao-json') } });
     await expect(ilegivel.servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
+  });
+
+  /** O UPDATE só afeta a linha quando o status ainda está no conjunto do predicado, como no PostgreSQL. */
+  function comTransicaoReal(registro: Record<string, unknown>, repositorio: { update: jest.Mock }) {
+    repositorio.update.mockImplementation(async (criterio: { status: { _value: string[] } }, valores: Record<string, unknown>) => {
+      if (!criterio.status._value.includes(String(registro.status))) return { affected: 0 };
+      Object.assign(registro, valores);
+      return { affected: 1 };
+    });
+  }
+
+  it('R4-691-21: segunda conferência do mesmo id, já cancelado pela primeira, não decide às cegas', async () => {
+    const registro = mensagem('falhou', 'b'.repeat(64));
+    const { servico, repositorios } = criarServico({ mensagem: registro });
+    comTransicaoReal(registro, repositorios.mensagem);
+    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
+    // A segunda não vence a transição; a substituição continua válida porque o sucessor tem chave idempotente.
+    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
+    expect(registro.status).toBe('cancelado');
+  });
+
+  it('R4-691-21: worker já reivindicou a mensagem: em_envio, sem cancelar nem pedir outra', async () => {
+    const registro = mensagem('processando', 'b'.repeat(64));
+    const { servico, repositorios } = criarServico({ mensagem: registro });
+    comTransicaoReal(registro, repositorios.mensagem);
+    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('em_envio');
+    expect(registro.status).toBe('processando');
+  });
+
+  it('R4-691-21: worker terminou o envio antes do cancelamento: affected=0 relido como enviado', async () => {
+    const registro = mensagem('falhou', 'b'.repeat(64));
+    const { servico, repositorios } = criarServico({ mensagem: registro });
+    repositorios.mensagem.update.mockImplementation(async () => {
+      registro.status = 'enviado';
+      return { affected: 0 };
+    });
+    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
+    expect(repositorios.mensagem.findOne).toHaveBeenCalledTimes(2);
+    expect(registro.status).toBe('enviado');
   });
 });

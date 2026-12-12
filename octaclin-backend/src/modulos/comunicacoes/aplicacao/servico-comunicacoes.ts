@@ -834,17 +834,22 @@ export class ServicoComunicacoes {
   }
 
   /**
-   * R4-691-18: antes de republicar uma mensagem que falhou, quem a criou confere se o conteúdo persistido ainda
-   * corresponde ao aviso atual (por exemplo, horário da consulta). O worker envia o payload gravado, não o do
-   * chamador. Conteúdo divergente, ilegível ou mensagem ausente: a mensagem ainda não enviada é cancelada
-   * (`conteudo_obsoleto`) e o chamador cria outra com o conteúdo atual. A troca de status é condicional, então uma
-   * mensagem já reservada pelo worker não é alterada.
+   * R4-691-18/21/22: antes de republicar uma mensagem que falhou, quem a criou confere se o conteúdo persistido
+   * ainda corresponde ao aviso atual. O worker envia o payload gravado, não o do chamador. O resultado depende de
+   * quem venceu a transição da linha:
+   * - conteúdo igual: `republicar` (a reivindicação do worker continua protegendo contra envio duplo);
+   * - mensagem ausente, ilegível ou divergente ainda `pendente`/`falhou`: é cancelada (`conteudo_obsoleto`) e o
+   *   chamador cria o substituto;
+   * - divergente já `cancelado` (outra conferência ou o worker venceu) ou `enviado` (o worker entregou o
+   *   conteúdo que valia no momento do envio): `substituir`. O substituto usa chave de idempotência derivada da
+   *   mensagem original e da versão atual, então operações concorrentes produzem uma única mensagem nova;
+   * - divergente em `processando`: `em_envio`, sem cancelar nem criar outra. O chamador reavalia depois.
    */
   async conferirMensagemParaRepublicar(
     tenantId: string,
     mensagemId: string,
     esperado: Record<string, string>
-  ): Promise<'republicar' | 'substituir'> {
+  ): Promise<'republicar' | 'substituir' | 'em_envio'> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
       const mensagem = await repositorio.findOne({ where: { id: mensagemId, tenantId } });
@@ -853,11 +858,13 @@ export class ServicoComunicacoes {
       const confere = !payload.conteudoIlegivel &&
         Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
       if (confere) return 'republicar';
-      await repositorio.update(
+      const transicao = await repositorio.update(
         { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
         { status: 'cancelado', erro: 'conteudo_obsoleto' }
       );
-      return 'substituir';
+      if (transicao.affected) return 'substituir';
+      const situacao = await repositorio.findOne({ select: { id: true, status: true }, where: { id: mensagemId, tenantId } });
+      return situacao?.status === 'processando' ? 'em_envio' : 'substituir';
     });
   }
 

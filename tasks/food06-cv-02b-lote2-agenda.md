@@ -138,6 +138,34 @@ cancelamento do Professional travava consulta → ficha.
     `conteudo_obsoleto`, por atualização condicional (não mexe em mensagem já reservada pelo worker), e uma nova
     mensagem sai com o conteúdo atual.
   A guarda da ficha continua antes da conferência: ficha que não aceita efeitos não confere nem republica.
+  Os campos comparados passaram a ser a versão do aviso (R4-691-22, abaixo).
+- **Versão do aviso (R4-691-22).** Conferir só horário e assunto aceitava um aviso com o link de sala antigo
+  (remarcação que troca o link mantendo o horário). `agenda/dominio/aviso-consulta.ts` calcula a versão do aviso
+  (sha256) sobre tudo o que a agenda usa para montar o conteúdo: tipo (agendamento ou cancelamento), consulta,
+  paciente, início, fim, fuso, modalidade, link de sala com a mesma normalização do payload (só no agendamento;
+  cancelamento não leva sala) e o link bruto do texto, local, nomes e contatos lidos da consulta. A agenda grava
+  `avisoConsulta` e `versaoAviso` no payload (parte cifrada) e confere a versão antes de republicar.
+- **Vigência na fronteira de envio (R4-691-20).** A outbox, o fallback direto e as tentativas automáticas da fila
+  convergem no worker, que enviava o conteúdo gravado sem olhar a consulta. Agora, depois da guarda da ficha, o
+  worker lê a consulta no mesmo tenant sob lock compartilhado (como o follow-up) e cancela com
+  `conteudo_obsoleto`, sem chamar o provedor, o aviso que não vale mais: agendamento de consulta encerrada,
+  cancelamento de consulta que não está cancelada, paciente diferente ou versão diferente. Mensagem gravada antes
+  da marca de versão é reconhecida pelo assunto e conferida pela situação e pelo horário gravado. O lock faz uma
+  remarcação ou cancelamento concorrente esperar o envio em curso terminar. A remarcação não avisa o paciente
+  (comportamento anterior). **Limite registrado:** o aviso suprimido fica com `conteudo_obsoleto` na mensagem;
+  só sai de novo pelo reprocessamento quando o resultado gravado na consulta é `falhou` (com `pendente`, o
+  reprocessamento mantém o resultado, como antes). Aviso de remarcação ao paciente é decisão de produto, fora
+  desta PR.
+- **Substituição única (R4-691-21).** A decisão de substituir ignorava quem venceu a transição da linha: duas
+  conferências do mesmo id, ou o worker terminando antes do cancelamento, criavam dois avisos. Agora:
+  - divergente e ainda `pendente`/`falhou`: cancelamento condicional; com a linha afetada, `substituir`;
+  - sem linha afetada, o status é relido: `processando` responde `em_envio` (nada é cancelado nem criado; a agenda
+    mantém o resultado `falhou` com o mesmo id para nova conferência); `cancelado` ou `enviado` respondem
+    `substituir` (o worker só entrega conteúdo vigente no momento do envio, então `enviado` e divergente significa
+    mudança posterior à entrega);
+  - o substituto usa a chave de idempotência `agenda-aviso-substituto:<mensagem original>:<versão atual>`; duas
+    operações sobre o mesmo aviso obsoleto recebem a mesma mensagem nova (inclusive com a original ausente), e o
+    job da fila deriva do id da mensagem.
   **Janela residual:** evento com o nome do paciente
   pode permanecer no Google de ficha em eliminação até essa limpeza; a eliminação de hoje já não remove nem os
   eventos vinculados. **Coordenação durável entre adoção e compensação fica para a CV-04 (decisão do
@@ -201,6 +229,20 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da sétima re-revisão R4 da #691 (2026-12-12, R4-691-20 a 22)
+
+- Testes vistos falhando antes da correção: domínio (a suíte de `aviso-consulta` não compilava), worker (a suíte
+  não compilava; 6 casos: primeiro envio via outbox depois de remarcação, nova tentativa com link trocado,
+  confirmação de consulta cancelada, controles de agendamento e cancelamento vigentes com lock compartilhado,
+  guarda da ficha antes da vigência, mensagem legada), agenda (a suíte não compilava; troca de link com horários
+  iguais, versão de cancelamento sem sala, mesma chave em duas substituições, `em_envio` sem criar outra) e
+  comunicações (2 casos falhando: worker com a mensagem em `processando`; `affected=0` relido como `enviado`).
+- Caso que já passava com o código anterior: segunda conferência do mesmo id devolve `substituir`. A proteção
+  contra o segundo aviso está na chave idempotente do substituto (teste da agenda, que falhava).
+- Agenda, operações e comunicações: 558/558. `tsc --noEmit` PASS.
+- Backend completo: 6172 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
 
 ### Correções da sexta re-revisão R4 da #691 (2026-12-11, R4-691-18 e 19)
 

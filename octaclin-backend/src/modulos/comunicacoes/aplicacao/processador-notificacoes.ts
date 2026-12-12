@@ -7,6 +7,7 @@ import { OPCOES_WORKER_BULLMQ } from '../../../infraestrutura/processamento/opco
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../../agenda/dominio/reagendamento-apos-falta';
+import { avisoConsultaLegadoVigente, avisoConsultaVigente, lerAvisoConsulta, tipoAvisoConsultaLegado } from '../../agenda/dominio/aviso-consulta';
 import { OcorrenciaFollowupAgendaOrm } from '../../agenda/infraestrutura/ocorrencia-followup-agenda.orm';
 import { PoliticaFollowupAgendaOrm } from '../../agenda/infraestrutura/politica-followup-agenda.orm';
 import { canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao } from '../dominio/preferencias-comunicacao';
@@ -117,6 +118,17 @@ export class ProcessadorNotificacoes extends WorkerHost {
           }
           return;
         }
+        // R4-691-20: aviso de agendamento ou cancelamento gravado com a outbox pode chegar aqui (primeiro envio
+        // ou nova tentativa) depois que a consulta mudou. A consulta é lida no mesmo tenant sob lock
+        // compartilhado, como no follow-up: uma remarcação ou cancelamento concorrente espera este envio
+        // terminar, e o aviso que não corresponde mais à consulta é cancelado sem chamar o provedor.
+        const motivoAviso = await this.motivoSupressaoAvisoConsulta(gerenciador, tenantId, mensagem, payload);
+        if (motivoAviso) {
+          mensagem.status = 'cancelado';
+          mensagem.erro = motivoAviso;
+          await repositorioMensagens.save(mensagem);
+          return;
+        }
         if (mensagem.chaveIdempotencia?.startsWith('plano-acompanhamento:') ||
             mensagem.chaveIdempotencia?.startsWith('tarefa-acompanhamento:')) {
           const motivo = await this.motivoSupressaoAcompanhamento(gerenciador, tenantId, mensagem, canal, template, payload);
@@ -207,6 +219,24 @@ export class ProcessadorNotificacoes extends WorkerHost {
       where: { id: pacienteId, tenantId }
     });
     return fichaAceitaEscrita(paciente?.statusCicloVida);
+  }
+
+  private async motivoSupressaoAvisoConsulta(
+    gerenciador: EntityManager,
+    tenantId: string,
+    mensagem: MensagemNotificacaoOrm,
+    payload: Record<string, unknown>
+  ): Promise<string | undefined> {
+    const marca = lerAvisoConsulta(payload);
+    if (!marca && !tipoAvisoConsultaLegado(payload)) return undefined;
+    const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+      where: { id: String(payload.consultaId), tenantId },
+      lock: { mode: 'pessimistic_read' }
+    });
+    const vigente = marca
+      ? avisoConsultaVigente(consulta, mensagem.pacienteId, marca.tipo, marca.versao)
+      : avisoConsultaLegadoVigente(payload, consulta, mensagem.pacienteId);
+    return vigente ? undefined : 'conteudo_obsoleto';
   }
 
   private async motivoSupressaoAcompanhamento(
