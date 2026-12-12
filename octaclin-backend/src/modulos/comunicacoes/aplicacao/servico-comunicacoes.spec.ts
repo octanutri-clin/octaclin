@@ -11,6 +11,8 @@ import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { PlanoAlimentarOrm } from '../../planos-alimentares/infraestrutura/plano-alimentar.orm';
 import { EnvioMaterialPacienteOrm } from '../../materiais/infraestrutura/envio-material-paciente.orm';
 import * as origemAcompanhamento from './validar-origem-lembrete-acompanhamento';
+import { comPayloadCompleto } from './cripto-conteudo-mensagem';
+import { chaveMensagemSubstituta } from '../dominio/revisao-mensagem';
 
 const usuarioColaborador: UsuarioAutenticado = {
   usuarioId: 'usuario-colaborador-1',
@@ -1345,76 +1347,100 @@ describe('ServicoComunicacoes - envio de documento clinico respeita o ciclo de v
   });
 });
 
-describe('ServicoComunicacoes - conferência antes de republicar aviso de consulta (R4-691-18)', () => {
+describe('ServicoComunicacoes - conferência antes de republicar aviso de consulta (R4-691-18/21/24/25)', () => {
   const VERSAO_ATUAL = 'a'.repeat(64);
+  const esperado = { consultaId: 'consulta-1', avisoConsulta: 'agendamento', versaoAviso: VERSAO_ATUAL };
   const conteudo = (versao: string) => Buffer.from(`cripto:${JSON.stringify({
     avisoConsulta: 'agendamento', versaoAviso: versao, assunto: 'Consulta agendada - OctaClin', texto: 'sintetico'
   })}`);
-  const esperado = { consultaId: 'consulta-1', avisoConsulta: 'agendamento', versaoAviso: VERSAO_ATUAL };
-  const mensagem = (status: string, inicio: string) => ({
-    id: 'mensagem-1', tenantId: 'tenant-1', status,
+  type Registro = Record<string, unknown> & { id: string; status: string };
+  const registro = (id: string, status: string, versao: string, chave?: string): Registro => ({
+    id, tenantId: 'tenant-1', status, chaveIdempotencia: chave,
     payload: { destino: 'sintetico@example.test', consultaId: 'consulta-1' },
-    conteudoCriptografado: conteudo(inicio)
+    conteudoCriptografado: conteudo(versao)
   });
 
-  it('conteúdo ainda válido: republicar, sem alterar a mensagem', async () => {
-    const { servico, repositorios } = criarServico({ mensagem: mensagem('falhou', VERSAO_ATUAL) });
-    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('republicar');
+  /** Repositório de mensagens com transição condicional como no PostgreSQL. */
+  function montar(registros: Registro[]) {
+    const { servico, repositorios } = criarServico({});
+    repositorios.mensagem.findOne.mockImplementation(async (consulta: { where: Record<string, unknown> }) =>
+      registros.find((item) => consulta.where.tenantId === 'tenant-1' && (
+        consulta.where.id ? item.id === consulta.where.id : item.chaveIdempotencia === consulta.where.chaveIdempotencia
+      )) ?? null);
+    (repositorios.mensagem.update as jest.Mock).mockImplementation(async (criterio: { id: string; status: { _value: string[] } }, valores: Record<string, unknown>) => {
+      const alvo = registros.find((item) => item.id === criterio.id);
+      if (!alvo || !criterio.status._value.includes(alvo.status)) return { affected: 0 };
+      Object.assign(alvo, valores);
+      return { affected: 1 };
+    });
+    return { servico, repositorios };
+  }
+  const conferir = (servico: ReturnType<typeof criarServico>['servico']) =>
+    servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado);
+
+  it('conteúdo igual e status reivindicável: republica o mesmo id, sem alterar a mensagem', async () => {
+    const { servico, repositorios } = montar([registro('mensagem-1', 'falhou', VERSAO_ATUAL)]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-1' });
     expect(repositorios.mensagem.update).not.toHaveBeenCalled();
   });
 
-  it('versão mudou (horário, link): cancela a mensagem obsoleta ainda não enviada e pede substituição', async () => {
-    const { servico, repositorios } = criarServico({ mensagem: mensagem('falhou', 'b'.repeat(64)) });
-    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
-    expect(repositorios.mensagem.update).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'mensagem-1', tenantId: 'tenant-1', status: expect.objectContaining({ _type: 'in', _value: ['pendente', 'falhou'] }) }),
-      { status: 'cancelado', erro: 'conteudo_obsoleto' }
-    );
+  it('R4-691-24: conteúdo igual mas cancelado pelo worker (A → B → A): substitui a partir do id cancelado', async () => {
+    const original = registro('mensagem-1', 'cancelado', VERSAO_ATUAL);
+    const { servico } = montar([original]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
   });
 
-  it('mensagem ausente ou ilegível: pede substituição', async () => {
-    const ausente = criarServico({});
-    await expect(ausente.servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
-    const ilegivel = criarServico({ mensagem: { ...mensagem('falhou', ''), conteudoCriptografado: Buffer.from('cripto:{nao-json') } });
-    await expect(ilegivel.servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
+  it('R4-691-24: conteúdo igual em processamento ou já enviado: em_envio e enviada, sem republicar', async () => {
+    await expect(conferir(montar([registro('mensagem-1', 'processando', VERSAO_ATUAL)]).servico))
+      .resolves.toEqual({ decisao: 'em_envio', mensagemId: 'mensagem-1' });
+    await expect(conferir(montar([registro('mensagem-1', 'enviado', VERSAO_ATUAL)]).servico))
+      .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-1' });
   });
 
-  /** O UPDATE só afeta a linha quando o status ainda está no conjunto do predicado, como no PostgreSQL. */
-  function comTransicaoReal(registro: Record<string, unknown>, repositorio: { update: jest.Mock }) {
-    repositorio.update.mockImplementation(async (criterio: { status: { _value: string[] } }, valores: Record<string, unknown>) => {
-      if (!criterio.status._value.includes(String(registro.status))) return { affected: 0 };
-      Object.assign(registro, valores);
-      return { affected: 1 };
-    });
-  }
-
-  it('R4-691-21: segunda conferência do mesmo id, já cancelado pela primeira, não decide às cegas', async () => {
-    const registro = mensagem('falhou', 'b'.repeat(64));
-    const { servico, repositorios } = criarServico({ mensagem: registro });
-    comTransicaoReal(registro, repositorios.mensagem);
-    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
-    // A segunda não vence a transição; a substituição continua válida porque o sucessor tem chave idempotente.
-    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
-    expect(registro.status).toBe('cancelado');
+  it('versão divergente e ainda não enviada: cancela com conteudo_obsoleto e pede substituição', async () => {
+    const original = registro('mensagem-1', 'falhou', 'b'.repeat(64));
+    const { servico } = montar([original]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+    expect(original).toEqual(expect.objectContaining({ status: 'cancelado', erro: 'conteudo_obsoleto' }));
   });
 
-  it('R4-691-21: worker já reivindicou a mensagem: em_envio, sem cancelar nem pedir outra', async () => {
-    const registro = mensagem('processando', 'b'.repeat(64));
-    const { servico, repositorios } = criarServico({ mensagem: registro });
-    comTransicaoReal(registro, repositorios.mensagem);
-    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('em_envio');
-    expect(registro.status).toBe('processando');
+  it('R4-691-21: divergente e o worker reivindicou primeiro: em_envio, sem cancelar', async () => {
+    const original = registro('mensagem-1', 'processando', 'b'.repeat(64));
+    const { servico } = montar([original]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'em_envio', mensagemId: 'mensagem-1' });
+    expect(original.status).toBe('processando');
   });
 
-  it('R4-691-21: worker terminou o envio antes do cancelamento: affected=0 relido como enviado', async () => {
-    const registro = mensagem('falhou', 'b'.repeat(64));
-    const { servico, repositorios } = criarServico({ mensagem: registro });
-    repositorios.mensagem.update.mockImplementation(async () => {
-      registro.status = 'enviado';
-      return { affected: 0 };
-    });
-    await expect(servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado)).resolves.toBe('substituir');
-    expect(repositorios.mensagem.findOne).toHaveBeenCalledTimes(2);
-    expect(registro.status).toBe('enviado');
+  it('R4-691-21/24: substituto já existente é seguido na cadeia, em vez de criar outro', async () => {
+    const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
+    const substituto = registro('mensagem-2', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
+    const { servico } = montar([original, substituto]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2' });
+  });
+
+  it('R4-691-24: substituto também obsoleto é cancelado e a substituição parte dele', async () => {
+    const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
+    const substituto = registro('mensagem-2', 'falhou', 'c'.repeat(64), chaveMensagemSubstituta('mensagem-1'));
+    const { servico } = montar([original, substituto]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-2' });
+    expect(substituto.status).toBe('cancelado');
+  });
+
+  it('mensagem ausente ou ilegível: pede substituição a partir dela', async () => {
+    await expect(conferir(montar([]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+    const ilegivel = { ...registro('mensagem-1', 'falhou', ''), conteudoCriptografado: Buffer.from('cripto:{nao-json') };
+    await expect(conferir(montar([ilegivel]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+  });
+
+  it('R4-691-25: a listagem não devolve a versão do aviso nem a revisão do template', async () => {
+    const mensagem = {
+      ...registro('mensagem-1', 'enviado', VERSAO_ATUAL),
+      conteudoCriptografado: Buffer.from(`cripto:${JSON.stringify({ texto: 'sintetico', versaoAviso: VERSAO_ATUAL, revisaoTemplate: 'r'.repeat(64) })}`)
+    };
+    const criptografia = { descriptografar: (valor: Buffer) => valor.toString('utf8').replace('cripto:', '') };
+    const lida = comPayloadCompleto(mensagem as never, criptografia as never) as unknown as { payload: Record<string, unknown> };
+    expect(lida.payload.texto).toBe('sintetico');
+    expect(lida.payload).not.toHaveProperty('versaoAviso');
+    expect(lida.payload).not.toHaveProperty('revisaoTemplate');
   });
 });

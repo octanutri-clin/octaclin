@@ -1,5 +1,6 @@
 import { ProcessadorNotificacoes } from './processador-notificacoes';
 import { versaoAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
+import { revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
@@ -25,7 +26,7 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
   };
   const canal = { id: 'canal-1', tenantId: 'tenant-1', tipo: tipoCanal, ativo: true };
   const template = { id: 'template-1', tenantId: 'tenant-1', canal: tipoCanal, aprovado,
-    codigoExterno: 'octaclin_inicial_lembrete_tarefa' };
+    codigoExterno: 'octaclin_inicial_lembrete_tarefa', conteudo: { idioma: 'pt_BR' } as Record<string, unknown> };
   const repositorioMensagens = {
     update: jest.fn(async () => ({ affected: 1 })),
     findOne: jest.fn(async () => mensagem),
@@ -80,7 +81,7 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
     criptografia as never
   );
 
-  return { processador, mensagem, repositorioMensagens, adaptadorPlaceholder, consulta, ocorrencia, paciente, repoOcorrencia, repoConsulta };
+  return { processador, mensagem, repositorioMensagens, adaptadorPlaceholder, consulta, ocorrencia, paciente, repoOcorrencia, repoConsulta, template };
 }
 
 describe('ProcessadorNotificacoes', () => {
@@ -305,7 +306,8 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
     mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({
       assunto: tipo === 'cancelamento' ? 'Consulta cancelada - OctaClin' : 'Consulta agendada - OctaClin',
       avisoConsulta: tipo,
-      versaoAviso: versaoAvisoConsulta(consulta as never, tipo)
+      versaoAviso: versaoAvisoConsulta(consulta as never, tipo),
+      revisaoTemplate: revisaoTemplateMensagem(contexto.template as never)
     }));
     return { ...contexto, email };
   }
@@ -356,16 +358,34 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
     expect(mensagem.erro).toBe('ficha_indisponivel');
   });
 
-  it('mensagem legada sem marca é conferida pelo assunto e pelo horário gravado', async () => {
+  it('R4-691-23: mensagem legada sem versão não sai, mesmo com horário igual e só a sala trocada', async () => {
     const { processador, mensagem, consulta, email } = prepararAviso('agendamento', 'pendente');
     mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({
       assunto: 'Consulta agendada - OctaClin',
       consultaInicioEm: consulta.inicioEm.toISOString(),
-      consultaFimEm: new Date(consulta.inicioEm.getTime() + 50 * 60000).toISOString()
+      consultaFimEm: new Date(consulta.inicioEm.getTime() + 50 * 60000).toISOString(),
+      modalidade: 'online',
+      linkTeleconsulta: 'https://sala.exemplo.test/sala-antiga'
     }));
-    consulta.inicioEm = new Date(consulta.inicioEm.getTime() + 3600000);
     await processador.processarMensagem('tenant-1', mensagem.id);
     expect(email.enviar).not.toHaveBeenCalled();
-    expect(mensagem.erro).toBe('conteudo_obsoleto');
+    expect(mensagem.status).toBe('cancelado');
+    expect(mensagem.erro).toBe('aviso_sem_versao');
+  });
+
+  it('R4-691-26: template alterado depois da gravação (consulta inalterada) não combina configuração nova com parâmetros antigos', async () => {
+    const { processador, mensagem, template, email } = prepararAviso('agendamento', 'pendente');
+    template.conteudo = { idioma: 'en_US', parametros: ['dataConsulta', 'nomePaciente'] };
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('template_alterado');
+  });
+
+  it('conteúdo ilegível de mensagem ligada a consulta não é enviado às cegas', async () => {
+    const { processador, mensagem, email } = prepararAviso('agendamento', 'pendente');
+    mensagem.conteudoCriptografado = Buffer.from('nao-json');
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('conteudo_ilegivel');
   });
 });

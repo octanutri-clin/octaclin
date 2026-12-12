@@ -7,7 +7,8 @@ import { OPCOES_WORKER_BULLMQ } from '../../../infraestrutura/processamento/opco
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../../agenda/dominio/reagendamento-apos-falta';
-import { avisoConsultaLegadoVigente, avisoConsultaVigente, lerAvisoConsulta, tipoAvisoConsultaLegado } from '../../agenda/dominio/aviso-consulta';
+import { avisoConsultaVigente, lerAvisoConsulta, tipoAvisoConsultaLegado } from '../../agenda/dominio/aviso-consulta';
+import { revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { OcorrenciaFollowupAgendaOrm } from '../../agenda/infraestrutura/ocorrencia-followup-agenda.orm';
 import { PoliticaFollowupAgendaOrm } from '../../agenda/infraestrutura/politica-followup-agenda.orm';
 import { canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao } from '../dominio/preferencias-comunicacao';
@@ -34,6 +35,9 @@ interface JobEnvioNotificacao {
 interface OpcoesProcessamentoNotificacao {
   propagarErro?: boolean;
 }
+
+/** Fluxos ligados a consulta que já validam a origem por conta própria (inclusive conteúdo ilegível). */
+const EVENTOS_CONSULTA_COM_VALIDACAO_PROPRIA: string[] = ['agenda.consulta.followup', 'agenda.consulta.reagendamento_proativo', EVENTO_RETORNO];
 
 @Injectable()
 @Processor(FILA_NOTIFICACOES, OPCOES_WORKER_BULLMQ)
@@ -122,7 +126,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // ou nova tentativa) depois que a consulta mudou. A consulta é lida no mesmo tenant sob lock
         // compartilhado, como no follow-up: uma remarcação ou cancelamento concorrente espera este envio
         // terminar, e o aviso que não corresponde mais à consulta é cancelado sem chamar o provedor.
-        const motivoAviso = await this.motivoSupressaoAvisoConsulta(gerenciador, tenantId, mensagem, payload);
+        const motivoAviso = await this.motivoSupressaoAvisoConsulta(gerenciador, tenantId, mensagem, template, payload);
         if (motivoAviso) {
           mensagem.status = 'cancelado';
           mensagem.erro = motivoAviso;
@@ -221,22 +225,31 @@ export class ProcessadorNotificacoes extends WorkerHost {
     return fichaAceitaEscrita(paciente?.statusCicloVida);
   }
 
+  /**
+   * R4-691-20/23/26: o aviso só sai se ainda for exatamente o que a agenda montaria agora.
+   * - conteúdo ilegível de mensagem ligada a consulta (fora dos fluxos que já se validam sozinhos) não sai às cegas;
+   * - aviso legado, gravado antes da marca de versão, não tem como provar sala, local, nomes e contatos: não sai.
+   *   O reprocessamento da agenda gera um substituto versionado quando o resultado da consulta é `falhou`;
+   * - aviso versionado confere a versão contra a consulta lida sob lock compartilhado;
+   * - a revisão do template gravada precisa ser a do template que o worker vai usar agora.
+   */
   private async motivoSupressaoAvisoConsulta(
     gerenciador: EntityManager,
     tenantId: string,
     mensagem: MensagemNotificacaoOrm,
+    template: TemplateMensagemOrm,
     payload: Record<string, unknown>
   ): Promise<string | undefined> {
+    if (payload.conteudoIlegivel && typeof payload.consultaId === 'string' &&
+        !EVENTOS_CONSULTA_COM_VALIDACAO_PROPRIA.includes(String(payload.evento))) return 'conteudo_ilegivel';
     const marca = lerAvisoConsulta(payload);
-    if (!marca && !tipoAvisoConsultaLegado(payload)) return undefined;
+    if (!marca) return tipoAvisoConsultaLegado(payload) ? 'aviso_sem_versao' : undefined;
     const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
-      where: { id: String(payload.consultaId), tenantId },
+      where: { id: marca.consultaId, tenantId },
       lock: { mode: 'pessimistic_read' }
     });
-    const vigente = marca
-      ? avisoConsultaVigente(consulta, mensagem.pacienteId, marca.tipo, marca.versao)
-      : avisoConsultaLegadoVigente(payload, consulta, mensagem.pacienteId);
-    return vigente ? undefined : 'conteudo_obsoleto';
+    if (!avisoConsultaVigente(consulta, mensagem.pacienteId, marca.tipo, marca.versao)) return 'conteudo_obsoleto';
+    return payload.revisaoTemplate === revisaoTemplateMensagem(template) ? undefined : 'template_alterado';
   }
 
   private async motivoSupressaoAcompanhamento(

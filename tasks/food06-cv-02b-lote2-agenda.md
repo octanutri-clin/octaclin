@@ -150,7 +150,7 @@ cancelamento do Professional travava consulta → ficha.
   worker lê a consulta no mesmo tenant sob lock compartilhado (como o follow-up) e cancela com
   `conteudo_obsoleto`, sem chamar o provedor, o aviso que não vale mais: agendamento de consulta encerrada,
   cancelamento de consulta que não está cancelada, paciente diferente ou versão diferente. Mensagem gravada antes
-  da marca de versão é reconhecida pelo assunto e conferida pela situação e pelo horário gravado. O lock faz uma
+  da marca de versão é reconhecida pelo assunto e não sai (R4-691-23, abaixo). O lock faz uma
   remarcação ou cancelamento concorrente esperar o envio em curso terminar. A remarcação não avisa o paciente
   (comportamento anterior). **Limite registrado:** o aviso suprimido fica com `conteudo_obsoleto` na mensagem;
   só sai de novo pelo reprocessamento quando o resultado gravado na consulta é `falhou` (com `pendente`, o
@@ -163,9 +163,33 @@ cancelamento do Professional travava consulta → ficha.
     mantém o resultado `falhou` com o mesmo id para nova conferência); `cancelado` ou `enviado` respondem
     `substituir` (o worker só entrega conteúdo vigente no momento do envio, então `enviado` e divergente significa
     mudança posterior à entrega);
-  - o substituto usa a chave de idempotência `agenda-aviso-substituto:<mensagem original>:<versão atual>`; duas
-    operações sobre o mesmo aviso obsoleto recebem a mesma mensagem nova (inclusive com a original ausente), e o
-    job da fila deriva do id da mensagem.
+  - o substituto usa uma chave de idempotência única por mensagem substituída (formato atual em R4-691-24/25,
+    abaixo); duas operações sobre o mesmo aviso obsoleto recebem a mesma mensagem nova (inclusive com a original
+    ausente), e o job da fila deriva do id da mensagem.
+- **Aviso legado não sai (R4-691-23).** Mensagem gravada antes da marca de versão não tem como provar sala, local,
+  nomes e contatos (conferir só situação e horário aceitava sala trocada com horário igual). O worker cancela todo
+  aviso de agenda sem marca com `aviso_sem_versao`, sem chamar o provedor. O reprocessamento da agenda gera um
+  substituto versionado quando o resultado da consulta é `falhou`; conteúdo ilegível de mensagem ligada a consulta
+  (fora de follow-up, reagendamento proativo e retorno, que se validam sozinhos) é cancelado com
+  `conteudo_ilegivel`.
+- **Cadeia de substitutos e status na conferência (R4-691-24).** Conteúdo igual não bastava para republicar: um
+  aviso A → B → A cancelado pelo worker era republicado e ficava cancelado para sempre, e um substituto existente
+  era ignorado. `conferirMensagemParaRepublicar` passa a devolver `{decisao, mensagemId}` e a seguir a cadeia (cada
+  mensagem tem no máximo um substituto, limite de 20 elos):
+  - conteúdo igual: `republicar` se `pendente`/`falhou`, `em_envio` se `processando`, `enviada` se `enviado`
+    (a agenda grava `enviado` com esse id); `cancelado` segue para o substituto, ou pede um a partir dele;
+  - conteúdo diferente: cancelamento condicional e `substituir`; se o worker reivindicou antes, `em_envio`; se já
+    estava encerrado, segue a cadeia;
+  - a agenda republica, substitui ou grava o resultado com o id do elo devolvido.
+- **Chave opaca e campos internos fora da API (R4-691-25).** A chave anterior levava a versão (hash de nome,
+  contatos e sala) em claro. O substituto agora usa `mensagem-substituta:<id da mensagem substituída>`, sem dado
+  da consulta. `versaoAviso` e `revisaoTemplate` continuam só na parte cifrada e são removidos do payload que a
+  listagem e a consulta de mensagens devolvem.
+- **Template conferido (R4-691-26).** O worker renderiza com o template atual; trocar idioma, parâmetros, código
+  externo ou HTML depois da gravação combinava configuração nova com parâmetros antigos. A agenda grava
+  `revisaoTemplate` (sha256 de id, canal, código externo e conteúdo com chaves ordenadas; `aprovado` fica de fora,
+  o worker já recusa template reprovado). O worker cancela com `template_alterado` quando a revisão não é a do
+  template atual, e a conferência antes de republicar exige a revisão do template que a agenda escolheria agora.
   **Janela residual:** evento com o nome do paciente
   pode permanecer no Google de ficha em eliminação até essa limpeza; a eliminação de hoje já não remove nem os
   eventos vinculados. **Coordenação durável entre adoção e compensação fica para a CV-04 (decisão do
@@ -229,6 +253,20 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da oitava re-revisão R4 da #691 (2026-12-12, R4-691-23 a 26)
+
+- Testes vistos falhando antes da correção: as quatro suítes afetadas não compilavam (módulo
+  `comunicacoes/dominio/revisao-mensagem` inexistente). Casos novos: domínio (revisão muda com idioma, ordem dos
+  parâmetros e código externo; estável à ordem das chaves; chave do substituto sem hash), worker (legado com sala
+  trocada e horário igual não sai; template alterado; conteúdo ilegível), comunicações (A → B → A cancelado pede
+  substituto a partir do id; igual em `processando` e `enviado`; substituto existente seguido; substituto obsoleto
+  cancelado e substituído a partir dele; listagem sem `versaoAviso` e `revisaoTemplate`) e agenda (chave
+  `mensagem-substituta:<id>` sem hash; republica o elo devolvido; substitui a partir do último elo; `enviada` sem
+  reenvio; revisão do template no payload e na conferência).
+- Agenda, operações e comunicações: 570/570. `tsc --noEmit` PASS.
+- Backend completo: 6184 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
 
 ### Correções da sétima re-revisão R4 da #691 (2026-12-12, R4-691-20 a 22)
 

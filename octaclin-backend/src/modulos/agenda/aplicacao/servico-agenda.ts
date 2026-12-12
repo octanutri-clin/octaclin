@@ -26,12 +26,12 @@ import { AgendaBloqueioManualOrm, TipoBloqueioManualAgenda } from '../infraestru
 import { AgendaConsultaOrm, StatusAgendaConsulta } from '../infraestrutura/agenda-consulta.orm';
 import {
   ASSUNTO_AVISO_CONSULTA,
-  chaveAvisoSubstituto,
   linkTeleconsultaDoAviso,
   STATUS_CONSULTA_TERMINAIS as STATUS_TERMINAIS_DO_AVISO,
   TipoAvisoConsulta,
   versaoAvisoConsulta
 } from '../dominio/aviso-consulta';
+import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { PacoteSessaoOrm } from '../infraestrutura/pacote-sessao.orm';
 import { calcularConsumoPacote, pacoteVencido } from '../dominio/financeiro-consulta';
@@ -1682,28 +1682,32 @@ export class ServicoAgenda {
       if (podeDespachar && !(await podeDespachar())) return atual;
       // R4-691-18: o worker envia o payload gravado na mensagem. Se a consulta mudou (horário, tipo de aviso)
       // desde então, a mensagem antiga é cancelada e sai uma nova com o conteúdo atual.
-      const decisao = await this.comunicacoes.conferirMensagemParaRepublicar(
+      const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
+      const { decisao, mensagemId } = await this.comunicacoes.conferirMensagemParaRepublicar(
         tenantId,
         atual.mensagemId,
-        this.camposConferidosDoAviso(contexto, evento)
+        this.camposConferidosDoAviso(contexto, evento, template)
       );
-      // R4-691-21: o worker já está enviando a mensagem antiga; nada novo agora, a próxima conferência decide.
+      // R4-691-21: o worker já está enviando um elo da cadeia; nada novo agora, a próxima conferência decide.
       if (decisao === 'em_envio') {
-        return { status: 'falhou', mensagemId: atual.mensagemId, erro: 'Envio anterior ainda em andamento.' };
+        return { status: 'falhou', mensagemId, erro: 'Envio anterior ainda em andamento.' };
       }
-      // R4-691-21: o substituto tem chave derivada da mensagem original e da versão atual. Duas operações sobre
-      // o mesmo aviso obsoleto produzem uma única mensagem nova (a segunda recebe a existente).
+      // R4-691-24: o elo atual da cadeia já saiu com o conteúdo de agora.
+      if (decisao === 'enviada') return { status: 'enviado', mensagemId };
+      // R4-691-21/24/25: cada mensagem tem no máximo um substituto, com chave opaca derivada só do id dela.
+      // Duas operações sobre o mesmo elo obsoleto produzem uma única mensagem nova.
       if (decisao === 'substituir') {
-        const chave = chaveAvisoSubstituto(atual.mensagemId, versaoAvisoConsulta(contexto.consulta, this.tipoAviso(evento)));
-        return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chave);
+        return this.enviarNotificacao(
+          tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chaveMensagemSubstituta(mensagemId)
+        );
       }
       try {
-        await this.comunicacoes.publicarEventoNotificacao(tenantId, atual.mensagemId);
-        return { status: 'pendente', mensagemId: atual.mensagemId };
+        await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
+        return { status: 'pendente', mensagemId };
       } catch (erro) {
         return {
           status: 'falhou',
-          mensagemId: atual.mensagemId,
+          mensagemId,
           erro: erro instanceof Error ? erro.message : 'Falha ao republicar notificacao.'
         };
       }
@@ -1724,12 +1728,18 @@ export class ServicoAgenda {
    * conteúdo inteiro usado pelos canais (horário, link de sala, local, nomes, contatos), com a mesma
    * normalização da montagem do payload e da conferência do worker.
    */
-  private camposConferidosDoAviso(contexto: ContextoConsultaCriada, evento: string): Record<string, string> {
+  private camposConferidosDoAviso(
+    contexto: ContextoConsultaCriada,
+    evento: string,
+    template: TemplateMensagemOrm | undefined
+  ): Record<string, string> {
     const tipo = this.tipoAviso(evento);
     return {
       consultaId: contexto.consulta.id,
       avisoConsulta: tipo,
-      versaoAviso: versaoAvisoConsulta(contexto.consulta, tipo)
+      versaoAviso: versaoAvisoConsulta(contexto.consulta, tipo),
+      // R4-691-26: sem template atual nada confere (revisão vazia), e o aviso antigo é substituído/ignorado.
+      revisaoTemplate: template ? revisaoTemplateMensagem(template) : ''
     };
   }
 
@@ -1827,7 +1837,9 @@ export class ServicoAgenda {
       ...(linkTeleconsulta ? { linkTeleconsulta } : {}),
       // R4-691-20: o worker recalcula a versão a partir da consulta atual e suprime o aviso obsoleto.
       avisoConsulta: this.tipoAviso(evento),
-      versaoAviso: versaoAvisoConsulta(contexto.consulta, this.tipoAviso(evento))
+      versaoAviso: versaoAvisoConsulta(contexto.consulta, this.tipoAviso(evento)),
+      // R4-691-26: o worker renderiza com o template atual; revisão diferente suprime o envio.
+      revisaoTemplate: revisaoTemplateMensagem(template)
     };
 
     if (tipo !== 'whatsapp') return payload;

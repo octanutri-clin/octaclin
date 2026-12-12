@@ -33,6 +33,7 @@ import { EVENTO_RETORNO, impedimentoRetorno } from '../dominio/politica-retorno'
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { aplicarConteudoMensagem, comPayloadCompleto, lerPayloadMensagem } from './cripto-conteudo-mensagem';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
+import { chaveMensagemSubstituta } from '../dominio/revisao-mensagem';
 import {
   instalarTemplatesIniciaisNoTenant,
   TEMPLATES_INICIAIS_EMAIL,
@@ -40,6 +41,12 @@ import {
 } from './templates-iniciais';
 
 export const FILA_NOTIFICACOES = 'notificacoes';
+
+export type DecisaoConferenciaMensagem = {
+  decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada';
+  mensagemId: string;
+};
+const LIMITE_CADEIA_SUBSTITUTOS = 20;
 
 const CONSTRAINT_IDEMPOTENCIA_MENSAGEM = 'uq_mensagens_notificacao_tenant_chave_idempotencia';
 export const EVENTO_TEMPLATE_AUTOMACAO = 'automacao.regra.template';
@@ -845,26 +852,53 @@ export class ServicoComunicacoes {
    *   mensagem original e da versão atual, então operações concorrentes produzem uma única mensagem nova;
    * - divergente em `processando`: `em_envio`, sem cancelar nem criar outra. O chamador reavalia depois.
    */
+  /**
+   * R4-691-18/21/24: decide o que fazer com um aviso que a agenda quer reenviar, seguindo a cadeia de
+   * substitutos (cada mensagem tem no máximo um, com a chave `chaveMensagemSubstituta(id)`):
+   * - conteúdo igual ao atual: `republicar` se ainda pode ser reivindicado (pendente/falhou), `em_envio` se o
+   *   worker está com ele, `enviada` se já saiu; cancelado (inclusive pelo worker, A → B → A) segue para o
+   *   substituto ou pede um novo;
+   * - conteúdo diferente: cancela de forma condicional (só pendente/falhou) e pede substituto; se o worker
+   *   reivindicou antes, `em_envio`; se já estava encerrado, segue a cadeia.
+   * O `mensagemId` devolvido é o elo a republicar ou a substituir.
+   */
   async conferirMensagemParaRepublicar(
     tenantId: string,
     mensagemId: string,
     esperado: Record<string, string>
-  ): Promise<'republicar' | 'substituir' | 'em_envio'> {
+  ): Promise<DecisaoConferenciaMensagem> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
-      const mensagem = await repositorio.findOne({ where: { id: mensagemId, tenantId } });
-      if (!mensagem) return 'substituir';
-      const payload = lerPayloadMensagem(mensagem, this.criptografia);
-      const confere = !payload.conteudoIlegivel &&
-        Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
-      if (confere) return 'republicar';
-      const transicao = await repositorio.update(
-        { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
-        { status: 'cancelado', erro: 'conteudo_obsoleto' }
-      );
-      if (transicao.affected) return 'substituir';
-      const situacao = await repositorio.findOne({ select: { id: true, status: true }, where: { id: mensagemId, tenantId } });
-      return situacao?.status === 'processando' ? 'em_envio' : 'substituir';
+      let atualId = mensagemId;
+      for (let elo = 0; elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
+        const mensagem = await repositorio.findOne({ where: { id: atualId, tenantId } });
+        if (!mensagem) return { decisao: 'substituir', mensagemId: atualId };
+        const payload = lerPayloadMensagem(mensagem, this.criptografia);
+        const confere = !payload.conteudoIlegivel &&
+          Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
+        let status = mensagem.status;
+        if (confere) {
+          if (status === 'pendente' || status === 'falhou') return { decisao: 'republicar', mensagemId: atualId };
+        } else {
+          const transicao = await repositorio.update(
+            { id: atualId, tenantId, status: In(['pendente', 'falhou']) },
+            { status: 'cancelado', erro: 'conteudo_obsoleto' }
+          );
+          if (transicao.affected) return { decisao: 'substituir', mensagemId: atualId };
+          const situacao = await repositorio.findOne({ select: { id: true, status: true }, where: { id: atualId, tenantId } });
+          status = situacao?.status ?? 'cancelado';
+        }
+        if (status === 'processando') return { decisao: 'em_envio', mensagemId: atualId };
+        if (confere && status === 'enviado') return { decisao: 'enviada', mensagemId: atualId };
+        const substituto = await repositorio.findOne({
+          select: { id: true },
+          where: { tenantId, chaveIdempotencia: chaveMensagemSubstituta(atualId) }
+        });
+        if (!substituto) return { decisao: 'substituir', mensagemId: atualId };
+        atualId = substituto.id;
+      }
+      // Cadeia longa demais: não cria mais um elo; o resultado fica como falha para nova conferência.
+      return { decisao: 'em_envio', mensagemId: atualId };
     });
   }
 

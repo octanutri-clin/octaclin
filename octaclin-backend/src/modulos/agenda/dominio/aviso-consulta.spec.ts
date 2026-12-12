@@ -1,8 +1,8 @@
 import {
-  avisoConsultaLegadoVigente,
   avisoConsultaVigente,
   ConsultaDoAviso,
   lerAvisoConsulta,
+  tipoAvisoConsultaLegado,
   linkTeleconsultaDoAviso,
   versaoAvisoConsulta
 } from './aviso-consulta';
@@ -77,16 +77,11 @@ describe('aviso de consulta (R4-691-20/22)', () => {
     expect(lerAvisoConsulta({ consultaId: 'c1' })).toBeUndefined();
   });
 
-  it('mensagem legada (sem marca) confere tipo pelo assunto e o horário gravado', () => {
-    const atual = consulta();
-    const payload = {
-      consultaId: atual.id,
-      assunto: 'Consulta agendada - OctaClin',
-      consultaInicioEm: atual.inicioEm.toISOString(),
-      consultaFimEm: atual.fimEm.toISOString()
-    };
-    expect(avisoConsultaLegadoVigente(payload, atual, PACIENTE_ID)).toBe(true);
-    expect(avisoConsultaLegadoVigente(payload, { ...atual, inicioEm: new Date('2026-12-20T19:00:00.000Z') }, PACIENTE_ID)).toBe(false);
-    expect(avisoConsultaLegadoVigente({ ...payload, assunto: 'Consulta cancelada - OctaClin' }, atual, PACIENTE_ID)).toBe(false);
+  it('R4-691-23: mensagem legada (sem marca) só é identificada pelo assunto; a vigência não é presumida', () => {
+    const payload = { consultaId: 'c1', assunto: 'Consulta agendada - OctaClin' };
+    expect(tipoAvisoConsultaLegado(payload)).toBe('agendamento');
+    expect(tipoAvisoConsultaLegado({ ...payload, assunto: 'Consulta cancelada - OctaClin' })).toBe('cancelamento');
+    expect(tipoAvisoConsultaLegado({ ...payload, assunto: 'Outro assunto' })).toBeUndefined();
+    expect(tipoAvisoConsultaLegado({ assunto: 'Consulta agendada - OctaClin' })).toBeUndefined();
   });
 });

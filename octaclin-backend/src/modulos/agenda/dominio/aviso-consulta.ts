@@ -19,7 +19,6 @@ export const ASSUNTO_AVISO_CONSULTA: Record<TipoAvisoConsulta, string> = {
   cancelamento: 'Consulta cancelada - OctaClin'
 };
 
-export const PREFIXO_CHAVE_AVISO_SUBSTITUTO = 'agenda-aviso-substituto';
 
 export interface ConsultaDoAviso {
   id: string;
@@ -104,21 +103,4 @@ export function tipoAvisoConsultaLegado(payload: Record<string, unknown>): TipoA
   if (payload.assunto === ASSUNTO_AVISO_CONSULTA.agendamento) return 'agendamento';
   if (payload.assunto === ASSUNTO_AVISO_CONSULTA.cancelamento) return 'cancelamento';
   return undefined;
-}
-
-/** Mensagem legada: sem versão gravada, confere o tipo pela situação da consulta e o horário gravado. */
-export function avisoConsultaLegadoVigente(
-  payload: Record<string, unknown>,
-  consulta: ConsultaDoAviso | null | undefined,
-  pacienteId: string | null | undefined
-): boolean {
-  const tipo = tipoAvisoConsultaLegado(payload);
-  if (!tipo || !consulta || !pacienteId || consulta.pacienteId !== pacienteId) return false;
-  if (tipo === 'agendamento' ? consultaEncerrada(consulta.status) : consulta.status !== 'cancelada') return false;
-  return payload.consultaInicioEm === consulta.inicioEm.toISOString() &&
-    payload.consultaFimEm === consulta.fimEm.toISOString();
-}
-
-export function chaveAvisoSubstituto(mensagemId: string, versao: string): string {
-  return `${PREFIXO_CHAVE_AVISO_SUBSTITUTO}:${mensagemId}:${versao}`;
 }

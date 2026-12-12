@@ -11,6 +11,10 @@ import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { ServicoAgenda } from './servico-agenda';
 import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
+import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
+
+type DecisaoConferencia = { decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada'; mensagemId: string };
+const REVISAO_TEMPLATE_EMAIL = revisaoTemplateMensagem({ id: 'template-email', canal: 'email', conteudo: {} } as never);
 
 const usuarioColaborador: UsuarioAutenticado = {
   usuarioId: 'usuario-colaborador-1',
@@ -197,7 +201,9 @@ function criarServico(dados: Record<string, unknown> = {}) {
       id: entrada.canalId === 'canal-email' ? 'mensagem-email' : 'mensagem-whatsapp'
     })),
     publicarEventoNotificacao: jest.fn(async () => undefined),
-    conferirMensagemParaRepublicar: jest.fn(async (..._args: unknown[]): Promise<'republicar' | 'substituir' | 'em_envio'> => 'republicar')
+    conferirMensagemParaRepublicar: jest.fn(async (..._args: unknown[]): Promise<DecisaoConferencia> => ({
+      decisao: 'republicar', mensagemId: String(_args[1])
+    }))
   };
   const servicoConexao = {
     obterConexaoAtiva: jest.fn(async () => (dados.credenciaisGoogle as unknown) ?? undefined)
@@ -1485,12 +1491,13 @@ describe('ServicoAgenda', () => {
 
         it('aviso persistido com outro horário: não republica o id antigo e envia o conteúdo atual', async () => {
           const montado = cenario('ACTIVE', remarcada());
-          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce('substituir');
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', {
             consultaId: 'consulta-1',
             avisoConsulta: 'agendamento',
-            versaoAviso: versaoAvisoConsulta(montado.consulta as never, 'agendamento')
+            versaoAviso: versaoAvisoConsulta(montado.consulta as never, 'agendamento'),
+            revisaoTemplate: REVISAO_TEMPLATE_EMAIL
           });
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
@@ -1534,7 +1541,7 @@ describe('ServicoAgenda', () => {
 
         it('R4-691-22: link trocado com horários iguais muda a versão conferida e o aviso novo leva o link atual', async () => {
           const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
-          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce('substituir');
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           const [, , esperado] = montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls[0] as unknown as [string, string, Record<string, string>];
           const anterior = versaoAvisoConsulta(comLink('https://sala.exemplo.test/sala-a') as never, 'agendamento');
@@ -1561,21 +1568,57 @@ describe('ServicoAgenda', () => {
           const chaves: unknown[] = [];
           for (let rodada = 0; rodada < 2; rodada += 1) {
             const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
-            montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce('substituir');
+            montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { chaveIdempotencia?: string };
             chaves.push(entrada.chaveIdempotencia);
           }
-          const versao = versaoAvisoConsulta(comLink('https://sala.exemplo.test/sala-b') as never, 'agendamento');
-          expect(chaves).toEqual([
-            `agenda-aviso-substituto:mensagem-antiga:${versao}`,
-            `agenda-aviso-substituto:mensagem-antiga:${versao}`
-          ]);
+          // R4-691-25: a chave depende só do id substituído; nenhum hash derivado da consulta fica em claro.
+          expect(chaves).toEqual(['mensagem-substituta:mensagem-antiga', 'mensagem-substituta:mensagem-antiga']);
+          expect(String(chaves[0])).not.toMatch(/[0-9a-f]{64}/);
+        });
+
+        it('R4-691-24: a cadeia devolve o substituto vigente, que é republicado em vez de criar outro', async () => {
+          const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'republicar', mensagemId: 'mensagem-substituta-1' });
+          const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-substituta-1');
+          expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
+            .toEqual({ status: 'pendente', mensagemId: 'mensagem-substituta-1' });
+        });
+
+        it('R4-691-24: substituto obsoleto na cadeia gera o próximo com a chave do último elo', async () => {
+          const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-substituta-1' });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { chaveIdempotencia?: string };
+          expect(entrada.chaveIdempotencia).toBe('mensagem-substituta:mensagem-substituta-1');
+        });
+
+        it('R4-691-24: aviso já enviado com o conteúdo atual não é reenviado', async () => {
+          const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'enviada', mensagemId: 'mensagem-antiga' });
+          const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+          expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
+            .toEqual({ status: 'enviado', mensagemId: 'mensagem-antiga' });
+        });
+
+        it('R4-691-26: o aviso grava a revisão do template usado e a conferência exige a do template atual', async () => {
+          const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          const [, , esperado] = montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls[0] as unknown as [string, string, Record<string, string>];
+          expect(esperado.revisaoTemplate).toBe(REVISAO_TEMPLATE_EMAIL);
+          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+          expect(entrada.payload.revisaoTemplate).toBe(REVISAO_TEMPLATE_EMAIL);
         });
 
         it('R4-691-21: aviso antigo em envio pelo worker não gera outro; fica para nova conferência', async () => {
           const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
-          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce('em_envio');
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'em_envio', mensagemId: 'mensagem-antiga' });
           const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
