@@ -1806,10 +1806,10 @@ export class ServicoAgenda {
         if (decisao === 'enviada') return { status: 'enviado', mensagemId };
         if (decisao === 'republicar') {
           // O pendente gravado continua valendo e ainda aguarda o worker: não publica de novo nem regrava.
-          // R4-691-32: se a mensagem falhou (tentativas esgotadas), a publicação retoma o job retido.
+          // R4-691-32/33: reprocessamento explícito; a mensagem em falha final tem o job retido retomado.
           if (mensagemId === pendenteGravado && situacao !== 'falhou') return null;
           try {
-            await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
+            await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagemId);
             return { status: 'pendente', mensagemId };
           } catch (erro) {
             return {

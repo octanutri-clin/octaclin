@@ -210,11 +210,17 @@ function criarServico(dados: Record<string, unknown> = {}) {
     dispararMensagemSistema: jest.fn(async (_tenantId: string, entrada: { canalId: string }) => ({
       id: entrada.canalId === 'canal-email' ? 'mensagem-email' : 'mensagem-whatsapp'
     })),
-    publicarEventoNotificacao: jest.fn(async () => undefined),
+    publicarEventoNotificacao: jest.fn(async (..._args: unknown[]): Promise<void> => undefined),
+    // R4-691-33: a retomada explícita registra a chamada em publicarEventoNotificacao, para que as asserções
+    // positivas e negativas sobre o que foi publicado continuem valendo; o método usado é conferido à parte.
+    retomarEventoNotificacao: jest.fn(async (..._args: unknown[]): Promise<void> => undefined),
     conferirMensagemParaRepublicar: jest.fn(async (..._args: unknown[]): Promise<DecisaoConferencia> => ({
       decisao: 'republicar', mensagemId: String(_args[1])
     }))
   };
+  comunicacoes.retomarEventoNotificacao.mockImplementation((...args: unknown[]) =>
+    comunicacoes.publicarEventoNotificacao(...args)
+  );
   const servicoConexao = {
     obterConexaoAtiva: jest.fn(async () => (dados.credenciaisGoogle as unknown) ?? undefined)
   };
@@ -886,6 +892,8 @@ describe('ServicoAgenda', () => {
     );
     expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email');
     expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-whatsapp');
+    // R4-691-33: o aviso do agendamento usa a publicação idempotente; só o reprocessamento retoma job retido.
+    expect(comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
     expect(consulta.googleEventId).toBe('event-1');
     expect(consulta.notificacoes.email).toEqual(expect.objectContaining({ status: 'pendente' }));
     expect(consulta.notificacoes.whatsapp).toEqual(expect.objectContaining({ status: 'pendente' }));
@@ -1871,6 +1879,8 @@ describe('ServicoAgenda', () => {
             .mockResolvedValueOnce({ decisao: 'republicar', mensagemId: 'mensagem-antiga', situacao: 'falhou' });
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+          // R4-691-33: o reprocessamento é a intenção explícita que retoma o job retido.
+          expect(montado.comunicacoes.retomarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
           expect(ultimoEmail(montado)).toEqual(pendenteT1);
         });
@@ -1879,7 +1889,7 @@ describe('ServicoAgenda', () => {
           const montado = cenario('ACTIVE', com(pendenteT1));
           montado.comunicacoes.conferirMensagemParaRepublicar
             .mockResolvedValueOnce({ decisao: 'republicar', mensagemId: 'mensagem-antiga', situacao: 'falhou' });
-          montado.comunicacoes.publicarEventoNotificacao.mockRejectedValueOnce(new Error('fila indisponivel'));
+          montado.comunicacoes.retomarEventoNotificacao.mockRejectedValueOnce(new Error('fila indisponivel'));
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(ultimoEmail(montado)).toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
         });

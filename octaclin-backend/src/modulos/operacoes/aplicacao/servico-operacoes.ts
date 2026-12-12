@@ -1187,7 +1187,7 @@ export class ServicoOperacoes {
       mensagem.erro = undefined;
       mensagem.enviadoEm = undefined;
       await repositorio.save(mensagem);
-      await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id);
+      await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagem.id);
 
       const canal = mensagem.canalId
         ? await gerenciador.getRepository(CanalNotificacaoOrm).findOne({ where: { id: mensagem.canalId, tenantId } })

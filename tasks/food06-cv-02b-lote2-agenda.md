@@ -242,6 +242,21 @@ cancelamento do Professional travava consulta → ficha.
     aguardando não é duplicado nem reiniciado; retomada concorrente que já tirou o job do estado final não falha.
     O worker só reivindica `pendente`/`falhou`, então retomar o job de uma mensagem enviada não reenvia. Isso
     também vale para a republicação do `falhou` e para o reprocessamento da central, que tinham a mesma lacuna.
+- **Publicação automática e retomada explícita (R4-691-33 e R4-691-34).** A retomada do job retido da R4-691-32
+  valia para todos os chamadores, inclusive a outbox: um provedor que falha rápido esgotava as três tentativas
+  antes da rodada de outbox, e a outbox reiniciava o orçamento sem reprocessamento explícito. E a retenção podia
+  remover o job durante a publicação, que retornava sucesso sem enfileirar. Agora:
+  - `publicarEventoNotificacao` (outbox, criação de aviso, automações, lembretes, documentos, disparo manual) é
+    idempotente: job em qualquer estado conhecido, inclusive retido em `failed`/`completed`, não é duplicado nem
+    reiniciado, como o `add` anterior à R4-691-32;
+  - `retomarEventoNotificacao` é a intenção explícita: só a republicação do reprocessamento da agenda e o
+    reprocessamento da central a chamam. Ela retoma o job retido com as tentativas zeradas;
+  - nos dois: estado `unknown` (job removido entre `getJob` e `getState`, ou entre `getState` e `retry`) conta
+    como ausência e recebe `add` pelo mesmo id; o retorno só acontece quando um estado conhecido prova que o job
+    está na fila ou foi retomado por outra chamada; até 3 voltas e depois erro, nunca sucesso falso. Erro no
+    `retry` com o job ainda no mesmo estado final propaga, e a mensagem continua reprocessável;
+  - prova com BullMQ 6.7.12 e Redis real (`servico-comunicacoes.fila.redis.integracao.spec.ts`, no
+    `test:abuso:redis-real` do CI).
 - **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
   existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
@@ -307,6 +322,20 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da décima quarta re-revisão R4 da #691 (2026-12-12, R4-691-33 e 34)
+
+- Testes vistos falhando antes da correção, com fila simulada (5): publicação automática com job retido em
+  `failed` e em `completed` não retoma; `unknown` entre `getJob` e `getState` recebe `add`; remoção entre
+  `getState` e `retry` volta ao `add`; corrida persistente termina em erro. Chamadores (3): agenda e central
+  usam a retomada explícita.
+- Redis real local (redis-server 7, BullMQ 6.7.12, `REDIS_PROVA_REAL=true`): a suíte nova falhou em 3 de 6 casos
+  com o código anterior (publicação automática retomando o job esgotado; remoção entre `getJob` e `getState`;
+  remoção entre `getState` e `retry`) e passa 6/6 com a correção. `test:abuso:redis-real`: 8/8.
+- Agenda, operações e comunicações: 607/607. `tsc --noEmit` PASS.
+- Backend completo: 6221 PASS, 0 FAIL, 458 skipped (inclui os 6 de Redis real, que só rodam com a variável).
+  `build` PASS. `test:redacao-auditoria` 24/24. `audit:migracoes-fora-de-banda` PASS (sem migration).
+  PostgreSQL local: SKIPPED (sem Docker).
 
 ### Correções da décima terceira re-revisão R4 da #691 (2026-12-12, R4-691-32)
 

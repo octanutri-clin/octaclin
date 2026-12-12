@@ -105,9 +105,14 @@ function criarServico(dados: Record<string, unknown>) {
       operacao(gerenciador)
     )
   };
+  // O add registra o job em 'waiting', como o BullMQ: a publicação confere o estado depois de enfileirar.
+  const jobsNaFila = new Map<string, { getState: () => Promise<string> }>();
   const fila = {
-    add: jest.fn(async () => undefined),
-    getJob: jest.fn(async (_jobId: string): Promise<unknown> => undefined)
+    add: jest.fn(async (_nome: string, _dados: unknown, opcoes?: { jobId?: string }) => {
+      if (opcoes?.jobId) jobsNaFila.set(opcoes.jobId, { getState: async () => 'waiting' });
+      return undefined;
+    }),
+    getJob: jest.fn(async (jobId: string): Promise<unknown> => jobsNaFila.get(jobId))
   };
 
   const criptografia = {
@@ -469,52 +474,101 @@ describe('ServicoComunicacoes', () => {
     );
   });
 
-  describe('R4-691-32: publicar retoma o job retido com o mesmo id', () => {
+  describe('R4-691-32/33/34: publicar com o job retido ou removido', () => {
     const jobNoEstado = (estado: string, retry = jest.fn(async () => undefined)) => ({
       getState: jest.fn(async () => estado),
       retry
     });
+    const comRedis = () => {
+      const criado = criarServico({});
+      process.env.REDIS_URL = 'rediss://default:senha@redis.example.com:6379';
+      return criado;
+    };
 
     for (const estado of ['failed', 'completed']) {
-      it(`job retido em ${estado}: volta para a fila com as tentativas zeradas, sem add`, async () => {
-        const { servico, fila } = criarServico({});
-        process.env.REDIS_URL = 'rediss://default:senha@redis.example.com:6379';
+      it(`R4-691-33: publicação automática com job retido em ${estado} é idempotente (sem retry nem add)`, async () => {
+        const { servico, fila } = comRedis();
         const job = jobNoEstado(estado);
-        fila.getJob.mockResolvedValueOnce(job);
+        fila.getJob.mockResolvedValue(job);
         await servico.publicarEventoNotificacao('tenant-1', 'mensagem-1');
+        expect(job.retry).not.toHaveBeenCalled();
+        expect(fila.add).not.toHaveBeenCalled();
+      });
+
+      it(`reprocessamento explícito com job retido em ${estado}: volta para a fila com as tentativas zeradas`, async () => {
+        const { servico, fila } = comRedis();
+        const job = jobNoEstado(estado);
+        fila.getJob.mockResolvedValue(job);
+        await servico.retomarEventoNotificacao('tenant-1', 'mensagem-1');
         expect(fila.getJob).toHaveBeenCalledWith('mensagem-mensagem-1');
         expect(job.retry).toHaveBeenCalledWith(estado, { resetAttemptsMade: true, resetAttemptsStarted: true });
         expect(fila.add).not.toHaveBeenCalled();
       });
     }
 
-    it('job ainda ativo, atrasado ou aguardando: não duplica nem reinicia', async () => {
-      for (const estado of ['active', 'delayed', 'waiting']) {
-        const { servico, fila } = criarServico({});
-        process.env.REDIS_URL = 'rediss://default:senha@redis.example.com:6379';
-        const job = jobNoEstado(estado);
-        fila.getJob.mockResolvedValueOnce(job);
-        await servico.publicarEventoNotificacao('tenant-1', 'mensagem-1');
-        expect(job.retry).not.toHaveBeenCalled();
-        expect(fila.add).not.toHaveBeenCalled();
+    it('job ainda ativo, atrasado ou aguardando: não duplica nem reinicia, com ou sem reprocessamento', async () => {
+      for (const estado of ['active', 'delayed', 'waiting', 'prioritized', 'waiting-children']) {
+        for (const metodo of ['publicarEventoNotificacao', 'retomarEventoNotificacao'] as const) {
+          const { servico, fila } = comRedis();
+          const job = jobNoEstado(estado);
+          fila.getJob.mockResolvedValue(job);
+          await servico[metodo]('tenant-1', 'mensagem-1');
+          expect(job.retry).not.toHaveBeenCalled();
+          expect(fila.add).not.toHaveBeenCalled();
+        }
       }
     });
 
-    it('retomada concorrente: se outro já tirou o job de failed, não falha', async () => {
-      const { servico, fila } = criarServico({});
-      process.env.REDIS_URL = 'rediss://default:senha@redis.example.com:6379';
-      const job = jobNoEstado('failed', jest.fn(async () => { throw new Error('Job is not in the failed state'); }));
-      job.getState.mockResolvedValueOnce('failed').mockResolvedValueOnce('waiting');
+    it('R4-691-34: job removido entre getJob e getState (unknown) é tratado como ausente e recebe add', async () => {
+      for (const metodo of ['publicarEventoNotificacao', 'retomarEventoNotificacao'] as const) {
+        const { servico, fila } = comRedis();
+        const job = jobNoEstado('unknown');
+        fila.getJob.mockResolvedValueOnce(job);
+        await servico[metodo]('tenant-1', 'mensagem-1');
+        expect(job.retry).not.toHaveBeenCalled();
+        expect(fila.add).toHaveBeenCalledWith(
+          'enviar',
+          { tenantId: 'tenant-1', mensagemId: 'mensagem-1' },
+          expect.objectContaining({ jobId: 'mensagem-mensagem-1', attempts: 3 })
+        );
+      }
+    });
+
+    it('R4-691-34: retenção remove o job entre getState e retry: volta ao add pelo mesmo id', async () => {
+      const { servico, fila } = comRedis();
+      const job = jobNoEstado('failed', jest.fn(async () => { throw new Error('Missing key for job mensagem-mensagem-1'); }));
+      job.getState.mockResolvedValueOnce('failed').mockResolvedValue('unknown');
       fila.getJob.mockResolvedValueOnce(job);
-      await expect(servico.publicarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBeUndefined();
+      await servico.retomarEventoNotificacao('tenant-1', 'mensagem-1');
+      expect(fila.add).toHaveBeenCalledWith(
+        'enviar',
+        { tenantId: 'tenant-1', mensagemId: 'mensagem-1' },
+        expect.objectContaining({ jobId: 'mensagem-mensagem-1' })
+      );
+    });
+
+    it('retomada concorrente: só aceita quando um estado conhecido prova que o job voltou à fila', async () => {
+      const { servico, fila } = comRedis();
+      const job = jobNoEstado('failed', jest.fn(async () => { throw new Error('Job is not in the failed state'); }));
+      job.getState.mockResolvedValueOnce('failed').mockResolvedValue('waiting');
+      fila.getJob.mockResolvedValue(job);
+      await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBeUndefined();
+      expect(fila.add).not.toHaveBeenCalled();
     });
 
     it('retomada que falha com o job ainda em failed propaga o erro', async () => {
-      const { servico, fila } = criarServico({});
-      process.env.REDIS_URL = 'rediss://default:senha@redis.example.com:6379';
+      const { servico, fila } = comRedis();
       const job = jobNoEstado('failed', jest.fn(async () => { throw new Error('redis indisponivel'); }));
-      fila.getJob.mockResolvedValueOnce(job);
-      await expect(servico.publicarEventoNotificacao('tenant-1', 'mensagem-1')).rejects.toThrow('redis indisponivel');
+      fila.getJob.mockResolvedValue(job);
+      await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).rejects.toThrow('redis indisponivel');
+      expect(fila.add).not.toHaveBeenCalled();
+    });
+
+    it('corrida que não se resolve em poucas voltas termina em erro, sem sucesso falso', async () => {
+      const { servico, fila } = comRedis();
+      const job = jobNoEstado('unknown');
+      fila.getJob.mockResolvedValue(job);
+      await expect(servico.publicarEventoNotificacao('tenant-1', 'mensagem-1')).rejects.toThrow();
     });
   });
 

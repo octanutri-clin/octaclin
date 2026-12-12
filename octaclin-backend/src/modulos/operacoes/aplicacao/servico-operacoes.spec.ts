@@ -275,7 +275,8 @@ function criarServico(
   };
 
   const comunicacoes = {
-    publicarEventoNotificacao: jest.fn(async () => undefined)
+    publicarEventoNotificacao: jest.fn(async () => undefined),
+    retomarEventoNotificacao: jest.fn(async () => undefined)
   };
   const googleCalendar = {
     criarEvento: jest.fn(async () => ({
@@ -644,7 +645,9 @@ describe('ServicoOperacoes', () => {
     expect(repositorios.mensagens.save).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'mensagem-email-1', status: 'pendente', erro: undefined, enviadoEm: undefined })
     );
-    expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email-1');
+    // R4-691-33: reprocessamento explícito retoma o job retido; a publicação automática não.
+    expect(comunicacoes.retomarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email-1');
+    expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
   });
 
   it('deve reprocessar falha de Google Calendar pela central de comunicacao', async () => {

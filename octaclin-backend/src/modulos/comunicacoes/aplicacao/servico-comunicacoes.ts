@@ -50,6 +50,8 @@ export type DecisaoConferenciaMensagem = {
   situacao?: 'pendente' | 'falhou';
 };
 const LIMITE_CADEIA_SUBSTITUTOS = 20;
+// R4-691-34: voltas de getJob/getState para confirmar o job na fila diante da retenção concorrente.
+const LIMITE_VOLTAS_PUBLICACAO = 3;
 
 const CONSTRAINT_IDEMPOTENCIA_MENSAGEM = 'uq_mensagens_notificacao_tenant_chave_idempotencia';
 export const EVENTO_TEMPLATE_AUTOMACAO = 'automacao.regra.template';
@@ -956,39 +958,70 @@ export class ServicoComunicacoes {
   }
 
   /**
-   * O jobId é estável por mensagem. R4-691-32: com o job retido em `failed` ou `completed` (retenção da fila),
-   * um `add` com o mesmo id seria ignorado e a mensagem nunca sairia; o job retido volta para a fila com as
-   * tentativas zeradas. Job ainda ativo, atrasado ou aguardando não é duplicado nem reiniciado. O worker só
-   * reivindica mensagem `pendente`/`falhou`, então retomar um job de mensagem já enviada não reenvia.
+   * Publicação automática (outbox, criação de aviso, automações, lembretes, documentos). O jobId é estável por
+   * mensagem e a publicação é idempotente: job existente em qualquer estado conhecido, inclusive retido em
+   * `failed`/`completed`, não é duplicado nem reiniciado (R4-691-33). Job removido pela retenção (estado
+   * `unknown`) conta como ausente e recebe `add` pelo mesmo id (R4-691-34).
    */
   async publicarEventoNotificacao(tenantId: string, mensagemId: string): Promise<void> {
+    await this.enfileirarNotificacao(tenantId, mensagemId, false);
+  }
+
+  /**
+   * Reprocessamento explícito (agenda e central). R4-691-32: além do que a publicação faz, um job retido em
+   * `failed`/`completed` volta para a fila com as tentativas zeradas. Só fluxos que decidiram reenviar chamam
+   * este método; o worker só reivindica mensagem `pendente`/`falhou`.
+   */
+  async retomarEventoNotificacao(tenantId: string, mensagemId: string): Promise<void> {
+    await this.enfileirarNotificacao(tenantId, mensagemId, true);
+  }
+
+  /**
+   * R4-691-34: só retorna quando um estado conhecido prova que o job está na fila (ou foi retomado por outra
+   * chamada). A ausência no meio da operação volta ao `add`; se a corrida persistir, lança erro em vez de
+   * sucesso falso, e a mensagem continua reprocessável.
+   */
+  private async enfileirarNotificacao(tenantId: string, mensagemId: string, retomarEncerrado: boolean) {
     if (!redisConfigurado()) return;
 
     const jobId = `mensagem-${mensagemId}`;
-    const existente = await this.filaNotificacoes.getJob(jobId);
-    if (existente) {
-      const estado = await existente.getState();
-      if (estado !== 'failed' && estado !== 'completed') return;
-      try {
-        await existente.retry(estado, { resetAttemptsMade: true, resetAttemptsStarted: true });
-      } catch (erro) {
-        // Outra retomada concorrente já tirou o job do estado final: nada a fazer.
-        if ((await existente.getState()) === estado) throw erro;
-      }
-      return;
-    }
+    let adicionado = false;
+    let ultimoErro: unknown;
+    for (let volta = 0; volta <= LIMITE_VOLTAS_PUBLICACAO; volta++) {
+      const job = await this.filaNotificacoes.getJob(jobId);
+      const estado = job ? await job.getState() : 'unknown';
 
-    await this.filaNotificacoes.add(
-      'enviar',
-      { tenantId, mensagemId },
-      {
-        jobId,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-        removeOnComplete: 1000,
-        removeOnFail: 5000
+      if (estado === 'unknown') {
+        if (volta === LIMITE_VOLTAS_PUBLICACAO) break;
+        await this.filaNotificacoes.add(
+          'enviar',
+          { tenantId, mensagemId },
+          {
+            jobId,
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 5000 },
+            removeOnComplete: 1000,
+            removeOnFail: 5000
+          }
+        );
+        adicionado = true;
+        continue;
       }
-    );
+      // Estado conhecido depois do add: o job está na fila (ou já foi processado por ela).
+      if (adicionado || !job) return;
+      if (estado !== 'failed' && estado !== 'completed') return;
+      if (!retomarEncerrado) return;
+
+      try {
+        await job.retry(estado, { resetAttemptsMade: true, resetAttemptsStarted: true });
+        return;
+      } catch (erro) {
+        // Ainda no mesmo estado final: a falha é real. Outro estado é reconferido na próxima volta.
+        if ((await job.getState()) === estado) throw erro;
+        ultimoErro = erro;
+      }
+    }
+    throw ultimoErro instanceof Error ? ultimoErro : new Error('Notificacao nao confirmada na fila.');
   }
 
   private mensagemPertenceAoContatoWhatsapp(mensagem: MensagemNotificacaoOrm, contatoNormalizado: string) {
