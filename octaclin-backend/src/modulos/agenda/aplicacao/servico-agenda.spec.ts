@@ -1815,6 +1815,52 @@ describe('ServicoAgenda', () => {
           });
         }
 
+        describe('R4-691-35: só o reprocessamento explícito retoma o job de aviso em falha', () => {
+          const comFalhaFinal = (montado: ReturnType<typeof cenario>) =>
+            montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+              String(args[1]) === 'mensagem-antiga'
+                ? { decisao: 'republicar', mensagemId: 'mensagem-antiga', situacao: 'falhou' }
+                : { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' }
+            ));
+
+          for (const gravado of [
+            { status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' },
+            { status: 'pendente', mensagemId: 'mensagem-antiga' }
+          ]) {
+            it(`cancelamento repetido com aviso ${gravado.status} e mensagem em falha final: não retoma o job`, async () => {
+              const montado = cenario('ACTIVE', consultaFixture({
+                status: 'cancelada',
+                notificacoes: {
+                  cancelamentoEmail: gravado,
+                  cancelamentoWhatsapp: { status: 'pendente', mensagemId: 'mensagem-whatsapp' }
+                }
+              }));
+              comFalhaFinal(montado);
+              await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+              expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
+              expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+              // O canal fica (ou continua) em falha, reprocessável pela ação explícita; nunca "pendente" sem fila.
+              const atual = ultimoGravado(montado, 'cancelamentoEmail') ?? gravado;
+              expect(atual).toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
+            });
+          }
+
+          it('controle: reprocessarIntegracoes do cancelamento retoma o job em falha', async () => {
+            const montado = cenario('ACTIVE', falha('cancelada', 'cancelamentoEmail', 'cancelamentoWhatsapp'));
+            comFalhaFinal(montado);
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(montado.comunicacoes.retomarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+            expect(ultimoGravado(montado, 'cancelamentoEmail')).toEqual({ status: 'pendente', mensagemId: 'mensagem-antiga' });
+          });
+
+          it('cancelamento repetido com mensagem ainda pendente: publicação idempotente, sem retomada', async () => {
+            const montado = cenario('ACTIVE', falha('cancelada', 'cancelamentoEmail', 'cancelamentoWhatsapp'));
+            await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+            expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
+            expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+          });
+        });
+
         it('aviso novo do cancelamento: template editado depois da criação não grava o pendente de T1', async () => {
           const montado = cenario('ACTIVE');
           montado.comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {

@@ -80,6 +80,9 @@ interface ResultadoAvisosReprocessados {
   canais: Partial<Record<CanalAvisoAgenda, ResultadoNotificacaoAgenda | null>>;
   templates?: Partial<Record<CanalAvisoAgenda, TemplateDoAviso>>;
 }
+/** R4-691-35: só o reprocessamento explícito (reprocessarIntegracoes) pode retomar job de aviso esgotado. */
+type IntencaoPublicacaoAviso = 'reprocessamento' | 'automatica';
+
 interface NotificacoesReprocessadas {
   email: ResultadoNotificacaoAgenda | null;
   whatsapp: ResultadoNotificacaoAgenda | null;
@@ -822,6 +825,7 @@ export class ServicoAgenda {
           this.contextoDeConsultaExistente(atual, cancelamento),
           cancelamento ? EVENTO_CONSULTA_CANCELADA : EVENTO_CONSULTA_AGENDADA,
           anteriores,
+          'reprocessamento',
           podeDespachar
         )
       : { email: null, whatsapp: null, templates: {} };
@@ -1290,6 +1294,8 @@ export class ServicoAgenda {
       contexto,
       EVENTO_CONSULTA_CANCELADA,
       { email: atuais.cancelamentoEmail, whatsapp: atuais.cancelamentoWhatsapp },
+      // R4-691-35: o cancelamento (inclusive repetido) não é reprocessamento explícito.
+      'automatica',
       () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId)
     );
     const { consulta: gravada } = await this.persistirResultadoIntegracoes(tenantId, consulta.id, google, {}, {
@@ -1732,6 +1738,7 @@ export class ServicoAgenda {
     contexto: ContextoConsultaCriada,
     evento: string,
     atuais: { email?: ResultadoNotificacaoAgenda; whatsapp?: ResultadoNotificacaoAgenda },
+    intencao: IntencaoPublicacaoAviso,
     podeDespachar?: () => Promise<boolean>
   ): Promise<NotificacoesReprocessadas> {
     const [canais, templates] = await Promise.all([
@@ -1748,6 +1755,7 @@ export class ServicoAgenda {
         templates,
         evento,
         atuais.email,
+        intencao,
         podeDespachar
       ),
       whatsapp: await this.reprocessarNotificacao(
@@ -1758,6 +1766,7 @@ export class ServicoAgenda {
         templates,
         evento,
         atuais.whatsapp,
+        intencao,
         podeDespachar
       )
     };
@@ -1770,7 +1779,8 @@ export class ServicoAgenda {
     canais: CanalNotificacaoOrm[],
     templates: TemplateMensagemOrm[],
     evento: string,
-    atual?: ResultadoNotificacaoAgenda,
+    atual: ResultadoNotificacaoAgenda | undefined,
+    intencao: IntencaoPublicacaoAviso,
     podeDespachar?: () => Promise<boolean>
   ): Promise<ResultadoNotificacaoAgenda | null> {
     // R4-691-31: resultado só preservado (já enviado ou ignorado em definitivo) não volta como resultado novo:
@@ -1806,10 +1816,18 @@ export class ServicoAgenda {
         if (decisao === 'enviada') return { status: 'enviado', mensagemId };
         if (decisao === 'republicar') {
           // O pendente gravado continua valendo e ainda aguarda o worker: não publica de novo nem regrava.
-          // R4-691-32/33: reprocessamento explícito; a mensagem em falha final tem o job retido retomado.
           if (mensagemId === pendenteGravado && situacao !== 'falhou') return null;
+          const explicito = intencao === 'reprocessamento';
+          // R4-691-35: fora do reprocessamento explícito, mensagem em falha final não volta à fila (evita nova
+          // tentativa externa após falha ambígua); o canal fica em falha, reprocessável pela ação explícita.
+          if (situacao === 'falhou' && !explicito) {
+            if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
+            return { status: 'falhou', mensagemId, erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
+          }
           try {
-            await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagemId);
+            // R4-691-32/33: só o reprocessamento explícito retoma o job retido; o resto publica de forma idempotente.
+            if (explicito) await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagemId);
+            else await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
             return { status: 'pendente', mensagemId };
           } catch (erro) {
             return {

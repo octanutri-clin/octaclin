@@ -257,6 +257,13 @@ cancelamento do Professional travava consulta → ficha.
     `retry` com o job ainda no mesmo estado final propaga, e a mensagem continua reprocessável;
   - prova com BullMQ 6.7.12 e Redis real (`servico-comunicacoes.fila.redis.integracao.spec.ts`, no
     `test:abuso:redis-real` do CI).
+- **Intenção propagada na agenda (R4-691-35).** O laço de `reprocessarNotificacao` é compartilhado pelo
+  reprocessamento explícito e pelo aviso de cancelamento (inclusive o cancelamento idempotente repetido). Agora
+  ele recebe a intenção (`reprocessamento` ou `automatica`):
+  - `reprocessarIntegracoes` passa `reprocessamento`: retoma o job retido (`retomarEventoNotificacao`);
+  - o aviso de cancelamento passa `automatica`: publica de forma idempotente (`publicarEventoNotificacao`), e
+    mensagem em falha final não volta à fila. O canal fica em `falhou` (preservado se já estava assim com o mesmo
+    id), reprocessável pela ação explícita, e nunca aparece como `pendente` sem job.
 - **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
   existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
@@ -322,6 +329,17 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da décima quinta re-revisão R4 da #691 (2026-12-12, R4-691-35)
+
+- Testes vistos falhando antes da correção (3): cancelamento repetido de consulta já cancelada com aviso
+  `falhou` e com aviso `pendente`, mensagem em falha final, não retoma o job e mantém o canal em `falhou`;
+  cancelamento repetido com mensagem ainda pendente usa a publicação idempotente. O controle
+  (`reprocessarIntegracoes` do cancelamento retoma o job em falha) já passava.
+- Agenda, operações e comunicações: 611/611 (6 de Redis real skipped sem a variável). `tsc --noEmit` PASS.
+- Backend completo: 6225 PASS, 0 FAIL, 458 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker). Comunicações sem
+  mudança nesta rodada; a suíte de Redis real roda no CI.
 
 ### Correções da décima quarta re-revisão R4 da #691 (2026-12-12, R4-691-33 e 34)
 
