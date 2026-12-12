@@ -5,6 +5,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
+import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
 import { WebhookAssinaturaOrm } from '../../integracoes/infraestrutura/webhook-assinatura.orm';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
@@ -139,7 +140,19 @@ function criarServico(dados: Record<string, unknown> = {}) {
   if (dados.paciente === undefined && dados.pacientes === undefined) {
     dados.pacientes = [{ id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' }];
   }
+  const templatesIniciais = (dados.templates as Array<Record<string, unknown>> | undefined) ?? [
+    { id: 'template-email', canal: 'email', aprovado: true, nome: 'Agendamento email', conteudo: {} },
+    { id: 'template-whatsapp', canal: 'whatsapp', aprovado: true, nome: 'Agendamento WhatsApp', conteudo: {} }
+  ];
+  // R4-691-30: estado do template "no banco", relido sob lock na gravação do resultado. Editar aqui simula a
+  // edição concorrente; a lista entregue a listarTemplates continua sendo a lida antes.
+  const templatesBanco = templatesIniciais.map((template) => ({ ...template }));
   const repositorios = {
+    template: {
+      findOne: jest.fn(async (criterios?: { where?: Record<string, unknown> }) =>
+        templatesBanco.find((template) => template.id === criterios?.where?.id) ?? null
+      )
+    },
     consulta: criarRepositorioFake('consulta', dados),
     paciente: criarRepositorioFake('paciente', dados),
     profissional: criarRepositorioFake('profissional', dados),
@@ -167,6 +180,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
       if (entidade.name === 'AgendaBloqueioManualOrm') return repositorios.bloqueioManual;
       if (entidade === AgendaRecorrenciaOrm) return repositorios.recorrencia;
       if (entidade === WebhookAssinaturaOrm) return { find: jest.fn(async () => []) };
+      if (entidade === TemplateMensagemOrm) return repositorios.template;
       throw new Error(`Repositorio nao mapeado: ${entidade.name}`);
     })
   };
@@ -191,12 +205,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
         { id: 'canal-whatsapp', tipo: 'whatsapp', ativo: true, nome: 'WhatsApp' }
       ])
     ]),
-    listarTemplates: jest.fn(async () => [
-      ...((dados.templates as Array<Record<string, unknown>> | undefined) ?? [
-        { id: 'template-email', canal: 'email', aprovado: true, nome: 'Agendamento email', conteudo: {} },
-        { id: 'template-whatsapp', canal: 'whatsapp', aprovado: true, nome: 'Agendamento WhatsApp', conteudo: {} }
-      ])
-    ]),
+    listarTemplates: jest.fn(async () => templatesIniciais.map((template) => ({ ...template }))),
     dispararMensagemSistema: jest.fn(async (_tenantId: string, entrada: { canalId: string }) => ({
       id: entrada.canalId === 'canal-email' ? 'mensagem-email' : 'mensagem-whatsapp'
     })),
@@ -210,6 +219,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
   };
 
   return {
+    templatesBanco,
     servico: new ServicoAgenda(
       executorTenant as never,
       criptografia,
@@ -1707,6 +1717,92 @@ describe('ServicoAgenda', () => {
           expect(montado.comunicacoes.conferirMensagemParaRepublicar)
             .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email');
           expect(ultimoEmailGravado(montado)).toEqual({ status: 'pendente', mensagemId: 'mensagem-antiga' });
+        });
+      });
+
+      describe('R4-691-30: template editado entre a conferência e a gravação do resultado', () => {
+        const falha = (status: string, chave: 'email' | 'cancelamentoEmail', outro: 'whatsapp' | 'cancelamentoWhatsapp') =>
+          consultaFixture({
+            status,
+            notificacoes: {
+              [chave]: { status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' },
+              [outro]: { status: 'pendente', mensagemId: 'mensagem-whatsapp' }
+            }
+          });
+        const ultimoGravado = (montado: ReturnType<typeof cenario>, chave: string) => {
+          const chamadas = montado.repositorios.consulta.save.mock.calls;
+          return ((chamadas[chamadas.length - 1][0] as { notificacoes?: Record<string, unknown> }).notificacoes ?? {})[chave];
+        };
+        const editarTemplate = (montado: ReturnType<typeof cenario>) => {
+          const template = montado.templatesBanco.find((item) => item.id === 'template-email');
+          if (template) template.conteudo = { assunto: 'Texto revisado' };
+        };
+        const resultadoT2 = { status: 'pendente', mensagemId: 'mensagem-t2' };
+
+        for (const [rotulo, status, chave, outro] of [
+          ['agendamento', 'reagendada', 'email', 'whatsapp'],
+          ['cancelamento', 'cancelada', 'cancelamentoEmail', 'cancelamentoWhatsapp']
+        ] as const) {
+          it(`${rotulo}: pendente de T1 não é gravado e o canal continua reprocessável`, async () => {
+            const montado = cenario('ACTIVE', falha(status, chave, outro));
+            montado.comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
+              editarTemplate(montado);
+              return undefined;
+            });
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
+            expect(ultimoGravado(montado, chave)).toEqual(
+              { status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' }
+            );
+            expect(montado.repositorios.template.findOne).toHaveBeenCalledWith(expect.objectContaining({
+              where: { id: 'template-email', tenantId: 'tenant-1' },
+              lock: { mode: 'pessimistic_read' }
+            }));
+          });
+
+          it(`${rotulo}: resultado de T2 gravado por outra operação não é sobrescrito`, async () => {
+            const montado = cenario('ACTIVE', falha(status, chave, outro));
+            montado.comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
+              editarTemplate(montado);
+              await montado.repositorios.consulta.save({
+                ...montado.consulta,
+                notificacoes: { ...montado.consulta.notificacoes, [chave]: resultadoT2 }
+              });
+              return undefined;
+            });
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(ultimoGravado(montado, chave)).toEqual(resultadoT2);
+          });
+
+          it(`${rotulo}: template inalterado grava o resultado (controle)`, async () => {
+            const montado = cenario('ACTIVE', falha(status, chave, outro));
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(ultimoGravado(montado, chave)).toEqual({ status: 'pendente', mensagemId: 'mensagem-antiga' });
+          });
+        }
+
+        it('aviso novo do cancelamento: template editado depois da criação não grava o pendente de T1', async () => {
+          const montado = cenario('ACTIVE');
+          montado.comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
+            editarTemplate(montado);
+            return undefined;
+          });
+          await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+          expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalled();
+          expect(ultimoGravado(montado, 'cancelamentoEmail')).toBeUndefined();
+          expect(ultimoGravado(montado, 'cancelamentoWhatsapp')).toEqual({ status: 'pendente', mensagemId: 'mensagem-whatsapp' });
+        });
+
+        it('template removido antes da gravação: o canal não é gravado', async () => {
+          const montado = cenario('ACTIVE', falha('reagendada', 'email', 'whatsapp'));
+          montado.comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
+            montado.templatesBanco.splice(montado.templatesBanco.findIndex((item) => item.id === 'template-email'), 1);
+            return undefined;
+          });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(ultimoGravado(montado, 'email')).toEqual(
+            { status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' }
+          );
         });
       });
 

@@ -212,6 +212,14 @@ cancelamento do Professional travava consulta → ficha.
   - o resultado do reprocessamento é aplicado sobre os resultados lidos sob o lock de escrita da gravação, não
     sobre a leitura anterior às chamadas externas. Canal sem resultado mantém o gravado. Se a versão do aviso da
     consulta travada já não é a desta operação, nenhum canal desta operação sobrescreve o resultado mais recente.
+- **Template editado entre a conferência e a gravação (R4-691-30).** A versão da consulta não cobre o template:
+  se ele era editado depois da conferência (ou da criação do aviso), a gravação aceitava o `pendente` de T1, que o
+  worker cancela com `template_alterado`, e o canal ficava `pendente` para sempre (o reprocessamento retorna cedo
+  em `pendente`), podendo ainda sobrescrever o resultado de T2 gravado por outra operação. Agora o id e a revisão
+  do template usado por canal acompanham o resultado até a gravação; sob o lock de escrita da consulta, o template
+  é relido sob FOR SHARE (ordem consulta → template, a mesma da conferência; a edição de template não trava a
+  consulta depois). Revisão diferente ou template ausente: o canal não é gravado e mantém o resultado vigente,
+  reprocessável. Vale para o agendamento e para os dois caminhos do aviso de cancelamento.
 - **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
   existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
@@ -277,6 +285,18 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da décima primeira re-revisão R4 da #691 (2026-12-12, R4-691-30)
+
+- Testes vistos falhando antes da correção (agenda, 6 casos; os 2 controles passavam): para agendamento e
+  cancelamento, template editado depois da conferência não grava o `pendente` de T1 e mantém o canal
+  reprocessável, com o template relido sob lock compartilhado; resultado de T2 gravado por outra operação não é
+  sobrescrito; aviso novo do cancelamento com template editado depois da criação; template removido antes da
+  gravação.
+- Agenda, operações e comunicações: 589/589. `tsc --noEmit` PASS.
+- Backend completo: 6203 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker); a ordem de locks
+  com o template relido na gravação não foi executada em banco.
 
 ### Correções da décima re-revisão R4 da #691 (2026-12-12, R4-691-29)
 

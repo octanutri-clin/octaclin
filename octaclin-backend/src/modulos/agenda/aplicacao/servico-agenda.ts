@@ -68,11 +68,22 @@ const EVENTO_CONSULTA_CANCELADA = 'agenda.consulta.cancelada';
 const LIMITE_SUBSTITUICOES_AVISO = 5;
 
 type CanalAvisoAgenda = 'email' | 'whatsapp' | 'cancelamentoEmail' | 'cancelamentoWhatsapp';
+/** Template com que o resultado de um canal foi produzido (R4-691-30). */
+interface TemplateDoAviso {
+  id: string;
+  revisao: string;
+}
 /** Resultado por canal do reprocessamento; null preserva o que está gravado (R4-691-29). */
 interface ResultadoAvisosReprocessados {
   tipo: TipoAvisoConsulta;
   versao: string;
   canais: Partial<Record<CanalAvisoAgenda, ResultadoNotificacaoAgenda | null>>;
+  templates?: Partial<Record<CanalAvisoAgenda, TemplateDoAviso>>;
+}
+interface NotificacoesReprocessadas {
+  email: ResultadoNotificacaoAgenda | null;
+  whatsapp: ResultadoNotificacaoAgenda | null;
+  templates: { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso };
 }
 type OrigemCancelamentoConsulta = 'profissional' | 'paciente' | 'google';
 const CONSTRAINT_SOBREPOSICAO_AGENDA = 'ex_agenda_consultas_profissional_horario_ativo';
@@ -808,7 +819,7 @@ export class ServicoAgenda {
           anteriores,
           podeDespachar
         )
-      : { email: null, whatsapp: null };
+      : { email: null, whatsapp: null, templates: {} };
     const tipoAviso: TipoAvisoConsulta = cancelamento ? 'cancelamento' : 'agendamento';
     const { consulta: atualizada, gravado } = await this.persistirResultadoIntegracoes(
       tenantId,
@@ -820,7 +831,13 @@ export class ServicoAgenda {
         versao: versaoAvisoConsulta(atual, tipoAviso),
         canais: cancelamento
           ? { cancelamentoEmail: notificacoesReprocessadas.email, cancelamentoWhatsapp: notificacoesReprocessadas.whatsapp }
-          : { email: notificacoesReprocessadas.email, whatsapp: notificacoesReprocessadas.whatsapp }
+          : { email: notificacoesReprocessadas.email, whatsapp: notificacoesReprocessadas.whatsapp },
+        templates: cancelamento
+          ? {
+              cancelamentoEmail: notificacoesReprocessadas.templates.email,
+              cancelamentoWhatsapp: notificacoesReprocessadas.templates.whatsapp
+            }
+          : notificacoesReprocessadas.templates
       }
     );
     if (!gravado) await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
@@ -1273,7 +1290,8 @@ export class ServicoAgenda {
     const { consulta: gravada } = await this.persistirResultadoIntegracoes(tenantId, consulta.id, google, {}, {
       tipo: 'cancelamento',
       versao: versaoAvisoConsulta(consulta, 'cancelamento'),
-      canais: { cancelamentoEmail: resultados.email, cancelamentoWhatsapp: resultados.whatsapp }
+      canais: { cancelamentoEmail: resultados.email, cancelamentoWhatsapp: resultados.whatsapp },
+      templates: { cancelamentoEmail: resultados.templates.email, cancelamentoWhatsapp: resultados.templates.whatsapp }
     });
     return gravada;
   }
@@ -1563,7 +1581,14 @@ export class ServicoAgenda {
         consulta.googleEventHtmlLink = google.htmlLink ?? consulta.googleEventHtmlLink;
       }
       consulta.notificacoes = avisos
-        ? { ...this.mesclarAvisosReprocessados(consulta, google, avisos) }
+        ? {
+            ...this.mesclarAvisosReprocessados(
+              consulta,
+              google,
+              avisos,
+              await this.canaisComTemplateSuperado(gerenciador, tenantId, avisos)
+            )
+          }
         : { ...notificacoes };
       consulta.payload = { ...consulta.payload, googleCalendar: google };
       return { consulta: await repositorio.save(consulta), gravado: true };
@@ -1579,14 +1604,39 @@ export class ServicoAgenda {
   private mesclarAvisosReprocessados(
     consulta: AgendaConsultaOrm,
     google: ResultadoGoogleCalendar,
-    avisos: ResultadoAvisosReprocessados
+    avisos: ResultadoAvisosReprocessados,
+    superados: ReadonlySet<CanalAvisoAgenda>
   ): NotificacoesConsultaAgenda {
     const mescladas: NotificacoesConsultaAgenda = { ...((consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda), googleCalendar: google };
     if (versaoAvisoConsulta(consulta, avisos.tipo) !== avisos.versao) return mescladas;
     for (const [canal, resultado] of Object.entries(avisos.canais) as Array<[CanalAvisoAgenda, ResultadoNotificacaoAgenda | null]>) {
-      if (resultado) mescladas[canal] = resultado;
+      if (resultado && !superados.has(canal)) mescladas[canal] = resultado;
     }
     return mescladas;
+  }
+
+  /**
+   * R4-691-30: canais cujo resultado foi produzido com um template que mudou (ou sumiu) depois da conferência.
+   * O worker vai suprimir esse aviso (template_alterado), então ele não é gravado: o canal mantém o que está
+   * gravado, reprocessável, e não sobrescreve o resultado de uma operação que já usou o template atual. O
+   * template é lido sob FOR SHARE depois do lock da consulta, como na conferência (consulta → template); a
+   * edição de template não trava a consulta depois, então a ordem não forma ciclo.
+   */
+  private async canaisComTemplateSuperado(
+    gerenciador: EntityManager,
+    tenantId: string,
+    avisos: ResultadoAvisosReprocessados
+  ): Promise<Set<CanalAvisoAgenda>> {
+    const superados = new Set<CanalAvisoAgenda>();
+    for (const [canal, usado] of Object.entries(avisos.templates ?? {}) as Array<[CanalAvisoAgenda, TemplateDoAviso | undefined]>) {
+      if (!usado || !avisos.canais[canal]) continue;
+      const atual = await gerenciador.getRepository(TemplateMensagemOrm).findOne({
+        where: { id: usado.id, tenantId },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!atual || revisaoTemplateMensagem(atual) !== usado.revisao) superados.add(canal);
+    }
+    return superados;
   }
 
   private async bloquearAgendaProfissional(
@@ -1666,12 +1716,18 @@ export class ServicoAgenda {
     evento: string,
     atuais: { email?: ResultadoNotificacaoAgenda; whatsapp?: ResultadoNotificacaoAgenda },
     podeDespachar?: () => Promise<boolean>
-  ): Promise<{ email: ResultadoNotificacaoAgenda | null; whatsapp: ResultadoNotificacaoAgenda | null }> {
+  ): Promise<NotificacoesReprocessadas> {
     const [canais, templates] = await Promise.all([
       this.comunicacoes.listarCanais(tenantId),
       this.comunicacoes.listarTemplates(tenantId)
     ]);
+    // R4-691-30: a revisão que vai na mensagem (payload e conferência) acompanha o resultado até a gravação.
+    const templateDoAviso = (tipo: 'email' | 'whatsapp'): TemplateDoAviso | undefined => {
+      const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
+      return template ? { id: template.id, revisao: revisaoTemplateMensagem(template) } : undefined;
+    };
     return {
+      templates: { email: templateDoAviso('email'), whatsapp: templateDoAviso('whatsapp') },
       email: await this.reprocessarNotificacao(
         tenantId,
         'email',
