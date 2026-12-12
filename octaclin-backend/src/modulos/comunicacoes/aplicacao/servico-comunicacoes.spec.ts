@@ -1426,6 +1426,11 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
     expect(substituto.status).toBe('cancelado');
   });
 
+  it('R4-691-27: original ausente com substituto existente segue o substituto', async () => {
+    const substituto = registro('mensagem-2', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
+    await expect(conferir(montar([substituto]).servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2' });
+  });
+
   it('mensagem ausente ou ilegível: pede substituição a partir dela', async () => {
     await expect(conferir(montar([]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
     const ilegivel = { ...registro('mensagem-1', 'falhou', ''), conteudoCriptografado: Buffer.from('cripto:{nao-json') };

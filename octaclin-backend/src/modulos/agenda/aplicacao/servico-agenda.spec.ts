@@ -14,7 +14,7 @@ import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 
 type DecisaoConferencia = { decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada'; mensagemId: string };
-const REVISAO_TEMPLATE_EMAIL = revisaoTemplateMensagem({ id: 'template-email', canal: 'email', conteudo: {} } as never);
+const REVISAO_TEMPLATE_EMAIL = revisaoTemplateMensagem({ id: 'template-email', canal: 'email', nome: 'Agendamento email', conteudo: {} } as never);
 
 const usuarioColaborador: UsuarioAutenticado = {
   usuarioId: 'usuario-colaborador-1',
@@ -1594,6 +1594,39 @@ describe('ServicoAgenda', () => {
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { chaveIdempotencia?: string };
           expect(entrada.chaveIdempotencia).toBe('mensagem-substituta:mensagem-substituta-1');
+        });
+
+        it('R4-691-27: substituto recém-criado é conferido antes de virar pendente', async () => {
+          const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
+          const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          const chamadas = montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls.map((chamada) => chamada[1]);
+          expect(chamadas).toEqual(['mensagem-antiga', 'mensagem-email']);
+          expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email');
+          expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
+            .toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
+        });
+
+        it('R4-691-27: substituto reaproveitado pela chave com outro conteúdo é substituído a partir dele', async () => {
+          const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
+          montado.comunicacoes.conferirMensagemParaRepublicar
+            .mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' })
+            .mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-email' });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          const chaves = montado.comunicacoes.dispararMensagemSistema.mock.calls
+            .map((chamada) => (chamada[1] as unknown as { chaveIdempotencia?: string }).chaveIdempotencia);
+          expect(chaves).toEqual(['mensagem-substituta:mensagem-antiga', 'mensagem-substituta:mensagem-email']);
+        });
+
+        it('R4-691-27: substituto reaproveitado já em envio não é gravado como pendente', async () => {
+          const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
+          montado.comunicacoes.conferirMensagemParaRepublicar
+            .mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' })
+            .mockResolvedValueOnce({ decisao: 'em_envio', mensagemId: 'mensagem-email' });
+          const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-email');
+          expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
+            .toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-email' }));
         });
 
         it('R4-691-24: aviso já enviado com o conteúdo atual não é reenviado', async () => {

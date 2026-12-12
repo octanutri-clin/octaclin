@@ -1,8 +1,9 @@
 import { chaveMensagemSubstituta, revisaoTemplateMensagem } from './revisao-mensagem';
 
-const template = (conteudo: Record<string, unknown>, codigoExterno = 'octaclin_consulta') => ({
+const template = (conteudo: Record<string, unknown>, codigoExterno: string | null = 'octaclin_consulta', nome = 'Agendamento') => ({
   id: '00000000-0000-4000-8000-0000000000t1',
   canal: 'whatsapp' as const,
+  nome,
   codigoExterno,
   conteudo
 });
@@ -13,6 +14,13 @@ describe('revisão do template e chave do substituto (R4-691-25/26)', () => {
     expect(revisaoTemplateMensagem(template({ idioma: 'en_US', parametros: ['nomePaciente', 'dataConsulta'] }))).not.toBe(base);
     expect(revisaoTemplateMensagem(template({ idioma: 'pt_BR', parametros: ['dataConsulta', 'nomePaciente'] }))).not.toBe(base);
     expect(revisaoTemplateMensagem(template({ idioma: 'pt_BR', parametros: ['nomePaciente', 'dataConsulta'] }, 'outro'))).not.toBe(base);
+  });
+
+  it('R4-691-28: renomear muda a revisão, sem código externo (nome é o identificador na Meta) e com ele (assunto de e-mail)', () => {
+    const conteudo = { idioma: 'pt_BR', parametros: ['nomePaciente'] };
+    expect(revisaoTemplateMensagem(template(conteudo, null, 'novo_nome'))).not.toBe(revisaoTemplateMensagem(template(conteudo, null)));
+    expect(revisaoTemplateMensagem(template(conteudo, 'octaclin_consulta', 'novo_nome')))
+      .not.toBe(revisaoTemplateMensagem(template(conteudo, 'octaclin_consulta')));
   });
 
   it('a ordem das chaves do JSON não muda a revisão', () => {

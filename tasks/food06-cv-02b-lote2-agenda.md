@@ -190,6 +190,18 @@ cancelamento do Professional travava consulta → ficha.
   `revisaoTemplate` (sha256 de id, canal, código externo e conteúdo com chaves ordenadas; `aprovado` fica de fora,
   o worker já recusa template reprovado). O worker cancela com `template_alterado` quando a revisão não é a do
   template atual, e a conferência antes de republicar exige a revisão do template que a agenda escolheria agora.
+- **Substituto reaproveitado é conferido (R4-691-27).** A chave única impede dois filhos do mesmo elo, mas a
+  criação idempotente podia devolver um filho gravado por outra operação, com outra versão ou template, e a agenda
+  o publicava e gravava `pendente`. Agora o substituto é criado sem publicar e volta à conferência: conteúdo atual
+  e reivindicável é publicado; divergente é cancelado e substituído a partir dele; em envio fica `falhou` para nova
+  conferência; já enviado com o conteúdo atual fica `enviado`. A agenda faz no máximo 5 voltas por
+  reprocessamento. Com o original ausente, a conferência ainda procura o substituto dele pela chave. A outbox
+  gravada com o filho continua levando-o ao worker, que suprime conteúdo que não vale mais.
+- **Nome do template na revisão (R4-691-28).** Sem código externo, o WhatsApp usa o nome como identificador na
+  Meta, e o e-mail usa o nome como assunto de reserva. A revisão (`template:v2`) passa a incluir o nome: renomear
+  suprime avisos gravados com o nome anterior, com ou sem código externo.
+- **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
+  existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
   pode permanecer no Google de ficha em eliminação até essa limpeza; a eliminação de hoje já não remove nem os
   eventos vinculados. **Coordenação durável entre adoção e compensação fica para a CV-04 (decisão do
@@ -253,6 +265,16 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da nona re-revisão R4 da #691 (2026-12-12, R4-691-27 e 28)
+
+- Testes vistos falhando antes da correção (5): domínio (renomear muda a revisão, com e sem código externo),
+  comunicações (original ausente com substituto existente segue o substituto) e agenda (substituto recém-criado
+  conferido antes de virar pendente; reaproveitado com outro conteúdo substituído a partir dele com a chave do
+  filho; reaproveitado em envio fica `falhou`, sem publicar).
+- Agenda, operações e comunicações: 575/575. `tsc --noEmit` PASS.
+- Backend completo: 6189 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
 
 ### Correções da oitava re-revisão R4 da #691 (2026-12-12, R4-691-23 a 26)
 

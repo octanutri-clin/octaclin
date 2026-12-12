@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 export interface TemplateRevisado {
   id: string;
   canal: string;
+  nome?: string | null;
   codigoExterno?: string | null;
   conteudo?: Record<string, unknown> | null;
 }
@@ -23,11 +24,16 @@ function ordenarChaves(valor: unknown): unknown {
 /**
  * R4-691-26: revisão do template usado ao montar o aviso. O worker renderiza o envio com o template atual;
  * se ele mudou (idioma, parâmetros, código externo, HTML), o aviso gravado não é mais o que sairia e a
- * mensagem é suprimida. A ordem das chaves do JSON não altera a revisão; a ordem dos arrays altera.
+ * mensagem é suprimida. R4-691-28: o nome entra porque é o identificador na Meta quando não há código externo
+ * e o assunto de reserva do e-mail; renomear também suprime. A ordem das chaves do JSON não altera a revisão;
+ * a ordem dos arrays altera.
  * `aprovado` fica de fora: template reprovado já é recusado pelo próprio worker.
  */
 export function revisaoTemplateMensagem(template: TemplateRevisado): string {
-  const base = ['template:v1', template.id, template.canal, template.codigoExterno ?? null, ordenarChaves(template.conteudo ?? {})];
+  const base = [
+    'template:v2', template.id, template.canal, template.nome ?? null, template.codigoExterno ?? null,
+    ordenarChaves(template.conteudo ?? {})
+  ];
   return createHash('sha256').update(JSON.stringify(base)).digest('hex');
 }
 

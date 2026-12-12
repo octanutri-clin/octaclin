@@ -64,6 +64,8 @@ import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../dominio
 
 const EVENTO_CONSULTA_AGENDADA = 'agenda.consulta.agendada';
 const EVENTO_CONSULTA_CANCELADA = 'agenda.consulta.cancelada';
+/** Voltas de conferência e substituição por reprocessamento de um aviso (R4-691-27). */
+const LIMITE_SUBSTITUICOES_AVISO = 5;
 type OrigemCancelamentoConsulta = 'profissional' | 'paciente' | 'google';
 const CONSTRAINT_SOBREPOSICAO_AGENDA = 'ex_agenda_consultas_profissional_horario_ativo';
 const CONSTRAINT_REFERENCIA_EXTERNA_AGENDA = 'ux_agenda_consultas_referencia_externa';
@@ -1682,35 +1684,38 @@ export class ServicoAgenda {
       if (podeDespachar && !(await podeDespachar())) return atual;
       // R4-691-18: o worker envia o payload gravado na mensagem. Se a consulta mudou (horário, tipo de aviso)
       // desde então, a mensagem antiga é cancelada e sai uma nova com o conteúdo atual.
-      const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
-      const { decisao, mensagemId } = await this.comunicacoes.conferirMensagemParaRepublicar(
-        tenantId,
-        atual.mensagemId,
-        this.camposConferidosDoAviso(contexto, evento, template)
-      );
-      // R4-691-21: o worker já está enviando um elo da cadeia; nada novo agora, a próxima conferência decide.
-      if (decisao === 'em_envio') {
-        return { status: 'falhou', mensagemId, erro: 'Envio anterior ainda em andamento.' };
-      }
-      // R4-691-24: o elo atual da cadeia já saiu com o conteúdo de agora.
-      if (decisao === 'enviada') return { status: 'enviado', mensagemId };
-      // R4-691-21/24/25: cada mensagem tem no máximo um substituto, com chave opaca derivada só do id dela.
-      // Duas operações sobre o mesmo elo obsoleto produzem uma única mensagem nova.
-      if (decisao === 'substituir') {
-        return this.enviarNotificacao(
-          tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chaveMensagemSubstituta(mensagemId)
+      const esperado = this.camposConferidosDoAviso(contexto, evento, this.selecionarTemplateNotificacao(templates, tipo, evento));
+      let elo = atual.mensagemId;
+      for (let tentativa = 0; tentativa < LIMITE_SUBSTITUICOES_AVISO; tentativa += 1) {
+        const { decisao, mensagemId } = await this.comunicacoes.conferirMensagemParaRepublicar(tenantId, elo, esperado);
+        // R4-691-21: o worker já está enviando um elo da cadeia; nada novo agora, a próxima conferência decide.
+        if (decisao === 'em_envio') {
+          return { status: 'falhou', mensagemId, erro: 'Envio anterior ainda em andamento.' };
+        }
+        // R4-691-24: o elo atual da cadeia já saiu com o conteúdo de agora.
+        if (decisao === 'enviada') return { status: 'enviado', mensagemId };
+        if (decisao === 'republicar') {
+          try {
+            await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
+            return { status: 'pendente', mensagemId };
+          } catch (erro) {
+            return {
+              status: 'falhou',
+              mensagemId,
+              erro: erro instanceof Error ? erro.message : 'Falha ao republicar notificacao.'
+            };
+          }
+        }
+        // R4-691-21/24/25: cada mensagem tem no máximo um substituto, com chave opaca derivada só do id dela.
+        // R4-691-27: a chave pode devolver um substituto gravado por outra operação com outro conteúdo; ele
+        // não é publicado nem gravado como pendente sem passar de novo pela conferência (próxima volta).
+        const criado = await this.enviarNotificacao(
+          tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chaveMensagemSubstituta(mensagemId), false
         );
+        if (criado.status !== 'pendente' || !criado.mensagemId) return criado;
+        elo = criado.mensagemId;
       }
-      try {
-        await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
-        return { status: 'pendente', mensagemId };
-      } catch (erro) {
-        return {
-          status: 'falhou',
-          mensagemId,
-          erro: erro instanceof Error ? erro.message : 'Falha ao republicar notificacao.'
-        };
-      }
+      return { status: 'falhou', mensagemId: elo, erro: 'Envio anterior ainda em andamento.' };
     }
     return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento, podeDespachar);
   }
@@ -1765,7 +1770,8 @@ export class ServicoAgenda {
     templates: TemplateMensagemOrm[],
     evento: string,
     podeDespachar?: () => Promise<boolean>,
-    chaveIdempotencia?: string
+    chaveIdempotencia?: string,
+    publicar = true
   ): Promise<ResultadoNotificacaoAgenda> {
     const destino = tipo === 'email' ? contexto.emailContato : contexto.whatsappContato;
     if (!destino) return { status: 'ignorado', motivo: 'contato_ausente' };
@@ -1788,6 +1794,8 @@ export class ServicoAgenda {
       });
       // Sem mensagemId: um resultado 'falhou' com id seria republicado pelo reprocessamento.
       if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
+      // Substituto: quem chamou confere o id devolvido antes de publicar (R4-691-27).
+      if (!publicar) return { status: 'pendente', mensagemId: mensagem.id };
       try {
         await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id);
       } catch (erro) {

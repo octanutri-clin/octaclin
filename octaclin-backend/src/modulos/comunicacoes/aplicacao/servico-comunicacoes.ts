@@ -1,7 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { EntityManager, In, IsNull, JsonContains, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
+import { EntityManager, In, IsNull, JsonContains, MoreThanOrEqual, Not, QueryFailedError, Repository } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -872,7 +872,13 @@ export class ServicoComunicacoes {
       let atualId = mensagemId;
       for (let elo = 0; elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
         const mensagem = await repositorio.findOne({ where: { id: atualId, tenantId } });
-        if (!mensagem) return { decisao: 'substituir', mensagemId: atualId };
+        if (!mensagem) {
+          // R4-691-27: original ausente pode já ter um substituto gravado.
+          const sucessor = await this.substitutoDe(repositorio, tenantId, atualId);
+          if (!sucessor) return { decisao: 'substituir', mensagemId: atualId };
+          atualId = sucessor;
+          continue;
+        }
         const payload = lerPayloadMensagem(mensagem, this.criptografia);
         const confere = !payload.conteudoIlegivel &&
           Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
@@ -890,16 +896,25 @@ export class ServicoComunicacoes {
         }
         if (status === 'processando') return { decisao: 'em_envio', mensagemId: atualId };
         if (confere && status === 'enviado') return { decisao: 'enviada', mensagemId: atualId };
-        const substituto = await repositorio.findOne({
-          select: { id: true },
-          where: { tenantId, chaveIdempotencia: chaveMensagemSubstituta(atualId) }
-        });
+        const substituto = await this.substitutoDe(repositorio, tenantId, atualId);
         if (!substituto) return { decisao: 'substituir', mensagemId: atualId };
-        atualId = substituto.id;
+        atualId = substituto;
       }
       // Cadeia longa demais: não cria mais um elo; o resultado fica como falha para nova conferência.
       return { decisao: 'em_envio', mensagemId: atualId };
     });
+  }
+
+  private async substitutoDe(
+    repositorio: Repository<MensagemNotificacaoOrm>,
+    tenantId: string,
+    mensagemId: string
+  ): Promise<string | undefined> {
+    const substituto = await repositorio.findOne({
+      select: { id: true },
+      where: { tenantId, chaveIdempotencia: chaveMensagemSubstituta(mensagemId) }
+    });
+    return substituto?.id;
   }
 
   async publicarEventoNotificacao(tenantId: string, mensagemId: string): Promise<void> {
