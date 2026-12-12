@@ -220,6 +220,16 @@ cancelamento do Professional travava consulta → ficha.
   é relido sob FOR SHARE (ordem consulta → template, a mesma da conferência; a edição de template não trava a
   consulta depois). Revisão diferente ou template ausente: o canal não é gravado e mantém o resultado vigente,
   reprocessável. Vale para o agendamento e para os dois caminhos do aviso de cancelamento.
+- **Resultado já gravado é reconciliado, não reaproveitado (R4-691-31).** Um `pendente` de T1 gravado enquanto T1
+  valia era devolvido cedo pelo reprocessamento, com a revisão do template atual anexada; se o worker já o tinha
+  suprimido, o canal nunca era recuperado e ainda podia sobrescrever um resultado mais novo. Agora:
+  - `pendente` com `mensagemId` passa pela mesma conferência do `falhou`. Vigente: nada muda (sem republicar nem
+    regravar; resultado null). Suprimido ou divergente: a cadeia de substitutos cria o aviso atual. Em envio: null;
+  - `enviado`, `ignorado` definitivo e ficha sem efeitos devolvem null: o canal mantém o que estiver gravado sob o
+    lock da gravação, e a revisão do template só é conferida para resultado novo ou conferido nesta operação;
+  - o agendamento inicial (`atualizarResultadoIntegracoes`) também relê o template de cada canal sob FOR SHARE
+    depois do lock da consulta; template editado ou removido: o canal não entra como pendente e fica
+    reprocessável.
 - **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
   existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
@@ -285,6 +295,18 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da décima segunda re-revisão R4 da #691 (2026-12-12, R4-691-31)
+
+- Testes vistos falhando antes da correção (agenda, 5 casos): agendamento inicial com template editado antes da
+  gravação não grava o pendente de T1 (lock compartilhado no template); pendente de T1 suprimido pelo worker é
+  recuperado pela cadeia de substitutos; pendente vigente não é republicado nem regravado; pendente vigente não
+  sobrescreve um resultado gravado depois; `enviado` e `ignorado` devolvidos cedo não sobrescrevem um resultado
+  gravado depois. Dois testes anteriores ajustados: o pendente do WhatsApp agora também é conferido (sem
+  republicar).
+- Agenda, operações e comunicações: 594/594. `tsc --noEmit` PASS.
+- Backend completo: 6208 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
 
 ### Correções da décima primeira re-revisão R4 da #691 (2026-12-12, R4-691-30)
 

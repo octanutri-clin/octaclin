@@ -392,17 +392,22 @@ export class ServicoAgenda {
     // R4-691-15: a sincronização pode ter adotado o evento e remarcado (ou a consulta pode ter sido cancelada)
     // enquanto o POST estava em voo. A confirmação usa o estado atual, nunca o contexto montado antes do Google.
     const contextoAtual = await this.contextoAtualParaConfirmacao(tenantId, contexto);
+    const enviadas =
+      dados.enviarNotificacoes !== false && contextoAtual
+        ? await this.enviarNotificacoes(tenantId, contextoAtual, EVENTO_CONSULTA_AGENDADA, () =>
+            this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
+          )
+        : undefined;
     const notificacoes: NotificacoesConsultaAgenda =
       dados.enviarNotificacoes === false
         ? { email: { status: 'ignorado', motivo: 'notificacoes_desativadas' }, whatsapp: { status: 'ignorado', motivo: 'notificacoes_desativadas' } }
-        : !contextoAtual
+        : !enviadas
           ? { email: { status: 'ignorado', motivo: 'consulta_encerrada' }, whatsapp: { status: 'ignorado', motivo: 'consulta_encerrada' } }
-          : await this.enviarNotificacoes(tenantId, contextoAtual, EVENTO_CONSULTA_AGENDADA, () =>
-              this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
-            );
+          : { email: enviadas.email, whatsapp: enviadas.whatsapp };
 
-    const { consulta: consultaAtualizada, gravado } =
-      await this.atualizarResultadoIntegracoes(tenantId, contexto.consulta.id, google, notificacoes);
+    const { consulta: consultaAtualizada, gravado } = await this.atualizarResultadoIntegracoes(
+      tenantId, contexto.consulta.id, google, notificacoes, enviadas?.templates ?? {}
+    );
     // Resultado descartado porque a ficha entrou em eliminação durante as notificações: o id do evento
     // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
     if (!gravado) await this.compensarEventoGoogleCriado(tenantId, contexto.consulta, google, credenciais);
@@ -1457,7 +1462,8 @@ export class ServicoAgenda {
     tenantId: string,
     consultaId: string,
     google: ResultadoGoogleCalendar,
-    notificacoes: NotificacoesConsultaAgenda
+    notificacoes: NotificacoesConsultaAgenda,
+    templates: { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso } = {}
   ): Promise<{ consulta: AgendaConsultaOrm; gravado: boolean }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
@@ -1480,7 +1486,18 @@ export class ServicoAgenda {
         consulta.googleEventId = google.eventId;
         consulta.googleEventHtmlLink = google.htmlLink;
       }
-      consulta.notificacoes = { ...notificacoes, googleCalendar: google };
+      // R4-691-31: como no reprocessamento (R4-691-30), um aviso criado com template editado ou removido antes
+      // desta gravação não entra como pendente (o worker o suprime); o canal fica como estava, reprocessável.
+      const superados = await this.canaisComTemplateSuperado(gerenciador, tenantId, {
+        tipo: 'agendamento',
+        versao: '',
+        canais: { email: notificacoes.email ?? null, whatsapp: notificacoes.whatsapp ?? null },
+        templates
+      });
+      const anteriores = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
+      const aplicadas: NotificacoesConsultaAgenda = { ...notificacoes };
+      for (const canal of superados) aplicadas[canal] = anteriores[canal];
+      consulta.notificacoes = { ...aplicadas, googleCalendar: google };
       consulta.payload = { ...consulta.payload, googleCalendar: google };
       return { consulta: await repositorio.save(consulta), gravado: true };
     });
@@ -1707,7 +1724,7 @@ export class ServicoAgenda {
 
     const email = await this.enviarNotificacao(tenantId, 'email', contexto, canais, templates, evento, podeDespachar);
     const whatsapp = await this.enviarNotificacao(tenantId, 'whatsapp', contexto, canais, templates, evento, podeDespachar);
-    return { email, whatsapp };
+    return { email, whatsapp, templates: this.templatesDoAviso(templates, evento) };
   }
 
   private async reprocessarNotificacoes(
@@ -1721,13 +1738,8 @@ export class ServicoAgenda {
       this.comunicacoes.listarCanais(tenantId),
       this.comunicacoes.listarTemplates(tenantId)
     ]);
-    // R4-691-30: a revisão que vai na mensagem (payload e conferência) acompanha o resultado até a gravação.
-    const templateDoAviso = (tipo: 'email' | 'whatsapp'): TemplateDoAviso | undefined => {
-      const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
-      return template ? { id: template.id, revisao: revisaoTemplateMensagem(template) } : undefined;
-    };
     return {
-      templates: { email: templateDoAviso('email'), whatsapp: templateDoAviso('whatsapp') },
+      templates: this.templatesDoAviso(templates, evento),
       email: await this.reprocessarNotificacao(
         tenantId,
         'email',
@@ -1761,11 +1773,17 @@ export class ServicoAgenda {
     atual?: ResultadoNotificacaoAgenda,
     podeDespachar?: () => Promise<boolean>
   ): Promise<ResultadoNotificacaoAgenda | null> {
-    if (atual?.status === 'pendente' || atual?.status === 'enviado') return atual;
-    if (atual?.status === 'ignorado' && !['canal_ausente', 'template_ausente'].includes(atual.motivo)) return atual;
-    if (atual?.status === 'falhou' && atual.mensagemId) {
+    // R4-691-31: resultado só preservado (já enviado ou ignorado em definitivo) não volta como resultado novo:
+    // null mantém o que estiver gravado sob o lock da gravação, inclusive um resultado mais recente.
+    if (atual?.status === 'enviado') return null;
+    if (atual?.status === 'ignorado' && !['canal_ausente', 'template_ausente'].includes(atual.motivo)) return null;
+    if (atual?.status === 'pendente' && !atual.mensagemId) return null;
+    // R4-691-31: o pendente também passa pela conferência. O worker pode ter suprimido a mensagem (template ou
+    // consulta mudaram), e então o canal é recuperado com um aviso atual em vez de ficar pendente para sempre.
+    const pendenteGravado = atual?.status === 'pendente' ? atual.mensagemId : undefined;
+    if ((atual?.status === 'falhou' || atual?.status === 'pendente') && atual.mensagemId) {
       // R4-691-02/05: republicar também é efeito; ficha que deixou de aceitar efeitos mantém o resultado atual.
-      if (podeDespachar && !(await podeDespachar())) return atual;
+      if (podeDespachar && !(await podeDespachar())) return null;
       // R4-691-18: o worker envia o payload gravado na mensagem. Se a consulta mudou (horário, tipo de aviso)
       // desde então, a mensagem antiga é cancelada e sai uma nova com o conteúdo atual.
       const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
@@ -1780,11 +1798,15 @@ export class ServicoAgenda {
         if (decisao === 'obsoleto') return null;
         // R4-691-21: o worker já está enviando um elo da cadeia; nada novo agora, a próxima conferência decide.
         if (decisao === 'em_envio') {
+          // O pendente gravado já está com o worker: nada muda no resultado.
+          if (pendenteGravado) return null;
           return { status: 'falhou', mensagemId, erro: 'Envio anterior ainda em andamento.' };
         }
         // R4-691-24: o elo atual da cadeia já saiu com o conteúdo de agora.
         if (decisao === 'enviada') return { status: 'enviado', mensagemId };
         if (decisao === 'republicar') {
+          // O pendente gravado continua valendo e já está na fila: não publica de novo nem regrava.
+          if (mensagemId === pendenteGravado) return null;
           try {
             await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
             return { status: 'pendente', mensagemId };
@@ -1808,6 +1830,21 @@ export class ServicoAgenda {
       return { status: 'falhou', mensagemId: elo, erro: 'Envio anterior ainda em andamento.' };
     }
     return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento, podeDespachar);
+  }
+
+  /**
+   * R4-691-30/31: a revisão que vai na mensagem (payload e conferência) acompanha o resultado até a gravação.
+   * Só é conferida para resultado novo ou conferido nesta operação; resultado preservado volta como null.
+   */
+  private templatesDoAviso(
+    templates: TemplateMensagemOrm[],
+    evento: string
+  ): { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso } {
+    const doCanal = (tipo: 'email' | 'whatsapp'): TemplateDoAviso | undefined => {
+      const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
+      return template ? { id: template.id, revisao: revisaoTemplateMensagem(template) } : undefined;
+    };
+    return { email: doCanal('email'), whatsapp: doCanal('whatsapp') };
   }
 
   private tipoAviso(evento: string): TipoAvisoConsulta {

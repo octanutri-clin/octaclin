@@ -780,6 +780,27 @@ describe('ServicoAgenda', () => {
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
   });
 
+  it('R4-691-31: template editado antes de gravar o agendamento inicial não grava o pendente de T1', async () => {
+    const { servico, repositorios, comunicacoes, templatesBanco } = criarServico({
+      paciente: pacienteSintetico('ACTIVE'), profissional: profissionalSintetico
+    });
+    comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
+      const template = templatesBanco.find((item) => item.id === 'template-email');
+      if (template) template.conteudo = { assunto: 'Texto revisado' };
+      return undefined;
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
+      emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
+    const chamadas = repositorios.consulta.save.mock.calls;
+    const notificacoes = (chamadas[chamadas.length - 1][0] as { notificacoes: Record<string, unknown> }).notificacoes;
+    expect(notificacoes.email).toBeUndefined();
+    expect(notificacoes.whatsapp).toEqual({ status: 'pendente', mensagemId: 'mensagem-whatsapp' });
+    expect(repositorios.template.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'template-email', tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_read' }
+    }));
+  });
+
   it('CV-02a (R4-684-06, opção C): ficha que segue aceitando escrita não aciona a compensação', async () => {
     const { servico, googleCalendar } = criarServico({ paciente: pacienteSintetico('ACTIVE'), profissional: profissionalSintetico });
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
@@ -1518,7 +1539,9 @@ describe('ServicoAgenda', () => {
         it('aviso persistido ainda válido: republica o mesmo id (controle)', async () => {
           const montado = cenario('ACTIVE', remarcada());
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledTimes(1);
+          // R4-691-31: o pendente do WhatsApp também é conferido; continua vigente e não é republicado.
+          expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledTimes(2);
+          expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledTimes(1);
           expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
         });
@@ -1611,7 +1634,9 @@ describe('ServicoAgenda', () => {
           montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
           const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           const chamadas = montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls.map((chamada) => chamada[1]);
-          expect(chamadas).toEqual(['mensagem-antiga', 'mensagem-email']);
+          // R4-691-31: o pendente do WhatsApp também é conferido (vigente: nada muda nele).
+          expect(chamadas).toEqual(['mensagem-antiga', 'mensagem-email', 'mensagem-whatsapp']);
+          expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-whatsapp');
           expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email');
           expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
             .toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
@@ -1803,6 +1828,66 @@ describe('ServicoAgenda', () => {
           expect(ultimoGravado(montado, 'email')).toEqual(
             { status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' }
           );
+        });
+      });
+
+      describe('R4-691-31: resultado já gravado é reconciliado com a mensagem, não reaproveitado', () => {
+        const com = (email: Record<string, unknown>) => consultaFixture({
+          status: 'reagendada',
+          notificacoes: { email, whatsapp: { status: 'ignorado', motivo: 'contato_ausente' } }
+        });
+        const pendenteT1 = { status: 'pendente', mensagemId: 'mensagem-antiga' };
+        const maisNovo = { status: 'pendente', mensagemId: 'mensagem-c' };
+        const ultimoEmail = (montado: ReturnType<typeof cenario>) => {
+          const chamadas = montado.repositorios.consulta.save.mock.calls;
+          return ((chamadas[chamadas.length - 1][0] as { notificacoes?: Record<string, unknown> }).notificacoes ?? {}).email;
+        };
+
+        it('pendente de T1 suprimido pelo worker: a conferência recupera o canal com um aviso novo', async () => {
+          const montado = cenario('ACTIVE', com(pendenteT1));
+          montado.comunicacoes.conferirMensagemParaRepublicar
+            .mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.conferirMensagemParaRepublicar)
+            .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email');
+          expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith('tenant-1',
+            expect.objectContaining({ chaveIdempotencia: 'mensagem-substituta:mensagem-antiga' }));
+          expect(ultimoEmail(montado)).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
+        });
+
+        it('pendente ainda vigente: não publica de novo e mantém o gravado', async () => {
+          const montado = cenario('ACTIVE', com(pendenteT1));
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledTimes(1);
+          expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(ultimoEmail(montado)).toEqual(pendenteT1);
+        });
+
+        it('pendente vigente não sobrescreve um resultado gravado depois por outra operação', async () => {
+          const montado = cenario('ACTIVE', com(pendenteT1));
+          montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementationOnce(async () => {
+            await montado.repositorios.consulta.save({ ...montado.consulta, notificacoes: { ...montado.consulta.notificacoes, email: maisNovo } });
+            return { decisao: 'republicar', mensagemId: 'mensagem-antiga' };
+          });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(ultimoEmail(montado)).toEqual(maisNovo);
+        });
+
+        it('enviado ou ignorado devolvido cedo não sobrescreve um resultado gravado depois', async () => {
+          for (const anterior of [
+            { status: 'enviado', mensagemId: 'mensagem-x' },
+            { status: 'ignorado', motivo: 'contato_ausente' }
+          ]) {
+            const montado = cenario('ACTIVE', com(anterior));
+            montado.comunicacoes.listarTemplates.mockImplementationOnce(async () => {
+              await montado.repositorios.consulta.save({ ...montado.consulta, notificacoes: { ...montado.consulta.notificacoes, email: maisNovo } });
+              return [{ id: 'template-email', canal: 'email', aprovado: true, nome: 'Agendamento email', conteudo: {} }] as never;
+            });
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(montado.comunicacoes.conferirMensagemParaRepublicar).not.toHaveBeenCalled();
+            expect(ultimoEmail(montado)).toEqual(maisNovo);
+          }
         });
       });
 
