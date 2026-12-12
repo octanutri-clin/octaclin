@@ -14,12 +14,19 @@ A lista da CV-02b é grande. Para manter PRs pequenas e revisáveis, ela sai em 
 
 | Lote | Escopo | Estado |
 | --- | --- | --- |
-| **1 (esta PR)** | Prontuário clínico do módulo pacientes: documentos clínicos, exames, condutas, fotos e consentimento fotográfico | Em revisão |
-| 2 | Agenda sobre consultas já existentes (reagendar, cancelar, atualizar, financeiro, follow-ups) | Próximo |
+| 1 (#688) | Prontuário clínico do módulo pacientes: documentos clínicos, exames, condutas, fotos e consentimento fotográfico | Mergeado |
+| 2 (#691) | Agenda sobre consultas já existentes (reagendar, cancelar, atualizar, financeiro, follow-ups). Detalhes em [`food06-cv-02b-lote2-agenda.md`](food06-cv-02b-lote2-agenda.md) | Em revisão |
 | 3 | Comunicações manuais, notificações internas, compartilhamento de receitas, dashboard clínico | Depois |
 | 4 | Portal legado (perfil, check-in, exportação própria) | Depois |
 
 Workers ficam na CV-04. Mobile segue NO-GO.
+
+Pendências que a CV-04 herda do lote 2 e que bloqueiam a ativação da eliminação com agenda integrada ao Google
+(decisão do proprietário de 2026-12-11, "Coordenação na cv 4"):
+
+- coordenação durável entre a adoção do evento Google (reprocessamento e sincronização) e a remoção
+  compensatória;
+- remoção dos eventos Google da ficha na eliminação, vinculados ou não.
 
 ## Fato observado (lote 1)
 

@@ -1,4 +1,5 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { MENSAGEM_ESCRITA_FICHA_BLOQUEADA } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
@@ -48,6 +49,14 @@ function montarServico(opcoes: {
   paciente?: unknown;
 } = {}) {
   const salvarConsulta = jest.fn(async (dados: AgendaConsultaOrm) => dados);
+  const salvarPacote = jest.fn(async (dados: Record<string, unknown>) => ({
+    id: 'pacote-1',
+    criadoEm: new Date('2026-08-01T12:00:00.000Z'),
+    ...dados
+  }));
+  const buscasPaciente = jest.fn();
+  const buscasConsulta = jest.fn();
+  const buscasPacote = jest.fn();
   let filtroConsultas: Record<string, unknown> = {};
   let filtroPacotes: Record<string, unknown> = {};
   let numeroBuscaConsultas = 0;
@@ -57,7 +66,10 @@ function montarServico(opcoes: {
     getRepository: jest.fn((entidade: unknown) => {
       if (entidade === AgendaConsultaOrm) {
         return {
-          findOne: jest.fn(async () => (opcoes.consulta === undefined ? consulta() : opcoes.consulta)),
+          findOne: jest.fn(async (criterios: unknown) => {
+            buscasConsulta(criterios);
+            return opcoes.consulta === undefined ? consulta() : opcoes.consulta;
+          }),
           find: jest.fn(async (parametros: { where: Record<string, unknown> }) => {
             filtroConsultas = parametros.where;
             const resultado = numeroBuscaConsultas === 0
@@ -71,7 +83,10 @@ function montarServico(opcoes: {
       }
       if (entidade === PacoteSessaoOrm) {
         return {
-          findOne: jest.fn(async () => opcoes.pacote ?? null),
+          findOne: jest.fn(async (criterios: unknown) => {
+            buscasPacote(criterios);
+            return opcoes.pacote ?? null;
+          }),
           find: jest.fn(async (parametros: { where: Record<string, unknown> }) => {
             filtroPacotes = parametros.where;
             const resultado = numeroBuscaPacotes === 0
@@ -81,11 +96,7 @@ function montarServico(opcoes: {
             return resultado;
           }),
           create: jest.fn((dados: Record<string, unknown>) => dados),
-          save: jest.fn(async (dados: Record<string, unknown>) => ({
-            id: 'pacote-1',
-            criadoEm: new Date('2026-08-01T12:00:00.000Z'),
-            ...dados
-          }))
+          save: salvarPacote
         };
       }
       if (entidade === ProfissionalOrm) {
@@ -102,16 +113,18 @@ function montarServico(opcoes: {
       }
       if (entidade === PacienteOrm) {
         return {
-          findOne: jest.fn(async () =>
-            opcoes.paciente === undefined
+          findOne: jest.fn(async (criterios: unknown) => {
+            buscasPaciente(criterios);
+            return opcoes.paciente === undefined
               ? {
                   id: 'paciente-1',
                   tenantId: 'tenant-1',
                   profissionalResponsavelId: 'profissional-1',
+                  statusCicloVida: 'ACTIVE',
                   nomeCriptografado: Buffer.from('Ana Souza', 'utf8')
                 }
-              : opcoes.paciente
-          ),
+              : opcoes.paciente;
+          }),
           find: jest.fn(async () => [
             { id: 'paciente-1', nomeCriptografado: Buffer.from('Ana Souza', 'utf8') }
           ])
@@ -135,6 +148,10 @@ function montarServico(opcoes: {
       servicoAgenda as never
     ),
     salvarConsulta,
+    salvarPacote,
+    buscasPaciente,
+    buscasConsulta,
+    buscasPacote,
     filtroConsultas: () => filtroConsultas,
     filtroPacotes: () => filtroPacotes
   };
@@ -225,6 +242,83 @@ describe('ServicoFinanceiroAgenda', () => {
       await expect(
         servico.registrarPagamento('tenant-1', 'consulta-1', { statusPagamento: 'isento' }, profissionalLogado)
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('CV-02b lote 2: escritas financeiras respeitam o ciclo de vida da ficha', () => {
+    const fichaPendente = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'DELETION_PENDING' };
+    const pagamento = { statusPagamento: 'pago' as const, valorCentavos: 18000, formaPagamento: 'pix' as const };
+    const naoDeleted = expect.objectContaining({ _type: 'not', _value: 'DELETED' });
+
+    it('registrar pagamento: DELETION_PENDING responde 409 sem gravar', async () => {
+      const { servico, salvarConsulta } = montarServico({ paciente: fichaPendente });
+      await expect(servico.registrarPagamento('tenant-1', 'consulta-1', pagamento, colaborador)).rejects.toThrow(
+        new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA)
+      );
+      expect(salvarConsulta).not.toHaveBeenCalled();
+    });
+
+    it('registrar pagamento: ficha DELETED (filtrada) responde o 404 da consulta sem gravar', async () => {
+      const { servico, salvarConsulta, buscasPaciente } = montarServico({ paciente: null });
+      await expect(servico.registrarPagamento('tenant-1', 'consulta-1', pagamento, colaborador)).rejects.toThrow(
+        new NotFoundException('Consulta nao encontrada.')
+      );
+      expect(buscasPaciente).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ statusCicloVida: naoDeleted }), lock: { mode: 'pessimistic_read' } })
+      );
+      expect(salvarConsulta).not.toHaveBeenCalled();
+    });
+
+    it('registrar pagamento: trava a ficha antes da consulta', async () => {
+      const { servico, buscasPaciente, buscasConsulta } = montarServico();
+      await servico.registrarPagamento('tenant-1', 'consulta-1', pagamento, colaborador);
+      const ficha = buscasPaciente.mock.invocationCallOrder[0];
+      const travada = buscasConsulta.mock.calls.findIndex(
+        ([criterios]) => (criterios as { lock?: { mode?: string } }).lock?.mode === 'pessimistic_write'
+      );
+      expect(travada).toBeGreaterThanOrEqual(0);
+      expect(ficha).toBeLessThan(buscasConsulta.mock.invocationCallOrder[travada]);
+    });
+
+    it('criar pacote: trava a ficha sem DELETED; DELETION_PENDING responde 409 e DELETED 404, sem gravar', async () => {
+      const dados = { pacienteId: 'paciente-1', titulo: 'Pacote', sessoesContratadas: 5 };
+      const pendente = montarServico({ paciente: fichaPendente });
+      await expect(pendente.servico.criarPacote('tenant-1', dados, colaborador)).rejects.toThrow(
+        new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA)
+      );
+      expect(pendente.salvarPacote).not.toHaveBeenCalled();
+      expect(pendente.buscasPaciente).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ statusCicloVida: naoDeleted }), lock: { mode: 'pessimistic_read' } })
+      );
+
+      const eliminada = montarServico({ paciente: null });
+      await expect(eliminada.servico.criarPacote('tenant-1', dados, colaborador)).rejects.toThrow(
+        new NotFoundException('Paciente nao encontrado.')
+      );
+      expect(eliminada.salvarPacote).not.toHaveBeenCalled();
+    });
+
+    it('cancelar pacote: DELETION_PENDING responde 409 e DELETED 404, sem gravar; trava a ficha antes do pacote', async () => {
+      const pacote = { id: 'pacote-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', profissionalId: 'profissional-1', sessoesContratadas: 5 };
+      const pendente = montarServico({ pacote, paciente: fichaPendente });
+      await expect(pendente.servico.cancelarPacote('tenant-1', 'pacote-1', colaborador)).rejects.toThrow(
+        new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA)
+      );
+      expect(pendente.salvarPacote).not.toHaveBeenCalled();
+
+      const eliminada = montarServico({ pacote, paciente: null });
+      await expect(eliminada.servico.cancelarPacote('tenant-1', 'pacote-1', colaborador)).rejects.toThrow(
+        new NotFoundException('Pacote nao encontrado.')
+      );
+      expect(eliminada.salvarPacote).not.toHaveBeenCalled();
+
+      const ativo = montarServico({ pacote });
+      await ativo.servico.cancelarPacote('tenant-1', 'pacote-1', colaborador);
+      const travado = ativo.buscasPacote.mock.calls.findIndex(
+        ([criterios]) => (criterios as { lock?: { mode?: string } }).lock?.mode === 'pessimistic_write'
+      );
+      expect(travado).toBeGreaterThanOrEqual(0);
+      expect(ativo.buscasPaciente.mock.invocationCallOrder[0]).toBeLessThan(ativo.buscasPacote.mock.invocationCallOrder[travado]);
     });
   });
 

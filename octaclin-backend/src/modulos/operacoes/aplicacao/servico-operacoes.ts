@@ -10,8 +10,14 @@ import { cifrarDetalhesSolicitacaoLgpd, lerDetalhesSolicitacaoLgpd } from '../..
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import {
+  lerConsultaSemGravar,
+  lerEstadoFichaParaEfeitos,
+  podeCompensarEventoCriado,
+  travarConsultaComFicha
+} from '../../agenda/aplicacao/ficha-da-consulta';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
-import { ResultadoGoogleCalendar, ServicoGoogleCalendar } from '../../agenda/aplicacao/servico-google-calendar';
+import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from '../../agenda/aplicacao/servico-google-calendar';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { PlanoSaasId, resolverPlanoSaas } from '../../clientes/dominio/planos-saas';
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
@@ -1181,7 +1187,7 @@ export class ServicoOperacoes {
       mensagem.erro = undefined;
       mensagem.enviadoEm = undefined;
       await repositorio.save(mensagem);
-      await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id);
+      await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagem.id);
 
       const canal = mensagem.canalId
         ? await gerenciador.getRepository(CanalNotificacaoOrm).findOne({ where: { id: mensagem.canalId, tenantId } })
@@ -1190,19 +1196,43 @@ export class ServicoOperacoes {
     });
   }
 
+  /**
+   * CV-02b lote 2 (R4-691-04): mesma guarda de ciclo de vida do reprocessamento da agenda. Ficha DELETED responde
+   * o 404 da central e DELETION_PENDING, 409. A ficha é relida antes do Google (opção C) e a gravação trava
+   * ficha → consulta; se a eliminação começou durante a chamada, nada é gravado e o evento recém-criado é
+   * removido sem aviso aos convidados.
+   */
   private async reprocessarGoogleCalendar(tenantId: string, consultaId: string): Promise<FalhaComunicacaoOperacional> {
+    const mensagemNaoEncontrada = 'Falha de Google Calendar nao encontrada.';
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const encontrada = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: consultaId, tenantId } });
-      if (!encontrada) throw new NotFoundException('Falha de Google Calendar nao encontrada.');
+      const encontrada = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        mensagemNaoEncontrada
+      });
+      if (!encontrada) throw new NotFoundException(mensagemNaoEncontrada);
       return encontrada;
     });
 
-    const google = await this.executarSincronizacaoGoogle(tenantId, consulta);
+    const credenciais = consulta.profissionalId
+      ? await this.servicoConexaoGoogle.obterConexaoAtiva(tenantId, consulta.profissionalId)
+      : undefined;
+    // R4-691-11: DELETION_PENDING responde sem efeito; DELETED ou ausente, o 404 da central (sem o título anterior).
+    const estadoFicha = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      lerEstadoFichaParaEfeitos(gerenciador, tenantId, consulta.pacienteId)
+    );
+    if (estadoFicha === 'indisponivel') throw new NotFoundException(mensagemNaoEncontrada);
+    if (estadoFicha !== 'aceita') return this.mapearFalhaGoogleSemGravar(consulta);
 
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const google = await this.executarSincronizacaoGoogle(consulta, credenciais);
+
+    const { salvo, visivel } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const atual = await repositorio.findOne({ where: { id: consultaId, tenantId } });
-      if (!atual) throw new NotFoundException('Falha de Google Calendar nao encontrada.');
+      const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        mensagemNaoEncontrada,
+        ignorarFichaBloqueada: true
+      });
+      if (!atual) return { salvo: undefined, visivel: await lerConsultaSemGravar(gerenciador, tenantId, consultaId, mensagemNaoEncontrada) };
 
       if (google.sincronizado) {
         atual.googleCalendarId = google.calendarId;
@@ -1211,27 +1241,54 @@ export class ServicoOperacoes {
       }
       atual.notificacoes = { ...(atual.notificacoes ?? {}), googleCalendar: google };
       atual.payload = { ...(atual.payload ?? {}), googleCalendar: google };
-      const salvo = await repositorio.save(atual);
-      return (
-        this.mapearFalhasGoogleCalendar(salvo)[0] ?? {
-          id: `google_calendar:${salvo.id}`,
-          origem: 'google_calendar',
-          canal: 'google_calendar',
-          tipo: 'google_calendar_reprocessado',
-          referenciaId: salvo.id,
-          pacienteId: salvo.pacienteId,
-          criadoEm: salvo.atualizadoEm ?? new Date(),
-          reprocessavel: false,
-          resumo: salvo.titulo
-        }
-      );
+      const gravada = await repositorio.save(atual);
+      return { salvo: gravada, visivel: gravada };
     });
+
+    if (!salvo) {
+      // R4-691-07/10: só remove o evento que esta chamada criou, com a ficha DELETED (ninguém mais o adota) e sem
+      // vínculo. Em DELETION_PENDING o evento fica para a reconciliação (janela residual documentada).
+      if (google.sincronizado && google.criadoAgora) {
+        try {
+          const podeRemover = await this.executorTenant.executar(tenantId, (gerenciador) =>
+            podeCompensarEventoCriado(gerenciador, tenantId, consulta.pacienteId, consulta.id, google.eventId)
+          );
+          if (podeRemover) {
+            await this.googleCalendar.cancelarEvento({
+              calendarId: google.calendarId,
+              eventId: google.eventId,
+              credenciais,
+              notificarConvidados: false
+            });
+          }
+        } catch {
+          // Sem log: o evento carrega o nome do paciente; janela residual documentada na tarefa.
+        }
+      }
+      if (!visivel) throw new NotFoundException(mensagemNaoEncontrada);
+      return this.mapearFalhaGoogleSemGravar(visivel);
+    }
+    return this.mapearFalhasGoogleCalendar(salvo)[0] ?? this.mapearFalhaGoogleSemGravar(salvo);
   }
 
-  private async executarSincronizacaoGoogle(tenantId: string, consulta: AgendaConsultaOrm): Promise<ResultadoGoogleCalendar> {
-    const credenciais = consulta.profissionalId
-      ? await this.servicoConexaoGoogle.obterConexaoAtiva(tenantId, consulta.profissionalId)
-      : undefined;
+  private mapearFalhaGoogleSemGravar(consulta: AgendaConsultaOrm): FalhaComunicacaoOperacional {
+    return {
+      id: `google_calendar:${consulta.id}`,
+      origem: 'google_calendar',
+      canal: 'google_calendar',
+      tipo: 'google_calendar_reprocessado',
+      referenciaId: consulta.id,
+      pacienteId: consulta.pacienteId,
+      criadoEm: consulta.atualizadoEm ?? new Date(),
+      reprocessavel: false,
+      resumo: consulta.titulo
+    };
+  }
+
+  private async executarSincronizacaoGoogle(
+    consulta: AgendaConsultaOrm,
+    credenciais: CredenciaisGoogleCalendar | undefined
+  ): Promise<ResultadoGoogleCalendar> {
     const entrada = {
       resumo: consulta.titulo,
       descricao: this.montarDescricaoGoogleOperacional(consulta),
@@ -1242,7 +1299,11 @@ export class ServicoOperacoes {
       consultaId: consulta.id,
       credenciais
     };
-    if (consulta.status === 'cancelada' && consulta.googleCalendarId && consulta.googleEventId) {
+    // R4-691-08: consulta cancelada nunca cria nem atualiza evento; sem os ids, não há o que cancelar.
+    if (consulta.status === 'cancelada') {
+      if (!consulta.googleCalendarId || !consulta.googleEventId) {
+        return { sincronizado: false, motivo: 'evento_google_ausente' };
+      }
       return this.googleCalendar.cancelarEvento({ calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId, credenciais });
     }
     if (consulta.googleCalendarId && consulta.googleEventId) {

@@ -1,0 +1,134 @@
+import { Job, Queue, Worker } from 'bullmq';
+import { ServicoComunicacoes } from './servico-comunicacoes';
+
+/**
+ * R4-691-32/33/34 com BullMQ e Redis reais: publicação automática idempotente, retomada explícita do job
+ * retido e retenção que remove o job no meio da publicação. Dados sintéticos; sem provedor de envio.
+ */
+const descreverRedisReal = process.env.REDIS_PROVA_REAL === 'true' ? describe : describe.skip;
+
+descreverRedisReal('Publicação de notificação com BullMQ e Redis real', () => {
+  const urlRedis = new URL(process.env.REDIS_PROVA_URL ?? 'redis://127.0.0.1:6379');
+  const conexao = { host: urlRedis.hostname, port: Number(urlRedis.port || 6379) };
+  const nomeFila = `notificacoes-prova-${process.pid}`;
+  const prefix = 'octaclin-teste';
+  const urlAnterior = process.env.REDIS_URL;
+  let fila: Queue;
+
+  type FilaPublicacao = Pick<Queue, 'getJob' | 'add'>;
+  const servicoCom = (filaUsada: FilaPublicacao) => {
+    const servico = Object.create(ServicoComunicacoes.prototype) as ServicoComunicacoes;
+    Object.assign(servico, { filaNotificacoes: filaUsada });
+    return servico;
+  };
+
+  /** Deixa o job `mensagem-<id>` retido em `failed`, com uma tentativa consumida. */
+  const jobRetidoEmFalha = async (mensagemId: string) => {
+    const jobId = `mensagem-${mensagemId}`;
+    await fila.add('enviar', { tenantId: 'tenant-sintetico', mensagemId }, { jobId, attempts: 1, removeOnFail: 5000 });
+    const worker = new Worker(nomeFila, async () => { throw new Error('provedor sintetico indisponivel'); }, {
+      connection: conexao,
+      prefix,
+      autorun: false
+    });
+    const falhou = new Promise<void>((resolve) => worker.on('failed', () => resolve()));
+    void worker.run();
+    await falhou;
+    await worker.close();
+    const job = (await fila.getJob(jobId)) as Job;
+    expect(await job.getState()).toBe('failed');
+    return jobId;
+  };
+
+  const estadoDe = async (jobId: string) => {
+    const job = await fila.getJob(jobId);
+    return job ? job.getState() : 'unknown';
+  };
+
+  beforeAll(() => {
+    process.env.REDIS_URL = urlRedis.toString();
+    fila = new Queue(nomeFila, { connection: conexao, prefix });
+  });
+
+  afterEach(async () => {
+    await fila.obliterate({ force: true });
+  });
+
+  afterAll(async () => {
+    await fila.close();
+    if (urlAnterior === undefined) delete process.env.REDIS_URL;
+    else process.env.REDIS_URL = urlAnterior;
+  });
+
+  it('R4-691-33: publicação automática deixa o job esgotado em failed, sem novas tentativas', async () => {
+    const jobId = await jobRetidoEmFalha('mensagem-outbox');
+    await servicoCom(fila).publicarEventoNotificacao('tenant-sintetico', 'mensagem-outbox');
+    expect(await estadoDe(jobId)).toBe('failed');
+    expect(((await fila.getJob(jobId)) as Job).attemptsMade).toBe(1);
+  });
+
+  it('R4-691-32: retomada explícita devolve o job retido à fila com as tentativas zeradas', async () => {
+    const jobId = await jobRetidoEmFalha('mensagem-central');
+    await servicoCom(fila).retomarEventoNotificacao('tenant-sintetico', 'mensagem-central');
+    expect(await estadoDe(jobId)).toBe('waiting');
+    expect(((await fila.getJob(jobId)) as Job).attemptsMade).toBe(0);
+  });
+
+  it('retomadas concorrentes enfileiram o id uma única vez', async () => {
+    const jobId = await jobRetidoEmFalha('mensagem-concorrente');
+    const servico = servicoCom(fila);
+    const resultados = await Promise.allSettled([
+      servico.retomarEventoNotificacao('tenant-sintetico', 'mensagem-concorrente'),
+      servico.retomarEventoNotificacao('tenant-sintetico', 'mensagem-concorrente')
+    ]);
+    expect(resultados.map((resultado) => resultado.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(await estadoDe(jobId)).toBe('waiting');
+    expect(await fila.getWaitingCount()).toBe(1);
+  });
+
+  it('R4-691-34: retenção remove o job entre getJob e getState: o mesmo id volta à fila', async () => {
+    const jobId = await jobRetidoEmFalha('mensagem-removida-1');
+    let primeira = true;
+    const filaComRetencao: FilaPublicacao = {
+      add: fila.add.bind(fila),
+      getJob: async (id: string) => {
+        const job = await fila.getJob(id);
+        if (primeira && job) {
+          primeira = false;
+          await job.remove();
+        }
+        return job;
+      }
+    };
+    await servicoCom(filaComRetencao).publicarEventoNotificacao('tenant-sintetico', 'mensagem-removida-1');
+    expect(await estadoDe(jobId)).toBe('waiting');
+  });
+
+  it('R4-691-34: retenção remove o job entre getState e retry: o mesmo id volta à fila', async () => {
+    const jobId = await jobRetidoEmFalha('mensagem-removida-2');
+    let primeira = true;
+    const filaComRetencao: FilaPublicacao = {
+      add: fila.add.bind(fila),
+      getJob: async (id: string) => {
+        const job = await fila.getJob(id);
+        if (primeira && job) {
+          primeira = false;
+          const retryOriginal = job.retry.bind(job);
+          job.retry = async (...args: Parameters<Job['retry']>) => {
+            await fila.remove(id);
+            return retryOriginal(...args);
+          };
+        }
+        return job;
+      }
+    };
+    await servicoCom(filaComRetencao).retomarEventoNotificacao('tenant-sintetico', 'mensagem-removida-2');
+    expect(await estadoDe(jobId)).toBe('waiting');
+    expect(((await fila.getJob(jobId)) as Job).attemptsMade).toBe(0);
+  });
+
+  it('job ausente desde o início: add pelo mesmo id', async () => {
+    await servicoCom(fila).publicarEventoNotificacao('tenant-sintetico', 'mensagem-nova');
+    expect(await estadoDe('mensagem-mensagem-nova')).toBe('waiting');
+  });
+});

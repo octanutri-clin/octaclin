@@ -1,4 +1,6 @@
 import { ProcessadorNotificacoes } from './processador-notificacoes';
+import { versaoAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
+import { revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
@@ -24,7 +26,7 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
   };
   const canal = { id: 'canal-1', tenantId: 'tenant-1', tipo: tipoCanal, ativo: true };
   const template = { id: 'template-1', tenantId: 'tenant-1', canal: tipoCanal, aprovado,
-    codigoExterno: 'octaclin_inicial_lembrete_tarefa' };
+    codigoExterno: 'octaclin_inicial_lembrete_tarefa', conteudo: { idioma: 'pt_BR' } as Record<string, unknown> };
   const repositorioMensagens = {
     update: jest.fn(async () => ({ affected: 1 })),
     findOne: jest.fn(async () => mensagem),
@@ -79,7 +81,7 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
     criptografia as never
   );
 
-  return { processador, mensagem, repositorioMensagens, adaptadorPlaceholder, consulta, ocorrencia, paciente, repoOcorrencia };
+  return { processador, mensagem, repositorioMensagens, adaptadorPlaceholder, consulta, ocorrencia, paciente, repoOcorrencia, repoConsulta, template };
 }
 
 describe('ProcessadorNotificacoes', () => {
@@ -279,5 +281,111 @@ describe('ProcessadorNotificacoes', () => {
     expect(mensagem.status).toBe('falhou');
     expect(mensagem.erro).toBeTruthy();
     expect(adaptadorPlaceholder.enviar).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sai pela outbox nem pelo retry', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  function prepararAviso(tipo: 'agendamento' | 'cancelamento', status: 'pendente' | 'falhou') {
+    const email = { enviar: jest.fn(async () => ({ id: 'provedor-1' })) };
+    const contexto = criarProcessador(email);
+    const { mensagem, consulta } = contexto;
+    Object.assign(consulta, {
+      fimEm: new Date(consulta.inicioEm.getTime() + 50 * 60000),
+      timezone: 'America/Sao_Paulo',
+      modalidade: 'online',
+      linkTeleconsulta: 'https://sala.exemplo.test/sala-a',
+      titulo: 'Consulta sintetica',
+      payload: { pacienteNome: 'Paciente Sintetico' },
+      status: tipo === 'cancelamento' ? 'cancelada' : 'agendada'
+    });
+    mensagem.pacienteId = 'paciente-1';
+    mensagem.status = status;
+    mensagem.payload = { destino: 'paciente@example.com', consultaId: 'consulta-1' };
+    mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({
+      assunto: tipo === 'cancelamento' ? 'Consulta cancelada - OctaClin' : 'Consulta agendada - OctaClin',
+      avisoConsulta: tipo,
+      versaoAviso: versaoAvisoConsulta(consulta as never, tipo),
+      revisaoTemplate: revisaoTemplateMensagem(contexto.template as never)
+    }));
+    return { ...contexto, email };
+  }
+
+  it('primeiro envio via outbox: consulta remarcada depois da gravação suprime o aviso antigo', async () => {
+    const { processador, mensagem, consulta, email } = prepararAviso('agendamento', 'pendente');
+    consulta.inicioEm = new Date(consulta.inicioEm.getTime() + 2 * 3600000);
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.status).toBe('cancelado');
+    expect(mensagem.erro).toBe('conteudo_obsoleto');
+  });
+
+  it('nova tentativa de mensagem que falhou: link trocado com o mesmo horário suprime o aviso', async () => {
+    const { processador, mensagem, consulta, email } = prepararAviso('agendamento', 'falhou');
+    Object.assign(consulta, { linkTeleconsulta: 'https://sala.exemplo.test/sala-b' });
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('conteudo_obsoleto');
+  });
+
+  it('confirmação de consulta cancelada depois da gravação não sai', async () => {
+    const { processador, mensagem, consulta, email } = prepararAviso('agendamento', 'pendente');
+    consulta.status = 'cancelada';
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('conteudo_obsoleto');
+  });
+
+  it('controles: aviso vigente de agendamento e de cancelamento saem, com a consulta lida sob lock compartilhado', async () => {
+    for (const tipo of ['agendamento', 'cancelamento'] as const) {
+      const { processador, mensagem, email, repoConsulta } = prepararAviso(tipo, 'pendente');
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(repoConsulta.findOne).toHaveBeenCalledWith({
+        where: { id: 'consulta-1', tenantId: 'tenant-1' },
+        lock: { mode: 'pessimistic_read' }
+      });
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('enviado');
+    }
+  });
+
+  it('guarda da ficha continua antes da vigência', async () => {
+    const { processador, mensagem, paciente, email } = prepararAviso('agendamento', 'pendente');
+    paciente.statusCicloVida = 'DELETION_PENDING';
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('ficha_indisponivel');
+  });
+
+  it('R4-691-23: mensagem legada sem versão não sai, mesmo com horário igual e só a sala trocada', async () => {
+    const { processador, mensagem, consulta, email } = prepararAviso('agendamento', 'pendente');
+    mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({
+      assunto: 'Consulta agendada - OctaClin',
+      consultaInicioEm: consulta.inicioEm.toISOString(),
+      consultaFimEm: new Date(consulta.inicioEm.getTime() + 50 * 60000).toISOString(),
+      modalidade: 'online',
+      linkTeleconsulta: 'https://sala.exemplo.test/sala-antiga'
+    }));
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.status).toBe('cancelado');
+    expect(mensagem.erro).toBe('aviso_sem_versao');
+  });
+
+  it('R4-691-26: template alterado depois da gravação (consulta inalterada) não combina configuração nova com parâmetros antigos', async () => {
+    const { processador, mensagem, template, email } = prepararAviso('agendamento', 'pendente');
+    template.conteudo = { idioma: 'en_US', parametros: ['dataConsulta', 'nomePaciente'] };
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('template_alterado');
+  });
+
+  it('conteúdo ilegível de mensagem ligada a consulta não é enviado às cegas', async () => {
+    const { processador, mensagem, email } = prepararAviso('agendamento', 'pendente');
+    mensagem.conteudoCriptografado = Buffer.from('nao-json');
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('conteudo_ilegivel');
   });
 });

@@ -33,6 +33,12 @@ interface CancelarEventoGoogleEntrada {
   calendarId: string;
   eventId: string;
   credenciais?: CredenciaisGoogleCalendar;
+  /**
+   * CV-02b lote 2 (R4-691-01): `false` cancela com `sendUpdates=none`, sem o aviso do Google aos convidados.
+   * Usado quando a ficha está em eliminação (o paciente não é avisado) e na remoção compensatória.
+   * Omitido ou `true`: comportamento normal (`sendUpdates=all`).
+   */
+  notificarConvidados?: boolean;
 }
 
 export type ResultadoGoogleCalendar =
@@ -41,6 +47,11 @@ export type ResultadoGoogleCalendar =
       calendarId: string;
       eventId: string;
       htmlLink?: string;
+      /**
+       * R4-691-07: presente só quando o POST desta chamada criou o evento (2xx). Na recuperação idempotente
+       * (POST 409 + GET do mesmo id), o evento pode ser de outra tentativa e não é marcado.
+       */
+      criadoAgora?: true;
     }
   | {
       sincronizado: false;
@@ -110,6 +121,11 @@ function textoEnv(valor: unknown): string | undefined {
   return typeof valor === 'string' && valor.trim() ? valor.trim() : undefined;
 }
 
+/** Id determinístico do evento que o OctaClin cria para a consulta (o mesmo usado no POST idempotente). */
+export function identificadorEventoGoogleDaConsulta(consultaId: string): string {
+  return `octaclin${createHash('sha256').update(consultaId).digest('hex')}`;
+}
+
 @Injectable()
 export class ServicoGoogleCalendar {
   async criarEvento(entrada: CriarEventoGoogleEntrada): Promise<ResultadoGoogleCalendar> {
@@ -134,7 +150,8 @@ export class ServicoGoogleCalendar {
       if (resposta.status === 409) {
         return await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada.consultaId, accessToken);
       }
-      return await this.lerRespostaEvento(resposta, configuracao.calendarId, 'criar evento');
+      const criado = await this.lerRespostaEvento(resposta, configuracao.calendarId, 'criar evento');
+      return criado.sincronizado ? { ...criado, criadoAgora: true } : criado;
     } catch (erro) {
       return {
         sincronizado: false,
@@ -179,7 +196,7 @@ export class ServicoGoogleCalendar {
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
       const resposta = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}?sendUpdates=all`,
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}?sendUpdates=${entrada.notificarConvidados === false ? 'none' : 'all'}`,
         {
           ...opcoesSegurasFetchExterno(),
           method: 'DELETE',
@@ -320,7 +337,7 @@ export class ServicoGoogleCalendar {
   }
 
   private identificadorEvento(consultaId: string): string {
-    return `octaclin${createHash('sha256').update(consultaId).digest('hex')}`;
+    return identificadorEventoGoogleDaConsulta(consultaId);
   }
 
   private async recuperarEventoCriado(

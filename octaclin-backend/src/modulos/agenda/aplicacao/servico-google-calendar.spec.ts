@@ -92,11 +92,13 @@ describe('ServicoGoogleCalendar', () => {
         })
       })
     );
+    // R4-691-07: só a criação efetiva (POST 2xx) é marcada como desta tentativa.
     expect(resultado).toEqual({
       sincronizado: true,
       calendarId: 'octaclinsys@gmail.com',
       eventId: 'google-event-1',
-      htmlLink: 'https://calendar.google/event'
+      htmlLink: 'https://calendar.google/event',
+      criadoAgora: true
     });
   });
 
@@ -279,6 +281,26 @@ describe('ServicoGoogleCalendar', () => {
     });
   });
 
+  it('R4-691-01: cancela sem avisar convidados quando notificarConvidados é false', async () => {
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+    process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+    process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+
+    (fetch as jest.Mock)
+      .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+      .mockResolvedValueOnce({ ok: true, status: 204 });
+
+    const servico = new ServicoGoogleCalendar();
+    await servico.cancelarEvento({ calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', notificarConvidados: false });
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      'https://www.googleapis.com/calendar/v3/calendars/octaclinsys%40gmail.com/events/google-event-1?sendUpdates=none',
+      expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
   it('inclui extendedProperties.private.octaclinConsultaId ao criar evento', async () => {
     process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
     process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
@@ -338,7 +360,13 @@ describe('ServicoGoogleCalendar', () => {
       }
     });
 
-    expect(resultado).toEqual({ sincronizado: true, calendarId: 'profissional-calendar-id', eventId: 'evento-2', htmlLink: undefined });
+    expect(resultado).toEqual({
+      sincronizado: true,
+      calendarId: 'profissional-calendar-id',
+      eventId: 'evento-2',
+      htmlLink: undefined,
+      criadoAgora: true
+    });
     expect(chamadas.some((url) => url.includes('profissional-calendar-id'))).toBe(true);
   });
 

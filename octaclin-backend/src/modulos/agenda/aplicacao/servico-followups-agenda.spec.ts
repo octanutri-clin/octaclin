@@ -1,4 +1,7 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { MENSAGEM_ESCRITA_FICHA_BLOQUEADA } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { OcorrenciaFollowupAgendaOrm } from '../infraestrutura/ocorrencia-followup-agenda.orm';
@@ -7,8 +10,8 @@ import { ServicoFollowupsAgenda } from './servico-followups-agenda';
 
 const usuario: UsuarioAutenticado = { usuarioId: 'usuario-a', tenantId: 'tenant-a', papel: 'Professional', emailHash: 'hash', permissoes: [] };
 
-function cenario({ consultaExiste = true, enviados = 0 }: { consultaExiste?: boolean; enviados?: number } = {}) {
-  const consulta = { id: 'consulta-a', tenantId: 'tenant-a', profissionalId: 'profissional-a', inicioEm: new Date('2026-10-20T15:00:00Z'), timezone: 'America/Sao_Paulo', status: 'agendada', notificacoes: {} };
+function cenario({ consultaExiste = true, enviados = 0, statusCicloVida = 'ACTIVE' }: { consultaExiste?: boolean; enviados?: number; statusCicloVida?: string } = {}) {
+  const consulta = { id: 'consulta-a', tenantId: 'tenant-a', pacienteId: 'paciente-a', profissionalId: 'profissional-a', inicioEm: new Date('2026-10-20T15:00:00Z'), timezone: 'America/Sao_Paulo', status: 'agendada', notificacoes: {} };
   const politica = { id: 'politica-a', tenantId: 'tenant-a', consultaId: null, versao: 1, ativo: true, etapas: [{ unidade: 'hora', valor: 24, condicao: 'sempre' }] };
   const ocorrencias = Array.from({ length: enviados }, (_, indice) => ({ id: `ocorrencia-${indice}`, mensagemId: `mensagem-${indice}`, status: 'enviada', inicioConsultaEm: consulta.inicioEm, envioEm: new Date(consulta.inicioEm.getTime() - 86400000), criadoEm: new Date() }));
   const insert = jest.fn().mockReturnThis();
@@ -17,17 +20,20 @@ function cenario({ consultaExiste = true, enviados = 0 }: { consultaExiste?: boo
   const execute = jest.fn().mockResolvedValue(undefined);
   const repoConsulta = { findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) => consultaExiste && where.tenantId === 'tenant-a' && (!where.profissionalId || where.profissionalId === 'profissional-a') ? consulta : null), update: jest.fn(async () => undefined) };
   const repoPolitica = { findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) => where.consultaId === 'consulta-a' ? null : politica) };
-  const repoOcorrencia = { find: jest.fn(async () => ocorrencias), update: jest.fn(async () => undefined), createQueryBuilder: jest.fn(() => ({ insert, values, orIgnore, execute })) };
+  const repoOcorrencia = { find: jest.fn(async () => ocorrencias), count: jest.fn(async () => ocorrencias.length), update: jest.fn(async () => undefined), createQueryBuilder: jest.fn(() => ({ insert, values, orIgnore, execute })) };
   const repoProfissional = { findOne: jest.fn(async () => ({ id: 'profissional-a' })) };
+  // A ficha DELETED fica fora do filtro Not('DELETED'), como no banco.
+  const repoPaciente = { findOne: jest.fn(async () => (statusCicloVida === 'DELETED' ? null : { id: 'paciente-a', tenantId: 'tenant-a', statusCicloVida })) };
   const gerenciador = { getRepository: jest.fn((entidade: unknown) => {
     if (entidade === AgendaConsultaOrm) return repoConsulta;
     if (entidade === PoliticaFollowupAgendaOrm) return repoPolitica;
     if (entidade === OcorrenciaFollowupAgendaOrm) return repoOcorrencia;
     if (entidade === ProfissionalOrm) return repoProfissional;
+    if (entidade === PacienteOrm) return repoPaciente;
     throw new Error('Repositorio desconhecido');
   }) };
   const servico = new ServicoFollowupsAgenda({ executar: jest.fn(async (_tenantId: string, operacao: (gerenciador: unknown) => Promise<unknown>) => operacao(gerenciador)) } as never, { descriptografar: jest.fn() } as never);
-  return { servico, gerenciador, consulta, repoConsulta, repoOcorrencia, repoPolitica, values };
+  return { servico, gerenciador, consulta, repoConsulta, repoOcorrencia, repoPolitica, repoPaciente, values };
 }
 
 describe('ServicoFollowupsAgenda', () => {
@@ -49,5 +55,42 @@ describe('ServicoFollowupsAgenda', () => {
     const { servico, gerenciador, consulta, values } = cenario({ enviados: 30 });
     await servico.reconciliarConsultaNaTransacao(gerenciador as never, 'tenant-a', consulta as never, new Date('2026-10-18T12:00:00Z'));
     expect(values).not.toHaveBeenCalled();
+  });
+
+  describe('CV-02b lote 2: exceção de follow-up respeita o ciclo de vida da ficha', () => {
+    const politica = { ativo: true, etapas: [{ unidade: 'hora' as const, valor: 24, condicao: 'sempre' as const }] };
+
+    it('salvar e remover exceção: DELETION_PENDING responde 409 sem gravar', async () => {
+      const { servico, repoPolitica } = cenario({ statusCicloVida: 'DELETION_PENDING' });
+      await expect(servico.salvarExcecao('tenant-a', 'consulta-a', usuario, politica)).rejects.toThrow(
+        new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA)
+      );
+      await expect(servico.removerExcecao('tenant-a', 'consulta-a', usuario)).rejects.toThrow(
+        new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA)
+      );
+      expect(repoPolitica.findOne).not.toHaveBeenCalled();
+    });
+
+    it('salvar, remover e consultar exceção: ficha DELETED responde o 404 da consulta', async () => {
+      const { servico, repoPolitica, repoPaciente } = cenario({ statusCicloVida: 'DELETED' });
+      for (const chamada of [
+        () => servico.salvarExcecao('tenant-a', 'consulta-a', usuario, politica),
+        () => servico.removerExcecao('tenant-a', 'consulta-a', usuario),
+        () => servico.obterConsulta('tenant-a', 'consulta-a', usuario)
+      ]) {
+        await expect(chamada()).rejects.toThrow(new NotFoundException('Consulta nao encontrada.'));
+      }
+      expect(repoPaciente.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ statusCicloVida: expect.objectContaining({ _type: 'not', _value: 'DELETED' }) }) })
+      );
+      expect(repoPolitica.findOne).not.toHaveBeenCalled();
+    });
+
+    it('consultar exceção continua em DELETION_PENDING (leitura)', async () => {
+      const { servico } = cenario({ statusCicloVida: 'DELETION_PENDING' });
+      await expect(servico.obterConsulta('tenant-a', 'consulta-a', usuario)).resolves.toEqual(
+        expect.objectContaining({ consultaId: 'consulta-a' })
+      );
+    });
   });
 });

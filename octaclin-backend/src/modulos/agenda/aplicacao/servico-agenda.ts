@@ -1,6 +1,15 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
 import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import {
+  EstadoFichaParaEfeitos,
+  fichaAceitaEfeitosExternos,
+  FinalidadeEscritaConsulta,
+  lerConsultaSemGravar,
+  lerEstadoFichaParaEfeitos,
+  podeCompensarEventoCriado,
+  travarConsultaComFicha
+} from './ficha-da-consulta';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -15,6 +24,14 @@ import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
 import { AgendaBloqueioManualOrm, TipoBloqueioManualAgenda } from '../infraestrutura/agenda-bloqueio-manual.orm';
 import { AgendaConsultaOrm, StatusAgendaConsulta } from '../infraestrutura/agenda-consulta.orm';
+import {
+  ASSUNTO_AVISO_CONSULTA,
+  linkTeleconsultaDoAviso,
+  STATUS_CONSULTA_TERMINAIS as STATUS_TERMINAIS_DO_AVISO,
+  TipoAvisoConsulta,
+  versaoAvisoConsulta
+} from '../dominio/aviso-consulta';
+import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { PacoteSessaoOrm } from '../infraestrutura/pacote-sessao.orm';
 import { calcularConsumoPacote, pacoteVencido } from '../dominio/financeiro-consulta';
@@ -47,6 +64,30 @@ import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../dominio
 
 const EVENTO_CONSULTA_AGENDADA = 'agenda.consulta.agendada';
 const EVENTO_CONSULTA_CANCELADA = 'agenda.consulta.cancelada';
+/** Voltas de conferência e substituição por reprocessamento de um aviso (R4-691-27). */
+const LIMITE_SUBSTITUICOES_AVISO = 5;
+
+type CanalAvisoAgenda = 'email' | 'whatsapp' | 'cancelamentoEmail' | 'cancelamentoWhatsapp';
+/** Template com que o resultado de um canal foi produzido (R4-691-30). */
+interface TemplateDoAviso {
+  id: string;
+  revisao: string;
+}
+/** Resultado por canal do reprocessamento; null preserva o que está gravado (R4-691-29). */
+interface ResultadoAvisosReprocessados {
+  tipo: TipoAvisoConsulta;
+  versao: string;
+  canais: Partial<Record<CanalAvisoAgenda, ResultadoNotificacaoAgenda | null>>;
+  templates?: Partial<Record<CanalAvisoAgenda, TemplateDoAviso>>;
+}
+/** R4-691-35: só o reprocessamento explícito (reprocessarIntegracoes) pode retomar job de aviso esgotado. */
+type IntencaoPublicacaoAviso = 'reprocessamento' | 'automatica';
+
+interface NotificacoesReprocessadas {
+  email: ResultadoNotificacaoAgenda | null;
+  whatsapp: ResultadoNotificacaoAgenda | null;
+  templates: { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso };
+}
 type OrigemCancelamentoConsulta = 'profissional' | 'paciente' | 'google';
 const CONSTRAINT_SOBREPOSICAO_AGENDA = 'ex_agenda_consultas_profissional_horario_ativo';
 const CONSTRAINT_REFERENCIA_EXTERNA_AGENDA = 'ux_agenda_consultas_referencia_externa';
@@ -54,7 +95,7 @@ const MENSAGEM_CONFLITO_HORARIO = 'Ja existe consulta agendada neste horario par
 const STATUS_CONSULTA_ATIVOS: StatusAgendaConsulta[] = ['agendada', 'reagendada'];
 /** PB-19 (Fase 277): teto de ocorrencias por serie, independente do criterio de termino escolhido. */
 const MAX_OCORRENCIAS_RECORRENCIA = 52;
-const STATUS_CONSULTA_TERMINAIS: StatusAgendaConsulta[] = ['concluida', 'falta', 'cancelada'];
+export const STATUS_CONSULTA_TERMINAIS: StatusAgendaConsulta[] = [...STATUS_TERMINAIS_DO_AVISO];
 
 interface ContextoConsultaCriada {
   consulta: AgendaConsultaOrm;
@@ -348,22 +389,52 @@ export class ServicoAgenda {
     // CV-02a (R4-684-06, opção C): a ficha é relida antes de cada efeito externo. Se ela entrou em
     // eliminação durante a chamada ao Google, as notificações não saem e o evento recém-criado é removido.
     if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
-      await this.compensarEventoGoogleCriado(google, credenciais);
+      await this.compensarEventoGoogleCriado(tenantId, contexto.consulta, google, credenciais);
       return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
     }
+    // R4-691-15: a sincronização pode ter adotado o evento e remarcado (ou a consulta pode ter sido cancelada)
+    // enquanto o POST estava em voo. A confirmação usa o estado atual, nunca o contexto montado antes do Google.
+    const contextoAtual = await this.contextoAtualParaConfirmacao(tenantId, contexto);
+    const enviadas =
+      dados.enviarNotificacoes !== false && contextoAtual
+        ? await this.enviarNotificacoes(tenantId, contextoAtual, EVENTO_CONSULTA_AGENDADA, () =>
+            this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
+          )
+        : undefined;
     const notificacoes: NotificacoesConsultaAgenda =
       dados.enviarNotificacoes === false
         ? { email: { status: 'ignorado', motivo: 'notificacoes_desativadas' }, whatsapp: { status: 'ignorado', motivo: 'notificacoes_desativadas' } }
-        : await this.enviarNotificacoes(tenantId, contexto, EVENTO_CONSULTA_AGENDADA, () =>
-            this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
-          );
+        : !enviadas
+          ? { email: { status: 'ignorado', motivo: 'consulta_encerrada' }, whatsapp: { status: 'ignorado', motivo: 'consulta_encerrada' } }
+          : { email: enviadas.email, whatsapp: enviadas.whatsapp };
 
-    const { consulta: consultaAtualizada, gravado } =
-      await this.atualizarResultadoIntegracoes(tenantId, contexto.consulta.id, google, notificacoes);
+    const { consulta: consultaAtualizada, gravado } = await this.atualizarResultadoIntegracoes(
+      tenantId, contexto.consulta.id, google, notificacoes, enviadas?.templates ?? {}
+    );
     // Resultado descartado porque a ficha entrou em eliminação durante as notificações: o id do evento
     // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
-    if (!gravado) await this.compensarEventoGoogleCriado(google, credenciais);
+    if (!gravado) await this.compensarEventoGoogleCriado(tenantId, contexto.consulta, google, credenciais);
     return this.mapearResposta(consultaAtualizada, contexto.pacienteNome, contexto.profissionalNome);
+  }
+
+  /**
+   * R4-691-15: relê a consulta (sem lock) depois das chamadas externas. Consulta ausente ou encerrada não recebe
+   * confirmação de agendamento; senão, horário e texto vêm do estado atual. Os contatos informados na criação
+   * continuam valendo.
+   */
+  private async contextoAtualParaConfirmacao(
+    tenantId: string,
+    contexto: ContextoConsultaCriada
+  ): Promise<ContextoConsultaCriada | undefined> {
+    const atual = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: contexto.consulta.id, tenantId } })
+    );
+    if (!atual || STATUS_CONSULTA_TERMINAIS.includes(atual.status)) return undefined;
+    return {
+      ...contexto,
+      consulta: atual,
+      textoMensagem: this.montarTextoMensagem(contexto.pacienteNome, atual.inicioEm, atual.linkTeleconsulta)
+    };
   }
 
   /**
@@ -372,12 +443,26 @@ export class ServicoAgenda {
    * aceita pelo proprietário até o envio durável da CV-04 (registrada no documento da tarefa).
    */
   private async compensarEventoGoogleCriado(
+    tenantId: string,
+    consulta: Pick<AgendaConsultaOrm, 'id' | 'pacienteId'>,
     google: ResultadoGoogleCalendar,
     credenciais: CredenciaisGoogleCalendar | undefined
   ): Promise<void> {
-    if (!google.sincronizado) return;
+    // R4-691-07/10: só o evento criado por esta tentativa, com a ficha DELETED (terminal: ninguém mais o adota) e
+    // ainda não vinculado. Em DELETION_PENDING não há remoção síncrona; o evento fica para a reconciliação.
+    if (!google.sincronizado || !google.criadoAgora) return;
     try {
-      await this.googleCalendar.cancelarEvento({ calendarId: google.calendarId, eventId: google.eventId, credenciais });
+      const podeRemover = await this.executorTenant.executar(tenantId, (gerenciador) =>
+        podeCompensarEventoCriado(gerenciador, tenantId, consulta.pacienteId, consulta.id, google.eventId)
+      );
+      if (!podeRemover) return;
+      // R4-691-01: a remoção compensatória não avisa os convidados (a ficha já está em eliminação).
+      await this.googleCalendar.cancelarEvento({
+        calendarId: google.calendarId,
+        eventId: google.eventId,
+        credenciais,
+        notificarConvidados: false
+      });
     } catch {
       // Sem log: o evento carrega o nome do paciente; a janela residual está documentada.
     }
@@ -416,13 +501,24 @@ export class ServicoAgenda {
    * consultas futuras e eventos externos), registrada no documento da tarefa.
    */
   private async fichaAindaAceitaEfeitos(tenantId: string, pacienteId: string): Promise<boolean> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        select: { id: true, statusCicloVida: true },
-        where: { id: pacienteId, tenantId }
-      });
-      return fichaAceitaEscrita(paciente?.statusCicloVida);
-    });
+    return this.executorTenant.executar(tenantId, (gerenciador) =>
+      fichaAceitaEfeitosExternos(gerenciador, tenantId, pacienteId)
+    );
+  }
+
+  private async estadoFichaParaEfeitos(tenantId: string, pacienteId: string): Promise<EstadoFichaParaEfeitos> {
+    return this.executorTenant.executar(tenantId, (gerenciador) =>
+      lerEstadoFichaParaEfeitos(gerenciador, tenantId, pacienteId)
+    );
+  }
+
+  /**
+   * CV-02b lote 2 (R4-691-11): saída sem efeito externo. DELETION_PENDING devolve a consulta (leitura sem efeitos);
+   * DELETED ou ausente responde o 404 uniforme, sem o payload anterior.
+   */
+  private responderSemEfeito(consulta: AgendaConsultaOrm, estado: EstadoFichaParaEfeitos): ConsultaAgendaRespostaDto {
+    if (estado === 'indisponivel') throw new NotFoundException('Consulta nao encontrada.');
+    return this.mapearResposta(consulta);
   }
 
   private async exigirConsultaNaCarteira(
@@ -595,9 +691,17 @@ export class ServicoAgenda {
   ): Promise<ConsultaAgendaRespostaDto> {
     const origem = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      return gerenciador.getRepository(AgendaConsultaOrm).findOne({
+      const encontrada = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
         where: { id: consultaId, tenantId, ...(profissionalIdDoUsuario ? { profissionalId: profissionalIdDoUsuario } : {}) }
       });
+      if (!encontrada) return null;
+      // CV-02b lote 2: origem de ficha DELETED responde o mesmo 404 da consulta. DELETION_PENDING segue para
+      // `criarConsulta`, que trava a ficha e responde 409.
+      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+        select: { id: true },
+        where: { id: encontrada.pacienteId, tenantId, statusCicloVida: Not('DELETED') }
+      });
+      return ficha ? encontrada : null;
     });
     if (!origem) throw new NotFoundException('Consulta nao encontrada.');
 
@@ -630,13 +734,11 @@ export class ServicoAgenda {
     const profissionalIdDoUsuario = await this.executorTenant.executar(tenantId, (gerenciador) =>
       resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
     );
+    // CV-02b lote 2: reprocessar dispara efeitos externos; ficha DELETED responde 404 e DELETION_PENDING, 409.
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const atual = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
-        where: {
-          id: consultaId,
-          tenantId,
-          ...(profissionalIdDoUsuario ? { profissionalId: profissionalIdDoUsuario } : {})
-        }
+      const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        escopo: { profissionalId: profissionalIdDoUsuario }
       });
       if (!atual) throw new NotFoundException('Consulta nao encontrada.');
       return atual;
@@ -645,6 +747,11 @@ export class ServicoAgenda {
     const credenciais = consulta.profissionalId
       ? await this.servicoConexao.obterConexaoAtiva(tenantId, consulta.profissionalId)
       : undefined;
+    // CV-02b lote 2 (opção C, R4-691-02): o lock da decisão foi liberado no commit acima. A ficha é relida
+    // antes do Google e antes de cada canal (criação e republicação).
+    const podeDespachar = () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId);
+    const estadoAntes = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
+    if (estadoAntes !== 'aceita') return this.responderSemEfeito(consulta, estadoAntes);
     const google = consulta.status === 'cancelada'
       ? consulta.googleCalendarId && consulta.googleEventId
         ? await this.googleCalendar.cancelarEvento({
@@ -689,27 +796,61 @@ export class ServicoAgenda {
             credenciais
           });
 
-    const notificacoesAtuais = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
     const cancelamento = consulta.status === 'cancelada';
-    const contexto = this.contextoDeConsultaExistente(consulta, cancelamento);
-    const notificacoesReprocessadas = await this.reprocessarNotificacoes(
-      tenantId,
-      contexto,
-      cancelamento ? EVENTO_CONSULTA_CANCELADA : EVENTO_CONSULTA_AGENDADA,
-      cancelamento
-        ? { email: notificacoesAtuais.cancelamentoEmail, whatsapp: notificacoesAtuais.cancelamentoWhatsapp }
-        : { email: notificacoesAtuais.email, whatsapp: notificacoesAtuais.whatsapp }
-    );
-    const notificacoes: NotificacoesConsultaAgenda = cancelamento
-      ? {
-          ...notificacoesAtuais,
-          cancelamentoEmail: notificacoesReprocessadas.email,
-          cancelamentoWhatsapp: notificacoesReprocessadas.whatsapp,
-          googleCalendar: google
-        }
-      : { ...notificacoesAtuais, ...notificacoesReprocessadas, googleCalendar: google };
+    // Evento criado por esta tentativa: se o resultado não for gravado, o id só existe em memória e o evento
+    // é removido (a compensação confere `criadoAgora` e se outra operação já o vinculou).
+    const estadoDepois = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
+    if (estadoDepois !== 'aceita') {
+      await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
+      return this.responderSemEfeito(consulta, estadoDepois);
+    }
 
-    const atualizada = await this.persistirResultadoIntegracoes(tenantId, consulta.id, google, notificacoes);
+    // R4-691-15: a consulta é relida depois do Google. O aviso usa o horário atual e só sai se a situação ainda
+    // é a que esta operação tratou (cancelada ↔ cancelamento; aberta ↔ agendamento). Mudou no meio: sem aviso, e
+    // os resultados de notificação gravados por quem mudou são preservados.
+    const atual = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: consulta.id, tenantId } })
+    );
+    if (!atual) throw new NotFoundException('Consulta nao encontrada.');
+    const avisoAindaCabe = cancelamento
+      ? atual.status === 'cancelada'
+      : !STATUS_CONSULTA_TERMINAIS.includes(atual.status);
+    const notificacoesAtuais = (atual.notificacoes ?? {}) as NotificacoesConsultaAgenda;
+    const anteriores = cancelamento
+      ? { email: notificacoesAtuais.cancelamentoEmail, whatsapp: notificacoesAtuais.cancelamentoWhatsapp }
+      : { email: notificacoesAtuais.email, whatsapp: notificacoesAtuais.whatsapp };
+    const notificacoesReprocessadas = avisoAindaCabe
+      ? await this.reprocessarNotificacoes(
+          tenantId,
+          this.contextoDeConsultaExistente(atual, cancelamento),
+          cancelamento ? EVENTO_CONSULTA_CANCELADA : EVENTO_CONSULTA_AGENDADA,
+          anteriores,
+          'reprocessamento',
+          podeDespachar
+        )
+      : { email: null, whatsapp: null, templates: {} };
+    const tipoAviso: TipoAvisoConsulta = cancelamento ? 'cancelamento' : 'agendamento';
+    const { consulta: atualizada, gravado } = await this.persistirResultadoIntegracoes(
+      tenantId,
+      consulta.id,
+      google,
+      {},
+      {
+        tipo: tipoAviso,
+        versao: versaoAvisoConsulta(atual, tipoAviso),
+        canais: cancelamento
+          ? { cancelamentoEmail: notificacoesReprocessadas.email, cancelamentoWhatsapp: notificacoesReprocessadas.whatsapp }
+          : { email: notificacoesReprocessadas.email, whatsapp: notificacoesReprocessadas.whatsapp },
+        templates: cancelamento
+          ? {
+              cancelamentoEmail: notificacoesReprocessadas.templates.email,
+              cancelamentoWhatsapp: notificacoesReprocessadas.templates.whatsapp
+            }
+          : notificacoesReprocessadas.templates
+      }
+    );
+    if (!gravado) await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
+    if (!atualizada) throw new NotFoundException('Consulta nao encontrada.');
     return this.mapearResposta(atualizada);
   }
 
@@ -722,7 +863,40 @@ export class ServicoAgenda {
     const profissionalIdDoUsuario = await this.executorTenant.executar(tenantId, (gerenciador) =>
       resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
     );
-    return this.executarRemarcacao(tenantId, consultaId, dados, profissionalIdDoUsuario, true);
+    const remarcada = await this.executarRemarcacao(tenantId, consultaId, dados, profissionalIdDoUsuario, true);
+    if (!remarcada) throw new NotFoundException('Consulta nao encontrada.');
+    return remarcada;
+  }
+
+  /**
+   * CV-02b lote 2 (R4-691-14): a sincronização de entrada adota o evento que o OctaClin criou para a consulta quando a
+   * importação chega antes do commit do vínculo. Trava ficha → consulta (escopo do profissional) e só grava o vínculo
+   * se a ficha aceitar a finalidade; DELETED nunca grava (a compensação da R4-691-10 continua exclusiva). Devolve
+   * `true` quando a consulta fica vinculada a este evento.
+   */
+  async adotarEventoGoogleComoSistema(
+    tenantId: string,
+    consultaId: string,
+    profissionalId: string,
+    googleEventId: string,
+    googleCalendarId: string,
+    finalidade: FinalidadeEscritaConsulta
+  ): Promise<boolean> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade,
+        escopo: { profissionalId },
+        ignorarFichaBloqueada: true
+      });
+      if (!consulta) return false;
+      if (consulta.googleEventId) return consulta.googleEventId === googleEventId;
+      // R4-691-17: consulta encerrada não ganha vínculo novo; o evento é inaplicável e a importação segue.
+      if (STATUS_CONSULTA_TERMINAIS.includes(consulta.status)) return false;
+      consulta.googleEventId = googleEventId;
+      consulta.googleCalendarId = googleCalendarId;
+      await gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
+      return true;
+    });
   }
 
   async remarcarConsultaComoSistema(
@@ -731,7 +905,7 @@ export class ServicoAgenda {
     dados: RemarcarConsultaAgendaDto,
     profissionalId: string,
     googleEventId: string
-  ): Promise<ConsultaAgendaRespostaDto> {
+  ): Promise<ConsultaAgendaRespostaDto | undefined> {
     return this.executarRemarcacao(tenantId, consultaId, dados, profissionalId, false, googleEventId);
   }
 
@@ -742,25 +916,26 @@ export class ServicoAgenda {
     profissionalIdEscopo: string | undefined,
     propagarParaGoogle: boolean,
     googleEventIdEscopo?: string
-  ): Promise<ConsultaAgendaRespostaDto> {
+  ): Promise<ConsultaAgendaRespostaDto | undefined> {
     const inicioEm = dataValida(dados.inicioEm);
     const fimEm = this.calcularFim(inicioEm, dados);
     if (fimEm <= inicioEm) throw new BadRequestException('Horario final deve ser posterior ao inicio da consulta.');
 
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const atual = await repositorio.findOne({
-        where: {
-          id: consultaId,
-          tenantId,
-          ...(profissionalIdEscopo ? { profissionalId: profissionalIdEscopo } : {}),
-          ...(googleEventIdEscopo ? { googleEventId: googleEventIdEscopo } : {})
-        },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2: ficha antes da consulta. A remarcação vinda do Google não falha em ficha bloqueada:
+      // não há nada a aplicar e a sincronização não pode ficar presa no mesmo evento.
+      const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        escopo: { profissionalId: profissionalIdEscopo, googleEventId: googleEventIdEscopo },
+        ignorarFichaBloqueada: !propagarParaGoogle
       });
-      if (!atual) throw new NotFoundException('Consulta nao encontrada.');
+      if (!atual) return undefined;
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (STATUS_CONSULTA_TERMINAIS.includes(atual.status)) {
+        // R4-691-17: o evento do Google de uma consulta encerrada é inaplicável. Falhar prenderia o sync token
+        // do profissional em laço; quem remarca pelo OctaClin continua recebendo 400.
+        if (!propagarParaGoogle) return atual;
         throw new BadRequestException('Consulta encerrada nao pode ser remarcada.');
       }
       if (
@@ -795,11 +970,15 @@ export class ServicoAgenda {
       return salva;
     });
 
+    if (!consulta) return undefined;
     if (!propagarParaGoogle) return this.mapearResposta(consulta);
-
+    // CV-02b lote 2 (opção C): a ficha é relida antes do efeito externo; se entrou em eliminação depois do
+    // commit, o Google não recebe a remarcação.
     const credenciais = consulta.profissionalId
       ? await this.servicoConexao.obterConexaoAtiva(tenantId, consulta.profissionalId)
       : undefined;
+    const estadoFicha = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
+    if (estadoFicha !== 'aceita') return this.responderSemEfeito(consulta, estadoFicha);
     const google = consulta.googleCalendarId && consulta.googleEventId
       ? await this.googleCalendar.atualizarEvento({
           calendarId: consulta.googleCalendarId,
@@ -821,7 +1000,9 @@ export class ServicoAgenda {
         })
       : { sincronizado: false as const, motivo: 'evento_google_ausente' };
 
-    return this.mapearResposta(await this.aplicarResultadoGoogle(tenantId, consulta.id, google));
+    const remarcadaFinal = await this.aplicarResultadoGoogle(tenantId, consulta.id, google, 'escrita');
+    if (!remarcadaFinal) throw new NotFoundException('Consulta nao encontrada.');
+    return this.mapearResposta(remarcadaFinal);
   }
 
   async registrarDesfecho(
@@ -835,26 +1016,25 @@ export class ServicoAgenda {
     );
 
     if (dados.status === 'cancelada') {
-      return this.executarCancelamento(
-        tenantId,
-        consultaId,
-        {},
-        { profissionalId: profissionalIdDoUsuario },
-        'profissional',
-        true,
-        false
+      return this.exigirConsultaCancelada(
+        await this.executarCancelamento(
+          tenantId,
+          consultaId,
+          {},
+          { profissionalId: profissionalIdDoUsuario },
+          'profissional',
+          true,
+          false
+        )
       );
     }
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const consulta = await repositorio.findOne({
-        where: {
-          id: consultaId,
-          tenantId,
-          ...(profissionalIdDoUsuario ? { profissionalId: profissionalIdDoUsuario } : {})
-        },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2: desfecho é escrita na ficha (409 em DELETION_PENDING, 404 em DELETED).
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        escopo: { profissionalId: profissionalIdDoUsuario }
       });
       if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
       await this.bloquearAgendaProfissional(gerenciador, tenantId, consulta.profissionalId);
@@ -896,9 +1076,11 @@ export class ServicoAgenda {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const consulta = await repositorio.findOne({
-        where: { id: consultaId, tenantId, ...(profissionalId ? { profissionalId } : {}) },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2: aprovar dispara contato automático; é escrita na ficha.
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        escopo: { profissionalId },
+        mensagemNaoEncontrada: 'Falta nao encontrada.'
       });
       if (!consulta || consulta.status !== 'falta') throw new NotFoundException('Falta nao encontrada.');
       if (consulta.fimEm > new Date()) throw new ConflictException('A consulta ainda nao terminou.');
@@ -934,17 +1116,25 @@ export class ServicoAgenda {
     const profissionalIdDoUsuario = await this.executorTenant.executar(tenantId, (gerenciador) =>
       resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
     );
-    return this.executarCancelamento(
-      tenantId,
-      consultaId,
-      dados,
-      {
-        profissionalId: profissionalIdDoUsuario,
-        pacienteResponsavelId: usuario.papel === 'Professional' ? profissionalIdDoUsuario : undefined
-      },
-      'profissional',
-      true
+    return this.exigirConsultaCancelada(
+      await this.executarCancelamento(
+        tenantId,
+        consultaId,
+        dados,
+        {
+          profissionalId: profissionalIdDoUsuario,
+          pacienteResponsavelId: usuario.papel === 'Professional' ? profissionalIdDoUsuario : undefined
+        },
+        'profissional',
+        true
+      )
     );
+  }
+
+  private exigirConsultaCancelada(consulta: ConsultaAgendaRespostaDto | undefined): ConsultaAgendaRespostaDto {
+    // Só o caminho do Google ignora ficha bloqueada; os caminhos humanos recebem 404/409 antes de chegar aqui.
+    if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
+    return consulta;
   }
 
   /**
@@ -960,7 +1150,9 @@ export class ServicoAgenda {
     const pacienteId = await this.executorTenant.executar(tenantId, (gerenciador) =>
       resolverPacienteIdDoUsuario(gerenciador, tenantId, usuarioId)
     );
-    const consulta = await this.executarCancelamento(tenantId, consultaId, {}, { pacienteId }, 'paciente', true);
+    const consulta = this.exigirConsultaCancelada(
+      await this.executarCancelamento(tenantId, consultaId, {}, { pacienteId }, 'paciente', true)
+    );
     return { id: consulta.id, status: consulta.status };
   }
 
@@ -970,7 +1162,7 @@ export class ServicoAgenda {
     dados: CancelarConsultaAgendaDto,
     profissionalId: string,
     googleEventId: string
-  ): Promise<ConsultaAgendaRespostaDto> {
+  ): Promise<ConsultaAgendaRespostaDto | undefined> {
     return this.executarCancelamento(tenantId, consultaId, dados, { profissionalId, googleEventId }, 'google', false);
   }
 
@@ -982,34 +1174,23 @@ export class ServicoAgenda {
     origem: OrigemCancelamentoConsulta,
     propagarParaGoogle: boolean,
     permitirCancelamentoIdempotente = true
-  ): Promise<ConsultaAgendaRespostaDto> {
+  ): Promise<ConsultaAgendaRespostaDto | undefined> {
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const atual = await repositorio.findOne({
-        where: {
-          id: consultaId,
-          tenantId,
-          ...(escopo.profissionalId ? { profissionalId: escopo.profissionalId } : {}),
-          ...(escopo.pacienteId ? { pacienteId: escopo.pacienteId } : {}),
-          ...(escopo.googleEventId ? { googleEventId: escopo.googleEventId } : {})
-        },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2: cancelar continua em DELETION_PENDING (decisão de 2026-12-11) e responde 404 em DELETED.
+      // A carteira do Professional (responsável, não arquivada) segue na mesma leitura travada da ficha. O
+      // cancelamento vindo do Google não falha em ficha DELETED: não há nada a aplicar.
+      const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'cancelamento',
+        escopo: { profissionalId: escopo.profissionalId, pacienteId: escopo.pacienteId, googleEventId: escopo.googleEventId },
+        pacienteResponsavelId: escopo.pacienteResponsavelId,
+        ignorarFichaBloqueada: origem === 'google'
       });
-      if (!atual) throw new NotFoundException('Consulta nao encontrada.');
-      if (escopo.pacienteResponsavelId) {
-        const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-          where: {
-            id: atual.pacienteId,
-            tenantId,
-            profissionalResponsavelId: escopo.pacienteResponsavelId,
-            arquivadoEm: IsNull()
-          },
-          lock: { mode: 'pessimistic_read' }
-        });
-        if (!paciente) throw new NotFoundException('Consulta nao encontrada.');
-      }
+      if (!atual) return undefined;
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) return atual;
+      // R4-691-17: cancelamento vindo do Google para consulta concluída ou com falta é inaplicável, sem falhar.
+      if (origem === 'google' && STATUS_CONSULTA_TERMINAIS.includes(atual.status)) return atual;
       if (STATUS_CONSULTA_TERMINAIS.includes(atual.status)) {
         throw new BadRequestException(
           permitirCancelamentoIdempotente
@@ -1045,23 +1226,37 @@ export class ServicoAgenda {
       return cancelada;
     });
 
+    if (!consulta) return undefined;
     if (!propagarParaGoogle) return this.mapearResposta(consulta);
 
     const credenciais = consulta.profissionalId
       ? await this.servicoConexao.obterConexaoAtiva(tenantId, consulta.profissionalId)
       : undefined;
+    // CV-02b lote 2 (R4-691-01/09): estado da ficha relido na fronteira do Google, depois do commit.
+    // - DELETION_PENDING (inclusive a que entrou nele depois do commit): remove o evento sem o aviso do Google
+    //   aos convidados, como na notificação OctaClin;
+    // - DELETED ou ausente: nenhum efeito externo e o 404 uniforme (sem devolver dados da ficha eliminada).
+    const estadoFicha = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      lerEstadoFichaParaEfeitos(gerenciador, tenantId, consulta.pacienteId)
+    );
+    if (estadoFicha === 'indisponivel') return undefined;
+    const notificarConvidados = estadoFicha === 'aceita';
     const google = consulta.googleCalendarId && consulta.googleEventId
       ? await this.googleCalendar.cancelarEvento({
           calendarId: consulta.googleCalendarId,
           eventId: consulta.googleEventId,
-          credenciais
+          credenciais,
+          ...(notificarConvidados ? {} : { notificarConvidados: false })
         })
       : { sincronizado: false as const, motivo: 'evento_google_ausente' };
 
-    let consultaFinal = await this.aplicarResultadoGoogle(tenantId, consulta.id, google);
+    // R4-691-11: ficha eliminada durante a chamada ao Google → undefined (404 uniforme no chamador).
+    let consultaFinal = await this.aplicarResultadoGoogle(tenantId, consulta.id, google, 'cancelamento');
+    if (!consultaFinal) return undefined;
 
     if (origem === 'profissional') {
       consultaFinal = await this.notificarCancelamentoAoPaciente(tenantId, consultaFinal, google);
+      if (!consultaFinal) return undefined;
     }
 
     return this.mapearResposta(consultaFinal);
@@ -1071,7 +1266,13 @@ export class ServicoAgenda {
     tenantId: string,
     consulta: AgendaConsultaOrm,
     google: ResultadoGoogleCalendar
-  ): Promise<AgendaConsultaOrm> {
+  ): Promise<AgendaConsultaOrm | undefined> {
+    // CV-02b lote 2 (opção C; R4-691-12): o estado da ficha é lido antes de qualquer retorno antecipado.
+    // - DELETED ou ausente: undefined (404 uniforme no chamador, sem o DTO anterior);
+    // - DELETION_PENDING: o cancelamento continua valendo e a consulta é devolvida, sem aviso ao paciente.
+    const estadoFicha = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
+    if (estadoFicha === 'indisponivel') return undefined;
+    if (estadoFicha !== 'aceita') return consulta;
     const payload = (consulta.payload ?? {}) as Record<string, unknown>;
     const emailContato = typeof payload.emailContato === 'string' ? payload.emailContato : undefined;
     const whatsappContato = typeof payload.whatsappContato === 'string' ? payload.whatsappContato : undefined;
@@ -1087,16 +1288,23 @@ export class ServicoAgenda {
       textoMensagem: this.montarTextoMensagemCancelamento(pacienteNome, consulta.inicioEm)
     };
     const atuais = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
-    const resultados = await this.reprocessarNotificacoes(tenantId, contexto, EVENTO_CONSULTA_CANCELADA, {
-      email: atuais.cancelamentoEmail,
-      whatsapp: atuais.cancelamentoWhatsapp
+    // R4-691-05: a ficha é relida antes de criar e antes de publicar cada canal, não só uma vez para o bloco.
+    const resultados = await this.reprocessarNotificacoes(
+      tenantId,
+      contexto,
+      EVENTO_CONSULTA_CANCELADA,
+      { email: atuais.cancelamentoEmail, whatsapp: atuais.cancelamentoWhatsapp },
+      // R4-691-35: o cancelamento (inclusive repetido) não é reprocessamento explícito.
+      'automatica',
+      () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId)
+    );
+    const { consulta: gravada } = await this.persistirResultadoIntegracoes(tenantId, consulta.id, google, {}, {
+      tipo: 'cancelamento',
+      versao: versaoAvisoConsulta(consulta, 'cancelamento'),
+      canais: { cancelamentoEmail: resultados.email, cancelamentoWhatsapp: resultados.whatsapp },
+      templates: { cancelamentoEmail: resultados.templates.email, cancelamentoWhatsapp: resultados.templates.whatsapp }
     });
-    return this.persistirResultadoIntegracoes(tenantId, consulta.id, google, {
-      ...atuais,
-      cancelamentoEmail: resultados.email,
-      cancelamentoWhatsapp: resultados.whatsapp,
-      googleCalendar: google
-    });
+    return gravada;
   }
 
   private async criarRegistroInterno(
@@ -1260,7 +1468,8 @@ export class ServicoAgenda {
     tenantId: string,
     consultaId: string,
     google: ResultadoGoogleCalendar,
-    notificacoes: NotificacoesConsultaAgenda
+    notificacoes: NotificacoesConsultaAgenda,
+    templates: { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso } = {}
   ): Promise<{ consulta: AgendaConsultaOrm; gravado: boolean }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
@@ -1283,21 +1492,42 @@ export class ServicoAgenda {
         consulta.googleEventId = google.eventId;
         consulta.googleEventHtmlLink = google.htmlLink;
       }
-      consulta.notificacoes = { ...notificacoes, googleCalendar: google };
+      // R4-691-31: como no reprocessamento (R4-691-30), um aviso criado com template editado ou removido antes
+      // desta gravação não entra como pendente (o worker o suprime); o canal fica como estava, reprocessável.
+      const superados = await this.canaisComTemplateSuperado(gerenciador, tenantId, {
+        tipo: 'agendamento',
+        versao: '',
+        canais: { email: notificacoes.email ?? null, whatsapp: notificacoes.whatsapp ?? null },
+        templates
+      });
+      const anteriores = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
+      const aplicadas: NotificacoesConsultaAgenda = { ...notificacoes };
+      for (const canal of superados) aplicadas[canal] = anteriores[canal];
+      consulta.notificacoes = { ...aplicadas, googleCalendar: google };
       consulta.payload = { ...consulta.payload, googleCalendar: google };
       return { consulta: await repositorio.save(consulta), gravado: true };
     });
   }
 
+  /**
+   * CV-02b lote 2 (R4-691-03): gravar o resultado do Google trava ficha → consulta. Na remarcação (`escrita`), não
+   * grava se a ficha deixou de aceitar escrita durante a chamada; no cancelamento (finalidade protetiva), grava
+   * em DELETION_PENDING e não grava em DELETED. Sem gravar, devolve a consulta como está.
+   */
   private async aplicarResultadoGoogle(
     tenantId: string,
     consultaId: string,
-    google: ResultadoGoogleCalendar
-  ): Promise<AgendaConsultaOrm> {
+    google: ResultadoGoogleCalendar,
+    finalidade: FinalidadeEscritaConsulta
+  ): Promise<AgendaConsultaOrm | undefined> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const consulta = await repositorio.findOne({ where: { id: consultaId, tenantId } });
-      if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade,
+        ignorarFichaBloqueada: true
+      });
+      // R4-691-11: sem gravar. DELETION_PENDING devolve a consulta; DELETED ou ausente, undefined.
+      if (!consulta) return lerConsultaSemGravar(gerenciador, tenantId, consultaId);
 
       if (google.sincronizado) {
         consulta.googleCalendarId = google.calendarId;
@@ -1355,24 +1585,85 @@ export class ServicoAgenda {
     tenantId: string,
     consultaId: string,
     google: ResultadoGoogleCalendar,
-    notificacoes: NotificacoesConsultaAgenda
-  ): Promise<AgendaConsultaOrm> {
+    notificacoes: NotificacoesConsultaAgenda,
+    avisos?: ResultadoAvisosReprocessados
+  ): Promise<{ consulta: AgendaConsultaOrm | undefined; gravado: boolean }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const consulta = await repositorio.findOne({
-        where: { id: consultaId, tenantId },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2 (como R4-684-06): gravar o resultado é escrita na ficha. Se ela entrou em eliminação
+      // durante as chamadas externas, o resultado não é gravado.
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        ignorarFichaBloqueada: true
       });
-      if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
+      // R4-691-11: sem gravar, a consulta só volta se a ficha não foi eliminada (undefined → 404 no chamador).
+      if (!consulta) return { consulta: await lerConsultaSemGravar(gerenciador, tenantId, consultaId), gravado: false };
       if (google.sincronizado) {
         consulta.googleCalendarId = google.calendarId;
         consulta.googleEventId = google.eventId;
         consulta.googleEventHtmlLink = google.htmlLink ?? consulta.googleEventHtmlLink;
       }
-      consulta.notificacoes = { ...notificacoes };
+      consulta.notificacoes = avisos
+        ? {
+            ...this.mesclarAvisosReprocessados(
+              consulta,
+              google,
+              avisos,
+              await this.canaisComTemplateSuperado(gerenciador, tenantId, avisos)
+            )
+          }
+        : { ...notificacoes };
       consulta.payload = { ...consulta.payload, googleCalendar: google };
-      return repositorio.save(consulta);
+      return { consulta: await repositorio.save(consulta), gravado: true };
     });
+  }
+
+  /**
+   * R4-691-29: o resultado do reprocessamento é aplicado sobre os resultados lidos sob o lock de escrita, não
+   * sobre a leitura anterior às chamadas externas. Canal sem resultado (conferência obsoleta) mantém o gravado, e
+   * se a consulta mudou desde que esta operação montou o aviso, nenhum canal desta operação sobrescreve o
+   * resultado mais recente: fica para o próximo reprocessamento.
+   */
+  private mesclarAvisosReprocessados(
+    consulta: AgendaConsultaOrm,
+    google: ResultadoGoogleCalendar,
+    avisos: ResultadoAvisosReprocessados,
+    superados: ReadonlySet<CanalAvisoAgenda>
+  ): NotificacoesConsultaAgenda {
+    const mescladas: NotificacoesConsultaAgenda = { ...((consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda), googleCalendar: google };
+    if (versaoAvisoConsulta(consulta, avisos.tipo) !== avisos.versao) return mescladas;
+    for (const [canal, resultado] of Object.entries(avisos.canais) as Array<[CanalAvisoAgenda, ResultadoNotificacaoAgenda | null]>) {
+      if (!resultado || superados.has(canal)) continue;
+      // R4-691-37: falha observada antes não rebaixa o envio já gravado (sob este lock) para a mesma mensagem.
+      const gravado = mescladas[canal];
+      if (resultado.status === 'falhou' && gravado?.status === 'enviado' && gravado.mensagemId === resultado.mensagemId) continue;
+      mescladas[canal] = resultado;
+    }
+    return mescladas;
+  }
+
+  /**
+   * R4-691-30: canais cujo resultado foi produzido com um template que mudou (ou sumiu) depois da conferência.
+   * O worker vai suprimir esse aviso (template_alterado), então ele não é gravado: o canal mantém o que está
+   * gravado, reprocessável, e não sobrescreve o resultado de uma operação que já usou o template atual. O
+   * template é lido sob FOR SHARE depois do lock da consulta, como na conferência (consulta → template); a
+   * edição de template não trava a consulta depois, então a ordem não forma ciclo.
+   */
+  private async canaisComTemplateSuperado(
+    gerenciador: EntityManager,
+    tenantId: string,
+    avisos: ResultadoAvisosReprocessados
+  ): Promise<Set<CanalAvisoAgenda>> {
+    const superados = new Set<CanalAvisoAgenda>();
+    for (const [canal, usado] of Object.entries(avisos.templates ?? {}) as Array<[CanalAvisoAgenda, TemplateDoAviso | undefined]>) {
+      if (!usado || !avisos.canais[canal]) continue;
+      const atual = await gerenciador.getRepository(TemplateMensagemOrm).findOne({
+        where: { id: usado.id, tenantId },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!atual || revisaoTemplateMensagem(atual) !== usado.revisao) superados.add(canal);
+    }
+    return superados;
   }
 
   private async bloquearAgendaProfissional(
@@ -1443,21 +1734,34 @@ export class ServicoAgenda {
 
     const email = await this.enviarNotificacao(tenantId, 'email', contexto, canais, templates, evento, podeDespachar);
     const whatsapp = await this.enviarNotificacao(tenantId, 'whatsapp', contexto, canais, templates, evento, podeDespachar);
-    return { email, whatsapp };
+    return { email, whatsapp, templates: this.templatesDoAviso(templates, evento) };
   }
 
   private async reprocessarNotificacoes(
     tenantId: string,
     contexto: ContextoConsultaCriada,
     evento: string,
-    atuais: { email?: ResultadoNotificacaoAgenda; whatsapp?: ResultadoNotificacaoAgenda }
-  ): Promise<{ email: ResultadoNotificacaoAgenda; whatsapp: ResultadoNotificacaoAgenda }> {
+    atuais: { email?: ResultadoNotificacaoAgenda; whatsapp?: ResultadoNotificacaoAgenda },
+    intencao: IntencaoPublicacaoAviso,
+    podeDespachar?: () => Promise<boolean>
+  ): Promise<NotificacoesReprocessadas> {
     const [canais, templates] = await Promise.all([
       this.comunicacoes.listarCanais(tenantId),
       this.comunicacoes.listarTemplates(tenantId)
     ]);
     return {
-      email: await this.reprocessarNotificacao(tenantId, 'email', contexto, canais, templates, evento, atuais.email),
+      templates: this.templatesDoAviso(templates, evento),
+      email: await this.reprocessarNotificacao(
+        tenantId,
+        'email',
+        contexto,
+        canais,
+        templates,
+        evento,
+        atuais.email,
+        intencao,
+        podeDespachar
+      ),
       whatsapp: await this.reprocessarNotificacao(
         tenantId,
         'whatsapp',
@@ -1465,7 +1769,9 @@ export class ServicoAgenda {
         canais,
         templates,
         evento,
-        atuais.whatsapp
+        atuais.whatsapp,
+        intencao,
+        podeDespachar
       )
     };
   }
@@ -1477,23 +1783,125 @@ export class ServicoAgenda {
     canais: CanalNotificacaoOrm[],
     templates: TemplateMensagemOrm[],
     evento: string,
-    atual?: ResultadoNotificacaoAgenda
-  ): Promise<ResultadoNotificacaoAgenda> {
-    if (atual?.status === 'pendente' || atual?.status === 'enviado') return atual;
-    if (atual?.status === 'ignorado' && !['canal_ausente', 'template_ausente'].includes(atual.motivo)) return atual;
-    if (atual?.status === 'falhou' && atual.mensagemId) {
-      try {
-        await this.comunicacoes.publicarEventoNotificacao(tenantId, atual.mensagemId);
-        return { status: 'pendente', mensagemId: atual.mensagemId };
-      } catch (erro) {
-        return {
-          status: 'falhou',
-          mensagemId: atual.mensagemId,
-          erro: erro instanceof Error ? erro.message : 'Falha ao republicar notificacao.'
-        };
+    atual: ResultadoNotificacaoAgenda | undefined,
+    intencao: IntencaoPublicacaoAviso,
+    podeDespachar?: () => Promise<boolean>
+  ): Promise<ResultadoNotificacaoAgenda | null> {
+    // R4-691-31: resultado só preservado (já enviado ou ignorado em definitivo) não volta como resultado novo:
+    // null mantém o que estiver gravado sob o lock da gravação, inclusive um resultado mais recente.
+    if (atual?.status === 'enviado') return null;
+    if (atual?.status === 'ignorado' && !['canal_ausente', 'template_ausente'].includes(atual.motivo)) return null;
+    if (atual?.status === 'pendente' && !atual.mensagemId) return null;
+    // R4-691-31: o pendente também passa pela conferência. O worker pode ter suprimido a mensagem (template ou
+    // consulta mudaram), e então o canal é recuperado com um aviso atual em vez de ficar pendente para sempre.
+    const pendenteGravado = atual?.status === 'pendente' ? atual.mensagemId : undefined;
+    if ((atual?.status === 'falhou' || atual?.status === 'pendente') && atual.mensagemId) {
+      // R4-691-02/05: republicar também é efeito; ficha que deixou de aceitar efeitos mantém o resultado atual.
+      if (podeDespachar && !(await podeDespachar())) return null;
+      // R4-691-18: o worker envia o payload gravado na mensagem. Se a consulta mudou (horário, tipo de aviso)
+      // desde então, a mensagem antiga é cancelada e sai uma nova com o conteúdo atual.
+      const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
+      const esperado = this.camposConferidosDoAviso(contexto, evento, template);
+      let elo = atual.mensagemId;
+      for (let tentativa = 0; tentativa < LIMITE_SUBSTITUICOES_AVISO; tentativa += 1) {
+        const { decisao, mensagemId, situacao } = await this.comunicacoes.conferirMensagemParaRepublicar(
+          tenantId, elo, esperado, template?.id, { preservarFalha: intencao !== 'reprocessamento' }
+        );
+        // R4-691-36: no caminho automático, o elo em falha com conteúdo divergente não é substituído; o canal
+        // fica em falha, reprocessável pela ação explícita.
+        if (decisao === 'falha_preservada') {
+          if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
+          return { status: 'falhou', mensagemId, erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
+        }
+        // R4-691-29: esta operação ficou para trás (consulta ou template mudaram). Nada é criado nem cancelado,
+        // e o resultado gravado (possivelmente por uma operação mais recente) é preservado (null).
+        if (decisao === 'obsoleto') return null;
+        // R4-691-21: o worker já está enviando um elo da cadeia; nada novo agora, a próxima conferência decide.
+        if (decisao === 'em_envio') {
+          // O pendente gravado já está com o worker: nada muda no resultado.
+          if (pendenteGravado) return null;
+          return { status: 'falhou', mensagemId, erro: 'Envio anterior ainda em andamento.' };
+        }
+        // R4-691-24: o elo atual da cadeia já saiu com o conteúdo de agora.
+        if (decisao === 'enviada') return { status: 'enviado', mensagemId };
+        if (decisao === 'republicar') {
+          // O pendente gravado continua valendo e ainda aguarda o worker: não publica de novo nem regrava.
+          if (mensagemId === pendenteGravado && situacao !== 'falhou') return null;
+          const explicito = intencao === 'reprocessamento';
+          // R4-691-35: fora do reprocessamento explícito, mensagem em falha final não volta à fila (evita nova
+          // tentativa externa após falha ambígua); o canal fica em falha, reprocessável pela ação explícita.
+          if (situacao === 'falhou' && !explicito) {
+            if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
+            return { status: 'falhou', mensagemId, erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
+          }
+          try {
+            // R4-691-32/33: só o reprocessamento explícito retoma o job retido; o resto publica de forma idempotente.
+            if (explicito) await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagemId);
+            else await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
+            return { status: 'pendente', mensagemId };
+          } catch (erro) {
+            return {
+              status: 'falhou',
+              mensagemId,
+              erro: erro instanceof Error ? erro.message : 'Falha ao republicar notificacao.'
+            };
+          }
+        }
+        // R4-691-21/24/25: cada mensagem tem no máximo um substituto, com chave opaca derivada só do id dela.
+        // R4-691-27: a chave pode devolver um substituto gravado por outra operação com outro conteúdo; ele
+        // não é publicado nem gravado como pendente sem passar de novo pela conferência (próxima volta).
+        const criado = await this.enviarNotificacao(
+          tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chaveMensagemSubstituta(mensagemId), false
+        );
+        if (criado.status !== 'pendente' || !criado.mensagemId) return criado;
+        elo = criado.mensagemId;
       }
+      return { status: 'falhou', mensagemId: elo, erro: 'Envio anterior ainda em andamento.' };
     }
-    return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento);
+    return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento, podeDespachar);
+  }
+
+  /**
+   * R4-691-30/31: a revisão que vai na mensagem (payload e conferência) acompanha o resultado até a gravação.
+   * Só é conferida para resultado novo ou conferido nesta operação; resultado preservado volta como null.
+   */
+  private templatesDoAviso(
+    templates: TemplateMensagemOrm[],
+    evento: string
+  ): { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso } {
+    const doCanal = (tipo: 'email' | 'whatsapp'): TemplateDoAviso | undefined => {
+      const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
+      return template ? { id: template.id, revisao: revisaoTemplateMensagem(template) } : undefined;
+    };
+    return { email: doCanal('email'), whatsapp: doCanal('whatsapp') };
+  }
+
+  private tipoAviso(evento: string): TipoAvisoConsulta {
+    return evento === EVENTO_CONSULTA_CANCELADA ? 'cancelamento' : 'agendamento';
+  }
+
+  private assuntoDoAviso(evento: string): string {
+    return ASSUNTO_AVISO_CONSULTA[this.tipoAviso(evento)];
+  }
+
+  /**
+   * R4-691-18/22: o que precisa bater com o estado atual para republicar o mesmo aviso. A versão cobre o
+   * conteúdo inteiro usado pelos canais (horário, link de sala, local, nomes, contatos), com a mesma
+   * normalização da montagem do payload e da conferência do worker.
+   */
+  private camposConferidosDoAviso(
+    contexto: ContextoConsultaCriada,
+    evento: string,
+    template: TemplateMensagemOrm | undefined
+  ): Record<string, string> {
+    const tipo = this.tipoAviso(evento);
+    return {
+      consultaId: contexto.consulta.id,
+      avisoConsulta: tipo,
+      versaoAviso: versaoAvisoConsulta(contexto.consulta, tipo),
+      // R4-691-26: sem template atual nada confere (revisão vazia), e o aviso antigo é substituído/ignorado.
+      revisaoTemplate: template ? revisaoTemplateMensagem(template) : ''
+    };
   }
 
   private contextoDeConsultaExistente(consulta: AgendaConsultaOrm, cancelamento: boolean): ContextoConsultaCriada {
@@ -1517,7 +1925,9 @@ export class ServicoAgenda {
     canais: CanalNotificacaoOrm[],
     templates: TemplateMensagemOrm[],
     evento: string,
-    podeDespachar?: () => Promise<boolean>
+    podeDespachar?: () => Promise<boolean>,
+    chaveIdempotencia?: string,
+    publicar = true
   ): Promise<ResultadoNotificacaoAgenda> {
     const destino = tipo === 'email' ? contexto.emailContato : contexto.whatsappContato;
     if (!destino) return { status: 'ignorado', motivo: 'contato_ausente' };
@@ -1535,10 +1945,13 @@ export class ServicoAgenda {
         pacienteId: contexto.consulta.pacienteId,
         canalId: canal.id,
         templateId: template.id,
-        payload
+        payload,
+        ...(chaveIdempotencia ? { chaveIdempotencia } : {})
       });
       // Sem mensagemId: um resultado 'falhou' com id seria republicado pelo reprocessamento.
       if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
+      // Substituto: quem chamou confere o id devolvido antes de publicar (R4-691-27).
+      if (!publicar) return { status: 'pendente', mensagemId: mensagem.id };
       try {
         await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id);
       } catch (erro) {
@@ -1581,11 +1994,16 @@ export class ServicoAgenda {
       consultaId: contexto.consulta.id,
       consultaInicioEm: contexto.consulta.inicioEm.toISOString(),
       consultaFimEm: contexto.consulta.fimEm.toISOString(),
-      assunto: evento === EVENTO_CONSULTA_CANCELADA ? 'Consulta cancelada - OctaClin' : 'Consulta agendada - OctaClin',
+      assunto: this.assuntoDoAviso(evento),
       texto: contexto.textoMensagem,
       observacao: contexto.textoMensagem,
       modalidade: normalizarModalidadeConsulta(contexto.consulta.modalidade),
-      ...(linkTeleconsulta ? { linkTeleconsulta } : {})
+      ...(linkTeleconsulta ? { linkTeleconsulta } : {}),
+      // R4-691-20: o worker recalcula a versão a partir da consulta atual e suprime o aviso obsoleto.
+      avisoConsulta: this.tipoAviso(evento),
+      versaoAviso: versaoAvisoConsulta(contexto.consulta, this.tipoAviso(evento)),
+      // R4-691-26: o worker renderiza com o template atual; revisão diferente suprime o envio.
+      revisaoTemplate: revisaoTemplateMensagem(template)
     };
 
     if (tipo !== 'whatsapp') return payload;
@@ -1653,9 +2071,7 @@ export class ServicoAgenda {
 
   /** Link so acompanha eventos que ainda vao acontecer: cancelamento nao leva sala. */
   private linkParaEnvio(consulta: AgendaConsultaOrm, evento: string) {
-    if (evento === EVENTO_CONSULTA_CANCELADA) return undefined;
-    if (normalizarModalidadeConsulta(consulta.modalidade) !== 'online') return undefined;
-    return normalizarLinkTeleconsulta(consulta.linkTeleconsulta);
+    return linkTeleconsultaDoAviso(consulta, this.tipoAviso(evento));
   }
 
   private montarTextoMensagemCancelamento(nomePaciente: string, inicioEm: Date) {

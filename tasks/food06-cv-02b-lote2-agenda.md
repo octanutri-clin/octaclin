@@ -1,0 +1,560 @@
+# CV-02b lote 2 — agenda sobre consultas já existentes (R4)
+
+Parte da CV-02b (os demais módulos respeitam o ciclo de vida da ficha). O lote 1 (prontuário clínico) está na PR
+#688. Este arquivo fica separado para não conflitar com ela e deve ser incorporado ao documento da CV-02b
+(`tasks/food06-cv-02b-ciclo-vida-modulos.md`) depois do merge da #688.
+
+## Regra (decisões do proprietário)
+
+- 2026-12-10, a mesma da CV-02a: em `DELETION_PENDING`, toda escrita responde 409
+  (`MENSAGEM_ESCRITA_FICHA_BLOQUEADA`); leitura continua. `DELETED` responde o mesmo 404 de consulta inexistente.
+- **2026-12-11 (nova): cancelar uma consulta continua permitido em `DELETION_PENDING`.** Cancelar reduz o
+  tratamento, como revogar o consentimento fotográfico. Vale para o profissional, para o paciente no portal e para o
+  cancelamento vindo do Google. O evento no Google é cancelado; **nenhuma notificação vai ao paciente**. Em
+  `DELETED` dá 404, como o resto.
+
+## Fato observado antes da mudança
+
+As escritas sobre consulta existente liam a consulta por id e escopo de profissional, sem olhar a ficha:
+
+- remarcar, registrar desfecho, decidir reagendamento após falta, reprocessar integrações, pagamento, cancelar
+  pacote e exceção de follow-up aceitavam ficha `DELETION_PENDING` e `DELETED`;
+- o cancelamento só olhava a ficha para a carteira do Professional, e mesmo assim sem o ciclo de vida;
+- criar pacote não filtrava `DELETED`;
+- o reprocessamento e o aviso de cancelamento disparavam mensagens e eventos externos para ficha em eliminação.
+
+## Regra aplicada
+
+Novo helper `travarConsultaComFicha` (`octaclin-backend/src/modulos/agenda/aplicacao/ficha-da-consulta.ts`):
+
+1. lê a consulta no escopo do chamador, sem lock, só para saber o paciente;
+2. trava a ficha em `FOR SHARE` com `statusCicloVida <> 'DELETED'` (404 uniforme de consulta), o que serializa com
+   a eliminação até o commit;
+3. na finalidade `escrita`, `DELETION_PENDING` responde 409; na finalidade `cancelamento`, segue;
+4. trava a consulta em `FOR UPDATE` com o mesmo escopo e o mesmo paciente.
+
+Ordem de lock: **ficha → consulta**, a mesma de criar consulta (CV-02a) e do lote 1 (ficha → mídia). Antes, o
+cancelamento do Professional travava consulta → ficha.
+
+| Operação | `DELETION_PENDING` | `DELETED` |
+| --- | --- | --- |
+| Remarcar (console) | 409 | 404 |
+| Remarcar vinda do Google | ignorada (sem erro, sem gravar) | ignorada |
+| Registrar desfecho (realizada, falta etc.) | 409 | 404 |
+| Desfecho `cancelada`, cancelar no console, desmarcar no portal | **permitido**, sem notificar o paciente | 404 |
+| Cancelamento vindo do Google | **permitido** | ignorado |
+| Decidir reagendamento após falta | 409 | 404 ("Falta nao encontrada.") |
+| Reprocessar integrações | 409 | 404 |
+| Duplicar consulta | 409 (via `criarConsulta`) | 404 da consulta de origem |
+| Registrar pagamento | 409 | 404 |
+| Criar pacote | 409 | 404 ("Paciente nao encontrado.") |
+| Cancelar pacote | 409 | 404 ("Pacote nao encontrado.") |
+| Salvar ou remover exceção de follow-up | 409 | 404 |
+| Ver exceção de follow-up (leitura) | continua | 404 |
+
+### Detalhes
+
+- **Caminhos do Google ignoram em vez de falhar.** A sincronização trata erro de evento como falha e preserva o
+  sync token. Um 404/409 permanente faria a mesma alteração ser reaplicada a cada sincronização e somaria falhas
+  consecutivas. Por isso `remarcarConsultaComoSistema` e `cancelarConsultaComoSistema` devolvem `undefined`
+  quando a ficha está bloqueada. A sincronização não usa o retorno.
+- **Efeitos externos depois do commit (opção C).** A ficha é relida (`fichaAceitaEfeitosExternos`) antes de cada
+  efeito, não uma vez por bloco:
+  - a remarcação não propaga ao Google se a ficha entrou em eliminação depois do commit;
+  - o aviso de cancelamento ao paciente não sai em ficha `DELETION_PENDING` ou `DELETED`; com a ficha ativa, a
+    releitura acontece antes de criar e antes de publicar cada canal, inclusive na republicação (R4-691-05);
+  - reprocessar integrações relê a ficha antes do Google, de novo antes dos canais e antes de criar ou republicar
+    cada canal (R4-691-02). Se a eliminação começou durante a criação de um evento novo, ou se o resultado não pôde
+    ser gravado, nada sai para os canais e o resultado não é gravado; a remoção do evento segue a regra de
+    propriedade exclusiva abaixo (R4-691-10).
+- **Compensação só com propriedade exclusiva provada (R4-691-07 e 10).** O Google usa id determinístico por
+  consulta, e o adaptador recupera o evento existente quando o `POST` dá 409. O resultado marca `criadoAgora: true`
+  só quando o `POST` desta chamada criou o evento. Ainda assim, outra tentativa pode recuperar o mesmo id e
+  vinculá-lo depois, se a ficha voltar a aceitar escrita (por exemplo, `DELETION_PENDING` → `RETENTION_HELD`).
+  Uma leitura da consulta sem vínculo não reserva a decisão até o `DELETE`, e não há lock durante o HTTP. Por
+  isso a remoção síncrona (agenda, criação da CV-02a e central) exige, em `podeCompensarEventoCriado`:
+  - `criadoAgora`;
+  - ficha `DELETED` ou ausente, lida **antes** da consulta. É terminal, e toda escrita da agenda trava a ficha
+    filtrando `DELETED`, então nenhuma tentativa consegue vincular o evento depois dessa leitura. Uma vinculação
+    anterior já está gravada, porque a eliminação (`FOR UPDATE`) espera o `FOR SHARE` de quem vincula;
+  - consulta ainda sem esse `googleEventId` (leitura em `FOR SHARE`, transação curta).
+
+  Em `DELETION_PENDING` não há remoção síncrona: o evento fica sem vínculo no banco, para a reconciliação. Se a
+  ficha voltar a aceitar escrita, o próximo reprocessamento de saída (reprocessar integrações no console ou
+  reprocessar Google pela central) adota o mesmo id (409 + GET), e a sincronização de entrada também adota o
+  próprio evento (R4-691-14, abaixo). Se a ficha for eliminada, a limpeza de eventos externos fica com a
+  eliminação (CV-04).
+- **Sincronização de entrada com evento sem vínculo (R4-691-13 e 14).** O evento sem vínculo continua marcado como
+  da consulta no Google. Antes, a sincronização chamava a remarcação com o id externo, recebia 404 (o id não está
+  gravado), contava falha e preservava o sync token, reaplicando o mesmo evento a cada rodada (13). Ignorar o
+  evento e avançar o token, a primeira correção, perdia uma edição legítima feita no Google antes do commit do
+  vínculo (14). Agora, quando a consulta existe no escopo do tenant e do profissional e não tem `googleEventId`:
+  - id diferente do determinístico da consulta (`identificadorEventoGoogleDaConsulta`): o evento não é deste
+    sistema para essa consulta; é ignorado e o token avança;
+  - id determinístico: a sincronização **adota** o evento (`adotarEventoGoogleComoSistema`), travando ficha →
+    consulta como toda escrita da agenda (`travarConsultaComFicha`, ficha `FOR SHARE` sem `DELETED`), grava o
+    vínculo e aplica o evento na mesma rodada. Finalidade `escrita` para evento ativo, `cancelamento` para
+    evento cancelado, então em `DELETION_PENDING` só o cancelamento é adotado;
+  - ficha bloqueada para a finalidade (`DELETION_PENDING` em escrita, `DELETED` ou ausente): nada é adotado nem
+    aplicado, e o token avança, como já acontece com evento vinculado de ficha bloqueada;
+  - consulta que ganhou outro vínculo entre a leitura e o lock: só segue se o vínculo é o mesmo id.
+  Ficha `DELETED` nunca adota, o que preserva a exclusividade da compensação (R4-691-10). Consulta fora do escopo
+  continua na rejeição existente (falha, token preservado). Consulta com o vínculo segue aplicada como antes.
+- **Cancelamento sem marcador (R4-691-16).** O Google pode devolver o evento excluído só com `id` e `status:
+  cancelled`, sem `extendedProperties.private.octaclinConsultaId`. Antes, esse item ia para o fluxo de bloqueio
+  externo, terminava sem erro e o token avançava com a consulta ainda agendada. Agora o cancelamento sem marcador
+  procura, no mesmo tenant e profissional: a consulta já vinculada a esse id; senão, só para id no formato do
+  OctaClin (`octaclin` + 64 hex), a consulta aberta e sem vínculo cujo id determinístico é esse. Achou: segue o
+  fluxo de evento de consulta (adoção com finalidade `cancelamento`, quando sem vínculo, e cancelamento de sistema).
+  Não achou: continua como bloqueio externo. As duas possibilidades (vinculada ao id; aberta sem vínculo, só para id
+  no formato do OctaClin) são lidas numa única consulta (`where` em lista, um snapshot): com duas leituras, um
+  vínculo confirmado entre elas fazia o evento escapar das duas (R4-691-19). Custo: a busca por consultas abertas
+  sem vínculo do profissional só roda para cancelamento sem marcador com id no formato do OctaClin; não foi medida
+  com volumetria real.
+- **Consulta encerrada (R4-691-17).** Consulta cancelada localmente antes do vínculo deixa o evento ativo no
+  Google. A adoção gravava o vínculo e a remarcação de sistema lançava 400, preservando o token a cada rodada.
+  Agora:
+  - evento ativo de consulta encerrada (cancelada, concluída, falta), vinculada ou não, é inaplicável: nada é
+    adotado nem aplicado, e o token avança;
+  - a adoção recusa consulta encerrada (verificado também sob o lock);
+  - remarcação e cancelamento **vindos do Google** para consulta encerrada devolvem a consulta sem gravar, em vez de
+    400. Quem remarca ou cancela pelo OctaClin continua recebendo 400.
+  O evento ativo que sobra no Google para consulta cancelada é o mesmo resíduo da limpeza de eventos (CV-04).
+- **Avisos com o estado atual (R4-691-15).** A sincronização pode adotar o evento e remarcar enquanto o `POST` da
+  criação está em voo. A confirmação de agendamento usava o contexto montado antes do Google. Agora:
+  - criação: a consulta é relida depois do Google; consulta ausente ou encerrada não recebe confirmação
+    (`consulta_encerrada`); senão, horário e texto vêm do estado atual (contatos informados na criação mantidos);
+  - reprocessamento: a consulta é relida depois do Google; o aviso só sai se a situação ainda é a tratada
+    (cancelada para aviso de cancelamento; aberta para agendamento), com o horário atual; os resultados de
+    notificação usados como base são os atuais, preservando os de quem mudou a consulta no meio.
+  Resta a janela entre essa releitura e o disparo, sem lock durante o envio (mesma natureza da opção C).
+- **Republicação de aviso que falhou (R4-691-18).** O reprocessamento republicava pelo mesmo id uma mensagem cuja
+  publicação na fila falhou. O worker envia o payload gravado na mensagem, então um aviso montado para as 14h saía
+  mesmo com a consulta já às 16h. Agora, antes de republicar, a agenda pede a `ServicoComunicacoes.
+  conferirMensagemParaRepublicar` que compare o payload persistido (`consultaId`, `consultaInicioEm`,
+  `consultaFimEm`, `assunto`) com o aviso atual:
+  - confere: republica o mesmo id (idempotência mantida);
+  - diverge, ilegível ou ausente: a mensagem ainda não enviada (`pendente` ou `falhou`) é cancelada com
+    `conteudo_obsoleto`, por atualização condicional (não mexe em mensagem já reservada pelo worker), e uma nova
+    mensagem sai com o conteúdo atual.
+  A guarda da ficha continua antes da conferência: ficha que não aceita efeitos não confere nem republica.
+  Os campos comparados passaram a ser a versão do aviso (R4-691-22, abaixo).
+- **Versão do aviso (R4-691-22).** Conferir só horário e assunto aceitava um aviso com o link de sala antigo
+  (remarcação que troca o link mantendo o horário). `agenda/dominio/aviso-consulta.ts` calcula a versão do aviso
+  (sha256) sobre tudo o que a agenda usa para montar o conteúdo: tipo (agendamento ou cancelamento), consulta,
+  paciente, início, fim, fuso, modalidade, link de sala com a mesma normalização do payload (só no agendamento;
+  cancelamento não leva sala) e o link bruto do texto, local, nomes e contatos lidos da consulta. A agenda grava
+  `avisoConsulta` e `versaoAviso` no payload (parte cifrada) e confere a versão antes de republicar.
+- **Vigência na fronteira de envio (R4-691-20).** A outbox, o fallback direto e as tentativas automáticas da fila
+  convergem no worker, que enviava o conteúdo gravado sem olhar a consulta. Agora, depois da guarda da ficha, o
+  worker lê a consulta no mesmo tenant sob lock compartilhado (como o follow-up) e cancela com
+  `conteudo_obsoleto`, sem chamar o provedor, o aviso que não vale mais: agendamento de consulta encerrada,
+  cancelamento de consulta que não está cancelada, paciente diferente ou versão diferente. Mensagem gravada antes
+  da marca de versão é reconhecida pelo assunto e não sai (R4-691-23, abaixo). O lock faz uma
+  remarcação ou cancelamento concorrente esperar o envio em curso terminar. A remarcação não avisa o paciente
+  (comportamento anterior). **Limite registrado:** o aviso suprimido fica com `conteudo_obsoleto` na mensagem;
+  só sai de novo pelo reprocessamento quando o resultado gravado na consulta é `falhou` (com `pendente`, o
+  reprocessamento mantém o resultado, como antes). Aviso de remarcação ao paciente é decisão de produto, fora
+  desta PR.
+- **Substituição única (R4-691-21).** A decisão de substituir ignorava quem venceu a transição da linha: duas
+  conferências do mesmo id, ou o worker terminando antes do cancelamento, criavam dois avisos. Agora:
+  - divergente e ainda `pendente`/`falhou`: cancelamento condicional; com a linha afetada, `substituir`;
+  - sem linha afetada, o status é relido: `processando` responde `em_envio` (nada é cancelado nem criado; a agenda
+    mantém o resultado `falhou` com o mesmo id para nova conferência); `cancelado` ou `enviado` respondem
+    `substituir` (o worker só entrega conteúdo vigente no momento do envio, então `enviado` e divergente significa
+    mudança posterior à entrega);
+  - o substituto usa uma chave de idempotência única por mensagem substituída (formato atual em R4-691-24/25,
+    abaixo); duas operações sobre o mesmo aviso obsoleto recebem a mesma mensagem nova (inclusive com a original
+    ausente), e o job da fila deriva do id da mensagem.
+- **Aviso legado não sai (R4-691-23).** Mensagem gravada antes da marca de versão não tem como provar sala, local,
+  nomes e contatos (conferir só situação e horário aceitava sala trocada com horário igual). O worker cancela todo
+  aviso de agenda sem marca com `aviso_sem_versao`, sem chamar o provedor. O reprocessamento da agenda gera um
+  substituto versionado quando o resultado da consulta é `falhou`; conteúdo ilegível de mensagem ligada a consulta
+  (fora de follow-up, reagendamento proativo e retorno, que se validam sozinhos) é cancelado com
+  `conteudo_ilegivel`.
+- **Cadeia de substitutos e status na conferência (R4-691-24).** Conteúdo igual não bastava para republicar: um
+  aviso A → B → A cancelado pelo worker era republicado e ficava cancelado para sempre, e um substituto existente
+  era ignorado. `conferirMensagemParaRepublicar` passa a devolver `{decisao, mensagemId}` e a seguir a cadeia (cada
+  mensagem tem no máximo um substituto, limite de 20 elos):
+  - conteúdo igual: `republicar` se `pendente`/`falhou`, `em_envio` se `processando`, `enviada` se `enviado`
+    (a agenda grava `enviado` com esse id); `cancelado` segue para o substituto, ou pede um a partir dele;
+  - conteúdo diferente: cancelamento condicional e `substituir`; se o worker reivindicou antes, `em_envio`; se já
+    estava encerrado, segue a cadeia;
+  - a agenda republica, substitui ou grava o resultado com o id do elo devolvido.
+- **Chave opaca e campos internos fora da API (R4-691-25).** A chave anterior levava a versão (hash de nome,
+  contatos e sala) em claro. O substituto agora usa `mensagem-substituta:<id da mensagem substituída>`, sem dado
+  da consulta. `versaoAviso` e `revisaoTemplate` continuam só na parte cifrada e são removidos do payload que a
+  listagem e a consulta de mensagens devolvem.
+- **Template conferido (R4-691-26).** O worker renderiza com o template atual; trocar idioma, parâmetros, código
+  externo ou HTML depois da gravação combinava configuração nova com parâmetros antigos. A agenda grava
+  `revisaoTemplate` (sha256 de id, canal, código externo e conteúdo com chaves ordenadas; `aprovado` fica de fora,
+  o worker já recusa template reprovado). O worker cancela com `template_alterado` quando a revisão não é a do
+  template atual, e a conferência antes de republicar exige a revisão do template que a agenda escolheria agora.
+- **Substituto reaproveitado é conferido (R4-691-27).** A chave única impede dois filhos do mesmo elo, mas a
+  criação idempotente podia devolver um filho gravado por outra operação, com outra versão ou template, e a agenda
+  o publicava e gravava `pendente`. Agora o substituto é criado sem publicar e volta à conferência: conteúdo atual
+  e reivindicável é publicado; divergente é cancelado e substituído a partir dele; em envio fica `falhou` para nova
+  conferência; já enviado com o conteúdo atual fica `enviado`. A agenda faz no máximo 5 voltas por
+  reprocessamento. Com o original ausente, a conferência ainda procura o substituto dele pela chave. A outbox
+  gravada com o filho continua levando-o ao worker, que suprime conteúdo que não vale mais.
+- **Nome do template na revisão (R4-691-28).** Sem código externo, o WhatsApp usa o nome como identificador na
+  Meta, e o e-mail usa o nome como assunto de reserva. A revisão (`template:v2`) passa a incluir o nome: renomear
+  suprime avisos gravados com o nome anterior, com ou sem código externo.
+- **Reprocessamento superado não mexe no aviso mais recente (R4-691-29).** Uma operação que montou o aviso
+  para a versão B podia retomar depois de outra ter criado o aviso de C e, com o esperado B congelado, cancelar C
+  e gravar `pendente` para um B que o worker suprime: C se perdia. Agora:
+  - antes de mexer na cadeia, `conferirMensagemParaRepublicar` lê a consulta (e o template escolhido pela agenda)
+    no mesmo tenant sob lock compartilhado, como o worker, e confere se o esperado ainda é o aviso vigente. Se
+    não for, devolve `obsoleto` sem cancelar, seguir ou criar nada. Remarcação, cancelamento e edição do template
+    esperam o fim dessa transação. Ordem de locks: consulta, template, mensagens; o worker usa lock compartilhado
+    na consulta e não trava o template, então não há ciclo;
+  - a agenda trata `obsoleto` como "sem resultado" para o canal;
+  - o resultado do reprocessamento é aplicado sobre os resultados lidos sob o lock de escrita da gravação, não
+    sobre a leitura anterior às chamadas externas. Canal sem resultado mantém o gravado. Se a versão do aviso da
+    consulta travada já não é a desta operação, nenhum canal desta operação sobrescreve o resultado mais recente.
+- **Template editado entre a conferência e a gravação (R4-691-30).** A versão da consulta não cobre o template:
+  se ele era editado depois da conferência (ou da criação do aviso), a gravação aceitava o `pendente` de T1, que o
+  worker cancela com `template_alterado`, e o canal ficava `pendente` para sempre (o reprocessamento retorna cedo
+  em `pendente`), podendo ainda sobrescrever o resultado de T2 gravado por outra operação. Agora o id e a revisão
+  do template usado por canal acompanham o resultado até a gravação; sob o lock de escrita da consulta, o template
+  é relido sob FOR SHARE (ordem consulta → template, a mesma da conferência; a edição de template não trava a
+  consulta depois). Revisão diferente ou template ausente: o canal não é gravado e mantém o resultado vigente,
+  reprocessável. Vale para o agendamento e para os dois caminhos do aviso de cancelamento.
+- **Resultado já gravado é reconciliado, não reaproveitado (R4-691-31).** Um `pendente` de T1 gravado enquanto T1
+  valia era devolvido cedo pelo reprocessamento, com a revisão do template atual anexada; se o worker já o tinha
+  suprimido, o canal nunca era recuperado e ainda podia sobrescrever um resultado mais novo. Agora:
+  - `pendente` com `mensagemId` passa pela mesma conferência do `falhou`. Vigente: nada muda (sem republicar nem
+    regravar; resultado null). Suprimido ou divergente: a cadeia de substitutos cria o aviso atual. Em envio: null;
+  - `enviado`, `ignorado` definitivo e ficha sem efeitos devolvem null: o canal mantém o que estiver gravado sob o
+    lock da gravação, e a revisão do template só é conferida para resultado novo ou conferido nesta operação;
+  - o agendamento inicial (`atualizarResultadoIntegracoes`) também relê o template de cada canal sob FOR SHARE
+    depois do lock da consulta; template editado ou removido: o canal não entra como pendente e fica
+    reprocessável.
+- **Mensagem em falha com o canal pendente na agenda (R4-691-32).** O worker grava `falhou` na mensagem sem mudar
+  o resumo da consulta; a conferência devolvia `republicar` igual para pendente e falhou, e a agenda tratava o
+  mesmo id como "ainda na fila" (null). Agora:
+  - em `republicar`, a conferência informa `situacao` (`pendente` ou `falhou`). Pendente gravado com mensagem
+    ainda pendente: null (como antes). Com mensagem em falha: publica de novo e grava `pendente`; erro ao
+    publicar grava `falhou`, reprocessável;
+  - `publicarEventoNotificacao` (comunicações, todos os chamadores): o jobId é estável e a fila retém jobs
+    `failed`/`completed`, então um `add` com o mesmo id era ignorado. O job retido nesses estados volta para a
+    fila com as tentativas zeradas (`retry` com `resetAttemptsMade`/`resetAttemptsStarted`); ativo, atrasado ou
+    aguardando não é duplicado nem reiniciado; retomada concorrente que já tirou o job do estado final não falha.
+    O worker só reivindica `pendente`/`falhou`, então retomar o job de uma mensagem enviada não reenvia. Isso
+    também vale para a republicação do `falhou` e para o reprocessamento da central, que tinham a mesma lacuna.
+- **Publicação automática e retomada explícita (R4-691-33 e R4-691-34).** A retomada do job retido da R4-691-32
+  valia para todos os chamadores, inclusive a outbox: um provedor que falha rápido esgotava as três tentativas
+  antes da rodada de outbox, e a outbox reiniciava o orçamento sem reprocessamento explícito. E a retenção podia
+  remover o job durante a publicação, que retornava sucesso sem enfileirar. Agora:
+  - `publicarEventoNotificacao` (outbox, criação de aviso, automações, lembretes, documentos, disparo manual) é
+    idempotente: job em qualquer estado conhecido, inclusive retido em `failed`/`completed`, não é duplicado nem
+    reiniciado, como o `add` anterior à R4-691-32;
+  - `retomarEventoNotificacao` é a intenção explícita: só a republicação do reprocessamento da agenda e o
+    reprocessamento da central a chamam. Ela retoma o job retido com as tentativas zeradas;
+  - nos dois: estado `unknown` (job removido entre `getJob` e `getState`, ou entre `getState` e `retry`) conta
+    como ausência e recebe `add` pelo mesmo id; o retorno só acontece quando um estado conhecido prova que o job
+    está na fila ou foi retomado por outra chamada; até 3 voltas e depois erro, nunca sucesso falso. Erro no
+    `retry` com o job ainda no mesmo estado final propaga, e a mensagem continua reprocessável;
+  - prova com BullMQ 6.7.12 e Redis real (`servico-comunicacoes.fila.redis.integracao.spec.ts`, no
+    `test:abuso:redis-real` do CI).
+- **Intenção propagada na agenda (R4-691-35).** O laço de `reprocessarNotificacao` é compartilhado pelo
+  reprocessamento explícito e pelo aviso de cancelamento (inclusive o cancelamento idempotente repetido). Agora
+  ele recebe a intenção (`reprocessamento` ou `automatica`):
+  - `reprocessarIntegracoes` passa `reprocessamento`: retoma o job retido (`retomarEventoNotificacao`);
+  - o aviso de cancelamento passa `automatica`: publica de forma idempotente (`publicarEventoNotificacao`), e
+    mensagem em falha final não volta à fila. O canal fica em `falhou` (preservado se já estava assim com o mesmo
+    id), reprocessável pela ação explícita, e nunca aparece como `pendente` sem job.
+- **Falha preservada no caminho automático (R4-691-36) e falha atrasada (R4-691-37).**
+  - A conferência recebe `{ preservarFalha }`. A agenda passa `true` fora do reprocessamento explícito.
+    Mensagem divergente em `falhou` não é cancelada nem substituída. A conferência devolve
+    `falha_preservada`, e o canal fica (ou continua) em `falhou`, reprocessável.
+  - O aviso divergente ainda `pendente` (nunca tentou) e o suprimido pelo worker (`cancelado`) continuam sendo
+    substituídos automaticamente.
+  - No reprocessamento explícito, a conferência cancela e substitui como antes.
+  - Na gravação, sob o lock da consulta, um `falhou` não rebaixa um `enviado` já gravado para a mesma
+    mensagem.
+- **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
+  existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
+  **Janela residual:** evento com o nome do paciente
+  pode permanecer no Google de ficha em eliminação até essa limpeza; a eliminação de hoje já não remove nem os
+  eventos vinculados. **Coordenação durável entre adoção e compensação fica para a CV-04 (decisão do
+  proprietário, 2026-12-11, "Coordenação na cv 4").** Sem migration nesta PR. A CV-04 também remove os eventos
+  Google (vinculados ou não) na eliminação; os dois itens bloqueiam a ativação da eliminação com dados de agenda
+  integrados ao Google.
+- **Resposta sem gravar (R4-691-11).** Quando a ficha deixa de aceitar escrita entre o commit e o fim das chamadas
+  externas, a saída distingue o estado:
+  - `DELETION_PENDING`: devolve a consulta como está (leitura sem efeitos), sem gravar;
+  - `DELETED` ou ausente: **404 uniforme**, sem devolver o DTO anterior (nome, contato, título), depois de tentar a
+    compensação acima.
+  Vale para as saídas antes e depois do Google e para a gravação final (`aplicarResultadoGoogle`,
+  `persistirResultadoIntegracoes`, via `lerConsultaSemGravar`) na remarcação, no cancelamento (inclusive depois do
+  aviso ao paciente), no reprocessamento da agenda e na central ("Falha de Google Calendar nao encontrada.").
+  No cancelamento, o aviso ao paciente lê o estado da ficha antes de qualquer retorno antecipado (R4-691-12): ficha
+  eliminada depois de gravar o resultado do Google e antes do aviso também responde 404, sem publicar.
+- **Aviso do próprio Google (R4-691-01).** O `DELETE` do evento usava sempre `sendUpdates=all`, e o Google avisava
+  os convidados, inclusive o paciente. Agora o adaptador aceita `notificarConvidados: false` (`sendUpdates=none`).
+  O cancelamento relê o estado da ficha depois do commit, na fronteira da chamada (`lerEstadoFichaParaEfeitos`,
+  R4-691-09):
+  - ficha que aceita escrita: aviso normal;
+  - `DELETION_PENDING`: remove o evento sem aviso;
+  - `DELETED` ou ausente: **não chama o Google**, não notifica e responde o 404 uniforme ("Consulta nao
+    encontrada."), sem devolver dados da ficha eliminada. O cancelamento local já gravado permanece.
+  A remoção compensatória usa sempre a opção sem aviso.
+- **Resultado de integrações (R4-691-03).** `persistirResultadoIntegracoes` e `aplicarResultadoGoogle` travam
+  ficha → consulta, como já fazia `atualizarResultadoIntegracoes` desde a R4-684-06. Na remarcação e no
+  reprocessamento (finalidade `escrita`), nada é gravado se a ficha entrou em eliminação durante as chamadas
+  externas. No cancelamento (finalidade protetiva), o resultado do Google é gravado em `DELETION_PENDING` e não é
+  gravado em `DELETED`.
+- **Central operacional (R4-691-04).** O reprocessamento de falha de Google Calendar em
+  `servico-operacoes.ts` usa o mesmo helper: `DELETED` responde o 404 da central ("Falha de Google Calendar nao
+  encontrada."), `DELETION_PENDING` responde 409; a ficha é relida antes do Google; a gravação trava ficha →
+  consulta e, se a eliminação começou durante a chamada, nada é gravado; o evento recém-criado só é removido (sem
+  aviso) com a ficha `DELETED` (R4-691-10), e a resposta segue a R4-691-11.
+  Consulta cancelada nunca cria nem atualiza evento pela central: sem os ids do Google, o resultado é
+  `evento_google_ausente`, sem chamar o provedor (R4-691-08), como no reprocessamento da agenda.
+- **Webhook `consulta.cancelada` (R4-691-06).** Continua sendo registrado na mesma transação do cancelamento,
+  também em `DELETION_PENDING`, para avisar integrações de que a consulta deixou de valer. O payload real é
+  `consultaId`, `pacienteId`, `profissionalId`, `referenciaExterna`, `inicioEm` e `status`, sem nome ou contato.
+  `referenciaExterna` é a chave de idempotência enviada pelo sistema externo que criou a consulta (texto livre de
+  até 180 caracteres, não gerado pelo OctaClin). Mantida no payload: é o que permite à integração casar o
+  cancelamento com o registro dela. **Mantida por decisão do proprietário (2026-12-11, "mantém referência").**
+
+## Fora do escopo (registrado)
+
+- **Leituras e listagens da agenda** (lista, feed, CSV, financeiro, pacotes) ainda mostram consultas de ficha
+  `DELETED`. O `payload` da consulta guarda nome e contato do paciente no momento do agendamento, e a eliminação
+  não limpa esse payload. Fica para a PR "eliminação desativa a conta" / CV-04, que trata o que a eliminação
+  apaga.
+- **Workers** (follow-ups, lembretes, reagendamento após falta, renovação do Google): CV-04.
+- **Reenvio de mensagem falha pela central operacional** (`reprocessarMensagemFalha`): republica a mensagem sem
+  reler a ficha; o worker de notificações a cancela com `ficha_indisponivel`. Não apontado na revisão; fica com os
+  workers na CV-04.
+- **Criação de consulta (CV-02a) com a ficha eliminada durante a chamada ao Google:** segue devolvendo o DTO
+  montado com os dados que o próprio chamador acabou de enviar; não é payload anterior de outra operação. A
+  compensação passou a seguir a R4-691-10 (só com a ficha `DELETED`).
+- **Reprocessar um cancelamento em `DELETION_PENDING`** responde 409, como as demais escritas. Se a remoção do
+  evento no Google falhou no cancelamento, ela fica para a eliminação (CV-04).
+- **Teste PostgreSQL da ordem de lock e da corrida com a eliminação:** não incluído. Não há daemon Docker neste
+  ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
+
+## Validações
+
+### Correções da décima sexta re-revisão R4 da #691 (2026-12-12, R4-691-36 e 37)
+
+- Testes vistos falhando antes da correção (8):
+  - conferência automática com a mensagem divergente em falha devolve `falha_preservada` sem cancelar;
+  - cancelamento repetido com template alterado e falha anterior não cria substituto, com o aviso gravado em
+    `falhou` e em `pendente`;
+  - o cancelamento passa `preservarFalha: true` e o reprocessamento passa `false` (3 asserções antigas foram
+    atualizadas para o novo argumento);
+  - um `falhou` atrasado não rebaixa `enviado`.
+- Os controles já passavam: divergente `pendente` e divergente `cancelado` continuam substituídos no
+  automático.
+- Agenda, operações e comunicações: 618/618.
+- Backend completo: 6232 PASS, 0 FAIL, 458 skipped.
+- `tsc`, `build`, Redis real local (`test:abuso:redis-real` 8/8), `test:redacao-auditoria` 24/24 e
+  `audit:migracoes-fora-de-banda`: PASS.
+- PostgreSQL local: SKIPPED (sem Docker).
+
+### Correções da décima quinta re-revisão R4 da #691 (2026-12-12, R4-691-35)
+
+- Testes vistos falhando antes da correção (3): cancelamento repetido de consulta já cancelada com aviso
+  `falhou` e com aviso `pendente`, mensagem em falha final, não retoma o job e mantém o canal em `falhou`;
+  cancelamento repetido com mensagem ainda pendente usa a publicação idempotente. O controle
+  (`reprocessarIntegracoes` do cancelamento retoma o job em falha) já passava.
+- Agenda, operações e comunicações: 611/611 (6 de Redis real skipped sem a variável). `tsc --noEmit` PASS.
+- Backend completo: 6225 PASS, 0 FAIL, 458 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker). Comunicações sem
+  mudança nesta rodada; a suíte de Redis real roda no CI.
+
+### Correções da décima quarta re-revisão R4 da #691 (2026-12-12, R4-691-33 e 34)
+
+- Testes vistos falhando antes da correção, com fila simulada (5): publicação automática com job retido em
+  `failed` e em `completed` não retoma; `unknown` entre `getJob` e `getState` recebe `add`; remoção entre
+  `getState` e `retry` volta ao `add`; corrida persistente termina em erro. Chamadores (3): agenda e central
+  usam a retomada explícita.
+- Redis real local (redis-server 7, BullMQ 6.7.12, `REDIS_PROVA_REAL=true`): a suíte nova falhou em 3 de 6 casos
+  com o código anterior (publicação automática retomando o job esgotado; remoção entre `getJob` e `getState`;
+  remoção entre `getState` e `retry`) e passa 6/6 com a correção. `test:abuso:redis-real`: 8/8.
+- Agenda, operações e comunicações: 607/607. `tsc --noEmit` PASS.
+- Backend completo: 6221 PASS, 0 FAIL, 458 skipped (inclui os 6 de Redis real, que só rodam com a variável).
+  `build` PASS. `test:redacao-auditoria` 24/24. `audit:migracoes-fora-de-banda` PASS (sem migration).
+  PostgreSQL local: SKIPPED (sem Docker).
+
+### Correções da décima terceira re-revisão R4 da #691 (2026-12-12, R4-691-32)
+
+- Testes vistos falhando antes da correção (10): comunicações (conferência distingue pendente de falhou, em 4
+  expectativas; job retido em `failed` e em `completed` volta à fila sem `add`; job ativo, atrasado ou aguardando
+  não é duplicado; erro na retomada com o job ainda em `failed` propaga) e agenda (pendente com mensagem em
+  falha final republica e mantém pendente; erro ao republicar grava `falhou`). O caso de retomada concorrente já
+  passava antes (só ganhou cobertura).
+- Agenda, operações e comunicações: 602/602. `tsc --noEmit` PASS.
+- Backend completo: 6216 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker). Redis real local:
+  SKIPPED (sem Redis); a retomada do job retido foi coberta com a fila simulada.
+
+### Correções da décima segunda re-revisão R4 da #691 (2026-12-12, R4-691-31)
+
+- Testes vistos falhando antes da correção (agenda, 5 casos): agendamento inicial com template editado antes da
+  gravação não grava o pendente de T1 (lock compartilhado no template); pendente de T1 suprimido pelo worker é
+  recuperado pela cadeia de substitutos; pendente vigente não é republicado nem regravado; pendente vigente não
+  sobrescreve um resultado gravado depois; `enviado` e `ignorado` devolvidos cedo não sobrescrevem um resultado
+  gravado depois. Dois testes anteriores ajustados: o pendente do WhatsApp agora também é conferido (sem
+  republicar).
+- Agenda, operações e comunicações: 594/594. `tsc --noEmit` PASS.
+- Backend completo: 6208 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
+
+### Correções da décima primeira re-revisão R4 da #691 (2026-12-12, R4-691-30)
+
+- Testes vistos falhando antes da correção (agenda, 6 casos; os 2 controles passavam): para agendamento e
+  cancelamento, template editado depois da conferência não grava o `pendente` de T1 e mantém o canal
+  reprocessável, com o template relido sob lock compartilhado; resultado de T2 gravado por outra operação não é
+  sobrescrito; aviso novo do cancelamento com template editado depois da criação; template removido antes da
+  gravação.
+- Agenda, operações e comunicações: 589/589. `tsc --noEmit` PASS.
+- Backend completo: 6203 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker); a ordem de locks
+  com o template relido na gravação não foi executada em banco.
+
+### Correções da décima re-revisão R4 da #691 (2026-12-12, R4-691-29)
+
+- Testes vistos falhando antes da correção: comunicações (a suíte não compilava sem o parâmetro do template; 3
+  casos: esperado de versão superada não cancela o aviso vigente nem segue a cadeia, com lock compartilhado na
+  consulta; consulta ausente ou encerrada; revisão de template superada, com controle da vigente) e agenda (3
+  casos: conferência obsoleta preserva o resultado gravado por outra operação; consulta mudou depois da
+  conferência e o resultado desta operação não sobrescreve o mais novo; controle sem concorrência).
+- Agenda, operações e comunicações: 581/581. `tsc --noEmit` PASS.
+- Backend completo: 6195 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker); o interleaving
+  com locks reais não foi executado em banco.
+
+### Correções da nona re-revisão R4 da #691 (2026-12-12, R4-691-27 e 28)
+
+- Testes vistos falhando antes da correção (5): domínio (renomear muda a revisão, com e sem código externo),
+  comunicações (original ausente com substituto existente segue o substituto) e agenda (substituto recém-criado
+  conferido antes de virar pendente; reaproveitado com outro conteúdo substituído a partir dele com a chave do
+  filho; reaproveitado em envio fica `falhou`, sem publicar).
+- Agenda, operações e comunicações: 575/575. `tsc --noEmit` PASS.
+- Backend completo: 6189 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
+
+### Correções da oitava re-revisão R4 da #691 (2026-12-12, R4-691-23 a 26)
+
+- Testes vistos falhando antes da correção: as quatro suítes afetadas não compilavam (módulo
+  `comunicacoes/dominio/revisao-mensagem` inexistente). Casos novos: domínio (revisão muda com idioma, ordem dos
+  parâmetros e código externo; estável à ordem das chaves; chave do substituto sem hash), worker (legado com sala
+  trocada e horário igual não sai; template alterado; conteúdo ilegível), comunicações (A → B → A cancelado pede
+  substituto a partir do id; igual em `processando` e `enviado`; substituto existente seguido; substituto obsoleto
+  cancelado e substituído a partir dele; listagem sem `versaoAviso` e `revisaoTemplate`) e agenda (chave
+  `mensagem-substituta:<id>` sem hash; republica o elo devolvido; substitui a partir do último elo; `enviada` sem
+  reenvio; revisão do template no payload e na conferência).
+- Agenda, operações e comunicações: 570/570. `tsc --noEmit` PASS.
+- Backend completo: 6184 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
+
+### Correções da sétima re-revisão R4 da #691 (2026-12-12, R4-691-20 a 22)
+
+- Testes vistos falhando antes da correção: domínio (a suíte de `aviso-consulta` não compilava), worker (a suíte
+  não compilava; 6 casos: primeiro envio via outbox depois de remarcação, nova tentativa com link trocado,
+  confirmação de consulta cancelada, controles de agendamento e cancelamento vigentes com lock compartilhado,
+  guarda da ficha antes da vigência, mensagem legada), agenda (a suíte não compilava; troca de link com horários
+  iguais, versão de cancelamento sem sala, mesma chave em duas substituições, `em_envio` sem criar outra) e
+  comunicações (2 casos falhando: worker com a mensagem em `processando`; `affected=0` relido como `enviado`).
+- Caso que já passava com o código anterior: segunda conferência do mesmo id devolve `substituir`. A proteção
+  contra o segundo aviso está na chave idempotente do substituto (teste da agenda, que falhava).
+- Agenda, operações e comunicações: 558/558. `tsc --noEmit` PASS.
+- Backend completo: 6172 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
+
+### Correções da sexta re-revisão R4 da #691 (2026-12-11, R4-691-18 e 19)
+
+- Testes vistos falhando antes da correção: agenda (aviso persistido com outro horário não é republicado e sai o
+  conteúdo atual; controle de aviso válido republicando o mesmo id), comunicações (a suíte não compilava sem
+  `conferirMensagemParaRepublicar`; 3 casos: válido, horário mudou cancela a obsoleta, ausente ou ilegível) e
+  sincronização (vínculo confirmado entre as leituras: o cancelamento é aplicado antes do avanço do token).
+- Controle que já passava: ficha em eliminação durante o reprocessamento não confere nem republica.
+- Agenda, operações e comunicações: 537/537.
+- Backend completo: 6151 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
+
+### Correções da quinta re-revisão R4 da #691 (2026-12-11, R4-691-15 a 17)
+
+- 11 testes vistos falhando antes da correção: 4 de aviso com estado atual (criação remarcada e cancelada durante o
+  `POST`; reprocessamento remarcado e cancelado durante o Google), 3 de consulta encerrada na agenda (adoção,
+  remarcação e cancelamento vindos do Google) e 4 na sincronização (cancelamento sem marcador vinculado e sem
+  vínculo; evento ativo de consulta cancelada sem vínculo em duas rodadas e vinculada).
+- Controles que já passavam: reprocessamento sem mudança concorrente mantém o aviso; chamadores humanos seguem com
+  400 para consulta encerrada; cancelamento sem marcador de outro profissional não é correlacionado; bloqueio
+  externo cancelado continua no fluxo de bloqueio.
+- Agenda e operações: 379/379.
+- Backend completo: 6144 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
+
+### Correções da quarta re-revisão R4 da #691 (2026-12-11, R4-691-14)
+
+- Testes escritos antes da implementação; falharam na compilação (método de adoção e id determinístico ausentes).
+- Agenda (4): ficha ativa grava o vínculo com a ordem de lock ficha → consulta; `DELETION_PENDING` recusa em
+  escrita e aceita em cancelamento; `DELETED` recusa; consulta já vinculada devolve `true` só para o mesmo id,
+  sem gravar.
+- Sincronização: id não determinístico ignorado com token avançando; evento próprio adotado e aplicado na mesma
+  rodada (`escrita`); evento próprio cancelado adotado com `cancelamento`; adoção recusada não aplica e o token
+  avança; controles de evento vinculado e consulta fora do escopo inalterados.
+- Backend completo: 6129 PASS, 0 FAIL, 452 skipped. `build` PASS. `test:redacao-auditoria` 24/24.
+  `audit:migracoes-fora-de-banda` PASS (sem migration). PostgreSQL local: SKIPPED (sem Docker).
+
+### Correções da terceira re-revisão R4 da #691 (2026-12-11, R4-691-12 e 13)
+
+- 2 testes vistos falhando antes da correção: cancelamento com a ficha `DELETED` entre a gravação do resultado do
+  Google e o aviso responde 404 sem publicar (12); sincronização com evento da consulta sem vínculo local não
+  remarca e avança o token (13).
+- Controles: `DELETION_PENDING` antes do aviso devolve a consulta cancelada sem publicar; evento vinculado continua
+  aplicado; consulta fora do escopo segue falhando e preservando o token.
+- Dois testes antigos da sincronização usavam um mock único de repositório que devolvia o registro da conexão
+  também para a consulta (sem `googleEventId`); passaram a devolver a consulta vinculada ao evento de teste.
+- CI do head anterior (`ca59767a`): o job de RLS em Testcontainers falhou por HTTP 500 do Docker Hub ao obter a
+  imagem `testcontainers/ryuk` (infraestrutura); a suíte com PostgreSQL de serviço passou (parecer do Codex).
+
+### Correções da segunda re-revisão R4 da #691 (2026-12-11, R4-691-10 e 11)
+
+- 12 testes vistos falhando antes da correção: 9 na agenda (10: sem remoção síncrona em `DELETION_PENDING` no
+  reprocessamento e na criação, inclusive quando outra tentativa adota o evento depois; 10/11: ficha `DELETED`
+  durante o Google remove o evento novo sem aviso e responde 404; 11: remarcação e reprocessamento com ficha
+  `DELETED` antes ou durante o Google, cancelamento com ficha eliminada durante a chamada e reprocessamento com
+  ficha eliminada durante as notificações respondem 404 sem gravar nem devolver DTO) e 3 na central (10 em
+  `DELETION_PENDING`; 10/11 em `DELETED` durante a chamada; 11 `DELETED` antes do Google).
+- Controles que já passavam: remarcação em `DELETION_PENDING` durante a chamada devolve a consulta sem gravar; a
+  compensação da CV-02a com a ficha `DELETED` continua removendo o evento sem aviso (os dois testes antigos da
+  CV-02a passaram a usar `DELETED`).
+
+### Correções da re-revisão R4 da #691 (2026-12-11, R4-691-07 a 09)
+
+- 6 testes novos, todos vistos falhando antes da correção: 4 na agenda (07: evento recuperado por 409 e evento
+  já vinculado por outra tentativa não são compensados; 09: cancelamento no console e no portal com ficha
+  `DELETED` depois do commit respondem 404 sem chamar o Google) e 2 na central (07: recuperado por 409; 08:
+  cancelada sem ids não chama o provedor).
+- Três asserções antigas passaram a esperar `criadoAgora: true` no resultado da criação efetiva (dois testes do
+  adaptador e o mock do CV-02a que testa a compensação). O teste de recuperação por 409 continua esperando o
+  resultado sem a marca.
+
+### Correções da revisão R4 da #691 (2026-12-11)
+
+- 14 testes novos, todos vistos falhando antes da correção, exceto os dois de controle (ficha ACTIVE mantém o aviso
+  do Google; cancelamento em `DELETION_PENDING` grava o resultado), que já passavam e seguem como guarda:
+  10 na agenda (01, 02, 03 e 05), 1 no adaptador do Google (`sendUpdates=none`, falhava na compilação) e 3 na
+  central operacional (04).
+- Uma asserção antiga atualizada: o cancelamento em `DELETION_PENDING` agora chama o Google com
+  `notificarConvidados: false`.
+- Resultados da rodada estão no corpo da PR.
+
+### Primeira versão
+
+- Agenda: 250/250. Os 22 testes novos (14 de agenda, 5 de financeiro e 3 de follow-up) falharam antes da implementação; o de leitura em `DELETION_PENDING` dos
+  follow-ups falhou primeiro por falta de um método no mock.
+- Sete asserções antigas de formato exato da busca travada foram atualizadas: agora a leitura travada fixa também
+  o `pacienteId`, e nos casos sem consulta só a leitura prévia, sem lock, acontece.
+- Backend completo: 5984 passaram, 451 skipped.
+- `tsc` e `build` passaram.
+- `test:redacao-auditoria`: 24/24.
+- `audit:migracoes-fora-de-banda` passou (sem migration).
+- PostgreSQL local: SKIPPED, sem daemon Docker.
