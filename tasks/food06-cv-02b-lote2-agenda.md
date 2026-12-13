@@ -317,6 +317,13 @@ cancelamento do Professional travava consulta → ficha.
     reconhece o que já saiu), mas não cria outro id sem conclusão. O explícito mantém a recuperação da R4-691-27.
   - **R4-691-47:** o próprio elo atual já entregue prevalece sobre a entrega de um antecessor: a decisão é
     `enviada` com o elo atual, não `entrega_anterior`.
+  - **R4-691-39 (rodada 22, lacuna adiante):** antes de autorizar outro id (ou de deixar de lado um pendente
+    divergente), o automático procura a entrega do mesmo aviso lógico sem depender da cadeia: mesmo tenant,
+    canal da mensagem do resumo e consulta (campos em claro), com tipo e versão do aviso conferidos no conteúdo
+    decifrado. Achando, decide `entrega_anterior`. Entrega em outro canal ou de outra versão não conta; o
+    explícito não faz essa busca. Sem migration: só consulta campos existentes.
+  - **R4-691-47 (rodada 22):** o elo enviado divergente prevalece também quando a busca de antecessores é
+    inconclusiva (início ausente ou cadeia acima do limite): `enviada`, sem falha no resumo.
   - **R4-691-46:** a entrega anterior volta como `entrega_anterior`, com o elo atual em `mensagemId` e o
     entregue em `entregueId`. A agenda grava o elo atual em falha ("Aviso anterior já entregue; reprocesse para
     enviar de novo."), então a ação explícita confere esse id. Na gravação sob lock, a mescla não sobrescreve um
@@ -404,6 +411,19 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da vigésima segunda re-revisão R4 da #691 (2026-12-13, R4-691-39 lacuna e R4-691-47 inconclusivo)
+
+- Testes vistos falhando antes da correção (3): T1 cancelado no resumo, T2 ausente e T3 entregue →
+  `entrega_anterior` (T3); início ausente com T3 enviado divergente → `enviada` (T3); cadeia de 23 elos com o
+  último enviado divergente → `enviada`.
+- Controles: entrega em outro canal ou de outra versão não conta (`substituir`); o explícito substitui.
+- Agenda, operações e comunicações: 663/663 (6 skipped).
+- Backend completo: 6277 PASS, 0 FAIL, 458 skipped.
+- PASS: `tsc`, `build`, Redis real local 8/8, `test:redacao-auditoria` 24/24, `audit:migracoes-fora-de-banda`
+  (sem migration nova), `git diff --check`, `pnpm security:secrets`.
+- SKIPPED: PostgreSQL local (sem Docker; a consulta `JsonContains` do aviso lógico fica provada só no CI de
+  backend, se coberta) e HawkScan (sem `HAWK_API_KEY`).
 
 ### Correções da vigésima primeira re-revisão R4 da #691 (2026-12-13, R4-691-39 início ausente e R4-691-47)
 

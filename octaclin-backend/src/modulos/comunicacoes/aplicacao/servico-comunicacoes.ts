@@ -898,9 +898,18 @@ export class ServicoComunicacoes {
         ? await this.antecessorEntregue(repositorio, tenantId, mensagemId)
         : { inconclusivo: false };
       let entregueId = antecessores.entregueId;
-      const substituirOuEntregue = (id: string): DecisaoConferenciaMensagem => {
-        if (entregueId && entregueId !== id) return { decisao: 'entrega_anterior', mensagemId: id, entregueId };
-        if (entregueId) return { decisao: 'enviada', mensagemId: id };
+      // R4-691-39 (rodada 22): uma lacuna adiante na cadeia esconde os descendentes. Antes de autorizar outro id,
+      // o automático procura a entrega do mesmo aviso lógico (canal, consulta, tipo e versão do aviso), que não
+      // depende da chave de substituto. Lida só quando a decisão iria criar ou cancelar algo.
+      let avisoLogico: Promise<string | undefined> | undefined;
+      const entregaDoAvisoLogico = (): Promise<string | undefined> => {
+        avisoLogico ??= this.entregaDoAvisoLogico(repositorio, tenantId, mensagemId, esperado);
+        return avisoLogico;
+      };
+      const substituirOuEntregue = async (id: string): Promise<DecisaoConferenciaMensagem> => {
+        const entregue = entregueId ?? (opcoes.preservarFalha ? await entregaDoAvisoLogico() : undefined);
+        if (entregue && entregue !== id) return { decisao: 'entrega_anterior', mensagemId: id, entregueId: entregue };
+        if (entregue) return { decisao: 'enviada', mensagemId: id };
         if (antecessores.inconclusivo) return { decisao: 'falha_preservada', mensagemId: id };
         return { decisao: 'substituir', mensagemId: id };
       };
@@ -909,7 +918,7 @@ export class ServicoComunicacoes {
         if (!mensagem) {
           // R4-691-27: original ausente pode já ter um substituto gravado.
           const sucessor = await this.substitutoDe(repositorio, tenantId, atualId);
-          if (!sucessor) return substituirOuEntregue(atualId);
+          if (!sucessor) return await substituirOuEntregue(atualId);
           atualId = sucessor;
           continue;
         }
@@ -928,7 +937,16 @@ export class ServicoComunicacoes {
           if (opcoes.preservarFalha && entregueId && entregueId !== atualId && mensagem.status !== 'enviado') {
             return { decisao: 'entrega_anterior', mensagemId: atualId, entregueId };
           }
-          if (opcoes.preservarFalha && antecessores.inconclusivo) return { decisao: 'falha_preservada', mensagemId: atualId };
+          // R4-691-47 (rodada 22): o elo enviado divergente também prevalece sobre a busca inconclusiva.
+          if (opcoes.preservarFalha && antecessores.inconclusivo && mensagem.status !== 'enviado') {
+            return { decisao: 'falha_preservada', mensagemId: atualId };
+          }
+          if (opcoes.preservarFalha && mensagem.status === 'pendente') {
+            const entregueLogico = await entregaDoAvisoLogico();
+            if (entregueLogico && entregueLogico !== atualId) {
+              return { decisao: 'entrega_anterior', mensagemId: atualId, entregueId: entregueLogico };
+            }
+          }
           // R4-691-36/38: no caminho automático, mensagem que já tentou sair não é cancelada nem substituída
           // (a falha pode ter sido ambígua no provedor); só o reprocessamento explícito cria outro aviso. A marca
           // de tentativa externa sobrevive à supressão do worker, então vale também para o elo já cancelado.
@@ -959,7 +977,7 @@ export class ServicoComunicacoes {
           // R4-691-39: no caminho automático, o último elo já enviado (mesmo com template divergente) é o aviso
           // lógico entregue; outro id seria um segundo aviso ao paciente. Só a ação explícita substitui.
           if (opcoes.preservarFalha && status === 'enviado') return { decisao: 'enviada', mensagemId: atualId };
-          return opcoes.preservarFalha ? substituirOuEntregue(atualId) : { decisao: 'substituir', mensagemId: atualId };
+          return opcoes.preservarFalha ? await substituirOuEntregue(atualId) : { decisao: 'substituir', mensagemId: atualId };
         }
         atualId = substituto;
       }
@@ -990,6 +1008,34 @@ export class ServicoComunicacoes {
       if (!template || revisaoTemplateMensagem(template) !== esperado.revisaoTemplate) return false;
     }
     return true;
+  }
+
+  /**
+   * R4-691-39 (rodada 22): entrega já confirmada do mesmo aviso lógico, sem depender da cadeia de substitutos.
+   * Candidatos: mesmo tenant, canal da mensagem de referência e consulta (campos em claro); tipo e versão do
+   * aviso são conferidos no conteúdo decifrado, como na conferência.
+   */
+  private async entregaDoAvisoLogico(
+    repositorio: Repository<MensagemNotificacaoOrm>,
+    tenantId: string,
+    mensagemId: string,
+    esperado: Record<string, string>
+  ): Promise<string | undefined> {
+    const marca = lerAvisoConsulta(esperado);
+    if (!marca) return undefined;
+    const referencia = await repositorio.findOne({ select: { id: true, canalId: true }, where: { id: mensagemId, tenantId } });
+    if (!referencia?.canalId) return undefined;
+    const candidatas = await repositorio.find({
+      // Sem limite de linhas: as mensagens enviadas de uma consulta num canal são poucas, e um corte poderia
+      // esconder justamente a entrega procurada.
+      where: { tenantId, canalId: referencia.canalId, status: 'enviado', payload: JsonContains({ consultaId: marca.consultaId }) }
+    });
+    const entregue = candidatas.find((candidata) => {
+      const conteudo = lerPayloadMensagem(candidata, this.criptografia);
+      const aviso = lerAvisoConsulta(conteudo);
+      return Boolean(aviso && aviso.consultaId === marca.consultaId && aviso.tipo === marca.tipo && aviso.versao === marca.versao);
+    });
+    return entregue?.id;
   }
 
   /**

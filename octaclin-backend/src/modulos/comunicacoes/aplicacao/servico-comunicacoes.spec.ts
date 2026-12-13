@@ -1467,7 +1467,7 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
   })}`);
   type Registro = Record<string, unknown> & { id: string; status: string };
   const registro = (id: string, status: string, versao: string, chave?: string): Registro => ({
-    id, tenantId: 'tenant-1', status, chaveIdempotencia: chave,
+    id, tenantId: 'tenant-1', canalId: 'canal-1', status, chaveIdempotencia: chave,
     payload: { destino: 'sintetico@example.test', consultaId: 'consulta-1' },
     conteudoCriptografado: conteudo(versao)
   });
@@ -1491,6 +1491,13 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
       registros.find((item) => consulta.where.tenantId === 'tenant-1' && (
         consulta.where.id ? item.id === consulta.where.id : item.chaveIdempotencia === consulta.where.chaveIdempotencia
       )) ?? null);
+    // R4-691-39 (rodada 22): entregas do mesmo aviso lógico por canal e consulta (JsonContains no payload).
+    (repositorios.mensagem.find as jest.Mock).mockImplementation(async (consulta: { where: Record<string, unknown> }) => {
+      const contem = (consulta.where.payload as { _value?: Record<string, unknown> } | undefined)?._value ?? {};
+      return registros.filter((item) => item.tenantId === consulta.where.tenantId && item.canalId === consulta.where.canalId &&
+        item.status === consulta.where.status &&
+        Object.entries(contem).every(([campo, valor]) => (item.payload as Record<string, unknown>)[campo] === valor));
+    });
     (repositorios.mensagem.update as jest.Mock).mockImplementation(async (criterio: { id: string; status: { _value: string[] } }, valores: Record<string, unknown>) => {
       const alvo = registros.find((item) => item.id === criterio.id);
       if (!alvo || !criterio.status._value.includes(alvo.status)) return { affected: 0 };
@@ -1660,6 +1667,54 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
             it('controle: o explícito mantém a recuperação de original ausente (R4-691-27)', async () => {
               await expect(montar([]).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-2', esperado))
                 .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-2' });
+            });
+          });
+
+          describe('R4-691-39 (rodada 22): lacuna depois do elo do resumo', () => {
+            it('T2 ausente e T3 já entregue: o automático reconhece a entrega do aviso lógico', async () => {
+              const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+              const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-2')));
+              await expect(automaticoDe(montar([t1, t3]).servico, 'mensagem-1'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-1', entregueId: 'mensagem-3' });
+            });
+
+            it('controle: entrega em outro canal não conta', async () => {
+              const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+              const outroCanal = { ...tentou(registro('mensagem-9', 'enviado', VERSAO_ATUAL)), canalId: 'canal-2' };
+              await expect(automaticoDe(montar([t1, outroCanal]).servico, 'mensagem-1'))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+            });
+
+            it('controle: entrega de outra versão do aviso (outro aviso lógico) não conta', async () => {
+              const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+              const antigo = tentou(registro('mensagem-9', 'enviado', 'c'.repeat(64)));
+              await expect(automaticoDe(montar([t1, antigo]).servico, 'mensagem-1'))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+            });
+
+            it('controle: o explícito não consulta o aviso lógico e substitui', async () => {
+              const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+              const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-2')));
+              await expect(montar([t1, t3]).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+            });
+          });
+
+          describe('R4-691-47 (rodada 22): elo enviado divergente com busca inconclusiva', () => {
+            it('início ausente e T3 enviado divergente: enviada (T3), sem falha no resumo', async () => {
+              const t3 = tentou(registro('mensagem-3', 'enviado', 'b'.repeat(64), chaveMensagemSubstituta('mensagem-2')));
+              await expect(automaticoDe(montar([t3]).servico, 'mensagem-2'))
+                .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-3' });
+            });
+
+            it('cadeia acima do limite com o último elo enviado divergente: enviada', async () => {
+              const elos: Registro[] = [registro('mensagem-1', 'cancelado', 'a'.repeat(64))];
+              for (let indice = 2; indice <= 23; indice += 1) {
+                elos.push(registro(`mensagem-${indice}`, 'cancelado', 'b'.repeat(64), chaveMensagemSubstituta(`mensagem-${indice - 1}`)));
+              }
+              Object.assign(elos[22], { status: 'enviado', tentativaExternaEm: new Date('2026-07-20T10:00:00.000Z') });
+              await expect(automaticoDe(montar(elos).servico, 'mensagem-23'))
+                .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-23' });
             });
           });
 
