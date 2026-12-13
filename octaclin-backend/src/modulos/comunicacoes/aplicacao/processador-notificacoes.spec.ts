@@ -382,6 +382,22 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
     expect(mensagem.erro).toBe('template_alterado');
   });
 
+  describe('R4-691-45: a ficha é relida depois do lock da consulta, antes do provedor', () => {
+    for (const estado of ['DELETION_PENDING', 'DELETED'] as const) {
+      it(`ficha que vai para ${estado} enquanto o worker espera a consulta: não envia`, async () => {
+        const { processador, mensagem, email, repoConsulta, paciente, consulta } = prepararAviso('agendamento', 'pendente');
+        repoConsulta.findOne.mockImplementation(async () => {
+          paciente.statusCicloVida = estado;
+          return consulta;
+        });
+        await processador.processarMensagem('tenant-1', mensagem.id);
+        expect(email.enviar).not.toHaveBeenCalled();
+        expect(mensagem.status).toBe('cancelado');
+        expect(mensagem.erro).toBe('ficha_indisponivel');
+      });
+    }
+  });
+
   describe('R4-691-38: a tentativa externa fica registrada mesmo se uma tentativa posterior suprimir o aviso', () => {
     it('falha do provedor marca a tentativa; o retry suprimido pelo template mantém a marca', async () => {
       const { processador, mensagem, template, email } = prepararAviso('cancelamento', 'pendente');

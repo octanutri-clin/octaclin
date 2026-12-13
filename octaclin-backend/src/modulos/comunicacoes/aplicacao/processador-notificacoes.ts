@@ -111,15 +111,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // Leitura sem lock: o adaptador roda nesta transação e um lock na ficha seguraria a eliminação
         // durante a chamada externa. A janela entre esta leitura e o envio fica aceita até a CV-04.
         if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
-          mensagem.status = 'cancelado';
-          mensagem.erro = 'ficha_indisponivel';
-          await repositorioMensagens.save(mensagem);
-          if (mensagem.payload.evento === 'agenda.consulta.followup' && typeof payload.followupOcorrenciaId === 'string') {
-            await gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update(
-              { id: payload.followupOcorrenciaId, tenantId },
-              { status: 'suprimida', motivo: 'ficha_indisponivel' }
-            );
-          }
+          await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
           return;
         }
         // R4-691-20: aviso de agendamento ou cancelamento gravado com a outbox pode chegar aqui (primeiro envio
@@ -131,6 +123,14 @@ export class ProcessadorNotificacoes extends WorkerHost {
           mensagem.status = 'cancelado';
           mensagem.erro = motivoAviso;
           await repositorioMensagens.save(mensagem);
+          return;
+        }
+        // R4-691-45: a leitura da consulta sob lock compartilhado pode esperar uma remarcação ou um cancelamento;
+        // nesse intervalo a ficha pode ter entrado em eliminação. Para o aviso da agenda, a ficha é relida depois
+        // do lock e antes do provedor, ainda sem lock na ficha (o HTTP não pode segurar a eliminação).
+        if (mensagem.pacienteId && lerAvisoConsulta(payload) &&
+            !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
+          await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
           return;
         }
         if (mensagem.chaveIdempotencia?.startsWith('plano-acompanhamento:') ||
@@ -220,6 +220,20 @@ export class ProcessadorNotificacoes extends WorkerHost {
     });
 
     if (erroProcessamento && opcoes.propagarErro !== false) throw erroProcessamento;
+  }
+
+  private async cancelarPorFichaIndisponivel(
+    gerenciador: EntityManager, tenantId: string, mensagem: MensagemNotificacaoOrm, payload: Record<string, unknown>
+  ): Promise<void> {
+    mensagem.status = 'cancelado';
+    mensagem.erro = 'ficha_indisponivel';
+    await gerenciador.getRepository(MensagemNotificacaoOrm).save(mensagem);
+    if (mensagem.payload.evento === 'agenda.consulta.followup' && typeof payload.followupOcorrenciaId === 'string') {
+      await gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update(
+        { id: payload.followupOcorrenciaId, tenantId },
+        { status: 'suprimida', motivo: 'ficha_indisponivel' }
+      );
+    }
   }
 
   private async fichaAceitaEnvio(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<boolean> {

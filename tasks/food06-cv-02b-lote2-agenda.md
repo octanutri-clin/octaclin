@@ -304,6 +304,14 @@ cancelamento do Professional travava consulta → ficha.
     - ficha em eliminação: `sendUpdates=none`;
     - ficha eliminada ou ausente: o Google não é chamado e a resposta é o 404 uniforme.
     A leitura anterior ao OAuth continua e evita a chamada quando a ficha já estava eliminada.
+  - **R4-691-39 (residual, re-revisão 19):** a conferência automática também consulta os antecessores do elo
+    inicial (pela chave `mensagem-substituta:<id>`) e os elos vistos ao seguir a cadeia. Se algum elo do mesmo
+    aviso lógico já foi entregue, a decisão é `enviada` com esse id: um sucessor explícito suprimido antes de
+    sair (ex.: `template_alterado`) ou ainda pendente com conteúdo divergente não leva a outro id. Sem elo
+    entregue, a substituição automática continua; o reprocessamento explícito mantém a política de reenviar.
+  - **R4-691-45:** o worker relê a ficha depois de ler a consulta sob lock compartilhado e antes de chamar o
+    provedor, só para avisos da agenda (payload com marca de aviso). A espera pelo lock pode cobrir a entrada em
+    eliminação; nesse caso a mensagem é cancelada com `ficha_indisponivel`, sem lock na ficha durante o HTTP.
 - **Chaves no formato anterior (ressalva da R4-691-25).** O formato `agenda-aviso-substituto:<id>:<versão>` só
   existiu nesta PR em Draft, nunca mergeada nem implantada; não há dado a migrar.
   **Janela residual:** evento com o nome do paciente
@@ -384,6 +392,21 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da décima nona re-revisão R4 da #691 (2026-12-13, R4-691-39 residual e R4-691-45)
+
+- Testes vistos falhando antes da correção (5):
+  - worker: ficha passa a `DELETION_PENDING` ou `DELETED` durante a leitura da consulta sob lock → sem envio,
+    `ficha_indisponivel`;
+  - conferência automática com T1 entregue e T2 explícito: começando no T2 cancelado, começando no T1 e com T2
+    divergente pendente → `enviada` com o T1, sem novo id.
+- Os controles já passavam: nenhum elo saiu → substituição automática continua; reprocessamento explícito
+  substitui; envio com ficha ativa.
+- Comunicações e agenda: 567/567 (6 skipped).
+- Backend completo: 6260 PASS, 0 FAIL, 458 skipped.
+- PASS: `tsc`, `build`, Redis real local 8/8, `test:redacao-auditoria` 24/24, `audit:migracoes-fora-de-banda`
+  (sem migration nova), `git diff --check`, `pnpm security:secrets`.
+- SKIPPED: PostgreSQL local (sem Docker) e HawkScan (sem `HAWK_API_KEY`).
 
 ### Correções da varredura completa da #691 (2026-12-12, R4-691-39, 41 e 44)
 

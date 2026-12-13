@@ -885,15 +885,24 @@ export class ServicoComunicacoes {
       }
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
       let atualId = mensagemId;
+      // R4-691-39: no caminho automático, um elo já entregue do mesmo aviso lógico (antecessor de onde a
+      // conferência começou ou elo visto ao seguir a cadeia) encerra a decisão como `enviada`: um sucessor
+      // explícito suprimido antes de sair não autoriza outro id sem nova ação explícita.
+      let entregueId = opcoes.preservarFalha
+        ? await this.antecessorEntregue(repositorio, tenantId, mensagemId)
+        : undefined;
+      const substituirOuEntregue = (id: string): DecisaoConferenciaMensagem =>
+        entregueId ? { decisao: 'enviada', mensagemId: entregueId } : { decisao: 'substituir', mensagemId: id };
       for (let elo = 0; elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
         const mensagem = await repositorio.findOne({ where: { id: atualId, tenantId } });
         if (!mensagem) {
           // R4-691-27: original ausente pode já ter um substituto gravado.
           const sucessor = await this.substitutoDe(repositorio, tenantId, atualId);
-          if (!sucessor) return { decisao: 'substituir', mensagemId: atualId };
+          if (!sucessor) return substituirOuEntregue(atualId);
           atualId = sucessor;
           continue;
         }
+        if (opcoes.preservarFalha && !entregueId && mensagem.status === 'enviado') entregueId = atualId;
         const payload = lerPayloadMensagem(mensagem, this.criptografia);
         const confere = !payload.conteudoIlegivel &&
           Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
@@ -904,6 +913,9 @@ export class ServicoComunicacoes {
             return { decisao: 'republicar', mensagemId: atualId, situacao: status };
           }
         } else {
+          if (opcoes.preservarFalha && entregueId && entregueId !== atualId) {
+            return { decisao: 'enviada', mensagemId: entregueId };
+          }
           // R4-691-36/38: no caminho automático, mensagem que já tentou sair não é cancelada nem substituída
           // (a falha pode ter sido ambígua no provedor); só o reprocessamento explícito cria outro aviso. A marca
           // de tentativa externa sobrevive à supressão do worker, então vale também para o elo já cancelado.
@@ -934,7 +946,7 @@ export class ServicoComunicacoes {
           // R4-691-39: no caminho automático, o último elo já enviado (mesmo com template divergente) é o aviso
           // lógico entregue; outro id seria um segundo aviso ao paciente. Só a ação explícita substitui.
           if (opcoes.preservarFalha && status === 'enviado') return { decisao: 'enviada', mensagemId: atualId };
-          return { decisao: 'substituir', mensagemId: atualId };
+          return opcoes.preservarFalha ? substituirOuEntregue(atualId) : { decisao: 'substituir', mensagemId: atualId };
         }
         atualId = substituto;
       }
@@ -965,6 +977,30 @@ export class ServicoComunicacoes {
       if (!template || revisaoTemplateMensagem(template) !== esperado.revisaoTemplate) return false;
     }
     return true;
+  }
+
+  /** Segue os antecessores (`chaveMensagemSubstituta`) do elo inicial e devolve o primeiro já entregue. */
+  private async antecessorEntregue(
+    repositorio: Repository<MensagemNotificacaoOrm>,
+    tenantId: string,
+    mensagemId: string
+  ): Promise<string | undefined> {
+    const prefixo = chaveMensagemSubstituta('');
+    let atual = await repositorio.findOne({
+      select: { id: true, chaveIdempotencia: true },
+      where: { id: mensagemId, tenantId }
+    });
+    for (let elo = 0; atual && elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
+      if (!atual.chaveIdempotencia?.startsWith(prefixo)) return undefined;
+      const anteriorId = atual.chaveIdempotencia.slice(prefixo.length);
+      const anterior = await repositorio.findOne({
+        select: { id: true, status: true, chaveIdempotencia: true },
+        where: { id: anteriorId, tenantId }
+      });
+      if (anterior?.status === 'enviado') return anterior.id;
+      atual = anterior;
+    }
+    return undefined;
   }
 
   private async substitutoDe(

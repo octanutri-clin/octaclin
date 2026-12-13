@@ -1612,6 +1612,47 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
             .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-2' });
         });
 
+        describe('residual: elo anterior entregue e sucessor suprimido antes de enviar', () => {
+          const cadeia = (statusSucessor: string) => {
+            const t1 = tentou(registro('mensagem-1', 'enviado', 'a'.repeat(64)));
+            const t2 = registro('mensagem-2', statusSucessor, 'b'.repeat(64), chaveMensagemSubstituta('mensagem-1'));
+            return { t1, t2 };
+          };
+          const automaticoDe = (servico: ReturnType<typeof criarServico>['servico'], id: string) =>
+            servico.conferirMensagemParaRepublicar('tenant-1', id, esperado, undefined, { preservarFalha: true });
+
+          it('conferência que começa no sucessor suprimido: enviada com o elo entregue, sem novo id', async () => {
+            const { t1, t2 } = cadeia('cancelado');
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-2'))
+              .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-1' });
+          });
+
+          it('conferência que começa no elo entregue e segue o sucessor suprimido: enviada', async () => {
+            const { t1, t2 } = cadeia('cancelado');
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-1'))
+              .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-1' });
+          });
+
+          it('sucessor divergente ainda pendente: não pede outro id', async () => {
+            const { t1, t2 } = cadeia('pendente');
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-2'))
+              .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-1' });
+          });
+
+          it('controle: nenhum elo saiu (suprimidos antes de enviar): substituição automática continua', async () => {
+            const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+            const t2 = registro('mensagem-2', 'cancelado', 'b'.repeat(64), chaveMensagemSubstituta('mensagem-1'));
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-2'))
+              .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-2' });
+          });
+
+          it('controle: o reprocessamento explícito ainda pode reenviar', async () => {
+            const { t1, t2 } = cadeia('cancelado');
+            await expect(montar([t1, t2]).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-2', esperado))
+              .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-2' });
+          });
+        });
+
         it('política do explícito (inalterada): divergente enviado sem sucessor pede substituto', async () => {
           const enviado = tentou(registro('mensagem-1', 'enviado', 'b'.repeat(64)));
           await expect(conferir(montar([enviado]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
