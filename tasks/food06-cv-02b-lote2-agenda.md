@@ -312,6 +312,11 @@ cancelamento do Professional travava consulta → ficha.
   - **R4-691-39 (rodada 20, limite da cadeia):** a busca de antecessores distingue "nenhum entregue" de
     "inconclusiva" (limite atingido com elo que ainda aponta para antecessor, ou antecessor ilegível). No
     automático, busca inconclusiva não autoriza outro id (`falha_preservada`); o explícito continua substituindo.
+  - **R4-691-39 (rodada 21, início ausente):** o elo gravado no resumo ausente do histórico torna a busca
+    inconclusiva no automático. A conferência ainda segue os sucessores existentes (republica o que confere e
+    reconhece o que já saiu), mas não cria outro id sem conclusão. O explícito mantém a recuperação da R4-691-27.
+  - **R4-691-47:** o próprio elo atual já entregue prevalece sobre a entrega de um antecessor: a decisão é
+    `enviada` com o elo atual, não `entrega_anterior`.
   - **R4-691-46:** a entrega anterior volta como `entrega_anterior`, com o elo atual em `mensagemId` e o
     entregue em `entregueId`. A agenda grava o elo atual em falha ("Aviso anterior já entregue; reprocesse para
     enviar de novo."), então a ação explícita confere esse id. Na gravação sob lock, a mescla não sobrescreve um
@@ -399,6 +404,19 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da vigésima primeira re-revisão R4 da #691 (2026-12-13, R4-691-39 início ausente e R4-691-47)
+
+- Testes vistos falhando antes da correção (3): início ausente com sucessor suprimido → `falha_preservada` no
+  sucessor; início ausente sem sucessor → `falha_preservada`; T1 e T2 entregues com T2 divergente, começando no
+  T2 e no T1 → `enviada` (T2).
+- Controles: início presente sem antecessor e sem saída → `substituir`; explícito com original ausente →
+  `substituir` (R4-691-27).
+- Agenda, operações e comunicações: 657/657 (6 skipped).
+- Backend completo: 6271 PASS, 0 FAIL, 458 skipped.
+- PASS: `tsc`, `build`, Redis real local 8/8, `test:redacao-auditoria` 24/24, `audit:migracoes-fora-de-banda`
+  (sem migration nova), `git diff --check`, `pnpm security:secrets`.
+- SKIPPED: PostgreSQL local (sem Docker) e HawkScan (sem `HAWK_API_KEY`).
 
 ### Correções da vigésima re-revisão R4 da #691 (2026-12-13, R4-691-39 limite e R4-691-46)
 

@@ -1639,6 +1639,39 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
               .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-2', entregueId: 'mensagem-1' });
           });
 
+          describe('R4-691-39 (rodada 21): elo inicial ausente no histórico', () => {
+            it('início ausente com sucessor suprimido: não autoriza outro id', async () => {
+              const t1 = tentou(registro('mensagem-1', 'enviado', 'a'.repeat(64)));
+              const t3 = registro('mensagem-3', 'cancelado', 'b'.repeat(64), chaveMensagemSubstituta('mensagem-2'));
+              await expect(automaticoDe(montar([t1, t3]).servico, 'mensagem-2'))
+                .resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-3' });
+            });
+
+            it('início ausente sem sucessor: não autoriza outro id', async () => {
+              await expect(automaticoDe(montar([]).servico, 'mensagem-2'))
+                .resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-2' });
+            });
+
+            it('controle: início presente sem antecessor e sem saída: substituição automática continua', async () => {
+              await expect(automaticoDe(montar([registro('mensagem-1', 'cancelado', 'a'.repeat(64))]).servico, 'mensagem-1'))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+            });
+
+            it('controle: o explícito mantém a recuperação de original ausente (R4-691-27)', async () => {
+              await expect(montar([]).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-2', esperado))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-2' });
+            });
+          });
+
+          it('R4-691-47: o próprio elo atual já entregue prevalece sobre a entrega do antecessor', async () => {
+            const t1 = tentou(registro('mensagem-1', 'enviado', 'a'.repeat(64)));
+            const t2 = tentou(registro('mensagem-2', 'enviado', 'b'.repeat(64), chaveMensagemSubstituta('mensagem-1')));
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-2'))
+              .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-2' });
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-1'))
+              .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-2' });
+          });
+
           describe('R4-691-39 (rodada 20): cadeia mais longa que o limite de busca', () => {
             const cadeiaLonga = (total: number) => {
               const elos: Registro[] = [tentou(registro('mensagem-1', 'enviado', 'a'.repeat(64)))];

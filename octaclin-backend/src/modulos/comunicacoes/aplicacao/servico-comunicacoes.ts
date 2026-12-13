@@ -924,7 +924,8 @@ export class ServicoComunicacoes {
             return { decisao: 'republicar', mensagemId: atualId, situacao: status };
           }
         } else {
-          if (opcoes.preservarFalha && entregueId && entregueId !== atualId) {
+          // R4-691-47: o próprio elo já entregue prevalece; segue para `enviada` (ou para o sucessor) abaixo.
+          if (opcoes.preservarFalha && entregueId && entregueId !== atualId && mensagem.status !== 'enviado') {
             return { decisao: 'entrega_anterior', mensagemId: atualId, entregueId };
           }
           if (opcoes.preservarFalha && antecessores.inconclusivo) return { decisao: 'falha_preservada', mensagemId: atualId };
@@ -1005,6 +1006,8 @@ export class ServicoComunicacoes {
       select: { id: true, chaveIdempotencia: true },
       where: { id: mensagemId, tenantId }
     });
+    // R4-691-39 (rodada 21): o elo gravado no resumo ausente do histórico não prova que nada saiu antes dele.
+    if (!atual) return { inconclusivo: true };
     for (let elo = 0; atual && elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
       if (!atual.chaveIdempotencia?.startsWith(prefixo)) return { inconclusivo: false };
       const anteriorId = atual.chaveIdempotencia.slice(prefixo.length);
