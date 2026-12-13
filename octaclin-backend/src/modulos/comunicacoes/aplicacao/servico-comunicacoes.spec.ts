@@ -1624,19 +1624,44 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
           it('conferência que começa no sucessor suprimido: enviada com o elo entregue, sem novo id', async () => {
             const { t1, t2 } = cadeia('cancelado');
             await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-2'))
-              .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-1' });
+              .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-2', entregueId: 'mensagem-1' });
           });
 
           it('conferência que começa no elo entregue e segue o sucessor suprimido: enviada', async () => {
             const { t1, t2 } = cadeia('cancelado');
             await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-1'))
-              .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-1' });
+              .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-2', entregueId: 'mensagem-1' });
           });
 
           it('sucessor divergente ainda pendente: não pede outro id', async () => {
             const { t1, t2 } = cadeia('pendente');
             await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-2'))
-              .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-1' });
+              .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-2', entregueId: 'mensagem-1' });
+          });
+
+          describe('R4-691-39 (rodada 20): cadeia mais longa que o limite de busca', () => {
+            const cadeiaLonga = (total: number) => {
+              const elos: Registro[] = [tentou(registro('mensagem-1', 'enviado', 'a'.repeat(64)))];
+              for (let indice = 2; indice <= total; indice += 1) {
+                elos.push(registro(`mensagem-${indice}`, 'cancelado', 'b'.repeat(64), chaveMensagemSubstituta(`mensagem-${indice - 1}`)));
+              }
+              return elos;
+            };
+
+            it('busca inconclusiva no automático: não autoriza outro id', async () => {
+              await expect(automaticoDe(montar(cadeiaLonga(23)).servico, 'mensagem-23'))
+                .resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-23' });
+            });
+
+            it('controle: dentro do limite, encontra a entrega', async () => {
+              await expect(automaticoDe(montar(cadeiaLonga(10)).servico, 'mensagem-10'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-10', entregueId: 'mensagem-1' });
+            });
+
+            it('controle: o explícito continua substituindo', async () => {
+              await expect(montar(cadeiaLonga(23)).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-23', esperado))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-23' });
+            });
           });
 
           it('controle: nenhum elo saiu (suprimidos antes de enviar): substituição automática continua', async () => {

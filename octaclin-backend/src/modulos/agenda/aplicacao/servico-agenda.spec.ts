@@ -15,7 +15,11 @@ import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 
 type DecisaoConferencia = {
-  situacao?: 'pendente' | 'falhou'; decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto' | 'falha_preservada'; mensagemId: string };
+  situacao?: 'pendente' | 'falhou';
+  decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto' | 'falha_preservada' | 'entrega_anterior';
+  mensagemId: string;
+  entregueId?: string;
+};
 const REVISAO_TEMPLATE_EMAIL = revisaoTemplateMensagem({ id: 'template-email', canal: 'email', nome: 'Agendamento email', conteudo: {} } as never);
 
 const usuarioColaborador: UsuarioAutenticado = {
@@ -1966,6 +1970,52 @@ describe('ServicoAgenda', () => {
               ));
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-sucessora');
+            });
+          });
+
+          describe('R4-691-46: entrega anterior preservada no automático não tira o elo atual do resumo', () => {
+            const entregaAnterior: DecisaoConferencia = { decisao: 'entrega_anterior', mensagemId: 'mensagem-t2', entregueId: 'mensagem-t1' };
+
+            it('cancelamento repetido: o resumo continua no T2 (em falha, reprocessável), sem novo aviso', async () => {
+              const montado = cenario('ACTIVE', canceladaCom({ status: 'pendente', mensagemId: 'mensagem-t2' }));
+              montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+                String(args[1]) === 'mensagem-t2' ? entregaAnterior : { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' }
+              ));
+              await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+              expect(ultimoGravado(montado, 'cancelamentoEmail')).toEqual(
+                { status: 'falhou', mensagemId: 'mensagem-t2', erro: expect.any(String) }
+              );
+              expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+              expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-t2');
+            });
+
+            it('depois disso, a ação explícita confere o T2 e pode substituí-lo', async () => {
+              const montado = cenario('ACTIVE', canceladaCom({ status: 'falhou', mensagemId: 'mensagem-t2', erro: 'Aviso anterior já entregue.' }));
+              montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+                { decisao: 'substituir', mensagemId: String(args[1]) }
+              ));
+              await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+              expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledWith(
+                'tenant-1', 'mensagem-t2', expect.anything(), expect.anything(), { preservarFalha: false }
+              );
+              expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalled();
+            });
+
+            it('sucessor gravado por reprocessamento concorrente durante a conferência não é sobrescrito', async () => {
+              const montado = cenario('ACTIVE', canceladaCom({ status: 'pendente', mensagemId: 'mensagem-t2' }));
+              montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => {
+                if (String(args[1]) !== 'mensagem-t2') return { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' };
+                // Reprocessamento explícito concorrente grava o sucessor T3 antes da gravação desta operação.
+                const chamadas = montado.repositorios.consulta.save.mock.calls;
+                const vigente = (chamadas.length ? chamadas[chamadas.length - 1][0] : montado.consulta) as Record<string, unknown>;
+                await montado.repositorios.consulta.save({
+                  ...vigente,
+                  notificacoes: { ...(vigente.notificacoes as Record<string, unknown>), cancelamentoEmail: { status: 'pendente', mensagemId: 'mensagem-t3' } }
+                });
+                return entregaAnterior;
+              });
+              await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+              expect(ultimoGravado(montado, 'cancelamentoEmail')).toEqual({ status: 'pendente', mensagemId: 'mensagem-t3' });
             });
           });
 

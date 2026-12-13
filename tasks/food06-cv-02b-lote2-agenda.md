@@ -309,6 +309,13 @@ cancelamento do Professional travava consulta → ficha.
     aviso lógico já foi entregue, a decisão é `enviada` com esse id: um sucessor explícito suprimido antes de
     sair (ex.: `template_alterado`) ou ainda pendente com conteúdo divergente não leva a outro id. Sem elo
     entregue, a substituição automática continua; o reprocessamento explícito mantém a política de reenviar.
+  - **R4-691-39 (rodada 20, limite da cadeia):** a busca de antecessores distingue "nenhum entregue" de
+    "inconclusiva" (limite atingido com elo que ainda aponta para antecessor, ou antecessor ilegível). No
+    automático, busca inconclusiva não autoriza outro id (`falha_preservada`); o explícito continua substituindo.
+  - **R4-691-46:** a entrega anterior volta como `entrega_anterior`, com o elo atual em `mensagemId` e o
+    entregue em `entregueId`. A agenda grava o elo atual em falha ("Aviso anterior já entregue; reprocesse para
+    enviar de novo."), então a ação explícita confere esse id. Na gravação sob lock, a mescla não sobrescreve um
+    canal cujo id mudou desde a leitura desta operação (sucessor gravado por reprocessamento concorrente).
   - **R4-691-45:** o worker relê a ficha depois de ler a consulta sob lock compartilhado e antes de chamar o
     provedor, só para avisos da agenda (payload com marca de aviso). A espera pelo lock pode cobrir a entrada em
     eliminação; nesse caso a mensagem é cancelada com `ficha_indisponivel`, sem lock na ficha durante o HTTP.
@@ -392,6 +399,21 @@ cancelamento do Professional travava consulta → ficha.
   ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
 
 ## Validações
+
+### Correções da vigésima re-revisão R4 da #691 (2026-12-13, R4-691-39 limite e R4-691-46)
+
+- Testes vistos falhando antes da correção (7):
+  - conferência automática: cadeia com 23 elos e T1 entregue fora do alcance → `falha_preservada`, sem novo id;
+    os três cenários curtos passam a devolver `entrega_anterior` com o elo atual; dentro do limite, idem;
+  - agenda: cancelamento repetido mantém o T2 no resumo em falha, sem novo aviso; sucessor T3 gravado por
+    reprocessamento concorrente durante a conferência não é sobrescrito (visto falhando com a guarda desligada).
+- Controles: o explícito substitui na cadeia longa; depois do cancelamento repetido, a ação explícita confere o
+  T2 com `preservarFalha: false` e cria o substituto.
+- Agenda, operações e comunicações: 652/652 (6 skipped).
+- Backend completo: 6266 PASS, 0 FAIL, 458 skipped.
+- PASS: `tsc`, `build`, Redis real local 8/8, `test:redacao-auditoria` 24/24, `audit:migracoes-fora-de-banda`
+  (sem migration nova), `git diff --check`, `pnpm security:secrets`.
+- SKIPPED: PostgreSQL local (sem Docker) e HawkScan (sem `HAWK_API_KEY`).
 
 ### Correções da décima nona re-revisão R4 da #691 (2026-12-13, R4-691-39 residual e R4-691-45)
 

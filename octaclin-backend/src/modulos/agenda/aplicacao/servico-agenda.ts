@@ -79,6 +79,16 @@ interface ResultadoAvisosReprocessados {
   versao: string;
   canais: Partial<Record<CanalAvisoAgenda, ResultadoNotificacaoAgenda | null>>;
   templates?: Partial<Record<CanalAvisoAgenda, TemplateDoAviso>>;
+  /**
+   * R4-691-46: id da mensagem que estava no resumo quando a operação leu o canal. Na gravação, sob o lock, um
+   * id diferente deste e do resultado foi gravado por uma operação concorrente (um sucessor mais recente) e
+   * não é sobrescrito.
+   */
+  origens?: Partial<Record<CanalAvisoAgenda, string | undefined>>;
+}
+
+function idMensagemResultado(resultado: ResultadoNotificacaoAgenda | null | undefined): string | undefined {
+  return resultado && 'mensagemId' in resultado ? resultado.mensagemId : undefined;
 }
 /** R4-691-35: só o reprocessamento explícito (reprocessarIntegracoes) pode retomar job de aviso esgotado. */
 type IntencaoPublicacaoAviso = 'reprocessamento' | 'automatica';
@@ -846,7 +856,10 @@ export class ServicoAgenda {
               cancelamentoEmail: notificacoesReprocessadas.templates.email,
               cancelamentoWhatsapp: notificacoesReprocessadas.templates.whatsapp
             }
-          : notificacoesReprocessadas.templates
+          : notificacoesReprocessadas.templates,
+        origens: cancelamento
+          ? { cancelamentoEmail: idMensagemResultado(anteriores.email), cancelamentoWhatsapp: idMensagemResultado(anteriores.whatsapp) }
+          : { email: idMensagemResultado(anteriores.email), whatsapp: idMensagemResultado(anteriores.whatsapp) }
       }
     );
     if (!gravado) await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
@@ -1311,7 +1324,11 @@ export class ServicoAgenda {
       tipo: 'cancelamento',
       versao: versaoAvisoConsulta(consulta, 'cancelamento'),
       canais: { cancelamentoEmail: resultados.email, cancelamentoWhatsapp: resultados.whatsapp },
-      templates: { cancelamentoEmail: resultados.templates.email, cancelamentoWhatsapp: resultados.templates.whatsapp }
+      templates: { cancelamentoEmail: resultados.templates.email, cancelamentoWhatsapp: resultados.templates.whatsapp },
+      origens: {
+        cancelamentoEmail: idMensagemResultado(atuais.cancelamentoEmail),
+        cancelamentoWhatsapp: idMensagemResultado(atuais.cancelamentoWhatsapp)
+      }
     });
     return gravada;
   }
@@ -1646,6 +1663,11 @@ export class ServicoAgenda {
       // R4-691-37: falha observada antes não rebaixa o envio já gravado (sob este lock) para a mesma mensagem.
       const gravado = mescladas[canal];
       if (resultado.status === 'falhou' && gravado?.status === 'enviado' && gravado.mensagemId === resultado.mensagemId) continue;
+      // R4-691-46: sucessor gravado por outra operação depois da leitura desta não é sobrescrito.
+      if (avisos.origens && canal in avisos.origens) {
+        const gravadoId = idMensagemResultado(gravado);
+        if (gravadoId && gravadoId !== avisos.origens[canal] && gravadoId !== idMensagemResultado(resultado)) continue;
+      }
       mescladas[canal] = resultado;
     }
     return mescladas;
@@ -1833,6 +1855,12 @@ export class ServicoAgenda {
         }
         // R4-691-24: o elo atual da cadeia já saiu com o conteúdo de agora.
         if (decisao === 'enviada') return { status: 'enviado', mensagemId };
+        // R4-691-39/46: um elo anterior da mesma cadeia já foi entregue. O automático não cria outro aviso, e o
+        // resumo continua no elo atual (em falha, reprocessável): a ação explícita confere esse id.
+        if (decisao === 'entrega_anterior') {
+          if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
+          return { status: 'falhou', mensagemId, erro: 'Aviso anterior já entregue; reprocesse para enviar de novo.' };
+        }
         if (decisao === 'republicar') {
           // O pendente gravado continua valendo e ainda aguarda o worker: não publica de novo nem regrava.
           if (mensagemId === pendenteGravado && situacao !== 'falhou') return null;

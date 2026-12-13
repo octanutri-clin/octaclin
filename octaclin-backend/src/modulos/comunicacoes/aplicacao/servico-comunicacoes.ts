@@ -44,8 +44,10 @@ import {
 export const FILA_NOTIFICACOES = 'notificacoes';
 
 export type DecisaoConferenciaMensagem = {
-  decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto' | 'falha_preservada';
+  decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto' | 'falha_preservada' | 'entrega_anterior';
   mensagemId: string;
+  /** R4-691-46: em `entrega_anterior`, o elo da mesma cadeia que já saiu; `mensagemId` continua sendo o elo atual. */
+  entregueId?: string;
   /** R4-691-32: em `republicar`, se a mensagem ainda aguarda envio ou se a última tentativa falhou. */
   situacao?: 'pendente' | 'falhou';
 };
@@ -888,11 +890,20 @@ export class ServicoComunicacoes {
       // R4-691-39: no caminho automático, um elo já entregue do mesmo aviso lógico (antecessor de onde a
       // conferência começou ou elo visto ao seguir a cadeia) encerra a decisão como `enviada`: um sucessor
       // explícito suprimido antes de sair não autoriza outro id sem nova ação explícita.
-      let entregueId = opcoes.preservarFalha
+      // R4-691-39 (rodada 20): busca que esgota o limite sem achar o início da cadeia é inconclusiva; o automático
+      // não cria outro id (`falha_preservada`), e só a ação explícita substitui.
+      // R4-691-46: a entrega anterior volta como `entrega_anterior` com o elo atual em `mensagemId`, para que a
+      // agenda mantenha no resumo o id que a ação explícita vai conferir.
+      const antecessores = opcoes.preservarFalha
         ? await this.antecessorEntregue(repositorio, tenantId, mensagemId)
-        : undefined;
-      const substituirOuEntregue = (id: string): DecisaoConferenciaMensagem =>
-        entregueId ? { decisao: 'enviada', mensagemId: entregueId } : { decisao: 'substituir', mensagemId: id };
+        : { inconclusivo: false };
+      let entregueId = antecessores.entregueId;
+      const substituirOuEntregue = (id: string): DecisaoConferenciaMensagem => {
+        if (entregueId && entregueId !== id) return { decisao: 'entrega_anterior', mensagemId: id, entregueId };
+        if (entregueId) return { decisao: 'enviada', mensagemId: id };
+        if (antecessores.inconclusivo) return { decisao: 'falha_preservada', mensagemId: id };
+        return { decisao: 'substituir', mensagemId: id };
+      };
       for (let elo = 0; elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
         const mensagem = await repositorio.findOne({ where: { id: atualId, tenantId } });
         if (!mensagem) {
@@ -914,8 +925,9 @@ export class ServicoComunicacoes {
           }
         } else {
           if (opcoes.preservarFalha && entregueId && entregueId !== atualId) {
-            return { decisao: 'enviada', mensagemId: entregueId };
+            return { decisao: 'entrega_anterior', mensagemId: atualId, entregueId };
           }
+          if (opcoes.preservarFalha && antecessores.inconclusivo) return { decisao: 'falha_preservada', mensagemId: atualId };
           // R4-691-36/38: no caminho automático, mensagem que já tentou sair não é cancelada nem substituída
           // (a falha pode ter sido ambígua no provedor); só o reprocessamento explícito cria outro aviso. A marca
           // de tentativa externa sobrevive à supressão do worker, então vale também para o elo já cancelado.
@@ -979,28 +991,34 @@ export class ServicoComunicacoes {
     return true;
   }
 
-  /** Segue os antecessores (`chaveMensagemSubstituta`) do elo inicial e devolve o primeiro já entregue. */
+  /**
+   * Segue os antecessores (`chaveMensagemSubstituta`) do elo inicial e devolve o primeiro já entregue.
+   * `inconclusivo` indica que o limite acabou antes do início da cadeia: ausência de entrega não foi provada.
+   */
   private async antecessorEntregue(
     repositorio: Repository<MensagemNotificacaoOrm>,
     tenantId: string,
     mensagemId: string
-  ): Promise<string | undefined> {
+  ): Promise<{ entregueId?: string; inconclusivo: boolean }> {
     const prefixo = chaveMensagemSubstituta('');
     let atual = await repositorio.findOne({
       select: { id: true, chaveIdempotencia: true },
       where: { id: mensagemId, tenantId }
     });
     for (let elo = 0; atual && elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
-      if (!atual.chaveIdempotencia?.startsWith(prefixo)) return undefined;
+      if (!atual.chaveIdempotencia?.startsWith(prefixo)) return { inconclusivo: false };
       const anteriorId = atual.chaveIdempotencia.slice(prefixo.length);
       const anterior = await repositorio.findOne({
         select: { id: true, status: true, chaveIdempotencia: true },
         where: { id: anteriorId, tenantId }
       });
-      if (anterior?.status === 'enviado') return anterior.id;
+      // Antecessor que não pode ser lido também não prova ausência de entrega.
+      if (!anterior) return { inconclusivo: true };
+      if (anterior.status === 'enviado') return { entregueId: anterior.id, inconclusivo: false };
       atual = anterior;
     }
-    return undefined;
+    // O limite acabou com um elo que ainda aponta para um antecessor: o início da cadeia não foi lido.
+    return { inconclusivo: Boolean(atual?.chaveIdempotencia?.startsWith(prefixo)) };
   }
 
   private async substitutoDe(
