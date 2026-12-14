@@ -50,6 +50,9 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
 
   beforeAll(async () => {
     process.env.REDIS_URL = process.env.REDIS_PROVA_URL ?? 'redis://127.0.0.1:6379';
+    // R4-700-03: o esquema de REDIS_PROVA_URL decide o TLS da prova; REDIS_TLS herdado nao vale aqui (o afterAll
+    // restaura o ambiente original).
+    delete process.env.REDIS_TLS;
     conexao = criarConexaoRedis();
     redis = new Redis({ ...conexao, lazyConnect: true, maxRetriesPerRequest: 1 });
     await redis.connect();

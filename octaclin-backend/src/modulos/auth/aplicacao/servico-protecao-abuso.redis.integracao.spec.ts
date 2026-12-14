@@ -13,13 +13,18 @@ descreverRedisReal('ServicoProtecaoAbuso com Redis real', () => {
   beforeAll(async () => {
     // R4-700-01: o cliente sai da mesma fabrica do provider de producao (protocolo fixado), apontada para o
     // Redis descartavel da prova; o ambiente da suite e restaurado logo depois.
+    // R4-700-03: o esquema de REDIS_PROVA_URL decide o TLS da prova (rediss:// negocia TLS, redis:// nao); um
+    // REDIS_TLS herdado do ambiente nao vale para o endpoint descartavel.
     const urlOriginal = process.env.REDIS_URL;
+    const tlsOriginal = process.env.REDIS_TLS;
     process.env.REDIS_URL = process.env.REDIS_PROVA_URL ?? 'redis://127.0.0.1:6379';
+    delete process.env.REDIS_TLS;
     try {
       redis = new Redis({ ...criarConexaoRedis(), lazyConnect: true, maxRetriesPerRequest: 1 });
     } finally {
       if (urlOriginal === undefined) delete process.env.REDIS_URL;
       else process.env.REDIS_URL = urlOriginal;
+      if (tlsOriginal !== undefined) process.env.REDIS_TLS = tlsOriginal;
     }
     await redis.connect();
     servico = new ServicoProtecaoAbuso(redis);
