@@ -1,6 +1,7 @@
 import Redis from 'ioredis';
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { ServicoProtecaoAbuso } from './servico-protecao-abuso';
+import { criarConexaoRedis } from '../../comunicacoes/aplicacao/configuracao-redis';
 
 const descreverRedisReal = process.env.REDIS_PROVA_REAL === 'true' ? describe : describe.skip;
 
@@ -10,10 +11,16 @@ descreverRedisReal('ServicoProtecaoAbuso com Redis real', () => {
   let servico: ServicoProtecaoAbuso;
 
   beforeAll(async () => {
-    redis = new Redis(process.env.REDIS_PROVA_URL ?? 'redis://127.0.0.1:6379', {
-      lazyConnect: true,
-      maxRetriesPerRequest: 1
-    });
+    // R4-700-01: o cliente sai da mesma fabrica do provider de producao (protocolo fixado), apontada para o
+    // Redis descartavel da prova; o ambiente da suite e restaurado logo depois.
+    const urlOriginal = process.env.REDIS_URL;
+    process.env.REDIS_URL = process.env.REDIS_PROVA_URL ?? 'redis://127.0.0.1:6379';
+    try {
+      redis = new Redis({ ...criarConexaoRedis(), lazyConnect: true, maxRetriesPerRequest: 1 });
+    } finally {
+      if (urlOriginal === undefined) delete process.env.REDIS_URL;
+      else process.env.REDIS_URL = urlOriginal;
+    }
     await redis.connect();
     servico = new ServicoProtecaoAbuso(redis);
   });
@@ -25,6 +32,10 @@ descreverRedisReal('ServicoProtecaoAbuso com Redis real', () => {
 
   afterAll(async () => {
     await redis.quit();
+  });
+
+  it('conecta em RESP2, como o provider de producao', async () => {
+    expect(await redis.client('INFO')).toMatch(/\bresp=2\b/);
   });
 
   it('admite exatamente o limite e rejeita o excedente sob concorrencia', async () => {

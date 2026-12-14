@@ -147,10 +147,14 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
     async () => {
       const { fila, eventos } = novaFila('remocao');
       await eventos.waitUntilReady();
-      novoWorker('remocao', async () => 'feito');
 
+      // R4-700-02: a observacao por id e registrada antes de existir Worker; o job removido ao concluir nao pode
+      // sumir antes de a espera comecar a ouvi-lo.
       const job = await fila.add('sintetico', {}, { removeOnComplete: true });
-      await job.waitUntilFinished(eventos, TIMEOUT_MS);
+      const concluido = job.waitUntilFinished(eventos, TIMEOUT_MS);
+      await new Promise((resolver) => setImmediate(resolver));
+      novoWorker('remocao', async () => 'feito');
+      await concluido;
 
       expect(await fila.getJob(job.id!)).toBeUndefined();
     },
@@ -162,13 +166,16 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
     async () => {
       const { fila, eventos } = novaFila('atraso');
       await eventos.waitUntilReady();
-      novoWorker('atraso', async () => Date.now());
 
+      // R4-700-02: sem Worker ativo, o estado delayed nao depende de ler antes do prazo vencer.
       const inicio = Date.now();
       const job = await fila.add('sintetico', {}, { delay: 300 });
       expect(await job.getState()).toBe('delayed');
 
-      const processadoEm = await job.waitUntilFinished(eventos, TIMEOUT_MS);
+      const concluido = job.waitUntilFinished(eventos, TIMEOUT_MS);
+      await new Promise((resolver) => setImmediate(resolver));
+      novoWorker('atraso', async () => Date.now());
+      const processadoEm = await concluido;
       expect(processadoEm - inicio).toBeGreaterThanOrEqual(300);
     },
     TIMEOUT_MS
