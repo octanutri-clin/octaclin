@@ -1891,7 +1891,9 @@ export class ServicoAgenda {
         // R4-691-27: a chave pode devolver um substituto gravado por outra operação com outro conteúdo; ele
         // não é publicado nem gravado como pendente sem passar de novo pela conferência (próxima volta).
         const criado = await this.enviarNotificacao(
-          tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chaveMensagemSubstituta(mensagemId), false
+          tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chaveMensagemSubstituta(mensagemId), false,
+          // R4-691-39 (rodada 23): o worker não suprime o substituto pedido pela ação explícita.
+          intencao === 'reprocessamento'
         );
         if (criado.status !== 'pendente' || !criado.mensagemId) return criado;
         elo = criado.mensagemId;
@@ -1967,7 +1969,8 @@ export class ServicoAgenda {
     evento: string,
     podeDespachar?: () => Promise<boolean>,
     chaveIdempotencia?: string,
-    publicar = true
+    publicar = true,
+    reenvioExplicito = false
   ): Promise<ResultadoNotificacaoAgenda> {
     const destino = tipo === 'email' ? contexto.emailContato : contexto.whatsappContato;
     if (!destino) return { status: 'ignorado', motivo: 'contato_ausente' };
@@ -1987,7 +1990,7 @@ export class ServicoAgenda {
         templateId: template.id,
         payload,
         ...(chaveIdempotencia ? { chaveIdempotencia } : {})
-      });
+      }, ...(reenvioExplicito ? [{ reenvioExplicito: true }] : []));
       // Sem mensagemId: um resultado 'falhou' com id seria republicado pelo reprocessamento.
       if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
       // Substituto: quem chamou confere o id devolvido antes de publicar (R4-691-27).

@@ -24,6 +24,7 @@ import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { lerPayloadMensagem } from './cripto-conteudo-mensagem';
+import { ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
 import { EVENTO_RETORNO } from '../dominio/politica-retorno';
 import { validarOrigemLembreteAcompanhamento, OrigemLembreteAcompanhamento } from './validar-origem-lembrete-acompanhamento';
 
@@ -133,6 +134,18 @@ export class ProcessadorNotificacoes extends WorkerHost {
           await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
           return;
         }
+        // R4-691-39 (rodada 23): uma entrega do mesmo aviso lógico pode terminar depois que o caminho automático
+        // procurou e criou outro id. Os envios de aviso da mesma consulta e canal são serializados por lock
+        // transacional (tomado depois do lock da consulta; só o worker o usa) e, já com o lock, a última saída
+        // é relida. No automático, se ela é este mesmo aviso (chave cega igual) por outro id, entregue ou com
+        // tentativa externa, a mensagem é cancelada sem chamar o provedor. O reenvio explícito espera o lock mas
+        // sai: foi pedido por uma pessoa.
+        if (reservaFollowup === 'legado' && await this.avisoJaSaiuPorOutraMensagem(gerenciador, tenantId, mensagem, payload)) {
+          mensagem.status = 'cancelado';
+          mensagem.erro = 'aviso_ja_entregue';
+          await repositorioMensagens.save(mensagem);
+          return;
+        }
         if (mensagem.chaveIdempotencia?.startsWith('plano-acompanhamento:') ||
             mensagem.chaveIdempotencia?.startsWith('tarefa-acompanhamento:')) {
           const motivo = await this.motivoSupressaoAcompanhamento(gerenciador, tenantId, mensagem, canal, template, payload);
@@ -220,6 +233,24 @@ export class ProcessadorNotificacoes extends WorkerHost {
     });
 
     if (erroProcessamento && opcoes.propagarErro !== false) throw erroProcessamento;
+  }
+
+  private async avisoJaSaiuPorOutraMensagem(
+    gerenciador: EntityManager,
+    tenantId: string,
+    mensagem: MensagemNotificacaoOrm,
+    payload: Record<string, unknown>
+  ): Promise<boolean> {
+    const marca = lerAvisoConsulta(payload);
+    if (!marca || !mensagem.canalId) return false;
+    await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `aviso-consulta:${tenantId}:${marca.consultaId}:${mensagem.canalId}`
+    ]);
+    if (mensagem.reenvioExplicito) return false;
+    const ultima = await ultimaSaidaAvisoConsulta(gerenciador.getRepository(MensagemNotificacaoOrm), {
+      tenantId, consultaId: marca.consultaId, canalId: mensagem.canalId, excluirId: mensagem.id, incluirTentativas: true
+    });
+    return Boolean(ultima && ultima.chaveAvisoLogico === this.criptografia.gerarChaveAvisoConsulta(tenantId, marca));
   }
 
   private async cancelarPorFichaIndisponivel(

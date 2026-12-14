@@ -1918,6 +1918,29 @@ describe('ServicoAgenda', () => {
               .toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
           });
 
+          it('R4-691-39 (rodada 23): substituto do reprocessamento explícito é marcado como reenvio explícito', async () => {
+            const montado = cenario('ACTIVE', canceladaCom({ status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' }));
+            montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            const chamada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0] as unknown[];
+            expect((chamada[1] as { chaveIdempotencia?: string }).chaveIdempotencia).toBe('mensagem-substituta:mensagem-antiga');
+            expect(chamada[2]).toEqual({ reenvioExplicito: true });
+          });
+
+          it('R4-691-39 (rodada 23): substituto do caminho automático não é reenvio explícito', async () => {
+            const montado = cenario('ACTIVE', canceladaCom({ status: 'pendente', mensagemId: 'mensagem-antiga' }));
+            montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+              String(args[1]) === 'mensagem-antiga'
+                ? { decisao: 'substituir', mensagemId: 'mensagem-antiga' }
+                : { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' }
+            ));
+            await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+            const substituto = (montado.comunicacoes.dispararMensagemSistema.mock.calls as unknown[][])
+              .find((chamada) => (chamada[1] as { chaveIdempotencia?: string }).chaveIdempotencia === 'mensagem-substituta:mensagem-antiga');
+            expect(substituto).toBeDefined();
+            expect(substituto?.[2]).toBeUndefined();
+          });
+
           it('R4-691-36: reprocessamento explícito confere sem preservar a falha', async () => {
             const montado = cenario('ACTIVE', falha('cancelada', 'cancelamentoEmail', 'cancelamentoWhatsapp'));
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
@@ -2080,7 +2103,7 @@ describe('ServicoAgenda', () => {
           expect(montado.comunicacoes.conferirMensagemParaRepublicar)
             .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false });
           expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith('tenant-1',
-            expect.objectContaining({ chaveIdempotencia: 'mensagem-substituta:mensagem-antiga' }));
+            expect.objectContaining({ chaveIdempotencia: 'mensagem-substituta:mensagem-antiga' }), { reenvioExplicito: true });
           expect(ultimoEmail(montado)).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
         });
 

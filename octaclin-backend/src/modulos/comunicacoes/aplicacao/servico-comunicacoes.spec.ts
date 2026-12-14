@@ -118,7 +118,9 @@ function criarServico(dados: Record<string, unknown>) {
   const criptografia = {
       criptografar: jest.fn((valor: string) => Buffer.from(`cripto:${valor}`)),
       descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8').replace('cripto:', '')),
-      gerarHashesBuscaPii: jest.fn(() => ['hash-busca'])
+      gerarHashesBuscaPii: jest.fn(() => ['hash-busca']),
+      gerarChaveAvisoConsulta: jest.fn((tenantId: string, marca: { consultaId: string; tipo: string; versao: string }) =>
+        `chave:${tenantId}:${marca.consultaId}:${marca.tipo}:${marca.versao}`)
   };
 
   return {
@@ -1453,6 +1455,44 @@ describe('ServicoComunicacoes - envio de documento clinico respeita o ciclo de v
   });
 });
 
+describe('ServicoComunicacoes - identidade indexada do aviso de consulta (R4-691-39/48)', () => {
+  const contexto = {
+    canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+    template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
+    paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' }
+  };
+  const aviso = {
+    pacienteId: 'paciente-1', canalId: 'canal-1', templateId: 'template-1',
+    payload: { destino: 'sintetico@example.test', consultaId: 'consulta-1', avisoConsulta: 'agendamento', versaoAviso: 'a'.repeat(64) }
+  };
+  const gravada = (repositorios: ReturnType<typeof criarServico>['repositorios']) =>
+    (repositorios.mensagem.save as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+
+  it('aviso da agenda grava consulta e chave cega, sem a versão em claro fora do conteúdo cifrado', async () => {
+    const { servico, repositorios } = criarServico(contexto);
+    await servico.dispararMensagemSistema('tenant-1', aviso);
+    const mensagem = gravada(repositorios);
+    expect(mensagem).toEqual(expect.objectContaining({
+      avisoConsultaId: 'consulta-1',
+      chaveAvisoLogico: `chave:tenant-1:consulta-1:agendamento:${'a'.repeat(64)}`,
+      reenvioExplicito: false
+    }));
+    expect(JSON.stringify(mensagem.payload)).not.toContain('a'.repeat(64));
+  });
+
+  it('reprocessamento explícito marca a mensagem como reenvio explícito', async () => {
+    const { servico, repositorios } = criarServico(contexto);
+    await servico.dispararMensagemSistema('tenant-1', aviso, { reenvioExplicito: true });
+    expect(gravada(repositorios)).toEqual(expect.objectContaining({ reenvioExplicito: true }));
+  });
+
+  it('controle: mensagem sem marca de aviso não recebe identidade de aviso', async () => {
+    const { servico, repositorios } = criarServico(contexto);
+    await servico.dispararMensagemSistema('tenant-1', { ...aviso, payload: { destino: 'sintetico@example.test' } });
+    expect(gravada(repositorios)).toEqual(expect.objectContaining({ avisoConsultaId: null, chaveAvisoLogico: null, reenvioExplicito: false }));
+  });
+});
+
 describe('ServicoComunicacoes - conferência antes de republicar aviso de consulta (R4-691-18/21/24/25)', () => {
   const consultaAviso = () => ({
     id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'agendada',
@@ -1466,11 +1506,26 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
     avisoConsulta: 'agendamento', versaoAviso: versao, assunto: 'Consulta agendada - OctaClin', texto: 'sintetico'
   })}`);
   type Registro = Record<string, unknown> & { id: string; status: string };
+  let ordemCriacao = 0;
   const registro = (id: string, status: string, versao: string, chave?: string): Registro => ({
     id, tenantId: 'tenant-1', canalId: 'canal-1', status, chaveIdempotencia: chave,
     payload: { destino: 'sintetico@example.test', consultaId: 'consulta-1' },
-    conteudoCriptografado: conteudo(versao)
+    conteudoCriptografado: conteudo(versao),
+    // R4-691-48: identidade indexada gravada na criação (consulta em claro, chave cega da versão).
+    avisoConsultaId: 'consulta-1',
+    chaveAvisoLogico: `chave:tenant-1:consulta-1:agendamento:${versao}`,
+    criadoEm: new Date(Date.UTC(2026, 11, 1, 0, 0, (ordemCriacao += 1)))
   });
+  /** Avaliação de FindOperator (Not, IsNull, In) como no PostgreSQL. */
+  const casa = (valor: unknown, condicao: unknown): boolean => {
+    if (condicao instanceof FindOperator) {
+      if (condicao.type === 'not') return !casa(valor, condicao.value);
+      if (condicao.type === 'isNull') return valor == null;
+      if (condicao.type === 'in') return (condicao.value as unknown as unknown[]).includes(valor);
+      throw new Error(`Operador não simulado: ${condicao.type}`);
+    }
+    return valor === condicao;
+  };
 
   /** Repositório de mensagens com transição condicional como no PostgreSQL. */
   function montar(
@@ -1491,12 +1546,15 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
       registros.find((item) => consulta.where.tenantId === 'tenant-1' && (
         consulta.where.id ? item.id === consulta.where.id : item.chaveIdempotencia === consulta.where.chaveIdempotencia
       )) ?? null);
-    // R4-691-39 (rodada 22): entregas do mesmo aviso lógico por canal e consulta (JsonContains no payload).
-    (repositorios.mensagem.find as jest.Mock).mockImplementation(async (consulta: { where: Record<string, unknown> }) => {
-      const contem = (consulta.where.payload as { _value?: Record<string, unknown> } | undefined)?._value ?? {};
-      return registros.filter((item) => item.tenantId === consulta.where.tenantId && item.canalId === consulta.where.canalId &&
-        item.status === consulta.where.status &&
-        Object.entries(contem).every(([campo, valor]) => (item.payload as Record<string, unknown>)[campo] === valor));
+    // R4-691-48: última saída do aviso por consulta e canal, pelas colunas indexadas (sem JSONB).
+    (repositorios.mensagem.find as jest.Mock).mockImplementation(async (consulta: {
+      where: Record<string, unknown> | Record<string, unknown>[]; order?: Record<string, string>; take?: number
+    }) => {
+      const clausulas = Array.isArray(consulta.where) ? consulta.where : [consulta.where];
+      const achadas = registros
+        .filter((item) => clausulas.some((clausula) => Object.entries(clausula).every(([campo, valor]) => casa(item[campo], valor))))
+        .sort((a, b) => (b.criadoEm as Date).getTime() - (a.criadoEm as Date).getTime());
+      return consulta.take ? achadas.slice(0, consulta.take) : achadas;
     });
     (repositorios.mensagem.update as jest.Mock).mockImplementation(async (criterio: { id: string; status: { _value: string[] } }, valores: Record<string, unknown>) => {
       const alvo = registros.find((item) => item.id === criterio.id);
@@ -1697,6 +1755,66 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
               const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-2')));
               await expect(montar([t1, t3]).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado))
                 .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+            });
+          });
+
+          describe('R4-691-39/48 (rodada 23): última saída do aviso lógico, indexada', () => {
+            it('corrida: T3 explícito entregue depois da busca negativa; T4 automático igual e pendente não é republicado', async () => {
+              const t3 = { ...tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL)), reenvioExplicito: true };
+              const t4 = registro('mensagem-4', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
+              const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+              await expect(automaticoDe(montar([t1, t3, t4]).servico, 'mensagem-4'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-4', entregueId: 'mensagem-3' });
+              expect(t4.status).toBe('pendente');
+            });
+
+            it('mesma corrida com T4 em falha: também não republica no automático', async () => {
+              const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL));
+              const t4 = registro('mensagem-4', 'falhou', VERSAO_ATUAL);
+              await expect(automaticoDe(montar([t3, t4]).servico, 'mensagem-4'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-4', entregueId: 'mensagem-3' });
+            });
+
+            it('controle: o explícito republica T4 mesmo com T3 entregue', async () => {
+              const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL));
+              const t4 = registro('mensagem-4', 'falhou', VERSAO_ATUAL);
+              await expect(montar([t3, t4]).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-4', esperado))
+                .resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-4', situacao: 'falhou' });
+            });
+
+            it('T3 com tentativa externa sem confirmação: o automático não republica nem substitui T4 (falha_preservada)', async () => {
+              const t3 = tentou(registro('mensagem-3', 'falhou', VERSAO_ATUAL));
+              const t4 = registro('mensagem-4', 'pendente', VERSAO_ATUAL);
+              await expect(automaticoDe(montar([t3, t4]).servico, 'mensagem-4'))
+                .resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-4' });
+              const t4Cancelado = registro('mensagem-5', 'cancelado', VERSAO_ATUAL);
+              const t3b = tentou(registro('mensagem-6', 'falhou', VERSAO_ATUAL));
+              await expect(automaticoDe(montar([t4Cancelado, t3b]).servico, 'mensagem-5'))
+                .resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-5' });
+            });
+
+            it('A → B → A: a entrega mais recente é de outra versão; o aviso A volta a sair', async () => {
+              const a1 = tentou(registro('mensagem-1', 'enviado', VERSAO_ATUAL));
+              const b = tentou(registro('mensagem-2', 'enviado', 'b'.repeat(64)));
+              const a2 = registro('mensagem-3', 'pendente', VERSAO_ATUAL);
+              await expect(automaticoDe(montar([a1, b, a2]).servico, 'mensagem-3'))
+                .resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-3', situacao: 'pendente' });
+            });
+
+            it('a busca usa as colunas indexadas e nunca o JSONB do payload', async () => {
+              const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL));
+              const t4 = registro('mensagem-4', 'pendente', VERSAO_ATUAL);
+              const { servico, repositorios } = montar([t3, t4]);
+              await automaticoDe(servico, 'mensagem-4');
+              const chamadas = (repositorios.mensagem.find as jest.Mock).mock.calls.map(([consulta]) => consulta);
+              expect(chamadas.length).toBeGreaterThan(0);
+              for (const consulta of chamadas) {
+                expect(JSON.stringify(consulta.where)).not.toContain('payload');
+                for (const clausula of Array.isArray(consulta.where) ? consulta.where : [consulta.where]) {
+                  expect(clausula).toEqual(expect.objectContaining({ tenantId: 'tenant-1', avisoConsultaId: 'consulta-1', canalId: 'canal-1' }));
+                }
+                expect(consulta.take).toBe(1);
+              }
             });
           });
 

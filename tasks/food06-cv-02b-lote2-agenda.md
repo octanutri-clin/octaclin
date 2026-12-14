@@ -324,6 +324,23 @@ cancelamento do Professional travava consulta → ficha.
     explícito não faz essa busca. Sem migration: só consulta campos existentes.
   - **R4-691-47 (rodada 22):** o elo enviado divergente prevalece também quando a busca de antecessores é
     inconclusiva (início ausente ou cadeia acima do limite): `enviada`, sem falha no resumo.
+  - **R4-691-39 (rodada 23, corrida) e R4-691-48 (índice), com migration `1720000001089` (decisão do
+    proprietário, 2026-12-14: esta PR pode trazer migration):**
+    - `mensagens_notificacao` ganha `aviso_consulta_id` (id da consulta, já em claro no payload),
+      `chave_aviso_logico` (índice cego HMAC de consulta, tipo e versão do aviso; a versão é hash de PII e não fica
+      em claro) e `reenvio_explicito`. Índice parcial `(tenant_id, aviso_consulta_id, canal_id, criado_em desc)`.
+      Aditiva; rollback recusado depois de uso. Rotação da chave do índice cego deixa linhas antigas sem
+      correspondência (o aviso pode sair de novo).
+    - A busca do aviso lógico (conferência e worker) lê a **última** saída da consulta no canal pelas colunas
+      indexadas, sem JSONB: entregue (`enviado`) ou com tentativa externa. Só a última conta, então o A → B → A
+      continua enviando o A de novo. Sem seq scan (PG local: 0,064 ms com 560 mil linhas, como runtime e com RLS).
+    - Conferência automática com conteúdo igual e status reivindicável: se a última saída é o mesmo aviso por
+      outro id, `entrega_anterior` (entregue) ou `falha_preservada` (só tentativa); não republica.
+    - Worker (caminho legado dos avisos): depois do lock da consulta, toma
+      `pg_advisory_xact_lock('aviso-consulta:<tenant>:<consulta>:<canal>')` e relê a última saída antes do
+      provedor. Automático com a mesma chave já saída por outro id: `cancelado`/`aviso_ja_entregue`, sem chamar o
+      provedor. O substituto do reprocessamento explícito (`reenvio_explicito`) espera o lock e sai. O lock só é
+      usado pelo worker, sempre depois do lock compartilhado da consulta: sem ciclo com remarcação/cancelamento.
   - **R4-691-46:** a entrega anterior volta como `entrega_anterior`, com o elo atual em `mensagemId` e o
     entregue em `entregueId`. A agenda grava o elo atual em falha ("Aviso anterior já entregue; reprocesse para
     enviar de novo."), então a ação explícita confere esse id. Na gravação sob lock, a mescla não sobrescreve um

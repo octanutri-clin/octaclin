@@ -35,6 +35,7 @@ import { aplicarConteudoMensagem, comPayloadCompleto, lerPayloadMensagem } from 
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { avisoConsultaVigente, lerAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
+import { ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
 import {
   instalarTemplatesIniciaisNoTenant,
   TEMPLATES_INICIAIS_EMAIL,
@@ -82,7 +83,7 @@ export type ResultadoMensagemAutomacao =
     };
 
 /** Opção interna (nunca vem do DTO HTTP): exige que a ficha aceite escrita clínica. */
-type OpcoesEscopoFicha = { exigirFichaAceitaEscrita?: boolean };
+type OpcoesEscopoFicha = { exigirFichaAceitaEscrita?: boolean; reenvioExplicito?: boolean };
 
 @Injectable()
 export class ServicoComunicacoes {
@@ -524,8 +525,13 @@ export class ServicoComunicacoes {
    * (agenda, documentos e automacoes). Endpoints HTTP nunca devem chamar este
    * metodo, porque ele opera no escopo integral do tenant.
    */
-  async dispararMensagemSistema(tenantId: string, dados: DispararMensagemDto): Promise<MensagemNotificacaoOrm> {
-    return this.dispararMensagemNoEscopo(tenantId, dados);
+  async dispararMensagemSistema(
+    tenantId: string,
+    dados: DispararMensagemDto,
+    opcoes: { reenvioExplicito?: boolean } = {}
+  ): Promise<MensagemNotificacaoOrm> {
+    // R4-691-39: só o reprocessamento explícito da agenda marca a mensagem; o worker não a suprime por entrega anterior.
+    return this.dispararMensagemNoEscopo(tenantId, dados, undefined, { reenvioExplicito: opcoes.reenvioExplicito === true });
   }
 
   /**
@@ -777,7 +783,8 @@ export class ServicoComunicacoes {
         template,
         payload,
         chaveIdempotencia,
-        dados.categoria ?? 'administrativo'
+        dados.categoria ?? 'administrativo',
+        opcoes.reenvioExplicito === true
       );
     });
   }
@@ -790,9 +797,12 @@ export class ServicoComunicacoes {
     template: TemplateMensagemOrm,
     payload: Record<string, unknown>,
     chaveIdempotencia: string | undefined,
-    categoria: MensagemNotificacaoOrm['categoria']
+    categoria: MensagemNotificacaoOrm['categoria'],
+    reenvioExplicito = false
   ): Promise<MensagemNotificacaoOrm> {
     const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
+    // R4-691-39/48: identidade indexada do aviso de consulta; a versão (hash de PII) só entra pela chave cega.
+    const marcaAviso = lerAvisoConsulta(payload);
     const novaMensagem = repositorioMensagens.create({
       tenantId,
       pacienteId,
@@ -800,7 +810,10 @@ export class ServicoComunicacoes {
       templateId: template.id,
       status: 'pendente',
       categoria,
-      chaveIdempotencia
+      chaveIdempotencia,
+      avisoConsultaId: marcaAviso?.consultaId ?? null,
+      chaveAvisoLogico: marcaAviso ? this.criptografia.gerarChaveAvisoConsulta(tenantId, marcaAviso) : null,
+      reenvioExplicito
     });
     aplicarConteudoMensagem(novaMensagem, payload, this.criptografia);
     const mensagemCriada = await repositorioMensagens.save(novaMensagem);
@@ -901,16 +914,27 @@ export class ServicoComunicacoes {
       // R4-691-39 (rodada 22): uma lacuna adiante na cadeia esconde os descendentes. Antes de autorizar outro id,
       // o automático procura a entrega do mesmo aviso lógico (canal, consulta, tipo e versão do aviso), que não
       // depende da chave de substituto. Lida só quando a decisão iria criar ou cancelar algo.
-      let avisoLogico: Promise<string | undefined> | undefined;
-      const entregaDoAvisoLogico = (): Promise<string | undefined> => {
-        avisoLogico ??= this.entregaDoAvisoLogico(repositorio, tenantId, mensagemId, esperado);
+      let avisoLogico: Promise<{ id: string; entregue: boolean } | undefined> | undefined;
+      const saidaDoAvisoLogico = (): Promise<{ id: string; entregue: boolean } | undefined> => {
+        avisoLogico ??= this.saidaDoAvisoLogico(repositorio, tenantId, mensagemId, esperado);
         return avisoLogico;
+      };
+      const entregaDoAvisoLogico = async (): Promise<string | undefined> => {
+        const saida = await saidaDoAvisoLogico();
+        return saida?.entregue ? saida.id : undefined;
+      };
+      // R4-691-39 (rodada 23): a última saída do aviso lógico por outro id ainda sem confirmação (tentativa externa
+      // ambígua) também impede outro id no automático, como faz o worker: fica `falha_preservada`.
+      const tentativaDoAvisoLogico = async (id: string): Promise<boolean> => {
+        const saida = await saidaDoAvisoLogico();
+        return Boolean(saida && !saida.entregue && saida.id !== id);
       };
       const substituirOuEntregue = async (id: string): Promise<DecisaoConferenciaMensagem> => {
         const entregue = entregueId ?? (opcoes.preservarFalha ? await entregaDoAvisoLogico() : undefined);
         if (entregue && entregue !== id) return { decisao: 'entrega_anterior', mensagemId: id, entregueId: entregue };
         if (entregue) return { decisao: 'enviada', mensagemId: id };
         if (antecessores.inconclusivo) return { decisao: 'falha_preservada', mensagemId: id };
+        if (opcoes.preservarFalha && await tentativaDoAvisoLogico(id)) return { decisao: 'falha_preservada', mensagemId: id };
         return { decisao: 'substituir', mensagemId: id };
       };
       for (let elo = 0; elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
@@ -930,6 +954,15 @@ export class ServicoComunicacoes {
         let tentouSair = Boolean(mensagem.tentativaExternaEm);
         if (confere) {
           if (status === 'pendente' || status === 'falhou') {
+            // R4-691-39 (rodada 23): uma entrega explícita do mesmo aviso pode ter terminado depois da busca negativa
+            // que criou este elo. No automático, a última saída do aviso lógico por outro id encerra a decisão.
+            if (opcoes.preservarFalha) {
+              const entregueLogico = await entregaDoAvisoLogico();
+              if (entregueLogico && entregueLogico !== atualId) {
+                return { decisao: 'entrega_anterior', mensagemId: atualId, entregueId: entregueLogico };
+              }
+              if (await tentativaDoAvisoLogico(atualId)) return { decisao: 'falha_preservada', mensagemId: atualId };
+            }
             return { decisao: 'republicar', mensagemId: atualId, situacao: status };
           }
         } else {
@@ -1011,31 +1044,26 @@ export class ServicoComunicacoes {
   }
 
   /**
-   * R4-691-39 (rodada 22): entrega já confirmada do mesmo aviso lógico, sem depender da cadeia de substitutos.
-   * Candidatos: mesmo tenant, canal da mensagem de referência e consulta (campos em claro); tipo e versão do
-   * aviso são conferidos no conteúdo decifrado, como na conferência.
+   * R4-691-39 (rodadas 22-23) / R4-691-48: saída do mesmo aviso lógico, sem depender da cadeia de substitutos.
+   * Lê a última mensagem da consulta no canal da mensagem de referência que saiu (enviada) ou pode ter saído
+   * (tentativa externa) pelas colunas indexadas e compara a chave cega (consulta, tipo e versão), com o mesmo
+   * critério do worker. Só a última conta: no A → B → A, o A volta a sair.
    */
-  private async entregaDoAvisoLogico(
+  private async saidaDoAvisoLogico(
     repositorio: Repository<MensagemNotificacaoOrm>,
     tenantId: string,
     mensagemId: string,
     esperado: Record<string, string>
-  ): Promise<string | undefined> {
+  ): Promise<{ id: string; entregue: boolean } | undefined> {
     const marca = lerAvisoConsulta(esperado);
     if (!marca) return undefined;
     const referencia = await repositorio.findOne({ select: { id: true, canalId: true }, where: { id: mensagemId, tenantId } });
     if (!referencia?.canalId) return undefined;
-    const candidatas = await repositorio.find({
-      // Sem limite de linhas: as mensagens enviadas de uma consulta num canal são poucas, e um corte poderia
-      // esconder justamente a entrega procurada.
-      where: { tenantId, canalId: referencia.canalId, status: 'enviado', payload: JsonContains({ consultaId: marca.consultaId }) }
+    const ultima = await ultimaSaidaAvisoConsulta(repositorio, {
+      tenantId, consultaId: marca.consultaId, canalId: referencia.canalId, incluirTentativas: true
     });
-    const entregue = candidatas.find((candidata) => {
-      const conteudo = lerPayloadMensagem(candidata, this.criptografia);
-      const aviso = lerAvisoConsulta(conteudo);
-      return Boolean(aviso && aviso.consultaId === marca.consultaId && aviso.tipo === marca.tipo && aviso.versao === marca.versao);
-    });
-    return entregue?.id;
+    if (!ultima || ultima.chaveAvisoLogico !== this.criptografia.gerarChaveAvisoConsulta(tenantId, marca)) return undefined;
+    return { id: ultima.id, entregue: ultima.status === 'enviado' };
   }
 
   /**

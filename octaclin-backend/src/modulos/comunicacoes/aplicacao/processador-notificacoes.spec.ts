@@ -31,7 +31,9 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
   const repositorioMensagens = {
     update: jest.fn(async () => ({ affected: 1 })),
     findOne: jest.fn(async () => mensagem),
-    save: jest.fn(async (entrada: Record<string, unknown>) => entrada)
+    save: jest.fn(async (entrada: Record<string, unknown>) => entrada),
+    // R4-691-39 (rodada 23): última saída do mesmo aviso por consulta e canal; vazia por padrão.
+    find: jest.fn(async (): Promise<Record<string, unknown>[]> => [])
   };
   const repositorioCanais = {
     findOneByOrFail: jest.fn(async () => canal)
@@ -62,7 +64,8 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
       if (entidade === PoliticaFollowupAgendaOrm) return repoPolitica;
       if (entidade === PacienteOrm) return repoPaciente;
       throw new Error(`Repositorio nao mapeado: ${entidade.name}`);
-    })
+    }),
+    query: jest.fn(async (_sql: string, _parametros?: unknown[]): Promise<unknown[]> => [])
   };
   const executorTenant = {
     executar: jest.fn((_tenantId: string, operacao: (gerenciador: unknown) => Promise<unknown>) =>
@@ -72,7 +75,9 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
   const adaptadorPlaceholder = { enviar: jest.fn() };
   const criptografia = {
     criptografar: jest.fn((valor: string) => Buffer.from(valor, 'utf8')),
-    descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8'))
+    descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8')),
+    gerarChaveAvisoConsulta: jest.fn((tenantId: string, marca: { consultaId: string; tipo: string; versao: string }) =>
+      `chave:${tenantId}:${marca.consultaId}:${marca.tipo}:${marca.versao}`)
   };
   const processador = new ProcessadorNotificacoes(
     executorTenant as never,
@@ -82,7 +87,7 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
     criptografia as never
   );
 
-  return { processador, mensagem, repositorioMensagens, adaptadorPlaceholder, consulta, ocorrencia, paciente, repoOcorrencia, repoConsulta, template };
+  return { processador, mensagem, repositorioMensagens, adaptadorPlaceholder, consulta, ocorrencia, paciente, repoOcorrencia, repoConsulta, template, gerenciador };
 }
 
 describe('ProcessadorNotificacoes', () => {
@@ -430,6 +435,74 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
       expect(email.enviar).toHaveBeenCalledTimes(1);
       expect(mensagem.status).toBe('enviado');
       expect(mensagem.tentativaExternaEm).toBeInstanceOf(Date);
+    });
+  });
+
+  describe('R4-691-39 (rodada 23): um aviso lógico por vez, sob lock por consulta e canal', () => {
+    const chaveDe = (mensagem: { conteudoCriptografado?: Buffer }) => {
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, string>;
+      return `chave:tenant-1:consulta-1:${conteudo.avisoConsulta}:${conteudo.versaoAviso}`;
+    };
+
+    /** T3 (explícito) conclui enquanto T4 espera o lock: só fica visível depois que o lock é concedido. */
+    function corrida(chaveT3: (mensagem: { conteudoCriptografado?: Buffer }) => string) {
+      const contexto = prepararAviso('agendamento', 'pendente');
+      let lockConcedido = false;
+      contexto.gerenciador.query.mockImplementation(async (sql: string) => {
+        if (sql.includes('pg_advisory_xact_lock')) lockConcedido = true;
+        return [];
+      });
+      contexto.repositorioMensagens.find.mockImplementation(async () =>
+        lockConcedido ? [{ id: 'mensagem-3', chaveAvisoLogico: chaveT3(contexto.mensagem) }] : []);
+      return contexto;
+    }
+
+    it('automático que perde a corrida para uma entrega do mesmo aviso não chama o provedor', async () => {
+      const { processador, mensagem, email, repositorioMensagens } = corrida(chaveDe);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('cancelado');
+      expect(mensagem.erro).toBe('aviso_ja_entregue');
+      expect(mensagem.tentativaExternaEm ?? null).toBeNull();
+      const [consulta] = repositorioMensagens.find.mock.calls[0] as unknown as [{ where: Record<string, unknown>[]; take: number }];
+      // Conta entrega confirmada e tentativa externa sem confirmação, exceto a própria mensagem.
+      expect(consulta.where).toHaveLength(2);
+      expect(consulta.where[0]).toEqual(expect.objectContaining({ tenantId: 'tenant-1', avisoConsultaId: 'consulta-1', canalId: 'canal-1', status: 'enviado' }));
+      expect(consulta.where[1]).toEqual(expect.objectContaining({ tenantId: 'tenant-1', avisoConsultaId: 'consulta-1', canalId: 'canal-1' }));
+      expect(consulta.take).toBe(1);
+    });
+
+    it('o lock usa só tenant, consulta e canal (nada da versão) e vem antes da leitura das outras saídas', async () => {
+      const { processador, mensagem, gerenciador, repositorioMensagens } = corrida(chaveDe);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      const lock = gerenciador.query.mock.calls.find(([sql]) => String(sql).includes('pg_advisory_xact_lock'));
+      expect(lock?.[1]).toEqual(['aviso-consulta:tenant-1:consulta-1:canal-1']);
+      expect(gerenciador.query.mock.invocationCallOrder[0]).toBeLessThan(repositorioMensagens.find.mock.invocationCallOrder[0]);
+    });
+
+    it('controle: reenvio explícito sai mesmo com entrega anterior do mesmo aviso (e também espera o lock)', async () => {
+      const { processador, mensagem, email, gerenciador } = corrida(chaveDe);
+      Object.assign(mensagem, { reenvioExplicito: true });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(gerenciador.query).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), expect.any(Array));
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('enviado');
+    });
+
+    it('controle A → B → A: a última saída é de outra versão; o aviso atual sai', async () => {
+      const { processador, mensagem, email } = corrida(() => `chave:tenant-1:consulta-1:agendamento:${'b'.repeat(64)}`);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('enviado');
+    });
+
+    it('controle: mensagem sem marca de aviso não toma o lock nem consulta outras saídas', async () => {
+      const email = { enviar: jest.fn(async () => ({ id: 'provedor-1' })) };
+      const { processador, mensagem, gerenciador, repositorioMensagens } = criarProcessador(email);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(gerenciador.query).not.toHaveBeenCalled();
+      expect(repositorioMensagens.find).not.toHaveBeenCalled();
     });
   });
 
