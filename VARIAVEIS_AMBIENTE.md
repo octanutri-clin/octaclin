@@ -291,6 +291,13 @@ Requisitos do provedor, impostos pelo BullMQ:
 - Redis 6.2 ou maior (o minimo aceito e 5.0, mas 6.2 e o recomendado para
   producao). Valkey e Dragonfly sao alternativas compativeis.
 
+O protocolo da conexao e fixado no codigo, nao em variavel: `criarConexaoRedis()`
+usa RESP2 (`protocol: 2`). O ioredis 6 conecta com RESP3 por padrao; o RESP2
+mantem o fio identico ao do ioredis 5 para os scripts Lua do BullMQ. A prova
+`pnpm --dir octaclin-backend test:fila:redis-real` (fila, retry, dedupe por
+`jobId`, job atrasado, state OAuth) roda no CI contra Redis descartavel. Adotar
+RESP3 e decisao propria, com essa prova nos dois protocolos.
+
 Em 2026-08-22 a conta gratuita anterior estourou o teto de 500 mil comandos por
 mes, com consumo observado de 1,2 a 1,5 milhao e **nenhum cliente em producao**.
 A causa nao era uso, era espera: os workers BullMQ usavam os defaults
