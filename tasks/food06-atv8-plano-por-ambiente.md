@@ -29,11 +29,13 @@ Aplicar as migrations **não** ativa a funcionalidade. A ativação segue bloque
 
 A `main` também tem `1720000001087-IndicesConsultaRespostasQuestionario` e `1720000001088-ControleAgendamentosQuestionario`.
 Ambas são do trilho de questionários e marcadas `@aplicacao fora-de-banda`.
+Se a #691 for mergeada antes da janela, `1720000001089-AvisoLogicoMensagensNotificacao` (agenda/comunicações, também
+fora de banda) entra na mesma regra: pendente no `migration:show` exige a mesma decisão (a) ou (b) abaixo.
 
 O `migration:run` do TypeORM aplica **todas** as pendentes em ordem e não para numa versão escolhida. Antes de começar:
 
 1. Rodar `migration:show` no ambiente alvo e anotar quais versões constam como pendentes (só os nomes).
-2. Se 1087 ou 1088 estiverem pendentes, decidir com quem é dono desse trilho:
+2. Se 1087, 1088 ou 1089 estiverem pendentes, decidir com quem é dono desse trilho:
    - **(a)** aplicá-las na mesma janela, com o roteiro e o ensaio delas; ou
    - **(b)** aplicar as do FOOD06 por outro meio controlado que pare na 1086. Esse meio não existe pronto e exigiria um
      procedimento próprio, revisado.
