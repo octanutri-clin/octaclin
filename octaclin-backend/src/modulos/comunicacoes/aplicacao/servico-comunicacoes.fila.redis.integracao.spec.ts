@@ -16,9 +16,22 @@ descreverRedisReal('Publicação de notificação com BullMQ e Redis real', () =
   let fila: Queue;
 
   type FilaPublicacao = Pick<Queue, 'getJob' | 'add'>;
+  /**
+   * R4-691-49/53: a retomada grava a marca explícita no banco antes de tocar na fila. O executor de teste modela
+   * só essa linha: mensagem em `falhou` (reprocessável) até ser marcada. A fila e o Redis continuam reais.
+   */
+  const marcadas = new Set<string>();
+  const executorDeTeste = {
+    executar: async (_tenantId: string, operacao: (gerenciador: unknown) => Promise<unknown>) => operacao({
+      getRepository: () => ({
+        update: async (criterio: { id: string }) => { marcadas.add(criterio.id); return { affected: 1 }; },
+        findOne: async () => ({ status: 'falhou' })
+      })
+    })
+  };
   const servicoCom = (filaUsada: FilaPublicacao) => {
     const servico = Object.create(ServicoComunicacoes.prototype) as ServicoComunicacoes;
-    Object.assign(servico, { filaNotificacoes: filaUsada });
+    Object.assign(servico, { filaNotificacoes: filaUsada, executorTenant: executorDeTeste });
     return servico;
   };
 
@@ -69,7 +82,8 @@ descreverRedisReal('Publicação de notificação com BullMQ e Redis real', () =
 
   it('R4-691-32: retomada explícita devolve o job retido à fila com as tentativas zeradas', async () => {
     const jobId = await jobRetidoEmFalha('mensagem-central');
-    await servicoCom(fila).retomarEventoNotificacao('tenant-sintetico', 'mensagem-central');
+    await expect(servicoCom(fila).retomarEventoNotificacao('tenant-sintetico', 'mensagem-central')).resolves.toBe('retomada');
+    expect(marcadas.has('mensagem-central')).toBe(true);
     expect(await estadoDe(jobId)).toBe('waiting');
     expect(((await fila.getJob(jobId)) as Job).attemptsMade).toBe(0);
   });

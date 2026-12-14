@@ -24,7 +24,7 @@ import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { lerPayloadMensagem } from './cripto-conteudo-mensagem';
-import { explicitoPendenteDoAviso, ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
+import { explicitosPendentesDoAviso, ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
 import { EVENTO_RETORNO } from '../dominio/politica-retorno';
 import { validarOrigemLembreteAcompanhamento, OrigemLembreteAcompanhamento } from './validar-origem-lembrete-acompanhamento';
 
@@ -145,17 +145,20 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // qualquer forma). Depois do lock e das consultas de dedupe, a ficha é relida mais uma vez (explícito e
         // automático), imediatamente antes do provedor e ainda sem lock na ficha: a espera do lock pode durar o
         // envio de outro aviso, e a ficha pode ter entrado em eliminação nesse intervalo.
-        const guardaAviso = reservaFollowup === 'legado'
-          ? await this.guardaAvisoConsulta(gerenciador, tenantId, mensagem, payload) : 'segue';
-        if (guardaAviso === 'ja_saiu') {
-          mensagem.status = 'cancelado';
-          mensagem.erro = 'aviso_ja_entregue';
-          await repositorioMensagens.save(mensagem);
-          return;
-        }
-        if (guardaAviso === 'ficha_indisponivel') {
-          await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
-          return;
+        let templateEnvio = template;
+        if (reservaFollowup === 'legado') {
+          const guarda = await this.guardaAvisoConsulta(gerenciador, tenantId, mensagem, template, payload);
+          if (guarda.tipo === 'ficha_indisponivel') {
+            await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
+            return;
+          }
+          if (guarda.tipo === 'suprimir') {
+            mensagem.status = 'cancelado';
+            mensagem.erro = guarda.motivo;
+            await repositorioMensagens.save(mensagem);
+            return;
+          }
+          templateEnvio = guarda.template;
         }
         if (mensagem.chaveIdempotencia?.startsWith('plano-acompanhamento:') ||
             mensagem.chaveIdempotencia?.startsWith('tarefa-acompanhamento:')) {
@@ -209,7 +212,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // conteudo cifrado a parte, entao o save abaixo nao o escreve em claro.
         const resultado = await adaptador.enviar({
           canal,
-          template,
+          template: templateEnvio,
           payload
         });
 
@@ -246,29 +249,59 @@ export class ProcessadorNotificacoes extends WorkerHost {
     if (erroProcessamento && opcoes.propagarErro !== false) throw erroProcessamento;
   }
 
+  /**
+   * Guarda do aviso da agenda tomada já com o lock de envio por consulta e canal (rodadas 23 a 25). A espera do
+   * lock pode durar o envio de outro aviso, então tudo o que decide a saída é relido aqui, imediatamente antes do
+   * provedor: a última saída (automático), a explícita ainda na fila (automático), o template (R4-691-52) e a
+   * ficha (R4-691-45). O template relido é o que vai ao adaptador.
+   */
   private async guardaAvisoConsulta(
     gerenciador: EntityManager,
     tenantId: string,
     mensagem: MensagemNotificacaoOrm,
+    template: TemplateMensagemOrm,
     payload: Record<string, unknown>
-  ): Promise<'segue' | 'ja_saiu' | 'ficha_indisponivel'> {
+  ): Promise<
+    | { tipo: 'segue'; template: TemplateMensagemOrm }
+    | { tipo: 'suprimir'; motivo: string }
+    | { tipo: 'ficha_indisponivel' }
+  > {
     const marca = lerAvisoConsulta(payload);
-    if (!marca || !mensagem.canalId) return 'segue';
+    if (!marca || !mensagem.canalId) return { tipo: 'segue', template };
     await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
       `aviso-consulta:${tenantId}:${marca.consultaId}:${mensagem.canalId}`
     ]);
+    // R4-691-52: o template pode ter sido editado ou removido durante a espera.
+    const templateAtual = await gerenciador.getRepository(TemplateMensagemOrm).findOne({
+      where: { id: mensagem.templateId, tenantId }
+    });
+    if (!templateAtual || payload.revisaoTemplate !== revisaoTemplateMensagem(templateAtual)) {
+      return { tipo: 'suprimir', motivo: 'template_alterado' };
+    }
     if (!mensagem.reenvioExplicito) {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
       const chave = this.criptografia.gerarChaveAvisoConsulta(tenantId, marca);
       const filtro = { tenantId, consultaId: marca.consultaId, canalId: mensagem.canalId, excluirId: mensagem.id };
       const ultima = await ultimaSaidaAvisoConsulta(repositorio, { ...filtro, incluirTentativas: true });
-      if (ultima && ultima.chaveAvisoLogico === chave) return 'ja_saiu';
-      if (await explicitoPendenteDoAviso(repositorio, { ...filtro, chaveAvisoLogico: chave })) return 'ja_saiu';
+      if (ultima && ultima.chaveAvisoLogico === chave) return { tipo: 'suprimir', motivo: 'aviso_ja_entregue' };
+      // R4-691-51: só cede à explícita que ainda sairia: mesmo template e mesma revisão de agora. A versão do
+      // conteúdo já é a mesma (chave cega igual), e a desta mensagem acabou de ser conferida contra a consulta.
+      const explicitas = await explicitosPendentesDoAviso(repositorio, { ...filtro, chaveAvisoLogico: chave });
+      const revisaoAtual = revisaoTemplateMensagem(templateAtual);
+      const vigente = explicitas.some((explicita) => {
+        if (explicita.templateId !== mensagem.templateId) return false;
+        try {
+          return lerPayloadMensagem(explicita, this.criptografia).revisaoTemplate === revisaoAtual;
+        } catch {
+          return false;
+        }
+      });
+      if (vigente) return { tipo: 'suprimir', motivo: 'aviso_explicito_pendente' };
     }
     if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
-      return 'ficha_indisponivel';
+      return { tipo: 'ficha_indisponivel' };
     }
-    return 'segue';
+    return { tipo: 'segue', template: templateAtual };
   }
 
   private async cancelarPorFichaIndisponivel(

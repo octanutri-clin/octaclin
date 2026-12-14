@@ -357,6 +357,21 @@ cancelamento do Professional travava consulta → ficha.
     - **R4-691-50:** a última saída é ordenada por `tentativa_externa_em desc nulls last, enviado_em desc nulls
       last, criado_em desc, id desc`. Índice da 1089 sem `criado_em` (a migration não foi aplicada nem mergeada).
       PG16 local: a suíte de integração da 1089 passou 5/5 com a nova ordem (índice usado, sem seq scan, com RLS).
+  - **Rodada 25 (2026-12-14):**
+    - **R4-691-49 (marca que não pega):** `retomarEventoNotificacao` confere as linhas afetadas. Sem linha
+      (o worker reivindicou e suprimiu ou enviou o id depois da conferência), não retoma o job e devolve
+      `indisponivel` ou `em_envio` (mensagem `processando`). A agenda reconfere o mesmo elo no `indisponivel`
+      (vira `substituir` ou `enviada`) e grava "Envio anterior ainda em andamento." no `em_envio`.
+    - **R4-691-50 (data efetiva):** a última saída é escolhida pela tentativa externa ou, sem ela, pela confirmação
+      de envio (desempate por criação e id), sobre um lote de até 200 saídas da consulta no canal (as mais
+      recentemente criadas), lido pelo índice parcial.
+    - **R4-691-51:** o automático só cede a uma explícita pendente que ainda sairia: mesmo template e mesma revisão
+      de agora (a versão do conteúdo já é a mesma pela chave cega). O motivo passa a ser `aviso_explicito_pendente`
+      (não diz que houve entrega). Explícita com template ultrapassado não cala o automático vigente.
+    - **R4-691-52:** depois do advisory lock, o template é relido; editado ou removido durante a espera:
+      `template_alterado`, sem provedor. O adaptador recebe o template relido.
+    - **R4-691-53:** a suíte Redis real injeta um executor de teste que modela a marca explícita; 6/6 com Redis
+      local (3/6 sem a correção, como no CI).
   - **R4-691-46:** a entrega anterior volta como `entrega_anterior`, com o elo atual em `mensagemId` e o
     entregue em `entregueId`. A agenda grava o elo atual em falha ("Aviso anterior já entregue; reprocesse para
     enviar de novo."), então a ação explícita confere esse id. Na gravação sob lock, a mescla não sobrescreve um

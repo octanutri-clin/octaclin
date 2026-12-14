@@ -32,33 +32,41 @@ export async function ultimaSaidaAvisoConsulta(
     canalId: filtro.canalId,
     ...(filtro.excluirId ? { id: Not(filtro.excluirId) } : {})
   };
-  const [ultima] = await repositorio.find({
-    select: { id: true, chaveAvisoLogico: true, status: true },
+  // R4-691-50 (rodada 25): a data da saída é a tentativa externa ou, sem ela (linha sem a marca), a confirmação de
+  // envio. Uma ordenação coluna a coluna preferiria qualquer tentativa a uma entrega mais recente sem marca. As
+  // saídas de uma consulta num canal são poucas (cada uma nasce de uma ação sobre a consulta); o lote é limitado e
+  // ordenado aqui pela data efetiva.
+  const candidatas = await repositorio.find({
+    select: { id: true, chaveAvisoLogico: true, status: true, tentativaExternaEm: true, enviadoEm: true, criadoEm: true },
     where: filtro.incluirTentativas
       ? [{ ...base, status: 'enviado' }, { ...base, tentativaExternaEm: Not(IsNull()) }]
       : { ...base, status: 'enviado' },
-    order: {
-      tentativaExternaEm: { direction: 'DESC', nulls: 'LAST' },
-      enviadoEm: { direction: 'DESC', nulls: 'LAST' },
-      criadoEm: 'DESC',
-      id: 'DESC'
-    },
-    take: 1
+    order: { criadoEm: 'DESC', id: 'DESC' },
+    take: LIMITE_SAIDAS_AVISO
   });
+  const instante = (data?: Date | null) => (data ? new Date(data).getTime() : Number.NEGATIVE_INFINITY);
+  const efetiva = (linha: MensagemNotificacaoOrm) => instante(linha.tentativaExternaEm ?? linha.enviadoEm);
+  const [ultima] = [...candidatas].sort((a, b) =>
+    efetiva(b) - efetiva(a) ||
+    instante(b.criadoEm) - instante(a.criadoEm) ||
+    (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   return ultima;
 }
 
+/** Teto do lote de saídas de um aviso por consulta e canal (as mais recentemente criadas). */
+export const LIMITE_SAIDAS_AVISO = 200;
+
 /**
- * R4-691-39 (rodada 24): solicitação explícita do mesmo aviso lógico (mesma chave cega) ainda na fila, por outro
- * id. O automático que pega o lock antes dela cede a vez: a explícita vai sair de qualquer forma. Só `pendente` e
+ * R4-691-39 (rodada 24) / R4-691-51: solicitações explícitas do mesmo aviso lógico (mesma chave cega) ainda na fila,
+ * por outro id. O automático só cede a uma que ainda sairia (o worker confere template e revisão). Só `pendente` e
  * `processando` contam; uma explícita `falhou` sem tentativa externa não garante saída e não cala o automático.
  */
-export async function explicitoPendenteDoAviso(
+export async function explicitosPendentesDoAviso(
   repositorio: Repository<MensagemNotificacaoOrm>,
   filtro: { tenantId: string; consultaId: string; canalId: string; excluirId: string; chaveAvisoLogico: string }
-): Promise<boolean> {
-  const encontradas = await repositorio.find({
-    select: { id: true },
+): Promise<Pick<MensagemNotificacaoOrm, 'id' | 'templateId' | 'payload' | 'conteudoCriptografado'>[]> {
+  return repositorio.find({
+    select: { id: true, templateId: true, payload: true, conteudoCriptografado: true },
     where: {
       tenantId: filtro.tenantId,
       avisoConsultaId: filtro.consultaId,
@@ -68,7 +76,6 @@ export async function explicitoPendenteDoAviso(
       chaveAvisoLogico: filtro.chaveAvisoLogico,
       status: In(['pendente', 'processando'])
     },
-    take: 1
+    take: 20
   });
-  return encontradas.length > 0;
 }

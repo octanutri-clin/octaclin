@@ -523,13 +523,31 @@ describe('ServicoComunicacoes', () => {
     it('R4-691-49: quem já está numa transação que alterou a mensagem marca nela, sem abrir outra (evita esperar o próprio lock)', async () => {
       const { servico, fila, repositorios, executorTenant } = comRedis();
       fila.getJob.mockResolvedValue(jobNoEstado('failed'));
-      const update = jest.fn(async () => undefined);
+      const update = jest.fn(async () => ({ affected: 1 }));
       const externo = { getRepository: jest.fn(() => ({ update })) };
       executorTenant.executar.mockClear();
       await servico.retomarEventoNotificacao('tenant-1', 'mensagem-1', externo as never);
       expect(executorTenant.executar).not.toHaveBeenCalled();
       expect(repositorios.mensagem.update).not.toHaveBeenCalled();
       expect(update).toHaveBeenCalledWith(expect.objectContaining({ id: 'mensagem-1', tenantId: 'tenant-1' }), { reenvioExplicito: true });
+    });
+
+    for (const [status, esperado] of [['cancelado', 'indisponivel'], ['enviado', 'indisponivel'], ['processando', 'em_envio']] as const) {
+      it(`R4-691-49 (rodada 25): marca que não pega (mensagem ${status}) não retoma o job e devolve ${esperado}`, async () => {
+        const { servico, fila, repositorios } = comRedis();
+        fila.getJob.mockResolvedValue(jobNoEstado('completed'));
+        (repositorios.mensagem.update as jest.Mock).mockResolvedValueOnce({ affected: 0 });
+        (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status });
+        await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe(esperado);
+        expect(fila.getJob).not.toHaveBeenCalled();
+        expect(fila.add).not.toHaveBeenCalled();
+      });
+    }
+
+    it('R4-691-49 (rodada 25): marca aplicada retoma e devolve retomada', async () => {
+      const { servico, fila } = comRedis();
+      fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+      await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe('retomada');
     });
 
     it('R4-691-49 (controle): publicação automática não marca reenvio explícito', async () => {
@@ -585,7 +603,7 @@ describe('ServicoComunicacoes', () => {
       const job = jobNoEstado('failed', jest.fn(async () => { throw new Error('Job is not in the failed state'); }));
       job.getState.mockResolvedValueOnce('failed').mockResolvedValue('waiting');
       fila.getJob.mockResolvedValue(job);
-      await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBeUndefined();
+      await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe('retomada');
       expect(fila.add).not.toHaveBeenCalled();
     });
 
@@ -1849,6 +1867,15 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
                 .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-3', entregueId: 'mensagem-1' });
             });
 
+            it('R4-691-50 (rodada 25): entrega confirmada sem marca de tentativa vence tentativa mais antiga de outra linha', async () => {
+              // A: enviado às 12h sem tentativa gravada (formato antigo). B: outra versão, tentou às 10h e falhou.
+              const a = { ...registro('mensagem-1', 'enviado', VERSAO_ATUAL), enviadoEm: new Date('2026-12-12T12:00:00.000Z') };
+              const b = { ...registro('mensagem-2', 'falhou', 'b'.repeat(64)), tentativaExternaEm: new Date('2026-12-12T10:00:00.000Z') };
+              const a2 = registro('mensagem-3', 'pendente', VERSAO_ATUAL);
+              await expect(automaticoDe(montar([a, b, a2]).servico, 'mensagem-3'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-3', entregueId: 'mensagem-1' });
+            });
+
             it('a busca usa as colunas indexadas e nunca o JSONB do payload', async () => {
               const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL));
               const t4 = registro('mensagem-4', 'pendente', VERSAO_ATUAL);
@@ -1861,7 +1888,8 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
                 for (const clausula of Array.isArray(consulta.where) ? consulta.where : [consulta.where]) {
                   expect(clausula).toEqual(expect.objectContaining({ tenantId: 'tenant-1', avisoConsultaId: 'consulta-1', canalId: 'canal-1' }));
                 }
-                expect(consulta.take).toBe(1);
+                // Lote limitado por consulta e canal; a ordem efetiva (tentativa ou envio) é aplicada sobre ele.
+                expect(consulta.take).toBeLessThanOrEqual(200);
               }
             });
           });

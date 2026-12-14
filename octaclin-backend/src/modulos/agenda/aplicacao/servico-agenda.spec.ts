@@ -217,14 +217,15 @@ function criarServico(dados: Record<string, unknown> = {}) {
     publicarEventoNotificacao: jest.fn(async (..._args: unknown[]): Promise<void> => undefined),
     // R4-691-33: a retomada explícita registra a chamada em publicarEventoNotificacao, para que as asserções
     // positivas e negativas sobre o que foi publicado continuem valendo; o método usado é conferido à parte.
-    retomarEventoNotificacao: jest.fn(async (..._args: unknown[]): Promise<void> => undefined),
+    retomarEventoNotificacao: jest.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
     conferirMensagemParaRepublicar: jest.fn(async (..._args: unknown[]): Promise<DecisaoConferencia> => ({
       decisao: 'republicar', mensagemId: String(_args[1])
     }))
   };
-  comunicacoes.retomarEventoNotificacao.mockImplementation((...args: unknown[]) =>
-    comunicacoes.publicarEventoNotificacao(...args)
-  );
+  comunicacoes.retomarEventoNotificacao.mockImplementation(async (...args: unknown[]) => {
+    await comunicacoes.publicarEventoNotificacao(...args);
+    return 'retomada';
+  });
   const servicoConexao = {
     obterConexaoAtiva: jest.fn(async () => (dados.credenciaisGoogle as unknown) ?? undefined)
   };
@@ -2040,6 +2041,34 @@ describe('ServicoAgenda', () => {
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               expect(ultimoGravado(montado, 'cancelamentoEmail')).toEqual({ status: 'pendente', mensagemId: 'mensagem-t3' });
             });
+          });
+
+          it('R4-691-49 (rodada 25): o id foi suprimido pelo worker antes da marca explícita; a agenda reconfere e cria o substituto', async () => {
+            const montado = cenario('ACTIVE', falha('cancelada', 'cancelamentoEmail', 'cancelamentoWhatsapp'));
+            const conferidas: string[] = [];
+            montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => {
+              const id = String(args[1]);
+              conferidas.push(id);
+              if (id !== 'mensagem-antiga') return { decisao: 'republicar', mensagemId: id, situacao: 'pendente' };
+              // Primeira leitura: ainda em falha. Depois da tentativa de marca, o worker já a cancelou.
+              return conferidas.filter((c) => c === 'mensagem-antiga').length === 1
+                ? { decisao: 'republicar', mensagemId: id, situacao: 'falhou' }
+                : { decisao: 'substituir', mensagemId: id };
+            });
+            montado.comunicacoes.retomarEventoNotificacao.mockImplementation(async (...args: unknown[]) =>
+              String(args[1]) === 'mensagem-antiga' ? 'indisponivel' : 'retomada');
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(conferidas.filter((c) => c === 'mensagem-antiga')).toHaveLength(2);
+            expect(ultimoGravado(montado, 'cancelamentoEmail')).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
+          });
+
+          it('R4-691-49 (rodada 25): o worker está com o id em envio; a agenda não diz que retomou', async () => {
+            const montado = cenario('ACTIVE', falha('cancelada', 'cancelamentoEmail', 'cancelamentoWhatsapp'));
+            comFalhaFinal(montado);
+            montado.comunicacoes.retomarEventoNotificacao.mockImplementation(async () => 'em_envio');
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(ultimoGravado(montado, 'cancelamentoEmail')).toEqual(
+              { status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'Envio anterior ainda em andamento.' });
           });
 
           it('controle: reprocessarIntegracoes do cancelamento retoma o job em falha', async () => {

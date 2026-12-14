@@ -1876,8 +1876,20 @@ export class ServicoAgenda {
           if (podeDespachar && !(await podeDespachar())) return null;
           try {
             // R4-691-32/33: só o reprocessamento explícito retoma o job retido; o resto publica de forma idempotente.
-            if (explicito) await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagemId);
-            else await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
+            if (explicito) {
+              // R4-691-49 (rodada 25): entre a conferência e a marca explícita o worker pode ter suprimido ou
+              // enviado o id. Indisponível: confere de novo o mesmo elo (vira `substituir` ou `enviada`). Em envio:
+              // o worker está com ele, nada foi retomado.
+              const retomada = await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagemId);
+              if (retomada === 'indisponivel') {
+                elo = mensagemId;
+                continue;
+              }
+              if (retomada === 'em_envio') {
+                if (pendenteGravado === mensagemId) return null;
+                return { status: 'falhou', mensagemId, erro: 'Envio anterior ainda em andamento.' };
+              }
+            } else await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
             return { status: 'pendente', mensagemId };
           } catch (erro) {
             return {

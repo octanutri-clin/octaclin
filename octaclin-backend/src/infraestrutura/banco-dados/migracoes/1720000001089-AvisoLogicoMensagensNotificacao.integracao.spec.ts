@@ -28,11 +28,12 @@ suite('1089 identidade indexada do aviso de consulta em PostgreSQL/RLS descartá
     await cliente.query("select set_config('app.tenant_id',$1,false)", [tenantId]);
     return cliente;
   }
-  // Mesmo formato da busca do ORM (`ultimaSaidaAvisoConsulta` com tentativas): última saída por consulta e canal.
+  // Mesmo formato da busca do ORM (`ultimaSaidaAvisoConsulta` com tentativas): lote limitado das saídas da consulta
+  // no canal; a ordem pela data efetiva (tentativa ou envio, R4-691-50) é aplicada pelo código sobre o lote.
   const ULTIMA_SAIDA = `select id, chave_aviso_logico, status from mensagens_notificacao
     where (tenant_id = $1 and aviso_consulta_id = $2 and canal_id = $3 and id <> $4 and status = 'enviado')
        or (tenant_id = $1 and aviso_consulta_id = $2 and canal_id = $3 and id <> $4 and tentativa_externa_em is not null)
-    order by tentativa_externa_em desc nulls last, enviado_em desc nulls last, criado_em desc, id desc limit 1`;
+    order by criado_em desc, id desc limit 200`;
 
   beforeAll(async () => {
     container = await new GenericContainer('postgres:15-alpine')

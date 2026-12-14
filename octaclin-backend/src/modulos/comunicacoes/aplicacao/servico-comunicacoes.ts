@@ -52,6 +52,8 @@ export type DecisaoConferenciaMensagem = {
   /** R4-691-32: em `republicar`, se a mensagem ainda aguarda envio ou se a última tentativa falhou. */
   situacao?: 'pendente' | 'falhou';
 };
+/** Rodada 25 (R4-691-49): o que a retomada explícita conseguiu fazer com o id pedido. */
+export type ResultadoRetomadaNotificacao = 'retomada' | 'em_envio' | 'indisponivel';
 const LIMITE_CADEIA_SUBSTITUTOS = 20;
 // R4-691-34: voltas de getJob/getState para confirmar o job na fila diante da retenção concorrente.
 const LIMITE_VOLTAS_PUBLICACAO = 3;
@@ -1125,21 +1127,34 @@ export class ServicoComunicacoes {
    * `failed`/`completed` volta para a fila com as tentativas zeradas. Só fluxos que decidiram reenviar chamam
    * este método; o worker só reivindica mensagem `pendente`/`falhou`.
    */
-  async retomarEventoNotificacao(tenantId: string, mensagemId: string, gerenciador?: EntityManager): Promise<void> {
+  async retomarEventoNotificacao(
+    tenantId: string, mensagemId: string, gerenciador?: EntityManager
+  ): Promise<ResultadoRetomadaNotificacao> {
     // R4-691-49: retomar é sempre um pedido explícito (reprocessamento da agenda ou da central). Reutilizar um id
     // existente, inclusive o devolvido pela idempotência ao criar um substituto, também grava a autorização
-    // explícita antes de enfileirar; senão o worker trataria o envio como automático e o cancelaria como
-    // `aviso_ja_entregue`. Só vale para mensagens que ainda podem sair (`pendente` ou `falhou`). Quem chama já
-    // dentro de uma transação que alterou a mensagem (central de operações) passa o gerenciador: uma transação
-    // nova esperaria o lock da linha que a própria chamada segura.
-    const marcar = (g: EntityManager) => g.getRepository(MensagemNotificacaoOrm).update(
-      { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
-      { reenvioExplicito: true }
-    );
-    if (gerenciador) await marcar(gerenciador);
-    else await this.executorTenant.executar(tenantId, marcar);
+    // explícita antes de enfileirar; senão o worker trataria o envio como automático e o cancelaria. Só vale
+    // para mensagens que ainda podem sair (`pendente` ou `falhou`). Quem chama já dentro de uma transação que
+    // alterou a mensagem (central de operações) passa o gerenciador: uma transação nova esperaria o lock da linha
+    // que a própria chamada segura.
+    // Rodada 25: a conferência pode ter lido o id antes de o worker reivindicá-lo; o UPDATE espera o commit do
+    // worker e não pega nada. Nesse caso o job não é retomado e quem chama recebe o que aconteceu: `em_envio`
+    // (o worker está com a mensagem) ou `indisponivel` (ela saiu ou foi suprimida; a agenda confere de novo).
+    const marcar = async (g: EntityManager): Promise<ResultadoRetomadaNotificacao | undefined> => {
+      const repositorio = g.getRepository(MensagemNotificacaoOrm);
+      const marcada = await repositorio.update(
+        { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
+        { reenvioExplicito: true }
+      );
+      if (marcada.affected) return undefined;
+      const atual = await repositorio.findOne({ select: { id: true, status: true }, where: { id: mensagemId, tenantId } });
+      return atual?.status === 'processando' ? 'em_envio' : 'indisponivel';
+    };
+    const recusa = gerenciador ? await marcar(gerenciador) : await this.executorTenant.executar(tenantId, marcar);
+    if (recusa) return recusa;
     await this.enfileirarNotificacao(tenantId, mensagemId, true);
+    return 'retomada';
   }
+
 
   /**
    * R4-691-34: só retorna quando um estado conhecido prova que o job está na fila (ou foi retomado por outra
