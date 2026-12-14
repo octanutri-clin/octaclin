@@ -41,7 +41,8 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
   const repositorioTemplates = {
     findOneByOrFail: jest.fn(async () => template),
     // R4-691-52: releitura depois do lock de envio do aviso.
-    findOne: jest.fn(async (): Promise<Record<string, unknown> | null> => template)
+    findOne: jest.fn(async (consulta?: { where?: { id?: string } }): Promise<Record<string, unknown> | null> =>
+      !consulta?.where?.id || consulta.where.id === template.id ? template : null)
   };
   // Tenant sem usuario ativo: a falha de envio nao tem destinatario e o
   // publicador da Fase 210 sai antes de escrever. Quem cobre o fan-out em si e
@@ -89,7 +90,7 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
     criptografia as never
   );
 
-  return { processador, mensagem, repositorioMensagens, repositorioTemplates, adaptadorPlaceholder, consulta, ocorrencia, paciente, repoOcorrencia, repoConsulta, template, gerenciador };
+  return { processador, mensagem, canal, repositorioMensagens, repositorioTemplates, adaptadorPlaceholder, consulta, ocorrencia, paciente, repoOcorrencia, repoConsulta, template, gerenciador };
 }
 
 describe('ProcessadorNotificacoes', () => {
@@ -539,7 +540,7 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
       expect(mensagem.status).toBe('enviado');
     });
 
-    it('R4-691-51: explícito pendente de outro template não cala o automático', async () => {
+    it('R4-691-51/54: explícito pendente cujo próprio template não existe mais não cala o automático', async () => {
       const { processador, mensagem, email, repositorioMensagens } = prepararAviso('agendamento', 'pendente');
       repositorioMensagens.find.mockImplementation(async (consulta: unknown) =>
         Array.isArray((consulta as { where: unknown }).where) ? []
@@ -564,6 +565,62 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
         expect(mensagem.erro).toBe('template_alterado');
       });
     }
+
+    it('R4-691-52 (rodada 26): aprovação do WhatsApp revogada durante a espera do lock não chama o provedor', async () => {
+      const { processador, mensagem, email, canal, gerenciador, repositorioTemplates, template, adaptadorPlaceholder } = prepararAviso('agendamento', 'pendente');
+      canal.tipo = 'whatsapp';
+      gerenciador.query.mockImplementation(async (sql: string) => {
+        // Mesmo nome, código e conteúdo (mesma revisão): só a aprovação muda.
+        if (sql.includes('pg_advisory_xact_lock')) repositorioTemplates.findOne.mockResolvedValue({ ...template, aprovado: false });
+        return [];
+      });
+      // Mesma regra da checagem inicial: falha operacional (o erro sobe para o retry quando propagado).
+      await expect(processador.processarMensagem('tenant-1', mensagem.id, { propagarErro: false })).resolves.toBeUndefined();
+      expect(adaptadorPlaceholder.enviar).not.toHaveBeenCalled();
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('falhou');
+      expect(mensagem.erro).toBe('Template WhatsApp nao aprovado para envio.');
+      expect(mensagem.tentativaExternaEm).toBeUndefined();
+    });
+
+    it('R4-691-52 (rodada 26, controle): WhatsApp ainda aprovado depois do lock sai', async () => {
+      const { processador, mensagem, canal, adaptadorPlaceholder } = prepararAviso('agendamento', 'pendente');
+      canal.tipo = 'whatsapp';
+      adaptadorPlaceholder.enviar.mockResolvedValue({ id: 'provedor-1' });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(adaptadorPlaceholder.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    it('R4-691-54: explícito pendente válido com outro template (selecionado antes) também cala o automático', async () => {
+      const { processador, mensagem, email, repositorioMensagens, repositorioTemplates, template } = prepararAviso('agendamento', 'pendente');
+      const outro = { ...template, id: 'template-2', nome: 'Outro modelo' };
+      repositorioTemplates.findOne.mockImplementation(async (consulta?: { where?: { id?: string } }) =>
+        consulta?.where?.id === 'template-2' ? outro : template);
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, unknown>;
+      const t3 = { ...explicitoDe(mensagem), templateId: 'template-2', status: 'pendente',
+        conteudoCriptografado: Buffer.from(JSON.stringify({ ...conteudo, revisaoTemplate: revisaoTemplateMensagem(outro as never) })) };
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) =>
+        Array.isArray((consulta as { where: unknown }).where) ? [] : [t3]);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.erro).toBe('aviso_explicito_pendente');
+    });
+
+    it('R4-691-54: explícito válido fora da primeira página de candidatos também cala o automático', async () => {
+      const { processador, mensagem, email, repositorioMensagens } = prepararAviso('agendamento', 'pendente');
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, unknown>;
+      const obsoletos = Array.from({ length: 20 }, (_, i) => ({ ...explicitoDe(mensagem), id: `obsoleto-${i}`, status: 'pendente',
+        conteudoCriptografado: Buffer.from(JSON.stringify({ ...conteudo, revisaoTemplate: 'revisao-anterior' })) }));
+      const valido = { ...explicitoDe(mensagem), status: 'pendente' };
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) => {
+        const busca = consulta as { where: unknown; skip?: number };
+        if (Array.isArray(busca.where)) return [];
+        return (busca.skip ?? 0) === 0 ? obsoletos : (busca.skip === 20 ? [valido] : []);
+      });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.erro).toBe('aviso_explicito_pendente');
+    });
 
     it('R4-691-52 (controle): template igual depois do lock; o adaptador recebe o template relido', async () => {
       const { processador, mensagem, email, repositorioTemplates, template } = prepararAviso('agendamento', 'pendente');

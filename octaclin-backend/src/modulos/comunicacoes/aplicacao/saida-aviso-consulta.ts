@@ -56,14 +56,19 @@ export async function ultimaSaidaAvisoConsulta(
 /** Teto do lote de saídas de um aviso por consulta e canal (as mais recentemente criadas). */
 export const LIMITE_SAIDAS_AVISO = 200;
 
+/** Rodada 26 (R4-691-54): tamanho da página de explícitas pendentes; o worker percorre todas as páginas. */
+export const TAMANHO_PAGINA_EXPLICITOS = 20;
+
 /**
- * R4-691-39 (rodada 24) / R4-691-51: solicitações explícitas do mesmo aviso lógico (mesma chave cega) ainda na fila,
- * por outro id. O automático só cede a uma que ainda sairia (o worker confere template e revisão). Só `pendente` e
- * `processando` contam; uma explícita `falhou` sem tentativa externa não garante saída e não cala o automático.
+ * R4-691-39 (rodada 24) / R4-691-51/54: uma página das solicitações explícitas do mesmo aviso lógico (mesma chave
+ * cega) ainda na fila, por outro id, em ordem estável (criação e id). O automático só cede a uma que ainda sairia
+ * (o worker confere o template de cada uma). Só `pendente` e `processando` contam; uma explícita `falhou` sem
+ * tentativa externa não garante saída e não cala o automático.
  */
 export async function explicitosPendentesDoAviso(
   repositorio: Repository<MensagemNotificacaoOrm>,
-  filtro: { tenantId: string; consultaId: string; canalId: string; excluirId: string; chaveAvisoLogico: string }
+  filtro: { tenantId: string; consultaId: string; canalId: string; excluirId: string; chaveAvisoLogico: string },
+  pagina = 0
 ): Promise<Pick<MensagemNotificacaoOrm, 'id' | 'templateId' | 'payload' | 'conteudoCriptografado'>[]> {
   return repositorio.find({
     select: { id: true, templateId: true, payload: true, conteudoCriptografado: true },
@@ -76,6 +81,8 @@ export async function explicitosPendentesDoAviso(
       chaveAvisoLogico: filtro.chaveAvisoLogico,
       status: In(['pendente', 'processando'])
     },
-    take: 20
+    order: { criadoEm: 'ASC', id: 'ASC' },
+    skip: pagina * TAMANHO_PAGINA_EXPLICITOS,
+    take: TAMANHO_PAGINA_EXPLICITOS
   });
 }

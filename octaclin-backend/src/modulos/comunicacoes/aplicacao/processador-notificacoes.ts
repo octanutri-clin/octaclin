@@ -24,7 +24,7 @@ import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { lerPayloadMensagem } from './cripto-conteudo-mensagem';
-import { explicitosPendentesDoAviso, ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
+import { explicitosPendentesDoAviso, TAMANHO_PAGINA_EXPLICITOS, ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
 import { EVENTO_RETORNO } from '../dominio/politica-retorno';
 import { validarOrigemLembreteAcompanhamento, OrigemLembreteAcompanhamento } from './validar-origem-lembrete-acompanhamento';
 
@@ -147,7 +147,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // envio de outro aviso, e a ficha pode ter entrado em eliminação nesse intervalo.
         let templateEnvio = template;
         if (reservaFollowup === 'legado') {
-          const guarda = await this.guardaAvisoConsulta(gerenciador, tenantId, mensagem, template, payload);
+          const guarda = await this.guardaAvisoConsulta(gerenciador, tenantId, mensagem, canal, template, payload);
           if (guarda.tipo === 'ficha_indisponivel') {
             await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
             return;
@@ -259,6 +259,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
     gerenciador: EntityManager,
     tenantId: string,
     mensagem: MensagemNotificacaoOrm,
+    canal: CanalNotificacaoOrm,
     template: TemplateMensagemOrm,
     payload: Record<string, unknown>
   ): Promise<
@@ -272,11 +273,15 @@ export class ProcessadorNotificacoes extends WorkerHost {
       `aviso-consulta:${tenantId}:${marca.consultaId}:${mensagem.canalId}`
     ]);
     // R4-691-52: o template pode ter sido editado ou removido durante a espera.
-    const templateAtual = await gerenciador.getRepository(TemplateMensagemOrm).findOne({
-      where: { id: mensagem.templateId, tenantId }
-    });
+    const templates = gerenciador.getRepository(TemplateMensagemOrm);
+    const templateAtual = await templates.findOne({ where: { id: mensagem.templateId, tenantId } });
     if (!templateAtual || payload.revisaoTemplate !== revisaoTemplateMensagem(templateAtual)) {
       return { tipo: 'suprimir', motivo: 'template_alterado' };
+    }
+    // Rodada 26: a aprovação fica fora da revisão (por desenho). Revogada durante a espera, vale a mesma regra da
+    // checagem inicial: falha operacional, sem chamar o provedor e sem marcar tentativa externa.
+    if (canal.tipo === 'whatsapp' && !templateAtual.aprovado) {
+      throw new Error('Template WhatsApp nao aprovado para envio.');
     }
     if (!mensagem.reenvioExplicito) {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
@@ -284,19 +289,31 @@ export class ProcessadorNotificacoes extends WorkerHost {
       const filtro = { tenantId, consultaId: marca.consultaId, canalId: mensagem.canalId, excluirId: mensagem.id };
       const ultima = await ultimaSaidaAvisoConsulta(repositorio, { ...filtro, incluirTentativas: true });
       if (ultima && ultima.chaveAvisoLogico === chave) return { tipo: 'suprimir', motivo: 'aviso_ja_entregue' };
-      // R4-691-51: só cede à explícita que ainda sairia: mesmo template e mesma revisão de agora. A versão do
-      // conteúdo já é a mesma (chave cega igual), e a desta mensagem acabou de ser conferida contra a consulta.
-      const explicitas = await explicitosPendentesDoAviso(repositorio, { ...filtro, chaveAvisoLogico: chave });
-      const revisaoAtual = revisaoTemplateMensagem(templateAtual);
-      const vigente = explicitas.some((explicita) => {
-        if (explicita.templateId !== mensagem.templateId) return false;
+      // R4-691-51/54: só cede à explícita que ainda sairia pelo próprio worker: o template dela (que pode ser
+      // outro, selecionado pela agenda em outro momento) existe, tem a revisão gravada nela e, no WhatsApp, está
+      // aprovado. A versão do conteúdo já é a mesma (chave cega igual). Os candidatos são percorridos em páginas
+      // até achar um elegível ou acabar; uma página cheia de obsoletos não é tomada como ausência.
+      const templatesVistos = new Map<string, TemplateMensagemOrm | null>();
+      const templateDe = async (id: string) => {
+        if (!templatesVistos.has(id)) templatesVistos.set(id, await templates.findOne({ where: { id, tenantId } }));
+        return templatesVistos.get(id) ?? null;
+      };
+      const elegivel = async (explicita: Pick<MensagemNotificacaoOrm, 'templateId' | 'payload' | 'conteudoCriptografado'>) => {
+        const proprio = explicita.templateId ? await templateDe(explicita.templateId) : null;
+        if (!proprio || (canal.tipo === 'whatsapp' && !proprio.aprovado)) return false;
         try {
-          return lerPayloadMensagem(explicita, this.criptografia).revisaoTemplate === revisaoAtual;
+          return lerPayloadMensagem(explicita, this.criptografia).revisaoTemplate === revisaoTemplateMensagem(proprio);
         } catch {
           return false;
         }
-      });
-      if (vigente) return { tipo: 'suprimir', motivo: 'aviso_explicito_pendente' };
+      };
+      for (let pagina = 0; ; pagina += 1) {
+        const explicitas = await explicitosPendentesDoAviso(repositorio, { ...filtro, chaveAvisoLogico: chave }, pagina);
+        for (const explicita of explicitas) {
+          if (await elegivel(explicita)) return { tipo: 'suprimir', motivo: 'aviso_explicito_pendente' };
+        }
+        if (explicitas.length < TAMANHO_PAGINA_EXPLICITOS) break;
+      }
     }
     if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
       return { tipo: 'ficha_indisponivel' };

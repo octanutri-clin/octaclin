@@ -372,6 +372,14 @@ cancelamento do Professional travava consulta → ficha.
       `template_alterado`, sem provedor. O adaptador recebe o template relido.
     - **R4-691-53:** a suíte Redis real injeta um executor de teste que modela a marca explícita; 6/6 com Redis
       local (3/6 sem a correção, como no CI).
+  - **Rodada 26 (2026-12-14):**
+    - **R4-691-52 (aprovação):** depois do lock, além da revisão, o WhatsApp exige o template relido aprovado.
+      Revogado durante a espera: a mesma falha operacional da checagem inicial ("Template WhatsApp nao aprovado
+      para envio."), sem provedor e sem marcar tentativa externa.
+    - **R4-691-54:** a elegibilidade da explícita pendente é conferida pelo próprio template dela (existe, tem a
+      revisão gravada nela e, no WhatsApp, está aprovado), não pela igualdade com o template do automático. As
+      candidatas são lidas em páginas de 20 em ordem estável (criação e id) até achar uma elegível ou acabar; a
+      página pelo índice parcial foi provada no PostgreSQL 16 local (sem seq scan).
   - **R4-691-46:** a entrega anterior volta como `entrega_anterior`, com o elo atual em `mensagemId` e o
     entregue em `entregueId`. A agenda grava o elo atual em falha ("Aviso anterior já entregue; reprocesse para
     enviar de novo."), então a ação explícita confere esse id. Na gravação sob lock, a mescla não sobrescreve um
