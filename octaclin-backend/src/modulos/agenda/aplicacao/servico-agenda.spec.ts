@@ -196,7 +196,10 @@ function criarServico(dados: Record<string, unknown> = {}) {
   };
   const criptografia = {
     descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8').replace('cripto:', '')),
-    criptografar: jest.fn((valor: string) => Buffer.from(`cripto:${valor}`, 'utf8'))
+    criptografar: jest.fn((valor: string) => Buffer.from(`cripto:${valor}`, 'utf8')),
+    // Índice cego sintético (o real é HMAC com chave de índice): determinístico por tenant, consulta, tipo e versão.
+    gerarChaveAvisoConsulta: jest.fn((tenant: string, marca: { consultaId: string; tipo: string; versao: string }) =>
+      `cega:${tenant}:${marca.consultaId}:${marca.tipo}:${marca.versao}`)
   } as unknown as CriptografiaDadosSensiveis;
   const googleCalendar = {
     criarEvento: jest.fn(async (): Promise<Record<string, unknown>> => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true })),
@@ -3973,5 +3976,122 @@ describe('ServicoAgenda', () => {
         }
       });
     });
+  });
+});
+
+describe('R4-691-42: resultado da criação e primeira criação do aviso', () => {
+  const profissional = { id: 'profissional-1', tenantId: 'tenant-1', nomeCriptografado: Buffer.from('cripto:Profissional Sintetico') };
+  const pacienteAtivo = () => ({ id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE',
+    nomeCriptografado: Buffer.from('cripto:Paciente Sintetico') });
+  const novaConsulta = {
+    pacienteId: 'paciente-1', profissionalId: 'profissional-1', inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60,
+    enviarNotificacoes: true, emailContato: 'sintetico@example.invalid', whatsappContato: '5500000000000'
+  };
+  const consultaCancelada = (sobrescrever: Record<string, unknown> = {}) => ({
+    id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+    titulo: 'Consulta - Paciente Sintetico', inicioEm: new Date('2026-07-22T12:00:00.000Z'),
+    fimEm: new Date('2026-07-22T13:00:00.000Z'), timezone: 'America/Sao_Paulo', status: 'cancelada',
+    notificacoes: {},
+    payload: { pacienteNome: 'Paciente Sintetico', emailContato: 'sintetico@example.invalid', whatsappContato: '5500000000000' },
+    criadoEm: new Date('2026-07-20T12:00:00.000Z'), atualizadoEm: new Date('2026-07-20T12:00:00.000Z'),
+    ...sobrescrever
+  });
+  const chavesPedidas = (comunicacoes: ReturnType<typeof criarServico>['comunicacoes']) =>
+    comunicacoes.dispararAvisoAgenda.mock.calls.map((chamada) => (chamada[1] as unknown as { chaveIdempotencia?: string }).chaveIdempotencia);
+
+  it('criação que termina depois de um cancelamento preserva os canais de cancelamento já gravados', async () => {
+    const { servico, repositorios, googleCalendar } = criarServico({ paciente: pacienteAtivo(), profissional });
+    const cancelamentoEmail = { status: 'pendente', mensagemId: 'mensagem-cancelamento-email' };
+    const cancelamentoWhatsapp = { status: 'pendente', mensagemId: 'mensagem-cancelamento-whatsapp' };
+    googleCalendar.criarEvento.mockImplementationOnce(async () => {
+      const gravada = (await repositorios.consulta.findOne({})) as Record<string, unknown>;
+      await repositorios.consulta.save({ ...gravada, status: 'cancelada', notificacoes: { cancelamentoEmail, cancelamentoWhatsapp } });
+      return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+    });
+    await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
+    const final = repositorios.consulta.save.mock.calls.at(-1)![0] as { notificacoes: Record<string, unknown> };
+    expect(final.notificacoes.cancelamentoEmail).toEqual(cancelamentoEmail);
+    expect(final.notificacoes.cancelamentoWhatsapp).toEqual(cancelamentoWhatsapp);
+    // Os canais da própria criação continuam sendo atualizados por ela.
+    expect(final.notificacoes.email).toEqual({ status: 'ignorado', motivo: 'consulta_encerrada' });
+    expect(final.notificacoes.googleCalendar).toEqual(expect.objectContaining({ eventId: 'event-1' }));
+  });
+
+  it('duas operações que leem o canal de cancelamento vazio pedem a mesma mensagem (chave estável)', async () => {
+    const chaves: unknown[][] = [];
+    for (let operacao = 0; operacao < 2; operacao += 1) {
+      const montado = criarServico({ consultas: [consultaCancelada()], pacientes: [pacienteAtivo()] });
+      await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+      chaves.push(chavesPedidas(montado.comunicacoes));
+    }
+    expect(chaves[0]).toHaveLength(2);
+    expect(chaves[0].every((chave) => typeof chave === 'string' && chave.startsWith('aviso-inicial:'))).toBe(true);
+    expect(chaves[1]).toEqual(chaves[0]);
+    // Uma chave por canal.
+    expect(chaves[0][0]).not.toBe(chaves[0][1]);
+  });
+
+  it('cancelamento repetido com o canal ainda vazio reaproveita a chave do primeiro aviso', async () => {
+    const chaves: unknown[][] = [];
+    for (let operacao = 0; operacao < 2; operacao += 1) {
+      const montado = criarServico({ consultas: [consultaCancelada({ status: 'agendada' })], pacientes: [pacienteAtivo()] });
+      await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+      chaves.push(chavesPedidas(montado.comunicacoes));
+    }
+    expect(chaves[0]).toHaveLength(2);
+    expect(chaves[0].every((chave) => typeof chave === 'string' && chave.startsWith('aviso-inicial:'))).toBe(true);
+    expect(chaves[1]).toEqual(chaves[0]);
+  });
+
+  it('a chave muda com o conteúdo do aviso, com a consulta e com o tipo de aviso', async () => {
+    const chaveEmail = async (consulta: Record<string, unknown>, acao: 'reprocessar' | 'criar' = 'reprocessar') => {
+      if (acao === 'criar') {
+        const montado = criarServico({ paciente: pacienteAtivo(), profissional });
+        await montado.servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
+        return chavesPedidas(montado.comunicacoes)[0];
+      }
+      const montado = criarServico({ consultas: [consulta], pacientes: [pacienteAtivo()] });
+      await montado.servico.reprocessarIntegracoes('tenant-1', String(consulta.id), usuarioColaborador);
+      return chavesPedidas(montado.comunicacoes)[0];
+    };
+    const base = await chaveEmail(consultaCancelada());
+    const outroHorario = await chaveEmail(consultaCancelada({
+      inicioEm: new Date('2026-07-23T12:00:00.000Z'), fimEm: new Date('2026-07-23T13:00:00.000Z')
+    }));
+    const outraConsulta = await chaveEmail(consultaCancelada({ id: 'consulta-2' }));
+    const agendamento = await chaveEmail({}, 'criar');
+    expect(new Set([base, outroHorario, outraConsulta, agendamento]).size).toBe(4);
+    expect(String(agendamento)).toMatch(/^aviso-inicial:/);
+    // Nada da consulta em claro: nem o id, nem o índice cego.
+    expect(String(base)).not.toContain('consulta-1');
+    expect(String(base)).not.toContain('cega:');
+  });
+
+  it('a mensagem devolvida pela chave passa pela conferência antes de ser publicada', async () => {
+    const montado = criarServico({ consultas: [consultaCancelada()], pacientes: [pacienteAtivo()] });
+    // Outra operação já entregou esta mensagem: a chave a devolve, e ela não sai de novo.
+    montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+      args[1] === 'mensagem-email'
+        ? { decisao: 'enviada', mensagemId: 'mensagem-email' }
+        : { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' }
+    ));
+    const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+    expect(montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls.map((chamada) => chamada[1]))
+      .toEqual(['mensagem-email', 'mensagem-whatsapp']);
+    expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-email');
+    expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-whatsapp');
+    const notificacoes = (resposta as unknown as { notificacoes: Record<string, unknown> }).notificacoes;
+    expect(notificacoes.cancelamentoEmail).toEqual({ status: 'enviado', mensagemId: 'mensagem-email' });
+    expect(notificacoes.cancelamentoWhatsapp).toEqual({ status: 'pendente', mensagemId: 'mensagem-whatsapp' });
+  });
+
+  it('a primeira criação é conferida no caminho automático, mesmo no reprocessamento explícito', async () => {
+    const montado = criarServico({ consultas: [consultaCancelada()], pacientes: [pacienteAtivo()] });
+    await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+    expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledTimes(2);
+    for (const chamada of montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls) {
+      expect(chamada[4]).toEqual({ preservarFalha: true });
+    }
+    expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
   });
 });

@@ -452,6 +452,7 @@ cancelamento do Professional travava consulta → ficha.
     o envio.
   - **R4-691-42:** a gravação tardia do agendamento sobrescreve o mapa `notificacoes` e apaga o canal de
     cancelamento. Além disso, a primeira criação do aviso não tem chave estável.
+    Corrigido em PR própria: `tasks/food06-r4-691-42-mapa-notificacoes.md`.
   - **R4-691-43:** um PATCH do Google atrasado, sem controle de revisão, desfaz a remarcação mais recente, e
     a importação reaplica o horário antigo.
   - **R4-691-44 (parte anterior):** a espera pelo token OAuth antes do POST e do PATCH. Nos casos abaixo, a

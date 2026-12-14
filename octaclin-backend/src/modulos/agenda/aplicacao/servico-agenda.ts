@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
 import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
@@ -1538,7 +1539,9 @@ export class ServicoAgenda {
       const anteriores = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
       const aplicadas: NotificacoesConsultaAgenda = { ...notificacoes };
       for (const canal of superados) aplicadas[canal] = anteriores[canal];
-      consulta.notificacoes = { ...aplicadas, googleCalendar: google };
+      // R4-691-42: a criação atualiza só os próprios canais sobre o que está gravado sob este lock. Um
+      // cancelamento concorrente (cancelamentoEmail/cancelamentoWhatsapp) continua registrado.
+      consulta.notificacoes = { ...anteriores, ...aplicadas, googleCalendar: google };
       consulta.payload = { ...consulta.payload, googleCalendar: google };
       return { consulta: await repositorio.save(consulta), gravado: true };
     });
@@ -1772,8 +1775,8 @@ export class ServicoAgenda {
       this.comunicacoes.listarTemplates(tenantId)
     ]);
 
-    const email = await this.enviarNotificacao(tenantId, 'email', contexto, canais, templates, evento, podeDespachar);
-    const whatsapp = await this.enviarNotificacao(tenantId, 'whatsapp', contexto, canais, templates, evento, podeDespachar);
+    const email = await this.criarPrimeiroAviso(tenantId, 'email', contexto, canais, templates, evento, podeDespachar);
+    const whatsapp = await this.criarPrimeiroAviso(tenantId, 'whatsapp', contexto, canais, templates, evento, podeDespachar);
     return { email, whatsapp, templates: this.templatesDoAviso(templates, evento) };
   }
 
@@ -1834,94 +1837,162 @@ export class ServicoAgenda {
     if (atual?.status === 'pendente' && !atual.mensagemId) return null;
     // R4-691-31: o pendente também passa pela conferência. O worker pode ter suprimido a mensagem (template ou
     // consulta mudaram), e então o canal é recuperado com um aviso atual em vez de ficar pendente para sempre.
-    const pendenteGravado = atual?.status === 'pendente' ? atual.mensagemId : undefined;
     if ((atual?.status === 'falhou' || atual?.status === 'pendente') && atual.mensagemId) {
       // R4-691-02/05: republicar também é efeito; ficha que deixou de aceitar efeitos mantém o resultado atual.
       if (podeDespachar && !(await podeDespachar())) return null;
-      // R4-691-18: o worker envia o payload gravado na mensagem. Se a consulta mudou (horário, tipo de aviso)
-      // desde então, a mensagem antiga é cancelada e sai uma nova com o conteúdo atual.
-      const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
-      const esperado = this.camposConferidosDoAviso(contexto, evento, template);
-      let elo = atual.mensagemId;
-      for (let tentativa = 0; tentativa < LIMITE_SUBSTITUICOES_AVISO; tentativa += 1) {
-        const { decisao, mensagemId, situacao } = await this.comunicacoes.conferirMensagemParaRepublicar(
-          tenantId, elo, esperado, template?.id, { preservarFalha: intencao !== 'reprocessamento' }
-        );
-        // R4-691-36: no caminho automático, o elo em falha com conteúdo divergente não é substituído; o canal
-        // fica em falha, reprocessável pela ação explícita.
-        if (decisao === 'falha_preservada') {
+      return this.percorrerCadeiaDoAviso(
+        tenantId, tipo, contexto, canais, templates, evento, atual.mensagemId, atual, intencao, podeDespachar
+      );
+    }
+    return this.criarPrimeiroAviso(tenantId, tipo, contexto, canais, templates, evento, podeDespachar);
+  }
+
+  /**
+   * R4-691-42: primeira criação automática do aviso de um canal. A chave de idempotência é estável por tenant
+   * (índice único), consulta, aviso lógico (tipo e versão) e canal: duas operações que leem o canal vazio pedem a
+   * mesma mensagem. A mensagem devolvida pela chave pode ser de outra operação (já enviada, em envio, em falha), então
+   * passa pela mesma conferência do caminho automático antes de ser publicada (como o substituto, R4-691-27).
+   */
+  private async criarPrimeiroAviso(
+    tenantId: string,
+    tipo: 'email' | 'whatsapp',
+    contexto: ContextoConsultaCriada,
+    canais: CanalNotificacaoOrm[],
+    templates: TemplateMensagemOrm[],
+    evento: string,
+    podeDespachar?: () => Promise<boolean>
+  ): Promise<ResultadoNotificacaoAgenda> {
+    const criado = await this.enviarNotificacao(
+      tenantId, tipo, contexto, canais, templates, evento, podeDespachar,
+      (canalId) => this.chaveAvisoInicial(tenantId, contexto.consulta, this.tipoAviso(evento), canalId),
+      false
+    );
+    if (criado.status !== 'pendente' || !criado.mensagemId) return criado;
+    const resultado = await this.percorrerCadeiaDoAviso(
+      tenantId, tipo, contexto, canais, templates, evento, criado.mensagemId, undefined, 'automatica', podeDespachar
+    );
+    // Conferência obsoleta (consulta ou template mudaram no meio): nada foi publicado; o id fica registrado como
+    // pendente, e a próxima conferência parte dele.
+    return resultado ?? criado;
+  }
+
+  /**
+   * R4-691-42: chave da primeira mensagem do aviso. Deriva só do índice cego HMAC do aviso lógico (a versão é hash
+   * de PII e nunca entra em claro) e do id do canal; o resultado é um hash, sem id de consulta.
+   */
+  private chaveAvisoInicial(
+    tenantId: string,
+    consulta: AgendaConsultaOrm,
+    tipoAviso: TipoAvisoConsulta,
+    canalId: string
+  ): string {
+    const indice = this.criptografia.gerarChaveAvisoConsulta(tenantId, {
+      consultaId: consulta.id,
+      tipo: tipoAviso,
+      versao: versaoAvisoConsulta(consulta, tipoAviso)
+    });
+    return `aviso-inicial:${createHash('sha256').update(`aviso-inicial:v1\0${canalId}\0${indice}`).digest('hex')}`;
+  }
+
+  /**
+   * R4-691-18/21/24/27: segue a cadeia de substitutos a partir de `eloInicial` e decide o que fazer com o elo atual
+   * (republicar, substituir, preservar a falha, registrar o envio). `atual` é o resultado gravado no canal, se houver.
+   */
+  private async percorrerCadeiaDoAviso(
+    tenantId: string,
+    tipo: 'email' | 'whatsapp',
+    contexto: ContextoConsultaCriada,
+    canais: CanalNotificacaoOrm[],
+    templates: TemplateMensagemOrm[],
+    evento: string,
+    eloInicial: string,
+    atual: ResultadoNotificacaoAgenda | undefined,
+    intencao: IntencaoPublicacaoAviso,
+    podeDespachar?: () => Promise<boolean>
+  ): Promise<ResultadoNotificacaoAgenda | null> {
+    const pendenteGravado = atual?.status === 'pendente' ? atual.mensagemId : undefined;
+    // R4-691-18: o worker envia o payload gravado na mensagem. Se a consulta mudou (horário, tipo de aviso)
+    // desde então, a mensagem antiga é cancelada e sai uma nova com o conteúdo atual.
+    const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
+    const esperado = this.camposConferidosDoAviso(contexto, evento, template);
+    let elo = eloInicial;
+    for (let tentativa = 0; tentativa < LIMITE_SUBSTITUICOES_AVISO; tentativa += 1) {
+      const { decisao, mensagemId, situacao } = await this.comunicacoes.conferirMensagemParaRepublicar(
+        tenantId, elo, esperado, template?.id, { preservarFalha: intencao !== 'reprocessamento' }
+      );
+      // R4-691-36: no caminho automático, o elo em falha com conteúdo divergente não é substituído; o canal
+      // fica em falha, reprocessável pela ação explícita.
+      if (decisao === 'falha_preservada') {
+        if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
+        return { status: 'falhou', mensagemId, erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
+      }
+      // R4-691-29: esta operação ficou para trás (consulta ou template mudaram). Nada é criado nem cancelado,
+      // e o resultado gravado (possivelmente por uma operação mais recente) é preservado (null).
+      if (decisao === 'obsoleto') return null;
+      // R4-691-21: o worker já está enviando um elo da cadeia; nada novo agora, a próxima conferência decide.
+      if (decisao === 'em_envio') {
+        // O pendente gravado já está com o worker: nada muda no resultado.
+        if (pendenteGravado) return null;
+        return { status: 'falhou', mensagemId, erro: 'Envio anterior ainda em andamento.' };
+      }
+      // R4-691-24: o elo atual da cadeia já saiu com o conteúdo de agora.
+      if (decisao === 'enviada') return { status: 'enviado', mensagemId };
+      // R4-691-39/46: um elo anterior da mesma cadeia já foi entregue. O automático não cria outro aviso, e o
+      // resumo continua no elo atual (em falha, reprocessável): a ação explícita confere esse id.
+      if (decisao === 'entrega_anterior') {
+        if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
+        return { status: 'falhou', mensagemId, erro: 'Aviso anterior já entregue; reprocesse para enviar de novo.' };
+      }
+      if (decisao === 'republicar') {
+        // O pendente gravado continua valendo e ainda aguarda o worker: não publica de novo nem regrava.
+        if (mensagemId === pendenteGravado && situacao !== 'falhou') return null;
+        const explicito = intencao === 'reprocessamento';
+        // R4-691-35: fora do reprocessamento explícito, mensagem em falha final não volta à fila (evita nova
+        // tentativa externa após falha ambígua); o canal fica em falha, reprocessável pela ação explícita.
+        if (situacao === 'falhou' && !explicito) {
           if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
           return { status: 'falhou', mensagemId, erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
         }
-        // R4-691-29: esta operação ficou para trás (consulta ou template mudaram). Nada é criado nem cancelado,
-        // e o resultado gravado (possivelmente por uma operação mais recente) é preservado (null).
-        if (decisao === 'obsoleto') return null;
-        // R4-691-21: o worker já está enviando um elo da cadeia; nada novo agora, a próxima conferência decide.
-        if (decisao === 'em_envio') {
-          // O pendente gravado já está com o worker: nada muda no resultado.
-          if (pendenteGravado) return null;
-          return { status: 'falhou', mensagemId, erro: 'Envio anterior ainda em andamento.' };
+        // R4-691-41: a conferência leu consulta, template e cadeia; a ficha pode ter mudado nesse meio-tempo.
+        // Releitura imediatamente antes de mexer na fila; ficha bloqueada mantém o resultado gravado.
+        if (podeDespachar && !(await podeDespachar())) return null;
+        try {
+          // R4-691-32/33: só o reprocessamento explícito retoma o job retido; o resto publica de forma idempotente.
+          if (explicito) {
+            // R4-691-49 (rodada 25): entre a conferência e a marca explícita o worker pode ter suprimido ou
+            // enviado o id. Indisponível: confere de novo o mesmo elo (vira `substituir` ou `enviada`). Em envio:
+            // o worker está com ele, nada foi retomado.
+            const retomada = await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagemId);
+            if (retomada === 'indisponivel') {
+              elo = mensagemId;
+              continue;
+            }
+            if (retomada === 'em_envio') {
+              if (pendenteGravado === mensagemId) return null;
+              return { status: 'falhou', mensagemId, erro: 'Envio anterior ainda em andamento.' };
+            }
+          } else await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
+          return { status: 'pendente', mensagemId };
+        } catch (erro) {
+          return {
+            status: 'falhou',
+            mensagemId,
+            erro: erro instanceof Error ? erro.message : 'Falha ao republicar notificacao.'
+          };
         }
-        // R4-691-24: o elo atual da cadeia já saiu com o conteúdo de agora.
-        if (decisao === 'enviada') return { status: 'enviado', mensagemId };
-        // R4-691-39/46: um elo anterior da mesma cadeia já foi entregue. O automático não cria outro aviso, e o
-        // resumo continua no elo atual (em falha, reprocessável): a ação explícita confere esse id.
-        if (decisao === 'entrega_anterior') {
-          if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
-          return { status: 'falhou', mensagemId, erro: 'Aviso anterior já entregue; reprocesse para enviar de novo.' };
-        }
-        if (decisao === 'republicar') {
-          // O pendente gravado continua valendo e ainda aguarda o worker: não publica de novo nem regrava.
-          if (mensagemId === pendenteGravado && situacao !== 'falhou') return null;
-          const explicito = intencao === 'reprocessamento';
-          // R4-691-35: fora do reprocessamento explícito, mensagem em falha final não volta à fila (evita nova
-          // tentativa externa após falha ambígua); o canal fica em falha, reprocessável pela ação explícita.
-          if (situacao === 'falhou' && !explicito) {
-            if (atual?.status === 'falhou' && atual.mensagemId === mensagemId) return null;
-            return { status: 'falhou', mensagemId, erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
-          }
-          // R4-691-41: a conferência leu consulta, template e cadeia; a ficha pode ter mudado nesse meio-tempo.
-          // Releitura imediatamente antes de mexer na fila; ficha bloqueada mantém o resultado gravado.
-          if (podeDespachar && !(await podeDespachar())) return null;
-          try {
-            // R4-691-32/33: só o reprocessamento explícito retoma o job retido; o resto publica de forma idempotente.
-            if (explicito) {
-              // R4-691-49 (rodada 25): entre a conferência e a marca explícita o worker pode ter suprimido ou
-              // enviado o id. Indisponível: confere de novo o mesmo elo (vira `substituir` ou `enviada`). Em envio:
-              // o worker está com ele, nada foi retomado.
-              const retomada = await this.comunicacoes.retomarEventoNotificacao(tenantId, mensagemId);
-              if (retomada === 'indisponivel') {
-                elo = mensagemId;
-                continue;
-              }
-              if (retomada === 'em_envio') {
-                if (pendenteGravado === mensagemId) return null;
-                return { status: 'falhou', mensagemId, erro: 'Envio anterior ainda em andamento.' };
-              }
-            } else await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
-            return { status: 'pendente', mensagemId };
-          } catch (erro) {
-            return {
-              status: 'falhou',
-              mensagemId,
-              erro: erro instanceof Error ? erro.message : 'Falha ao republicar notificacao.'
-            };
-          }
-        }
-        // R4-691-21/24/25: cada mensagem tem no máximo um substituto, com chave opaca derivada só do id dela.
-        // R4-691-27: a chave pode devolver um substituto gravado por outra operação com outro conteúdo; ele
-        // não é publicado nem gravado como pendente sem passar de novo pela conferência (próxima volta).
-        const criado = await this.enviarNotificacao(
-          tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chaveMensagemSubstituta(mensagemId), false,
-          // R4-691-39 (rodada 23): o worker não suprime o substituto pedido pela ação explícita.
-          intencao === 'reprocessamento'
-        );
-        if (criado.status !== 'pendente' || !criado.mensagemId) return criado;
-        elo = criado.mensagemId;
       }
-      return { status: 'falhou', mensagemId: elo, erro: 'Envio anterior ainda em andamento.' };
+      // R4-691-21/24/25: cada mensagem tem no máximo um substituto, com chave opaca derivada só do id dela.
+      // R4-691-27: a chave pode devolver um substituto gravado por outra operação com outro conteúdo; ele
+      // não é publicado nem gravado como pendente sem passar de novo pela conferência (próxima volta).
+      const criado = await this.enviarNotificacao(
+        tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chaveMensagemSubstituta(mensagemId), false,
+        // R4-691-39 (rodada 23): o worker não suprime o substituto pedido pela ação explícita.
+        intencao === 'reprocessamento'
+      );
+      if (criado.status !== 'pendente' || !criado.mensagemId) return criado;
+      elo = criado.mensagemId;
     }
-    return this.enviarNotificacao(tenantId, tipo, contexto, canais, templates, evento, podeDespachar);
+    return { status: 'falhou', mensagemId: elo, erro: 'Envio anterior ainda em andamento.' };
   }
 
   /**
@@ -1989,7 +2060,7 @@ export class ServicoAgenda {
     templates: TemplateMensagemOrm[],
     evento: string,
     podeDespachar?: () => Promise<boolean>,
-    chaveIdempotencia?: string,
+    chave?: string | ((canalId: string) => string),
     publicar = true,
     reenvioExplicito = false
   ): Promise<ResultadoNotificacaoAgenda> {
@@ -2003,6 +2074,7 @@ export class ServicoAgenda {
     if (!template) return { status: 'ignorado', motivo: 'template_ausente' };
     const payload = this.montarPayloadNotificacao(tipo, template, contexto, destino, evento);
     if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
+    const chaveIdempotencia = typeof chave === 'function' ? chave(canal.id) : chave;
 
     try {
       // R4-691-40: a gravação da mensagem e da outbox trava a ficha até o commit; ficha bloqueada devolve null.
