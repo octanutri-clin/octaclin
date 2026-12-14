@@ -150,6 +150,23 @@ export class CriptografiaDadosSensiveis {
     return this.gerarHashIndicePii(this.obterChaveIndice(), tenantId, `perfil-v1\0${campo}\0${normalizado}`);
   }
 
+  /**
+   * R4-691-39/48: identidade cega do aviso de consulta (agendamento ou cancelamento) para busca indexada. A versão
+   * do aviso é um hash sem segredo de horário, local, nomes e contatos; gravá-la em claro numa coluna permitiria
+   * testar palpites. A chave usa o material do índice cego: trocar `CRIPTOGRAFIA_CHAVE_INDICE_HMAC` deixa as
+   * chaves antigas sem correspondência (a busca não acha a entrega antiga e o aviso pode sair de novo).
+   */
+  gerarChaveAvisoConsulta(
+    tenantId: string,
+    marca: { consultaId: string; tipo: 'agendamento' | 'cancelamento'; versao: string }
+  ): string {
+    return this.gerarHashIndicePii(
+      this.obterChaveIndice(),
+      tenantId,
+      `aviso-consulta-v1\0${marca.consultaId}\0${marca.tipo}\0${marca.versao}`
+    );
+  }
+
   private montarCabecalho(keyId: string): Buffer {
     const identificador = Buffer.from(keyId, 'utf8');
     return Buffer.concat([Buffer.from([VERSAO_ENVELOPE_V1, identificador.length]), identificador]);

@@ -8,6 +8,7 @@ import { calcularEtapas, EtapaFollowup, MAX_FOLLOWUPS_CONSULTA, PADRAO_FOLLOWUPS
 import { dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao } from '../../comunicacoes/dominio/preferencias-comunicacao';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
+import { travarConsultaComFicha } from './ficha-da-consulta';
 import { OcorrenciaFollowupAgendaOrm } from '../infraestrutura/ocorrencia-followup-agenda.orm';
 import { PoliticaFollowupAgendaOrm } from '../infraestrutura/politica-followup-agenda.orm';
 
@@ -180,13 +181,26 @@ export class ServicoFollowupsAgenda {
     return etapas;
   }
 
+  /**
+   * CV-02b lote 2: ficha DELETED responde o 404 da consulta. Na escrita (exceção de follow-up muda quantos
+   * contatos o paciente recebe), a ficha é travada antes da consulta e DELETION_PENDING responde 409.
+   */
   private async consultaAutorizada(gerenciador: EntityManager, tenantId: string, consultaId: string, usuario: UsuarioAutenticado, bloquear = false): Promise<AgendaConsultaOrm> {
     const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
+    if (bloquear) {
+      const travada = await travarConsultaComFicha(gerenciador, tenantId, consultaId, { finalidade: 'escrita', escopo: { profissionalId } });
+      if (!travada) throw new NotFoundException('Consulta nao encontrada.');
+      return travada;
+    }
     const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
-      where: { id: consultaId, tenantId, ...(profissionalId ? { profissionalId } : {}) },
-      ...(bloquear ? { lock: { mode: 'pessimistic_write' as const } } : {})
+      where: { id: consultaId, tenantId, ...(profissionalId ? { profissionalId } : {}) }
     });
     if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
+    const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+      select: { id: true },
+      where: { id: consulta.pacienteId, tenantId, statusCicloVida: Not('DELETED') }
+    });
+    if (!ficha) throw new NotFoundException('Consulta nao encontrada.');
     return consulta;
   }
 

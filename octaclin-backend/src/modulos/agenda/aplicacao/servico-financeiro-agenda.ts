@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Between, EntityManager, IsNull } from 'typeorm';
+import { Between, EntityManager, IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import {
@@ -26,6 +27,7 @@ import {
   RegistrarPagamentoConsultaDto,
   ResumoRecebimentosDto
 } from './dtos';
+import { travarConsultaComFicha } from './ficha-da-consulta';
 import { ServicoAgenda } from './servico-agenda';
 
 /** Periodo maximo consultavel de uma vez. Fecha o mes, o trimestre e o ano. */
@@ -58,13 +60,10 @@ export class ServicoFinanceiroAgenda {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdEscopo = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const consulta = await repositorio.findOne({
-        where: {
-          id: consultaId,
-          tenantId,
-          ...(profissionalIdEscopo ? { profissionalId: profissionalIdEscopo } : {})
-        },
-        lock: { mode: 'pessimistic_write' }
+      // CV-02b lote 2: pagamento é escrita na ficha (409 em DELETION_PENDING, 404 em DELETED); ficha antes da consulta.
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'escrita',
+        escopo: { profissionalId: profissionalIdEscopo }
       });
       if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
 
@@ -299,15 +298,20 @@ export class ServicoFinanceiroAgenda {
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdEscopo = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
+      // CV-02b lote 2: pacote é escrita na ficha. DELETED fica no mesmo 404; a ficha é travada (FOR SHARE) até o
+      // commit, para serializar com a eliminação, e DELETION_PENDING responde 409.
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
         where: {
           id: dados.pacienteId,
           tenantId,
           arquivadoEm: IsNull(),
+          statusCicloVida: Not('DELETED'),
           ...(profissionalIdEscopo ? { profissionalResponsavelId: profissionalIdEscopo } : {})
-        }
+        },
+        lock: { mode: 'pessimistic_read' }
       });
       if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
 
       const repositorio = gerenciador.getRepository(PacoteSessaoOrm);
       const pacote = await repositorio.save(
@@ -376,12 +380,21 @@ export class ServicoFinanceiroAgenda {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdEscopo = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const repositorio = gerenciador.getRepository(PacoteSessaoOrm);
+      const escopo = { id: pacoteId, tenantId, ...(profissionalIdEscopo ? { profissionalId: profissionalIdEscopo } : {}) };
+      const previa = await repositorio.findOne({ where: escopo });
+      if (!previa) throw new NotFoundException('Pacote nao encontrado.');
+      // CV-02b lote 2: cancelar pacote é escrita financeira na ficha (409 em DELETION_PENDING, 404 em DELETED).
+      // Ficha (FOR SHARE) antes do pacote (FOR UPDATE), a mesma ordem das escritas da agenda.
+      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+        select: { id: true, statusCicloVida: true },
+        where: { id: previa.pacienteId, tenantId, statusCicloVida: Not('DELETED') },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!ficha) throw new NotFoundException('Pacote nao encontrado.');
+      exigirFichaAceitaEscrita(ficha.statusCicloVida);
       const pacote = await repositorio.findOne({
-        where: {
-          id: pacoteId,
-          tenantId,
-          ...(profissionalIdEscopo ? { profissionalId: profissionalIdEscopo } : {})
-        }
+        where: { ...escopo, pacienteId: previa.pacienteId },
+        lock: { mode: 'pessimistic_write' }
       });
       if (!pacote) throw new NotFoundException('Pacote nao encontrado.');
       if (pacote.canceladoEm) throw new BadRequestException('Pacote ja cancelado.');

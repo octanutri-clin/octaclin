@@ -1,7 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { EntityManager, In, IsNull, JsonContains, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
+import { EntityManager, In, IsNull, JsonContains, MoreThanOrEqual, Not, QueryFailedError, Repository } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -31,8 +31,11 @@ import {
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { EVENTO_RETORNO, impedimentoRetorno } from '../dominio/politica-retorno';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
-import { aplicarConteudoMensagem, comPayloadCompleto } from './cripto-conteudo-mensagem';
+import { aplicarConteudoMensagem, comPayloadCompleto, lerPayloadMensagem } from './cripto-conteudo-mensagem';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
+import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
+import { avisoConsultaVigente, lerAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
+import { ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
 import {
   instalarTemplatesIniciaisNoTenant,
   TEMPLATES_INICIAIS_EMAIL,
@@ -40,6 +43,20 @@ import {
 } from './templates-iniciais';
 
 export const FILA_NOTIFICACOES = 'notificacoes';
+
+export type DecisaoConferenciaMensagem = {
+  decisao: 'republicar' | 'substituir' | 'em_envio' | 'enviada' | 'obsoleto' | 'falha_preservada' | 'entrega_anterior';
+  mensagemId: string;
+  /** R4-691-46: em `entrega_anterior`, o elo da mesma cadeia que já saiu; `mensagemId` continua sendo o elo atual. */
+  entregueId?: string;
+  /** R4-691-32: em `republicar`, se a mensagem ainda aguarda envio ou se a última tentativa falhou. */
+  situacao?: 'pendente' | 'falhou';
+};
+/** Rodada 25 (R4-691-49): o que a retomada explícita conseguiu fazer com o id pedido. */
+export type ResultadoRetomadaNotificacao = 'retomada' | 'em_envio' | 'indisponivel';
+const LIMITE_CADEIA_SUBSTITUTOS = 20;
+// R4-691-34: voltas de getJob/getState para confirmar o job na fila diante da retenção concorrente.
+const LIMITE_VOLTAS_PUBLICACAO = 3;
 
 const CONSTRAINT_IDEMPOTENCIA_MENSAGEM = 'uq_mensagens_notificacao_tenant_chave_idempotencia';
 export const EVENTO_TEMPLATE_AUTOMACAO = 'automacao.regra.template';
@@ -68,7 +85,7 @@ export type ResultadoMensagemAutomacao =
     };
 
 /** Opção interna (nunca vem do DTO HTTP): exige que a ficha aceite escrita clínica. */
-type OpcoesEscopoFicha = { exigirFichaAceitaEscrita?: boolean };
+type OpcoesEscopoFicha = { exigirFichaAceitaEscrita?: boolean; reenvioExplicito?: boolean };
 
 @Injectable()
 export class ServicoComunicacoes {
@@ -510,8 +527,13 @@ export class ServicoComunicacoes {
    * (agenda, documentos e automacoes). Endpoints HTTP nunca devem chamar este
    * metodo, porque ele opera no escopo integral do tenant.
    */
-  async dispararMensagemSistema(tenantId: string, dados: DispararMensagemDto): Promise<MensagemNotificacaoOrm> {
-    return this.dispararMensagemNoEscopo(tenantId, dados);
+  async dispararMensagemSistema(
+    tenantId: string,
+    dados: DispararMensagemDto,
+    opcoes: { reenvioExplicito?: boolean } = {}
+  ): Promise<MensagemNotificacaoOrm> {
+    // R4-691-39: só o reprocessamento explícito da agenda marca a mensagem; o worker não a suprime por entrega anterior.
+    return this.dispararMensagemNoEscopo(tenantId, dados, undefined, { reenvioExplicito: opcoes.reenvioExplicito === true });
   }
 
   /**
@@ -763,7 +785,8 @@ export class ServicoComunicacoes {
         template,
         payload,
         chaveIdempotencia,
-        dados.categoria ?? 'administrativo'
+        dados.categoria ?? 'administrativo',
+        opcoes.reenvioExplicito === true
       );
     });
   }
@@ -776,9 +799,12 @@ export class ServicoComunicacoes {
     template: TemplateMensagemOrm,
     payload: Record<string, unknown>,
     chaveIdempotencia: string | undefined,
-    categoria: MensagemNotificacaoOrm['categoria']
+    categoria: MensagemNotificacaoOrm['categoria'],
+    reenvioExplicito = false
   ): Promise<MensagemNotificacaoOrm> {
     const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
+    // R4-691-39/48: identidade indexada do aviso de consulta; a versão (hash de PII) só entra pela chave cega.
+    const marcaAviso = lerAvisoConsulta(payload);
     const novaMensagem = repositorioMensagens.create({
       tenantId,
       pacienteId,
@@ -786,7 +812,10 @@ export class ServicoComunicacoes {
       templateId: template.id,
       status: 'pendente',
       categoria,
-      chaveIdempotencia
+      chaveIdempotencia,
+      avisoConsultaId: marcaAviso?.consultaId ?? null,
+      chaveAvisoLogico: marcaAviso ? this.criptografia.gerarChaveAvisoConsulta(tenantId, marcaAviso) : null,
+      reenvioExplicito
     });
     aplicarConteudoMensagem(novaMensagem, payload, this.criptografia);
     const mensagemCriada = await repositorioMensagens.save(novaMensagem);
@@ -833,20 +862,346 @@ export class ServicoComunicacoes {
     return { paciente, profissionalId };
   }
 
+  /**
+   * R4-691-18/21/22: antes de republicar uma mensagem que falhou, quem a criou confere se o conteúdo persistido
+   * ainda corresponde ao aviso atual. O worker envia o payload gravado, não o do chamador. O resultado depende de
+   * quem venceu a transição da linha:
+   * - conteúdo igual: `republicar` (a reivindicação do worker continua protegendo contra envio duplo);
+   * - mensagem ausente, ilegível ou divergente ainda `pendente`/`falhou`: é cancelada (`conteudo_obsoleto`) e o
+   *   chamador cria o substituto;
+   * - divergente já `cancelado` (outra conferência ou o worker venceu) ou `enviado` (o worker entregou o
+   *   conteúdo que valia no momento do envio): `substituir`. O substituto usa chave de idempotência derivada da
+   *   mensagem original e da versão atual, então operações concorrentes produzem uma única mensagem nova;
+   * - divergente em `processando`: `em_envio`, sem cancelar nem criar outra. O chamador reavalia depois.
+   */
+  /**
+   * R4-691-18/21/24: decide o que fazer com um aviso que a agenda quer reenviar, seguindo a cadeia de
+   * substitutos (cada mensagem tem no máximo um, com a chave `chaveMensagemSubstituta(id)`):
+   * - conteúdo igual ao atual: `republicar` se ainda pode ser reivindicado (pendente/falhou), `em_envio` se o
+   *   worker está com ele, `enviada` se já saiu; cancelado (inclusive pelo worker, A → B → A) segue para o
+   *   substituto ou pede um novo;
+   * - conteúdo diferente: cancela de forma condicional (só pendente/falhou) e pede substituto; se o worker
+   *   reivindicou antes, `em_envio`; se já estava encerrado, segue a cadeia.
+   * O `mensagemId` devolvido é o elo a republicar ou a substituir.
+   *
+   * R4-691-29: antes de mexer na cadeia, o esperado do chamador precisa ser o aviso vigente. A consulta (e o
+   * template, quando informado) é lida sob lock compartilhado, como no worker; remarcação e edição de template
+   * esperam o fim desta transação. Esperado superado devolve `obsoleto` sem cancelar nem criar nada: o aviso
+   * corrente, possivelmente de uma operação mais recente, é preservado.
+   */
+  async conferirMensagemParaRepublicar(
+    tenantId: string,
+    mensagemId: string,
+    esperado: Record<string, string>,
+    templateId?: string,
+    opcoes: { preservarFalha?: boolean } = {}
+  ): Promise<DecisaoConferenciaMensagem> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      if (!(await this.esperadoAindaVigente(gerenciador, tenantId, esperado, templateId))) {
+        return { decisao: 'obsoleto', mensagemId };
+      }
+      const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
+      let atualId = mensagemId;
+      // R4-691-39: no caminho automático, um elo já entregue do mesmo aviso lógico (antecessor de onde a
+      // conferência começou ou elo visto ao seguir a cadeia) encerra a decisão como `enviada`: um sucessor
+      // explícito suprimido antes de sair não autoriza outro id sem nova ação explícita.
+      // R4-691-39 (rodada 20): busca que esgota o limite sem achar o início da cadeia é inconclusiva; o automático
+      // não cria outro id (`falha_preservada`), e só a ação explícita substitui.
+      // R4-691-46: a entrega anterior volta como `entrega_anterior` com o elo atual em `mensagemId`, para que a
+      // agenda mantenha no resumo o id que a ação explícita vai conferir.
+      const antecessores = opcoes.preservarFalha
+        ? await this.antecessorEntregue(repositorio, tenantId, mensagemId)
+        : { inconclusivo: false };
+      let entregueId = antecessores.entregueId;
+      // R4-691-39 (rodada 22): uma lacuna adiante na cadeia esconde os descendentes. Antes de autorizar outro id,
+      // o automático procura a entrega do mesmo aviso lógico (canal, consulta, tipo e versão do aviso), que não
+      // depende da chave de substituto. Lida só quando a decisão iria criar ou cancelar algo.
+      let avisoLogico: Promise<{ id: string; entregue: boolean } | undefined> | undefined;
+      const saidaDoAvisoLogico = (): Promise<{ id: string; entregue: boolean } | undefined> => {
+        avisoLogico ??= this.saidaDoAvisoLogico(repositorio, tenantId, mensagemId, esperado);
+        return avisoLogico;
+      };
+      const entregaDoAvisoLogico = async (): Promise<string | undefined> => {
+        const saida = await saidaDoAvisoLogico();
+        return saida?.entregue ? saida.id : undefined;
+      };
+      // R4-691-39 (rodada 23): a última saída do aviso lógico por outro id ainda sem confirmação (tentativa externa
+      // ambígua) também impede outro id no automático, como faz o worker: fica `falha_preservada`.
+      const tentativaDoAvisoLogico = async (id: string): Promise<boolean> => {
+        const saida = await saidaDoAvisoLogico();
+        return Boolean(saida && !saida.entregue && saida.id !== id);
+      };
+      const substituirOuEntregue = async (id: string): Promise<DecisaoConferenciaMensagem> => {
+        const entregue = entregueId ?? (opcoes.preservarFalha ? await entregaDoAvisoLogico() : undefined);
+        if (entregue && entregue !== id) return { decisao: 'entrega_anterior', mensagemId: id, entregueId: entregue };
+        if (entregue) return { decisao: 'enviada', mensagemId: id };
+        if (antecessores.inconclusivo) return { decisao: 'falha_preservada', mensagemId: id };
+        if (opcoes.preservarFalha && await tentativaDoAvisoLogico(id)) return { decisao: 'falha_preservada', mensagemId: id };
+        return { decisao: 'substituir', mensagemId: id };
+      };
+      for (let elo = 0; elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
+        const mensagem = await repositorio.findOne({ where: { id: atualId, tenantId } });
+        if (!mensagem) {
+          // R4-691-27: original ausente pode já ter um substituto gravado.
+          const sucessor = await this.substitutoDe(repositorio, tenantId, atualId);
+          if (!sucessor) return await substituirOuEntregue(atualId);
+          atualId = sucessor;
+          continue;
+        }
+        if (opcoes.preservarFalha && !entregueId && mensagem.status === 'enviado') entregueId = atualId;
+        const payload = lerPayloadMensagem(mensagem, this.criptografia);
+        const confere = !payload.conteudoIlegivel &&
+          Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
+        let status = mensagem.status;
+        let tentouSair = Boolean(mensagem.tentativaExternaEm);
+        if (confere) {
+          if (status === 'pendente' || status === 'falhou') {
+            // R4-691-39 (rodada 23): uma entrega explícita do mesmo aviso pode ter terminado depois da busca negativa
+            // que criou este elo. No automático, a última saída do aviso lógico por outro id encerra a decisão.
+            if (opcoes.preservarFalha) {
+              const entregueLogico = await entregaDoAvisoLogico();
+              if (entregueLogico && entregueLogico !== atualId) {
+                return { decisao: 'entrega_anterior', mensagemId: atualId, entregueId: entregueLogico };
+              }
+              if (await tentativaDoAvisoLogico(atualId)) return { decisao: 'falha_preservada', mensagemId: atualId };
+            }
+            return { decisao: 'republicar', mensagemId: atualId, situacao: status };
+          }
+        } else {
+          // R4-691-47: o próprio elo já entregue prevalece; segue para `enviada` (ou para o sucessor) abaixo.
+          if (opcoes.preservarFalha && entregueId && entregueId !== atualId && mensagem.status !== 'enviado') {
+            return { decisao: 'entrega_anterior', mensagemId: atualId, entregueId };
+          }
+          // R4-691-47 (rodada 22): o elo enviado divergente também prevalece sobre a busca inconclusiva.
+          if (opcoes.preservarFalha && antecessores.inconclusivo && mensagem.status !== 'enviado') {
+            return { decisao: 'falha_preservada', mensagemId: atualId };
+          }
+          if (opcoes.preservarFalha && mensagem.status === 'pendente') {
+            const entregueLogico = await entregaDoAvisoLogico();
+            if (entregueLogico && entregueLogico !== atualId) {
+              return { decisao: 'entrega_anterior', mensagemId: atualId, entregueId: entregueLogico };
+            }
+          }
+          // R4-691-36/38: no caminho automático, mensagem que já tentou sair não é cancelada nem substituída
+          // (a falha pode ter sido ambígua no provedor); só o reprocessamento explícito cria outro aviso. A marca
+          // de tentativa externa sobrevive à supressão do worker, então vale também para o elo já cancelado.
+          const transicao = await repositorio.update(
+            opcoes.preservarFalha
+              ? { id: atualId, tenantId, status: In(['pendente']), tentativaExternaEm: IsNull() }
+              : { id: atualId, tenantId, status: In(['pendente', 'falhou']) },
+            { status: 'cancelado', erro: 'conteudo_obsoleto' }
+          );
+          if (transicao.affected) return { decisao: 'substituir', mensagemId: atualId };
+          const situacao = await repositorio.findOne({
+            select: { id: true, status: true, tentativaExternaEm: true },
+            where: { id: atualId, tenantId }
+          });
+          status = situacao?.status ?? 'cancelado';
+          tentouSair = tentouSair || Boolean(situacao?.tentativaExternaEm);
+          if (opcoes.preservarFalha && (status === 'falhou' || (tentouSair && status === 'pendente'))) {
+            return { decisao: 'falha_preservada', mensagemId: atualId };
+          }
+        }
+        if (status === 'processando') return { decisao: 'em_envio', mensagemId: atualId };
+        if (confere && status === 'enviado') return { decisao: 'enviada', mensagemId: atualId };
+        const substituto = await this.substitutoDe(repositorio, tenantId, atualId);
+        if (!substituto) {
+          if (opcoes.preservarFalha && tentouSair && status === 'cancelado') {
+            return { decisao: 'falha_preservada', mensagemId: atualId };
+          }
+          // R4-691-39: no caminho automático, o último elo já enviado (mesmo com template divergente) é o aviso
+          // lógico entregue; outro id seria um segundo aviso ao paciente. Só a ação explícita substitui.
+          if (opcoes.preservarFalha && status === 'enviado') return { decisao: 'enviada', mensagemId: atualId };
+          return opcoes.preservarFalha ? await substituirOuEntregue(atualId) : { decisao: 'substituir', mensagemId: atualId };
+        }
+        atualId = substituto;
+      }
+      // Cadeia longa demais: não cria mais um elo; o resultado fica como falha para nova conferência.
+      return { decisao: 'em_envio', mensagemId: atualId };
+    });
+  }
+
+  private async esperadoAindaVigente(
+    gerenciador: EntityManager,
+    tenantId: string,
+    esperado: Record<string, string>,
+    templateId?: string
+  ): Promise<boolean> {
+    const marca = lerAvisoConsulta(esperado);
+    if (marca) {
+      const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+        where: { id: marca.consultaId, tenantId },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!avisoConsultaVigente(consulta, consulta?.pacienteId, marca.tipo, marca.versao)) return false;
+    }
+    if (templateId) {
+      const template = await gerenciador.getRepository(TemplateMensagemOrm).findOne({
+        where: { id: templateId, tenantId },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!template || revisaoTemplateMensagem(template) !== esperado.revisaoTemplate) return false;
+    }
+    return true;
+  }
+
+  /**
+   * R4-691-39 (rodadas 22-23) / R4-691-48: saída do mesmo aviso lógico, sem depender da cadeia de substitutos.
+   * Lê a última mensagem da consulta no canal da mensagem de referência que saiu (enviada) ou pode ter saído
+   * (tentativa externa) pelas colunas indexadas e compara a chave cega (consulta, tipo e versão), com o mesmo
+   * critério do worker. Só a última conta: no A → B → A, o A volta a sair.
+   */
+  private async saidaDoAvisoLogico(
+    repositorio: Repository<MensagemNotificacaoOrm>,
+    tenantId: string,
+    mensagemId: string,
+    esperado: Record<string, string>
+  ): Promise<{ id: string; entregue: boolean } | undefined> {
+    const marca = lerAvisoConsulta(esperado);
+    if (!marca) return undefined;
+    const referencia = await repositorio.findOne({ select: { id: true, canalId: true }, where: { id: mensagemId, tenantId } });
+    if (!referencia?.canalId) return undefined;
+    const ultima = await ultimaSaidaAvisoConsulta(repositorio, {
+      tenantId, consultaId: marca.consultaId, canalId: referencia.canalId, incluirTentativas: true
+    });
+    if (!ultima || ultima.chaveAvisoLogico !== this.criptografia.gerarChaveAvisoConsulta(tenantId, marca)) return undefined;
+    return { id: ultima.id, entregue: ultima.status === 'enviado' };
+  }
+
+  /**
+   * Segue os antecessores (`chaveMensagemSubstituta`) do elo inicial e devolve o primeiro já entregue.
+   * `inconclusivo` indica que o limite acabou antes do início da cadeia: ausência de entrega não foi provada.
+   */
+  private async antecessorEntregue(
+    repositorio: Repository<MensagemNotificacaoOrm>,
+    tenantId: string,
+    mensagemId: string
+  ): Promise<{ entregueId?: string; inconclusivo: boolean }> {
+    const prefixo = chaveMensagemSubstituta('');
+    let atual = await repositorio.findOne({
+      select: { id: true, chaveIdempotencia: true },
+      where: { id: mensagemId, tenantId }
+    });
+    // R4-691-39 (rodada 21): o elo gravado no resumo ausente do histórico não prova que nada saiu antes dele.
+    if (!atual) return { inconclusivo: true };
+    for (let elo = 0; atual && elo < LIMITE_CADEIA_SUBSTITUTOS; elo += 1) {
+      if (!atual.chaveIdempotencia?.startsWith(prefixo)) return { inconclusivo: false };
+      const anteriorId = atual.chaveIdempotencia.slice(prefixo.length);
+      const anterior = await repositorio.findOne({
+        select: { id: true, status: true, chaveIdempotencia: true },
+        where: { id: anteriorId, tenantId }
+      });
+      // Antecessor que não pode ser lido também não prova ausência de entrega.
+      if (!anterior) return { inconclusivo: true };
+      if (anterior.status === 'enviado') return { entregueId: anterior.id, inconclusivo: false };
+      atual = anterior;
+    }
+    // O limite acabou com um elo que ainda aponta para um antecessor: o início da cadeia não foi lido.
+    return { inconclusivo: Boolean(atual?.chaveIdempotencia?.startsWith(prefixo)) };
+  }
+
+  private async substitutoDe(
+    repositorio: Repository<MensagemNotificacaoOrm>,
+    tenantId: string,
+    mensagemId: string
+  ): Promise<string | undefined> {
+    const substituto = await repositorio.findOne({
+      select: { id: true },
+      where: { tenantId, chaveIdempotencia: chaveMensagemSubstituta(mensagemId) }
+    });
+    return substituto?.id;
+  }
+
+  /**
+   * Publicação automática (outbox, criação de aviso, automações, lembretes, documentos). O jobId é estável por
+   * mensagem e a publicação é idempotente: job existente em qualquer estado conhecido, inclusive retido em
+   * `failed`/`completed`, não é duplicado nem reiniciado (R4-691-33). Job removido pela retenção (estado
+   * `unknown`) conta como ausente e recebe `add` pelo mesmo id (R4-691-34).
+   */
   async publicarEventoNotificacao(tenantId: string, mensagemId: string): Promise<void> {
+    await this.enfileirarNotificacao(tenantId, mensagemId, false);
+  }
+
+  /**
+   * Reprocessamento explícito (agenda e central). R4-691-32: além do que a publicação faz, um job retido em
+   * `failed`/`completed` volta para a fila com as tentativas zeradas. Só fluxos que decidiram reenviar chamam
+   * este método; o worker só reivindica mensagem `pendente`/`falhou`.
+   */
+  async retomarEventoNotificacao(
+    tenantId: string, mensagemId: string, gerenciador?: EntityManager
+  ): Promise<ResultadoRetomadaNotificacao> {
+    // R4-691-49: retomar é sempre um pedido explícito (reprocessamento da agenda ou da central). Reutilizar um id
+    // existente, inclusive o devolvido pela idempotência ao criar um substituto, também grava a autorização
+    // explícita antes de enfileirar; senão o worker trataria o envio como automático e o cancelaria. Só vale
+    // para mensagens que ainda podem sair (`pendente` ou `falhou`). Quem chama já dentro de uma transação que
+    // alterou a mensagem (central de operações) passa o gerenciador: uma transação nova esperaria o lock da linha
+    // que a própria chamada segura.
+    // Rodada 25: a conferência pode ter lido o id antes de o worker reivindicá-lo; o UPDATE espera o commit do
+    // worker e não pega nada. Nesse caso o job não é retomado e quem chama recebe o que aconteceu: `em_envio`
+    // (o worker está com a mensagem) ou `indisponivel` (ela saiu ou foi suprimida; a agenda confere de novo).
+    const marcar = async (g: EntityManager): Promise<ResultadoRetomadaNotificacao | undefined> => {
+      const repositorio = g.getRepository(MensagemNotificacaoOrm);
+      const marcada = await repositorio.update(
+        { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
+        { reenvioExplicito: true }
+      );
+      if (marcada.affected) return undefined;
+      const atual = await repositorio.findOne({ select: { id: true, status: true }, where: { id: mensagemId, tenantId } });
+      return atual?.status === 'processando' ? 'em_envio' : 'indisponivel';
+    };
+    const recusa = gerenciador ? await marcar(gerenciador) : await this.executorTenant.executar(tenantId, marcar);
+    if (recusa) return recusa;
+    await this.enfileirarNotificacao(tenantId, mensagemId, true);
+    return 'retomada';
+  }
+
+
+  /**
+   * R4-691-34: só retorna quando um estado conhecido prova que o job está na fila (ou foi retomado por outra
+   * chamada). A ausência no meio da operação volta ao `add`; se a corrida persistir, lança erro em vez de
+   * sucesso falso, e a mensagem continua reprocessável.
+   */
+  private async enfileirarNotificacao(tenantId: string, mensagemId: string, retomarEncerrado: boolean) {
     if (!redisConfigurado()) return;
 
-    await this.filaNotificacoes.add(
-      'enviar',
-      { tenantId, mensagemId },
-      {
-        jobId: `mensagem-${mensagemId}`,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-        removeOnComplete: 1000,
-        removeOnFail: 5000
+    const jobId = `mensagem-${mensagemId}`;
+    let adicionado = false;
+    let ultimoErro: unknown;
+    for (let volta = 0; volta <= LIMITE_VOLTAS_PUBLICACAO; volta++) {
+      const job = await this.filaNotificacoes.getJob(jobId);
+      const estado = job ? await job.getState() : 'unknown';
+
+      if (estado === 'unknown') {
+        if (volta === LIMITE_VOLTAS_PUBLICACAO) break;
+        await this.filaNotificacoes.add(
+          'enviar',
+          { tenantId, mensagemId },
+          {
+            jobId,
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 5000 },
+            removeOnComplete: 1000,
+            removeOnFail: 5000
+          }
+        );
+        adicionado = true;
+        continue;
       }
-    );
+      // Estado conhecido depois do add: o job está na fila (ou já foi processado por ela).
+      if (adicionado || !job) return;
+      if (estado !== 'failed' && estado !== 'completed') return;
+      if (!retomarEncerrado) return;
+
+      try {
+        await job.retry(estado, { resetAttemptsMade: true, resetAttemptsStarted: true });
+        return;
+      } catch (erro) {
+        // Ainda no mesmo estado final: a falha é real. Outro estado é reconferido na próxima volta.
+        if ((await job.getState()) === estado) throw erro;
+        ultimoErro = erro;
+      }
+    }
+    throw ultimoErro instanceof Error ? ultimoErro : new Error('Notificacao nao confirmada na fila.');
   }
 
   private mensagemPertenceAoContatoWhatsapp(mensagem: MensagemNotificacaoOrm, contatoNormalizado: string) {

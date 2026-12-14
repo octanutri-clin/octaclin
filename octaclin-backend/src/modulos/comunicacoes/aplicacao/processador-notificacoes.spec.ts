@@ -1,4 +1,6 @@
 import { ProcessadorNotificacoes } from './processador-notificacoes';
+import { versaoAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
+import { revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
@@ -20,21 +22,27 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
     chaveIdempotencia: undefined as string | undefined,
     conteudoCriptografado: undefined as Buffer | undefined,
     erro: undefined as string | undefined,
+    tentativaExternaEm: undefined as Date | undefined,
     payload: { destino: 'paciente@example.com' } as Record<string, unknown>
   };
   const canal = { id: 'canal-1', tenantId: 'tenant-1', tipo: tipoCanal, ativo: true };
   const template = { id: 'template-1', tenantId: 'tenant-1', canal: tipoCanal, aprovado,
-    codigoExterno: 'octaclin_inicial_lembrete_tarefa' };
+    codigoExterno: 'octaclin_inicial_lembrete_tarefa', conteudo: { idioma: 'pt_BR' } as Record<string, unknown> };
   const repositorioMensagens = {
     update: jest.fn(async () => ({ affected: 1 })),
     findOne: jest.fn(async () => mensagem),
-    save: jest.fn(async (entrada: Record<string, unknown>) => entrada)
+    save: jest.fn(async (entrada: Record<string, unknown>) => entrada),
+    // R4-691-39 (rodada 23): última saída do mesmo aviso por consulta e canal; vazia por padrão.
+    find: jest.fn(async (_consulta?: unknown): Promise<Record<string, unknown>[]> => [])
   };
   const repositorioCanais = {
     findOneByOrFail: jest.fn(async () => canal)
   };
   const repositorioTemplates = {
-    findOneByOrFail: jest.fn(async () => template)
+    findOneByOrFail: jest.fn(async () => template),
+    // R4-691-52: releitura depois do lock de envio do aviso.
+    findOne: jest.fn(async (consulta?: { where?: { id?: string } }): Promise<Record<string, unknown> | null> =>
+      !consulta?.where?.id || consulta.where.id === template.id ? template : null)
   };
   // Tenant sem usuario ativo: a falha de envio nao tem destinatario e o
   // publicador da Fase 210 sai antes de escrever. Quem cobre o fan-out em si e
@@ -59,7 +67,8 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
       if (entidade === PoliticaFollowupAgendaOrm) return repoPolitica;
       if (entidade === PacienteOrm) return repoPaciente;
       throw new Error(`Repositorio nao mapeado: ${entidade.name}`);
-    })
+    }),
+    query: jest.fn(async (_sql: string, _parametros?: unknown[]): Promise<unknown[]> => [])
   };
   const executorTenant = {
     executar: jest.fn((_tenantId: string, operacao: (gerenciador: unknown) => Promise<unknown>) =>
@@ -69,7 +78,9 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
   const adaptadorPlaceholder = { enviar: jest.fn() };
   const criptografia = {
     criptografar: jest.fn((valor: string) => Buffer.from(valor, 'utf8')),
-    descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8'))
+    descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8')),
+    gerarChaveAvisoConsulta: jest.fn((tenantId: string, marca: { consultaId: string; tipo: string; versao: string }) =>
+      `chave:${tenantId}:${marca.consultaId}:${marca.tipo}:${marca.versao}`)
   };
   const processador = new ProcessadorNotificacoes(
     executorTenant as never,
@@ -79,7 +90,7 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
     criptografia as never
   );
 
-  return { processador, mensagem, repositorioMensagens, adaptadorPlaceholder, consulta, ocorrencia, paciente, repoOcorrencia };
+  return { processador, mensagem, canal, repositorioMensagens, repositorioTemplates, adaptadorPlaceholder, consulta, ocorrencia, paciente, repoOcorrencia, repoConsulta, template, gerenciador };
 }
 
 describe('ProcessadorNotificacoes', () => {
@@ -279,5 +290,454 @@ describe('ProcessadorNotificacoes', () => {
     expect(mensagem.status).toBe('falhou');
     expect(mensagem.erro).toBeTruthy();
     expect(adaptadorPlaceholder.enviar).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sai pela outbox nem pelo retry', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  /** Rodada 27: a busca de explícitas é a consulta cujo filtro (objeto ou lista) pede `reenvioExplicito: true`. */
+  function ehBuscaExplicita(consulta: unknown): boolean {
+    const where = (consulta as { where?: unknown }).where;
+    return (Array.isArray(where) ? where : [where]).some((item) => (item as Record<string, unknown> | undefined)?.reenvioExplicito === true);
+  }
+
+  /** Rodada 27: simula uma página do banco (ordem por id, cursor `id > x` e/ou OFFSET) sobre o conjunto atual. */
+  function paginaSimulada<T extends { id: string }>(conjunto: T[], consulta: unknown): T[] {
+    const busca = consulta as { where: Record<string, unknown>; skip?: number; take?: number };
+    const operadores: { type?: string; value?: unknown }[] = [];
+    const coletar = (op: unknown) => {
+      const atual = op as { type?: string; value?: unknown } | undefined;
+      if (!atual || typeof atual !== 'object') return;
+      operadores.push(atual);
+      if (atual.type === 'and' && Array.isArray(atual.value)) atual.value.forEach(coletar);
+    };
+    coletar(busca.where.id);
+    const cursor = operadores.find((op) => op.type === 'moreThan')?.value as string | undefined;
+    const ordenado = [...conjunto].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .filter((linha) => cursor === undefined || linha.id > cursor);
+    const inicio = busca.skip ?? 0;
+    return ordenado.slice(inicio, inicio + (busca.take ?? ordenado.length));
+  }
+
+  function prepararAviso(tipo: 'agendamento' | 'cancelamento', status: 'pendente' | 'falhou') {
+    const email = { enviar: jest.fn(async () => ({ id: 'provedor-1' })) };
+    const contexto = criarProcessador(email);
+    const { mensagem, consulta } = contexto;
+    Object.assign(consulta, {
+      fimEm: new Date(consulta.inicioEm.getTime() + 50 * 60000),
+      timezone: 'America/Sao_Paulo',
+      modalidade: 'online',
+      linkTeleconsulta: 'https://sala.exemplo.test/sala-a',
+      titulo: 'Consulta sintetica',
+      payload: { pacienteNome: 'Paciente Sintetico' },
+      status: tipo === 'cancelamento' ? 'cancelada' : 'agendada'
+    });
+    mensagem.pacienteId = 'paciente-1';
+    mensagem.status = status;
+    mensagem.payload = { destino: 'paciente@example.com', consultaId: 'consulta-1' };
+    mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({
+      assunto: tipo === 'cancelamento' ? 'Consulta cancelada - OctaClin' : 'Consulta agendada - OctaClin',
+      avisoConsulta: tipo,
+      versaoAviso: versaoAvisoConsulta(consulta as never, tipo),
+      revisaoTemplate: revisaoTemplateMensagem(contexto.template as never)
+    }));
+    return { ...contexto, email };
+  }
+
+  it('primeiro envio via outbox: consulta remarcada depois da gravação suprime o aviso antigo', async () => {
+    const { processador, mensagem, consulta, email } = prepararAviso('agendamento', 'pendente');
+    consulta.inicioEm = new Date(consulta.inicioEm.getTime() + 2 * 3600000);
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.status).toBe('cancelado');
+    expect(mensagem.erro).toBe('conteudo_obsoleto');
+  });
+
+  it('nova tentativa de mensagem que falhou: link trocado com o mesmo horário suprime o aviso', async () => {
+    const { processador, mensagem, consulta, email } = prepararAviso('agendamento', 'falhou');
+    Object.assign(consulta, { linkTeleconsulta: 'https://sala.exemplo.test/sala-b' });
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('conteudo_obsoleto');
+  });
+
+  it('confirmação de consulta cancelada depois da gravação não sai', async () => {
+    const { processador, mensagem, consulta, email } = prepararAviso('agendamento', 'pendente');
+    consulta.status = 'cancelada';
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('conteudo_obsoleto');
+  });
+
+  it('controles: aviso vigente de agendamento e de cancelamento saem, com a consulta lida sob lock compartilhado', async () => {
+    for (const tipo of ['agendamento', 'cancelamento'] as const) {
+      const { processador, mensagem, email, repoConsulta } = prepararAviso(tipo, 'pendente');
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(repoConsulta.findOne).toHaveBeenCalledWith({
+        where: { id: 'consulta-1', tenantId: 'tenant-1' },
+        lock: { mode: 'pessimistic_read' }
+      });
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('enviado');
+    }
+  });
+
+  it('guarda da ficha continua antes da vigência', async () => {
+    const { processador, mensagem, paciente, email } = prepararAviso('agendamento', 'pendente');
+    paciente.statusCicloVida = 'DELETION_PENDING';
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('ficha_indisponivel');
+  });
+
+  it('R4-691-23: mensagem legada sem versão não sai, mesmo com horário igual e só a sala trocada', async () => {
+    const { processador, mensagem, consulta, email } = prepararAviso('agendamento', 'pendente');
+    mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({
+      assunto: 'Consulta agendada - OctaClin',
+      consultaInicioEm: consulta.inicioEm.toISOString(),
+      consultaFimEm: new Date(consulta.inicioEm.getTime() + 50 * 60000).toISOString(),
+      modalidade: 'online',
+      linkTeleconsulta: 'https://sala.exemplo.test/sala-antiga'
+    }));
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.status).toBe('cancelado');
+    expect(mensagem.erro).toBe('aviso_sem_versao');
+  });
+
+  it('R4-691-26: template alterado depois da gravação (consulta inalterada) não combina configuração nova com parâmetros antigos', async () => {
+    const { processador, mensagem, template, email } = prepararAviso('agendamento', 'pendente');
+    template.conteudo = { idioma: 'en_US', parametros: ['dataConsulta', 'nomePaciente'] };
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('template_alterado');
+  });
+
+  describe('R4-691-45: a ficha é relida depois do lock da consulta, antes do provedor', () => {
+    for (const estado of ['DELETION_PENDING', 'DELETED'] as const) {
+      it(`ficha que vai para ${estado} enquanto o worker espera a consulta: não envia`, async () => {
+        const { processador, mensagem, email, repoConsulta, paciente, consulta } = prepararAviso('agendamento', 'pendente');
+        repoConsulta.findOne.mockImplementation(async () => {
+          paciente.statusCicloVida = estado;
+          return consulta;
+        });
+        await processador.processarMensagem('tenant-1', mensagem.id);
+        expect(email.enviar).not.toHaveBeenCalled();
+        expect(mensagem.status).toBe('cancelado');
+        expect(mensagem.erro).toBe('ficha_indisponivel');
+      });
+    }
+  });
+
+  describe('R4-691-38: a tentativa externa fica registrada mesmo se uma tentativa posterior suprimir o aviso', () => {
+    it('falha do provedor marca a tentativa; o retry suprimido pelo template mantém a marca', async () => {
+      const { processador, mensagem, template, email } = prepararAviso('cancelamento', 'pendente');
+      email.enviar.mockRejectedValueOnce(new Error('resultado externo incerto'));
+      await processador.processarMensagem('tenant-1', mensagem.id, { propagarErro: false });
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('falhou');
+      expect(mensagem.tentativaExternaEm).toBeInstanceOf(Date);
+
+      template.conteudo = { idioma: 'en_US', parametros: ['dataConsulta', 'nomePaciente'] };
+      await processador.processarMensagem('tenant-1', mensagem.id, { propagarErro: false });
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('cancelado');
+      expect(mensagem.erro).toBe('template_alterado');
+      expect(mensagem.tentativaExternaEm).toBeInstanceOf(Date);
+    });
+
+    it('controle: supressão antes de qualquer envio não marca tentativa', async () => {
+      const { processador, mensagem, template, email } = prepararAviso('cancelamento', 'pendente');
+      template.conteudo = { idioma: 'en_US', parametros: ['dataConsulta', 'nomePaciente'] };
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('cancelado');
+      expect(mensagem.tentativaExternaEm ?? null).toBeNull();
+    });
+
+    it('controle: envio com sucesso também registra a tentativa', async () => {
+      const { processador, mensagem, email } = prepararAviso('cancelamento', 'pendente');
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('enviado');
+      expect(mensagem.tentativaExternaEm).toBeInstanceOf(Date);
+    });
+  });
+
+  describe('R4-691-39 (rodada 23): um aviso lógico por vez, sob lock por consulta e canal', () => {
+    /** T3 explícito com o mesmo conteúdo cifrado (mesma versão e revisão de template) da mensagem dada. */
+    const explicitoDe = (mensagem: { conteudoCriptografado?: Buffer; templateId: string; payload: Record<string, unknown> }) => ({
+      id: 'mensagem-3', chaveAvisoLogico: chaveDe(mensagem), templateId: mensagem.templateId, reenvioExplicito: true,
+      payload: { ...mensagem.payload }, conteudoCriptografado: mensagem.conteudoCriptografado
+    });
+    const chaveDe = (mensagem: { conteudoCriptografado?: Buffer }) => {
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, string>;
+      return `chave:tenant-1:consulta-1:${conteudo.avisoConsulta}:${conteudo.versaoAviso}`;
+    };
+
+    /** T3 (explícito) conclui enquanto T4 espera o lock: só fica visível depois que o lock é concedido. */
+    function corrida(chaveT3: (mensagem: { conteudoCriptografado?: Buffer }) => string) {
+      const contexto = prepararAviso('agendamento', 'pendente');
+      let lockConcedido = false;
+      contexto.gerenciador.query.mockImplementation(async (sql: string) => {
+        if (sql.includes('pg_advisory_xact_lock')) lockConcedido = true;
+        return [];
+      });
+      // Só a busca da última saída devolve T3; a busca de explícito pendente (rodada 24) não acha nada.
+      contexto.repositorioMensagens.find.mockImplementation(async (consulta: unknown) =>
+        lockConcedido && Array.isArray((consulta as { where: unknown }).where)
+          ? [{ id: 'mensagem-3', chaveAvisoLogico: chaveT3(contexto.mensagem) }] : []);
+      return contexto;
+    }
+
+    it('automático que perde a corrida para uma entrega do mesmo aviso não chama o provedor', async () => {
+      const { processador, mensagem, email, repositorioMensagens } = corrida(chaveDe);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('cancelado');
+      expect(mensagem.erro).toBe('aviso_ja_entregue');
+      expect(mensagem.tentativaExternaEm ?? null).toBeNull();
+      const [consulta] = repositorioMensagens.find.mock.calls[0] as unknown as [{ where: Record<string, unknown>[]; take: number }];
+      // Conta entrega confirmada e tentativa externa sem confirmação, exceto a própria mensagem.
+      expect(consulta.where).toHaveLength(2);
+      expect(consulta.where[0]).toEqual(expect.objectContaining({ tenantId: 'tenant-1', avisoConsultaId: 'consulta-1', canalId: 'canal-1', status: 'enviado' }));
+      expect(consulta.where[1]).toEqual(expect.objectContaining({ tenantId: 'tenant-1', avisoConsultaId: 'consulta-1', canalId: 'canal-1' }));
+      expect(consulta.take).toBe(200);
+    });
+
+    it('o lock usa só tenant, consulta e canal (nada da versão) e vem antes da leitura das outras saídas', async () => {
+      const { processador, mensagem, gerenciador, repositorioMensagens } = corrida(chaveDe);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      const lock = gerenciador.query.mock.calls.find(([sql]) => String(sql).includes('pg_advisory_xact_lock'));
+      expect(lock?.[1]).toEqual(['aviso-consulta:tenant-1:consulta-1:canal-1']);
+      expect(gerenciador.query.mock.invocationCallOrder[0]).toBeLessThan(repositorioMensagens.find.mock.invocationCallOrder[0]);
+    });
+
+    it('controle: reenvio explícito sai mesmo com entrega anterior do mesmo aviso (e também espera o lock)', async () => {
+      const { processador, mensagem, email, gerenciador } = corrida(chaveDe);
+      Object.assign(mensagem, { reenvioExplicito: true });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(gerenciador.query).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), expect.any(Array));
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('enviado');
+    });
+
+    it('controle A → B → A: a última saída é de outra versão; o aviso atual sai', async () => {
+      const { processador, mensagem, email } = corrida(() => `chave:tenant-1:consulta-1:agendamento:${'b'.repeat(64)}`);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('enviado');
+    });
+
+    it('R4-691-39 (rodada 24): automático que pega o lock antes do explícito pendente do mesmo aviso não sai', async () => {
+      const contexto = prepararAviso('agendamento', 'pendente');
+      const { processador, mensagem, email, repositorioMensagens } = contexto;
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) => {
+        const where = (consulta as { where: Record<string, unknown> | Record<string, unknown>[] }).where;
+        // Nenhuma saída ainda; só a solicitação explícita T3 pendente com a mesma chave.
+        return !Array.isArray(where) && where.reenvioExplicito === true
+          ? [{ ...explicitoDe(mensagem), status: 'pendente' }] : [];
+      });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('cancelado');
+      // R4-691-51: a explícita ainda não saiu; o motivo não diz que houve entrega.
+      expect(mensagem.erro).toBe('aviso_explicito_pendente');
+      const explicita = repositorioMensagens.find.mock.calls.map(([consulta]) => (consulta as { where: unknown }).where)
+        .find((where) => !Array.isArray(where) && (where as Record<string, unknown>).reenvioExplicito === true) as Record<string, unknown>;
+      expect(explicita).toEqual(expect.objectContaining({
+        tenantId: 'tenant-1', avisoConsultaId: 'consulta-1', canalId: 'canal-1', chaveAvisoLogico: chaveDe(mensagem)
+      }));
+      expect((explicita.status as { value: string[] }).value).toEqual(['pendente', 'processando']);
+    });
+
+    it('R4-691-51: explícito pendente com template já ultrapassado não cala o automático vigente', async () => {
+      const { processador, mensagem, email, repositorioMensagens } = prepararAviso('agendamento', 'pendente');
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, unknown>;
+      const obsoleto = { ...explicitoDe(mensagem), status: 'pendente',
+        conteudoCriptografado: Buffer.from(JSON.stringify({ ...conteudo, revisaoTemplate: 'revisao-anterior' })) };
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) =>
+        Array.isArray((consulta as { where: unknown }).where) ? [] : [obsoleto]);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(mensagem.status).toBe('enviado');
+    });
+
+    it('R4-691-51/54: explícito pendente cujo próprio template não existe mais não cala o automático', async () => {
+      const { processador, mensagem, email, repositorioMensagens } = prepararAviso('agendamento', 'pendente');
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) =>
+        Array.isArray((consulta as { where: unknown }).where) ? []
+          : [{ ...explicitoDe(mensagem), templateId: 'template-antigo', status: 'pendente' }]);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    for (const caso of ['editado', 'removido'] as const) {
+      it(`R4-691-52: template ${caso} durante a espera do lock de envio: o aviso não sai com a revisão anterior`, async () => {
+        const { processador, mensagem, email, gerenciador, repositorioTemplates, template } = prepararAviso('agendamento', 'pendente');
+        gerenciador.query.mockImplementation(async (sql: string) => {
+          if (sql.includes('pg_advisory_xact_lock')) {
+            repositorioTemplates.findOne.mockResolvedValue(
+              caso === 'removido' ? null : { ...template, conteudo: { idioma: 'en_US' } });
+          }
+          return [];
+        });
+        await processador.processarMensagem('tenant-1', mensagem.id);
+        expect(email.enviar).not.toHaveBeenCalled();
+        expect(mensagem.status).toBe('cancelado');
+        expect(mensagem.erro).toBe('template_alterado');
+      });
+    }
+
+    it('R4-691-52 (rodada 26): aprovação do WhatsApp revogada durante a espera do lock não chama o provedor', async () => {
+      const { processador, mensagem, email, canal, gerenciador, repositorioTemplates, template, adaptadorPlaceholder } = prepararAviso('agendamento', 'pendente');
+      canal.tipo = 'whatsapp';
+      gerenciador.query.mockImplementation(async (sql: string) => {
+        // Mesmo nome, código e conteúdo (mesma revisão): só a aprovação muda.
+        if (sql.includes('pg_advisory_xact_lock')) repositorioTemplates.findOne.mockResolvedValue({ ...template, aprovado: false });
+        return [];
+      });
+      // Mesma regra da checagem inicial: falha operacional (o erro sobe para o retry quando propagado).
+      await expect(processador.processarMensagem('tenant-1', mensagem.id, { propagarErro: false })).resolves.toBeUndefined();
+      expect(adaptadorPlaceholder.enviar).not.toHaveBeenCalled();
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('falhou');
+      expect(mensagem.erro).toBe('Template WhatsApp nao aprovado para envio.');
+      expect(mensagem.tentativaExternaEm).toBeUndefined();
+    });
+
+    it('R4-691-52 (rodada 26, controle): WhatsApp ainda aprovado depois do lock sai', async () => {
+      const { processador, mensagem, canal, adaptadorPlaceholder } = prepararAviso('agendamento', 'pendente');
+      canal.tipo = 'whatsapp';
+      adaptadorPlaceholder.enviar.mockResolvedValue({ id: 'provedor-1' });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(adaptadorPlaceholder.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    it('R4-691-54: explícito pendente válido com outro template (selecionado antes) também cala o automático', async () => {
+      const { processador, mensagem, email, repositorioMensagens, repositorioTemplates, template } = prepararAviso('agendamento', 'pendente');
+      const outro = { ...template, id: 'template-2', nome: 'Outro modelo' };
+      repositorioTemplates.findOne.mockImplementation(async (consulta?: { where?: { id?: string } }) =>
+        consulta?.where?.id === 'template-2' ? outro : template);
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, unknown>;
+      const t3 = { ...explicitoDe(mensagem), templateId: 'template-2', status: 'pendente',
+        conteudoCriptografado: Buffer.from(JSON.stringify({ ...conteudo, revisaoTemplate: revisaoTemplateMensagem(outro as never) })) };
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) =>
+        Array.isArray((consulta as { where: unknown }).where) ? [] : [t3]);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.erro).toBe('aviso_explicito_pendente');
+    });
+
+    it('R4-691-54: explícito válido fora da primeira página de candidatos também cala o automático', async () => {
+      const { processador, mensagem, email, repositorioMensagens } = prepararAviso('agendamento', 'pendente');
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, unknown>;
+      const obsoletos = Array.from({ length: 20 }, (_, i) => ({ ...explicitoDe(mensagem), id: `a-obsoleto-${String(i).padStart(2, '0')}`,
+        status: 'pendente', conteudoCriptografado: Buffer.from(JSON.stringify({ ...conteudo, revisaoTemplate: 'revisao-anterior' })) }));
+      const valido = { ...explicitoDe(mensagem), id: 'b-valido', status: 'pendente' };
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) =>
+        ehBuscaExplicita(consulta) ? paginaSimulada([...obsoletos, valido], consulta) : []);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.erro).toBe('aviso_explicito_pendente');
+    });
+
+    it('R4-691-54 (rodada 27): obsoleto da primeira página cancelado durante a busca não faz pular o explícito válido', async () => {
+      const { processador, mensagem, email, repositorioMensagens } = prepararAviso('agendamento', 'pendente');
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, unknown>;
+      const obsoletos = Array.from({ length: 20 }, (_, i) => ({ ...explicitoDe(mensagem), id: `a-obsoleto-${String(i).padStart(2, '0')}`,
+        status: 'pendente', conteudoCriptografado: Buffer.from(JSON.stringify({ ...conteudo, revisaoTemplate: 'revisao-anterior' })) }));
+      const valido = { ...explicitoDe(mensagem), id: 'b-valido', status: 'pendente' };
+      let conjunto = [...obsoletos, valido];
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) => {
+        if (!ehBuscaExplicita(consulta)) return [];
+        const pagina = paginaSimulada(conjunto, consulta);
+        // A conferência de outro reprocessamento (fora do advisory lock) cancela um item já lido da primeira página.
+        conjunto = conjunto.filter((linha) => linha.id !== 'a-obsoleto-00');
+        return pagina;
+      });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.erro).toBe('aviso_explicito_pendente');
+    });
+
+    it('R4-691-52 (rodada 27): aprovação do WhatsApp revogada durante a busca de explícitos não chama o provedor', async () => {
+      const { processador, mensagem, email, canal, repositorioMensagens, repositorioTemplates, template, adaptadorPlaceholder } = prepararAviso('agendamento', 'pendente');
+      canal.tipo = 'whatsapp';
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) => {
+        if (ehBuscaExplicita(consulta)) repositorioTemplates.findOne.mockResolvedValue({ ...template, aprovado: false });
+        return [];
+      });
+      await expect(processador.processarMensagem('tenant-1', mensagem.id, { propagarErro: false })).resolves.toBeUndefined();
+      expect(adaptadorPlaceholder.enviar).not.toHaveBeenCalled();
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('falhou');
+      expect(mensagem.erro).toBe('Template WhatsApp nao aprovado para envio.');
+      expect(mensagem.tentativaExternaEm).toBeUndefined();
+    });
+
+    it('R4-691-52 (rodada 27): template editado durante a busca de explícitos não sai com a revisão anterior', async () => {
+      const { processador, mensagem, email, repositorioMensagens, repositorioTemplates, template } = prepararAviso('agendamento', 'pendente');
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) => {
+        if (ehBuscaExplicita(consulta)) repositorioTemplates.findOne.mockResolvedValue({ ...template, conteudo: { idioma: 'en_US' } });
+        return [];
+      });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('cancelado');
+      expect(mensagem.erro).toBe('template_alterado');
+    });
+
+    it('R4-691-52 (controle): template igual depois do lock; o adaptador recebe o template relido', async () => {
+      const { processador, mensagem, email, repositorioTemplates, template } = prepararAviso('agendamento', 'pendente');
+      const relido = { ...template };
+      repositorioTemplates.findOne.mockResolvedValue(relido);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      const [[envio]] = email.enviar.mock.calls as unknown as [[{ template: unknown }]];
+      expect(envio.template).toBe(relido);
+    });
+
+    it('R4-691-39 (rodada 24, controle): o explícito não se cala diante de outro explícito nem do automático pendente', async () => {
+      const { processador, mensagem, email, repositorioMensagens } = prepararAviso('agendamento', 'pendente');
+      Object.assign(mensagem, { reenvioExplicito: true });
+      repositorioMensagens.find.mockResolvedValue([{ id: 'mensagem-3', chaveAvisoLogico: chaveDe(mensagem), status: 'pendente' }]);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    for (const explicito of [false, true]) {
+      for (const estado of ['DELETION_PENDING', 'DELETED']) {
+        it(`R4-691-45 (rodada 24): ficha em ${estado} durante a espera do lock de envio (${explicito ? 'explícito' : 'automático'}) não sai`, async () => {
+          const { processador, mensagem, email, gerenciador, paciente } = prepararAviso('agendamento', 'pendente');
+          Object.assign(mensagem, { reenvioExplicito: explicito });
+          gerenciador.query.mockImplementation(async (sql: string) => {
+            if (sql.includes('pg_advisory_xact_lock')) paciente.statusCicloVida = estado;
+            return [];
+          });
+          await processador.processarMensagem('tenant-1', mensagem.id);
+          expect(email.enviar).not.toHaveBeenCalled();
+          expect(mensagem.status).toBe('cancelado');
+          expect(mensagem.erro).toBe('ficha_indisponivel');
+        });
+      }
+    }
+
+    it('controle: mensagem sem marca de aviso não toma o lock nem consulta outras saídas', async () => {
+      const email = { enviar: jest.fn(async () => ({ id: 'provedor-1' })) };
+      const { processador, mensagem, gerenciador, repositorioMensagens } = criarProcessador(email);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+      expect(gerenciador.query).not.toHaveBeenCalled();
+      expect(repositorioMensagens.find).not.toHaveBeenCalled();
+    });
+  });
+
+  it('conteúdo ilegível de mensagem ligada a consulta não é enviado às cegas', async () => {
+    const { processador, mensagem, email } = prepararAviso('agendamento', 'pendente');
+    mensagem.conteudoCriptografado = Buffer.from('nao-json');
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(email.enviar).not.toHaveBeenCalled();
+    expect(mensagem.erro).toBe('conteudo_ilegivel');
   });
 });
