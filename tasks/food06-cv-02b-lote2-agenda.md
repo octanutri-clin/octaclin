@@ -380,6 +380,16 @@ cancelamento do Professional travava consulta → ficha.
       revisão gravada nela e, no WhatsApp, está aprovado), não pela igualdade com o template do automático. As
       candidatas são lidas em páginas de 20 em ordem estável (criação e id) até achar uma elegível ou acabar; a
       página pelo índice parcial foi provada no PostgreSQL 16 local (sem seq scan).
+  - **Rodada 27 (2026-12-14):**
+    - **R4-691-52 (busca):** o template do envio (revisão e aprovação) é relido só depois da deduplicação (última
+      saída e explícitas), sem o cache dos candidatos, e a ficha continua sendo a última leitura. Assim a edição,
+      remoção ou revogação feita durante a espera do lock ou durante a busca não chega ao adaptador.
+    - **R4-691-54 (cursor):** as candidatas são paginadas por cursor de id (`id > último lido`, ordem por id), não
+      por OFFSET. Uma linha já lida que sai da fila durante a busca (a conferência de outro reprocessamento não usa
+      o advisory lock) não desloca as seguintes. O id é único e exato; `criado_em` tem microssegundos que um `Date`
+      truncaria. Não há teto de páginas: a busca termina na primeira elegível ou quando acaba o conjunto, então não
+      existe resultado "inconclusivo" que autorize envio. Uma explícita marcada ou criada depois do cursor durante
+      a busca equivale a uma criada logo depois dela, e a explícita sai por desenho.
   - **R4-691-46:** a entrega anterior volta como `entrega_anterior`, com o elo atual em `mensagemId` e o
     entregue em `entregueId`. A agenda grava o elo atual em falha ("Aviso anterior já entregue; reprocesse para
     enviar de novo."), então a ação explícita confere esse id. Na gravação sob lock, a mescla não sobrescreve um

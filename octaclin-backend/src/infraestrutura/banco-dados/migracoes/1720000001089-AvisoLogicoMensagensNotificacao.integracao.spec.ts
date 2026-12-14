@@ -90,11 +90,12 @@ suite('1089 identidade indexada do aviso de consulta em PostgreSQL/RLS descartá
     const texto = JSON.stringify(plano);
     expect(texto).toContain('ix_mensagens_notificacao_aviso_consulta');
     expect(texto).not.toContain('Seq Scan');
-    // R4-691-54: a página de explícitas pendentes (mesmo formato do ORM) também vai pelo índice parcial.
+    // R4-691-54 (rodada 27): a página seguinte de explícitas pendentes, por cursor de id (mesmo formato do ORM),
+    // também vai pelo índice parcial.
     const planoExplicitas = (await runtime.query(`explain (format json) select id, payload from mensagens_notificacao
-      where tenant_id = $1 and aviso_consulta_id = $2 and canal_id = $3 and id <> $4 and reenvio_explicito = true
+      where tenant_id = $1 and aviso_consulta_id = $2 and canal_id = $3 and id <> $4 and id > $6 and reenvio_explicito = true
         and chave_aviso_logico = $5 and status in ('pendente', 'processando')
-      order by criado_em asc, id asc offset 20 limit 20`, [tenantA, consulta, canal, randomUUID(), 'chave-sintetica-1'])).rows[0]['QUERY PLAN'];
+      order by id asc limit 20`, [tenantA, consulta, canal, randomUUID(), 'chave-sintetica-1', randomUUID()])).rows[0]['QUERY PLAN'];
     expect(JSON.stringify(planoExplicitas)).toContain('ix_mensagens_notificacao_aviso_consulta');
     expect(JSON.stringify(planoExplicitas)).not.toContain('Seq Scan');
   });

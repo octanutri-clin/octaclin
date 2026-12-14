@@ -296,6 +296,30 @@ describe('ProcessadorNotificacoes', () => {
 describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sai pela outbox nem pelo retry', () => {
   afterEach(() => jest.restoreAllMocks());
 
+  /** Rodada 27: a busca de explícitas é a consulta cujo filtro (objeto ou lista) pede `reenvioExplicito: true`. */
+  function ehBuscaExplicita(consulta: unknown): boolean {
+    const where = (consulta as { where?: unknown }).where;
+    return (Array.isArray(where) ? where : [where]).some((item) => (item as Record<string, unknown> | undefined)?.reenvioExplicito === true);
+  }
+
+  /** Rodada 27: simula uma página do banco (ordem por id, cursor `id > x` e/ou OFFSET) sobre o conjunto atual. */
+  function paginaSimulada<T extends { id: string }>(conjunto: T[], consulta: unknown): T[] {
+    const busca = consulta as { where: Record<string, unknown>; skip?: number; take?: number };
+    const operadores: { type?: string; value?: unknown }[] = [];
+    const coletar = (op: unknown) => {
+      const atual = op as { type?: string; value?: unknown } | undefined;
+      if (!atual || typeof atual !== 'object') return;
+      operadores.push(atual);
+      if (atual.type === 'and' && Array.isArray(atual.value)) atual.value.forEach(coletar);
+    };
+    coletar(busca.where.id);
+    const cursor = operadores.find((op) => op.type === 'moreThan')?.value as string | undefined;
+    const ordenado = [...conjunto].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .filter((linha) => cursor === undefined || linha.id > cursor);
+    const inicio = busca.skip ?? 0;
+    return ordenado.slice(inicio, inicio + (busca.take ?? ordenado.length));
+  }
+
   function prepararAviso(tipo: 'agendamento' | 'cancelamento', status: 'pendente' | 'falhou') {
     const email = { enviar: jest.fn(async () => ({ id: 'provedor-1' })) };
     const contexto = criarProcessador(email);
@@ -609,17 +633,60 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
     it('R4-691-54: explícito válido fora da primeira página de candidatos também cala o automático', async () => {
       const { processador, mensagem, email, repositorioMensagens } = prepararAviso('agendamento', 'pendente');
       const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, unknown>;
-      const obsoletos = Array.from({ length: 20 }, (_, i) => ({ ...explicitoDe(mensagem), id: `obsoleto-${i}`, status: 'pendente',
-        conteudoCriptografado: Buffer.from(JSON.stringify({ ...conteudo, revisaoTemplate: 'revisao-anterior' })) }));
-      const valido = { ...explicitoDe(mensagem), status: 'pendente' };
+      const obsoletos = Array.from({ length: 20 }, (_, i) => ({ ...explicitoDe(mensagem), id: `a-obsoleto-${String(i).padStart(2, '0')}`,
+        status: 'pendente', conteudoCriptografado: Buffer.from(JSON.stringify({ ...conteudo, revisaoTemplate: 'revisao-anterior' })) }));
+      const valido = { ...explicitoDe(mensagem), id: 'b-valido', status: 'pendente' };
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) =>
+        ehBuscaExplicita(consulta) ? paginaSimulada([...obsoletos, valido], consulta) : []);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.erro).toBe('aviso_explicito_pendente');
+    });
+
+    it('R4-691-54 (rodada 27): obsoleto da primeira página cancelado durante a busca não faz pular o explícito válido', async () => {
+      const { processador, mensagem, email, repositorioMensagens } = prepararAviso('agendamento', 'pendente');
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, unknown>;
+      const obsoletos = Array.from({ length: 20 }, (_, i) => ({ ...explicitoDe(mensagem), id: `a-obsoleto-${String(i).padStart(2, '0')}`,
+        status: 'pendente', conteudoCriptografado: Buffer.from(JSON.stringify({ ...conteudo, revisaoTemplate: 'revisao-anterior' })) }));
+      const valido = { ...explicitoDe(mensagem), id: 'b-valido', status: 'pendente' };
+      let conjunto = [...obsoletos, valido];
       repositorioMensagens.find.mockImplementation(async (consulta: unknown) => {
-        const busca = consulta as { where: unknown; skip?: number };
-        if (Array.isArray(busca.where)) return [];
-        return (busca.skip ?? 0) === 0 ? obsoletos : (busca.skip === 20 ? [valido] : []);
+        if (!ehBuscaExplicita(consulta)) return [];
+        const pagina = paginaSimulada(conjunto, consulta);
+        // A conferência de outro reprocessamento (fora do advisory lock) cancela um item já lido da primeira página.
+        conjunto = conjunto.filter((linha) => linha.id !== 'a-obsoleto-00');
+        return pagina;
       });
       await processador.processarMensagem('tenant-1', mensagem.id);
       expect(email.enviar).not.toHaveBeenCalled();
       expect(mensagem.erro).toBe('aviso_explicito_pendente');
+    });
+
+    it('R4-691-52 (rodada 27): aprovação do WhatsApp revogada durante a busca de explícitos não chama o provedor', async () => {
+      const { processador, mensagem, email, canal, repositorioMensagens, repositorioTemplates, template, adaptadorPlaceholder } = prepararAviso('agendamento', 'pendente');
+      canal.tipo = 'whatsapp';
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) => {
+        if (ehBuscaExplicita(consulta)) repositorioTemplates.findOne.mockResolvedValue({ ...template, aprovado: false });
+        return [];
+      });
+      await expect(processador.processarMensagem('tenant-1', mensagem.id, { propagarErro: false })).resolves.toBeUndefined();
+      expect(adaptadorPlaceholder.enviar).not.toHaveBeenCalled();
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('falhou');
+      expect(mensagem.erro).toBe('Template WhatsApp nao aprovado para envio.');
+      expect(mensagem.tentativaExternaEm).toBeUndefined();
+    });
+
+    it('R4-691-52 (rodada 27): template editado durante a busca de explícitos não sai com a revisão anterior', async () => {
+      const { processador, mensagem, email, repositorioMensagens, repositorioTemplates, template } = prepararAviso('agendamento', 'pendente');
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) => {
+        if (ehBuscaExplicita(consulta)) repositorioTemplates.findOne.mockResolvedValue({ ...template, conteudo: { idioma: 'en_US' } });
+        return [];
+      });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('cancelado');
+      expect(mensagem.erro).toBe('template_alterado');
     });
 
     it('R4-691-52 (controle): template igual depois do lock; o adaptador recebe o template relido', async () => {

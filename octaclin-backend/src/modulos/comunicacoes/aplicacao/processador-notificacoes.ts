@@ -252,8 +252,8 @@ export class ProcessadorNotificacoes extends WorkerHost {
   /**
    * Guarda do aviso da agenda tomada já com o lock de envio por consulta e canal (rodadas 23 a 25). A espera do
    * lock pode durar o envio de outro aviso, então tudo o que decide a saída é relido aqui, imediatamente antes do
-   * provedor: a última saída (automático), a explícita ainda na fila (automático), o template (R4-691-52) e a
-   * ficha (R4-691-45). O template relido é o que vai ao adaptador.
+   * provedor, nesta ordem: a última saída (automático), a explícita ainda na fila (automático), o template (R4-691-52,
+   * relido depois da deduplicação) e a ficha (R4-691-45). O template relido é o que vai ao adaptador.
    */
   private async guardaAvisoConsulta(
     gerenciador: EntityManager,
@@ -272,17 +272,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
     await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
       `aviso-consulta:${tenantId}:${marca.consultaId}:${mensagem.canalId}`
     ]);
-    // R4-691-52: o template pode ter sido editado ou removido durante a espera.
     const templates = gerenciador.getRepository(TemplateMensagemOrm);
-    const templateAtual = await templates.findOne({ where: { id: mensagem.templateId, tenantId } });
-    if (!templateAtual || payload.revisaoTemplate !== revisaoTemplateMensagem(templateAtual)) {
-      return { tipo: 'suprimir', motivo: 'template_alterado' };
-    }
-    // Rodada 26: a aprovação fica fora da revisão (por desenho). Revogada durante a espera, vale a mesma regra da
-    // checagem inicial: falha operacional, sem chamar o provedor e sem marcar tentativa externa.
-    if (canal.tipo === 'whatsapp' && !templateAtual.aprovado) {
-      throw new Error('Template WhatsApp nao aprovado para envio.');
-    }
     if (!mensagem.reenvioExplicito) {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
       const chave = this.criptografia.gerarChaveAvisoConsulta(tenantId, marca);
@@ -307,13 +297,28 @@ export class ProcessadorNotificacoes extends WorkerHost {
           return false;
         }
       };
-      for (let pagina = 0; ; pagina += 1) {
-        const explicitas = await explicitosPendentesDoAviso(repositorio, { ...filtro, chaveAvisoLogico: chave }, pagina);
+      // Rodada 27: cursor pelo último id lido (não OFFSET). Uma linha já lida que sai da fila durante a busca
+      // (a conferência de outro reprocessamento não usa este lock) não desloca as seguintes para trás do cursor.
+      for (let depoisDe: string | undefined; ;) {
+        const explicitas = await explicitosPendentesDoAviso(repositorio, { ...filtro, chaveAvisoLogico: chave }, depoisDe);
         for (const explicita of explicitas) {
           if (await elegivel(explicita)) return { tipo: 'suprimir', motivo: 'aviso_explicito_pendente' };
         }
         if (explicitas.length < TAMANHO_PAGINA_EXPLICITOS) break;
+        depoisDe = explicitas[explicitas.length - 1].id;
       }
+    }
+    // R4-691-52 (rodadas 25 a 27): o template pode ter sido editado, removido ou ter a aprovação revogada durante a
+    // espera do lock ou durante a deduplicação acima; por isso é relido só depois dela, como última leitura antes da
+    // ficha e do provedor, sem reaproveitar o cache dos candidatos.
+    const templateAtual = await templates.findOne({ where: { id: mensagem.templateId, tenantId } });
+    if (!templateAtual || payload.revisaoTemplate !== revisaoTemplateMensagem(templateAtual)) {
+      return { tipo: 'suprimir', motivo: 'template_alterado' };
+    }
+    // A aprovação fica fora da revisão (por desenho). Revogada, vale a mesma regra da checagem inicial: falha
+    // operacional, sem chamar o provedor e sem marcar tentativa externa.
+    if (canal.tipo === 'whatsapp' && !templateAtual.aprovado) {
+      throw new Error('Template WhatsApp nao aprovado para envio.');
     }
     if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
       return { tipo: 'ficha_indisponivel' };

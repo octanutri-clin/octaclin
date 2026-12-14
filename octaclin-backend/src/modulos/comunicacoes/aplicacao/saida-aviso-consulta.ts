@@ -1,4 +1,4 @@
-import { In, IsNull, Not, Repository } from 'typeorm';
+import { And, In, IsNull, MoreThan, Not, Repository } from 'typeorm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 
 export interface FiltroSaidaAvisoConsulta {
@@ -61,14 +61,18 @@ export const TAMANHO_PAGINA_EXPLICITOS = 20;
 
 /**
  * R4-691-39 (rodada 24) / R4-691-51/54: uma página das solicitações explícitas do mesmo aviso lógico (mesma chave
- * cega) ainda na fila, por outro id, em ordem estável (criação e id). O automático só cede a uma que ainda sairia
- * (o worker confere o template de cada uma). Só `pendente` e `processando` contam; uma explícita `falhou` sem
- * tentativa externa não garante saída e não cala o automático.
+ * cega) ainda na fila, por outro id. O automático só cede a uma que ainda sairia (o worker confere o template de
+ * cada uma). Só `pendente` e `processando` contam; uma explícita `falhou` sem tentativa externa não garante saída e
+ * não cala o automático.
+ *
+ * Rodada 27 (R4-691-54): paginação por cursor de id (`id > depoisDe`, ordem por id), não por OFFSET. A ordem entre
+ * candidatas é irrelevante (basta uma elegível); o id é único e exato, ao contrário de `criado_em` com precisão de
+ * microssegundos que um `Date` do JS truncaria. Uma linha já lida que sai da fila não desloca as seguintes.
  */
 export async function explicitosPendentesDoAviso(
   repositorio: Repository<MensagemNotificacaoOrm>,
   filtro: { tenantId: string; consultaId: string; canalId: string; excluirId: string; chaveAvisoLogico: string },
-  pagina = 0
+  depoisDe?: string
 ): Promise<Pick<MensagemNotificacaoOrm, 'id' | 'templateId' | 'payload' | 'conteudoCriptografado'>[]> {
   return repositorio.find({
     select: { id: true, templateId: true, payload: true, conteudoCriptografado: true },
@@ -76,13 +80,12 @@ export async function explicitosPendentesDoAviso(
       tenantId: filtro.tenantId,
       avisoConsultaId: filtro.consultaId,
       canalId: filtro.canalId,
-      id: Not(filtro.excluirId),
+      id: depoisDe === undefined ? Not(filtro.excluirId) : And(Not(filtro.excluirId), MoreThan(depoisDe)),
       reenvioExplicito: true,
       chaveAvisoLogico: filtro.chaveAvisoLogico,
       status: In(['pendente', 'processando'])
     },
-    order: { criadoEm: 'ASC', id: 'ASC' },
-    skip: pagina * TAMANHO_PAGINA_EXPLICITOS,
+    order: { id: 'ASC' },
     take: TAMANHO_PAGINA_EXPLICITOS
   });
 }
