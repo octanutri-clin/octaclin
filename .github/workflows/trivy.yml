@@ -198,6 +198,27 @@ jobs:
             identidade-${{ matrix.nome }}.txt
           retention-days: 90
 
+      # Pacotes do sistema com versao corrigida ja publicada (Alpine/Debian), que se
+      # resolvem atualizando a base compartilhada do Dockerfile. PR e push: so aviso no
+      # resumo do job. Agendado e manual: reprova para o GitHub notificar. Ultimo passo,
+      # para o SARIF e o SBOM sairem mesmo quando ele reprova.
+      - name: Trivy so com versao corrigida
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: octaclin-${{ matrix.nome }}:pr50
+          scanners: vuln
+          ignore-unfixed: true
+          format: json
+          output: trivy-fixed-${{ matrix.nome }}.json
+          exit-code: "0"
+
+      - name: Verificar pacotes com versao corrigida
+        env:
+          IMAGEM: ${{ matrix.nome }}
+          FALHAR_FIXED_VERSION: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: node scripts/verificar-fixed-version-trivy.mjs --imagem "$IMAGEM" --relatorio "trivy-fixed-$IMAGEM.json"
+
   # Provenance verificavel do SBOM. Roda em job separado justamente para que
   # `id-token: write` e `attestations: write` nao alcancem o job de scan.
   # Nao roda em pull_request: PR de fork nao recebe token com essas permissoes.
