@@ -128,7 +128,8 @@ function criarServico(dados: Record<string, unknown>) {
     fila,
     repositorios,
     gerenciador,
-    criptografia
+    criptografia,
+    executorTenant
   };
 }
 
@@ -507,6 +508,36 @@ describe('ServicoComunicacoes', () => {
         expect(fila.add).not.toHaveBeenCalled();
       });
     }
+
+    it('R4-691-49: reprocessamento explícito de um id existente grava a autorização explícita antes de retomar', async () => {
+      const { servico, fila, repositorios } = comRedis();
+      fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+      await servico.retomarEventoNotificacao('tenant-1', 'mensagem-1');
+      const [criterio, valores] = (repositorios.mensagem.update as jest.Mock).mock.calls[0] as [Record<string, unknown>, Record<string, unknown>];
+      expect(criterio).toEqual(expect.objectContaining({ id: 'mensagem-1', tenantId: 'tenant-1' }));
+      expect((criterio.status as FindOperator<string[]>).value).toEqual(['pendente', 'falhou']);
+      expect(valores).toEqual({ reenvioExplicito: true });
+      expect((repositorios.mensagem.update as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(fila.getJob.mock.invocationCallOrder[0]);
+    });
+
+    it('R4-691-49: quem já está numa transação que alterou a mensagem marca nela, sem abrir outra (evita esperar o próprio lock)', async () => {
+      const { servico, fila, repositorios, executorTenant } = comRedis();
+      fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+      const update = jest.fn(async () => undefined);
+      const externo = { getRepository: jest.fn(() => ({ update })) };
+      executorTenant.executar.mockClear();
+      await servico.retomarEventoNotificacao('tenant-1', 'mensagem-1', externo as never);
+      expect(executorTenant.executar).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ id: 'mensagem-1', tenantId: 'tenant-1' }), { reenvioExplicito: true });
+    });
+
+    it('R4-691-49 (controle): publicação automática não marca reenvio explícito', async () => {
+      const { servico, fila, repositorios } = comRedis();
+      fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+      await servico.publicarEventoNotificacao('tenant-1', 'mensagem-1');
+      expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+    });
 
     it('job ainda ativo, atrasado ou aguardando: não duplica nem reinicia, com ou sem reprocessamento', async () => {
       for (const estado of ['active', 'delayed', 'waiting', 'prioritized', 'waiting-children']) {
@@ -1548,12 +1579,20 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
       )) ?? null);
     // R4-691-48: última saída do aviso por consulta e canal, pelas colunas indexadas (sem JSONB).
     (repositorios.mensagem.find as jest.Mock).mockImplementation(async (consulta: {
-      where: Record<string, unknown> | Record<string, unknown>[]; order?: Record<string, string>; take?: number
+      where: Record<string, unknown> | Record<string, unknown>[]; order?: Record<string, unknown>; take?: number
     }) => {
       const clausulas = Array.isArray(consulta.where) ? consulta.where : [consulta.where];
       const achadas = registros
         .filter((item) => clausulas.some((clausula) => Object.entries(clausula).every(([campo, valor]) => casa(item[campo], valor))))
-        .sort((a, b) => (b.criadoEm as Date).getTime() - (a.criadoEm as Date).getTime());
+        .sort((a, b) => {
+          // Ordem do ORM: tentativa externa, confirmação e criação, todas decrescentes com nulos por último.
+          for (const campo of Object.keys(consulta.order ?? { criadoEm: 'DESC' })) {
+            const va = (a[campo] as Date | undefined)?.getTime() ?? -Infinity;
+            const vb = (b[campo] as Date | undefined)?.getTime() ?? -Infinity;
+            if (va !== vb) return vb - va;
+          }
+          return 0;
+        });
       return consulta.take ? achadas.slice(0, consulta.take) : achadas;
     });
     (repositorios.mensagem.update as jest.Mock).mockImplementation(async (criterio: { id: string; status: { _value: string[] } }, valores: Record<string, unknown>) => {
@@ -1799,6 +1838,15 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
               const a2 = registro('mensagem-3', 'pendente', VERSAO_ATUAL);
               await expect(automaticoDe(montar([a1, b, a2]).servico, 'mensagem-3'))
                 .resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-3', situacao: 'pendente' });
+            });
+
+            it('R4-691-50: a última saída é a da tentativa mais recente, não a da criação mais recente', async () => {
+              // A criado antes, saiu depois (fila atrasada); B criado depois, saiu antes.
+              const a = { ...registro('mensagem-1', 'enviado', VERSAO_ATUAL), tentativaExternaEm: new Date('2026-12-12T11:00:00.000Z') };
+              const b = { ...registro('mensagem-2', 'enviado', 'b'.repeat(64)), tentativaExternaEm: new Date('2026-12-12T10:00:00.000Z') };
+              const a2 = registro('mensagem-3', 'pendente', VERSAO_ATUAL);
+              await expect(automaticoDe(montar([a, b, a2]).servico, 'mensagem-3'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-3', entregueId: 'mensagem-1' });
             });
 
             it('a busca usa as colunas indexadas e nunca o JSONB do payload', async () => {

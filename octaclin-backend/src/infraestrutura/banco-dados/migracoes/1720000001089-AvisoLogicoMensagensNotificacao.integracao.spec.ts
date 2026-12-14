@@ -32,7 +32,7 @@ suite('1089 identidade indexada do aviso de consulta em PostgreSQL/RLS descartá
   const ULTIMA_SAIDA = `select id, chave_aviso_logico, status from mensagens_notificacao
     where (tenant_id = $1 and aviso_consulta_id = $2 and canal_id = $3 and id <> $4 and status = 'enviado')
        or (tenant_id = $1 and aviso_consulta_id = $2 and canal_id = $3 and id <> $4 and tentativa_externa_em is not null)
-    order by criado_em desc, id desc limit 1`;
+    order by tentativa_externa_em desc nulls last, enviado_em desc nulls last, criado_em desc, id desc limit 1`;
 
   beforeAll(async () => {
     container = await new GenericContainer('postgres:15-alpine')

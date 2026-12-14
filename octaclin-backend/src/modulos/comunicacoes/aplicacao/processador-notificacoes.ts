@@ -24,7 +24,7 @@ import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { lerPayloadMensagem } from './cripto-conteudo-mensagem';
-import { ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
+import { explicitoPendenteDoAviso, ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
 import { EVENTO_RETORNO } from '../dominio/politica-retorno';
 import { validarOrigemLembreteAcompanhamento, OrigemLembreteAcompanhamento } from './validar-origem-lembrete-acompanhamento';
 
@@ -140,10 +140,21 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // é relida. No automático, se ela é este mesmo aviso (chave cega igual) por outro id, entregue ou com
         // tentativa externa, a mensagem é cancelada sem chamar o provedor. O reenvio explícito espera o lock mas
         // sai: foi pedido por uma pessoa.
-        if (reservaFollowup === 'legado' && await this.avisoJaSaiuPorOutraMensagem(gerenciador, tenantId, mensagem, payload)) {
+        //
+        // Rodada 24: o automático também cede a uma solicitação explícita do mesmo aviso ainda na fila (ela sai de
+        // qualquer forma). Depois do lock e das consultas de dedupe, a ficha é relida mais uma vez (explícito e
+        // automático), imediatamente antes do provedor e ainda sem lock na ficha: a espera do lock pode durar o
+        // envio de outro aviso, e a ficha pode ter entrado em eliminação nesse intervalo.
+        const guardaAviso = reservaFollowup === 'legado'
+          ? await this.guardaAvisoConsulta(gerenciador, tenantId, mensagem, payload) : 'segue';
+        if (guardaAviso === 'ja_saiu') {
           mensagem.status = 'cancelado';
           mensagem.erro = 'aviso_ja_entregue';
           await repositorioMensagens.save(mensagem);
+          return;
+        }
+        if (guardaAviso === 'ficha_indisponivel') {
+          await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
           return;
         }
         if (mensagem.chaveIdempotencia?.startsWith('plano-acompanhamento:') ||
@@ -235,22 +246,29 @@ export class ProcessadorNotificacoes extends WorkerHost {
     if (erroProcessamento && opcoes.propagarErro !== false) throw erroProcessamento;
   }
 
-  private async avisoJaSaiuPorOutraMensagem(
+  private async guardaAvisoConsulta(
     gerenciador: EntityManager,
     tenantId: string,
     mensagem: MensagemNotificacaoOrm,
     payload: Record<string, unknown>
-  ): Promise<boolean> {
+  ): Promise<'segue' | 'ja_saiu' | 'ficha_indisponivel'> {
     const marca = lerAvisoConsulta(payload);
-    if (!marca || !mensagem.canalId) return false;
+    if (!marca || !mensagem.canalId) return 'segue';
     await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
       `aviso-consulta:${tenantId}:${marca.consultaId}:${mensagem.canalId}`
     ]);
-    if (mensagem.reenvioExplicito) return false;
-    const ultima = await ultimaSaidaAvisoConsulta(gerenciador.getRepository(MensagemNotificacaoOrm), {
-      tenantId, consultaId: marca.consultaId, canalId: mensagem.canalId, excluirId: mensagem.id, incluirTentativas: true
-    });
-    return Boolean(ultima && ultima.chaveAvisoLogico === this.criptografia.gerarChaveAvisoConsulta(tenantId, marca));
+    if (!mensagem.reenvioExplicito) {
+      const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
+      const chave = this.criptografia.gerarChaveAvisoConsulta(tenantId, marca);
+      const filtro = { tenantId, consultaId: marca.consultaId, canalId: mensagem.canalId, excluirId: mensagem.id };
+      const ultima = await ultimaSaidaAvisoConsulta(repositorio, { ...filtro, incluirTentativas: true });
+      if (ultima && ultima.chaveAvisoLogico === chave) return 'ja_saiu';
+      if (await explicitoPendenteDoAviso(repositorio, { ...filtro, chaveAvisoLogico: chave })) return 'ja_saiu';
+    }
+    if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
+      return 'ficha_indisponivel';
+    }
+    return 'segue';
   }
 
   private async cancelarPorFichaIndisponivel(

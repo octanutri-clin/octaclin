@@ -327,7 +327,8 @@ function criarServico(
     servicoConexaoGoogle,
     servicoSaude,
     paciente,
-    consultas
+    consultas,
+    gerenciador
   };
 }
 
@@ -638,7 +639,7 @@ describe('ServicoOperacoes', () => {
   });
 
   it('deve reprocessar mensagem falha pela central de comunicacao', async () => {
-    const { servico, repositorios, comunicacoes } = criarServico();
+    const { servico, repositorios, comunicacoes, gerenciador } = criarServico();
 
     await servico.reprocessarFalhaComunicacao('tenant-1', 'mensagem:mensagem-email-1');
 
@@ -646,7 +647,8 @@ describe('ServicoOperacoes', () => {
       expect.objectContaining({ id: 'mensagem-email-1', status: 'pendente', erro: undefined, enviadoEm: undefined })
     );
     // R4-691-33: reprocessamento explícito retoma o job retido; a publicação automática não.
-    expect(comunicacoes.retomarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email-1');
+    // R4-691-49: a marca de reenvio explícito é gravada na mesma transação que já segura a linha.
+    expect(comunicacoes.retomarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email-1', gerenciador);
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
   });
 

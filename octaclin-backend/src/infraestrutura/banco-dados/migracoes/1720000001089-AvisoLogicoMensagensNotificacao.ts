@@ -19,7 +19,7 @@ export class AvisoLogicoMensagensNotificacao1720000001089 implements MigrationIn
       add column chave_aviso_logico varchar(64),
       add column reenvio_explicito boolean not null default false;`);
     await q.query(`create index ix_mensagens_notificacao_aviso_consulta
-      on mensagens_notificacao (tenant_id, aviso_consulta_id, canal_id, criado_em desc)
+      on mensagens_notificacao (tenant_id, aviso_consulta_id, canal_id)
       where aviso_consulta_id is not null;`);
   }
 

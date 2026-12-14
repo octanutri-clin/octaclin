@@ -328,7 +328,7 @@ cancelamento do Professional travava consulta → ficha.
     proprietário, 2026-12-14: esta PR pode trazer migration):**
     - `mensagens_notificacao` ganha `aviso_consulta_id` (id da consulta, já em claro no payload),
       `chave_aviso_logico` (índice cego HMAC de consulta, tipo e versão do aviso; a versão é hash de PII e não fica
-      em claro) e `reenvio_explicito`. Índice parcial `(tenant_id, aviso_consulta_id, canal_id, criado_em desc)`.
+      em claro) e `reenvio_explicito`. Índice parcial `(tenant_id, aviso_consulta_id, canal_id)` (rodada 24: sem `criado_em`, a ordem é pela saída).
       Aditiva; rollback recusado depois de uso. Rotação da chave do índice cego deixa linhas antigas sem
       correspondência (o aviso pode sair de novo).
     - A busca do aviso lógico (conferência e worker) lê a **última** saída da consulta no canal pelas colunas
@@ -341,6 +341,22 @@ cancelamento do Professional travava consulta → ficha.
       provedor. Automático com a mesma chave já saída por outro id: `cancelado`/`aviso_ja_entregue`, sem chamar o
       provedor. O substituto do reprocessamento explícito (`reenvio_explicito`) espera o lock e sai. O lock só é
       usado pelo worker, sempre depois do lock compartilhado da consulta: sem ciclo com remarcação/cancelamento.
+  - **Rodada 24 (2026-12-14):**
+    - **R4-691-39 (ordem inversa do lock):** o automático que pega o lock antes de uma solicitação explícita do
+      mesmo aviso (mesma chave cega, `reenvio_explicito`, `pendente`/`processando`, outro id) cede: é cancelado como
+      `aviso_ja_entregue` e a explícita sai. Explícito nunca é bloqueado (inclusive depois de entrega confirmada).
+      Uma explícita `falhou` não cala o automático (não garante saída). Limite aceito: se a explícita pendente for
+      suprimida depois pelo worker (consulta ou template mudaram), o automático cancelado é recuperado pela próxima
+      conferência automática (`substituir`).
+    - **R4-691-45 (espera do lock):** depois do advisory lock e das consultas de dedupe, a ficha é relida
+      imediatamente antes do provedor (explícito e automático), sem lock na ficha durante o HTTP. Ficha fora da
+      allowlist: `cancelado`/`ficha_indisponivel`.
+    - **R4-691-49:** `retomarEventoNotificacao` (reprocessamento explícito da agenda e da central, inclusive o id
+      devolvido pela idempotência ao criar substituto) grava `reenvio_explicito = true` em `pendente`/`falhou` antes
+      de enfileirar. A central passa a própria transação (que já segura a linha) para não esperar o próprio lock.
+    - **R4-691-50:** a última saída é ordenada por `tentativa_externa_em desc nulls last, enviado_em desc nulls
+      last, criado_em desc, id desc`. Índice da 1089 sem `criado_em` (a migration não foi aplicada nem mergeada).
+      PG16 local: a suíte de integração da 1089 passou 5/5 com a nova ordem (índice usado, sem seq scan, com RLS).
   - **R4-691-46:** a entrega anterior volta como `entrega_anterior`, com o elo atual em `mensagemId` e o
     entregue em `entregueId`. A agenda grava o elo atual em falha ("Aviso anterior já entregue; reprocesse para
     enviar de novo."), então a ação explícita confere esse id. Na gravação sob lock, a mescla não sobrescreve um

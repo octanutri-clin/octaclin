@@ -33,7 +33,7 @@ function criarProcessador(adaptadorEmail: { enviar: jest.Mock }, tipoCanal: stri
     findOne: jest.fn(async () => mensagem),
     save: jest.fn(async (entrada: Record<string, unknown>) => entrada),
     // R4-691-39 (rodada 23): última saída do mesmo aviso por consulta e canal; vazia por padrão.
-    find: jest.fn(async (): Promise<Record<string, unknown>[]> => [])
+    find: jest.fn(async (_consulta?: unknown): Promise<Record<string, unknown>[]> => [])
   };
   const repositorioCanais = {
     findOneByOrFail: jest.fn(async () => canal)
@@ -452,8 +452,10 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
         if (sql.includes('pg_advisory_xact_lock')) lockConcedido = true;
         return [];
       });
-      contexto.repositorioMensagens.find.mockImplementation(async () =>
-        lockConcedido ? [{ id: 'mensagem-3', chaveAvisoLogico: chaveT3(contexto.mensagem) }] : []);
+      // Só a busca da última saída devolve T3; a busca de explícito pendente (rodada 24) não acha nada.
+      contexto.repositorioMensagens.find.mockImplementation(async (consulta: unknown) =>
+        lockConcedido && Array.isArray((consulta as { where: unknown }).where)
+          ? [{ id: 'mensagem-3', chaveAvisoLogico: chaveT3(contexto.mensagem) }] : []);
       return contexto;
     }
 
@@ -495,6 +497,52 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
       expect(email.enviar).toHaveBeenCalledTimes(1);
       expect(mensagem.status).toBe('enviado');
     });
+
+    it('R4-691-39 (rodada 24): automático que pega o lock antes do explícito pendente do mesmo aviso não sai', async () => {
+      const contexto = prepararAviso('agendamento', 'pendente');
+      const { processador, mensagem, email, repositorioMensagens } = contexto;
+      repositorioMensagens.find.mockImplementation(async (consulta: unknown) => {
+        const where = (consulta as { where: Record<string, unknown> | Record<string, unknown>[] }).where;
+        // Nenhuma saída ainda; só a solicitação explícita T3 pendente com a mesma chave.
+        return !Array.isArray(where) && where.reenvioExplicito === true
+          ? [{ id: 'mensagem-3', chaveAvisoLogico: chaveDe(mensagem), status: 'pendente' }] : [];
+      });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('cancelado');
+      expect(mensagem.erro).toBe('aviso_ja_entregue');
+      const explicita = repositorioMensagens.find.mock.calls.map(([consulta]) => (consulta as { where: unknown }).where)
+        .find((where) => !Array.isArray(where) && (where as Record<string, unknown>).reenvioExplicito === true) as Record<string, unknown>;
+      expect(explicita).toEqual(expect.objectContaining({
+        tenantId: 'tenant-1', avisoConsultaId: 'consulta-1', canalId: 'canal-1', chaveAvisoLogico: chaveDe(mensagem)
+      }));
+      expect((explicita.status as { value: string[] }).value).toEqual(['pendente', 'processando']);
+    });
+
+    it('R4-691-39 (rodada 24, controle): o explícito não se cala diante de outro explícito nem do automático pendente', async () => {
+      const { processador, mensagem, email, repositorioMensagens } = prepararAviso('agendamento', 'pendente');
+      Object.assign(mensagem, { reenvioExplicito: true });
+      repositorioMensagens.find.mockResolvedValue([{ id: 'mensagem-3', chaveAvisoLogico: chaveDe(mensagem), status: 'pendente' }]);
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    for (const explicito of [false, true]) {
+      for (const estado of ['DELETION_PENDING', 'DELETED']) {
+        it(`R4-691-45 (rodada 24): ficha em ${estado} durante a espera do lock de envio (${explicito ? 'explícito' : 'automático'}) não sai`, async () => {
+          const { processador, mensagem, email, gerenciador, paciente } = prepararAviso('agendamento', 'pendente');
+          Object.assign(mensagem, { reenvioExplicito: explicito });
+          gerenciador.query.mockImplementation(async (sql: string) => {
+            if (sql.includes('pg_advisory_xact_lock')) paciente.statusCicloVida = estado;
+            return [];
+          });
+          await processador.processarMensagem('tenant-1', mensagem.id);
+          expect(email.enviar).not.toHaveBeenCalled();
+          expect(mensagem.status).toBe('cancelado');
+          expect(mensagem.erro).toBe('ficha_indisponivel');
+        });
+      }
+    }
 
     it('controle: mensagem sem marca de aviso não toma o lock nem consulta outras saídas', async () => {
       const email = { enviar: jest.fn(async () => ({ id: 'provedor-1' })) };

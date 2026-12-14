@@ -1125,7 +1125,19 @@ export class ServicoComunicacoes {
    * `failed`/`completed` volta para a fila com as tentativas zeradas. Só fluxos que decidiram reenviar chamam
    * este método; o worker só reivindica mensagem `pendente`/`falhou`.
    */
-  async retomarEventoNotificacao(tenantId: string, mensagemId: string): Promise<void> {
+  async retomarEventoNotificacao(tenantId: string, mensagemId: string, gerenciador?: EntityManager): Promise<void> {
+    // R4-691-49: retomar é sempre um pedido explícito (reprocessamento da agenda ou da central). Reutilizar um id
+    // existente, inclusive o devolvido pela idempotência ao criar um substituto, também grava a autorização
+    // explícita antes de enfileirar; senão o worker trataria o envio como automático e o cancelaria como
+    // `aviso_ja_entregue`. Só vale para mensagens que ainda podem sair (`pendente` ou `falhou`). Quem chama já
+    // dentro de uma transação que alterou a mensagem (central de operações) passa o gerenciador: uma transação
+    // nova esperaria o lock da linha que a própria chamada segura.
+    const marcar = (g: EntityManager) => g.getRepository(MensagemNotificacaoOrm).update(
+      { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
+      { reenvioExplicito: true }
+    );
+    if (gerenciador) await marcar(gerenciador);
+    else await this.executorTenant.executar(tenantId, marcar);
     await this.enfileirarNotificacao(tenantId, mensagemId, true);
   }
 

@@ -26,7 +26,7 @@ describe('1089 registro aditivo', () => {
     expect(up).toMatch(/add column aviso_consulta_id uuid,/);
     expect(up).toMatch(/add column chave_aviso_logico varchar\(64\),/);
     expect(up).toMatch(/add column reenvio_explicito boolean not null default false/);
-    expect(up).toMatch(/create index ix_mensagens_notificacao_aviso_consulta[\s\S]*\(tenant_id, aviso_consulta_id, canal_id, criado_em desc\)[\s\S]*where aviso_consulta_id is not null/);
+    expect(up).toMatch(/create index ix_mensagens_notificacao_aviso_consulta[\s\S]*\(tenant_id, aviso_consulta_id, canal_id\)[\s\S]*where aviso_consulta_id is not null/);
     expect(up).not.toMatch(/add column (aviso_consulta_id|chave_aviso_logico) [^,]*not null/);
 
     consultas.length = 0;
