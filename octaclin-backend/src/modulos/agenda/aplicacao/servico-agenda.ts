@@ -379,12 +379,14 @@ export class ServicoAgenda {
       return this.mapearResposta(existente);
     }
     if (contexto.reutilizada) return this.mapearResposta(contexto.consulta);
-    if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
-      return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
-    }
     const credenciais = contexto.consulta.profissionalId
       ? await this.servicoConexao.obterConexaoAtiva(tenantId, contexto.consulta.profissionalId)
       : undefined;
+    // R4-691-44: a ficha é relida depois de carregar a conexão (a busca pode durar o bastante para ela mudar) e de
+    // novo dentro do adaptador, depois do token OAuth, imediatamente antes do POST.
+    if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
+      return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
+    }
     const google = await this.googleCalendar.criarEvento({
       resumo: `Consulta OctaClin - ${contexto.pacienteNome}`,
       descricao: this.montarDescricaoEvento(contexto),
@@ -394,7 +396,8 @@ export class ServicoAgenda {
       local: contexto.consulta.local,
       emailConvidado: contexto.emailContato,
       consultaId: contexto.consulta.id,
-      credenciais
+      credenciais,
+      confirmarNoEnvio: () => this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
     });
     // CV-02a (R4-684-06, opção C): a ficha é relida antes de cada efeito externo. Se ela entrou em
     // eliminação durante a chamada ao Google, as notificações não saem e o evento recém-criado é removido.
@@ -767,7 +770,9 @@ export class ServicoAgenda {
         ? await this.googleCalendar.cancelarEvento({
             calendarId: consulta.googleCalendarId,
             eventId: consulta.googleEventId,
-            credenciais
+            credenciais,
+            // R4-691-44: reprocessar é escrita; ficha que deixou de aceitá-la durante o OAuth não chega ao DELETE.
+            decidirAvisoNoEnvio: async () => ((await podeDespachar()) ? 'notificar' : 'abortar')
           })
         : { sincronizado: false as const, motivo: 'evento_google_ausente' }
       : consulta.googleCalendarId && consulta.googleEventId
@@ -787,7 +792,8 @@ export class ServicoAgenda {
             timezone: consulta.timezone,
             local: consulta.local,
             emailConvidado: this.emailContatoPayload(consulta),
-            credenciais
+            credenciais,
+            confirmarNoEnvio: podeDespachar
           })
         : await this.googleCalendar.criarEvento({
             resumo: consulta.titulo,
@@ -803,7 +809,8 @@ export class ServicoAgenda {
             local: consulta.local,
             emailConvidado: this.emailContatoPayload(consulta),
             consultaId: consulta.id,
-            credenciais
+            credenciais,
+            confirmarNoEnvio: podeDespachar
           });
 
     const cancelamento = consulta.status === 'cancelada';
@@ -1009,7 +1016,9 @@ export class ServicoAgenda {
           timezone: consulta.timezone,
           local: consulta.local,
           emailConvidado: this.emailContatoPayload(consulta),
-          credenciais
+          credenciais,
+          // R4-691-44: releitura depois do token OAuth, imediatamente antes do PATCH.
+          confirmarNoEnvio: () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId)
         })
       : { sincronizado: false as const, motivo: 'evento_google_ausente' };
 

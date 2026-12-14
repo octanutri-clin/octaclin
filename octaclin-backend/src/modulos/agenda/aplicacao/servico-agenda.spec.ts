@@ -761,6 +761,40 @@ describe('ServicoAgenda', () => {
     );
   });
 
+  it('R4-691-44: ficha que entra em eliminação durante a busca da conexão não chega ao adaptador do Google', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, googleCalendar, servicoConexao } = criarServico({ paciente, profissional: profissionalSintetico });
+    servicoConexao.obterConexaoAtiva.mockImplementationOnce(async () => {
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return undefined;
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
+      emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
+    expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['DELETION_PENDING', false],
+    ['DELETED', false],
+    [undefined, true]
+  ] as const)('R4-691-44: criação com ficha %s durante o OAuth confirma o POST = %s', async (duranteOAuth, esperado) => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, googleCalendar } = criarServico({ paciente, profissional: profissionalSintetico });
+    let confirmou: boolean | undefined;
+    googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarNoEnvio?: () => Promise<boolean> }) => {
+      if (duranteOAuth) paciente.statusCicloVida = duranteOAuth;
+      confirmou = entrada.confirmarNoEnvio ? await entrada.confirmarNoEnvio() : undefined;
+      return confirmou === false
+        ? { sincronizado: false, motivo: 'ficha_indisponivel' }
+        : { sincronizado: true, calendarId: 'primary', eventId: 'event-1', criadoAgora: true };
+    }) as never);
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
+      emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador).catch(() => undefined);
+    expect(confirmou).toBe(esperado);
+  });
+
   it('CV-02a (R4-684-10): eliminação durante o e-mail não dispara nem publica o WhatsApp', async () => {
     const paciente = pacienteSintetico('ACTIVE');
     const { servico, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
@@ -1239,6 +1273,69 @@ describe('ServicoAgenda', () => {
         it('controles: ficha ativa avisa; ficha já em eliminação segue silenciosa', async () => {
           await expect(cancelarComTransicao('ACTIVE')).resolves.toEqual(expect.objectContaining({ decisao: 'notificar' }));
           await expect(cancelarComTransicao('DELETION_PENDING')).resolves.toEqual(expect.objectContaining({ decisao: 'silencioso' }));
+        });
+      });
+
+      describe('R4-691-44: POST e PATCH conferem a ficha depois do token OAuth', () => {
+        type Chamada = 'criarEvento' | 'atualizarEvento';
+        type Entrada = { confirmarNoEnvio?: () => Promise<boolean> };
+        function capturarConfirmacao(montado: ReturnType<typeof cenario>, chamada: Chamada, duranteOAuth?: string) {
+          const capturado: { confirmou?: boolean } = {};
+          montado.googleCalendar[chamada].mockImplementationOnce((async (entrada: Entrada) => {
+            if (duranteOAuth) montado.paciente.statusCicloVida = duranteOAuth;
+            capturado.confirmou = entrada.confirmarNoEnvio ? await entrada.confirmarNoEnvio() : undefined;
+            return capturado.confirmou === false
+              ? { sincronizado: false, motivo: 'ficha_indisponivel' }
+              : { sincronizado: true, calendarId: 'primary', eventId: 'event-1' };
+          }) as never);
+          return capturado;
+        }
+
+        it.each(['DELETION_PENDING', 'DELETED'])('remarcação: ficha em %s durante o OAuth não chega ao PATCH', async (estado) => {
+          const montado = cenario('ACTIVE');
+          const capturado = capturarConfirmacao(montado, 'atualizarEvento', estado);
+          await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador).catch(() => undefined);
+          expect(capturado.confirmou).toBe(false);
+        });
+
+        it('remarcação, controle: ficha ativa confirma o PATCH', async () => {
+          const montado = cenario('ACTIVE');
+          const capturado = capturarConfirmacao(montado, 'atualizarEvento');
+          await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', remarcacao, usuarioColaborador);
+          expect(capturado.confirmou).toBe(true);
+        });
+
+        it.each([
+          ['atualizarEvento', consultaFixture()],
+          ['criarEvento', consultaFixture({ googleCalendarId: undefined, googleEventId: undefined })]
+        ] as const)('reprocessar (%s): ficha em eliminação durante o OAuth não chega ao Google', async (chamada, consulta) => {
+          const montado = cenario('ACTIVE', consulta);
+          const capturado = capturarConfirmacao(montado, chamada, 'DELETION_PENDING');
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador).catch(() => undefined);
+          expect(capturado.confirmou).toBe(false);
+        });
+
+        it('reprocessar, controle: ficha ativa confirma', async () => {
+          const montado = cenario('ACTIVE');
+          const capturado = capturarConfirmacao(montado, 'atualizarEvento');
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(capturado.confirmou).toBe(true);
+        });
+
+        it.each([
+          ['DELETION_PENDING', 'abortar'],
+          ['DELETED', 'abortar'],
+          [undefined, 'notificar']
+        ] as const)('reprocessar cancelamento: ficha %s durante o OAuth decide %s', async (duranteOAuth, esperado) => {
+          const montado = cenario('ACTIVE', consultaFixture({ status: 'cancelada' }));
+          let decisao: string | undefined;
+          montado.googleCalendar.cancelarEvento.mockImplementationOnce((async (entrada: { decidirAvisoNoEnvio?: () => Promise<string> }) => {
+            if (duranteOAuth) montado.paciente.statusCicloVida = duranteOAuth;
+            decisao = await entrada.decidirAvisoNoEnvio?.();
+            return decisao === 'abortar' ? { sincronizado: false, motivo: 'ficha_indisponivel' } : { sincronizado: true, calendarId: 'primary', eventId: 'event-1' };
+          }) as never);
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador).catch(() => undefined);
+          expect(decisao).toBe(esperado);
         });
       });
 
