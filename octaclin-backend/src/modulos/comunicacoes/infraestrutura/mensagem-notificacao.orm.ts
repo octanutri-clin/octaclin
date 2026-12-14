@@ -56,6 +56,18 @@ export class MensagemNotificacaoOrm {
   @Column({ name: 'chave_idempotencia', type: 'varchar', length: 200, nullable: true })
   chaveIdempotencia?: string;
 
+  /** R4-691-39/48: consulta do aviso da agenda (agendamento/cancelamento); NULL nas demais mensagens. */
+  @Column({ name: 'aviso_consulta_id', type: 'uuid', nullable: true })
+  avisoConsultaId?: string | null;
+
+  /** Índice cego (HMAC) de consulta, tipo e versão do aviso; ver `gerarChaveAvisoConsulta`. */
+  @Column({ name: 'chave_aviso_logico', type: 'varchar', length: 64, nullable: true })
+  chaveAvisoLogico?: string | null;
+
+  /** Criada pelo reprocessamento explícito: o worker não a suprime por entrega anterior do mesmo aviso. */
+  @Column({ name: 'reenvio_explicito', type: 'boolean', default: false })
+  reenvioExplicito?: boolean;
+
   @Column({ name: 'enviado_em', type: 'timestamptz', nullable: true })
   enviadoEm?: Date;
 

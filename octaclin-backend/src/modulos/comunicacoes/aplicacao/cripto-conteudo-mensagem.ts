@@ -5,6 +5,7 @@ import {
   separarConteudoMensagem
 } from '../dominio/conteudo-mensagem';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
+import { CAMPOS_INTERNOS_MENSAGEM } from '../dominio/revisao-mensagem';
 
 /**
  * Duas funcoes livres em vez de um servico injetado: quem grava mensagem sao
@@ -66,6 +67,9 @@ export function comPayloadCompleto<T extends MensagemNotificacaoOrm>(
   mensagem: T,
   criptografia: CriptografiaDadosSensiveis
 ): T {
-  mensagem.payload = lerPayloadMensagem(mensagem, criptografia);
+  const payload = lerPayloadMensagem(mensagem, criptografia);
+  // R4-691-25: versão do aviso e revisão do template são marcas internas de conferência; não vão para a API.
+  for (const campo of CAMPOS_INTERNOS_MENSAGEM) delete payload[campo];
+  mensagem.payload = payload;
   return mensagem;
 }
