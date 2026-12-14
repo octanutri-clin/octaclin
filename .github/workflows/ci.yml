@@ -112,6 +112,13 @@ jobs:
       # controlador novo sem guarda passava pelo CI em silencio.
       - run: pnpm test:guardas-controladores
       - run: pnpm test:workflows-seguros
+      # Validador da documentacao canonica (fase atual do checklist/status e
+      # scripts pnpm citados nos documentos ativos). Rodava so no preflight
+      # local em PowerShell; o checklist ficou sem a Fase 321 e documentos
+      # citaram scripts inexistentes sem sinal no CI. O runner ubuntu traz pwsh.
+      - name: Validar documentacao canonica
+        shell: pwsh
+        run: ./scripts/validar-documentacao.ps1 -RepositoryRoot "$PWD"
       # Gate do PR 54: execucao dinamica so pode mirar os processos locais do
       # staging descartavel, com teto de requisicoes e evidencia sanitizada.
       - run: pnpm test:seguranca-dinamica

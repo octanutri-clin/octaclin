@@ -772,11 +772,11 @@ Evidências, limites e autoria R4 em
 ## FOOD02 — biblioteca de alimentos personalizados (T06–T08 local)
 
 Requisitos e limites: `tasks/plan-pos-320-food02.md`. Verificações feitas na
-worktree sem dados reais: em `octaclin-web`, `pnpm typecheck`,
+worktree sem dados reais: em `octaclin-web`, `pnpm --dir octaclin-web typecheck`,
 `node scripts/test-nutricao-plano.mjs`,
 `node scripts/test-planos-alimentares-bff.mjs`,
-`pnpm test:origem-backend:bff`, `node scripts/test-autorizacao-rotas.mjs`,
-`pnpm test:calculo-combinado-planos`,
+`pnpm --dir octaclin-web test:origem-backend:bff`, `node scripts/test-autorizacao-rotas.mjs`,
+`pnpm --dir octaclin-web test:calculo-combinado-planos`,
 `node scripts/test-copia-refeicoes-plano.mjs`; Playwright focado em
 `tests/visual/console-regression.spec.mjs` para FOOD02 e regressões de plano,
 com projetos desktop/mobile.
