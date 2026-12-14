@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { QueryFailedError, FindOperator } from 'typeorm';
+import { QueryFailedError, FindOperator, Not } from 'typeorm';
 import { ServicoComunicacoes } from './servico-comunicacoes';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
@@ -1501,6 +1501,48 @@ describe('ServicoComunicacoes - envio de documento clinico respeita o ciclo de v
     const { servico, repositorios } = criarServico(contexto('DELETION_PENDING'));
     await servico.dispararMensagem('tenant-1', dadosEnvio, usuarioColaborador);
     expect(repositorios.mensagem.save).toHaveBeenCalled();
+  });
+});
+
+describe('ServicoComunicacoes - aviso da agenda trava a ficha até o commit (R4-691-40)', () => {
+  const aviso = {
+    pacienteId: 'paciente-1', canalId: 'canal-1', templateId: 'template-1',
+    payload: { destino: 'sintetico@example.test', consultaId: 'consulta-1', avisoConsulta: 'agendamento', versaoAviso: 'b'.repeat(64) }
+  };
+  const contexto = (statusCicloVida: string) => ({
+    canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+    template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
+    paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida }
+  });
+
+  it.each(['DELETION_PENDING', 'DELETED'])('%s: devolve null sem gravar mensagem nem outbox', async (status) => {
+    const { servico, repositorios } = criarServico(contexto(status));
+    await expect(servico.dispararAvisoAgenda('tenant-1', aviso)).resolves.toBeNull();
+    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.outbox.save).not.toHaveBeenCalled();
+  });
+
+  it('ficha ativa: grava mensagem e outbox sob FOR SHARE da ficha, filtrando DELETED', async () => {
+    const { servico, repositorios } = criarServico(contexto('ACTIVE'));
+    const mensagem = await servico.dispararAvisoAgenda('tenant-1', aviso);
+    expect(mensagem).not.toBeNull();
+    expect(repositorios.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ statusCicloVida: Not('DELETED') }),
+      lock: { mode: 'pessimistic_read' }
+    }));
+    expect(repositorios.mensagem.save).toHaveBeenCalled();
+    expect(repositorios.outbox.save).toHaveBeenCalled();
+  });
+
+  it('reprocessamento explícito continua marcando a mensagem', async () => {
+    const { servico, repositorios } = criarServico(contexto('ACTIVE'));
+    await servico.dispararAvisoAgenda('tenant-1', aviso, { reenvioExplicito: true });
+    expect((repositorios.mensagem.save as jest.Mock).mock.calls[0][0]).toEqual(expect.objectContaining({ reenvioExplicito: true }));
+  });
+
+  it('canal inexistente continua sendo erro, não ficha indisponível', async () => {
+    const { servico } = criarServico({ ...contexto('ACTIVE'), canal: null });
+    await expect(servico.dispararAvisoAgenda('tenant-1', aviso)).rejects.toThrow('Canal de notificacao nao encontrado ou inativo.');
   });
 });
 

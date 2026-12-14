@@ -1996,13 +1996,15 @@ export class ServicoAgenda {
     if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
 
     try {
-      const mensagem = await this.comunicacoes.dispararMensagemSistema(tenantId, {
+      // R4-691-40: a gravação da mensagem e da outbox trava a ficha até o commit; ficha bloqueada devolve null.
+      const mensagem = await this.comunicacoes.dispararAvisoAgenda(tenantId, {
         pacienteId: contexto.consulta.pacienteId,
         canalId: canal.id,
         templateId: template.id,
         payload,
         ...(chaveIdempotencia ? { chaveIdempotencia } : {})
       }, ...(reenvioExplicito ? [{ reenvioExplicito: true }] : []));
+      if (!mensagem) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
       // Sem mensagemId: um resultado 'falhou' com id seria republicado pelo reprocessamento.
       if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
       // Substituto: quem chamou confere o id devolvido antes de publicar (R4-691-27).

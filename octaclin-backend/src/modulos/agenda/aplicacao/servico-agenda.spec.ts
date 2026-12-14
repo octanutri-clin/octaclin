@@ -211,7 +211,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
       ])
     ]),
     listarTemplates: jest.fn(async () => templatesIniciais.map((template) => ({ ...template }))),
-    dispararMensagemSistema: jest.fn(async (_tenantId: string, entrada: { canalId: string }) => ({
+    dispararAvisoAgenda: jest.fn(async (_tenantId: string, entrada: { canalId: string }) => ({
       id: entrada.canalId === 'canal-email' ? 'mensagem-email' : 'mensagem-whatsapp'
     })),
     publicarEventoNotificacao: jest.fn(async (..._args: unknown[]): Promise<void> => undefined),
@@ -301,7 +301,7 @@ describe('ServicoAgenda', () => {
 
     expect(resposta.id).toBe('consulta-existente');
     expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
-    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
   });
 
   it('exporta em CSV so as consultas do periodo, sem bloqueio nem detalhe do Google', async () => {
@@ -557,7 +557,7 @@ describe('ServicoAgenda', () => {
       .rejects.toBeInstanceOf(ConflictException);
     expect(repositorios.consulta.save).not.toHaveBeenCalled();
     expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
-    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     const [[{ where, lock }]] = repositorios.paciente.findOne.mock.calls as unknown as Array<[{ where: Record<string, { _type?: string; _value?: unknown }>; lock: unknown }]>;
     expect(where.statusCicloVida).toMatchObject({ _type: 'not', _value: 'DELETED' });
     expect(lock).toEqual({ mode: 'pessimistic_read' });
@@ -576,7 +576,7 @@ describe('ServicoAgenda', () => {
       expect(repositorios.recorrencia.save).not.toHaveBeenCalled();
       expect(repositorios.consulta.save).not.toHaveBeenCalled();
       expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
-      expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     }
   });
 
@@ -676,7 +676,7 @@ describe('ServicoAgenda', () => {
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
     expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
     expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
-    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
   });
 
   it('CV-02a (R4-684-06, opção C; R4-691-10): eliminação confirmada durante a chamada ao Google bloqueia notificações e remove o evento criado', async () => {
@@ -689,7 +689,7 @@ describe('ServicoAgenda', () => {
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
     expect(googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
-    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
       expect.objectContaining({ calendarId: 'primary', eventId: 'event-em-voo', notificarConvidados: false })
     );
@@ -705,7 +705,7 @@ describe('ServicoAgenda', () => {
     });
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
-    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     expect(googleCalendar.cancelarEvento).not.toHaveBeenCalled();
     expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
   });
@@ -722,8 +722,8 @@ describe('ServicoAgenda', () => {
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true, emailContato: 'sintetico@example.invalid' },
       usuarioColaborador);
-    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalled();
-    for (const chamada of comunicacoes.dispararMensagemSistema.mock.calls) {
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalled();
+    for (const chamada of comunicacoes.dispararAvisoAgenda.mock.calls) {
       const entrada = chamada[1] as unknown as { payload: Record<string, unknown> };
       expect(entrada.payload.consultaInicioEm).toBe('2026-07-22T16:00:00.000Z');
       expect(JSON.stringify(entrada.payload)).not.toContain('2026-07-22T12:00:00.000Z');
@@ -741,14 +741,14 @@ describe('ServicoAgenda', () => {
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true, emailContato: 'sintetico@example.invalid' },
       usuarioColaborador);
-    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
   });
 
   it('CV-02a (R4-684-06, opção C; R4-691-10): eliminação confirmada durante as notificações descarta o resultado e remove o evento criado', async () => {
     const paciente = pacienteSintetico('ACTIVE');
     const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
-    const disparar = comunicacoes.dispararMensagemSistema.getMockImplementation()!;
-    comunicacoes.dispararMensagemSistema.mockImplementation(async (...args: Parameters<typeof disparar>) => {
+    const disparar = comunicacoes.dispararAvisoAgenda.getMockImplementation()!;
+    comunicacoes.dispararAvisoAgenda.mockImplementation(async (...args: Parameters<typeof disparar>) => {
       paciente.statusCicloVida = 'DELETED';
       return disparar(...args);
     });
@@ -771,16 +771,16 @@ describe('ServicoAgenda', () => {
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
       emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
-    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
-    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ canalId: 'canal-email' }));
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledWith('tenant-1', expect.objectContaining({ canalId: 'canal-email' }));
     expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledTimes(1);
   });
 
   it('CV-02a (R4-684-10): eliminação entre criar e publicar a mensagem não publica', async () => {
     const paciente = pacienteSintetico('ACTIVE');
     const { servico, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
-    const disparar = comunicacoes.dispararMensagemSistema.getMockImplementation()!;
-    comunicacoes.dispararMensagemSistema.mockImplementationOnce(async (...args: Parameters<typeof disparar>) => {
+    const disparar = comunicacoes.dispararAvisoAgenda.getMockImplementation()!;
+    comunicacoes.dispararAvisoAgenda.mockImplementationOnce(async (...args: Parameters<typeof disparar>) => {
       const mensagem = await disparar(...args);
       paciente.statusCicloVida = 'DELETION_PENDING';
       return mensagem;
@@ -788,8 +788,24 @@ describe('ServicoAgenda', () => {
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
       emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
-    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledTimes(1);
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+  });
+
+  it('R4-691-40: ficha bloqueada dentro da transação de gravação vira ficha_indisponivel, sem mensagem nem publicação', async () => {
+    const { servico, repositorios, comunicacoes } = criarServico({
+      paciente: pacienteSintetico('ACTIVE'), profissional: profissionalSintetico
+    });
+    // `null` é a resposta da comunicação quando a ficha, travada em FOR SHARE, já não aceita escrita.
+    comunicacoes.dispararAvisoAgenda.mockImplementationOnce(async () => null as never);
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
+      emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
+    const chamadas = repositorios.consulta.save.mock.calls;
+    const notificacoes = (chamadas[chamadas.length - 1][0] as { notificacoes: Record<string, unknown> }).notificacoes;
+    expect(notificacoes.email).toEqual({ status: 'ignorado', motivo: 'ficha_indisponivel' });
+    expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-whatsapp');
   });
 
   it('R4-691-31: template editado antes de gravar o agendamento inicial não grava o pendente de T1', async () => {
@@ -871,7 +887,7 @@ describe('ServicoAgenda', () => {
         emailConvidado: 'ana@example.com'
       })
     );
-    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith(
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledWith(
       'tenant-1',
       expect.objectContaining({
         pacienteId: 'paciente-1',
@@ -884,7 +900,7 @@ describe('ServicoAgenda', () => {
         })
       })
     );
-    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith(
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledWith(
       'tenant-1',
       expect.objectContaining({
         canalId: 'canal-whatsapp',
@@ -955,7 +971,7 @@ describe('ServicoAgenda', () => {
       expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
       expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
       expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
-      expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
       expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
     }
 
@@ -1059,7 +1075,7 @@ describe('ServicoAgenda', () => {
       expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith({
         calendarId: 'primary', eventId: 'event-1', notificarConvidados: false, decidirAvisoNoEnvio: expect.any(Function)
       });
-      expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
       expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
       ordemDeLocks(montado);
     });
@@ -1067,7 +1083,7 @@ describe('ServicoAgenda', () => {
     it('cancelar em ficha ACTIVE continua notificando o paciente (controle)', async () => {
       const montado = cenario('ACTIVE');
       await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
-      expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalled();
+      expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalled();
     });
 
     it('cancelar: ficha que entra em eliminação depois do commit não notifica o paciente', async () => {
@@ -1077,7 +1093,7 @@ describe('ServicoAgenda', () => {
         return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' };
       });
       await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
-      expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
       expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
     });
 
@@ -1107,12 +1123,12 @@ describe('ServicoAgenda', () => {
         id: 'consulta-1',
         status: 'cancelada'
       });
-      expect(portal.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      expect(portal.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
 
       const desfecho = cenario('DELETION_PENDING');
       const consulta = await desfecho.servico.registrarDesfecho('tenant-1', 'consulta-1', { status: 'cancelada' }, usuarioColaborador);
       expect(consulta.status).toBe('cancelada');
-      expect(desfecho.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+      expect(desfecho.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     });
 
     it('cancelamento vindo do Google: aplica em DELETION_PENDING e é ignorado em DELETED', async () => {
@@ -1247,7 +1263,7 @@ describe('ServicoAgenda', () => {
           new NotFoundException('Consulta nao encontrada.')
         );
         expect(montado.repositorios.consulta.save).toHaveBeenCalledTimes(1);
-        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
       });
 
       it('R4-691-11: remarcação com ficha eliminada durante a chamada responde 404 sem gravar o resultado', async () => {
@@ -1309,7 +1325,7 @@ describe('ServicoAgenda', () => {
           return { sincronizado: true, calendarId: 'primary', eventId: 'event-novo', htmlLink: 'https://calendar.google/event', criadoAgora: true };
         });
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
         expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
         expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
         // A ficha pode voltar a aceitar escrita e outra tentativa adotar o mesmo id: sem remoção síncrona.
@@ -1344,7 +1360,7 @@ describe('ServicoAgenda', () => {
         await expect(montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)).rejects.toThrow(
           new NotFoundException('Consulta nao encontrada.')
         );
-        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
         expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
         expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
           expect.objectContaining({ calendarId: 'primary', eventId: 'event-novo', notificarConvidados: false })
@@ -1430,7 +1446,7 @@ describe('ServicoAgenda', () => {
           new NotFoundException('Consulta nao encontrada.')
         );
         expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
-        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
       });
 
       it('R4-691-09: desmarcar pelo portal com ficha DELETED depois do commit responde 404 sem chamar o Google', async () => {
@@ -1456,7 +1472,7 @@ describe('ServicoAgenda', () => {
         await expect(montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador)).rejects.toThrow(
           new NotFoundException('Consulta nao encontrada.')
         );
-        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
         expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
       });
 
@@ -1471,7 +1487,7 @@ describe('ServicoAgenda', () => {
         await expect(montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador)).resolves.toEqual(
           expect.objectContaining({ id: 'consulta-1', status: 'cancelada' })
         );
-        expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+        expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
       });
 
       describe('R4-691-14: adoção do próprio evento pela sincronização', () => {
@@ -1532,8 +1548,8 @@ describe('ServicoAgenda', () => {
             return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event' };
           });
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalled();
-          for (const chamada of montado.comunicacoes.dispararMensagemSistema.mock.calls) {
+          expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalled();
+          for (const chamada of montado.comunicacoes.dispararAvisoAgenda.mock.calls) {
             const entrada = chamada[1] as unknown as { payload: Record<string, unknown> };
             expect(entrada.payload.consultaInicioEm).toBe('2026-07-22T16:00:00.000Z');
           }
@@ -1546,13 +1562,13 @@ describe('ServicoAgenda', () => {
             return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event' };
           });
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
         });
 
         it('reprocessar sem mudança concorrente mantém o aviso (controle)', async () => {
           const montado = cenario('ACTIVE', consultaFixture({ notificacoes: falhaEmail }));
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+          const entrada = montado.comunicacoes.dispararAvisoAgenda.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
           expect(entrada.payload.consultaInicioEm).toBe('2026-07-22T12:00:00.000Z');
         });
       });
@@ -1579,8 +1595,8 @@ describe('ServicoAgenda', () => {
             revisaoTemplate: REVISAO_TEMPLATE_EMAIL
           }, 'template-email', { preservarFalha: false });
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
-          expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
-          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+          expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalledTimes(1);
+          const entrada = montado.comunicacoes.dispararAvisoAgenda.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
           expect(entrada.payload.consultaInicioEm).toBe('2026-07-22T16:00:00.000Z');
         });
 
@@ -1591,7 +1607,7 @@ describe('ServicoAgenda', () => {
           expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledTimes(2);
           expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledTimes(1);
           expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
-          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
         });
 
         it('ficha em eliminação: nem confere nem republica (guarda mantida)', async () => {
@@ -1628,7 +1644,7 @@ describe('ServicoAgenda', () => {
           const anterior = versaoAvisoConsulta(comLink('https://sala.exemplo.test/sala-a') as never, 'agendamento');
           expect(esperado.versaoAviso).toBe(versaoAvisoConsulta(montado.consulta as never, 'agendamento'));
           expect(esperado.versaoAviso).not.toBe(anterior);
-          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+          const entrada = montado.comunicacoes.dispararAvisoAgenda.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
           expect(entrada.payload).toEqual(expect.objectContaining({
             linkTeleconsulta: 'https://sala.exemplo.test/sala-b',
             avisoConsulta: 'agendamento',
@@ -1639,7 +1655,7 @@ describe('ServicoAgenda', () => {
         it('R4-691-22: aviso de cancelamento grava a versão de cancelamento, sem sala (controle)', async () => {
           const montado = cenario('ACTIVE', consultaFixture({ modalidade: 'online', linkTeleconsulta: 'https://sala.exemplo.test/sala-a' }));
           await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
-          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+          const entrada = montado.comunicacoes.dispararAvisoAgenda.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
           expect(entrada.payload.linkTeleconsulta).toBeUndefined();
           expect(entrada.payload.avisoConsulta).toBe('cancelamento');
           expect(entrada.payload.versaoAviso).toBe(versaoAvisoConsulta(montado.consulta as never, 'cancelamento'));
@@ -1651,7 +1667,7 @@ describe('ServicoAgenda', () => {
             const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
             montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-            const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { chaveIdempotencia?: string };
+            const entrada = montado.comunicacoes.dispararAvisoAgenda.mock.calls[0][1] as unknown as { chaveIdempotencia?: string };
             chaves.push(entrada.chaveIdempotencia);
           }
           // R4-691-25: a chave depende só do id substituído; nenhum hash derivado da consulta fica em claro.
@@ -1663,7 +1679,7 @@ describe('ServicoAgenda', () => {
           const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
           montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'republicar', mensagemId: 'mensagem-substituta-1' });
           const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
           expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-substituta-1');
           expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
             .toEqual({ status: 'pendente', mensagemId: 'mensagem-substituta-1' });
@@ -1673,7 +1689,7 @@ describe('ServicoAgenda', () => {
           const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
           montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-substituta-1' });
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { chaveIdempotencia?: string };
+          const entrada = montado.comunicacoes.dispararAvisoAgenda.mock.calls[0][1] as unknown as { chaveIdempotencia?: string };
           expect(entrada.chaveIdempotencia).toBe('mensagem-substituta:mensagem-substituta-1');
         });
 
@@ -1696,7 +1712,7 @@ describe('ServicoAgenda', () => {
             .mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' })
             .mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-email' });
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          const chaves = montado.comunicacoes.dispararMensagemSistema.mock.calls
+          const chaves = montado.comunicacoes.dispararAvisoAgenda.mock.calls
             .map((chamada) => (chamada[1] as unknown as { chaveIdempotencia?: string }).chaveIdempotencia);
           expect(chaves).toEqual(['mensagem-substituta:mensagem-antiga', 'mensagem-substituta:mensagem-email']);
         });
@@ -1716,7 +1732,7 @@ describe('ServicoAgenda', () => {
           const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
           montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'enviada', mensagemId: 'mensagem-antiga' });
           const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
             .toEqual({ status: 'enviado', mensagemId: 'mensagem-antiga' });
@@ -1728,7 +1744,7 @@ describe('ServicoAgenda', () => {
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           const [, , esperado] = montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls[0] as unknown as [string, string, Record<string, string>];
           expect(esperado.revisaoTemplate).toBe(REVISAO_TEMPLATE_EMAIL);
-          const entrada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+          const entrada = montado.comunicacoes.dispararAvisoAgenda.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
           expect(entrada.payload.revisaoTemplate).toBe(REVISAO_TEMPLATE_EMAIL);
         });
 
@@ -1736,7 +1752,7 @@ describe('ServicoAgenda', () => {
           const montado = cenario('ACTIVE', comLink('https://sala.exemplo.test/sala-b'));
           montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'em_envio', mensagemId: 'mensagem-antiga' });
           const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
             .toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
@@ -1764,7 +1780,7 @@ describe('ServicoAgenda', () => {
             return { decisao: 'obsoleto', mensagemId: 'mensagem-antiga' };
           });
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect(ultimoEmailGravado(montado)).toEqual(resultadoMaisNovo);
         });
@@ -1877,7 +1893,7 @@ describe('ServicoAgenda', () => {
               comFalhaFinal(montado);
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
-              expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+              expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
               // O canal fica (ou continua) em falha, reprocessável pela ação explícita; nunca "pendente" sem fila.
               const atual = ultimoGravado(montado, 'cancelamentoEmail') ?? gravado;
               expect(atual).toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
@@ -1899,7 +1915,7 @@ describe('ServicoAgenda', () => {
             await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
             expect(montado.comunicacoes.conferirMensagemParaRepublicar)
               .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: true });
-            expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+            expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
             expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
             expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
             const atual = ultimoGravado(montado, 'cancelamentoEmail') ?? { status: 'falhou', mensagemId: 'mensagem-antiga' };
@@ -1914,7 +1930,7 @@ describe('ServicoAgenda', () => {
                 : { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' }
             ));
             await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
-            expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+            expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
             expect(ultimoGravado(montado, 'cancelamentoEmail'))
               .toEqual(expect.objectContaining({ status: 'falhou', mensagemId: 'mensagem-antiga' }));
           });
@@ -1923,7 +1939,7 @@ describe('ServicoAgenda', () => {
             const montado = cenario('ACTIVE', canceladaCom({ status: 'falhou', mensagemId: 'mensagem-antiga', erro: 'falha sintetica' }));
             montado.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-            const chamada = montado.comunicacoes.dispararMensagemSistema.mock.calls[0] as unknown[];
+            const chamada = montado.comunicacoes.dispararAvisoAgenda.mock.calls[0] as unknown[];
             expect((chamada[1] as { chaveIdempotencia?: string }).chaveIdempotencia).toBe('mensagem-substituta:mensagem-antiga');
             expect(chamada[2]).toEqual({ reenvioExplicito: true });
           });
@@ -1936,7 +1952,7 @@ describe('ServicoAgenda', () => {
                 : { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' }
             ));
             await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
-            const substituto = (montado.comunicacoes.dispararMensagemSistema.mock.calls as unknown[][])
+            const substituto = (montado.comunicacoes.dispararAvisoAgenda.mock.calls as unknown[][])
               .find((chamada) => (chamada[1] as { chaveIdempotencia?: string }).chaveIdempotencia === 'mensagem-substituta:mensagem-antiga');
             expect(substituto).toBeDefined();
             expect(substituto?.[2]).toBeUndefined();
@@ -2009,7 +2025,7 @@ describe('ServicoAgenda', () => {
               expect(ultimoGravado(montado, 'cancelamentoEmail')).toEqual(
                 { status: 'falhou', mensagemId: 'mensagem-t2', erro: expect.any(String) }
               );
-              expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+              expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
               expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-t2');
             });
 
@@ -2022,7 +2038,7 @@ describe('ServicoAgenda', () => {
               expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledWith(
                 'tenant-1', 'mensagem-t2', expect.anything(), expect.anything(), { preservarFalha: false }
               );
-              expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalled();
+              expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalled();
             });
 
             it('sucessor gravado por reprocessamento concorrente durante a conferência não é sobrescrito', async () => {
@@ -2094,7 +2110,7 @@ describe('ServicoAgenda', () => {
             return undefined;
           });
           await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
-          expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalled();
+          expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalled();
           expect(ultimoGravado(montado, 'cancelamentoEmail')).toBeUndefined();
           expect(ultimoGravado(montado, 'cancelamentoWhatsapp')).toEqual({ status: 'pendente', mensagemId: 'mensagem-whatsapp' });
         });
@@ -2131,7 +2147,7 @@ describe('ServicoAgenda', () => {
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.conferirMensagemParaRepublicar)
             .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false });
-          expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith('tenant-1',
+          expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalledWith('tenant-1',
             expect.objectContaining({ chaveIdempotencia: 'mensagem-substituta:mensagem-antiga' }), { reenvioExplicito: true });
           expect(ultimoEmail(montado)).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
         });
@@ -2141,7 +2157,7 @@ describe('ServicoAgenda', () => {
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledTimes(1);
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
-          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
           expect(ultimoEmail(montado)).toEqual(pendenteT1);
         });
 
@@ -2153,7 +2169,7 @@ describe('ServicoAgenda', () => {
           expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           // R4-691-33: o reprocessamento é a intenção explícita que retoma o job retido.
           expect(montado.comunicacoes.retomarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
-          expect(montado.comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+          expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
           expect(ultimoEmail(montado)).toEqual(pendenteT1);
         });
 
@@ -2241,7 +2257,7 @@ describe('ServicoAgenda', () => {
           return undefined;
         });
         await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
-        expect(montado.comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
+        expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalledTimes(1);
       });
     });
   });
@@ -2561,7 +2577,7 @@ describe('ServicoAgenda', () => {
       'tenant-1',
       'mensagem-email-existente'
     );
-    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     expect(resposta.notificacoes.email).toEqual({
       status: 'pendente',
       mensagemId: 'mensagem-email-existente'
@@ -2615,7 +2631,7 @@ describe('ServicoAgenda', () => {
         descricao: expect.stringContaining('Sala online: https://meet.google.com/abc-defg-hij')
       })
     );
-    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith(
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledWith(
       'tenant-1',
       expect.objectContaining({
         payload: expect.objectContaining({
@@ -2828,7 +2844,7 @@ describe('ServicoAgenda', () => {
       usuarioColaborador
     );
 
-    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith(
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledWith(
       'tenant-1',
       expect.objectContaining({
         canalId: 'canal-whatsapp',
@@ -3631,8 +3647,8 @@ describe('ServicoAgenda', () => {
       usuarioColaborador
     );
 
-    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
-    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledWith(
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledWith(
       'tenant-1',
       expect.objectContaining({
         canalId: 'canal-email',
