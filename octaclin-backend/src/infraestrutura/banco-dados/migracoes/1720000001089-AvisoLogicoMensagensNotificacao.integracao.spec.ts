@@ -5,6 +5,8 @@ import { DataSource } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { AvisoLogicoMensagensNotificacao1720000001089 } from './1720000001089-AvisoLogicoMensagensNotificacao';
 import { SQL_ULTIMA_SAIDA_DE_OUTRO_AVISO } from '../../../modulos/comunicacoes/aplicacao/saida-aviso-consulta';
+import { SEM_EVIDENCIA_DE_PROVEDOR } from '../../../modulos/comunicacoes/aplicacao/evidencia-provedor';
+import { MensagemNotificacaoOrm } from '../../../modulos/comunicacoes/infraestrutura/mensagem-notificacao.orm';
 
 // Somente PostgreSQL 15 descartável, credenciais e dados sintéticos; nenhuma URL externa.
 const suite = process.env.RLS_TESTCONTAINERS === 'true' ? describe : describe.skip;
@@ -208,6 +210,50 @@ suite('1089 identidade indexada do aviso de consulta em PostgreSQL/RLS descartá
       const plano = (await runtime.query(`explain (format json) ${SQL_ULTIMA_SAIDA_DE_OUTRO_AVISO}`, [tenantA, consulta, canal, 'chave-a'])).rows[0]['QUERY PLAN'];
       expect(JSON.stringify(plano)).toContain('ix_mensagens_notificacao_aviso_consulta');
       expect(JSON.stringify(plano)).not.toContain('Seq Scan');
+    });
+  });
+
+  describe('R4-703-12/13: reivindicação de falha sem evidência de provedor (UPDATE real do worker, ORM e RLS)', () => {
+    let ds: DataSource;
+    beforeAll(async () => {
+      // Coluna do webhook (existe no schema real; o schema mínimo desta suíte não a tinha).
+      await owner.query('alter table mensagens_notificacao add column if not exists status_entrega_whatsapp varchar(20)');
+      ds = new DataSource({ type: 'postgres', ...conn, username: 'app_runtime', password: 'runtime-synthetic', entities: [MensagemNotificacaoOrm], synchronize: false, logging: false });
+      await ds.initialize();
+    });
+    afterAll(async () => { await ds?.destroy(); });
+
+    async function reivindicar(tenantDaSessao: string, tenantFiltro: string, id: string): Promise<number> {
+      const q = ds.createQueryRunner();
+      try {
+        await q.startTransaction();
+        await q.query("select set_config('app.tenant_id',$1,true)", [tenantDaSessao]);
+        const resultado = await q.manager.getRepository(MensagemNotificacaoOrm).update(
+          { id, tenantId: tenantFiltro, status: 'falhou', ...SEM_EVIDENCIA_DE_PROVEDOR }, { status: 'processando' }
+        );
+        await q.rollbackTransaction();
+        return resultado.affected ?? 0;
+      } finally { await q.release(); }
+    }
+
+    it('só a falha sem marca e sem rastro do provedor é reivindicada; outro tenant não', async () => {
+      const casos: Array<[string, string, boolean]> = [
+        ['sem rastro', `null, null, null, '{}'`, true],
+        ['marca de tentativa', `now(), null, null, '{}'`, false],
+        ['enviado_em', `null, now(), null, '{}'`, false],
+        ['status de entrega', `null, null, 'failed', '{}'`, false],
+        ['resultadoEnvio', `null, null, null, '{"resultadoEnvio":{"idExterno":"wamid.sintetico"}}'`, false],
+        ['idExterno', `null, null, null, '{"idExterno":"wamid.sintetico"}'`, false]
+      ];
+      for (const [descricao, valores, esperado] of casos) {
+        const id = randomUUID();
+        await owner.query(`insert into mensagens_notificacao(id,tenant_id,canal_id,status,tentativa_externa_em,enviado_em,status_entrega_whatsapp,payload)
+          values($1,$2,$3,'falhou',${valores})`, [id, tenantA, canal]);
+        expect([descricao, await reivindicar(tenantA, tenantA, id)]).toEqual([descricao, esperado ? 1 : 0]);
+      }
+      const alheia = randomUUID();
+      await owner.query(`insert into mensagens_notificacao(id,tenant_id,canal_id,status) values($1,$2,$3,'falhou')`, [alheia, tenantB, canal]);
+      expect(await reivindicar(tenantA, tenantB, alheia)).toBe(0);
     });
   });
 

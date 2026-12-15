@@ -1,7 +1,8 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Job } from 'bullmq';
-import { EntityManager, In, IsNull, MoreThanOrEqual } from 'typeorm';
+import { EntityManager, In, MoreThanOrEqual } from 'typeorm';
+import { SEM_EVIDENCIA_DE_PROVEDOR } from './evidencia-provedor';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OPCOES_WORKER_BULLMQ } from '../../../infraestrutura/processamento/opcoes-worker-bullmq';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -96,7 +97,10 @@ export class ProcessadorNotificacoes extends WorkerHost {
         const reivindicacao = opcoes.falhaExigeAutorizacao
           ? (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'pendente' }, { status: 'processando' })).affected ||
             (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', reenvioExplicito: true }, { status: 'processando' })).affected ||
-            (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', tentativaExternaEm: IsNull() }, { status: 'processando' })).affected
+            (await repositorioMensagens.update(
+              { id: mensagemId, tenantId, status: 'falhou', ...SEM_EVIDENCIA_DE_PROVEDOR },
+              { status: 'processando' }
+            )).affected
           : (await repositorioMensagens.update(
             { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
             { status: 'processando' }

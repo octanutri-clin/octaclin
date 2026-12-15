@@ -217,6 +217,11 @@ describe('ProcessadorNotificacoes', () => {
           const operador = valor as { _type?: string; _value?: unknown[] } | undefined;
           if (operador && typeof operador === 'object' && operador._type === 'in') return (operador._value ?? []).includes(linha[campo]);
           if (operador && typeof operador === 'object' && operador._type === 'isNull') return linha[campo] == null;
+          // Raw do payload: espelha o SQL (sem resultadoEnvio e sem idExterno); o SQL real é provado no PostgreSQL.
+          if (operador && typeof operador === 'object' && operador._type === 'raw' && campo === 'payload') {
+            const payload = (linha.payload ?? {}) as Record<string, unknown>;
+            return payload.resultadoEnvio == null && payload.idExterno == null;
+          }
           return linha[campo] === valor;
         });
         return { affected: confere ? 1 : 0 };
@@ -250,6 +255,21 @@ describe('ProcessadorNotificacoes', () => {
       await processador.process(job(0));
       expect(email.enviar).toHaveBeenCalledTimes(1);
     });
+
+    for (const [descricao, evidencia] of [
+      ['enviado_em', { enviadoEm: new Date('2026-01-10T10:00:00.000Z') }],
+      ['status de entrega do provedor', { statusEntregaWhatsapp: 'failed' }],
+      ['id externo no resultado do envio', { payload: { destino: 'paciente@example.com', resultadoEnvio: { idExterno: 'wamid.sintetico' } } }],
+      ['id externo no payload', { payload: { destino: 'paciente@example.com', idExterno: 'wamid.sintetico' } }]
+    ] as const) {
+      it(`R4-703-13: falhou legado sem marca, mas com ${descricao}, não sai sem autorização`, async () => {
+        const { processador, email, mensagem } = preparar('falhou');
+        Object.assign(mensagem, evidencia);
+        await processador.process(job(0));
+        expect(email.enviar).not.toHaveBeenCalled();
+        expect(mensagem.status).toBe('falhou');
+      });
+    }
 
     it('R4-703-12: fallback direto da outbox falha antes do provedor; o job novo, com o Redis de volta, continua', async () => {
       const { processador, email, mensagem, gerenciador } = preparar('pendente');

@@ -115,9 +115,13 @@ sobre o paciente e idempotência. Sem migration.
   antes do provedor. O worker, na primeira execução do job, passa a reivindicar `falhou` em três casos, cada um
   por UPDATE condicional: `pendente`; `falhou` com `reenvioExplicito`; `falhou` com `tentativa_externa_em` nula
   (nenhuma tentativa chegou ao provedor). A falha com tentativa externa registrada continua exigindo autorização.
+- R4-703-13 (reconferência em `182cd361`, aprovada): linha legada, anterior à marca, pode ter `falhou` com a marca
+  nula e rastro do provedor (o webhook grava `falhou` sem tocar na marca). O terceiro UPDATE passa a exigir também
+  `enviado_em` nulo, `status_entrega_whatsapp` nulo e `payload` sem `resultadoEnvio` e sem `idExterno`
+  (`SEM_EVIDENCIA_DE_PROVEDOR`, em `evidencia-provedor.ts`). Com qualquer rastro, a falha exige reenvio explícito.
 - Limite pré-existente: `tentativa_externa_em` é gravada junto com o resultado, na mesma transação do envio. Se o
   processo morre durante a chamada ao provedor, a transação é desfeita e a marca não fica; esse caso já se
-  comportava assim antes desta PR (R4-691-38). Linhas antigas sem a marca também contam como "antes do provedor".
+  comportava assim antes desta PR (R4-691-38). Linhas antigas sem a marca e sem nenhum desses rastros também contam como "antes do provedor".
 
 `servico-agenda.spec.ts`, bloco "R4-691-42". RED na base, com a fixture corrigida, depois GREEN:
 - criação que termina depois de um cancelamento preserva `cancelamentoEmail` e `cancelamentoWhatsapp`, e atualiza
@@ -146,6 +150,9 @@ sobre o paciente e idempotência. Sem migration.
   `attemptsMade` 1 e fila vazia (a mutação que ignora o prazo faz esse teste falhar); no worker, `falhou` sem
   reenvio explícito e `attemptsMade` 0 não sai, com autorização sai, `attemptsMade` 1 continua e `pendente` sai;
 - R4-703-11: mensagem `cancelado` na releitura mantém a falha gravada;
+- R4-703-13: `falhou` legado sem marca, mas com `enviado_em`, status de entrega, `resultadoEnvio` ou `idExterno`, não
+  sai sem autorização (worker); o UPDATE real do ORM, no PostgreSQL com RLS (suíte `1089`), só reivindica a linha sem
+  rastro e não atravessa tenant;
 - R4-703-12: `falhou` sem tentativa externa e `attemptsMade` 0 sai; fallback direto da outbox que falha antes do
   provedor seguido de job novo sai; `falhou` com tentativa externa e sem autorização continua não saindo;
 - os testes antigos que fixavam "pendente vigente não é republicado no explícito" passaram a esperar a
