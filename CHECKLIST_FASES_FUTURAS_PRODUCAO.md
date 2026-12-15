@@ -5,7 +5,8 @@
 precedem a API de detalhe M02; [evidências e limites](tasks/food06-consolidacao.md).
 As descrições de PRs separadas abaixo são o histórico da construção incremental.
 
-Atualizado em 2026-10-31 durante FOOD06. A Fase 320 continua NO-GO para ingestão TBCA; manter TACO, USDA e IBGE.
+Atualizado em 2026-12-14 durante FOOD06. A Fase 321 (em andamento) é a frente FOOD06; a Fase 320
+continua NO-GO para ingestão TBCA; manter TACO, USDA e IBGE.
 
 ## Estado vigente reconciliado em 2026-10-31
 
@@ -4678,6 +4679,11 @@ auditoria estão ordenados na seção 15 de
   haver autorização de direitos. Nenhum registro foi importado; catálogo permanece
   TACO/USDA/IBGE. Reabrir somente após autorização escrita e revisão de direitos.
   Handoff formal e primeira atividade pós-320 (FND02/Onda 0) reunidos nesta PR.
+- [~] Fase 321 - frente FOOD06 (restrições clínicas, cenários M12 e ciclo de vida
+  da ficha), registrada como fase canônica em 2026-12-14. O trabalho segue por
+  frentes nomeadas (P1–P4, M12, CV-02, R4-691), não por novas fases numeradas;
+  estado vigente em `STATUS_ATUAL_PROJETO.md`. Flags desligadas; ativação
+  bloqueada por ATV-1..9; sem migration externa, deploy ou ativação por esta fase.
 
 ### Ondas pós-320 — reconciliação de 2026-10-15
 
