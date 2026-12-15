@@ -88,7 +88,7 @@ describe('ServicoGoogleCalendar', () => {
           attendees: [{ email: 'ana@example.com' }],
           start: { dateTime: '2026-07-22T12:00:00.000Z', timeZone: 'America/Sao_Paulo' },
           end: { dateTime: '2026-07-22T13:00:00.000Z', timeZone: 'America/Sao_Paulo' },
-          extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
+          extendedProperties: { private: { octaclinConsultaId: 'consulta-1', octaclinInicioEm: '2026-07-22T12:00:00.000Z', octaclinFimEm: '2026-07-22T13:00:00.000Z' } }
         })
       })
     );
@@ -232,7 +232,7 @@ describe('ServicoGoogleCalendar', () => {
           attendees: [{ email: 'ana@example.com' }],
           start: { dateTime: '2026-07-23T14:00:00.000Z', timeZone: 'America/Sao_Paulo' },
           end: { dateTime: '2026-07-23T14:45:00.000Z', timeZone: 'America/Sao_Paulo' },
-          extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
+          extendedProperties: { private: { octaclinConsultaId: 'consulta-1', octaclinInicioEm: '2026-07-23T14:00:00.000Z', octaclinFimEm: '2026-07-23T14:45:00.000Z' } }
         })
       })
     );
@@ -622,5 +622,117 @@ describe('ServicoGoogleCalendar', () => {
 
     expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 503') });
     expect('erro' in resultado ? resultado.erro : '').not.toContain('segredo-sintetico-do-provider');
+  });
+
+  describe('R4-691-43: PATCH condicional à versão do evento e à vigência do estado local', () => {
+    const entrada = {
+      calendarId: 'primary', eventId: 'event-1', consultaId: 'consulta-1', resumo: 'Consulta sintetica',
+      descricao: 'Sintetico', inicioEm: new Date('2026-07-22T16:00:00.000Z'), fimEm: new Date('2026-07-22T17:00:00.000Z'),
+      timezone: 'America/Sao_Paulo', credenciais: { clientId: 'c', clientSecret: 's', refreshToken: 'r', calendarId: 'primary' }
+    };
+    type Requisicao = { metodo: string; url: string; ifMatch?: string; corpo?: Record<string, unknown> };
+
+    function googleFalso(respostasPatch: number[]) {
+      const requisicoes: Requisicao[] = [];
+      let versao = 0;
+      global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+        const metodo = init?.method ?? 'GET';
+        const cabecalhos = (init?.headers ?? {}) as Record<string, string>;
+        requisicoes.push({
+          metodo, url: String(url), ifMatch: cabecalhos['If-Match'],
+          corpo: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+        });
+        if (String(url).includes('/token')) return new Response(JSON.stringify({ access_token: 'token-1' }), { status: 200 });
+        if (metodo === 'GET') {
+          versao += 1;
+          return new Response(JSON.stringify({ id: 'event-1', etag: `"v${versao}"` }), { status: 200 });
+        }
+        const status = respostasPatch.shift() ?? 200;
+        return new Response(JSON.stringify(status === 200 ? { id: 'event-1', etag: '"final"' } : { error: { message: 'x' } }), { status });
+      }) as unknown as typeof fetch;
+      return requisicoes;
+    }
+
+    it('lê a versão do evento, confere a vigência depois e envia o PATCH com If-Match', async () => {
+      const requisicoes = googleFalso([200]);
+      const ordem: string[] = [];
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({
+        ...entrada,
+        confirmarNoEnvio: async () => { ordem.push(`ficha@${requisicoes.length}`); return true; },
+        confirmarVigencia: async () => { ordem.push(`vigencia@${requisicoes.length}`); return true; }
+      });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH']);
+      expect(ordem).toEqual(['ficha@2', 'vigencia@2']);
+      expect(requisicoes[2].ifMatch).toBe('"v1"');
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: true, eventId: 'event-1' }));
+    });
+
+    it('412: relê a versão, reconfere a vigência e repete com a versão nova', async () => {
+      const requisicoes = googleFalso([412, 200]);
+      const confirmarVigencia = jest.fn(async () => true);
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET', 'PATCH']);
+      expect(requisicoes.filter((r) => r.metodo === 'PATCH').map((r) => r.ifMatch)).toEqual(['"v1"', '"v2"']);
+      expect(confirmarVigencia).toHaveBeenCalledTimes(2);
+      expect(resultado.sincronizado).toBe(true);
+    });
+
+    it('412 depois de uma remarcação local mais nova: não repete e não escreve o horário velho', async () => {
+      const requisicoes = googleFalso([412]);
+      const confirmarVigencia = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET']);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
+    });
+
+    it('estado local já superado antes do primeiro PATCH: nada é escrito', async () => {
+      const requisicoes = googleFalso([]);
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => false });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET']);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
+    });
+
+    it('412 persistente: desiste depois de 3 tentativas com falha sanitizada', async () => {
+      const requisicoes = googleFalso([412, 412, 412, 412]);
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => true });
+      expect(requisicoes.filter((r) => r.metodo === 'PATCH')).toHaveLength(3);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 412') });
+    });
+
+    it('o corpo grava em extendedProperties.private o horário escrito pelo OctaClin (POST e PATCH)', async () => {
+      const requisicoes = googleFalso([200]);
+      await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => true });
+      await new ServicoGoogleCalendar().criarEvento({ ...entrada });
+      const corpos = requisicoes.filter((r) => r.metodo !== 'GET' && !r.url.includes('/token')).map((r) => r.corpo);
+      for (const corpo of corpos) {
+        expect(corpo?.extendedProperties).toEqual({
+          private: {
+            octaclinConsultaId: 'consulta-1',
+            octaclinInicioEm: '2026-07-22T16:00:00.000Z',
+            octaclinFimEm: '2026-07-22T17:00:00.000Z'
+          }
+        });
+      }
+    });
+
+    it('listarEventosAlterados devolve o horário marcado pelo OctaClin junto do horário atual do evento', async () => {
+      global.fetch = jest.fn(async (url: string) => {
+        if (String(url).includes('/token')) return new Response(JSON.stringify({ access_token: 't' }), { status: 200 });
+        return new Response(JSON.stringify({
+          nextSyncToken: 'sync-2',
+          items: [{
+            id: 'event-1', status: 'confirmed',
+            start: { dateTime: '2026-07-22T16:00:00.000Z' }, end: { dateTime: '2026-07-22T17:00:00.000Z' },
+            extendedProperties: { private: {
+              octaclinConsultaId: 'consulta-1', octaclinInicioEm: '2026-07-22T16:00:00.000Z', octaclinFimEm: '2026-07-22T17:00:00.000Z'
+            } }
+          }]
+        }), { status: 200 });
+      }) as unknown as typeof fetch;
+      const { eventos } = await new ServicoGoogleCalendar().listarEventosAlterados(entrada.credenciais, 'sync-1');
+      expect(eventos[0]).toEqual(expect.objectContaining({
+        escritoPeloOctaclin: { inicioEm: new Date('2026-07-22T16:00:00.000Z'), fimEm: new Date('2026-07-22T17:00:00.000Z') }
+      }));
+    });
   });
 });

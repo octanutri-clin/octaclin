@@ -33,7 +33,18 @@ interface CriarEventoGoogleEntrada {
 interface AtualizarEventoGoogleEntrada extends CriarEventoGoogleEntrada {
   calendarId: string;
   eventId: string;
+  /**
+   * R4-691-43: com este callback o PATCH é condicional. A versão (etag) do evento é lida antes, a vigência é
+   * conferida depois dessa leitura e o PATCH leva `If-Match`. `false` (o estado local enviado foi superado por uma
+   * escrita mais nova) não escreve e devolve `remarcacao_superada`; 412 relê a versão e reconfere a vigência, até
+   * `TENTATIVAS_PATCH_CONDICIONAL` vezes. Assim um PATCH atrasado nunca sobrescreve o de uma remarcação posterior:
+   * se a posterior escreveu antes da leitura da versão, o commit dela também veio antes da conferência; se escreveu
+   * depois, a versão mudou e o PATCH atrasado recebe 412.
+   */
+  confirmarVigencia?: () => Promise<boolean>;
 }
+
+const TENTATIVAS_PATCH_CONDICIONAL = 3;
 
 interface CancelarEventoGoogleEntrada {
   calendarId: string;
@@ -77,6 +88,11 @@ export interface EventoGoogleAlterado {
   octaclinConsultaId?: string;
   inicioEm?: Date;
   fimEm?: Date;
+  /**
+   * R4-691-43: horário que o OctaClin gravou no evento na última escrita (marcador privado). Igual ao horário atual
+   * do evento, o estado do evento é eco de uma escrita do OctaClin, não uma edição feita no Google.
+   */
+  escritoPeloOctaclin?: { inicioEm: Date; fimEm: Date };
 }
 
 const JANELA_INICIAL_SINCRONIZACAO_DIAS = 30;
@@ -105,7 +121,8 @@ interface EventoGoogleBruto {
   htmlLink?: string;
   start?: { dateTime?: string };
   end?: { dateTime?: string };
-  extendedProperties?: { private?: { octaclinConsultaId?: string } };
+  etag?: string;
+  extendedProperties?: { private?: { octaclinConsultaId?: string; octaclinInicioEm?: string; octaclinFimEm?: string } };
 }
 
 interface RespostaListaEventosGoogle {
@@ -180,20 +197,27 @@ export class ServicoGoogleCalendar {
 
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
-      if (entrada.confirmarNoEnvio && !(await entrada.confirmarNoEnvio())) return { sincronizado: false, motivo: 'ficha_indisponivel' };
-      const resposta = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}?sendUpdates=all`,
-        {
+      const urlEvento = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}`;
+      const condicional = Boolean(entrada.confirmarVigencia);
+      for (let tentativa = 1; ; tentativa += 1) {
+        const etag = condicional ? await this.lerVersaoEvento(urlEvento, accessToken) : undefined;
+        if (entrada.confirmarNoEnvio && !(await entrada.confirmarNoEnvio())) return { sincronizado: false, motivo: 'ficha_indisponivel' };
+        if (entrada.confirmarVigencia && !(await entrada.confirmarVigencia())) {
+          return { sincronizado: false, motivo: 'remarcacao_superada' };
+        }
+        const resposta = await fetch(`${urlEvento}?sendUpdates=all`, {
           ...opcoesSegurasFetchExterno(),
           method: 'PATCH',
           headers: {
             Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            ...(etag ? { 'If-Match': etag } : {})
           },
           body: JSON.stringify(this.montarCorpoEvento(entrada))
-        }
-      );
-      return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento');
+        });
+        if (condicional && resposta.status === 412 && tentativa < TENTATIVAS_PATCH_CONDICIONAL) continue;
+        return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento');
+      }
     } catch (erro) {
       return {
         sincronizado: false,
@@ -201,6 +225,19 @@ export class ServicoGoogleCalendar {
         erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao atualizar Google Calendar.'
       };
     }
+  }
+
+  /** R4-691-43: etag atual do evento, para o PATCH condicional. Sem etag, a escrita não é feita. */
+  private async lerVersaoEvento(urlEvento: string, accessToken: string): Promise<string> {
+    const resposta = await fetch(urlEvento, {
+      ...opcoesSegurasFetchExterno(),
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    const corpo = (await resposta.json()) as { etag?: string };
+    if (!resposta.ok || typeof corpo.etag !== 'string' || !corpo.etag) {
+      throw new InternalServerErrorException(`Falha ao ler versao do evento Google Calendar: HTTP ${resposta.status}.`);
+    }
+    return corpo.etag;
   }
 
   async cancelarEvento(entrada: CancelarEventoGoogleEntrada): Promise<ResultadoGoogleCalendar> {
@@ -280,7 +317,8 @@ export class ServicoGoogleCalendar {
           status: evento.status,
           octaclinConsultaId: evento.extendedProperties?.private?.octaclinConsultaId,
           inicioEm: evento.start?.dateTime ? new Date(evento.start.dateTime) : undefined,
-          fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined
+          fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined,
+          ...this.horarioEscritoPeloOctaclin(evento)
         });
       }
 
@@ -349,8 +387,22 @@ export class ServicoGoogleCalendar {
       ...(emailConvidado ? { attendees: [{ email: emailConvidado }] } : {}),
       start: { dateTime: entrada.inicioEm.toISOString(), timeZone: entrada.timezone },
       end: { dateTime: entrada.fimEm.toISOString(), timeZone: entrada.timezone },
-      extendedProperties: { private: { octaclinConsultaId: entrada.consultaId } }
+      extendedProperties: {
+        private: {
+          octaclinConsultaId: entrada.consultaId,
+          octaclinInicioEm: entrada.inicioEm.toISOString(),
+          octaclinFimEm: entrada.fimEm.toISOString()
+        }
+      }
     };
+  }
+
+  private horarioEscritoPeloOctaclin(evento: EventoGoogleBruto): { escritoPeloOctaclin?: { inicioEm: Date; fimEm: Date } } {
+    const privado = evento.extendedProperties?.private;
+    const inicioEm = privado?.octaclinInicioEm ? new Date(privado.octaclinInicioEm) : undefined;
+    const fimEm = privado?.octaclinFimEm ? new Date(privado.octaclinFimEm) : undefined;
+    if (!inicioEm || !fimEm || Number.isNaN(inicioEm.getTime()) || Number.isNaN(fimEm.getTime())) return {};
+    return { escritoPeloOctaclin: { inicioEm, fimEm } };
   }
 
   private identificadorEvento(consultaId: string): string {

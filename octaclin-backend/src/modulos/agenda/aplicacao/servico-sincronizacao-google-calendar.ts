@@ -9,9 +9,9 @@ import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-goo
 import { ServicoAgenda, STATUS_CONSULTA_TERMINAIS } from './servico-agenda';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import {
-  EventoGoogleAlterado,
   JanelaSincronizacaoGoogleCalendar,
   ServicoGoogleCalendar,
+  EventoGoogleAlterado,
   identificadorEventoGoogleDaConsulta,
   SyncTokenExpiradoError,
   TokenRevogadoError
@@ -160,7 +160,7 @@ export class ServicoSincronizacaoGoogleCalendar {
   private async aplicarEvento(
     tenantId: string,
     profissionalId: string,
-    evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date },
+    evento: EventoGoogleAlterado,
     calendarId: string
   ): Promise<void> {
     if (evento.octaclinConsultaId) {
@@ -215,7 +215,7 @@ export class ServicoSincronizacaoGoogleCalendar {
   private async aplicarEventoDeConsulta(
     tenantId: string,
     profissionalId: string,
-    evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date },
+    evento: EventoGoogleAlterado,
     calendarId: string
   ): Promise<void> {
     const consultaId = evento.octaclinConsultaId as string;
@@ -236,7 +236,9 @@ export class ServicoSincronizacaoGoogleCalendar {
         consultaId,
         { inicioEm: evento.inicioEm.toISOString(), fimEm: evento.fimEm.toISOString() },
         profissionalId,
-        evento.id
+        evento.id,
+        // R4-691-43: com o marcador, o serviço distingue o eco de uma escrita do OctaClin de uma edição no Google.
+        ...(evento.escritoPeloOctaclin ? [evento.escritoPeloOctaclin] : [])
       );
     }
   }
