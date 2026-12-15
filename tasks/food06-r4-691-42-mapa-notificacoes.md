@@ -128,7 +128,12 @@ sobre o paciente e idempotência. Sem migration.
   `{{idExterno}}` ou `{{resultadoEnvio}}` como variável de negócio passa a renderizar vazio. Nenhum template versionado
   usa essas variáveis (busca no código). A restrição ficou explícita no contrato (`DispararMensagemDto.payload` e
   `CriarTemplateMensagemDto.conteudo`): são chaves reservadas ao rastro do provedor; referência de negócio usa outra
-  chave, como `referencia`. Templates de tenants reais não foram verificados; conferir antes da ativação.
+  chave, como `referencia`. Templates de tenants reais não foram verificados.
+- R4-703-16 (reconferência em `883ad5bc`, aprovada): a limpeza vale para todo disparo assim que o backend é
+  atualizado, independentemente da flag. **Antes do deploy do backend com esta PR**, conferir os templates e as
+  integrações existentes que usem `{{idExterno}}`, `{{resultadoEnvio}}` ou essas chaves no payload, e trocá-los por
+  uma chave de negócio (ex.: `referencia`). A reserva está documentada na seção Comunicacoes do
+  `octaclin-backend/README.md`, junto aos endpoints de template e disparo.
 - Limite pré-existente: `tentativa_externa_em` é gravada junto com o resultado, na mesma transação do envio. Se o
   processo morre durante a chamada ao provedor, a transação é desfeita e a marca não fica; esse caso já se
   comportava assim antes desta PR (R4-691-38). Linhas antigas sem a marca e sem nenhum desses rastros também contam como "antes do provedor".

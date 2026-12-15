@@ -135,6 +135,11 @@ O processador de agendamentos roda a cada minuto e cria `envios_questionario` co
 - `GET /comunicacoes/templates`
 - `POST /comunicacoes/mensagens`
 
+Chaves reservadas: `idExterno` e `resultadoEnvio` sao rastro do provedor, gravadas so pelo envio e pelo webhook.
+No `payload` de `POST /comunicacoes/mensagens` elas sao descartadas, com ou sem valor, e por isso
+`{{idExterno}}` e `{{resultadoEnvio}}` num template saem vazias. Para referencia de negocio, use outra chave,
+por exemplo `referencia` no payload e `{{referencia}}` no assunto ou corpo do template.
+
 Mensagens sao persistidas como `pendente` e gravam um evento em `outbox_eventos` na mesma transacao.
 O processador de outbox publica jobs idempotentes na fila BullMQ `notificacoes`.
 
