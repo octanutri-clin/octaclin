@@ -92,11 +92,13 @@ describe('ServicoGoogleCalendar', () => {
         })
       })
     );
+    // R4-691-07: só a criação efetiva (POST 2xx) é marcada como desta tentativa.
     expect(resultado).toEqual({
       sincronizado: true,
       calendarId: 'octaclinsys@gmail.com',
       eventId: 'google-event-1',
-      htmlLink: 'https://calendar.google/event'
+      htmlLink: 'https://calendar.google/event',
+      criadoAgora: true
     });
   });
 
@@ -279,6 +281,123 @@ describe('ServicoGoogleCalendar', () => {
     });
   });
 
+  it('R4-691-01: cancela sem avisar convidados quando notificarConvidados é false', async () => {
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+    process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+    process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+
+    (fetch as jest.Mock)
+      .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+      .mockResolvedValueOnce({ ok: true, status: 204 });
+
+    const servico = new ServicoGoogleCalendar();
+    await servico.cancelarEvento({ calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', notificarConvidados: false });
+
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      'https://www.googleapis.com/calendar/v3/calendars/octaclinsys%40gmail.com/events/google-event-1?sendUpdates=none',
+      expect.objectContaining({ method: 'DELETE' })
+    );
+  });
+
+  describe('R4-691-44: o aviso do cancelamento é decidido depois do token, imediatamente antes do DELETE', () => {
+    function configurar() {
+      process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+      process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+      process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+      process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+        .mockResolvedValueOnce({ ok: true, status: 204 });
+    }
+    const url = (sendUpdates: string) =>
+      `https://www.googleapis.com/calendar/v3/calendars/octaclinsys%40gmail.com/events/google-event-1?sendUpdates=${sendUpdates}`;
+
+    it('ficha que entrou em eliminação durante o OAuth: DELETE sem aviso', async () => {
+      configurar();
+      const chamadasNoMomento: number[] = [];
+      const decidirAvisoNoEnvio = jest.fn(async () => {
+        chamadasNoMomento.push((fetch as jest.Mock).mock.calls.length);
+        return 'silencioso' as const;
+      });
+      await new ServicoGoogleCalendar().cancelarEvento({ calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', decidirAvisoNoEnvio });
+      expect(chamadasNoMomento).toEqual([1]);
+      expect(fetch).toHaveBeenNthCalledWith(2, url('none'), expect.objectContaining({ method: 'DELETE' }));
+    });
+
+    it('ficha eliminada durante o OAuth: nenhum DELETE', async () => {
+      configurar();
+      const resultado = await new ServicoGoogleCalendar().cancelarEvento({
+        calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', decidirAvisoNoEnvio: async () => 'abortar'
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+    });
+
+    it('controle: ficha que segue ativa avisa os convidados', async () => {
+      configurar();
+      await new ServicoGoogleCalendar().cancelarEvento({
+        calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', decidirAvisoNoEnvio: async () => 'notificar'
+      });
+      expect(fetch).toHaveBeenNthCalledWith(2, url('all'), expect.objectContaining({ method: 'DELETE' }));
+    });
+  });
+
+  describe('R4-691-44: POST e PATCH conferem a ficha depois do token, imediatamente antes da requisição', () => {
+    function configurar() {
+      process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+      process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+      process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+      process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ({ id: 'google-event-1' })) });
+    }
+    const entrada = {
+      resumo: 'Consulta sintetica', descricao: 'Sintetico', inicioEm: new Date('2026-07-22T12:00:00.000Z'),
+      fimEm: new Date('2026-07-22T13:00:00.000Z'), timezone: 'America/Sao_Paulo', emailConvidado: 'sintetico@example.test',
+      consultaId: 'consulta-1'
+    };
+
+    it.each([
+      ['criarEvento', (servico: ServicoGoogleCalendar, confirmarNoEnvio: () => Promise<boolean>) =>
+        servico.criarEvento({ ...entrada, confirmarNoEnvio })],
+      ['atualizarEvento', (servico: ServicoGoogleCalendar, confirmarNoEnvio: () => Promise<boolean>) =>
+        servico.atualizarEvento({ ...entrada, calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', confirmarNoEnvio })]
+    ])('%s: ficha que deixou de aceitar escrita durante o OAuth não chega ao Google', async (_nome, chamar) => {
+      configurar();
+      const chamadasNoMomento: number[] = [];
+      const confirmarNoEnvio = jest.fn(async () => {
+        chamadasNoMomento.push((fetch as jest.Mock).mock.calls.length);
+        return false;
+      });
+      const resultado = await chamar(new ServicoGoogleCalendar(), confirmarNoEnvio);
+      expect(chamadasNoMomento).toEqual([1]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+    });
+
+    it.each([
+      ['criarEvento', 'POST', (servico: ServicoGoogleCalendar, confirmarNoEnvio: () => Promise<boolean>) =>
+        servico.criarEvento({ ...entrada, confirmarNoEnvio })],
+      ['atualizarEvento', 'PATCH', (servico: ServicoGoogleCalendar, confirmarNoEnvio: () => Promise<boolean>) =>
+        servico.atualizarEvento({ ...entrada, calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', confirmarNoEnvio })]
+    ])('controle %s: ficha que segue ativa é conferida depois do OAuth e envia o %s', async (_nome, metodo, chamar) => {
+      configurar();
+      // R4-701-02: o callback é chamado uma vez, depois do token (1 fetch) e antes da requisição do Calendar.
+      const chamadasNoMomento: number[] = [];
+      const confirmarNoEnvio = jest.fn(async () => {
+        chamadasNoMomento.push((fetch as jest.Mock).mock.calls.length);
+        return true;
+      });
+      await chamar(new ServicoGoogleCalendar(), confirmarNoEnvio);
+      expect(confirmarNoEnvio).toHaveBeenCalledTimes(1);
+      expect(chamadasNoMomento).toEqual([1]);
+      expect(fetch).toHaveBeenNthCalledWith(2, expect.any(String), expect.objectContaining({ method: metodo }));
+    });
+  });
+
   it('inclui extendedProperties.private.octaclinConsultaId ao criar evento', async () => {
     process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
     process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
@@ -338,7 +457,13 @@ describe('ServicoGoogleCalendar', () => {
       }
     });
 
-    expect(resultado).toEqual({ sincronizado: true, calendarId: 'profissional-calendar-id', eventId: 'evento-2', htmlLink: undefined });
+    expect(resultado).toEqual({
+      sincronizado: true,
+      calendarId: 'profissional-calendar-id',
+      eventId: 'evento-2',
+      htmlLink: undefined,
+      criadoAgora: true
+    });
     expect(chamadas.some((url) => url.includes('profissional-calendar-id'))).toBe(true);
   });
 

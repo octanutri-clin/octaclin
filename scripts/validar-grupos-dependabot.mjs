@@ -36,15 +36,16 @@ const CONFIG = '.github/dependabot.yml';
 const VERSAO_ZERO = /^[\^~]?0\./;
 
 /**
- * Componentes npm cobertos, e o grupo de rotina de cada um.
+ * Componentes cobertos (npm e pip), e o grupo de rotina de cada um.
  *
  * A lista e explicita, e nao derivada do arquivo, para que um componente novo
  * sem grupo declarado apareca como omissao aqui em vez de passar despercebido.
  */
 export const COMPONENTES = [
-  { diretorio: 'octaclin-backend', grupo: 'backend-minor-patch' },
-  { diretorio: 'octaclin-web', grupo: 'web-minor-patch' },
-  { diretorio: 'octaclin-mobile', grupo: 'mobile-minor-patch' }
+  { diretorio: 'octaclin-backend', grupo: 'backend-minor-patch', ecossistema: 'npm' },
+  { diretorio: 'octaclin-web', grupo: 'web-minor-patch', ecossistema: 'npm' },
+  { diretorio: 'octaclin-mobile', grupo: 'mobile-minor-patch', ecossistema: 'npm' },
+  { diretorio: 'octaclin-ai-service', grupo: 'ai-minor-patch', ecossistema: 'pip' }
 ];
 
 /** Dependencias declaradas em `0.x` por um `package.json`. */
@@ -54,6 +55,31 @@ export function dependenciasVersaoZero(manifesto) {
     .filter(([, faixa]) => VERSAO_ZERO.test(faixa))
     .map(([nome]) => nome)
     .sort();
+}
+
+/**
+ * Pacotes em `0.x` fixados no `requirements.lock.txt` do servico de IA.
+ *
+ * Le o lock, e nao o `requirements.txt`: o Dependabot de pip atualiza tambem as
+ * transitivas fixadas ali (o `h11` e o `uvloop` chegam em PR do mesmo jeito que
+ * a `fastapi`), e uma transitiva em `0.x` quebra num minor tanto quanto uma
+ * direta. Linhas de hash e comentarios (`# via ...`) sao ignoradas porque so a
+ * linha que comeca pelo nome declara uma versao.
+ */
+export function dependenciasVersaoZeroPip(lockBruto) {
+  return lockBruto
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((linha) => /^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==0\./.exec(linha)?.[1])
+    .filter(Boolean)
+    .sort();
+}
+
+function lerVersaoZero(diretorioRaiz, { diretorio, ecossistema }) {
+  if (ecossistema === 'pip') {
+    return dependenciasVersaoZeroPip(readFileSync(resolve(diretorioRaiz, diretorio, 'requirements.lock.txt'), 'utf8'));
+  }
+  return dependenciasVersaoZero(JSON.parse(readFileSync(resolve(diretorioRaiz, diretorio, 'package.json'), 'utf8')));
 }
 
 /**
@@ -87,9 +113,9 @@ export function validarGrupos(diretorioRaiz = raiz) {
   const problemas = [];
   let totalZero = 0;
 
-  for (const { diretorio, grupo } of COMPONENTES) {
-    const manifesto = JSON.parse(readFileSync(resolve(diretorioRaiz, diretorio, 'package.json'), 'utf8'));
-    const zero = dependenciasVersaoZero(manifesto);
+  for (const componente of COMPONENTES) {
+    const { diretorio, grupo } = componente;
+    const zero = lerVersaoZero(diretorioRaiz, componente);
     const excluidos = lerExclusoes(conteudo, grupo);
     totalZero += zero.length;
 
@@ -119,8 +145,8 @@ export function validarGrupos(diretorioRaiz = raiz) {
   // achar dependencia `0.x` nenhuma e ficaria verde por ter parado de olhar.
   if (totalZero === 0) {
     problemas.push(
-      'Nenhuma dependencia 0.x encontrada nos tres componentes. Isso e improvavel: ' +
-        'a leitura dos package.json provavelmente quebrou. Conserte a leitura em vez de aceitar o vazio.'
+      'Nenhuma dependencia 0.x encontrada nos componentes. Isso e improvavel: ' +
+        'a leitura dos manifests provavelmente quebrou. Conserte a leitura em vez de aceitar o vazio.'
     );
   }
 

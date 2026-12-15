@@ -7,6 +7,8 @@ import { OPCOES_WORKER_BULLMQ } from '../../../infraestrutura/processamento/opco
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../../agenda/dominio/reagendamento-apos-falta';
+import { avisoConsultaVigente, lerAvisoConsulta, tipoAvisoConsultaLegado } from '../../agenda/dominio/aviso-consulta';
+import { revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { OcorrenciaFollowupAgendaOrm } from '../../agenda/infraestrutura/ocorrencia-followup-agenda.orm';
 import { PoliticaFollowupAgendaOrm } from '../../agenda/infraestrutura/politica-followup-agenda.orm';
 import { canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao } from '../dominio/preferencias-comunicacao';
@@ -22,6 +24,7 @@ import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { lerPayloadMensagem } from './cripto-conteudo-mensagem';
+import { explicitosPendentesDoAviso, TAMANHO_PAGINA_EXPLICITOS, ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
 import { EVENTO_RETORNO } from '../dominio/politica-retorno';
 import { validarOrigemLembreteAcompanhamento, OrigemLembreteAcompanhamento } from './validar-origem-lembrete-acompanhamento';
 
@@ -33,6 +36,9 @@ interface JobEnvioNotificacao {
 interface OpcoesProcessamentoNotificacao {
   propagarErro?: boolean;
 }
+
+/** Fluxos ligados a consulta que já validam a origem por conta própria (inclusive conteúdo ilegível). */
+const EVENTOS_CONSULTA_COM_VALIDACAO_PROPRIA: string[] = ['agenda.consulta.followup', 'agenda.consulta.reagendamento_proativo', EVENTO_RETORNO];
 
 @Injectable()
 @Processor(FILA_NOTIFICACOES, OPCOES_WORKER_BULLMQ)
@@ -106,16 +112,53 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // Leitura sem lock: o adaptador roda nesta transação e um lock na ficha seguraria a eliminação
         // durante a chamada externa. A janela entre esta leitura e o envio fica aceita até a CV-04.
         if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
-          mensagem.status = 'cancelado';
-          mensagem.erro = 'ficha_indisponivel';
-          await repositorioMensagens.save(mensagem);
-          if (mensagem.payload.evento === 'agenda.consulta.followup' && typeof payload.followupOcorrenciaId === 'string') {
-            await gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update(
-              { id: payload.followupOcorrenciaId, tenantId },
-              { status: 'suprimida', motivo: 'ficha_indisponivel' }
-            );
-          }
+          await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
           return;
+        }
+        // R4-691-20: aviso de agendamento ou cancelamento gravado com a outbox pode chegar aqui (primeiro envio
+        // ou nova tentativa) depois que a consulta mudou. A consulta é lida no mesmo tenant sob lock
+        // compartilhado, como no follow-up: uma remarcação ou cancelamento concorrente espera este envio
+        // terminar, e o aviso que não corresponde mais à consulta é cancelado sem chamar o provedor.
+        const motivoAviso = await this.motivoSupressaoAvisoConsulta(gerenciador, tenantId, mensagem, template, payload);
+        if (motivoAviso) {
+          mensagem.status = 'cancelado';
+          mensagem.erro = motivoAviso;
+          await repositorioMensagens.save(mensagem);
+          return;
+        }
+        // R4-691-45: a leitura da consulta sob lock compartilhado pode esperar uma remarcação ou um cancelamento;
+        // nesse intervalo a ficha pode ter entrado em eliminação. Para o aviso da agenda, a ficha é relida depois
+        // do lock e antes do provedor, ainda sem lock na ficha (o HTTP não pode segurar a eliminação).
+        if (mensagem.pacienteId && lerAvisoConsulta(payload) &&
+            !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
+          await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
+          return;
+        }
+        // R4-691-39 (rodada 23): uma entrega do mesmo aviso lógico pode terminar depois que o caminho automático
+        // procurou e criou outro id. Os envios de aviso da mesma consulta e canal são serializados por lock
+        // transacional (tomado depois do lock da consulta; só o worker o usa) e, já com o lock, a última saída
+        // é relida. No automático, se ela é este mesmo aviso (chave cega igual) por outro id, entregue ou com
+        // tentativa externa, a mensagem é cancelada sem chamar o provedor. O reenvio explícito espera o lock mas
+        // sai: foi pedido por uma pessoa.
+        //
+        // Rodada 24: o automático também cede a uma solicitação explícita do mesmo aviso ainda na fila (ela sai de
+        // qualquer forma). Depois do lock e das consultas de dedupe, a ficha é relida mais uma vez (explícito e
+        // automático), imediatamente antes do provedor e ainda sem lock na ficha: a espera do lock pode durar o
+        // envio de outro aviso, e a ficha pode ter entrado em eliminação nesse intervalo.
+        let templateEnvio = template;
+        if (reservaFollowup === 'legado') {
+          const guarda = await this.guardaAvisoConsulta(gerenciador, tenantId, mensagem, canal, template, payload);
+          if (guarda.tipo === 'ficha_indisponivel') {
+            await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
+            return;
+          }
+          if (guarda.tipo === 'suprimir') {
+            mensagem.status = 'cancelado';
+            mensagem.erro = guarda.motivo;
+            await repositorioMensagens.save(mensagem);
+            return;
+          }
+          templateEnvio = guarda.template;
         }
         if (mensagem.chaveIdempotencia?.startsWith('plano-acompanhamento:') ||
             mensagem.chaveIdempotencia?.startsWith('tarefa-acompanhamento:')) {
@@ -160,11 +203,16 @@ export class ProcessadorNotificacoes extends WorkerHost {
           }
         }
         const adaptador = this.obterAdaptador(canal.tipo);
+        // R4-691-38: a tentativa externa fica gravada junto com o resultado (enviado ou falhou) e sobrevive a uma
+        // supressão posterior (que só troca status e erro). A conferência da agenda usa a marca para não criar,
+        // sem ação explícita, outro aviso para uma mensagem que pode ter chegado ao provedor. Os fluxos com
+        // reserva própria (follow-up, retorno, acompanhamento) já gravam a marca ao reservar.
+        if (reservaFollowup === 'legado') mensagem.tentativaExternaEm = new Date();
         // Payload remontado vai so para o adaptador; a entidade continua com o
         // conteudo cifrado a parte, entao o save abaixo nao o escreve em claro.
         const resultado = await adaptador.enviar({
           canal,
-          template,
+          template: templateEnvio,
           payload
         });
 
@@ -201,12 +249,130 @@ export class ProcessadorNotificacoes extends WorkerHost {
     if (erroProcessamento && opcoes.propagarErro !== false) throw erroProcessamento;
   }
 
+  /**
+   * Guarda do aviso da agenda tomada já com o lock de envio por consulta e canal (rodadas 23 a 25). A espera do
+   * lock pode durar o envio de outro aviso, então tudo o que decide a saída é relido aqui, imediatamente antes do
+   * provedor, nesta ordem: a última saída (automático), a explícita ainda na fila (automático), o template (R4-691-52,
+   * relido depois da deduplicação) e a ficha (R4-691-45). O template relido é o que vai ao adaptador.
+   */
+  private async guardaAvisoConsulta(
+    gerenciador: EntityManager,
+    tenantId: string,
+    mensagem: MensagemNotificacaoOrm,
+    canal: CanalNotificacaoOrm,
+    template: TemplateMensagemOrm,
+    payload: Record<string, unknown>
+  ): Promise<
+    | { tipo: 'segue'; template: TemplateMensagemOrm }
+    | { tipo: 'suprimir'; motivo: string }
+    | { tipo: 'ficha_indisponivel' }
+  > {
+    const marca = lerAvisoConsulta(payload);
+    if (!marca || !mensagem.canalId) return { tipo: 'segue', template };
+    await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      `aviso-consulta:${tenantId}:${marca.consultaId}:${mensagem.canalId}`
+    ]);
+    const templates = gerenciador.getRepository(TemplateMensagemOrm);
+    if (!mensagem.reenvioExplicito) {
+      const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
+      const chave = this.criptografia.gerarChaveAvisoConsulta(tenantId, marca);
+      const filtro = { tenantId, consultaId: marca.consultaId, canalId: mensagem.canalId, excluirId: mensagem.id };
+      const ultima = await ultimaSaidaAvisoConsulta(repositorio, { ...filtro, incluirTentativas: true });
+      if (ultima && ultima.chaveAvisoLogico === chave) return { tipo: 'suprimir', motivo: 'aviso_ja_entregue' };
+      // R4-691-51/54: só cede à explícita que ainda sairia pelo próprio worker: o template dela (que pode ser
+      // outro, selecionado pela agenda em outro momento) existe, tem a revisão gravada nela e, no WhatsApp, está
+      // aprovado. A versão do conteúdo já é a mesma (chave cega igual). Os candidatos são percorridos em páginas
+      // até achar um elegível ou acabar; uma página cheia de obsoletos não é tomada como ausência.
+      const templatesVistos = new Map<string, TemplateMensagemOrm | null>();
+      const templateDe = async (id: string) => {
+        if (!templatesVistos.has(id)) templatesVistos.set(id, await templates.findOne({ where: { id, tenantId } }));
+        return templatesVistos.get(id) ?? null;
+      };
+      const elegivel = async (explicita: Pick<MensagemNotificacaoOrm, 'templateId' | 'payload' | 'conteudoCriptografado'>) => {
+        const proprio = explicita.templateId ? await templateDe(explicita.templateId) : null;
+        if (!proprio || (canal.tipo === 'whatsapp' && !proprio.aprovado)) return false;
+        try {
+          return lerPayloadMensagem(explicita, this.criptografia).revisaoTemplate === revisaoTemplateMensagem(proprio);
+        } catch {
+          return false;
+        }
+      };
+      // Rodada 27: cursor pelo último id lido (não OFFSET). Uma linha já lida que sai da fila durante a busca
+      // (a conferência de outro reprocessamento não usa este lock) não desloca as seguintes para trás do cursor.
+      for (let depoisDe: string | undefined; ;) {
+        const explicitas = await explicitosPendentesDoAviso(repositorio, { ...filtro, chaveAvisoLogico: chave }, depoisDe);
+        for (const explicita of explicitas) {
+          if (await elegivel(explicita)) return { tipo: 'suprimir', motivo: 'aviso_explicito_pendente' };
+        }
+        if (explicitas.length < TAMANHO_PAGINA_EXPLICITOS) break;
+        depoisDe = explicitas[explicitas.length - 1].id;
+      }
+    }
+    // R4-691-52 (rodadas 25 a 27): o template pode ter sido editado, removido ou ter a aprovação revogada durante a
+    // espera do lock ou durante a deduplicação acima; por isso é relido só depois dela, como última leitura antes da
+    // ficha e do provedor, sem reaproveitar o cache dos candidatos.
+    const templateAtual = await templates.findOne({ where: { id: mensagem.templateId, tenantId } });
+    if (!templateAtual || payload.revisaoTemplate !== revisaoTemplateMensagem(templateAtual)) {
+      return { tipo: 'suprimir', motivo: 'template_alterado' };
+    }
+    // A aprovação fica fora da revisão (por desenho). Revogada, vale a mesma regra da checagem inicial: falha
+    // operacional, sem chamar o provedor e sem marcar tentativa externa.
+    if (canal.tipo === 'whatsapp' && !templateAtual.aprovado) {
+      throw new Error('Template WhatsApp nao aprovado para envio.');
+    }
+    if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
+      return { tipo: 'ficha_indisponivel' };
+    }
+    return { tipo: 'segue', template: templateAtual };
+  }
+
+  private async cancelarPorFichaIndisponivel(
+    gerenciador: EntityManager, tenantId: string, mensagem: MensagemNotificacaoOrm, payload: Record<string, unknown>
+  ): Promise<void> {
+    mensagem.status = 'cancelado';
+    mensagem.erro = 'ficha_indisponivel';
+    await gerenciador.getRepository(MensagemNotificacaoOrm).save(mensagem);
+    if (mensagem.payload.evento === 'agenda.consulta.followup' && typeof payload.followupOcorrenciaId === 'string') {
+      await gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update(
+        { id: payload.followupOcorrenciaId, tenantId },
+        { status: 'suprimida', motivo: 'ficha_indisponivel' }
+      );
+    }
+  }
+
   private async fichaAceitaEnvio(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<boolean> {
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
       select: { id: true, statusCicloVida: true },
       where: { id: pacienteId, tenantId }
     });
     return fichaAceitaEscrita(paciente?.statusCicloVida);
+  }
+
+  /**
+   * R4-691-20/23/26: o aviso só sai se ainda for exatamente o que a agenda montaria agora.
+   * - conteúdo ilegível de mensagem ligada a consulta (fora dos fluxos que já se validam sozinhos) não sai às cegas;
+   * - aviso legado, gravado antes da marca de versão, não tem como provar sala, local, nomes e contatos: não sai.
+   *   O reprocessamento da agenda gera um substituto versionado quando o resultado da consulta é `falhou`;
+   * - aviso versionado confere a versão contra a consulta lida sob lock compartilhado;
+   * - a revisão do template gravada precisa ser a do template que o worker vai usar agora.
+   */
+  private async motivoSupressaoAvisoConsulta(
+    gerenciador: EntityManager,
+    tenantId: string,
+    mensagem: MensagemNotificacaoOrm,
+    template: TemplateMensagemOrm,
+    payload: Record<string, unknown>
+  ): Promise<string | undefined> {
+    if (payload.conteudoIlegivel && typeof payload.consultaId === 'string' &&
+        !EVENTOS_CONSULTA_COM_VALIDACAO_PROPRIA.includes(String(payload.evento))) return 'conteudo_ilegivel';
+    const marca = lerAvisoConsulta(payload);
+    if (!marca) return tipoAvisoConsultaLegado(payload) ? 'aviso_sem_versao' : undefined;
+    const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+      where: { id: marca.consultaId, tenantId },
+      lock: { mode: 'pessimistic_read' }
+    });
+    if (!avisoConsultaVigente(consulta, mensagem.pacienteId, marca.tipo, marca.versao)) return 'conteudo_obsoleto';
+    return payload.revisaoTemplate === revisaoTemplateMensagem(template) ? undefined : 'template_alterado';
   }
 
   private async motivoSupressaoAcompanhamento(

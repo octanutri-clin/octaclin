@@ -194,6 +194,27 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    # Em 2026-12-14 o Dependabot abriu tres PRs separados de pip no mesmo dia
+    # (#692, #693, #694), todos patch/minor e todos no mesmo lock. O grupo junta
+    # a rotina num PR so. As `0.x` -- diretas e transitivas do lock -- ficam fora
+    # pelo mesmo motivo do grupo do mobile: em `0.x` um minor pode quebrar. A
+    # lista nao e mantida na mao: `pnpm test:grupos-dependabot` le o
+    # `requirements.lock.txt` e reprova nas duas direcoes.
+    groups:
+      ai-minor-patch:
+        update-types:
+          - minor
+          - patch
+        exclude-patterns:
+          - "annotated-doc"
+          - "annotated-types"
+          - "fastapi"
+          - "h11"
+          - "httptools"
+          - "httpx"
+          - "typing-inspection"
+          - "uvicorn"
+          - "uvloop"
     # `pydantic-core` e transitivo de `pydantic` em requirements.txt; nao
     # aparece la como dependencia direta. O PR #282 deixou o Dependabot
     # regenerar so o lock para subir pydantic-core isolado (2.46.5 -> 2.49.0)

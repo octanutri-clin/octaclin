@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { QueryFailedError, FindOperator } from 'typeorm';
+import { QueryFailedError, FindOperator, Not } from 'typeorm';
 import { ServicoComunicacoes } from './servico-comunicacoes';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
@@ -11,6 +11,10 @@ import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { PlanoAlimentarOrm } from '../../planos-alimentares/infraestrutura/plano-alimentar.orm';
 import { EnvioMaterialPacienteOrm } from '../../materiais/infraestrutura/envio-material-paciente.orm';
 import * as origemAcompanhamento from './validar-origem-lembrete-acompanhamento';
+import { comPayloadCompleto } from './cripto-conteudo-mensagem';
+import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
+import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
+import { versaoAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
 
 const usuarioColaborador: UsuarioAutenticado = {
   usuarioId: 'usuario-colaborador-1',
@@ -32,6 +36,7 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
   return {
     create: jest.fn((entrada: Record<string, unknown>) => entrada),
     save: jest.fn(async (entrada: Record<string, unknown>) => ({ id: `${nome}-1`, ...entrada })),
+    update: jest.fn(async () => ({ affected: 1 })),
     find: jest.fn(async () => {
       if (nome === 'mensagem') return dados.mensagens ?? [];
       if (nome === 'paciente') return dados.pacientes ?? [];
@@ -100,14 +105,22 @@ function criarServico(dados: Record<string, unknown>) {
       operacao(gerenciador)
     )
   };
+  // O add registra o job em 'waiting', como o BullMQ: a publicação confere o estado depois de enfileirar.
+  const jobsNaFila = new Map<string, { getState: () => Promise<string> }>();
   const fila = {
-    add: jest.fn(async () => undefined)
+    add: jest.fn(async (_nome: string, _dados: unknown, opcoes?: { jobId?: string }) => {
+      if (opcoes?.jobId) jobsNaFila.set(opcoes.jobId, { getState: async () => 'waiting' });
+      return undefined;
+    }),
+    getJob: jest.fn(async (jobId: string): Promise<unknown> => jobsNaFila.get(jobId))
   };
 
   const criptografia = {
       criptografar: jest.fn((valor: string) => Buffer.from(`cripto:${valor}`)),
       descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8').replace('cripto:', '')),
-      gerarHashesBuscaPii: jest.fn(() => ['hash-busca'])
+      gerarHashesBuscaPii: jest.fn(() => ['hash-busca']),
+      gerarChaveAvisoConsulta: jest.fn((tenantId: string, marca: { consultaId: string; tipo: string; versao: string }) =>
+        `chave:${tenantId}:${marca.consultaId}:${marca.tipo}:${marca.versao}`)
   };
 
   return {
@@ -115,7 +128,8 @@ function criarServico(dados: Record<string, unknown>) {
     fila,
     repositorios,
     gerenciador,
-    criptografia
+    criptografia,
+    executorTenant
   };
 }
 
@@ -461,6 +475,152 @@ describe('ServicoComunicacoes', () => {
       { tenantId: 'tenant-1', mensagemId: 'mensagem-1' },
       expect.objectContaining({ jobId: 'mensagem-mensagem-1', attempts: 3 })
     );
+  });
+
+  describe('R4-691-32/33/34: publicar com o job retido ou removido', () => {
+    const jobNoEstado = (estado: string, retry = jest.fn(async () => undefined)) => ({
+      getState: jest.fn(async () => estado),
+      retry
+    });
+    const comRedis = () => {
+      const criado = criarServico({});
+      process.env.REDIS_URL = 'rediss://default:senha@redis.example.com:6379';
+      return criado;
+    };
+
+    for (const estado of ['failed', 'completed']) {
+      it(`R4-691-33: publicação automática com job retido em ${estado} é idempotente (sem retry nem add)`, async () => {
+        const { servico, fila } = comRedis();
+        const job = jobNoEstado(estado);
+        fila.getJob.mockResolvedValue(job);
+        await servico.publicarEventoNotificacao('tenant-1', 'mensagem-1');
+        expect(job.retry).not.toHaveBeenCalled();
+        expect(fila.add).not.toHaveBeenCalled();
+      });
+
+      it(`reprocessamento explícito com job retido em ${estado}: volta para a fila com as tentativas zeradas`, async () => {
+        const { servico, fila } = comRedis();
+        const job = jobNoEstado(estado);
+        fila.getJob.mockResolvedValue(job);
+        await servico.retomarEventoNotificacao('tenant-1', 'mensagem-1');
+        expect(fila.getJob).toHaveBeenCalledWith('mensagem-mensagem-1');
+        expect(job.retry).toHaveBeenCalledWith(estado, { resetAttemptsMade: true, resetAttemptsStarted: true });
+        expect(fila.add).not.toHaveBeenCalled();
+      });
+    }
+
+    it('R4-691-49: reprocessamento explícito de um id existente grava a autorização explícita antes de retomar', async () => {
+      const { servico, fila, repositorios } = comRedis();
+      fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+      await servico.retomarEventoNotificacao('tenant-1', 'mensagem-1');
+      const [criterio, valores] = (repositorios.mensagem.update as jest.Mock).mock.calls[0] as [Record<string, unknown>, Record<string, unknown>];
+      expect(criterio).toEqual(expect.objectContaining({ id: 'mensagem-1', tenantId: 'tenant-1' }));
+      expect((criterio.status as FindOperator<string[]>).value).toEqual(['pendente', 'falhou']);
+      expect(valores).toEqual({ reenvioExplicito: true });
+      expect((repositorios.mensagem.update as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(fila.getJob.mock.invocationCallOrder[0]);
+    });
+
+    it('R4-691-49: quem já está numa transação que alterou a mensagem marca nela, sem abrir outra (evita esperar o próprio lock)', async () => {
+      const { servico, fila, repositorios, executorTenant } = comRedis();
+      fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+      const update = jest.fn(async () => ({ affected: 1 }));
+      const externo = { getRepository: jest.fn(() => ({ update })) };
+      executorTenant.executar.mockClear();
+      await servico.retomarEventoNotificacao('tenant-1', 'mensagem-1', externo as never);
+      expect(executorTenant.executar).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ id: 'mensagem-1', tenantId: 'tenant-1' }), { reenvioExplicito: true });
+    });
+
+    for (const [status, esperado] of [['cancelado', 'indisponivel'], ['enviado', 'indisponivel'], ['processando', 'em_envio']] as const) {
+      it(`R4-691-49 (rodada 25): marca que não pega (mensagem ${status}) não retoma o job e devolve ${esperado}`, async () => {
+        const { servico, fila, repositorios } = comRedis();
+        fila.getJob.mockResolvedValue(jobNoEstado('completed'));
+        (repositorios.mensagem.update as jest.Mock).mockResolvedValueOnce({ affected: 0 });
+        (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status });
+        await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe(esperado);
+        expect(fila.getJob).not.toHaveBeenCalled();
+        expect(fila.add).not.toHaveBeenCalled();
+      });
+    }
+
+    it('R4-691-49 (rodada 25): marca aplicada retoma e devolve retomada', async () => {
+      const { servico, fila } = comRedis();
+      fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+      await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe('retomada');
+    });
+
+    it('R4-691-49 (controle): publicação automática não marca reenvio explícito', async () => {
+      const { servico, fila, repositorios } = comRedis();
+      fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+      await servico.publicarEventoNotificacao('tenant-1', 'mensagem-1');
+      expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+    });
+
+    it('job ainda ativo, atrasado ou aguardando: não duplica nem reinicia, com ou sem reprocessamento', async () => {
+      for (const estado of ['active', 'delayed', 'waiting', 'prioritized', 'waiting-children']) {
+        for (const metodo of ['publicarEventoNotificacao', 'retomarEventoNotificacao'] as const) {
+          const { servico, fila } = comRedis();
+          const job = jobNoEstado(estado);
+          fila.getJob.mockResolvedValue(job);
+          await servico[metodo]('tenant-1', 'mensagem-1');
+          expect(job.retry).not.toHaveBeenCalled();
+          expect(fila.add).not.toHaveBeenCalled();
+        }
+      }
+    });
+
+    it('R4-691-34: job removido entre getJob e getState (unknown) é tratado como ausente e recebe add', async () => {
+      for (const metodo of ['publicarEventoNotificacao', 'retomarEventoNotificacao'] as const) {
+        const { servico, fila } = comRedis();
+        const job = jobNoEstado('unknown');
+        fila.getJob.mockResolvedValueOnce(job);
+        await servico[metodo]('tenant-1', 'mensagem-1');
+        expect(job.retry).not.toHaveBeenCalled();
+        expect(fila.add).toHaveBeenCalledWith(
+          'enviar',
+          { tenantId: 'tenant-1', mensagemId: 'mensagem-1' },
+          expect.objectContaining({ jobId: 'mensagem-mensagem-1', attempts: 3 })
+        );
+      }
+    });
+
+    it('R4-691-34: retenção remove o job entre getState e retry: volta ao add pelo mesmo id', async () => {
+      const { servico, fila } = comRedis();
+      const job = jobNoEstado('failed', jest.fn(async () => { throw new Error('Missing key for job mensagem-mensagem-1'); }));
+      job.getState.mockResolvedValueOnce('failed').mockResolvedValue('unknown');
+      fila.getJob.mockResolvedValueOnce(job);
+      await servico.retomarEventoNotificacao('tenant-1', 'mensagem-1');
+      expect(fila.add).toHaveBeenCalledWith(
+        'enviar',
+        { tenantId: 'tenant-1', mensagemId: 'mensagem-1' },
+        expect.objectContaining({ jobId: 'mensagem-mensagem-1' })
+      );
+    });
+
+    it('retomada concorrente: só aceita quando um estado conhecido prova que o job voltou à fila', async () => {
+      const { servico, fila } = comRedis();
+      const job = jobNoEstado('failed', jest.fn(async () => { throw new Error('Job is not in the failed state'); }));
+      job.getState.mockResolvedValueOnce('failed').mockResolvedValue('waiting');
+      fila.getJob.mockResolvedValue(job);
+      await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe('retomada');
+      expect(fila.add).not.toHaveBeenCalled();
+    });
+
+    it('retomada que falha com o job ainda em failed propaga o erro', async () => {
+      const { servico, fila } = comRedis();
+      const job = jobNoEstado('failed', jest.fn(async () => { throw new Error('redis indisponivel'); }));
+      fila.getJob.mockResolvedValue(job);
+      await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).rejects.toThrow('redis indisponivel');
+      expect(fila.add).not.toHaveBeenCalled();
+    });
+
+    it('corrida que não se resolve em poucas voltas termina em erro, sem sucesso falso', async () => {
+      const { servico, fila } = comRedis();
+      const job = jobNoEstado('unknown');
+      fila.getJob.mockResolvedValue(job);
+      await expect(servico.publicarEventoNotificacao('tenant-1', 'mensagem-1')).rejects.toThrow();
+    });
   });
 
   it('deve ignorar publicacao na fila quando Redis nao estiver configurado', async () => {
@@ -1341,5 +1501,608 @@ describe('ServicoComunicacoes - envio de documento clinico respeita o ciclo de v
     const { servico, repositorios } = criarServico(contexto('DELETION_PENDING'));
     await servico.dispararMensagem('tenant-1', dadosEnvio, usuarioColaborador);
     expect(repositorios.mensagem.save).toHaveBeenCalled();
+  });
+});
+
+describe('ServicoComunicacoes - aviso da agenda trava a ficha até o commit (R4-691-40)', () => {
+  const aviso = {
+    pacienteId: 'paciente-1', canalId: 'canal-1', templateId: 'template-1',
+    payload: { destino: 'sintetico@example.test', consultaId: 'consulta-1', avisoConsulta: 'agendamento', versaoAviso: 'b'.repeat(64) }
+  };
+  const contexto = (statusCicloVida: string) => ({
+    canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+    template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
+    paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida }
+  });
+
+  it.each(['DELETION_PENDING', 'DELETED'])('%s: devolve null sem gravar mensagem nem outbox', async (status) => {
+    const { servico, repositorios } = criarServico(contexto(status));
+    await expect(servico.dispararAvisoAgenda('tenant-1', aviso)).resolves.toBeNull();
+    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.outbox.save).not.toHaveBeenCalled();
+  });
+
+  it('ficha ativa: grava mensagem e outbox sob FOR SHARE da ficha, filtrando DELETED', async () => {
+    const { servico, repositorios } = criarServico(contexto('ACTIVE'));
+    const mensagem = await servico.dispararAvisoAgenda('tenant-1', aviso);
+    expect(mensagem).not.toBeNull();
+    expect(repositorios.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ statusCicloVida: Not('DELETED') }),
+      lock: { mode: 'pessimistic_read' }
+    }));
+    expect(repositorios.mensagem.save).toHaveBeenCalled();
+    expect(repositorios.outbox.save).toHaveBeenCalled();
+  });
+
+  it('reprocessamento explícito continua marcando a mensagem', async () => {
+    const { servico, repositorios } = criarServico(contexto('ACTIVE'));
+    await servico.dispararAvisoAgenda('tenant-1', aviso, { reenvioExplicito: true });
+    expect((repositorios.mensagem.save as jest.Mock).mock.calls[0][0]).toEqual(expect.objectContaining({ reenvioExplicito: true }));
+  });
+
+  it('R4-701-01: chave já usada devolve a mesma mensagem sem ler a ficha nem gravar, mesmo com a ficha bloqueada', async () => {
+    const existente = { id: 'mensagem-existente', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'pendente' };
+    const { servico, repositorios } = criarServico({ ...contexto('DELETION_PENDING'), mensagem: existente });
+    await expect(servico.dispararAvisoAgenda('tenant-1', { ...aviso, chaveIdempotencia: 'mensagem-substituta:anterior' }))
+      .resolves.toEqual(expect.objectContaining({ id: 'mensagem-existente' }));
+    expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.outbox.save).not.toHaveBeenCalled();
+  });
+
+  it('canal inexistente continua sendo erro, não ficha indisponível', async () => {
+    const { servico } = criarServico({ ...contexto('ACTIVE'), canal: null });
+    await expect(servico.dispararAvisoAgenda('tenant-1', aviso)).rejects.toThrow('Canal de notificacao nao encontrado ou inativo.');
+  });
+});
+
+describe('ServicoComunicacoes - identidade indexada do aviso de consulta (R4-691-39/48)', () => {
+  const contexto = {
+    canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+    template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
+    paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' }
+  };
+  const aviso = {
+    pacienteId: 'paciente-1', canalId: 'canal-1', templateId: 'template-1',
+    payload: { destino: 'sintetico@example.test', consultaId: 'consulta-1', avisoConsulta: 'agendamento', versaoAviso: 'a'.repeat(64) }
+  };
+  const gravada = (repositorios: ReturnType<typeof criarServico>['repositorios']) =>
+    (repositorios.mensagem.save as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
+
+  it('aviso da agenda grava consulta e chave cega, sem a versão em claro fora do conteúdo cifrado', async () => {
+    const { servico, repositorios } = criarServico(contexto);
+    await servico.dispararMensagemSistema('tenant-1', aviso);
+    const mensagem = gravada(repositorios);
+    expect(mensagem).toEqual(expect.objectContaining({
+      avisoConsultaId: 'consulta-1',
+      chaveAvisoLogico: `chave:tenant-1:consulta-1:agendamento:${'a'.repeat(64)}`,
+      reenvioExplicito: false
+    }));
+    expect(JSON.stringify(mensagem.payload)).not.toContain('a'.repeat(64));
+  });
+
+  it('reprocessamento explícito marca a mensagem como reenvio explícito', async () => {
+    const { servico, repositorios } = criarServico(contexto);
+    await servico.dispararMensagemSistema('tenant-1', aviso, { reenvioExplicito: true });
+    expect(gravada(repositorios)).toEqual(expect.objectContaining({ reenvioExplicito: true }));
+  });
+
+  it('controle: mensagem sem marca de aviso não recebe identidade de aviso', async () => {
+    const { servico, repositorios } = criarServico(contexto);
+    await servico.dispararMensagemSistema('tenant-1', { ...aviso, payload: { destino: 'sintetico@example.test' } });
+    expect(gravada(repositorios)).toEqual(expect.objectContaining({ avisoConsultaId: null, chaveAvisoLogico: null, reenvioExplicito: false }));
+  });
+});
+
+describe('ServicoComunicacoes - conferência antes de republicar aviso de consulta (R4-691-18/21/24/25)', () => {
+  const consultaAviso = () => ({
+    id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'agendada',
+    inicioEm: new Date('2026-12-20T13:00:00.000Z'), fimEm: new Date('2026-12-20T13:50:00.000Z'),
+    timezone: 'America/Sao_Paulo', modalidade: 'presencial', local: 'Sala sintetica', titulo: 'Consulta sintetica',
+    payload: { pacienteNome: 'Paciente Sintetico' }
+  });
+  const VERSAO_ATUAL = versaoAvisoConsulta(consultaAviso() as never, 'agendamento');
+  const esperado = { consultaId: 'consulta-1', avisoConsulta: 'agendamento', versaoAviso: VERSAO_ATUAL };
+  const conteudo = (versao: string) => Buffer.from(`cripto:${JSON.stringify({
+    avisoConsulta: 'agendamento', versaoAviso: versao, assunto: 'Consulta agendada - OctaClin', texto: 'sintetico'
+  })}`);
+  type Registro = Record<string, unknown> & { id: string; status: string };
+  let ordemCriacao = 0;
+  const registro = (id: string, status: string, versao: string, chave?: string): Registro => ({
+    id, tenantId: 'tenant-1', canalId: 'canal-1', status, chaveIdempotencia: chave,
+    payload: { destino: 'sintetico@example.test', consultaId: 'consulta-1' },
+    conteudoCriptografado: conteudo(versao),
+    // R4-691-48: identidade indexada gravada na criação (consulta em claro, chave cega da versão).
+    avisoConsultaId: 'consulta-1',
+    chaveAvisoLogico: `chave:tenant-1:consulta-1:agendamento:${versao}`,
+    criadoEm: new Date(Date.UTC(2026, 11, 1, 0, 0, (ordemCriacao += 1)))
+  });
+  /** Avaliação de FindOperator (Not, IsNull, In) como no PostgreSQL. */
+  const casa = (valor: unknown, condicao: unknown): boolean => {
+    if (condicao instanceof FindOperator) {
+      if (condicao.type === 'not') return !casa(valor, condicao.value);
+      if (condicao.type === 'isNull') return valor == null;
+      if (condicao.type === 'in') return (condicao.value as unknown as unknown[]).includes(valor);
+      throw new Error(`Operador não simulado: ${condicao.type}`);
+    }
+    return valor === condicao;
+  };
+
+  /** Repositório de mensagens com transição condicional como no PostgreSQL. */
+  function montar(
+    registros: Registro[],
+    opcoes: { consulta?: Record<string, unknown> | null; template?: Record<string, unknown> } = {}
+  ) {
+    const { servico, repositorios, gerenciador } = criarServico({});
+    const consulta = opcoes.consulta === undefined ? consultaAviso() : opcoes.consulta;
+    const repoConsulta = { findOne: jest.fn(async () => consulta) };
+    const repoTemplate = { findOne: jest.fn(async () => opcoes.template ?? null) };
+    const original = gerenciador.getRepository.getMockImplementation()!;
+    gerenciador.getRepository.mockImplementation((entidade: { name: string }) => {
+      if (entidade === AgendaConsultaOrm) return repoConsulta as never;
+      if (entidade === TemplateMensagemOrm && opcoes.template) return repoTemplate as never;
+      return original(entidade);
+    });
+    repositorios.mensagem.findOne.mockImplementation(async (consulta: { where: Record<string, unknown> }) =>
+      registros.find((item) => consulta.where.tenantId === 'tenant-1' && (
+        consulta.where.id ? item.id === consulta.where.id : item.chaveIdempotencia === consulta.where.chaveIdempotencia
+      )) ?? null);
+    // R4-691-48: última saída do aviso por consulta e canal, pelas colunas indexadas (sem JSONB).
+    (repositorios.mensagem.find as jest.Mock).mockImplementation(async (consulta: {
+      where: Record<string, unknown> | Record<string, unknown>[]; order?: Record<string, unknown>; take?: number
+    }) => {
+      const clausulas = Array.isArray(consulta.where) ? consulta.where : [consulta.where];
+      const achadas = registros
+        .filter((item) => clausulas.some((clausula) => Object.entries(clausula).every(([campo, valor]) => casa(item[campo], valor))))
+        .sort((a, b) => {
+          // Ordem do ORM: tentativa externa, confirmação e criação, todas decrescentes com nulos por último.
+          for (const campo of Object.keys(consulta.order ?? { criadoEm: 'DESC' })) {
+            const va = (a[campo] as Date | undefined)?.getTime() ?? -Infinity;
+            const vb = (b[campo] as Date | undefined)?.getTime() ?? -Infinity;
+            if (va !== vb) return vb - va;
+          }
+          return 0;
+        });
+      return consulta.take ? achadas.slice(0, consulta.take) : achadas;
+    });
+    (repositorios.mensagem.update as jest.Mock).mockImplementation(async (criterio: { id: string; status: { _value: string[] } }, valores: Record<string, unknown>) => {
+      const alvo = registros.find((item) => item.id === criterio.id);
+      if (!alvo || !criterio.status._value.includes(alvo.status)) return { affected: 0 };
+      // IsNull() na marca de tentativa externa, como no PostgreSQL.
+      if ('tentativaExternaEm' in criterio && alvo.tentativaExternaEm) return { affected: 0 };
+      Object.assign(alvo, valores);
+      return { affected: 1 };
+    });
+    return { servico, repositorios, repoConsulta, repoTemplate };
+  }
+  const conferir = (servico: ReturnType<typeof criarServico>['servico']) =>
+    servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado);
+
+  it('conteúdo igual e status reivindicável: republica o mesmo id, sem alterar a mensagem', async () => {
+    const { servico, repositorios } = montar([registro('mensagem-1', 'falhou', VERSAO_ATUAL)]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-1', situacao: 'falhou' });
+    expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+  });
+
+  it('R4-691-32: conteúdo igual distingue mensagem ainda pendente de mensagem em falha', async () => {
+    await expect(conferir(montar([registro('mensagem-1', 'pendente', VERSAO_ATUAL)]).servico))
+      .resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-1', situacao: 'pendente' });
+    await expect(conferir(montar([registro('mensagem-1', 'falhou', VERSAO_ATUAL)]).servico))
+      .resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-1', situacao: 'falhou' });
+  });
+
+  it('R4-691-24: conteúdo igual mas cancelado pelo worker (A → B → A): substitui a partir do id cancelado', async () => {
+    const original = registro('mensagem-1', 'cancelado', VERSAO_ATUAL);
+    const { servico } = montar([original]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+  });
+
+  it('R4-691-24: conteúdo igual em processamento ou já enviado: em_envio e enviada, sem republicar', async () => {
+    await expect(conferir(montar([registro('mensagem-1', 'processando', VERSAO_ATUAL)]).servico))
+      .resolves.toEqual({ decisao: 'em_envio', mensagemId: 'mensagem-1' });
+    await expect(conferir(montar([registro('mensagem-1', 'enviado', VERSAO_ATUAL)]).servico))
+      .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-1' });
+  });
+
+  it('versão divergente e ainda não enviada: cancela com conteudo_obsoleto e pede substituição', async () => {
+    const original = registro('mensagem-1', 'falhou', 'b'.repeat(64));
+    const { servico } = montar([original]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+    expect(original).toEqual(expect.objectContaining({ status: 'cancelado', erro: 'conteudo_obsoleto' }));
+  });
+
+  describe('R4-691-36: caminho automático preserva a falha de entrega', () => {
+    const conferirAutomatico = (servico: ReturnType<typeof criarServico>['servico']) =>
+      servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado, undefined, { preservarFalha: true });
+
+    it('divergente em falha: não cancela nem pede substituto (falha_preservada)', async () => {
+      const original = registro('mensagem-1', 'falhou', 'b'.repeat(64));
+      const { servico } = montar([original]);
+      await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-1' });
+      expect(original.status).toBe('falhou');
+    });
+
+    it('divergente ainda pendente (nunca tentou): cancela e substitui também no automático', async () => {
+      const original = registro('mensagem-1', 'pendente', 'b'.repeat(64));
+      const { servico } = montar([original]);
+      await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+      expect(original).toEqual(expect.objectContaining({ status: 'cancelado', erro: 'conteudo_obsoleto' }));
+    });
+
+    it('divergente suprimido pelo worker (cancelado): substituição automática continua', async () => {
+      const { servico } = montar([registro('mensagem-1', 'cancelado', 'b'.repeat(64))]);
+      await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+    });
+
+    describe('R4-691-38: a marca de tentativa externa protege o elo mesmo depois de suprimido', () => {
+      const tentou = (item: Registro) => Object.assign(item, { tentativaExternaEm: new Date('2026-12-12T10:00:00.000Z') });
+
+      it('divergente cancelado pelo worker depois de uma tentativa em falha: falha_preservada, sem substituto', async () => {
+        const original = tentou(registro('mensagem-1', 'cancelado', 'b'.repeat(64)));
+        const { servico } = montar([original]);
+        await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-1' });
+        expect(original.status).toBe('cancelado');
+      });
+
+      it('conteúdo igual cancelado depois de uma tentativa (A → B → A): falha_preservada', async () => {
+        const { servico } = montar([tentou(registro('mensagem-1', 'cancelado', VERSAO_ATUAL))]);
+        await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-1' });
+      });
+
+      it('divergente pendente que já tentou sair: não cancela nem substitui', async () => {
+        const original = tentou(registro('mensagem-1', 'pendente', 'b'.repeat(64)));
+        const { servico } = montar([original]);
+        await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-1' });
+        expect(original.status).toBe('pendente');
+      });
+
+      it('elo intermediário: substituto suprimido depois de tentar também é preservado', async () => {
+        const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
+        const substituto = tentou(registro('mensagem-2', 'cancelado', 'c'.repeat(64), chaveMensagemSubstituta('mensagem-1')));
+        const { servico } = montar([original, substituto]);
+        await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-2' });
+      });
+
+      it('controle: elo que tentou mas já tem substituto segue a cadeia', async () => {
+        const original = tentou(registro('mensagem-1', 'cancelado', 'b'.repeat(64)));
+        const substituto = registro('mensagem-2', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
+        const { servico } = montar([original, substituto]);
+        await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2', situacao: 'pendente' });
+      });
+
+      describe('R4-691-39: aviso já enviado não ganha outro envio no caminho automático', () => {
+        it('divergente enviado sem sucessor: enviada, sem cancelar nem pedir substituto', async () => {
+          const enviado = tentou(registro('mensagem-1', 'enviado', 'b'.repeat(64)));
+          const { servico, repositorios } = montar([enviado]);
+          await expect(conferirAutomatico(servico)).resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-1' });
+          expect(enviado.status).toBe('enviado');
+          expect(repositorios.mensagem.update).toHaveBeenCalledTimes(1);
+        });
+
+        it('fim de cadeia: substituto já enviado com conteúdo divergente também é preservado', async () => {
+          const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
+          const substituto = tentou(registro('mensagem-2', 'enviado', 'c'.repeat(64), chaveMensagemSubstituta('mensagem-1')));
+          await expect(conferirAutomatico(montar([original, substituto]).servico))
+            .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-2' });
+        });
+
+        describe('residual: elo anterior entregue e sucessor suprimido antes de enviar', () => {
+          const cadeia = (statusSucessor: string) => {
+            const t1 = tentou(registro('mensagem-1', 'enviado', 'a'.repeat(64)));
+            const t2 = registro('mensagem-2', statusSucessor, 'b'.repeat(64), chaveMensagemSubstituta('mensagem-1'));
+            return { t1, t2 };
+          };
+          const automaticoDe = (servico: ReturnType<typeof criarServico>['servico'], id: string) =>
+            servico.conferirMensagemParaRepublicar('tenant-1', id, esperado, undefined, { preservarFalha: true });
+
+          it('conferência que começa no sucessor suprimido: enviada com o elo entregue, sem novo id', async () => {
+            const { t1, t2 } = cadeia('cancelado');
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-2'))
+              .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-2', entregueId: 'mensagem-1' });
+          });
+
+          it('conferência que começa no elo entregue e segue o sucessor suprimido: enviada', async () => {
+            const { t1, t2 } = cadeia('cancelado');
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-1'))
+              .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-2', entregueId: 'mensagem-1' });
+          });
+
+          it('sucessor divergente ainda pendente: não pede outro id', async () => {
+            const { t1, t2 } = cadeia('pendente');
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-2'))
+              .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-2', entregueId: 'mensagem-1' });
+          });
+
+          describe('R4-691-39 (rodada 21): elo inicial ausente no histórico', () => {
+            it('início ausente com sucessor suprimido: não autoriza outro id', async () => {
+              const t1 = tentou(registro('mensagem-1', 'enviado', 'a'.repeat(64)));
+              const t3 = registro('mensagem-3', 'cancelado', 'b'.repeat(64), chaveMensagemSubstituta('mensagem-2'));
+              await expect(automaticoDe(montar([t1, t3]).servico, 'mensagem-2'))
+                .resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-3' });
+            });
+
+            it('início ausente sem sucessor: não autoriza outro id', async () => {
+              await expect(automaticoDe(montar([]).servico, 'mensagem-2'))
+                .resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-2' });
+            });
+
+            it('controle: início presente sem antecessor e sem saída: substituição automática continua', async () => {
+              await expect(automaticoDe(montar([registro('mensagem-1', 'cancelado', 'a'.repeat(64))]).servico, 'mensagem-1'))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+            });
+
+            it('controle: o explícito mantém a recuperação de original ausente (R4-691-27)', async () => {
+              await expect(montar([]).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-2', esperado))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-2' });
+            });
+          });
+
+          describe('R4-691-39 (rodada 22): lacuna depois do elo do resumo', () => {
+            it('T2 ausente e T3 já entregue: o automático reconhece a entrega do aviso lógico', async () => {
+              const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+              const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-2')));
+              await expect(automaticoDe(montar([t1, t3]).servico, 'mensagem-1'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-1', entregueId: 'mensagem-3' });
+            });
+
+            it('controle: entrega em outro canal não conta', async () => {
+              const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+              const outroCanal = { ...tentou(registro('mensagem-9', 'enviado', VERSAO_ATUAL)), canalId: 'canal-2' };
+              await expect(automaticoDe(montar([t1, outroCanal]).servico, 'mensagem-1'))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+            });
+
+            it('controle: entrega de outra versão do aviso (outro aviso lógico) não conta', async () => {
+              const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+              const antigo = tentou(registro('mensagem-9', 'enviado', 'c'.repeat(64)));
+              await expect(automaticoDe(montar([t1, antigo]).servico, 'mensagem-1'))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+            });
+
+            it('controle: o explícito não consulta o aviso lógico e substitui', async () => {
+              const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+              const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-2')));
+              await expect(montar([t1, t3]).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', esperado))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+            });
+          });
+
+          describe('R4-691-39/48 (rodada 23): última saída do aviso lógico, indexada', () => {
+            it('corrida: T3 explícito entregue depois da busca negativa; T4 automático igual e pendente não é republicado', async () => {
+              const t3 = { ...tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL)), reenvioExplicito: true };
+              const t4 = registro('mensagem-4', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
+              const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+              await expect(automaticoDe(montar([t1, t3, t4]).servico, 'mensagem-4'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-4', entregueId: 'mensagem-3' });
+              expect(t4.status).toBe('pendente');
+            });
+
+            it('mesma corrida com T4 em falha: também não republica no automático', async () => {
+              const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL));
+              const t4 = registro('mensagem-4', 'falhou', VERSAO_ATUAL);
+              await expect(automaticoDe(montar([t3, t4]).servico, 'mensagem-4'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-4', entregueId: 'mensagem-3' });
+            });
+
+            it('controle: o explícito republica T4 mesmo com T3 entregue', async () => {
+              const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL));
+              const t4 = registro('mensagem-4', 'falhou', VERSAO_ATUAL);
+              await expect(montar([t3, t4]).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-4', esperado))
+                .resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-4', situacao: 'falhou' });
+            });
+
+            it('T3 com tentativa externa sem confirmação: o automático não republica nem substitui T4 (falha_preservada)', async () => {
+              const t3 = tentou(registro('mensagem-3', 'falhou', VERSAO_ATUAL));
+              const t4 = registro('mensagem-4', 'pendente', VERSAO_ATUAL);
+              await expect(automaticoDe(montar([t3, t4]).servico, 'mensagem-4'))
+                .resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-4' });
+              const t4Cancelado = registro('mensagem-5', 'cancelado', VERSAO_ATUAL);
+              const t3b = tentou(registro('mensagem-6', 'falhou', VERSAO_ATUAL));
+              await expect(automaticoDe(montar([t4Cancelado, t3b]).servico, 'mensagem-5'))
+                .resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-5' });
+            });
+
+            it('A → B → A: a entrega mais recente é de outra versão; o aviso A volta a sair', async () => {
+              const a1 = tentou(registro('mensagem-1', 'enviado', VERSAO_ATUAL));
+              const b = tentou(registro('mensagem-2', 'enviado', 'b'.repeat(64)));
+              const a2 = registro('mensagem-3', 'pendente', VERSAO_ATUAL);
+              await expect(automaticoDe(montar([a1, b, a2]).servico, 'mensagem-3'))
+                .resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-3', situacao: 'pendente' });
+            });
+
+            it('R4-691-50: a última saída é a da tentativa mais recente, não a da criação mais recente', async () => {
+              // A criado antes, saiu depois (fila atrasada); B criado depois, saiu antes.
+              const a = { ...registro('mensagem-1', 'enviado', VERSAO_ATUAL), tentativaExternaEm: new Date('2026-12-12T11:00:00.000Z') };
+              const b = { ...registro('mensagem-2', 'enviado', 'b'.repeat(64)), tentativaExternaEm: new Date('2026-12-12T10:00:00.000Z') };
+              const a2 = registro('mensagem-3', 'pendente', VERSAO_ATUAL);
+              await expect(automaticoDe(montar([a, b, a2]).servico, 'mensagem-3'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-3', entregueId: 'mensagem-1' });
+            });
+
+            it('R4-691-50 (rodada 25): entrega confirmada sem marca de tentativa vence tentativa mais antiga de outra linha', async () => {
+              // A: enviado às 12h sem tentativa gravada (formato antigo). B: outra versão, tentou às 10h e falhou.
+              const a = { ...registro('mensagem-1', 'enviado', VERSAO_ATUAL), enviadoEm: new Date('2026-12-12T12:00:00.000Z') };
+              const b = { ...registro('mensagem-2', 'falhou', 'b'.repeat(64)), tentativaExternaEm: new Date('2026-12-12T10:00:00.000Z') };
+              const a2 = registro('mensagem-3', 'pendente', VERSAO_ATUAL);
+              await expect(automaticoDe(montar([a, b, a2]).servico, 'mensagem-3'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-3', entregueId: 'mensagem-1' });
+            });
+
+            it('a busca usa as colunas indexadas e nunca o JSONB do payload', async () => {
+              const t3 = tentou(registro('mensagem-3', 'enviado', VERSAO_ATUAL));
+              const t4 = registro('mensagem-4', 'pendente', VERSAO_ATUAL);
+              const { servico, repositorios } = montar([t3, t4]);
+              await automaticoDe(servico, 'mensagem-4');
+              const chamadas = (repositorios.mensagem.find as jest.Mock).mock.calls.map(([consulta]) => consulta);
+              expect(chamadas.length).toBeGreaterThan(0);
+              for (const consulta of chamadas) {
+                expect(JSON.stringify(consulta.where)).not.toContain('payload');
+                for (const clausula of Array.isArray(consulta.where) ? consulta.where : [consulta.where]) {
+                  expect(clausula).toEqual(expect.objectContaining({ tenantId: 'tenant-1', avisoConsultaId: 'consulta-1', canalId: 'canal-1' }));
+                }
+                // Lote limitado por consulta e canal; a ordem efetiva (tentativa ou envio) é aplicada sobre ele.
+                expect(consulta.take).toBeLessThanOrEqual(200);
+              }
+            });
+          });
+
+          describe('R4-691-47 (rodada 22): elo enviado divergente com busca inconclusiva', () => {
+            it('início ausente e T3 enviado divergente: enviada (T3), sem falha no resumo', async () => {
+              const t3 = tentou(registro('mensagem-3', 'enviado', 'b'.repeat(64), chaveMensagemSubstituta('mensagem-2')));
+              await expect(automaticoDe(montar([t3]).servico, 'mensagem-2'))
+                .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-3' });
+            });
+
+            it('cadeia acima do limite com o último elo enviado divergente: enviada', async () => {
+              const elos: Registro[] = [registro('mensagem-1', 'cancelado', 'a'.repeat(64))];
+              for (let indice = 2; indice <= 23; indice += 1) {
+                elos.push(registro(`mensagem-${indice}`, 'cancelado', 'b'.repeat(64), chaveMensagemSubstituta(`mensagem-${indice - 1}`)));
+              }
+              Object.assign(elos[22], { status: 'enviado', tentativaExternaEm: new Date('2026-07-20T10:00:00.000Z') });
+              await expect(automaticoDe(montar(elos).servico, 'mensagem-23'))
+                .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-23' });
+            });
+          });
+
+          it('R4-691-47: o próprio elo atual já entregue prevalece sobre a entrega do antecessor', async () => {
+            const t1 = tentou(registro('mensagem-1', 'enviado', 'a'.repeat(64)));
+            const t2 = tentou(registro('mensagem-2', 'enviado', 'b'.repeat(64), chaveMensagemSubstituta('mensagem-1')));
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-2'))
+              .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-2' });
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-1'))
+              .resolves.toEqual({ decisao: 'enviada', mensagemId: 'mensagem-2' });
+          });
+
+          describe('R4-691-39 (rodada 20): cadeia mais longa que o limite de busca', () => {
+            const cadeiaLonga = (total: number) => {
+              const elos: Registro[] = [tentou(registro('mensagem-1', 'enviado', 'a'.repeat(64)))];
+              for (let indice = 2; indice <= total; indice += 1) {
+                elos.push(registro(`mensagem-${indice}`, 'cancelado', 'b'.repeat(64), chaveMensagemSubstituta(`mensagem-${indice - 1}`)));
+              }
+              return elos;
+            };
+
+            it('busca inconclusiva no automático: não autoriza outro id', async () => {
+              await expect(automaticoDe(montar(cadeiaLonga(23)).servico, 'mensagem-23'))
+                .resolves.toEqual({ decisao: 'falha_preservada', mensagemId: 'mensagem-23' });
+            });
+
+            it('controle: dentro do limite, encontra a entrega', async () => {
+              await expect(automaticoDe(montar(cadeiaLonga(10)).servico, 'mensagem-10'))
+                .resolves.toEqual({ decisao: 'entrega_anterior', mensagemId: 'mensagem-10', entregueId: 'mensagem-1' });
+            });
+
+            it('controle: o explícito continua substituindo', async () => {
+              await expect(montar(cadeiaLonga(23)).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-23', esperado))
+                .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-23' });
+            });
+          });
+
+          it('controle: nenhum elo saiu (suprimidos antes de enviar): substituição automática continua', async () => {
+            const t1 = registro('mensagem-1', 'cancelado', 'a'.repeat(64));
+            const t2 = registro('mensagem-2', 'cancelado', 'b'.repeat(64), chaveMensagemSubstituta('mensagem-1'));
+            await expect(automaticoDe(montar([t1, t2]).servico, 'mensagem-2'))
+              .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-2' });
+          });
+
+          it('controle: o reprocessamento explícito ainda pode reenviar', async () => {
+            const { t1, t2 } = cadeia('cancelado');
+            await expect(montar([t1, t2]).servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-2', esperado))
+              .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-2' });
+          });
+        });
+
+        it('política do explícito (inalterada): divergente enviado sem sucessor pede substituto', async () => {
+          const enviado = tentou(registro('mensagem-1', 'enviado', 'b'.repeat(64)));
+          await expect(conferir(montar([enviado]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+        });
+      });
+
+      it('controle: o reprocessamento explícito substitui o elo que tentou', async () => {
+        const original = tentou(registro('mensagem-1', 'cancelado', 'b'.repeat(64)));
+        await expect(conferir(montar([original]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+        const emFalha = tentou(registro('mensagem-1', 'falhou', 'b'.repeat(64)));
+        await expect(conferir(montar([emFalha]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+        expect(emFalha.status).toBe('cancelado');
+      });
+    });
+  });
+
+  it('R4-691-21: divergente e o worker reivindicou primeiro: em_envio, sem cancelar', async () => {
+    const original = registro('mensagem-1', 'processando', 'b'.repeat(64));
+    const { servico } = montar([original]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'em_envio', mensagemId: 'mensagem-1' });
+    expect(original.status).toBe('processando');
+  });
+
+  it('R4-691-21/24: substituto já existente é seguido na cadeia, em vez de criar outro', async () => {
+    const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
+    const substituto = registro('mensagem-2', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
+    const { servico } = montar([original, substituto]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2', situacao: 'pendente' });
+  });
+
+  it('R4-691-24: substituto também obsoleto é cancelado e a substituição parte dele', async () => {
+    const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
+    const substituto = registro('mensagem-2', 'falhou', 'c'.repeat(64), chaveMensagemSubstituta('mensagem-1'));
+    const { servico } = montar([original, substituto]);
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-2' });
+    expect(substituto.status).toBe('cancelado');
+  });
+
+  it('R4-691-27: original ausente com substituto existente segue o substituto', async () => {
+    const substituto = registro('mensagem-2', 'pendente', VERSAO_ATUAL, chaveMensagemSubstituta('mensagem-1'));
+    await expect(conferir(montar([substituto]).servico)).resolves.toEqual({ decisao: 'republicar', mensagemId: 'mensagem-2', situacao: 'pendente' });
+  });
+
+  it('R4-691-29: esperado de uma versão superada não cancela o aviso vigente nem segue a cadeia', async () => {
+    const original = registro('mensagem-1', 'cancelado', 'b'.repeat(64));
+    const vigente = registro('mensagem-2', 'pendente', 'c'.repeat(64), chaveMensagemSubstituta('mensagem-1'));
+    const remarcada = { ...consultaAviso(), inicioEm: new Date('2026-12-21T13:00:00.000Z'), fimEm: new Date('2026-12-21T13:50:00.000Z') };
+    const { servico, repositorios, repoConsulta } = montar([original, vigente], { consulta: remarcada });
+    await expect(conferir(servico)).resolves.toEqual({ decisao: 'obsoleto', mensagemId: 'mensagem-1' });
+    expect(vigente.status).toBe('pendente');
+    expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+    expect(repoConsulta.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'consulta-1', tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_read' }
+    }));
+  });
+
+  it('R4-691-29: consulta ausente ou encerrada também torna o esperado obsoleto', async () => {
+    await expect(conferir(montar([registro('mensagem-1', 'falhou', 'b'.repeat(64))], { consulta: null }).servico))
+      .resolves.toEqual({ decisao: 'obsoleto', mensagemId: 'mensagem-1' });
+    await expect(conferir(montar([registro('mensagem-1', 'falhou', 'b'.repeat(64))], { consulta: { ...consultaAviso(), status: 'cancelada' } }).servico))
+      .resolves.toEqual({ decisao: 'obsoleto', mensagemId: 'mensagem-1' });
+  });
+
+  it('R4-691-29: revisão de template superada torna o esperado obsoleto; a vigente segue (controle)', async () => {
+    const template = { id: 'template-1', canal: 'email', nome: 'Agendamento', conteudo: { assunto: 'novo' } };
+    const comTemplate = (revisao: string) => ({ ...esperado, revisaoTemplate: revisao });
+    const antigo = montar([registro('mensagem-1', 'falhou', 'b'.repeat(64))], { template });
+    await expect(antigo.servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', comTemplate('r'.repeat(64)), 'template-1'))
+      .resolves.toEqual({ decisao: 'obsoleto', mensagemId: 'mensagem-1' });
+    expect(antigo.repositorios.mensagem.update).not.toHaveBeenCalled();
+    expect(antigo.repoTemplate.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+    const atual = montar([registro('mensagem-1', 'falhou', 'b'.repeat(64))], { template });
+    await expect(atual.servico.conferirMensagemParaRepublicar('tenant-1', 'mensagem-1', comTemplate(revisaoTemplateMensagem(template)), 'template-1'))
+      .resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+  });
+
+  it('mensagem ausente ou ilegível: pede substituição a partir dela', async () => {
+    await expect(conferir(montar([]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+    const ilegivel = { ...registro('mensagem-1', 'falhou', ''), conteudoCriptografado: Buffer.from('cripto:{nao-json') };
+    await expect(conferir(montar([ilegivel]).servico)).resolves.toEqual({ decisao: 'substituir', mensagemId: 'mensagem-1' });
+  });
+
+  it('R4-691-25: a listagem não devolve a versão do aviso nem a revisão do template', async () => {
+    const mensagem = {
+      ...registro('mensagem-1', 'enviado', VERSAO_ATUAL),
+      conteudoCriptografado: Buffer.from(`cripto:${JSON.stringify({ texto: 'sintetico', versaoAviso: VERSAO_ATUAL, revisaoTemplate: 'r'.repeat(64) })}`)
+    };
+    const criptografia = { descriptografar: (valor: Buffer) => valor.toString('utf8').replace('cripto:', '') };
+    const lida = comPayloadCompleto(mensagem as never, criptografia as never) as unknown as { payload: Record<string, unknown> };
+    expect(lida.payload.texto).toBe('sintetico');
+    expect(lida.payload).not.toHaveProperty('versaoAviso');
+    expect(lida.payload).not.toHaveProperty('revisaoTemplate');
   });
 });

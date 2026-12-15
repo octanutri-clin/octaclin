@@ -50,4 +50,18 @@ describe('CriptografiaDadosSensiveis - indice cego', () => {
     expect(hash).not.toContain('pre');
     expect(() => criptografia.gerarHashPerfilExato('tenant-1', 'categoria', '  ')).toThrow();
   });
+
+  it('R4-691-39/48: chave cega do aviso de consulta separa tenant, consulta, tipo e versão sem expor a versão', () => {
+    const criptografia = new CriptografiaDadosSensiveis();
+    const marca = { consultaId: 'consulta-sintetica-1', tipo: 'agendamento' as const, versao: 'a'.repeat(64) };
+    const chave = criptografia.gerarChaveAvisoConsulta('tenant-1', marca);
+
+    expect(chave).toBe(criptografia.gerarChaveAvisoConsulta('tenant-1', { ...marca }));
+    expect(chave).not.toBe(criptografia.gerarChaveAvisoConsulta('tenant-2', marca));
+    expect(chave).not.toBe(criptografia.gerarChaveAvisoConsulta('tenant-1', { ...marca, consultaId: 'consulta-sintetica-2' }));
+    expect(chave).not.toBe(criptografia.gerarChaveAvisoConsulta('tenant-1', { ...marca, tipo: 'cancelamento' }));
+    expect(chave).not.toBe(criptografia.gerarChaveAvisoConsulta('tenant-1', { ...marca, versao: 'b'.repeat(64) }));
+    expect(chave).not.toContain('aaaa');
+    expect(chave.length).toBeLessThanOrEqual(64);
+  });
 });
