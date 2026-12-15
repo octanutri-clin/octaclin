@@ -36,9 +36,34 @@ export async function ultimaSaidaAvisoConsulta(
   // envio. Uma ordenação coluna a coluna preferiria qualquer tentativa a uma entrega mais recente sem marca. As
   // saídas de uma consulta num canal são poucas (cada uma nasce de uma ação sobre a consulta); o lote é limitado e
   // ordenado aqui pela data efetiva.
+  const [ultima] = await saidasOrdenadas(repositorio, base, filtro.incluirTentativas);
+  return ultima;
+}
+
+/**
+ * R4-703-04: id da última saída (entrega ou tentativa externa), no canal, de um aviso lógico da consulta diferente
+ * de `chaveAvisoLogico`. É a âncora da ocorrência do primeiro aviso: no A → B → A, a volta a A ancora em B e ganha
+ * outra mensagem; operações concorrentes da mesma volta leem a mesma âncora e pedem a mesma mensagem; e o A que
+ * sai depois não muda a âncora da própria ocorrência.
+ */
+export async function ultimaSaidaDeOutroAvisoConsulta(
+  repositorio: Repository<MensagemNotificacaoOrm>,
+  filtro: { tenantId: string; consultaId: string; canalId: string; chaveAvisoLogico: string }
+): Promise<string | undefined> {
+  const base = { tenantId: filtro.tenantId, avisoConsultaId: filtro.consultaId, canalId: filtro.canalId };
+  const saidas = await saidasOrdenadas(repositorio, base, true);
+  return saidas.find((linha) => linha.chaveAvisoLogico !== filtro.chaveAvisoLogico)?.id;
+}
+
+/** Saídas do canal, da mais recente para a mais antiga pela data efetiva da saída (R4-691-50). */
+async function saidasOrdenadas(
+  repositorio: Repository<MensagemNotificacaoOrm>,
+  base: Record<string, unknown>,
+  incluirTentativas: boolean
+): Promise<Array<Pick<MensagemNotificacaoOrm, 'id' | 'chaveAvisoLogico' | 'status'>>> {
   const candidatas = await repositorio.find({
     select: { id: true, chaveAvisoLogico: true, status: true, tentativaExternaEm: true, enviadoEm: true, criadoEm: true },
-    where: filtro.incluirTentativas
+    where: incluirTentativas
       ? [{ ...base, status: 'enviado' }, { ...base, tentativaExternaEm: Not(IsNull()) }]
       : { ...base, status: 'enviado' },
     order: { criadoEm: 'DESC', id: 'DESC' },
@@ -46,11 +71,10 @@ export async function ultimaSaidaAvisoConsulta(
   });
   const instante = (data?: Date | null) => (data ? new Date(data).getTime() : Number.NEGATIVE_INFINITY);
   const efetiva = (linha: MensagemNotificacaoOrm) => instante(linha.tentativaExternaEm ?? linha.enviadoEm);
-  const [ultima] = [...candidatas].sort((a, b) =>
+  return [...candidatas].sort((a, b) =>
     efetiva(b) - efetiva(a) ||
     instante(b.criadoEm) - instante(a.criadoEm) ||
     (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
-  return ultima;
 }
 
 /** Teto do lote de saídas de um aviso por consulta e canal (as mais recentemente criadas). */

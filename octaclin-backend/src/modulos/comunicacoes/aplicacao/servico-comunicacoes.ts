@@ -34,8 +34,8 @@ import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.o
 import { aplicarConteudoMensagem, comPayloadCompleto, lerPayloadMensagem } from './cripto-conteudo-mensagem';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
-import { avisoConsultaVigente, lerAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
-import { ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
+import { avisoConsultaVigente, lerAvisoConsulta, TipoAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
+import { ultimaSaidaAvisoConsulta, ultimaSaidaDeOutroAvisoConsulta } from './saida-aviso-consulta';
 import {
   instalarTemplatesIniciaisNoTenant,
   TEMPLATES_INICIAIS_EMAIL,
@@ -1076,6 +1076,29 @@ export class ServicoComunicacoes {
       if (!template || revisaoTemplateMensagem(template) !== esperado.revisaoTemplate) return false;
     }
     return true;
+  }
+
+  /**
+   * R4-703-04: âncora da ocorrência do primeiro aviso de uma consulta num canal: id da última saída (entrega ou
+   * tentativa externa) de outro aviso lógico. A agenda a usa na chave de idempotência do primeiro aviso, para que
+   * a volta a um conteúdo já enviado (A → B → A) ganhe uma mensagem nova, e operações concorrentes da mesma volta
+   * peçam a mesma. Devolve só o id; nada do conteúdo.
+   */
+  async ancoraOcorrenciaAvisoConsulta(
+    tenantId: string,
+    aviso: { consultaId: string; canalId: string; tipo: TipoAvisoConsulta; versao: string }
+  ): Promise<string | undefined> {
+    return this.executorTenant.executar(tenantId, (gerenciador) => ultimaSaidaDeOutroAvisoConsulta(
+      gerenciador.getRepository(MensagemNotificacaoOrm),
+      {
+        tenantId,
+        consultaId: aviso.consultaId,
+        canalId: aviso.canalId,
+        chaveAvisoLogico: this.criptografia.gerarChaveAvisoConsulta(tenantId, {
+          consultaId: aviso.consultaId, tipo: aviso.tipo, versao: aviso.versao
+        })
+      }
+    ));
   }
 
   /**

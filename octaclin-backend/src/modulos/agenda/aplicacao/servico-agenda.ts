@@ -91,6 +91,17 @@ interface ResultadoAvisosReprocessados {
 function idMensagemResultado(resultado: ResultadoNotificacaoAgenda | null | undefined): string | undefined {
   return resultado && 'mensagemId' in resultado ? resultado.mensagemId : undefined;
 }
+
+/** R4-691-37 / R4-703-01: resultado não enviado da mesma mensagem não substitui o envio já gravado. */
+function naoRebaixaEnvio(
+  gravado: ResultadoNotificacaoAgenda | undefined,
+  resultado: ResultadoNotificacaoAgenda
+): boolean {
+  return gravado?.status === 'enviado' && resultado.status !== 'enviado' && gravado.mensagemId === idMensagemResultado(resultado);
+}
+/** R4-703-01: resultado dos canais da criação; null (conferência obsoleta) mantém o que estiver gravado. */
+type ResultadoCanaisCriacao = { email?: ResultadoNotificacaoAgenda | null; whatsapp?: ResultadoNotificacaoAgenda | null };
+
 /** R4-691-35: só o reprocessamento explícito (reprocessarIntegracoes) pode retomar job de aviso esgotado. */
 type IntencaoPublicacaoAviso = 'reprocessamento' | 'automatica';
 
@@ -415,7 +426,7 @@ export class ServicoAgenda {
             this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
           )
         : undefined;
-    const notificacoes: NotificacoesConsultaAgenda =
+    const notificacoes: ResultadoCanaisCriacao =
       dados.enviarNotificacoes === false
         ? { email: { status: 'ignorado', motivo: 'notificacoes_desativadas' }, whatsapp: { status: 'ignorado', motivo: 'notificacoes_desativadas' } }
         : !enviadas
@@ -423,7 +434,9 @@ export class ServicoAgenda {
           : { email: enviadas.email, whatsapp: enviadas.whatsapp };
 
     const { consulta: consultaAtualizada, gravado } = await this.atualizarResultadoIntegracoes(
-      tenantId, contexto.consulta.id, google, notificacoes, enviadas?.templates ?? {}
+      tenantId, contexto.consulta.id, google, notificacoes,
+      enviadas?.versao ?? versaoAvisoConsulta(contextoAtual?.consulta ?? contexto.consulta, 'agendamento'),
+      enviadas?.templates ?? {}
     );
     // Resultado descartado porque a ficha entrou em eliminação durante as notificações: o id do evento
     // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
@@ -1504,7 +1517,8 @@ export class ServicoAgenda {
     tenantId: string,
     consultaId: string,
     google: ResultadoGoogleCalendar,
-    notificacoes: NotificacoesConsultaAgenda,
+    notificacoes: ResultadoCanaisCriacao,
+    versaoDoAviso: string,
     templates: { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso } = {}
   ): Promise<{ consulta: AgendaConsultaOrm; gravado: boolean }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -1537,11 +1551,27 @@ export class ServicoAgenda {
         templates
       });
       const anteriores = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
-      const aplicadas: NotificacoesConsultaAgenda = { ...notificacoes };
-      for (const canal of superados) aplicadas[canal] = anteriores[canal];
       // R4-691-42: a criação atualiza só os próprios canais sobre o que está gravado sob este lock. Um
       // cancelamento concorrente (cancelamentoEmail/cancelamentoWhatsapp) continua registrado.
-      consulta.notificacoes = { ...anteriores, ...aplicadas, googleCalendar: google };
+      const mescladas: NotificacoesConsultaAgenda = { ...anteriores, googleCalendar: google };
+      const versaoVale = versaoAvisoConsulta(consulta, 'agendamento') === versaoDoAviso;
+      for (const canal of ['email', 'whatsapp'] as const) {
+        const resultado = notificacoes[canal];
+        // Conferência obsoleta (null) ou template superado: o canal fica como está.
+        if (!resultado || superados.has(canal)) continue;
+        const gravado = anteriores[canal];
+        const gravadoId = idMensagemResultado(gravado);
+        const resultadoId = idMensagemResultado(resultado);
+        // R4-703-01: a criação partiu do canal vazio (origem sem id, como R4-691-46). Um id diferente gravado
+        // depois é de outra operação, mais recente, e não é sobrescrito.
+        if (gravadoId && gravadoId !== resultadoId) continue;
+        // R4-703-01: aviso montado com uma versão que já não vale (remarcação no meio) não entra no resumo; o
+        // worker suprime a mensagem e o próximo reprocessamento parte do canal como está.
+        if (resultadoId && !versaoVale) continue;
+        if (naoRebaixaEnvio(gravado, resultado)) continue;
+        mescladas[canal] = resultado;
+      }
+      consulta.notificacoes = { ...mescladas };
       consulta.payload = { ...consulta.payload, googleCalendar: google };
       return { consulta: await repositorio.save(consulta), gravado: true };
     });
@@ -1672,9 +1702,10 @@ export class ServicoAgenda {
     if (versaoAvisoConsulta(consulta, avisos.tipo) !== avisos.versao) return mescladas;
     for (const [canal, resultado] of Object.entries(avisos.canais) as Array<[CanalAvisoAgenda, ResultadoNotificacaoAgenda | null]>) {
       if (!resultado || superados.has(canal)) continue;
-      // R4-691-37: falha observada antes não rebaixa o envio já gravado (sob este lock) para a mesma mensagem.
+      // R4-691-37 / R4-703-01: falha ou pendente observado antes não rebaixa o envio já gravado (sob este lock)
+      // para a mesma mensagem (duas operações que partiram do canal vazio compartilham o id pela chave).
       const gravado = mescladas[canal];
-      if (resultado.status === 'falhou' && gravado?.status === 'enviado' && gravado.mensagemId === resultado.mensagemId) continue;
+      if (naoRebaixaEnvio(gravado, resultado)) continue;
       // R4-691-46: sucessor gravado por outra operação depois da leitura desta não é sobrescrito.
       if (avisos.origens && canal in avisos.origens) {
         const gravadoId = idMensagemResultado(gravado);
@@ -1777,7 +1808,13 @@ export class ServicoAgenda {
 
     const email = await this.criarPrimeiroAviso(tenantId, 'email', contexto, canais, templates, evento, podeDespachar);
     const whatsapp = await this.criarPrimeiroAviso(tenantId, 'whatsapp', contexto, canais, templates, evento, podeDespachar);
-    return { email, whatsapp, templates: this.templatesDoAviso(templates, evento) };
+    return {
+      email,
+      whatsapp,
+      templates: this.templatesDoAviso(templates, evento),
+      // R4-703-01: versão com que os avisos foram montados; a gravação confere se ela ainda vale.
+      versao: versaoAvisoConsulta(contexto.consulta, this.tipoAviso(evento))
+    };
   }
 
   private async reprocessarNotificacoes(
@@ -1861,37 +1898,48 @@ export class ServicoAgenda {
     templates: TemplateMensagemOrm[],
     evento: string,
     podeDespachar?: () => Promise<boolean>
-  ): Promise<ResultadoNotificacaoAgenda> {
+  ): Promise<ResultadoNotificacaoAgenda | null> {
     const criado = await this.enviarNotificacao(
       tenantId, tipo, contexto, canais, templates, evento, podeDespachar,
       (canalId) => this.chaveAvisoInicial(tenantId, contexto.consulta, this.tipoAviso(evento), canalId),
       false
     );
     if (criado.status !== 'pendente' || !criado.mensagemId) return criado;
-    const resultado = await this.percorrerCadeiaDoAviso(
-      tenantId, tipo, contexto, canais, templates, evento, criado.mensagemId, undefined, 'automatica', podeDespachar
-    );
-    // Conferência obsoleta (consulta ou template mudaram no meio): nada foi publicado; o id fica registrado como
-    // pendente, e a próxima conferência parte dele.
-    return resultado ?? criado;
+    try {
+      // R4-703-01: conferência obsoleta (consulta ou template mudaram no meio) ou ficha bloqueada volta null: nada
+      // foi publicado e o canal mantém o que estiver gravado sob o lock da gravação, inclusive um resultado mais
+      // recente. A mensagem criada fica com a outbox, e o worker a confere de novo antes de enviar.
+      return await this.percorrerCadeiaDoAviso(
+        tenantId, tipo, contexto, canais, templates, evento, criado.mensagemId, undefined, 'automatica', podeDespachar
+      );
+    } catch {
+      // R4-703-02: a mensagem e a outbox já foram gravadas. Falha da conferência não derruba a operação (a consulta
+      // ou o cancelamento já foram gravados): o id fica em falha, e o reprocessamento confere o mesmo id.
+      return { status: 'falhou', mensagemId: criado.mensagemId, erro: 'Conferência do aviso falhou; reprocesse para tentar de novo.' };
+    }
   }
 
   /**
    * R4-691-42: chave da primeira mensagem do aviso. Deriva só do índice cego HMAC do aviso lógico (a versão é hash
    * de PII e nunca entra em claro) e do id do canal; o resultado é um hash, sem id de consulta.
+   * R4-703-04: e da âncora da ocorrência, a última saída no canal de outro aviso lógico da consulta. No A → B → A,
+   * a volta a A não reaproveita a mensagem do primeiro A (já enviada): ganha outra. Operações concorrentes da mesma
+   * volta leem a mesma âncora e pedem a mesma mensagem; o A que sai depois não muda a âncora da própria ocorrência.
+   * Corrida residual (a âncora muda entre a leitura e a criação): o worker continua suprimindo o aviso cuja última
+   * saída já é o mesmo aviso lógico.
    */
-  private chaveAvisoInicial(
+  private async chaveAvisoInicial(
     tenantId: string,
     consulta: AgendaConsultaOrm,
     tipoAviso: TipoAvisoConsulta,
     canalId: string
-  ): string {
-    const indice = this.criptografia.gerarChaveAvisoConsulta(tenantId, {
-      consultaId: consulta.id,
-      tipo: tipoAviso,
-      versao: versaoAvisoConsulta(consulta, tipoAviso)
+  ): Promise<string> {
+    const versao = versaoAvisoConsulta(consulta, tipoAviso);
+    const indice = this.criptografia.gerarChaveAvisoConsulta(tenantId, { consultaId: consulta.id, tipo: tipoAviso, versao });
+    const ancora = await this.comunicacoes.ancoraOcorrenciaAvisoConsulta(tenantId, {
+      consultaId: consulta.id, canalId, tipo: tipoAviso, versao
     });
-    return `aviso-inicial:${createHash('sha256').update(`aviso-inicial:v1\0${canalId}\0${indice}`).digest('hex')}`;
+    return `aviso-inicial:${createHash('sha256').update(`aviso-inicial:v2\0${canalId}\0${indice}\0${ancora ?? '-'}`).digest('hex')}`;
   }
 
   /**
@@ -1944,9 +1992,11 @@ export class ServicoAgenda {
         return { status: 'falhou', mensagemId, erro: 'Aviso anterior já entregue; reprocesse para enviar de novo.' };
       }
       if (decisao === 'republicar') {
-        // O pendente gravado continua valendo e ainda aguarda o worker: não publica de novo nem regrava.
-        if (mensagemId === pendenteGravado && situacao !== 'falhou') return null;
         const explicito = intencao === 'reprocessamento';
+        // O pendente gravado continua valendo e ainda aguarda o worker: o automático não publica de novo nem regrava.
+        // R4-703-03: o reprocessamento explícito retoma o mesmo id (a outbox pode ter esgotado as tentativas sem
+        // enfileirar); a retomada não duplica um job que já está na fila e respeita o envio em andamento.
+        if (mensagemId === pendenteGravado && situacao !== 'falhou' && !explicito) return null;
         // R4-691-35: fora do reprocessamento explícito, mensagem em falha final não volta à fila (evita nova
         // tentativa externa após falha ambígua); o canal fica em falha, reprocessável pela ação explícita.
         if (situacao === 'falhou' && !explicito) {
@@ -2060,7 +2110,7 @@ export class ServicoAgenda {
     templates: TemplateMensagemOrm[],
     evento: string,
     podeDespachar?: () => Promise<boolean>,
-    chave?: string | ((canalId: string) => string),
+    chave?: string | ((canalId: string) => string | Promise<string>),
     publicar = true,
     reenvioExplicito = false
   ): Promise<ResultadoNotificacaoAgenda> {
@@ -2074,9 +2124,11 @@ export class ServicoAgenda {
     if (!template) return { status: 'ignorado', motivo: 'template_ausente' };
     const payload = this.montarPayloadNotificacao(tipo, template, contexto, destino, evento);
     if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
-    const chaveIdempotencia = typeof chave === 'function' ? chave(canal.id) : chave;
 
     try {
+      // R4-703-04: a chave do primeiro aviso lê a âncora da ocorrência; falha nessa leitura deixa o canal em falha
+      // sem id (reprocessável pela primeira criação), sem derrubar a operação.
+      const chaveIdempotencia = typeof chave === 'function' ? await chave(canal.id) : chave;
       // R4-691-40: a gravação da mensagem e da outbox trava a ficha até o commit; ficha bloqueada devolve null.
       const mensagem = await this.comunicacoes.dispararAvisoAgenda(tenantId, {
         pacienteId: contexto.consulta.pacienteId,

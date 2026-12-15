@@ -37,9 +37,31 @@ sobre o paciente e idempotência. Sem migration.
 
 - Duas operações com a mesma chave podem publicar o mesmo id duas vezes. A fila deduplica por `jobId`, e o worker
   serializa por consulta e canal.
-- Uma conferência obsoleta (consulta ou template mudaram no meio) devolve o id criado como `pendente`, sem publicar.
-  A próxima conferência parte dele.
+- Uma conferência obsoleta (consulta ou template mudaram no meio) ou ficha bloqueada não grava nada no canal
+  (R4-703-01): o resultado gravado, inclusive de uma operação mais recente, fica como está. A mensagem criada
+  fica com a outbox, e o worker a confere antes de enviar.
+- Corrida residual na âncora da ocorrência (R4-703-04): se outro aviso lógico sair entre a leitura da âncora e a
+  criação, duas operações da mesma volta podem pedir chaves diferentes. O worker continua suprimindo o aviso cuja
+  última saída no canal já é o mesmo aviso lógico.
 - O resultado do Google gravado pela criação continua sendo o da criação. O achado trata só dos canais de aviso.
+
+## Reconferência Codex (R4-703-01..04)
+
+- R4-703-01: a gravação da criação passou a conferir, por canal (e-mail e WhatsApp), sob o lock da consulta:
+  - conferência obsoleta (`null`) e template superado mantêm o canal;
+  - a criação partiu do canal vazio: id diferente já gravado é de outra operação e fica;
+  - resultado com id de uma versão do aviso que já não vale (remarcação no meio) não é gravado;
+  - pendente ou falha não rebaixam um `enviado` gravado para a mesma mensagem (também na mescla do
+    reprocessamento, que antes só protegia contra a falha).
+- R4-703-02: falha da conferência depois de gravar a mensagem e a outbox não derruba a criação nem o
+  cancelamento: o canal fica em falha com o mesmo id e texto fixo, e o outro canal e o resumo seguem. Falha ao
+  ler a âncora da chave deixa o canal em falha sem id.
+- R4-703-03: o atalho do pendente gravado e vigente vale só no caminho automático. O reprocessamento explícito
+  retoma o mesmo id (`retomarEventoNotificacao`), cobrindo a outbox que esgotou as tentativas; a retomada não
+  duplica job na fila e respeita o envio em andamento.
+- R4-703-04: a chave do primeiro aviso inclui a âncora da ocorrência, a última saída no canal de outro aviso
+  lógico da mesma consulta (`ancoraOcorrenciaAvisoConsulta`, só id interno, dentro do hash). No A → B → A, a volta
+  a A ganha mensagem nova em vez de reaproveitar o A1 já enviado. Formato: `aviso-inicial:` + sha256 hex.
 
 ## Testes
 
@@ -49,7 +71,14 @@ sobre o paciente e idempotência. Sem migration.
 - duas operações que leem o canal vazio (reprocessamento, cancelamento repetido) pedem a mesma chave, uma por canal;
 - a chave muda com horário, consulta e tipo de aviso, e não contém id da consulta nem o índice cego;
 - a mensagem devolvida pela chave já enviada não é publicada de novo (`enviado`), e a pendente é publicada;
-- a primeira criação é conferida no caminho automático, sem retomada explícita.
+- a primeira criação é conferida no caminho automático, sem retomada explícita;
+- R4-703-01..04 (9 testes, RED antes da correção): obsoleto preserva o mais recente, id de outra operação não é
+  sobrescrito, versão que mudou não é gravada, pendente atrasado não rebaixa `enviado`, falha da conferência na
+  criação e no cancelamento, retomada explícita do pendente, âncora na chave e falha ao ler a âncora;
+- `saida-aviso-consulta.spec.ts` (5 testes): última saída de outro aviso lógico, ordem pela data efetiva e filtro
+  por tenant, consulta e canal;
+- os testes antigos que fixavam "pendente vigente não é republicado no explícito" passaram a esperar a retomada
+  do mesmo id (mudança deliberada do R4-703-03).
 
 ## Rollback
 
