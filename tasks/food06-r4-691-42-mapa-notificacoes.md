@@ -109,7 +109,15 @@ sobre o paciente e idempotência. Sem migration.
   `processando`, `enviado`). `cancelado` (supressão do worker), `falhou`, ausente ou outro estado mantêm o resumo
   gravado. A leitura continua sem lock na linha da mensagem, para não inverter a ordem de locks do worker.
 
-## Testes
+## Reconferência Codex em `7e4f5c93` (aprovada; R4-703-12 P3 corrigido nesta PR)
+
+- R4-703-12: a guarda do R4-703-10 também barrava o job novo da outbox depois de um fallback direto que falhou
+  antes do provedor. O worker, na primeira execução do job, passa a reivindicar `falhou` em três casos, cada um
+  por UPDATE condicional: `pendente`; `falhou` com `reenvioExplicito`; `falhou` com `tentativa_externa_em` nula
+  (nenhuma tentativa chegou ao provedor). A falha com tentativa externa registrada continua exigindo autorização.
+- Limite pré-existente: `tentativa_externa_em` é gravada junto com o resultado, na mesma transação do envio. Se o
+  processo morre durante a chamada ao provedor, a transação é desfeita e a marca não fica; esse caso já se
+  comportava assim antes desta PR (R4-691-38). Linhas antigas sem a marca também contam como "antes do provedor".
 
 `servico-agenda.spec.ts`, bloco "R4-691-42". RED na base, com a fixture corrigida, depois GREEN:
 - criação que termina depois de um cancelamento preserva `cancelamentoEmail` e `cancelamentoWhatsapp`, e atualiza
@@ -138,6 +146,8 @@ sobre o paciente e idempotência. Sem migration.
   `attemptsMade` 1 e fila vazia (a mutação que ignora o prazo faz esse teste falhar); no worker, `falhou` sem
   reenvio explícito e `attemptsMade` 0 não sai, com autorização sai, `attemptsMade` 1 continua e `pendente` sai;
 - R4-703-11: mensagem `cancelado` na releitura mantém a falha gravada;
+- R4-703-12: `falhou` sem tentativa externa e `attemptsMade` 0 sai; fallback direto da outbox que falha antes do
+  provedor seguido de job novo sai; `falhou` com tentativa externa e sem autorização continua não saindo;
 - os testes antigos que fixavam "pendente vigente não é republicado no explícito" passaram a esperar a
   recuperação do mesmo id sem autorização de reenvio (R4-703-03/05).
 

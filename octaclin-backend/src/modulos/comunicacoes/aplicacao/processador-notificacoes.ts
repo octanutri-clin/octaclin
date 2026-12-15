@@ -57,7 +57,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
 
   async process(job: Job<JobEnvioNotificacao>): Promise<void> {
     // R4-703-10: na primeira execução do job (inclusive depois de `retry` com as tentativas zeradas), uma mensagem
-    // em `falhou` só é reivindicada com autorização explícita. A falha pode ter tido tentativa externa ambígua;
+    // em `falhou` só é reivindicada com autorização explícita ou sem tentativa externa registrada (R4-703-12). A falha pode ter tido tentativa externa ambígua;
     // um job retomado para um pendente (recuperação) ou um retry tardio não a reenvia. As novas tentativas do
     // próprio job (`attemptsMade` > 0) continuam como antes.
     await this.processarMensagem(job.data.tenantId, job.data.mensagemId, {
@@ -89,10 +89,14 @@ export class ProcessadorNotificacoes extends WorkerHost {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
       if (reservaFollowup === 'legado') {
-        // R4-703-10: cada UPDATE é condicional e atômico no banco; sem autorização, `falhou` não é reivindicada.
+        // R4-703-10: cada UPDATE é condicional e atômico no banco; sem autorização, `falhou` só é reivindicada
+        // quando a falha foi anterior ao provedor. R4-703-12: `tentativa_externa_em` é gravada imediatamente antes do
+        // adaptador (R4-691-38) e preservada na falha; nula prova que nenhuma tentativa chegou ao provedor (ex.:
+        // fallback direto da outbox que falhou antes e um job novo depois que o Redis voltou).
         const reivindicacao = opcoes.falhaExigeAutorizacao
           ? (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'pendente' }, { status: 'processando' })).affected ||
-            (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', reenvioExplicito: true }, { status: 'processando' })).affected
+            (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', reenvioExplicito: true }, { status: 'processando' })).affected ||
+            (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', tentativaExternaEm: IsNull() }, { status: 'processando' })).affected
           : (await repositorioMensagens.update(
             { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
             { status: 'processando' }

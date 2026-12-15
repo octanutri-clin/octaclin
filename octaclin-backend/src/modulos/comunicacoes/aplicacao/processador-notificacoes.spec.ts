@@ -216,6 +216,7 @@ describe('ProcessadorNotificacoes', () => {
         const confere = Object.entries(where).every(([campo, valor]) => {
           const operador = valor as { _type?: string; _value?: unknown[] } | undefined;
           if (operador && typeof operador === 'object' && operador._type === 'in') return (operador._value ?? []).includes(linha[campo]);
+          if (operador && typeof operador === 'object' && operador._type === 'isNull') return linha[campo] == null;
           return linha[campo] === valor;
         });
         return { affected: confere ? 1 : 0 };
@@ -224,8 +225,9 @@ describe('ProcessadorNotificacoes', () => {
     };
     const job = (attemptsMade: number) => ({ data: { tenantId: 'tenant-1', mensagemId: 'mensagem-1' }, attemptsMade }) as never;
 
-    it('falhou sem reenvio explícito e attemptsMade 0 (recuperação despachada ou retry tardio): não sai', async () => {
+    it('falhou com tentativa externa, sem reenvio explícito e attemptsMade 0 (recuperação despachada ou retry tardio): não sai', async () => {
       const { processador, email, mensagem } = preparar('falhou');
+      mensagem.tentativaExternaEm = new Date('2026-12-15T10:00:00.000Z');
       await processador.process(job(0));
       expect(email.enviar).not.toHaveBeenCalled();
       expect(mensagem.status).toBe('falhou');
@@ -240,6 +242,26 @@ describe('ProcessadorNotificacoes', () => {
     it('falhou com attemptsMade 1: nova tentativa do próprio job continua reivindicando', async () => {
       const { processador, email } = preparar('falhou');
       await processador.process(job(1));
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    it('R4-703-12: falhou sem tentativa externa (falha anterior ao provedor) e attemptsMade 0: sai', async () => {
+      const { processador, email } = preparar('falhou');
+      await processador.process(job(0));
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    it('R4-703-12: fallback direto da outbox falha antes do provedor; o job novo, com o Redis de volta, continua', async () => {
+      const { processador, email, mensagem, gerenciador } = preparar('pendente');
+      const repositorioCanais = gerenciador.getRepository(CanalNotificacaoOrm as never) as { findOneByOrFail: jest.Mock };
+      repositorioCanais.findOneByOrFail.mockRejectedValueOnce(new Error('banco sintetico indisponivel'));
+      // Rodada 1: Redis fora, a outbox processa direto e a falha acontece antes do adaptador.
+      await processador.processarMensagem('tenant-1', mensagem.id, { propagarErro: false });
+      expect(mensagem.status).toBe('falhou');
+      expect(mensagem.tentativaExternaEm).toBeUndefined();
+      expect(email.enviar).not.toHaveBeenCalled();
+      // Rodada 2: Redis de volta, a outbox publica um job novo (attemptsMade 0) para o mesmo id.
+      await processador.process(job(0));
       expect(email.enviar).toHaveBeenCalledTimes(1);
     });
 
