@@ -340,3 +340,16 @@ pedir CI verde; (2) o agente, ao receber "mergeada", confirma com `git merge-bas
 seguir; (3) preferir não empilhar quando a PR de base está perto do merge. Controle: só esta rotina manual e o aviso no corpo
 da PR; apagar a branch da PR de base ao mergear faria o GitHub mudar a base da PR empilhada para `main` automaticamente (não
 verificado nas configurações do repositório neste ciclo). Status do controle: manual.
+
+## 2026-12-14 — Validador de documentação só local deixou a fase canônica quebrada
+
+Problema: `validar-preflight.ps1 -DocsOnly` falhava desde que a Fase 320 foi
+fechada sem abrir a Fase 321, e três documentos ativos citavam scripts pnpm na
+raiz que só existem no pacote. Ninguém viu porque o validador só rodava no
+preflight local em PowerShell, e o CI não o chamava. Causa: gate declarado no
+template de PR sem execução automática. Correção: abrir a Fase 321 (FOOD06) no
+checklist e no status, apontar os scripts para o pacote certo e rodar
+`scripts/validar-documentacao.ps1` no job de governança do CI. Como evitar: todo
+gate citado no template de PR precisa de um passo no CI ou de `SKIPPED` com
+motivo. Controle: passo "Validar documentacao canonica" no job `governanca`.
+Status do controle: automated.

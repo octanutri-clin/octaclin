@@ -1,4 +1,6 @@
 import { Job, Queue, Worker } from 'bullmq';
+import Redis from 'ioredis';
+import { criarConexaoRedis } from './configuracao-redis';
 import { ServicoComunicacoes } from './servico-comunicacoes';
 
 /**
@@ -8,11 +10,11 @@ import { ServicoComunicacoes } from './servico-comunicacoes';
 const descreverRedisReal = process.env.REDIS_PROVA_REAL === 'true' ? describe : describe.skip;
 
 descreverRedisReal('Publicação de notificação com BullMQ e Redis real', () => {
-  const urlRedis = new URL(process.env.REDIS_PROVA_URL ?? 'redis://127.0.0.1:6379');
-  const conexao = { host: urlRedis.hostname, port: Number(urlRedis.port || 6379) };
+  // A conexao sai de `criarConexaoRedis()`, a fabrica de producao (RESP2 fixado), montada no beforeAll.
+  let conexao: ReturnType<typeof criarConexaoRedis>;
   const nomeFila = `notificacoes-prova-${process.pid}`;
   const prefix = 'octaclin-teste';
-  const urlAnterior = process.env.REDIS_URL;
+  const ambienteOriginal = { ...process.env };
   let fila: Queue;
 
   type FilaPublicacao = Pick<Queue, 'getJob' | 'add'>;
@@ -59,7 +61,11 @@ descreverRedisReal('Publicação de notificação com BullMQ e Redis real', () =
   };
 
   beforeAll(() => {
-    process.env.REDIS_URL = urlRedis.toString();
+    process.env.REDIS_URL = process.env.REDIS_PROVA_URL ?? 'redis://127.0.0.1:6379';
+    // R4-700-03: o esquema de REDIS_PROVA_URL decide o TLS da prova; REDIS_TLS herdado nao vale aqui (o afterAll
+    // restaura o ambiente original).
+    delete process.env.REDIS_TLS;
+    conexao = criarConexaoRedis();
     fila = new Queue(nomeFila, { connection: conexao, prefix });
   });
 
@@ -69,8 +75,7 @@ descreverRedisReal('Publicação de notificação com BullMQ e Redis real', () =
 
   afterAll(async () => {
     await fila.close();
-    if (urlAnterior === undefined) delete process.env.REDIS_URL;
-    else process.env.REDIS_URL = urlAnterior;
+    process.env = { ...ambienteOriginal };
   });
 
   it('R4-691-33: publicação automática deixa o job esgotado em failed, sem novas tentativas', async () => {
@@ -139,6 +144,16 @@ descreverRedisReal('Publicação de notificação com BullMQ e Redis real', () =
     await servicoCom(filaComRetencao).retomarEventoNotificacao('tenant-sintetico', 'mensagem-removida-2');
     expect(await estadoDe(jobId)).toBe('waiting');
     expect(((await fila.getJob(jobId)) as Job).attemptsMade).toBe(0);
+  });
+
+  it('conecta em RESP2, como o provider de producao', async () => {
+    const redis = new Redis({ ...conexao, lazyConnect: true, maxRetriesPerRequest: 1 });
+    try {
+      await redis.connect();
+      expect(await redis.client('INFO')).toMatch(/\bresp=2\b/);
+    } finally {
+      redis.disconnect();
+    }
   });
 
   it('job ausente desde o início: add pelo mesmo id', async () => {

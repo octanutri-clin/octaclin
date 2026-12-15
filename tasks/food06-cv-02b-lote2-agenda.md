@@ -446,7 +446,7 @@ cancelamento do Professional travava consulta → ficha.
 ## Fora do escopo (registrado)
 
 - **Achados da varredura completa que já existiam antes desta PR.** Decisão do proprietário, 2026-12-12: corrigir
-  em uma PR independente, depois da #691.
+  em uma PR independente, depois da #691. R4-691-40 e o resto do 44: `tasks/food06-r4-691-ficha-antes-dos-efeitos.md`.
   - **R4-691-40:** `dispararMensagemSistema` usa o escopo padrão, sem lock na ficha nem validação de escrita.
     Uma mensagem e a outbox podem ser gravadas logo depois de a ficha entrar em eliminação. O worker suprime
     o envio.
