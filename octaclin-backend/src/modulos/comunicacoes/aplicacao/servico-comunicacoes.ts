@@ -545,6 +545,9 @@ export class ServicoComunicacoes {
    * mensagem e a outbox, até o commit. Ficha que não aceita escrita (DELETION_PENDING, DELETED ou ausente) devolve
    * `null`, sem gravar nada: para a agenda é "nada a avisar" (`ficha_indisponivel`), não erro. A releitura da ficha
    * antes de publicar continua com a agenda.
+   * R4-701-01: o `null` e o FOR SHARE valem para a tentativa de criação. Com `chaveIdempotencia` já usada, a mensagem
+   * existente volta antes de ler a ficha (também na recuperação de conflito de unicidade), sem gravar nada. Mensagem
+   * devolvida não autoriza publicar: quem chama confere a ficha de novo antes de publicar, como a agenda faz.
    */
   async dispararAvisoAgenda(
     tenantId: string,

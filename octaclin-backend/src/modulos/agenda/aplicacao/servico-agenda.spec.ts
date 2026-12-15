@@ -829,6 +829,21 @@ describe('ServicoAgenda', () => {
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
   });
 
+  it('R4-701-01: mensagem reaproveitada pela chave com a ficha já bloqueada não é publicada', async () => {
+    const paciente = pacienteSintetico('ACTIVE');
+    const { servico, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
+    // O reaproveitamento por chave devolve a mensagem existente sem ler a ficha; a agenda é quem confere antes de publicar.
+    comunicacoes.dispararAvisoAgenda.mockImplementationOnce(async () => {
+      paciente.statusCicloVida = 'DELETION_PENDING';
+      return { id: 'mensagem-existente', status: 'pendente' } as never;
+    });
+    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
+      emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledTimes(1);
+    expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+  });
+
   it('R4-691-40: ficha bloqueada dentro da transação de gravação vira ficha_indisponivel, sem mensagem nem publicação', async () => {
     const { servico, repositorios, comunicacoes } = criarServico({
       paciente: pacienteSintetico('ACTIVE'), profissional: profissionalSintetico

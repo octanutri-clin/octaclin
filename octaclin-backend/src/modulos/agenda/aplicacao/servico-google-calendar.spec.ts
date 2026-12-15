@@ -379,13 +379,21 @@ describe('ServicoGoogleCalendar', () => {
     });
 
     it.each([
-      ['criarEvento', 'POST', (servico: ServicoGoogleCalendar) =>
-        servico.criarEvento({ ...entrada, confirmarNoEnvio: async () => true })],
-      ['atualizarEvento', 'PATCH', (servico: ServicoGoogleCalendar) =>
-        servico.atualizarEvento({ ...entrada, calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', confirmarNoEnvio: async () => true })]
-    ])('controle %s: ficha que segue ativa envia o %s', async (_nome, metodo, chamar) => {
+      ['criarEvento', 'POST', (servico: ServicoGoogleCalendar, confirmarNoEnvio: () => Promise<boolean>) =>
+        servico.criarEvento({ ...entrada, confirmarNoEnvio })],
+      ['atualizarEvento', 'PATCH', (servico: ServicoGoogleCalendar, confirmarNoEnvio: () => Promise<boolean>) =>
+        servico.atualizarEvento({ ...entrada, calendarId: 'octaclinsys@gmail.com', eventId: 'google-event-1', confirmarNoEnvio })]
+    ])('controle %s: ficha que segue ativa é conferida depois do OAuth e envia o %s', async (_nome, metodo, chamar) => {
       configurar();
-      await chamar(new ServicoGoogleCalendar());
+      // R4-701-02: o callback é chamado uma vez, depois do token (1 fetch) e antes da requisição do Calendar.
+      const chamadasNoMomento: number[] = [];
+      const confirmarNoEnvio = jest.fn(async () => {
+        chamadasNoMomento.push((fetch as jest.Mock).mock.calls.length);
+        return true;
+      });
+      await chamar(new ServicoGoogleCalendar(), confirmarNoEnvio);
+      expect(confirmarNoEnvio).toHaveBeenCalledTimes(1);
+      expect(chamadasNoMomento).toEqual([1]);
       expect(fetch).toHaveBeenNthCalledWith(2, expect.any(String), expect.objectContaining({ method: metodo }));
     });
   });
