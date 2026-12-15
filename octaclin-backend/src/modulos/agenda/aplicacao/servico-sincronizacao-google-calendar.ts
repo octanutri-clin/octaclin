@@ -237,8 +237,8 @@ export class ServicoSincronizacaoGoogleCalendar {
         { inicioEm: evento.inicioEm.toISOString(), fimEm: evento.fimEm.toISOString() },
         profissionalId,
         evento.id,
-        // R4-691-43: com o marcador, o serviço distingue o eco de uma escrita do OctaClin de uma edição no Google.
-        ...(evento.escritoPeloOctaclin ? [evento.escritoPeloOctaclin] : [])
+        // R4-709-04: a versão do evento distingue o eco de uma escrita do OctaClin de uma edição no Google.
+        ...(evento.etag ? [evento.etag] : [])
       );
     }
   }

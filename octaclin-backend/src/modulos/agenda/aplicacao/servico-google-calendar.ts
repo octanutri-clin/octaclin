@@ -4,6 +4,7 @@ import {
   endpointTokenGoogleSeguro,
   opcoesSegurasFetchExterno
 } from '../../../infraestrutura/seguranca/seguranca-integracoes-externas';
+import type { DecisaoEscritaGoogle } from './escrita-google';
 
 export interface CredenciaisGoogleCalendar {
   clientId: string;
@@ -34,14 +35,14 @@ interface AtualizarEventoGoogleEntrada extends CriarEventoGoogleEntrada {
   calendarId: string;
   eventId: string;
   /**
-   * R4-691-43: com este callback o PATCH é condicional. A versão (etag) do evento é lida antes, a vigência é
-   * conferida depois dessa leitura e o PATCH leva `If-Match`. `false` (o estado local enviado foi superado por uma
-   * escrita mais nova) não escreve e devolve `remarcacao_superada`; 412 relê a versão e reconfere a vigência, até
-   * `TENTATIVAS_PATCH_CONDICIONAL` vezes. Assim um PATCH atrasado nunca sobrescreve o de uma remarcação posterior:
-   * se a posterior escreveu antes da leitura da versão, o commit dela também veio antes da conferência; se escreveu
-   * depois, a versão mudou e o PATCH atrasado recebe 412.
+   * R4-691-43 / R4-709-03: com este callback o PATCH é condicional. A sequência é: GET da versão (etag) →
+   * decisão sob lock (`vigente`, `superada` ou `ficha_indisponivel`) → releitura da ficha (`confirmarNoEnvio`)
+   * imediatamente antes do PATCH → PATCH com `If-Match`. Em 412 a sequência inteira se repete, até
+   * `TENTATIVAS_PATCH_CONDICIONAL` vezes. Um PATCH atrasado nunca sobrescreve o de uma escrita posterior: se a
+   * posterior escreveu antes da leitura da versão, o commit dela veio antes da decisão; se escreveu depois, a versão
+   * mudou e o PATCH atrasado recebe 412. No sucesso, `versoesGoogle` traz a versão substituída e a escrita.
    */
-  confirmarVigencia?: () => Promise<boolean>;
+  confirmarVigencia?: () => Promise<DecisaoEscritaGoogle>;
 }
 
 const TENTATIVAS_PATCH_CONDICIONAL = 3;
@@ -75,6 +76,8 @@ export type ResultadoGoogleCalendar =
        * (POST 409 + GET do mesmo id), o evento pode ser de outra tentativa e não é marcado.
        */
       criadoAgora?: true;
+      /** R4-709-04: no PATCH condicional, a versão substituída e a versão escrita (etags). */
+      versoesGoogle?: string[];
     }
   | {
       sincronizado: false;
@@ -88,11 +91,8 @@ export interface EventoGoogleAlterado {
   octaclinConsultaId?: string;
   inicioEm?: Date;
   fimEm?: Date;
-  /**
-   * R4-691-43: horário que o OctaClin gravou no evento na última escrita (marcador privado). Igual ao horário atual
-   * do evento, o estado do evento é eco de uma escrita do OctaClin, não uma edição feita no Google.
-   */
-  escritoPeloOctaclin?: { inicioEm: Date; fimEm: Date };
+  /** R4-709-04: versão do evento; identifica eco ou retrato anterior a uma escrita do OctaClin. */
+  etag?: string;
 }
 
 const JANELA_INICIAL_SINCRONIZACAO_DIAS = 30;
@@ -112,6 +112,7 @@ interface RespostaTokenGoogle {
 interface RespostaEventoGoogle {
   id?: string;
   htmlLink?: string;
+  etag?: string;
   error?: { message?: string };
 }
 
@@ -122,7 +123,7 @@ interface EventoGoogleBruto {
   start?: { dateTime?: string };
   end?: { dateTime?: string };
   etag?: string;
-  extendedProperties?: { private?: { octaclinConsultaId?: string; octaclinInicioEm?: string; octaclinFimEm?: string } };
+  extendedProperties?: { private?: { octaclinConsultaId?: string } };
 }
 
 interface RespostaListaEventosGoogle {
@@ -148,6 +149,15 @@ export class TokenRevogadoError extends Error {
 
 function textoEnv(valor: unknown): string | undefined {
   return typeof valor === 'string' && valor.trim() ? valor.trim() : undefined;
+}
+
+/** R4-709-05: corpo que não é JSON não chega à mensagem de erro (o SyntaxError carrega uma amostra dele). */
+async function lerJsonSemConteudoRemoto(resposta: Response): Promise<unknown> {
+  try {
+    return await resposta.json();
+  } catch {
+    return undefined;
+  }
 }
 
 /** Id determinístico do evento que o OctaClin cria para a consulta (o mesmo usado no POST idempotente). */
@@ -201,10 +211,13 @@ export class ServicoGoogleCalendar {
       const condicional = Boolean(entrada.confirmarVigencia);
       for (let tentativa = 1; ; tentativa += 1) {
         const etag = condicional ? await this.lerVersaoEvento(urlEvento, accessToken) : undefined;
-        if (entrada.confirmarNoEnvio && !(await entrada.confirmarNoEnvio())) return { sincronizado: false, motivo: 'ficha_indisponivel' };
-        if (entrada.confirmarVigencia && !(await entrada.confirmarVigencia())) {
-          return { sincronizado: false, motivo: 'remarcacao_superada' };
+        if (entrada.confirmarVigencia) {
+          const decisao = await entrada.confirmarVigencia();
+          if (decisao === 'ficha_indisponivel') return { sincronizado: false, motivo: 'ficha_indisponivel' };
+          if (decisao !== 'vigente') return { sincronizado: false, motivo: 'remarcacao_superada' };
         }
+        // R4-691-44 / R4-709-03: a ficha é relida por último, imediatamente antes do PATCH.
+        if (entrada.confirmarNoEnvio && !(await entrada.confirmarNoEnvio())) return { sincronizado: false, motivo: 'ficha_indisponivel' };
         const resposta = await fetch(`${urlEvento}?sendUpdates=all`, {
           ...opcoesSegurasFetchExterno(),
           method: 'PATCH',
@@ -216,7 +229,9 @@ export class ServicoGoogleCalendar {
           body: JSON.stringify(this.montarCorpoEvento(entrada))
         });
         if (condicional && resposta.status === 412 && tentativa < TENTATIVAS_PATCH_CONDICIONAL) continue;
-        return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento');
+        const { resultado, versao } = await this.lerRespostaEventoComVersao(resposta, entrada.calendarId, 'atualizar evento');
+        if (!condicional || !resultado.sincronizado) return resultado;
+        return { ...resultado, versoesGoogle: [etag as string, ...(versao ? [versao] : [])] };
       }
     } catch (erro) {
       return {
@@ -233,10 +248,11 @@ export class ServicoGoogleCalendar {
       ...opcoesSegurasFetchExterno(),
       headers: { Authorization: `Bearer ${accessToken}` }
     });
-    const corpo = (await resposta.json()) as { etag?: string };
-    if (!resposta.ok || typeof corpo.etag !== 'string' || !corpo.etag) {
-      throw new InternalServerErrorException(`Falha ao ler versao do evento Google Calendar: HTTP ${resposta.status}.`);
-    }
+    const falha = new InternalServerErrorException(`Falha ao ler versao do evento Google Calendar: HTTP ${resposta.status}.`);
+    // R4-709-05: status antes do corpo; corpo que não é JSON vira a mesma mensagem fixa, sem conteúdo remoto.
+    if (!resposta.ok) throw falha;
+    const corpo = (await lerJsonSemConteudoRemoto(resposta)) as { etag?: unknown } | undefined;
+    if (typeof corpo?.etag !== 'string' || !corpo.etag) throw falha;
     return corpo.etag;
   }
 
@@ -318,7 +334,7 @@ export class ServicoGoogleCalendar {
           octaclinConsultaId: evento.extendedProperties?.private?.octaclinConsultaId,
           inicioEm: evento.start?.dateTime ? new Date(evento.start.dateTime) : undefined,
           fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined,
-          ...this.horarioEscritoPeloOctaclin(evento)
+          ...(typeof evento.etag === 'string' && evento.etag ? { etag: evento.etag } : {})
         });
       }
 
@@ -387,22 +403,8 @@ export class ServicoGoogleCalendar {
       ...(emailConvidado ? { attendees: [{ email: emailConvidado }] } : {}),
       start: { dateTime: entrada.inicioEm.toISOString(), timeZone: entrada.timezone },
       end: { dateTime: entrada.fimEm.toISOString(), timeZone: entrada.timezone },
-      extendedProperties: {
-        private: {
-          octaclinConsultaId: entrada.consultaId,
-          octaclinInicioEm: entrada.inicioEm.toISOString(),
-          octaclinFimEm: entrada.fimEm.toISOString()
-        }
-      }
+      extendedProperties: { private: { octaclinConsultaId: entrada.consultaId } }
     };
-  }
-
-  private horarioEscritoPeloOctaclin(evento: EventoGoogleBruto): { escritoPeloOctaclin?: { inicioEm: Date; fimEm: Date } } {
-    const privado = evento.extendedProperties?.private;
-    const inicioEm = privado?.octaclinInicioEm ? new Date(privado.octaclinInicioEm) : undefined;
-    const fimEm = privado?.octaclinFimEm ? new Date(privado.octaclinFimEm) : undefined;
-    if (!inicioEm || !fimEm || Number.isNaN(inicioEm.getTime()) || Number.isNaN(fimEm.getTime())) return {};
-    return { escritoPeloOctaclin: { inicioEm, fimEm } };
   }
 
   private identificadorEvento(consultaId: string): string {
@@ -439,17 +441,22 @@ export class ServicoGoogleCalendar {
   }
 
   private async lerRespostaEvento(resposta: Response, calendarId: string, acao: string): Promise<ResultadoGoogleCalendar> {
-    const corpo = (await resposta.json()) as RespostaEventoGoogle;
+    return (await this.lerRespostaEventoComVersao(resposta, calendarId, acao)).resultado;
+  }
 
-    if (!resposta.ok || !corpo.id) {
-      throw new InternalServerErrorException(`Falha ao ${acao} Google Calendar: HTTP ${resposta.status}.`);
-    }
-
+  private async lerRespostaEventoComVersao(
+    resposta: Response,
+    calendarId: string,
+    acao: string
+  ): Promise<{ resultado: ResultadoGoogleCalendar; versao?: string }> {
+    const falha = new InternalServerErrorException(`Falha ao ${acao} Google Calendar: HTTP ${resposta.status}.`);
+    // R4-709-05: status antes do corpo; corpo que não é JSON vira a mesma mensagem fixa, sem conteúdo remoto.
+    if (!resposta.ok) throw falha;
+    const corpo = (await lerJsonSemConteudoRemoto(resposta)) as RespostaEventoGoogle | undefined;
+    if (!corpo?.id) throw falha;
     return {
-      sincronizado: true,
-      calendarId,
-      eventId: corpo.id,
-      htmlLink: corpo.htmlLink
+      resultado: { sincronizado: true, calendarId, eventId: corpo.id, htmlLink: corpo.htmlLink },
+      versao: typeof corpo.etag === 'string' && corpo.etag ? corpo.etag : undefined
     };
   }
 

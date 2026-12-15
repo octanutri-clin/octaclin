@@ -17,6 +17,14 @@ import {
   podeCompensarEventoCriado,
   travarConsultaComFicha
 } from '../../agenda/aplicacao/ficha-da-consulta';
+import {
+  concluirEscritaGoogle,
+  decidirEscritaGoogle,
+  DecisaoEscritaGoogle,
+  iniciarEscritaGoogle,
+  resultadoEscritaGoogleVigente,
+  semVersoesGoogle
+} from '../../agenda/aplicacao/escrita-google';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
 import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from '../../agenda/aplicacao/servico-google-calendar';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
@@ -1228,7 +1236,20 @@ export class ServicoOperacoes {
     const fichaAceitaNoEnvio = () => this.executorTenant.executar(tenantId, (gerenciador) =>
       fichaAceitaEfeitosExternos(gerenciador, tenantId, consulta.pacienteId)
     );
-    const google = await this.executarSincronizacaoGoogle(consulta, credenciais, fichaAceitaNoEnvio);
+    // R4-709-01: evento já vinculado e consulta aberta usam o mesmo PATCH condicional da Agenda: decisão única sob
+    // lock (ficha + conteúdo congelado desta escrita + marca em voo) antes do envio e If-Match no Google.
+    const escrita =
+      consulta.status !== 'cancelada' && consulta.googleCalendarId && consulta.googleEventId
+        ? iniciarEscritaGoogle(
+            consulta,
+            { calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId },
+            (atual) => this.projecaoGoogleOperacional(atual)
+          )
+        : undefined;
+    const confirmarVigencia = escrita
+      ? () => this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita))
+      : undefined;
+    const google = await this.executarSincronizacaoGoogle(consulta, credenciais, fichaAceitaNoEnvio, confirmarVigencia);
 
     const { salvo, visivel } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
@@ -1239,13 +1260,24 @@ export class ServicoOperacoes {
       });
       if (!atual) return { salvo: undefined, visivel: await lerConsultaSemGravar(gerenciador, tenantId, consultaId, mensagemNaoEncontrada) };
 
-      if (google.sincronizado) {
-        atual.googleCalendarId = google.calendarId;
-        atual.googleEventId = google.eventId;
-        atual.googleEventHtmlLink = google.htmlLink ?? atual.googleEventHtmlLink;
+      // R4-709-02: resultado de escrita superada (sucesso ou falha) não sobrescreve o da escrita vigente; as
+      // versões escritas são registradas e a marca em voo é encerrada em qualquer caso.
+      if (escrita) {
+        const vigente = resultadoEscritaGoogleVigente(atual, google, escrita);
+        concluirEscritaGoogle(atual, escrita.escritaId, google.sincronizado ? google.versoesGoogle : []);
+        if (!vigente) {
+          const gravada = await repositorio.save(atual);
+          return { salvo: gravada, visivel: gravada };
+        }
       }
-      atual.notificacoes = { ...(atual.notificacoes ?? {}), googleCalendar: google };
-      atual.payload = { ...(atual.payload ?? {}), googleCalendar: google };
+      const resultado = semVersoesGoogle(google);
+      if (resultado.sincronizado) {
+        atual.googleCalendarId = resultado.calendarId;
+        atual.googleEventId = resultado.eventId;
+        atual.googleEventHtmlLink = resultado.htmlLink ?? atual.googleEventHtmlLink;
+      }
+      atual.notificacoes = { ...(atual.notificacoes ?? {}), googleCalendar: resultado };
+      atual.payload = { ...(atual.payload ?? {}), googleCalendar: resultado };
       const gravada = await repositorio.save(atual);
       return { salvo: gravada, visivel: gravada };
     });
@@ -1293,16 +1325,12 @@ export class ServicoOperacoes {
   private async executarSincronizacaoGoogle(
     consulta: AgendaConsultaOrm,
     credenciais: CredenciaisGoogleCalendar | undefined,
-    confirmarNoEnvio: () => Promise<boolean>
+    confirmarNoEnvio: () => Promise<boolean>,
+    confirmarVigencia?: () => Promise<DecisaoEscritaGoogle>
   ): Promise<ResultadoGoogleCalendar> {
     const entrada = {
       confirmarNoEnvio,
-      resumo: consulta.titulo,
-      descricao: this.montarDescricaoGoogleOperacional(consulta),
-      inicioEm: consulta.inicioEm,
-      fimEm: consulta.fimEm,
-      timezone: consulta.timezone,
-      local: consulta.local,
+      ...this.projecaoGoogleOperacional(consulta),
       consultaId: consulta.id,
       credenciais
     };
@@ -1322,10 +1350,23 @@ export class ServicoOperacoes {
       return this.googleCalendar.atualizarEvento({
         ...entrada,
         calendarId: consulta.googleCalendarId,
-        eventId: consulta.googleEventId
+        eventId: consulta.googleEventId,
+        confirmarVigencia
       });
     }
     return this.googleCalendar.criarEvento(entrada);
+  }
+
+  /** Conteúdo que a central transmite ao Google; é também o conteúdo congelado da escrita (R4-709-01). */
+  private projecaoGoogleOperacional(consulta: AgendaConsultaOrm) {
+    return {
+      resumo: consulta.titulo,
+      descricao: this.montarDescricaoGoogleOperacional(consulta),
+      inicioEm: consulta.inicioEm,
+      fimEm: consulta.fimEm,
+      timezone: consulta.timezone,
+      local: consulta.local
+    };
   }
 
   private montarDescricaoGoogleOperacional(consulta: AgendaConsultaOrm): string {

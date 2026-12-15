@@ -88,7 +88,7 @@ describe('ServicoGoogleCalendar', () => {
           attendees: [{ email: 'ana@example.com' }],
           start: { dateTime: '2026-07-22T12:00:00.000Z', timeZone: 'America/Sao_Paulo' },
           end: { dateTime: '2026-07-22T13:00:00.000Z', timeZone: 'America/Sao_Paulo' },
-          extendedProperties: { private: { octaclinConsultaId: 'consulta-1', octaclinInicioEm: '2026-07-22T12:00:00.000Z', octaclinFimEm: '2026-07-22T13:00:00.000Z' } }
+          extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
         })
       })
     );
@@ -232,7 +232,7 @@ describe('ServicoGoogleCalendar', () => {
           attendees: [{ email: 'ana@example.com' }],
           start: { dateTime: '2026-07-23T14:00:00.000Z', timeZone: 'America/Sao_Paulo' },
           end: { dateTime: '2026-07-23T14:45:00.000Z', timeZone: 'America/Sao_Paulo' },
-          extendedProperties: { private: { octaclinConsultaId: 'consulta-1', octaclinInicioEm: '2026-07-23T14:00:00.000Z', octaclinFimEm: '2026-07-23T14:45:00.000Z' } }
+          extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
         })
       })
     );
@@ -624,15 +624,24 @@ describe('ServicoGoogleCalendar', () => {
     expect('erro' in resultado ? resultado.erro : '').not.toContain('segredo-sintetico-do-provider');
   });
 
-  describe('R4-691-43: PATCH condicional à versão do evento e à vigência do estado local', () => {
+  describe('R4-691-43 / R4-709: PATCH condicional à versão do evento e à vigência do estado local', () => {
     const entrada = {
       calendarId: 'primary', eventId: 'event-1', consultaId: 'consulta-1', resumo: 'Consulta sintetica',
       descricao: 'Sintetico', inicioEm: new Date('2026-07-22T16:00:00.000Z'), fimEm: new Date('2026-07-22T17:00:00.000Z'),
       timezone: 'America/Sao_Paulo', credenciais: { clientId: 'c', clientSecret: 's', refreshToken: 'r', calendarId: 'primary' }
     };
     type Requisicao = { metodo: string; url: string; ifMatch?: string; corpo?: Record<string, unknown> };
+    type RespostaFalsa = number | { status: number; texto: string };
 
-    function googleFalso(respostasPatch: number[]) {
+    // O SyntaxError do Response nativo nasce em outro realm (falha no instanceof Error do jest); o JSON.parse do
+    // teste produz o erro real, com a amostra do corpo na mensagem.
+    function respostaTexto({ status, texto }: { status: number; texto: string }): Response {
+      const resposta = new Response(texto, { status });
+      Object.defineProperty(resposta, 'json', { value: async () => JSON.parse(texto) });
+      return resposta;
+    }
+
+    function googleFalso(respostasPatch: RespostaFalsa[], respostaGet?: { status: number; texto: string }) {
       const requisicoes: Requisicao[] = [];
       let versao = 0;
       global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
@@ -644,42 +653,81 @@ describe('ServicoGoogleCalendar', () => {
         });
         if (String(url).includes('/token')) return new Response(JSON.stringify({ access_token: 'token-1' }), { status: 200 });
         if (metodo === 'GET') {
+          if (respostaGet) return respostaTexto(respostaGet);
           versao += 1;
           return new Response(JSON.stringify({ id: 'event-1', etag: `"v${versao}"` }), { status: 200 });
         }
-        const status = respostasPatch.shift() ?? 200;
-        return new Response(JSON.stringify(status === 200 ? { id: 'event-1', etag: '"final"' } : { error: { message: 'x' } }), { status });
+        const resposta = respostasPatch.shift() ?? 200;
+        if (typeof resposta === 'object') return respostaTexto(resposta);
+        return new Response(
+          JSON.stringify(resposta === 200 ? { id: 'event-1', etag: `"escrito-v${versao}"` } : { error: { message: 'x' } }),
+          { status: resposta }
+        );
       }) as unknown as typeof fetch;
       return requisicoes;
     }
 
-    it('lê a versão do evento, confere a vigência depois e envia o PATCH com If-Match', async () => {
+    it('lê a versão, decide a vigência, confere a ficha por último e envia o PATCH com If-Match', async () => {
       const requisicoes = googleFalso([200]);
       const ordem: string[] = [];
       const resultado = await new ServicoGoogleCalendar().atualizarEvento({
         ...entrada,
         confirmarNoEnvio: async () => { ordem.push(`ficha@${requisicoes.length}`); return true; },
-        confirmarVigencia: async () => { ordem.push(`vigencia@${requisicoes.length}`); return true; }
+        confirmarVigencia: async () => { ordem.push(`vigencia@${requisicoes.length}`); return 'vigente'; }
       });
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH']);
-      expect(ordem).toEqual(['ficha@2', 'vigencia@2']);
+      expect(ordem).toEqual(['vigencia@2', 'ficha@2']);
       expect(requisicoes[2].ifMatch).toBe('"v1"');
-      expect(resultado).toEqual(expect.objectContaining({ sincronizado: true, eventId: 'event-1' }));
+      expect(resultado).toEqual({
+        sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined,
+        versoesGoogle: ['"v1"', '"escrito-v1"']
+      });
     });
 
-    it('412: relê a versão, reconfere a vigência e repete com a versão nova', async () => {
+    it('R4-709-03: ficha que deixa de aceitar escrita durante a decisão de vigência não chega ao PATCH', async () => {
+      const requisicoes = googleFalso([200]);
+      let fichaAceita = true;
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({
+        ...entrada,
+        confirmarNoEnvio: async () => fichaAceita,
+        confirmarVigencia: async () => { fichaAceita = false; return 'vigente'; }
+      });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET']);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+    });
+
+    it('R4-709-03: depois de um 412, a ficha é reconferida antes do novo PATCH', async () => {
       const requisicoes = googleFalso([412, 200]);
-      const confirmarVigencia = jest.fn(async () => true);
+      const fichas = [true, false];
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({
+        ...entrada,
+        confirmarNoEnvio: async () => fichas.shift() as boolean,
+        confirmarVigencia: async () => 'vigente'
+      });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET']);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+    });
+
+    it('decisão sob lock com ficha indisponível não chega ao PATCH', async () => {
+      const requisicoes = googleFalso([]);
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'ficha_indisponivel' });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET']);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+    });
+
+    it('412: relê a versão, decide de novo e repete com a versão nova', async () => {
+      const requisicoes = googleFalso([412, 200]);
+      const confirmarVigencia = jest.fn(async () => 'vigente' as const);
       const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia });
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET', 'PATCH']);
       expect(requisicoes.filter((r) => r.metodo === 'PATCH').map((r) => r.ifMatch)).toEqual(['"v1"', '"v2"']);
       expect(confirmarVigencia).toHaveBeenCalledTimes(2);
-      expect(resultado.sincronizado).toBe(true);
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: true, versoesGoogle: ['"v2"', '"escrito-v2"'] }));
     });
 
     it('412 depois de uma remarcação local mais nova: não repete e não escreve o horário velho', async () => {
       const requisicoes = googleFalso([412]);
-      const confirmarVigencia = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const confirmarVigencia = jest.fn().mockResolvedValueOnce('vigente').mockResolvedValueOnce('superada');
       const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia });
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET']);
       expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
@@ -687,52 +735,52 @@ describe('ServicoGoogleCalendar', () => {
 
     it('estado local já superado antes do primeiro PATCH: nada é escrito', async () => {
       const requisicoes = googleFalso([]);
-      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => false });
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'superada' });
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET']);
       expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
     });
 
     it('412 persistente: desiste depois de 3 tentativas com falha sanitizada', async () => {
       const requisicoes = googleFalso([412, 412, 412, 412]);
-      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => true });
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
       expect(requisicoes.filter((r) => r.metodo === 'PATCH')).toHaveLength(3);
       expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 412') });
     });
 
-    it('o corpo grava em extendedProperties.private o horário escrito pelo OctaClin (POST e PATCH)', async () => {
-      const requisicoes = googleFalso([200]);
-      await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => true });
-      await new ServicoGoogleCalendar().criarEvento({ ...entrada });
-      const corpos = requisicoes.filter((r) => r.metodo !== 'GET' && !r.url.includes('/token')).map((r) => r.corpo);
-      for (const corpo of corpos) {
-        expect(corpo?.extendedProperties).toEqual({
-          private: {
-            octaclinConsultaId: 'consulta-1',
-            octaclinInicioEm: '2026-07-22T16:00:00.000Z',
-            octaclinFimEm: '2026-07-22T17:00:00.000Z'
-          }
-        });
-      }
+    it('R4-709-05: GET de versão com corpo não JSON vira mensagem fixa, sem conteúdo remoto', async () => {
+      googleFalso([], { status: 502, texto: '<html>CANARIO_REMOTO_GET</html>' });
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 502') });
+      expect(JSON.stringify(resultado)).not.toContain('CANARIO_REMOTO_GET');
     });
 
-    it('listarEventosAlterados devolve o horário marcado pelo OctaClin junto do horário atual do evento', async () => {
+    it('R4-709-05: GET 200 sem JSON válido e 412 final sem JSON viram mensagem fixa', async () => {
+      googleFalso([], { status: 200, texto: 'CANARIO_REMOTO_200' });
+      const semJson = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
+      expect(JSON.stringify(semJson)).not.toContain('CANARIO_REMOTO_200');
+      expect(semJson).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
+
+      const texto = { status: 412, texto: 'CANARIO_REMOTO_412' };
+      googleFalso([texto, texto, texto]);
+      const final = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
+      expect(final).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 412') });
+      expect(JSON.stringify(final)).not.toContain('CANARIO_REMOTO_412');
+    });
+
+    it('listarEventosAlterados devolve a versão (etag) de cada evento', async () => {
       global.fetch = jest.fn(async (url: string) => {
         if (String(url).includes('/token')) return new Response(JSON.stringify({ access_token: 't' }), { status: 200 });
         return new Response(JSON.stringify({
           nextSyncToken: 'sync-2',
           items: [{
-            id: 'event-1', status: 'confirmed',
+            id: 'event-1', status: 'confirmed', etag: '"v7"',
             start: { dateTime: '2026-07-22T16:00:00.000Z' }, end: { dateTime: '2026-07-22T17:00:00.000Z' },
-            extendedProperties: { private: {
-              octaclinConsultaId: 'consulta-1', octaclinInicioEm: '2026-07-22T16:00:00.000Z', octaclinFimEm: '2026-07-22T17:00:00.000Z'
-            } }
+            extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
           }]
         }), { status: 200 });
       }) as unknown as typeof fetch;
       const { eventos } = await new ServicoGoogleCalendar().listarEventosAlterados(entrada.credenciais, 'sync-1');
-      expect(eventos[0]).toEqual(expect.objectContaining({
-        escritoPeloOctaclin: { inicioEm: new Date('2026-07-22T16:00:00.000Z'), fimEm: new Date('2026-07-22T17:00:00.000Z') }
-      }));
+      expect(eventos[0]).toEqual(expect.objectContaining({ id: 'event-1', etag: '"v7"' }));
     });
   });
 });

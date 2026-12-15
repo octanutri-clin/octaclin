@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
 import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
@@ -59,6 +59,17 @@ import {
   ResultadoNotificacaoAgenda
 } from './dtos';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
+import {
+  concluirEscritaGoogle,
+  decidirEscritaGoogle,
+  EscritaGoogle,
+  escritaGoogleEmVoo,
+  iniciarEscritaGoogle,
+  marcarEscritaGoogleEmVoo,
+  resultadoEscritaGoogleVigente,
+  semVersoesGoogle,
+  versaoGoogleConhecida
+} from './escrita-google';
 import { ServicoFollowupsAgenda } from './servico-followups-agenda';
 import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from './servico-google-calendar';
 import { registrarEventoWebhook } from '../../integracoes/aplicacao/registrar-evento-webhook';
@@ -132,6 +143,7 @@ const STATUS_CONSULTA_ATIVOS: StatusAgendaConsulta[] = ['agendada', 'reagendada'
 const MAX_OCORRENCIAS_RECORRENCIA = 52;
 export const STATUS_CONSULTA_TERMINAIS: StatusAgendaConsulta[] = [...STATUS_TERMINAIS_DO_AVISO];
 
+/** R4-709-04: as versões (etags) ficam na coordenação da escrita, não no resultado exibido da integração. */
 interface ContextoConsultaCriada {
   consulta: AgendaConsultaOrm;
   pacienteNome: string;
@@ -792,6 +804,13 @@ export class ServicoAgenda {
     const podeDespachar = () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId);
     const estadoAntes = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
     if (estadoAntes !== 'aceita') return this.responderSemEfeito(consulta, estadoAntes);
+    const escritaReprocessamento = consulta.status !== 'cancelada' && consulta.googleCalendarId && consulta.googleEventId
+      ? iniciarEscritaGoogle(
+          consulta,
+          { calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId },
+          (atual) => this.conteudoEventoGoogle(atual)
+        )
+      : undefined;
     const google = consulta.status === 'cancelada'
       ? consulta.googleCalendarId && consulta.googleEventId
         ? await this.googleCalendar.cancelarEvento({
@@ -811,7 +830,7 @@ export class ServicoAgenda {
             credenciais,
             confirmarNoEnvio: podeDespachar,
             // R4-691-43: o reprocessamento leu a consulta antes; não reenvia conteúdo superado.
-            confirmarVigencia: this.vigenciaDoConteudoGoogle(tenantId, consulta.id, this.conteudoEventoGoogle(consulta))
+            confirmarVigencia: this.decisaoEscritaGoogle(tenantId, consulta.id, escritaReprocessamento as EscritaGoogle)
           })
         : await this.googleCalendar.criarEvento({
             resumo: consulta.titulo,
@@ -885,7 +904,8 @@ export class ServicoAgenda {
         origens: cancelamento
           ? { cancelamentoEmail: idMensagemResultado(anteriores.email), cancelamentoWhatsapp: idMensagemResultado(anteriores.whatsapp) }
           : { email: idMensagemResultado(anteriores.email), whatsapp: idMensagemResultado(anteriores.whatsapp) }
-      }
+      },
+      escritaReprocessamento
     );
     if (!gravado) await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
     if (!atualizada) throw new NotFoundException('Consulta nao encontrada.');
@@ -943,9 +963,9 @@ export class ServicoAgenda {
     dados: RemarcarConsultaAgendaDto,
     profissionalId: string,
     googleEventId: string,
-    escritoPeloOctaclin?: { inicioEm: Date; fimEm: Date }
+    versaoEvento?: string
   ): Promise<ConsultaAgendaRespostaDto | undefined> {
-    return this.executarRemarcacao(tenantId, consultaId, dados, profissionalId, false, googleEventId, escritoPeloOctaclin);
+    return this.executarRemarcacao(tenantId, consultaId, dados, profissionalId, false, googleEventId, versaoEvento);
   }
 
   private async executarRemarcacao(
@@ -955,11 +975,12 @@ export class ServicoAgenda {
     profissionalIdEscopo: string | undefined,
     propagarParaGoogle: boolean,
     googleEventIdEscopo?: string,
-    escritoPeloOctaclin?: { inicioEm: Date; fimEm: Date }
+    versaoEvento?: string
   ): Promise<ConsultaAgendaRespostaDto | undefined> {
     const inicioEm = dataValida(dados.inicioEm);
     const fimEm = this.calcularFim(inicioEm, dados);
     if (fimEm <= inicioEm) throw new BadRequestException('Horario final deve ser posterior ao inicio da consulta.');
+    const escritaId = randomUUID();
 
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
@@ -985,7 +1006,15 @@ export class ServicoAgenda {
       ) {
         return atual;
       }
-      if (!propagarParaGoogle && this.ehEcoDeEscritaSuperada(atual, inicioEm, fimEm, escritoPeloOctaclin)) return atual;
+      if (!propagarParaGoogle) {
+        // R4-709-04: versão que o OctaClin escreveu ou substituiu é eco ou retrato anterior; não reverte a consulta.
+        if (versaoGoogleConhecida(atual, versaoEvento)) return atual;
+        // Escrita do OctaClin em andamento: a importação espera (a rodada falha e o sync token é preservado). O PATCH
+        // dela gera nova notificação; marca perdida vence em VALIDADE_ESCRITA_GOOGLE_EM_VOO_MS.
+        if (escritaGoogleEmVoo(atual)) {
+          throw new ConflictException('Escrita do OctaClin no Google em andamento; a importacao sera repetida.');
+        }
+      }
 
       await this.validarConflitoHorario(gerenciador, tenantId, atual.profissionalId, { inicioEm, fimEm }, atual.id);
       const inicioAnterior = atual.inicioEm;
@@ -1006,6 +1035,8 @@ export class ServicoAgenda {
         inicioNovoEm: inicioEm.toISOString(),
         fimNovoEm: fimEm.toISOString()
       });
+      // R4-709-04: a escrita no Google desta remarcação fica em voo desde o commit, até o resultado ser gravado.
+      if (propagarParaGoogle && atual.googleCalendarId && atual.googleEventId) marcarEscritaGoogleEmVoo(atual, escritaId);
       const salva = await this.salvarConsultaProtegidaContraSobreposicao(() => repositorio.save(atual));
       await this.followups.reconciliarConsultaNaTransacao(gerenciador, tenantId, salva);
       return salva;
@@ -1020,25 +1051,30 @@ export class ServicoAgenda {
       : undefined;
     const estadoFicha = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
     if (estadoFicha !== 'aceita') return this.responderSemEfeito(consulta, estadoFicha);
-    const conteudoEnviado = this.conteudoEventoGoogle(consulta);
-    const google = consulta.googleCalendarId && consulta.googleEventId
+    const escrita = consulta.googleCalendarId && consulta.googleEventId
+      ? iniciarEscritaGoogle(
+          consulta,
+          { calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId },
+          (atual) => this.conteudoEventoGoogle(atual),
+          escritaId
+        )
+      : undefined;
+    const google = escrita && consulta.googleCalendarId && consulta.googleEventId
       ? await this.googleCalendar.atualizarEvento({
           calendarId: consulta.googleCalendarId,
           eventId: consulta.googleEventId,
           consultaId: consulta.id,
-          ...conteudoEnviado,
+          ...this.conteudoEventoGoogle(consulta),
           credenciais,
-          // R4-691-44: releitura depois do token OAuth, imediatamente antes do PATCH.
+          // R4-691-44: releitura da ficha imediatamente antes do PATCH (depois da decisão, R4-709-03).
           confirmarNoEnvio: () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId),
-          // R4-691-43: PATCH condicional; uma remarcação mais nova vence o PATCH atrasado desta.
-          confirmarVigencia: this.vigenciaDoConteudoGoogle(tenantId, consulta.id, conteudoEnviado)
+          // R4-691-43: PATCH condicional; a remarcação mais nova vence o PATCH atrasado desta.
+          confirmarVigencia: this.decisaoEscritaGoogle(tenantId, consulta.id, escrita)
         })
       : { sincronizado: false as const, motivo: 'evento_google_ausente' };
 
-    // R4-691-43: superada por remarcação mais nova, que grava o próprio resultado; esta não grava nada.
-    const remarcadaFinal = this.ehEscritaGoogleSuperada(google)
-      ? await this.executorTenant.executar(tenantId, (gerenciador) => lerConsultaSemGravar(gerenciador, tenantId, consulta.id))
-      : await this.aplicarResultadoGoogle(tenantId, consulta.id, google, 'escrita');
+    // R4-709-02: o resultado só substitui o gravado se esta escrita ainda é a vigente.
+    const remarcadaFinal = await this.aplicarResultadoGoogle(tenantId, consulta.id, google, 'escrita', escrita);
     if (!remarcadaFinal) throw new NotFoundException('Consulta nao encontrada.');
     return this.mapearResposta(remarcadaFinal);
   }
@@ -1589,7 +1625,8 @@ export class ServicoAgenda {
     tenantId: string,
     consultaId: string,
     google: ResultadoGoogleCalendar,
-    finalidade: FinalidadeEscritaConsulta
+    finalidade: FinalidadeEscritaConsulta,
+    escrita?: EscritaGoogle
   ): Promise<AgendaConsultaOrm | undefined> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
@@ -1600,6 +1637,14 @@ export class ServicoAgenda {
       // R4-691-11: sem gravar. DELETION_PENDING devolve a consulta; DELETED ou ausente, undefined.
       if (!consulta) return lerConsultaSemGravar(gerenciador, tenantId, consultaId);
 
+      if (escrita) {
+        // R4-709-02/04: a escrita sai de voo e as versões dela ficam conhecidas; o resultado só substitui o gravado
+        // se a consulta (sob este lock) ainda produz o conteúdo que esta escrita transmitiu.
+        const vigente = resultadoEscritaGoogleVigente(consulta, google, escrita);
+        concluirEscritaGoogle(consulta, escrita.escritaId, google.sincronizado ? google.versoesGoogle : []);
+        if (!vigente) return repositorio.save(consulta);
+      }
+      google = semVersoesGoogle(google);
       if (google.sincronizado) {
         consulta.googleCalendarId = google.calendarId;
         consulta.googleEventId = google.eventId;
@@ -1657,7 +1702,8 @@ export class ServicoAgenda {
     consultaId: string,
     google: ResultadoGoogleCalendar,
     notificacoes: NotificacoesConsultaAgenda,
-    avisos?: ResultadoAvisosReprocessados
+    avisos?: ResultadoAvisosReprocessados,
+    escrita?: EscritaGoogle
   ): Promise<{ consulta: AgendaConsultaOrm | undefined; gravado: boolean }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
@@ -1669,10 +1715,15 @@ export class ServicoAgenda {
       });
       // R4-691-11: sem gravar, a consulta só volta se a ficha não foi eliminada (undefined → 404 no chamador).
       if (!consulta) return { consulta: await lerConsultaSemGravar(gerenciador, tenantId, consultaId), gravado: false };
-      // R4-691-43: PATCH recusado por estar superado mantém o resultado gravado pela escrita mais nova.
+      // R4-709-02: resultado de escrita superada (sucesso ou falha) não substitui o gravado pela escrita vigente.
+      let googleVigente = true;
+      if (escrita) {
+        googleVigente = resultadoEscritaGoogleVigente(consulta, google, escrita);
+        concluirEscritaGoogle(consulta, escrita.escritaId, google.sincronizado ? google.versoesGoogle : []);
+      }
       const anteriorGoogle = (consulta.notificacoes as NotificacoesConsultaAgenda | undefined)?.googleCalendar;
-      if (this.ehEscritaGoogleSuperada(google) && anteriorGoogle) google = anteriorGoogle;
-      if (google.sincronizado) {
+      google = googleVigente ? semVersoesGoogle(google) : (anteriorGoogle ?? semVersoesGoogle(google));
+      if (googleVigente && google.sincronizado) {
         consulta.googleCalendarId = google.calendarId;
         consulta.googleEventId = google.eventId;
         consulta.googleEventHtmlLink = google.htmlLink ?? consulta.googleEventHtmlLink;
@@ -1819,8 +1870,10 @@ export class ServicoAgenda {
       : new Date(inicioEm.getTime() + (dados.duracaoMinutos ?? 50) * 60 * 1000);
   }
 
-  private ehEscritaGoogleSuperada(google: ResultadoGoogleCalendar): boolean {
-    return !google.sincronizado && google.motivo === 'remarcacao_superada';
+  /** R4-709-02: escrita sem resultado de "superada" e cuja projeção ainda é a da consulta relida sob lock. */
+  /** R4-709-03: decisão única sob o lock ficha → consulta, logo antes do PATCH (o adaptador relê a ficha depois). */
+  private decisaoEscritaGoogle(tenantId: string, consultaId: string, escrita: EscritaGoogle) {
+    return () => this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita));
   }
 
   /** R4-691-43: campos do evento do Google derivados da consulta (o mesmo conteúdo em PATCH e na vigência). */
@@ -1839,47 +1892,6 @@ export class ServicoAgenda {
       local: consulta.local,
       emailConvidado: this.emailContatoPayload(consulta)
     };
-  }
-
-  /**
-   * R4-691-43: o conteúdo é congelado agora (chave serializada); a conferência relê a consulta comprometida e só
-   * confirma se ela, aberta, ainda produziria o mesmo evento. Uma remarcação comprometida depois deste conteúdo o
-   * supera e o PATCH dele não é enviado.
-   */
-  private vigenciaDoConteudoGoogle(
-    tenantId: string,
-    consultaId: string,
-    conteudo: ReturnType<ServicoAgenda['conteudoEventoGoogle']>
-  ): () => Promise<boolean> {
-    const chaveEnviada = JSON.stringify(conteudo);
-    return async () => {
-      const atual = await this.executorTenant.executar(tenantId, (gerenciador) =>
-        gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: consultaId, tenantId } })
-      );
-      if (!atual || STATUS_CONSULTA_TERMINAIS.includes(atual.status)) return false;
-      return JSON.stringify(this.conteudoEventoGoogle(atual)) === chaveEnviada;
-    };
-  }
-
-  /**
-   * R4-691-43: evento importado cujo horário é o que o próprio OctaClin gravou (marcador privado) é eco de uma
-   * escrita nossa, não edição no Google. Se a última remarcação local também veio do OctaClin, ela é mais nova que
-   * esse eco (o PATCH dela ainda não chegou ou foi recusado por superado) e o eco não é aplicado. Depois de uma
-   * remarcação vinda do Google, o mesmo horário é uma edição legítima (volta ao horário anterior) e é aplicado.
-   */
-  private ehEcoDeEscritaSuperada(
-    atual: AgendaConsultaOrm,
-    inicioEm: Date,
-    fimEm: Date,
-    escritoPeloOctaclin?: { inicioEm: Date; fimEm: Date }
-  ): boolean {
-    if (!escritoPeloOctaclin) return false;
-    if (escritoPeloOctaclin.inicioEm.getTime() !== inicioEm.getTime() || escritoPeloOctaclin.fimEm.getTime() !== fimEm.getTime()) {
-      return false;
-    }
-    const historico = Array.isArray(atual.payload?.historico) ? (atual.payload.historico as Array<Record<string, unknown>>) : [];
-    const ultimaRemarcacao = [...historico].reverse().find((evento) => evento?.acao === 'remarcada');
-    return ultimaRemarcacao?.origem === 'octaclin';
   }
 
   private adicionarHistorico(payload: Record<string, unknown> | undefined, evento: Record<string, unknown>) {

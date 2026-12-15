@@ -828,6 +828,93 @@ describe('ServicoOperacoes', () => {
     });
   });
 
+  describe('R4-709-01/02/03: reprocessar Google pela central usa o PATCH condicional e não sobrescreve escrita vigente', () => {
+    type Montado = ReturnType<typeof criarServico>;
+    type EntradaAtualizar = { confirmarVigencia?: () => Promise<string>; confirmarNoEnvio?: () => Promise<boolean> };
+    const resultadoB = { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/b' };
+    const preparar = (): Montado => {
+      const montado = criarServico();
+      Object.assign(montado.consultas[0], { googleCalendarId: 'primary', googleEventId: 'google-event-1' });
+      return montado;
+    };
+    const remarcarParaB = (montado: Montado): void => {
+      Object.assign(montado.consultas[0], {
+        inicioEm: new Date('2026-07-24T15:00:00.000Z'),
+        fimEm: new Date('2026-07-24T16:00:00.000Z'),
+        notificacoes: { googleCalendar: resultadoB }
+      });
+    };
+    const estadoEscrita = (montado: Montado) =>
+      ((montado.consultas[0] as { payload?: Record<string, unknown> }).payload?.escritaGoogle ?? {}) as {
+        emVoo?: Record<string, string>;
+        versoes?: string[];
+      };
+
+    it('remarcação B antes do PATCH da central A: a decisão é "superada" e o resultado de B permanece', async () => {
+      const montado = preparar();
+      let decisao: string | undefined;
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        remarcarParaB(montado);
+        decisao = await entrada.confirmarVigencia?.();
+        return { sincronizado: false, motivo: 'remarcacao_superada' };
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
+      expect(decisao).toBe('superada');
+      expect(montado.consultas[0].notificacoes.googleCalendar).toEqual(resultadoB);
+      expect(estadoEscrita(montado).emVoo ?? {}).toEqual({});
+    });
+
+    it('controle: conteúdo vigente decide "vigente", marca a escrita em voo e grava o resultado sem versoesGoogle', async () => {
+      const montado = preparar();
+      let decisao: string | undefined;
+      let emVooDurante: Record<string, string> | undefined;
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        decisao = await entrada.confirmarVigencia?.();
+        emVooDurante = { ...(estadoEscrita(montado).emVoo ?? {}) };
+        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/a', versoesGoogle: ['"v1"', '"v2"'] };
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(decisao).toBe('vigente');
+      expect(Object.keys(emVooDurante ?? {})).toHaveLength(1);
+      expect(montado.consultas[0].notificacoes.googleCalendar).toEqual({
+        sincronizado: true,
+        calendarId: 'primary',
+        eventId: 'google-event-1',
+        htmlLink: 'https://calendar.google/a'
+      });
+      expect(estadoEscrita(montado)).toEqual({ emVoo: {}, versoes: ['"v1"', '"v2"'] });
+    });
+
+    it.each([
+      ['sucesso', { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/a', versoesGoogle: ['"v1"', '"v2"'] }],
+      ['falha', { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Falha ao atualizar evento no Google Calendar.' }]
+    ] as const)('%s tardio da central A depois da remarcação B não sobrescreve o resultado de B', async (_nome, resultadoA) => {
+      const montado = preparar();
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        await entrada.confirmarVigencia?.();
+        remarcarParaB(montado);
+        return resultadoA;
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
+      expect(montado.consultas[0].notificacoes.googleCalendar).toEqual(resultadoB);
+      expect(estadoEscrita(montado).emVoo ?? {}).toEqual({});
+      if (resultadoA.sincronizado) expect(estadoEscrita(montado).versoes).toEqual(['"v1"', '"v2"']);
+    });
+
+    it('ficha em eliminação na decisão: "ficha_indisponivel", sem marca em voo', async () => {
+      const montado = preparar();
+      let decisao: string | undefined;
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        montado.paciente.statusCicloVida = 'DELETION_PENDING';
+        decisao = await entrada.confirmarVigencia?.();
+        return { sincronizado: false, motivo: 'ficha_indisponivel' };
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
+      expect(decisao).toBe('ficha_indisponivel');
+      expect(estadoEscrita(montado).emVoo ?? {}).toEqual({});
+    });
+  });
+
   it('deve listar fila LGPD consolidada por protocolo e status atual', async () => {
     const { servico, repositorios } = criarServico();
 

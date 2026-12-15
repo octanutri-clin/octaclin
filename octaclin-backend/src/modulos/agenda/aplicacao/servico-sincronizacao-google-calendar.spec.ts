@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { GoogleCanalWatchOrm } from '../infraestrutura/google-canal-watch.orm';
+import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-google-conexao.orm';
 import { identificadorEventoGoogleDaConsulta, SyncTokenExpiradoError, TokenRevogadoError } from './servico-google-calendar';
 import { ServicoSincronizacaoGoogleCalendar } from './servico-sincronizacao-google-calendar';
 
@@ -93,13 +94,12 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
     );
   });
 
-  it('R4-691-43: repassa o horário marcado pelo OctaClin para o serviço distinguir eco de edição no Google', async () => {
+  it('R4-709-04: repassa a versão (etag) do evento para o serviço distinguir eco de edição no Google', async () => {
     const deps = construirDependencias();
-    const marcador = { inicioEm: new Date('2026-08-01T10:00:00Z'), fimEm: new Date('2026-08-01T10:50:00Z') };
     deps.googleCalendar.listarEventosAlterados.mockResolvedValueOnce({
       eventos: [{
-        id: 'evt-consulta', status: 'confirmed', octaclinConsultaId: 'consulta-1',
-        inicioEm: new Date('2026-08-01T10:00:00Z'), fimEm: new Date('2026-08-01T10:50:00Z'), escritoPeloOctaclin: marcador
+        id: 'evt-consulta', status: 'confirmed', octaclinConsultaId: 'consulta-1', etag: '"v9"',
+        inicioEm: new Date('2026-08-01T10:00:00Z'), fimEm: new Date('2026-08-01T10:50:00Z')
       } as never],
       proximoSyncToken: 'novo-sync-token'
     });
@@ -108,8 +108,35 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
     );
     await servico.processarNotificacao('canal-1', 'tenant-1');
     expect(deps.servicoAgenda.remarcarConsultaComoSistema).toHaveBeenCalledWith(
-      'tenant-1', 'consulta-1', { inicioEm: '2026-08-01T10:00:00.000Z', fimEm: '2026-08-01T10:50:00.000Z' }, 'prof-1', 'evt-consulta', marcador
+      'tenant-1', 'consulta-1', { inicioEm: '2026-08-01T10:00:00.000Z', fimEm: '2026-08-01T10:50:00.000Z' }, 'prof-1', 'evt-consulta', '"v9"'
     );
+  });
+
+  it('R4-709-04: importação adiada por escrita em voo preserva o sync token para a próxima rodada', async () => {
+    const deps = construirDependencias();
+    deps.servicoAgenda.remarcarConsultaComoSistema.mockRejectedValueOnce(new Error('Escrita do OctaClin no Google em andamento') as never);
+    const chamadasSave: any[] = [];
+    deps.executorTenant.executar = jest.fn((_tenantId: string, callback: (gerenciador: any) => any) =>
+      callback({
+        getRepository: (entidade: unknown) => {
+          if (entidade === GoogleCanalWatchOrm) return { findOne: jest.fn(async () => deps.canalRegistro) };
+          return {
+            findOne: jest.fn(async () =>
+              entidade === ProfissionalGoogleConexaoOrm ? { tenantId: 'tenant-1', profissionalId: 'prof-1', ultimoSyncToken: 'sync-antigo' } : null
+            ),
+            create: jest.fn((dados: any) => dados),
+            save: jest.fn(async (dados: any) => { chamadasSave.push({ ...dados }); return dados; }),
+            delete: jest.fn(async () => undefined)
+          };
+        }
+      })
+    ) as never;
+    const servico = new ServicoSincronizacaoGoogleCalendar(
+      deps.fonteDados as any, deps.executorTenant as any, deps.servicoConexao as any, deps.googleCalendar as any, deps.servicoAgenda as any
+    );
+    await servico.processarNotificacao('canal-1', 'tenant-1');
+    expect(chamadasSave.some((dados) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(false);
+    expect(chamadasSave.some((dados) => dados.falhasConsecutivasSincronizacao === 1)).toBe(true);
   });
 
   describe('R4-691-13: evento gerenciado sem vínculo local', () => {

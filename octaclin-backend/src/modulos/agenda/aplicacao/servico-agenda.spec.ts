@@ -1103,97 +1103,186 @@ describe('ServicoAgenda', () => {
       }
     });
 
-    describe('R4-691-43: PATCH atrasado não sobrescreve remarcação posterior; eco do OctaClin não reverte', () => {
+    describe('R4-691-43 / R4-709: escritas no Google ordenadas e resultado só da escrita vigente', () => {
       const dezesseis = { inicioEm: '2026-07-23T16:00:00.000Z', duracaoMinutos: 60 };
       const dezoito = { inicioEm: '2026-07-23T18:00:00.000Z', duracaoMinutos: 60 };
-      type EntradaAtualizar = { inicioEm: Date; confirmarVigencia?: () => Promise<boolean> };
+      type Decisao = 'vigente' | 'superada' | 'ficha_indisponivel';
+      type EntradaAtualizar = { confirmarVigencia?: () => Promise<Decisao> };
+      const sucesso = (versao: string) => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', versoesGoogle: [`"antes-${versao}"`, `"${versao}"`] });
+      const falha = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Falha ao atualizar evento Google Calendar: HTTP 503.' };
+      const ultimoSalvo = (montado: ReturnType<typeof cenario>) =>
+        montado.repositorios.consulta.save.mock.calls.at(-1)?.[0] as Record<string, any>;
 
-      it('cenário do achado: A grava 16h, B grava 18h antes do PATCH de A; só o de B é vigente', async () => {
+      it('cenário do achado: A grava 16h, B grava 18h antes do PATCH de A; só B escreve e o resultado é o de B', async () => {
         const montado = cenario('ACTIVE');
-        const vigencia: Record<string, boolean | undefined> = {};
+        const decisoes: Record<string, Decisao | undefined> = {};
         montado.googleCalendar.atualizarEvento
           .mockImplementationOnce((async (entradaA: EntradaAtualizar) => {
-            // O PATCH de A atrasa; B commita e propaga no meio.
             await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezoito, usuarioColaborador);
-            vigencia.a = await entradaA.confirmarVigencia?.();
-            return vigencia.a ? { sincronizado: true, calendarId: 'primary', eventId: 'event-1' } : { sincronizado: false, motivo: 'remarcacao_superada' };
+            decisoes.a = await entradaA.confirmarVigencia?.();
+            return { sincronizado: false, motivo: 'remarcacao_superada' };
           }) as never)
           .mockImplementationOnce((async (entradaB: EntradaAtualizar) => {
-            vigencia.b = await entradaB.confirmarVigencia?.();
-            return { sincronizado: true, calendarId: 'primary', eventId: 'event-1' };
+            decisoes.b = await entradaB.confirmarVigencia?.();
+            return sucesso('b');
           }) as never);
         const resposta = await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
-        expect(vigencia).toEqual({ a: false, b: true });
-        // O resultado "superada" de A não apaga o sucesso gravado por B nem a resposta mostra o horário velho.
-        const ultimoSalvo = montado.repositorios.consulta.save.mock.calls.at(-1)?.[0] as Record<string, any>;
-        expect(ultimoSalvo.notificacoes.googleCalendar).toEqual(expect.objectContaining({ sincronizado: true }));
+        expect(decisoes).toEqual({ a: 'superada', b: 'vigente' });
+        expect(ultimoSalvo(montado).notificacoes.googleCalendar).toEqual(expect.objectContaining({ sincronizado: true }));
+        expect(ultimoSalvo(montado).payload.escritaGoogle).toEqual({ emVoo: {}, versoes: ['"antes-b"', '"b"'] });
         expect(new Date(resposta.inicioEm).toISOString()).toBe('2026-07-23T18:00:00.000Z');
       });
 
-      it('controle: sem remarcação concorrente, a vigência confirma o PATCH', async () => {
+      it('R4-709-02: sucesso atrasado de A não mascara a falha gravada por B', async () => {
         const montado = cenario('ACTIVE');
-        let confirmou: boolean | undefined;
-        montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
-          confirmou = await entrada.confirmarVigencia?.();
-          return { sincronizado: true, calendarId: 'primary', eventId: 'event-1' };
-        }) as never);
+        montado.googleCalendar.atualizarEvento
+          .mockImplementationOnce((async (entradaA: EntradaAtualizar) => {
+            expect(await entradaA.confirmarVigencia?.()).toBe('vigente');
+            await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezoito, usuarioColaborador);
+            return sucesso('a');
+          }) as never)
+          .mockImplementationOnce((async (entradaB: EntradaAtualizar) => {
+            expect(await entradaB.confirmarVigencia?.()).toBe('vigente');
+            return falha;
+          }) as never);
         await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
-        expect(confirmou).toBe(true);
+        const salvo = ultimoSalvo(montado);
+        expect(salvo.notificacoes.googleCalendar).toEqual(falha);
+        expect(salvo.payload.googleCalendar).toEqual(falha);
+        // As versões escritas por A continuam conhecidas (retratos dela não revertem a consulta) e nada fica em voo.
+        expect(salvo.payload.escritaGoogle).toEqual({ emVoo: {}, versoes: ['"antes-a"', '"a"'] });
       });
 
-      it('reprocessar: conteúdo superado por remarcação concorrente não é reenviado', async () => {
+      it('R4-709-02: falha atrasada de A não apaga o sucesso gravado por B', async () => {
         const montado = cenario('ACTIVE');
-        const vigencia: Record<string, boolean | undefined> = {};
+        montado.googleCalendar.atualizarEvento
+          .mockImplementationOnce((async (entradaA: EntradaAtualizar) => {
+            await entradaA.confirmarVigencia?.();
+            await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezoito, usuarioColaborador);
+            return falha;
+          }) as never)
+          .mockImplementationOnce((async (entradaB: EntradaAtualizar) => {
+            await entradaB.confirmarVigencia?.();
+            return sucesso('b');
+          }) as never);
+        await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
+        expect(ultimoSalvo(montado).notificacoes.googleCalendar).toEqual(expect.objectContaining({ sincronizado: true, eventId: 'event-1' }));
+      });
+
+      it('controle: sem concorrência, a escrita é vigente e o resultado e as versões são gravados', async () => {
+        const montado = cenario('ACTIVE');
+        let decisao: Decisao | undefined;
+        montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+          decisao = await entrada.confirmarVigencia?.();
+          return sucesso('a');
+        }) as never);
+        await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
+        expect(decisao).toBe('vigente');
+        expect(ultimoSalvo(montado).notificacoes.googleCalendar).toEqual(expect.objectContaining({ sincronizado: true }));
+        expect(ultimoSalvo(montado).payload.escritaGoogle).toEqual({ emVoo: {}, versoes: ['"antes-a"', '"a"'] });
+      });
+
+      it('R4-709-03: ficha que entra em eliminação antes da decisão não é escrita (decisão sob lock)', async () => {
+        const montado = cenario('ACTIVE');
+        let decisao: Decisao | undefined;
+        montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+          montado.paciente.statusCicloVida = 'DELETION_PENDING';
+          decisao = await entrada.confirmarVigencia?.();
+          return { sincronizado: false, motivo: 'ficha_indisponivel' };
+        }) as never);
+        await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
+        expect(decisao).toBe('ficha_indisponivel');
+      });
+
+      it('reprocessar: superado por remarcação concorrente não escreve e mantém o resultado de B', async () => {
+        const montado = cenario('ACTIVE');
+        const decisoes: Record<string, Decisao | undefined> = {};
         montado.googleCalendar.atualizarEvento
           .mockImplementationOnce((async (entrada: EntradaAtualizar) => {
             await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezoito, usuarioColaborador);
-            vigencia.reprocessamento = await entrada.confirmarVigencia?.();
+            decisoes.reprocessamento = await entrada.confirmarVigencia?.();
             return { sincronizado: false, motivo: 'remarcacao_superada' };
           }) as never)
           .mockImplementationOnce((async (entrada: EntradaAtualizar) => {
-            vigencia.remarcacao = await entrada.confirmarVigencia?.();
-            return { sincronizado: true, calendarId: 'primary', eventId: 'event-1' };
+            decisoes.remarcacao = await entrada.confirmarVigencia?.();
+            return sucesso('b');
           }) as never);
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-        expect(vigencia).toEqual({ reprocessamento: false, remarcacao: true });
-        const ultimoSalvo = montado.repositorios.consulta.save.mock.calls.at(-1)?.[0] as Record<string, any>;
-        expect(ultimoSalvo.notificacoes.googleCalendar).toEqual(expect.objectContaining({ sincronizado: true }));
-        expect(ultimoSalvo.payload.googleCalendar).toEqual(expect.objectContaining({ sincronizado: true }));
+        expect(decisoes).toEqual({ reprocessamento: 'superada', remarcacao: 'vigente' });
+        expect(ultimoSalvo(montado).notificacoes.googleCalendar).toEqual(expect.objectContaining({ sincronizado: true }));
+        expect(ultimoSalvo(montado).payload.googleCalendar).toEqual(expect.objectContaining({ sincronizado: true }));
       });
 
-      function comHistorico(origem: 'octaclin' | 'google_agenda') {
-        return cenario('ACTIVE', consultaFixture({
-          inicioEm: new Date('2026-07-23T18:00:00.000Z'),
-          fimEm: new Date('2026-07-23T19:00:00.000Z'),
-          status: 'reagendada',
-          payload: {
-            pacienteNome: 'Paciente Sintetico',
-            historico: [{
-              acao: 'remarcada', origem, inicioAnteriorEm: '2026-07-23T16:00:00.000Z', fimAnteriorEm: '2026-07-23T17:00:00.000Z',
-              inicioNovoEm: '2026-07-23T18:00:00.000Z', fimNovoEm: '2026-07-23T19:00:00.000Z'
-            }]
+      it('R4-709-02: sucesso atrasado do reprocessamento não mascara a falha da remarcação vigente', async () => {
+        const montado = cenario('ACTIVE');
+        montado.googleCalendar.atualizarEvento
+          .mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+            await entrada.confirmarVigencia?.();
+            await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezoito, usuarioColaborador);
+            return sucesso('r');
+          }) as never)
+          .mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+            await entrada.confirmarVigencia?.();
+            return falha;
+          }) as never);
+        await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+        expect(ultimoSalvo(montado).notificacoes.googleCalendar).toEqual(falha);
+      });
+
+      describe('R4-709-04: importação identifica eco pela versão do evento, não pelo horário', () => {
+        const evento16h = { inicioEm: '2026-07-23T16:00:00.000Z', fimEm: '2026-07-23T17:00:00.000Z' };
+        function em18h(escritaGoogle: Record<string, unknown>) {
+          return cenario('ACTIVE', consultaFixture({
+            inicioEm: new Date('2026-07-23T18:00:00.000Z'),
+            fimEm: new Date('2026-07-23T19:00:00.000Z'),
+            status: 'reagendada',
+            payload: { pacienteNome: 'Paciente Sintetico', escritaGoogle }
+          }));
+        }
+
+        it('versão escrita ou substituída pelo OctaClin (eco ou retrato anterior) não reverte a consulta', async () => {
+          for (const versao of ['"escrita-a"', '"substituida-por-b"']) {
+            const montado = em18h({ emVoo: {}, versoes: ['"escrita-a"', '"substituida-por-b"'] });
+            await montado.servico.remarcarConsultaComoSistema('tenant-1', 'consulta-1', evento16h, 'profissional-1', 'event-1', versao);
+            expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
           }
-        }));
-      }
-      const evento16h = { inicioEm: '2026-07-23T16:00:00.000Z', fimEm: '2026-07-23T17:00:00.000Z' };
-      const marcador16h = { inicioEm: new Date('2026-07-23T16:00:00.000Z'), fimEm: new Date('2026-07-23T17:00:00.000Z') };
+        });
 
-      it('importação: eco de escrita do OctaClin anterior à última remarcação local não reverte a consulta', async () => {
-        const montado = comHistorico('octaclin');
-        await montado.servico.remarcarConsultaComoSistema('tenant-1', 'consulta-1', evento16h, 'profissional-1', 'event-1', marcador16h);
-        expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
-      });
+        it('edição no Google que volta ao horário anterior (versão nova) é aplicada', async () => {
+          const montado = em18h({ emVoo: {}, versoes: ['"escrita-a"'] });
+          await montado.servico.remarcarConsultaComoSistema('tenant-1', 'consulta-1', evento16h, 'profissional-1', 'event-1', '"humana-c-para-a"');
+          expect(montado.repositorios.consulta.save).toHaveBeenCalledWith(
+            expect.objectContaining({ inicioEm: new Date('2026-07-23T16:00:00.000Z') })
+          );
+        });
 
-      it.each([
-        ['edição feita no Google (horário diferente do marcador)', 'octaclin', { inicioEm: new Date('2026-07-23T15:00:00.000Z'), fimEm: new Date('2026-07-23T16:00:00.000Z') }],
-        ['volta ao horário marcado depois de uma edição no Google', 'google_agenda', marcador16h],
-        ['evento sem marcador (gravado antes desta versão)', 'octaclin', undefined]
-      ] as const)('importação aplica: %s', async (_nome, origem, marcador) => {
-        const montado = comHistorico(origem);
-        await montado.servico.remarcarConsultaComoSistema('tenant-1', 'consulta-1', evento16h, 'profissional-1', 'event-1', marcador);
-        expect(montado.repositorios.consulta.save).toHaveBeenCalledWith(
-          expect.objectContaining({ inicioEm: new Date('2026-07-23T16:00:00.000Z') })
-        );
+        it('escrita do OctaClin em voo (inclusive sobre evento legado sem versão registrada): a importação espera', async () => {
+          const montado = em18h({ emVoo: { 'escrita-b': new Date().toISOString() } });
+          await expect(
+            montado.servico.remarcarConsultaComoSistema('tenant-1', 'consulta-1', evento16h, 'profissional-1', 'event-1', '"legado-a"')
+          ).rejects.toThrow(ConflictException);
+          expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
+        });
+
+        it('marca de escrita em voo vencida não segura a importação', async () => {
+          const montado = em18h({ emVoo: { 'escrita-b': new Date(Date.now() - 10 * 60 * 1000).toISOString() } });
+          await montado.servico.remarcarConsultaComoSistema('tenant-1', 'consulta-1', evento16h, 'profissional-1', 'event-1', '"humana"');
+          expect(montado.repositorios.consulta.save).toHaveBeenCalledWith(
+            expect.objectContaining({ inicioEm: new Date('2026-07-23T16:00:00.000Z') })
+          );
+        });
+
+        it('a remarcação local marca a escrita em voo já no commit, antes do PATCH', async () => {
+          const montado = cenario('ACTIVE');
+          let emVooNoPatch: unknown;
+          montado.googleCalendar.atualizarEvento.mockImplementationOnce((async () => {
+            emVooNoPatch = (ultimoSalvo(montado).payload.escritaGoogle as { emVoo: Record<string, string> }).emVoo;
+            return { sincronizado: false, motivo: 'remarcacao_superada' };
+          }) as never);
+          await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
+          expect(Object.keys(emVooNoPatch as object)).toHaveLength(1);
+          expect(ultimoSalvo(montado).payload.escritaGoogle.emVoo).toEqual({});
+        });
       });
     });
 
