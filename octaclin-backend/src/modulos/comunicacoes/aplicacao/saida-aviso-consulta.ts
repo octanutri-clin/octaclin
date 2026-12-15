@@ -46,31 +46,28 @@ export async function ultimaSaidaAvisoConsulta(
  * outra mensagem; operações concorrentes da mesma volta leem a mesma âncora e pedem a mesma mensagem; e o A que
  * sai depois não muda a âncora da própria ocorrência.
  */
+/**
+ * R4-703-06/09: uma consulta só, no PostgreSQL. O aviso atual é excluído antes do limite (`is distinct from`: a linha
+ * legada sem chave conta como outro aviso), e a ordem usa a data efetiva da saída (tentativa externa ou, sem ela, a
+ * entrega, R4-691-50) na precisão do banco (microssegundos), com desempate pela criação e pelo id. Roda no
+ * gerenciador da transação do tenant (RLS) e ainda filtra o tenant explicitamente; usa o índice parcial
+ * `ix_mensagens_notificacao_aviso_consulta`.
+ */
+export const SQL_ULTIMA_SAIDA_DE_OUTRO_AVISO = `select id from mensagens_notificacao
+  where tenant_id = $1 and aviso_consulta_id = $2 and canal_id = $3
+    and chave_aviso_logico is distinct from $4
+    and (status = 'enviado' or tentativa_externa_em is not null)
+  order by coalesce(tentativa_externa_em, enviado_em) desc nulls last, criado_em desc, id desc
+  limit 1`;
+
 export async function ultimaSaidaDeOutroAvisoConsulta(
   repositorio: Repository<MensagemNotificacaoOrm>,
   filtro: { tenantId: string; consultaId: string; canalId: string; chaveAvisoLogico: string }
 ): Promise<string | undefined> {
-  const base = { tenantId: filtro.tenantId, avisoConsultaId: filtro.consultaId, canalId: filtro.canalId };
-  // R4-703-06: o aviso atual é excluído no banco (linha legada sem chave conta como outro aviso) e cada consulta
-  // devolve só o topo exato pela data efetiva, sem lote: um histórico longo do aviso atual não esconde a âncora.
-  // A data efetiva é a tentativa externa ou, sem ela, a entrega (R4-691-50); por isso são duas consultas, uma por
-  // coluna, com o mesmo desempate (criação e id) da ordem em memória.
-  const outros = [{ chaveAvisoLogico: Not(filtro.chaveAvisoLogico) }, { chaveAvisoLogico: IsNull() }];
-  const selecao = { id: true, chaveAvisoLogico: true, status: true, tentativaExternaEm: true, enviadoEm: true, criadoEm: true } as const;
-  const [porTentativa] = await repositorio.find({
-    select: selecao,
-    where: outros.map((outro) => ({ ...base, ...outro, tentativaExternaEm: Not(IsNull()) })),
-    order: { tentativaExternaEm: 'DESC', criadoEm: 'DESC', id: 'DESC' },
-    take: 1
-  });
-  const [porEntrega] = await repositorio.find({
-    select: selecao,
-    where: outros.map((outro) => ({ ...base, ...outro, status: 'enviado', tentativaExternaEm: IsNull() })),
-    order: { enviadoEm: { direction: 'DESC', nulls: 'LAST' }, criadoEm: 'DESC', id: 'DESC' },
-    take: 1
-  });
-  const [ultima] = ordenarPorSaidaEfetiva([porTentativa, porEntrega].filter((linha) => linha !== undefined));
-  return ultima?.id;
+  const linhas = (await repositorio.query(SQL_ULTIMA_SAIDA_DE_OUTRO_AVISO, [
+    filtro.tenantId, filtro.consultaId, filtro.canalId, filtro.chaveAvisoLogico
+  ])) as Array<{ id: string }>;
+  return linhas[0]?.id;
 }
 
 /** Saídas do canal, da mais recente para a mais antiga pela data efetiva da saída (R4-691-50). */

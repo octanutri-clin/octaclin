@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { QueryFailedError, FindOperator, Not } from 'typeorm';
-import { ServicoComunicacoes } from './servico-comunicacoes';
+import { PRAZO_RECUPERACAO_FILA_MS, ServicoComunicacoes } from './servico-comunicacoes';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
@@ -653,6 +653,34 @@ describe('ServicoComunicacoes', () => {
           expect(repositorios.mensagem.update).not.toHaveBeenCalled();
         });
       }
+
+      it('R4-703-08: Redis que não responde não segura a linha travada: a transação termina em erro fixo no prazo', async () => {
+        jest.useFakeTimers();
+        try {
+          const { servico, fila, repositorios } = comRedis();
+          fila.getJob.mockImplementation(() => new Promise(() => undefined));
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+          const resultado = servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1');
+          const conferido = expect(resultado).rejects.toThrow('Fila indisponível; reprocesse para tentar de novo.');
+          await jest.advanceTimersByTimeAsync(PRAZO_RECUPERACAO_FILA_MS);
+          await conferido;
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('R4-703-08: dentro do prazo a recuperação segue normal e não deixa timer pendente', async () => {
+        jest.useFakeTimers();
+        try {
+          const { servico, fila, repositorios } = comRedis();
+          fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+          await expect(servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe('retomada');
+          expect(jest.getTimerCount()).toBe(0);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
     });
 
     it('corrida que não se resolve em poucas voltas termina em erro, sem sucesso falso', async () => {

@@ -20,6 +20,7 @@ import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
+import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
@@ -86,19 +87,10 @@ interface ResultadoAvisosReprocessados {
    * não é sobrescrito.
    */
   origens?: Partial<Record<CanalAvisoAgenda, string | undefined>>;
-  /**
-   * R4-703-07: id em falha que esta operação leu no canal. Só a retomada dessa falha (lida antes) devolve pendente
-   * para o mesmo id legitimamente; sem ela, um pendente atrasado não esconde a falha gravada depois.
-   */
-  falhasLidas?: Partial<Record<CanalAvisoAgenda, string | undefined>>;
 }
 
 function idMensagemResultado(resultado: ResultadoNotificacaoAgenda | null | undefined): string | undefined {
   return resultado && 'mensagemId' in resultado ? resultado.mensagemId : undefined;
-}
-
-function idFalhaLida(resultado: ResultadoNotificacaoAgenda | null | undefined): string | undefined {
-  return resultado?.status === 'falhou' ? idMensagemResultado(resultado) : undefined;
 }
 
 /** R4-691-37 / R4-703-01: resultado não enviado da mesma mensagem não substitui o envio já gravado. */
@@ -108,17 +100,13 @@ function naoRebaixaEnvio(
 ): boolean {
   return gravado?.status === 'enviado' && resultado.status !== 'enviado' && gravado.mensagemId === idMensagemResultado(resultado);
 }
-/**
- * R4-703-07: pendente atrasado do mesmo id não esconde a falha gravada por outra operação depois, salvo quando
- * esta operação leu essa falha e a retomou (`falhaLida`).
- */
-function naoEscondeFalha(
-  gravado: ResultadoNotificacaoAgenda | undefined,
-  resultado: ResultadoNotificacaoAgenda,
-  falhaLida?: string
-): boolean {
-  return gravado?.status === 'falhou' && resultado.status === 'pendente' &&
-    gravado.mensagemId !== undefined && gravado.mensagemId === idMensagemResultado(resultado) && falhaLida !== gravado.mensagemId;
+/** R4-703-07: pendente desta operação e falha gravada para a mesma mensagem; decide-se pelo estado da mensagem. */
+function pendenteContraFalha(
+  gravado: ResultadoNotificacaoAgenda | null | undefined,
+  resultado: ResultadoNotificacaoAgenda | null | undefined
+): string | undefined {
+  if (gravado?.status !== 'falhou' || resultado?.status !== 'pendente' || !gravado.mensagemId) return undefined;
+  return gravado.mensagemId === resultado.mensagemId ? gravado.mensagemId : undefined;
 }
 
 /** R4-703-01: resultado dos canais da criação; null (conferência obsoleta) mantém o que estiver gravado. */
@@ -902,10 +890,7 @@ export class ServicoAgenda {
           : notificacoesReprocessadas.templates,
         origens: cancelamento
           ? { cancelamentoEmail: idMensagemResultado(anteriores.email), cancelamentoWhatsapp: idMensagemResultado(anteriores.whatsapp) }
-          : { email: idMensagemResultado(anteriores.email), whatsapp: idMensagemResultado(anteriores.whatsapp) },
-        falhasLidas: cancelamento
-          ? { cancelamentoEmail: idFalhaLida(anteriores.email), cancelamentoWhatsapp: idFalhaLida(anteriores.whatsapp) }
-          : { email: idFalhaLida(anteriores.email), whatsapp: idFalhaLida(anteriores.whatsapp) }
+          : { email: idMensagemResultado(anteriores.email), whatsapp: idMensagemResultado(anteriores.whatsapp) }
       }
     );
     if (!gravado) await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
@@ -1376,10 +1361,6 @@ export class ServicoAgenda {
       origens: {
         cancelamentoEmail: idMensagemResultado(atuais.cancelamentoEmail),
         cancelamentoWhatsapp: idMensagemResultado(atuais.cancelamentoWhatsapp)
-      },
-      falhasLidas: {
-        cancelamentoEmail: idFalhaLida(atuais.cancelamentoEmail),
-        cancelamentoWhatsapp: idFalhaLida(atuais.cancelamentoWhatsapp)
       }
     });
     return gravada;
@@ -1584,6 +1565,7 @@ export class ServicoAgenda {
       // cancelamento concorrente (cancelamentoEmail/cancelamentoWhatsapp) continua registrado.
       const mescladas: NotificacoesConsultaAgenda = { ...anteriores, googleCalendar: google };
       const versaoVale = versaoAvisoConsulta(consulta, 'agendamento') === versaoDoAviso;
+      const falhas = await this.canaisComFalhaVigente(gerenciador, tenantId, { email: anteriores.email, whatsapp: anteriores.whatsapp }, notificacoes);
       for (const canal of ['email', 'whatsapp'] as const) {
         const resultado = notificacoes[canal];
         // Conferência obsoleta (null) ou template superado: o canal fica como está.
@@ -1597,7 +1579,7 @@ export class ServicoAgenda {
         // R4-703-01: aviso montado com uma versão que já não vale (remarcação no meio) não entra no resumo; o
         // worker suprime a mensagem e o próximo reprocessamento parte do canal como está.
         if (resultadoId && !versaoVale) continue;
-        if (naoRebaixaEnvio(gravado, resultado) || naoEscondeFalha(gravado, resultado)) continue;
+        if (naoRebaixaEnvio(gravado, resultado) || falhas.has(canal)) continue;
         mescladas[canal] = resultado;
       }
       consulta.notificacoes = { ...mescladas };
@@ -1706,7 +1688,8 @@ export class ServicoAgenda {
               consulta,
               google,
               avisos,
-              await this.canaisComTemplateSuperado(gerenciador, tenantId, avisos)
+              await this.canaisComTemplateSuperado(gerenciador, tenantId, avisos),
+              await this.canaisComFalhaVigente(gerenciador, tenantId, (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda, avisos.canais)
             )
           }
         : { ...notificacoes };
@@ -1725,7 +1708,8 @@ export class ServicoAgenda {
     consulta: AgendaConsultaOrm,
     google: ResultadoGoogleCalendar,
     avisos: ResultadoAvisosReprocessados,
-    superados: ReadonlySet<CanalAvisoAgenda>
+    superados: ReadonlySet<CanalAvisoAgenda>,
+    falhasVigentes: ReadonlySet<CanalAvisoAgenda> = new Set()
   ): NotificacoesConsultaAgenda {
     const mescladas: NotificacoesConsultaAgenda = { ...((consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda), googleCalendar: google };
     if (versaoAvisoConsulta(consulta, avisos.tipo) !== avisos.versao) return mescladas;
@@ -1734,7 +1718,7 @@ export class ServicoAgenda {
       // R4-691-37 / R4-703-01: falha ou pendente observado antes não rebaixa o envio já gravado (sob este lock)
       // para a mesma mensagem (duas operações que partiram do canal vazio compartilham o id pela chave).
       const gravado = mescladas[canal];
-      if (naoRebaixaEnvio(gravado, resultado) || naoEscondeFalha(gravado, resultado, avisos.falhasLidas?.[canal])) continue;
+      if (naoRebaixaEnvio(gravado, resultado) || falhasVigentes.has(canal)) continue;
       // R4-691-46: sucessor gravado por outra operação depois da leitura desta não é sobrescrito.
       if (avisos.origens && canal in avisos.origens) {
         const gravadoId = idMensagemResultado(gravado);
@@ -1743,6 +1727,31 @@ export class ServicoAgenda {
       mescladas[canal] = resultado;
     }
     return mescladas;
+  }
+
+  /**
+   * R4-703-07: canais em que esta operação traz `pendente` para a mesma mensagem que o resumo, sob o lock da
+   * consulta, registra em falha, e a mensagem continua em falha. O estado efetivo decide, não a falha lida antes:
+   * uma retomada antiga não esconde uma falha posterior (F1 → retomada → F2), e a retomada que de fato devolveu a
+   * mensagem à fila (`pendente`, `processando` ou já `enviado`) grava o resultado desta operação.
+   */
+  private async canaisComFalhaVigente<C extends string>(
+    gerenciador: EntityManager,
+    tenantId: string,
+    gravados: Partial<Record<C, ResultadoNotificacaoAgenda | undefined>>,
+    resultados: Partial<Record<C, ResultadoNotificacaoAgenda | null | undefined>>
+  ): Promise<Set<C>> {
+    const falhas = new Set<C>();
+    for (const canal of Object.keys(resultados) as C[]) {
+      const mensagemId = pendenteContraFalha(gravados[canal], resultados[canal]);
+      if (!mensagemId) continue;
+      const mensagem = await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({
+        select: { id: true, status: true },
+        where: { id: mensagemId, tenantId }
+      });
+      if (!mensagem || mensagem.status === 'falhou') falhas.add(canal);
+    }
+    return falhas;
   }
 
   /**

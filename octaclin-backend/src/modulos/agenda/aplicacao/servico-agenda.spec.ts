@@ -6,6 +6,7 @@ import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
+import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
 import { WebhookAssinaturaOrm } from '../../integracoes/infraestrutura/webhook-assinatura.orm';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
@@ -158,6 +159,11 @@ function criarServico(dados: Record<string, unknown> = {}) {
         templatesBanco.find((template) => template.id === criterios?.where?.id) ?? null
       )
     },
+    // R4-703-07: estado efetivo da mensagem relido sob o lock da gravação do resumo (padrão: ainda na fila).
+    mensagem: {
+      findOne: jest.fn(async (criterios?: { where?: Record<string, unknown> }): Promise<Record<string, unknown> | null> =>
+        ({ id: criterios?.where?.id, status: 'pendente' }))
+    },
     consulta: criarRepositorioFake('consulta', dados),
     paciente: criarRepositorioFake('paciente', dados),
     profissional: criarRepositorioFake('profissional', dados),
@@ -186,6 +192,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
       if (entidade === AgendaRecorrenciaOrm) return repositorios.recorrencia;
       if (entidade === WebhookAssinaturaOrm) return { find: jest.fn(async () => []) };
       if (entidade === TemplateMensagemOrm) return repositorios.template;
+      if (entidade === MensagemNotificacaoOrm) return repositorios.mensagem;
       throw new Error(`Repositorio nao mapeado: ${entidade.name}`);
     })
   };
@@ -4241,6 +4248,7 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementationOnce(async (...args: unknown[]) => {
       // A outra operação que partiu do canal vazio conferiu o mesmo id depois, viu a falha e já gravou.
       consulta.notificacoes = { cancelamentoEmail: falha };
+      montado.repositorios.mensagem.findOne.mockResolvedValue({ id: 'mensagem-email', status: 'falhou' });
       return conferir(...args);
     });
     await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
@@ -4258,6 +4266,37 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
   });
 
+  it('R4-703-07: retomada antiga não esconde a segunda falha do mesmo id (F1 → retomada → F2)', async () => {
+    const f1 = { status: 'falhou', mensagemId: 'mensagem-email', erro: 'falha sintetica 1' };
+    const f2 = { status: 'falhou', mensagemId: 'mensagem-email', erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
+    const consulta: Record<string, unknown> = consultaCancelada({ notificacoes: { cancelamentoEmail: f1 } });
+    const montado = criarServico({ consultas: [consulta], pacientes: [pacienteAtivo()] });
+    montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+      { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'falhou' }
+    ));
+    montado.comunicacoes.retomarEventoNotificacao.mockImplementation(async () => {
+      // Depois da retomada, a tentativa falha de novo e outra operação grava F2 antes desta gravar o resumo.
+      consulta.notificacoes = { cancelamentoEmail: f2 };
+      montado.repositorios.mensagem.findOne.mockResolvedValue({ id: 'mensagem-email', status: 'falhou' });
+      return 'retomada';
+    });
+    await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+    expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual(f2);
+  });
+
+  it('R4-703-07 (controle): retomada legítima depois de F2 grava pendente (a mensagem voltou à fila)', async () => {
+    const f2 = { status: 'falhou', mensagemId: 'mensagem-email', erro: 'falha sintetica 2' };
+    const montado = criarServico({ consultas: [consultaCancelada({ notificacoes: { cancelamentoEmail: f2 } })], pacientes: [pacienteAtivo()] });
+    montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+      { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'falhou' }
+    ));
+    await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+    expect(montado.repositorios.mensagem.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'mensagem-email', tenantId: 'tenant-1' }
+    }));
+    expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
+  });
+
   it('R4-703-07: na criação, pendente atrasado também não esconde a falha gravada do mesmo id', async () => {
     const { servico, repositorios, comunicacoes } = criarServico({ paciente: pacienteAtivo(), profissional });
     const falha = { status: 'falhou', mensagemId: 'mensagem-email', erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
@@ -4265,6 +4304,7 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     comunicacoes.conferirMensagemParaRepublicar.mockImplementationOnce(async (...args: unknown[]) => {
       const gravada = (await repositorios.consulta.findOne({})) as Record<string, unknown>;
       await repositorios.consulta.save({ ...gravada, notificacoes: { email: falha } });
+      repositorios.mensagem.findOne.mockResolvedValue({ id: 'mensagem-email', status: 'falhou' });
       return conferir(...args);
     });
     await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);

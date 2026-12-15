@@ -90,6 +90,22 @@ type OpcoesEscopoFicha = { exigirFichaAceitaEscrita?: boolean; reenvioExplicito?
 /** R4-691-40: sinal interno de `dispararAvisoAgenda`; nunca sai do serviço. */
 class FichaIndisponivelParaAviso extends Error {}
 
+/** R4-703-08: prazo da espera pelo Redis enquanto a linha da mensagem está travada. */
+export const PRAZO_RECUPERACAO_FILA_MS = 5000;
+const MENSAGEM_FILA_SEM_RESPOSTA = 'Fila indisponível; reprocesse para tentar de novo.';
+
+async function comPrazo<T>(operacao: Promise<T>, prazoMs: number, mensagem: string): Promise<T> {
+  let temporizador: ReturnType<typeof setTimeout> | undefined;
+  const expirou = new Promise<never>((_, rejeitar) => {
+    temporizador = setTimeout(() => rejeitar(new Error(mensagem)), prazoMs);
+  });
+  try {
+    return await Promise.race([operacao, expirou]);
+  } finally {
+    clearTimeout(temporizador);
+  }
+}
+
 @Injectable()
 export class ServicoComunicacoes {
   constructor(
@@ -1228,7 +1244,10 @@ export class ServicoComunicacoes {
       });
       if (atual?.status === 'processando') return 'em_envio';
       if (atual?.status !== 'pendente') return 'indisponivel';
-      await this.enfileirarNotificacao(tenantId, mensagemId, true);
+      // R4-703-08: a espera pelo Redis acontece com a linha travada; um Redis que não responde não pode segurar o
+      // lock e a conexão. No prazo, a transação termina em erro fixo (rollback libera o lock) e a agenda grava a
+      // falha reprocessável. Um comando já enviado que chegue depois só retoma o mesmo job deste pendente.
+      await comPrazo(this.enfileirarNotificacao(tenantId, mensagemId, true), PRAZO_RECUPERACAO_FILA_MS, MENSAGEM_FILA_SEM_RESPOSTA);
       return 'retomada';
     });
   }

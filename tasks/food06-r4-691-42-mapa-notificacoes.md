@@ -71,10 +71,25 @@ sobre o paciente e idempotência. Sem migration.
   continua aplicando a deduplicação lógica do automático: se outro id do mesmo aviso já saiu, a mensagem é
   suprimida. A retomada com autorização (`retomarEventoNotificacao`) continua só para falha e substituto.
 - R4-703-06 (P3): a âncora deixa de ler um lote de 200 por criação. O aviso atual é excluído no banco (linha
-  legada sem chave conta como outro aviso), e duas consultas com `take: 1` trazem o topo exato pela tentativa
-  externa e pela entrega sem tentativa. O mesmo comparador do R4-691-50 escolhe entre as duas.
+  legada sem chave conta como outro aviso). Desde o R4-703-09, uma única consulta traz o topo (ver abaixo).
 - R4-703-07 (P3): um pendente atrasado do mesmo id não esconde a falha gravada por outra operação, na criação e
-  no reprocessamento. A exceção é a retomada da falha que a própria operação leu (`falhasLidas`).
+  no reprocessamento. Desde o R4-703-07 residual, decide o estado da mensagem relido sob o lock (ver abaixo).
+
+## Reconferência Codex em `033740e3` (aprovada; P3 corrigidos nesta PR por decisão do proprietário)
+
+- R4-703-07 residual: `falhasLidas` era indexado só pelo id, então F1 → retomada → F2 do mesmo id deixava o
+  pendente antigo esconder F2. Agora, quando o resultado é `pendente` para o mesmo id que o resumo grava em
+  `falhou`, a agenda relê `mensagens_notificacao` (id e tenant) sob o lock da consulta: se a mensagem continua
+  `falhou` (ou sumiu), a falha fica; se voltou à fila (`pendente`, `processando`, `enviado`), o pendente é gravado.
+  Vale na criação e no reprocessamento.
+- R4-703-08: `recuperarEventoNotificacao` espera o Redis com a linha travada. A espera tem prazo
+  (`PRAZO_RECUPERACAO_FILA_MS` = 5 s); no prazo, erro de texto fixo, rollback libera o lock e a conexão, e a
+  agenda grava a falha reprocessável. A configuração global do Redis não muda (o worker usa comandos
+  bloqueantes). Limite: um comando já enviado ao Redis pode concluir depois do rollback; ele só retoma o mesmo
+  job do mesmo pendente, sem marca de reenvio, e o worker aplica a deduplicação do automático.
+- R4-703-09: a âncora passa a ser uma única consulta no PostgreSQL (`SQL_ULTIMA_SAIDA_DE_OUTRO_AVISO`), ordenada
+  por `coalesce(tentativa_externa_em, enviado_em)`, `criado_em` e `id`, sem comparar datas em memória (o
+  `Date` do JavaScript perdia os microssegundos).
 
 ## Testes
 
@@ -88,13 +103,18 @@ sobre o paciente e idempotência. Sem migration.
 - R4-703-01..04 (9 testes, RED antes da correção): obsoleto preserva o mais recente, id de outra operação não é
   sobrescrito, versão que mudou não é gravada, pendente atrasado não rebaixa `enviado`, falha da conferência na
   criação e no cancelamento, retomada explícita do pendente, âncora na chave e falha ao ler a âncora;
-- `saida-aviso-consulta.spec.ts` (5 testes): última saída de outro aviso lógico, ordem pela data efetiva e filtro
+- `saida-aviso-consulta.spec.ts` (histórico, 5 testes; hoje 3, ver R4-703-09): última saída de outro aviso lógico, ordem pela data efetiva e filtro
   por tenant, consulta e canal;
 - R4-703-05..07 (RED antes, GREEN depois): recuperação sem marca explícita, linha travada, estados `falhou`,
   `enviado`, `cancelado` e `processando` sem mexer na fila, recuperação indisponível e em envio na agenda, falha
   gravada preservada contra pendente atrasado (criação e reprocessamento) e controle da retomada legítima;
-- âncora com repositório sintético que aplica where, ordem e limite: B continua âncora com 199, 200, 201 e 450
-  saídas de A, desempate por criação e id, linha legada e isolamento por canal, consulta e tenant;
+- âncora (R4-703-09): `saida-aviso-consulta.spec.ts` fixa o contrato do SQL (3 testes); a migração
+  `1720000001089` ganha, no PostgreSQL real com RLS, B âncora atrás de 450 saídas de A, desempate em
+  microssegundos dentro do mesmo milissegundo, empate exato por criação e id, tentativa que vale mesmo com entrega
+  posterior, linha legada, pendente sem tentativa, outro canal, o próprio aviso, outro tenant e plano com o índice;
+- R4-703-07 residual: F1 → retomada → F2 do mesmo id mantém F2; retomada legítima depois de F2 grava o pendente
+  e relê a mensagem por id e tenant;
+- R4-703-08: Redis sem resposta termina em erro fixo no prazo (timers falsos) e o caminho normal não deixa timer;
 - os testes antigos que fixavam "pendente vigente não é republicado no explícito" passaram a esperar a
   recuperação do mesmo id sem autorização de reenvio (R4-703-03/05).
 
