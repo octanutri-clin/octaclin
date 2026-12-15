@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
 import { STATUS_CONSULTA_TERMINAIS } from '../dominio/aviso-consulta';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
@@ -6,17 +5,16 @@ import { travarConsultaComFicha } from './ficha-da-consulta';
 import type { ResultadoGoogleCalendar } from './servico-google-calendar';
 
 /**
- * R4-691-43 / R4-709-01..04: coordenação das escritas do OctaClin num evento do Google já vinculado à consulta.
- * Usada por todo escritor (remarcação e reprocessamento da Agenda, reprocessamento da Central).
+ * R4-691-43 / R4-709: escritas do OctaClin num evento do Google já vinculado à consulta (remarcação,
+ * reprocessamento da Agenda e da Central).
  *
- * Estado em `payload.escritaGoogle` (metadados de coordenação, sem dado clínico):
- * - `emVoo`: escritas iniciadas e ainda sem resultado gravado (id → início). Enquanto houver uma dentro da validade,
- *   a importação de horário espera (falha a rodada e preserva o sync token).
- * - `versoes`: etags que o OctaClin escreveu ou substituiu com sucesso. Um evento importado com uma dessas versões é
- *   eco de escrita nossa ou retrato anterior a ela, nunca uma edição feita no Google depois.
+ * Desde a decisão do proprietário de 2026-12-15, o OctaClin é a fonte do horário do evento de uma consulta: a
+ * importação não aplica horário vindo do Google. Por isso não há estado de coordenação gravado na consulta; o que
+ * resta é:
+ * - PATCH condicional (`If-Match`) com decisão sob lock logo antes do envio (vigência e ficha);
+ * - precedência do resumo `googleCalendar`: só o resultado de uma escrita ainda vigente, e não mais antiga que a
+ *   do resumo gravado, substitui o resumo.
  */
-export const VALIDADE_ESCRITA_GOOGLE_EM_VOO_MS = 2 * 60 * 1000;
-const LIMITE_VERSOES_GOOGLE = 20;
 
 export interface VinculoEventoGoogle {
   calendarId: string;
@@ -26,20 +24,28 @@ export interface VinculoEventoGoogle {
 /** Decisão tomada, sob lock, imediatamente antes de um PATCH. */
 export type DecisaoEscritaGoogle = 'vigente' | 'superada' | 'ficha_indisponivel';
 
-/** Uma escrita de um escritor: o id dela e o conteúdo congelado (vínculo + projeção que ele transmite). */
+/** Uma escrita: a ordem dela (relógio do banco no início) e o conteúdo congelado (vínculo + projeção enviada). */
 export interface EscritaGoogle<P = unknown> {
-  escritaId: string;
+  ordem: string;
   chave: string;
   projetar: (consulta: AgendaConsultaOrm) => P;
 }
 
-interface EstadoEscritaGoogle {
-  emVoo?: Record<string, string>;
-  versoes?: string[];
-}
-
 export function chaveEscritaGoogle(vinculo: VinculoEventoGoogle, conteudo: unknown): string {
   return JSON.stringify({ calendarId: vinculo.calendarId, eventId: vinculo.eventId, conteudo });
+}
+
+/**
+ * Ordem de uma escrita: microssegundos do relógio do banco (`clock_timestamp()`), uma fonte única para todas as
+ * instâncias. Lida no início da escrita, antes de qualquer chamada ao Google.
+ */
+export async function lerOrdemEscritaGoogle(gerenciador: EntityManager): Promise<string> {
+  const linhas = (await gerenciador.query(
+    'SELECT (extract(epoch from clock_timestamp()) * 1000000)::bigint::text AS ordem'
+  )) as Array<{ ordem?: unknown }>;
+  const ordem = linhas?.[0]?.ordem;
+  if (typeof ordem !== 'string' || !/^\d+$/.test(ordem)) throw new Error('Ordem da escrita Google indisponivel.');
+  return ordem;
 }
 
 /** Congela o conteúdo que o escritor vai transmitir agora para o evento vinculado. */
@@ -47,9 +53,9 @@ export function iniciarEscritaGoogle<P>(
   consulta: AgendaConsultaOrm,
   vinculo: VinculoEventoGoogle,
   projetar: (consulta: AgendaConsultaOrm) => P,
-  escritaId: string = randomUUID()
+  ordem: string
 ): EscritaGoogle<P> {
-  return { escritaId, chave: chaveEscritaGoogle(vinculo, projetar(consulta)), projetar };
+  return { ordem, chave: chaveEscritaGoogle(vinculo, projetar(consulta)), projetar };
 }
 
 /** A consulta (relida) ainda está aberta, no mesmo vínculo e produz exatamente o conteúdo congelado. */
@@ -60,55 +66,9 @@ export function escritaGoogleVigente(consulta: AgendaConsultaOrm, escrita: Escri
   return chaveEscritaGoogle(vinculo, escrita.projetar(consulta)) === escrita.chave;
 }
 
-function lerEstado(consulta: AgendaConsultaOrm): EstadoEscritaGoogle {
-  const bruto = (consulta.payload as Record<string, unknown> | undefined)?.escritaGoogle;
-  return bruto && typeof bruto === 'object' ? (bruto as EstadoEscritaGoogle) : {};
-}
-
-function gravarEstado(consulta: AgendaConsultaOrm, estado: EstadoEscritaGoogle): void {
-  consulta.payload = { ...(consulta.payload ?? {}), escritaGoogle: estado };
-}
-
-function emVooValidas(estado: EstadoEscritaGoogle, agora: Date): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(estado.emVoo ?? {}).filter(
-      ([, desde]) => agora.getTime() - new Date(desde).getTime() < VALIDADE_ESCRITA_GOOGLE_EM_VOO_MS
-    )
-  );
-}
-
-/** Marca (ou renova) a escrita como em voo. Muta a consulta; o chamador grava. */
-export function marcarEscritaGoogleEmVoo(consulta: AgendaConsultaOrm, escritaId: string, agora = new Date()): void {
-  const estado = lerEstado(consulta);
-  gravarEstado(consulta, { ...estado, emVoo: { ...emVooValidas(estado, agora), [escritaId]: agora.toISOString() } });
-}
-
-/** Encerra a escrita e registra as versões que ela escreveu ou substituiu. Muta a consulta; o chamador grava. */
-export function concluirEscritaGoogle(
-  consulta: AgendaConsultaOrm,
-  escritaId: string,
-  versoes: ReadonlyArray<string | undefined> = [],
-  agora = new Date()
-): void {
-  const estado = lerEstado(consulta);
-  const emVoo = emVooValidas(estado, agora);
-  delete emVoo[escritaId];
-  const novas = versoes.filter((versao): versao is string => typeof versao === 'string' && versao.length > 0);
-  const todas = [...(estado.versoes ?? []).filter((versao) => !novas.includes(versao)), ...novas];
-  gravarEstado(consulta, { emVoo, versoes: todas.slice(-LIMITE_VERSOES_GOOGLE) });
-}
-
-export function escritaGoogleEmVoo(consulta: AgendaConsultaOrm, agora = new Date()): boolean {
-  return Object.keys(emVooValidas(lerEstado(consulta), agora)).length > 0;
-}
-
-export function versaoGoogleConhecida(consulta: AgendaConsultaOrm, etag?: string): boolean {
-  return Boolean(etag) && (lerEstado(consulta).versoes ?? []).includes(etag as string);
-}
-
 /**
  * Decisão única, sob o lock ficha → consulta, logo antes do PATCH (R4-709-03): ficha que não aceita escrita não
- * envia; conteúdo superado não envia; vigente renova a marca de escrita em voo.
+ * envia; conteúdo superado não envia. Não grava nada.
  */
 export async function decidirEscritaGoogle(
   gerenciador: EntityManager,
@@ -121,25 +81,43 @@ export async function decidirEscritaGoogle(
     ignorarFichaBloqueada: true
   });
   if (!consulta) return 'ficha_indisponivel';
-  if (!escritaGoogleVigente(consulta, escrita)) return 'superada';
-  marcarEscritaGoogleEmVoo(consulta, escrita.escritaId);
-  await gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
-  return 'vigente';
+  return escritaGoogleVigente(consulta, escrita) ? 'vigente' : 'superada';
 }
 
-/** As versões são só metadado de coordenação: nunca vão para `notificacoes` nem para `payload.googleCalendar`. */
-export function semVersoesGoogle(google: ResultadoGoogleCalendar): ResultadoGoogleCalendar {
-  if (!google.sincronizado || !google.versoesGoogle) return google;
-  const { versoesGoogle: _versoes, ...resto } = google;
-  return resto;
+/** Resumo gravado com a ordem da escrita que o produziu (metadado interno; não sai nas respostas). */
+export type ResumoGoogleOrdenado = ResultadoGoogleCalendar & { ordemEscrita?: string };
+
+function ordemDoResumo(resumo: unknown): bigint | undefined {
+  const ordem = (resumo as { ordemEscrita?: unknown } | undefined)?.ordemEscrita;
+  return typeof ordem === 'string' && /^\d+$/.test(ordem) ? BigInt(ordem) : undefined;
 }
 
-/** O resultado de uma escrita só vale se a consulta relida sob lock ainda pede exatamente aquele conteúdo. */
-export function resultadoEscritaGoogleVigente(
+/**
+ * R4-709-02/07: o resultado de uma escrita só substitui o resumo `googleCalendar` (gravado sob lock) quando
+ * - não foi devolvido como superado pelo adaptador,
+ * - a consulta relida ainda pede exatamente o conteúdo daquela escrita, e
+ * - a escrita não é mais antiga que a que produziu o resumo atual.
+ * Caso contrário o resumo (inclusive ausente) fica intacto.
+ */
+export function resultadoEscritaGoogleAplicavel(
   consulta: AgendaConsultaOrm,
   google: ResultadoGoogleCalendar,
-  escrita: EscritaGoogle
+  escrita: EscritaGoogle,
+  resumoAtual: unknown
 ): boolean {
   if (!google.sincronizado && google.motivo === 'remarcacao_superada') return false;
-  return escritaGoogleVigente(consulta, escrita);
+  if (!escritaGoogleVigente(consulta, escrita)) return false;
+  const ordemAtual = ordemDoResumo(resumoAtual);
+  return ordemAtual === undefined || BigInt(escrita.ordem) >= ordemAtual;
+}
+
+export function resumoGoogleOrdenado(google: ResultadoGoogleCalendar, escrita: EscritaGoogle): ResumoGoogleOrdenado {
+  return { ...google, ordemEscrita: escrita.ordem };
+}
+
+/** Remove o metadado interno de ordem de um resumo `googleCalendar` antes de devolvê-lo (R4-709-09). */
+export function semOrdemEscritaGoogle<T>(resumo: T): T {
+  if (!resumo || typeof resumo !== 'object' || !('ordemEscrita' in (resumo as object))) return resumo;
+  const { ordemEscrita: _ordem, ...resto } = resumo as Record<string, unknown>;
+  return resto as T;
 }

@@ -222,6 +222,16 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   republicada pelo mesmo ID e solicitacao publica usa referencia deterministica.
 - Entrada Google: remarcacao/cancelamento exige o `googleEventId` persistido e
   o sync token so avanca quando todos os eventos forem aplicados.
+- Horario do evento de consulta (decisao do proprietario, 2026-12-15;
+  R4-691-43/R4-709): o OctaClin e a unica fonte do horario. A importacao aplica
+  o cancelamento e adota o vinculo, mas nao importa alteracao de horario feita
+  no Google num evento de consulta; ela fica divergente ate a proxima escrita do
+  OctaClin no evento (remarcacao ou reprocessamento). Nao ha sobrescrita
+  automatica, para nao disparar avisos de "evento alterado" ao paciente. Toda
+  escrita (PATCH) num evento vinculado e condicional (`If-Match` + decisao sob o
+  lock ficha -> consulta), e o resumo `googleCalendar` so aceita o resultado de
+  uma escrita ainda vigente e nao mais antiga que a do resumo (ordem pelo
+  relogio do banco).
 - Link publico: antes de existir contexto de tenant, uma funcao
   `SECURITY DEFINER` com `search_path` fixo resolve somente hash de token ativo,
   tenant, profissional e duracao. RLS e FORCE RLS da tabela permanecem ativos.

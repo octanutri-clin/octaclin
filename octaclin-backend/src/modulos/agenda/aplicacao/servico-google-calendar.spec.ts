@@ -679,8 +679,7 @@ describe('ServicoGoogleCalendar', () => {
       expect(ordem).toEqual(['vigencia@2', 'ficha@2']);
       expect(requisicoes[2].ifMatch).toBe('"v1"');
       expect(resultado).toEqual({
-        sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined,
-        versoesGoogle: ['"v1"', '"escrito-v1"']
+        sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined
       });
     });
 
@@ -722,7 +721,7 @@ describe('ServicoGoogleCalendar', () => {
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET', 'PATCH']);
       expect(requisicoes.filter((r) => r.metodo === 'PATCH').map((r) => r.ifMatch)).toEqual(['"v1"', '"v2"']);
       expect(confirmarVigencia).toHaveBeenCalledTimes(2);
-      expect(resultado).toEqual(expect.objectContaining({ sincronizado: true, versoesGoogle: ['"v2"', '"escrito-v2"'] }));
+      expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined });
     });
 
     it('412 depois de uma remarcação local mais nova: não repete e não escreve o horário velho', async () => {
@@ -765,22 +764,6 @@ describe('ServicoGoogleCalendar', () => {
       const final = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
       expect(final).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 412') });
       expect(JSON.stringify(final)).not.toContain('CANARIO_REMOTO_412');
-    });
-
-    it('listarEventosAlterados devolve a versão (etag) de cada evento', async () => {
-      global.fetch = jest.fn(async (url: string) => {
-        if (String(url).includes('/token')) return new Response(JSON.stringify({ access_token: 't' }), { status: 200 });
-        return new Response(JSON.stringify({
-          nextSyncToken: 'sync-2',
-          items: [{
-            id: 'event-1', status: 'confirmed', etag: '"v7"',
-            start: { dateTime: '2026-07-22T16:00:00.000Z' }, end: { dateTime: '2026-07-22T17:00:00.000Z' },
-            extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
-          }]
-        }), { status: 200 });
-      }) as unknown as typeof fetch;
-      const { eventos } = await new ServicoGoogleCalendar().listarEventosAlterados(entrada.credenciais, 'sync-1');
-      expect(eventos[0]).toEqual(expect.objectContaining({ id: 'event-1', etag: '"v7"' }));
     });
   });
 });

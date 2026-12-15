@@ -252,8 +252,12 @@ function criarServico(
       })
     }
   };
+  let relogioBanco = 1_000_000;
   const gerenciador = {
-    query: jest.fn(async () => [{ total: '0' }]),
+    // R4-709-07: relógio do banco simulado e crescente para a ordem das escritas no Google.
+    query: jest.fn(async (sql?: string) =>
+      typeof sql === 'string' && sql.includes('clock_timestamp') ? [{ ordem: String((relogioBanco += 1)) }] : [{ total: '0' }]
+    ),
     getRepository: jest.fn((entidade: { name: string }) => {
       if (entidade === OutboxEventoOrm) return repositorios.outbox;
       if (entidade === MensagemNotificacaoOrm) return repositorios.mensagens;
@@ -828,10 +832,15 @@ describe('ServicoOperacoes', () => {
     });
   });
 
-  describe('R4-709-01/02/03: reprocessar Google pela central usa o PATCH condicional e não sobrescreve escrita vigente', () => {
+  describe('R4-709: reprocessar Google pela central usa o PATCH condicional e só grava o resultado vigente e mais novo', () => {
     type Montado = ReturnType<typeof criarServico>;
     type EntradaAtualizar = { confirmarVigencia?: () => Promise<string>; confirmarNoEnvio?: () => Promise<boolean> };
-    const resultadoB = { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/b' };
+    // Escrita de B gravada com ordem maior que qualquer ordem lida pela central neste teste.
+    const resultadoB = {
+      sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/b', ordemEscrita: '9000000000'
+    };
+    const sucessoA = { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/a' };
+    const falhaA = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Falha ao atualizar evento no Google Calendar.' };
     const preparar = (): Montado => {
       const montado = criarServico();
       Object.assign(montado.consultas[0], { googleCalendarId: 'primary', googleEventId: 'google-event-1' });
@@ -844,11 +853,10 @@ describe('ServicoOperacoes', () => {
         notificacoes: { googleCalendar: resultadoB }
       });
     };
-    const estadoEscrita = (montado: Montado) =>
-      ((montado.consultas[0] as { payload?: Record<string, unknown> }).payload?.escritaGoogle ?? {}) as {
-        emVoo?: Record<string, string>;
-        versoes?: string[];
-      };
+    const semEstadoDeCoordenacao = (montado: Montado) => {
+      const payload = (montado.consultas[0] as { payload?: Record<string, unknown> }).payload ?? {};
+      expect(payload).not.toHaveProperty('escritaGoogle');
+    };
 
     it('remarcação B antes do PATCH da central A: a decisão é "superada" e o resultado de B permanece', async () => {
       const montado = preparar();
@@ -861,33 +869,25 @@ describe('ServicoOperacoes', () => {
       await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
       expect(decisao).toBe('superada');
       expect(montado.consultas[0].notificacoes.googleCalendar).toEqual(resultadoB);
-      expect(estadoEscrita(montado).emVoo ?? {}).toEqual({});
+      semEstadoDeCoordenacao(montado);
     });
 
-    it('controle: conteúdo vigente decide "vigente", marca a escrita em voo e grava o resultado sem versoesGoogle', async () => {
+    it('controle: conteúdo vigente decide "vigente" e grava o resultado com a ordem da escrita', async () => {
       const montado = preparar();
       let decisao: string | undefined;
-      let emVooDurante: Record<string, string> | undefined;
       montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
         decisao = await entrada.confirmarVigencia?.();
-        emVooDurante = { ...(estadoEscrita(montado).emVoo ?? {}) };
-        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/a', versoesGoogle: ['"v1"', '"v2"'] };
+        return sucessoA;
       }) as never);
       await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
       expect(decisao).toBe('vigente');
-      expect(Object.keys(emVooDurante ?? {})).toHaveLength(1);
-      expect(montado.consultas[0].notificacoes.googleCalendar).toEqual({
-        sincronizado: true,
-        calendarId: 'primary',
-        eventId: 'google-event-1',
-        htmlLink: 'https://calendar.google/a'
-      });
-      expect(estadoEscrita(montado)).toEqual({ emVoo: {}, versoes: ['"v1"', '"v2"'] });
+      expect(montado.consultas[0].notificacoes.googleCalendar).toEqual({ ...sucessoA, ordemEscrita: expect.stringMatching(/^\d+$/) });
+      semEstadoDeCoordenacao(montado);
     });
 
     it.each([
-      ['sucesso', { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/a', versoesGoogle: ['"v1"', '"v2"'] }],
-      ['falha', { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Falha ao atualizar evento no Google Calendar.' }]
+      ['sucesso', sucessoA],
+      ['falha', falhaA]
     ] as const)('%s tardio da central A depois da remarcação B não sobrescreve o resultado de B', async (_nome, resultadoA) => {
       const montado = preparar();
       montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
@@ -897,11 +897,22 @@ describe('ServicoOperacoes', () => {
       }) as never);
       await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
       expect(montado.consultas[0].notificacoes.googleCalendar).toEqual(resultadoB);
-      expect(estadoEscrita(montado).emVoo ?? {}).toEqual({});
-      if (resultadoA.sincronizado) expect(estadoEscrita(montado).versoes).toEqual(['"v1"', '"v2"']);
+      semEstadoDeCoordenacao(montado);
     });
 
-    it('ficha em eliminação na decisão: "ficha_indisponivel", sem marca em voo', async () => {
+    it('R4-709-07: mesma projeção — falha tardia da central não apaga o sucesso de uma escrita mais nova', async () => {
+      const montado = preparar();
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        expect(await entrada.confirmarVigencia?.()).toBe('vigente');
+        // Outra escrita do mesmo conteúdo, iniciada depois, já gravou o seu sucesso.
+        (montado.consultas[0] as { notificacoes: unknown }).notificacoes = { googleCalendar: resultadoB };
+        return falhaA;
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
+      expect(montado.consultas[0].notificacoes.googleCalendar).toEqual(resultadoB);
+    });
+
+    it('ficha em eliminação na decisão: "ficha_indisponivel"', async () => {
       const montado = preparar();
       let decisao: string | undefined;
       montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
@@ -911,7 +922,7 @@ describe('ServicoOperacoes', () => {
       }) as never);
       await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
       expect(decisao).toBe('ficha_indisponivel');
-      expect(estadoEscrita(montado).emVoo ?? {}).toEqual({});
+      semEstadoDeCoordenacao(montado);
     });
   });
 

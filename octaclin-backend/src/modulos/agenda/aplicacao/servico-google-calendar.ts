@@ -40,7 +40,7 @@ interface AtualizarEventoGoogleEntrada extends CriarEventoGoogleEntrada {
    * imediatamente antes do PATCH → PATCH com `If-Match`. Em 412 a sequência inteira se repete, até
    * `TENTATIVAS_PATCH_CONDICIONAL` vezes. Um PATCH atrasado nunca sobrescreve o de uma escrita posterior: se a
    * posterior escreveu antes da leitura da versão, o commit dela veio antes da decisão; se escreveu depois, a versão
-   * mudou e o PATCH atrasado recebe 412. No sucesso, `versoesGoogle` traz a versão substituída e a escrita.
+   * mudou e o PATCH atrasado recebe 412.
    */
   confirmarVigencia?: () => Promise<DecisaoEscritaGoogle>;
 }
@@ -76,8 +76,6 @@ export type ResultadoGoogleCalendar =
        * (POST 409 + GET do mesmo id), o evento pode ser de outra tentativa e não é marcado.
        */
       criadoAgora?: true;
-      /** R4-709-04: no PATCH condicional, a versão substituída e a versão escrita (etags). */
-      versoesGoogle?: string[];
     }
   | {
       sincronizado: false;
@@ -91,8 +89,6 @@ export interface EventoGoogleAlterado {
   octaclinConsultaId?: string;
   inicioEm?: Date;
   fimEm?: Date;
-  /** R4-709-04: versão do evento; identifica eco ou retrato anterior a uma escrita do OctaClin. */
-  etag?: string;
 }
 
 const JANELA_INICIAL_SINCRONIZACAO_DIAS = 30;
@@ -112,7 +108,6 @@ interface RespostaTokenGoogle {
 interface RespostaEventoGoogle {
   id?: string;
   htmlLink?: string;
-  etag?: string;
   error?: { message?: string };
 }
 
@@ -122,7 +117,6 @@ interface EventoGoogleBruto {
   htmlLink?: string;
   start?: { dateTime?: string };
   end?: { dateTime?: string };
-  etag?: string;
   extendedProperties?: { private?: { octaclinConsultaId?: string } };
 }
 
@@ -229,9 +223,7 @@ export class ServicoGoogleCalendar {
           body: JSON.stringify(this.montarCorpoEvento(entrada))
         });
         if (condicional && resposta.status === 412 && tentativa < TENTATIVAS_PATCH_CONDICIONAL) continue;
-        const { resultado, versao } = await this.lerRespostaEventoComVersao(resposta, entrada.calendarId, 'atualizar evento');
-        if (!condicional || !resultado.sincronizado) return resultado;
-        return { ...resultado, versoesGoogle: [etag as string, ...(versao ? [versao] : [])] };
+        return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento');
       }
     } catch (erro) {
       return {
@@ -333,8 +325,7 @@ export class ServicoGoogleCalendar {
           status: evento.status,
           octaclinConsultaId: evento.extendedProperties?.private?.octaclinConsultaId,
           inicioEm: evento.start?.dateTime ? new Date(evento.start.dateTime) : undefined,
-          fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined,
-          ...(typeof evento.etag === 'string' && evento.etag ? { etag: evento.etag } : {})
+          fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined
         });
       }
 
@@ -441,23 +432,12 @@ export class ServicoGoogleCalendar {
   }
 
   private async lerRespostaEvento(resposta: Response, calendarId: string, acao: string): Promise<ResultadoGoogleCalendar> {
-    return (await this.lerRespostaEventoComVersao(resposta, calendarId, acao)).resultado;
-  }
-
-  private async lerRespostaEventoComVersao(
-    resposta: Response,
-    calendarId: string,
-    acao: string
-  ): Promise<{ resultado: ResultadoGoogleCalendar; versao?: string }> {
     const falha = new InternalServerErrorException(`Falha ao ${acao} Google Calendar: HTTP ${resposta.status}.`);
     // R4-709-05: status antes do corpo; corpo que não é JSON vira a mesma mensagem fixa, sem conteúdo remoto.
     if (!resposta.ok) throw falha;
     const corpo = (await lerJsonSemConteudoRemoto(resposta)) as RespostaEventoGoogle | undefined;
     if (!corpo?.id) throw falha;
-    return {
-      resultado: { sincronizado: true, calendarId, eventId: corpo.id, htmlLink: corpo.htmlLink },
-      versao: typeof corpo.etag === 'string' && corpo.etag ? corpo.etag : undefined
-    };
+    return { sincronizado: true, calendarId, eventId: corpo.id, htmlLink: corpo.htmlLink };
   }
 
   private async obterAccessToken(clientId: string, clientSecret: string, refreshToken: string): Promise<string> {

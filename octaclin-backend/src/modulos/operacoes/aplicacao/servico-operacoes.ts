@@ -18,12 +18,12 @@ import {
   travarConsultaComFicha
 } from '../../agenda/aplicacao/ficha-da-consulta';
 import {
-  concluirEscritaGoogle,
   decidirEscritaGoogle,
   DecisaoEscritaGoogle,
   iniciarEscritaGoogle,
-  resultadoEscritaGoogleVigente,
-  semVersoesGoogle
+  lerOrdemEscritaGoogle,
+  resultadoEscritaGoogleAplicavel,
+  resumoGoogleOrdenado
 } from '../../agenda/aplicacao/escrita-google';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
 import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from '../../agenda/aplicacao/servico-google-calendar';
@@ -1213,13 +1213,14 @@ export class ServicoOperacoes {
    */
   private async reprocessarGoogleCalendar(tenantId: string, consultaId: string): Promise<FalhaComunicacaoOperacional> {
     const mensagemNaoEncontrada = 'Falha de Google Calendar nao encontrada.';
-    const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const { consulta, ordemEscrita } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const encontrada = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
         finalidade: 'escrita',
         mensagemNaoEncontrada
       });
       if (!encontrada) throw new NotFoundException(mensagemNaoEncontrada);
-      return encontrada;
+      // R4-709-07: a ordem desta escrita é lida no início, antes de qualquer chamada ao Google.
+      return { consulta: encontrada, ordemEscrita: await lerOrdemEscritaGoogle(gerenciador) };
     });
 
     const credenciais = consulta.profissionalId
@@ -1243,7 +1244,8 @@ export class ServicoOperacoes {
         ? iniciarEscritaGoogle(
             consulta,
             { calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId },
-            (atual) => this.projecaoGoogleOperacional(atual)
+            (atual) => this.projecaoGoogleOperacional(atual),
+            ordemEscrita
           )
         : undefined;
     const confirmarVigencia = escrita
@@ -1260,17 +1262,13 @@ export class ServicoOperacoes {
       });
       if (!atual) return { salvo: undefined, visivel: await lerConsultaSemGravar(gerenciador, tenantId, consultaId, mensagemNaoEncontrada) };
 
-      // R4-709-02: resultado de escrita superada (sucesso ou falha) não sobrescreve o da escrita vigente; as
-      // versões escritas são registradas e a marca em voo é encerrada em qualquer caso.
-      if (escrita) {
-        const vigente = resultadoEscritaGoogleVigente(atual, google, escrita);
-        concluirEscritaGoogle(atual, escrita.escritaId, google.sincronizado ? google.versoesGoogle : []);
-        if (!vigente) {
-          const gravada = await repositorio.save(atual);
-          return { salvo: gravada, visivel: gravada };
-        }
+      // R4-709-02/07: resultado de escrita superada ou mais antiga que a do resumo gravado (sucesso ou falha) não
+      // substitui o resumo; a consulta volta como está, sem gravar.
+      const resumoAtual = (atual.notificacoes as { googleCalendar?: unknown } | undefined)?.googleCalendar;
+      if (escrita && !resultadoEscritaGoogleAplicavel(atual, google, escrita, resumoAtual)) {
+        return { salvo: atual, visivel: atual };
       }
-      const resultado = semVersoesGoogle(google);
+      const resultado = escrita ? resumoGoogleOrdenado(google, escrita) : google;
       if (resultado.sincronizado) {
         atual.googleCalendarId = resultado.calendarId;
         atual.googleEventId = resultado.eventId;

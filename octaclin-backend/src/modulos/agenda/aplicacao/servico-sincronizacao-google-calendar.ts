@@ -9,9 +9,9 @@ import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-goo
 import { ServicoAgenda, STATUS_CONSULTA_TERMINAIS } from './servico-agenda';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import {
+  EventoGoogleAlterado,
   JanelaSincronizacaoGoogleCalendar,
   ServicoGoogleCalendar,
-  EventoGoogleAlterado,
   identificadorEventoGoogleDaConsulta,
   SyncTokenExpiradoError,
   TokenRevogadoError
@@ -160,7 +160,7 @@ export class ServicoSincronizacaoGoogleCalendar {
   private async aplicarEvento(
     tenantId: string,
     profissionalId: string,
-    evento: EventoGoogleAlterado,
+    evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date },
     calendarId: string
   ): Promise<void> {
     if (evento.octaclinConsultaId) {
@@ -215,7 +215,7 @@ export class ServicoSincronizacaoGoogleCalendar {
   private async aplicarEventoDeConsulta(
     tenantId: string,
     profissionalId: string,
-    evento: EventoGoogleAlterado,
+    evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date },
     calendarId: string
   ): Promise<void> {
     const consultaId = evento.octaclinConsultaId as string;
@@ -230,17 +230,10 @@ export class ServicoSincronizacaoGoogleCalendar {
       );
       return;
     }
-    if (evento.inicioEm && evento.fimEm) {
-      await this.servicoAgenda.remarcarConsultaComoSistema(
-        tenantId,
-        consultaId,
-        { inicioEm: evento.inicioEm.toISOString(), fimEm: evento.fimEm.toISOString() },
-        profissionalId,
-        evento.id,
-        // R4-709-04: a versão do evento distingue o eco de uma escrita do OctaClin de uma edição no Google.
-        ...(evento.etag ? [evento.etag] : [])
-      );
-    }
+    // R4-691-43 / R4-709 (decisão do proprietário, 2026-12-15): no evento de uma consulta, o OctaClin é a fonte do
+    // horário. A alteração de horário feita no Google não é importada (o vínculo acima ainda é adotado); ela vale
+    // até a próxima escrita do OctaClin no evento. Assim a importação nunca reaplica um retrato anterior a uma
+    // remarcação do OctaClin (eco, resposta perdida ou criação ainda em curso).
   }
 
   /**
@@ -250,10 +243,11 @@ export class ServicoSincronizacaoGoogleCalendar {
    * (o token avança); falhar prenderia o token em laço.
    * - Só o evento que o próprio OctaClin criou para essa consulta (id determinístico) é adotado. A adoção trava
    *   ficha → consulta e só grava o vínculo se a ficha aceitar a finalidade (remarcar: escrita; cancelado:
-   *   cancelamento). Adotado, o evento é aplicado na mesma rodada pelas guardas existentes.
+   *   cancelamento). Adotado, o cancelamento é aplicado na mesma rodada pelas guardas existentes; a alteração de
+   *   horário não é importada (R4-709: o OctaClin é a fonte do horário), só o vínculo fica gravado.
    * - Ficha bloqueada para a finalidade: nada é aplicado, como num evento já vinculado; o token avança.
-   * - Id que não é o da consulta: ignorado, sem gravar. Consulta fora do escopo ou vinculada a outro id: segue
-   *   para a rejeição existente (falha, token preservado).
+   * - Id que não é o da consulta: ignorado, sem gravar. Consulta fora do escopo ou vinculada a outro id: o
+   *   cancelamento segue para a rejeição existente (falha, token preservado); a alteração de horário é ignorada.
    */
   private async vinculoPermiteAplicar(
     tenantId: string,
