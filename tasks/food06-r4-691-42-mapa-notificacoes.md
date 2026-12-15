@@ -119,6 +119,11 @@ sobre o paciente e idempotência. Sem migration.
   nula e rastro do provedor (o webhook grava `falhou` sem tocar na marca). O terceiro UPDATE passa a exigir também
   `enviado_em` nulo, `status_entrega_whatsapp` nulo e `payload` sem `resultadoEnvio` e sem `idExterno`
   (`SEM_EVIDENCIA_DE_PROVEDOR`, em `evidencia-provedor.ts`). Com qualquer rastro, a falha exige reenvio explícito.
+- R4-703-14 (reconferência em `613de59c`, aprovada): o DTO do disparo aceita payload aberto e o predicado trata
+  `idExterno`/`resultadoEnvio` presentes até em JSON null como rastro. A criação (`persistirMensagem`, caminho comum
+  de todos os disparos) passa a remover essas duas chaves da entrada (`semRastroDeProvedor`); só o envio e o webhook
+  as gravam. Linha já gravada com a chave em JSON null continua conservadora (exige reenvio explícito). O mock do
+  worker passou a distinguir chave ausente de JSON null, como o PostgreSQL.
 - Limite pré-existente: `tentativa_externa_em` é gravada junto com o resultado, na mesma transação do envio. Se o
   processo morre durante a chamada ao provedor, a transação é desfeita e a marca não fica; esse caso já se
   comportava assim antes desta PR (R4-691-38). Linhas antigas sem a marca e sem nenhum desses rastros também contam como "antes do provedor".
@@ -153,6 +158,9 @@ sobre o paciente e idempotência. Sem migration.
 - R4-703-13: `falhou` legado sem marca, mas com `enviado_em`, status de entrega, `resultadoEnvio` ou `idExterno`, não
   sai sem autorização (worker); o UPDATE real do ORM, no PostgreSQL com RLS (suíte `1089`), só reivindica a linha sem
   rastro e não atravessa tenant;
+- R4-703-14: o disparo com `idExterno`/`resultadoEnvio` (em JSON null ou com valor) grava o payload sem essas chaves;
+  no worker e no PostgreSQL (suíte `1089`), linha com a chave em JSON null não é reivindicada e outra chave em JSON
+  null não bloqueia;
 - R4-703-12: `falhou` sem tentativa externa e `attemptsMade` 0 sai; fallback direto da outbox que falha antes do
   provedor seguido de job novo sai; `falhou` com tentativa externa e sem autorização continua não saindo;
 - os testes antigos que fixavam "pendente vigente não é republicado no explícito" passaram a esperar a

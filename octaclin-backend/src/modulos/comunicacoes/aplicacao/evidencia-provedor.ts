@@ -12,3 +12,13 @@ export const SEM_EVIDENCIA_DE_PROVEDOR = {
   statusEntregaWhatsapp: IsNull(),
   payload: Raw((coluna) => `(${coluna} -> 'resultadoEnvio') IS NULL AND (${coluna} -> 'idExterno') IS NULL`)
 };
+
+/** Chaves do payload que só o envio ou o webhook gravam; o predicado acima as trata como rastro mesmo em JSON null. */
+const CHAVES_RASTRO_PROVEDOR = ['idExterno', 'resultadoEnvio'] as const;
+
+/** R4-703-14: remove do payload de entrada as chaves reservadas ao rastro do provedor. */
+export function semRastroDeProvedor(payload: Record<string, unknown>): Record<string, unknown> {
+  const limpo = { ...payload };
+  for (const chave of CHAVES_RASTRO_PROVEDOR) delete limpo[chave];
+  return limpo;
+}

@@ -1502,6 +1502,34 @@ describe('ServicoComunicacoes - conteudo fora do payload em claro', () => {
     expect(Buffer.isBuffer(gravada.conteudoCriptografado)).toBe(true);
   });
 
+  it('R4-703-14: chaves reservadas de rastro do provedor no payload do disparo não são gravadas, nem como JSON null', async () => {
+    const { servico, repositorios } = criarServico({
+      canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+      template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
+      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+    });
+
+    await servico.dispararMensagem('tenant-1', {
+      pacienteId: 'paciente-1',
+      canalId: 'canal-1',
+      templateId: 'template-1',
+      payload: { destino: 'ana@example.com', idExterno: null, resultadoEnvio: null }
+    }, usuarioColaborador);
+    await servico.dispararMensagem('tenant-1', {
+      pacienteId: 'paciente-1',
+      canalId: 'canal-1',
+      templateId: 'template-1',
+      payload: { destino: 'ana@example.com', idExterno: 'wamid.sintetico', resultadoEnvio: { idExterno: 'wamid.sintetico' } }
+    }, usuarioColaborador);
+
+    for (const [gravada] of repositorios.mensagem.save.mock.calls) {
+      expect(gravada.payload).toEqual({ destino: 'ana@example.com' });
+      expect(gravada.payload).not.toHaveProperty('idExterno');
+      expect(gravada.payload).not.toHaveProperty('resultadoEnvio');
+    }
+    expect(repositorios.mensagem.save).toHaveBeenCalledTimes(2);
+  });
+
   it('grava categoria administrativo por padrao quando o chamador nao informa', async () => {
     const { servico, repositorios } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },

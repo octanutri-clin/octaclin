@@ -217,10 +217,11 @@ describe('ProcessadorNotificacoes', () => {
           const operador = valor as { _type?: string; _value?: unknown[] } | undefined;
           if (operador && typeof operador === 'object' && operador._type === 'in') return (operador._value ?? []).includes(linha[campo]);
           if (operador && typeof operador === 'object' && operador._type === 'isNull') return linha[campo] == null;
-          // Raw do payload: espelha o SQL (sem resultadoEnvio e sem idExterno); o SQL real é provado no PostgreSQL.
+          // Raw do payload: espelha `payload -> 'chave' IS NULL`, verdadeiro só com a chave ausente (JSON null é rastro);
+          // o SQL real é provado no PostgreSQL.
           if (operador && typeof operador === 'object' && operador._type === 'raw' && campo === 'payload') {
             const payload = (linha.payload ?? {}) as Record<string, unknown>;
-            return payload.resultadoEnvio == null && payload.idExterno == null;
+            return !Object.prototype.hasOwnProperty.call(payload, 'resultadoEnvio') && !Object.prototype.hasOwnProperty.call(payload, 'idExterno');
           }
           return linha[campo] === valor;
         });
@@ -260,7 +261,10 @@ describe('ProcessadorNotificacoes', () => {
       ['enviado_em', { enviadoEm: new Date('2026-01-10T10:00:00.000Z') }],
       ['status de entrega do provedor', { statusEntregaWhatsapp: 'failed' }],
       ['id externo no resultado do envio', { payload: { destino: 'paciente@example.com', resultadoEnvio: { idExterno: 'wamid.sintetico' } } }],
-      ['id externo no payload', { payload: { destino: 'paciente@example.com', idExterno: 'wamid.sintetico' } }]
+      ['id externo no payload', { payload: { destino: 'paciente@example.com', idExterno: 'wamid.sintetico' } }],
+      // R4-703-14: linha já gravada com a chave em JSON null segue a política conservadora do PostgreSQL.
+      ['resultadoEnvio gravado como JSON null', { payload: { destino: 'paciente@example.com', resultadoEnvio: null } }],
+      ['idExterno gravado como JSON null', { payload: { destino: 'paciente@example.com', idExterno: null } }]
     ] as const) {
       it(`R4-703-13: falhou legado sem marca, mas com ${descricao}, não sai sem autorização`, async () => {
         const { processador, email, mensagem } = preparar('falhou');

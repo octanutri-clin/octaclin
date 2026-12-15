@@ -36,6 +36,7 @@ import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { avisoConsultaVigente, lerAvisoConsulta, TipoAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
 import { ultimaSaidaAvisoConsulta, ultimaSaidaDeOutroAvisoConsulta } from './saida-aviso-consulta';
+import { semRastroDeProvedor } from './evidencia-provedor';
 import {
   instalarTemplatesIniciaisNoTenant,
   TEMPLATES_INICIAIS_EMAIL,
@@ -879,7 +880,8 @@ export class ServicoComunicacoes {
       chaveAvisoLogico: marcaAviso ? this.criptografia.gerarChaveAvisoConsulta(tenantId, marcaAviso) : null,
       reenvioExplicito
     });
-    aplicarConteudoMensagem(novaMensagem, payload, this.criptografia);
+    // R4-703-14: rastro do provedor só nasce do envio; na entrada, essas chaves (até em JSON null) bloqueariam a retomada.
+    aplicarConteudoMensagem(novaMensagem, semRastroDeProvedor(payload), this.criptografia);
     const mensagemCriada = await repositorioMensagens.save(novaMensagem);
 
     const repositorioOutbox = gerenciador.getRepository(OutboxEventoOrm);

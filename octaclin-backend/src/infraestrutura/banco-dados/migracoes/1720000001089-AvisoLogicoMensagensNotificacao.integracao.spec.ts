@@ -213,7 +213,7 @@ suite('1089 identidade indexada do aviso de consulta em PostgreSQL/RLS descartá
     });
   });
 
-  describe('R4-703-12/13: reivindicação de falha sem evidência de provedor (UPDATE real do worker, ORM e RLS)', () => {
+  describe('R4-703-12/13/14: reivindicação de falha sem evidência de provedor (UPDATE real do worker, ORM e RLS)', () => {
     let ds: DataSource;
     beforeAll(async () => {
       // Coluna do webhook (existe no schema real; o schema mínimo desta suíte não a tinha).
@@ -243,7 +243,11 @@ suite('1089 identidade indexada do aviso de consulta em PostgreSQL/RLS descartá
         ['enviado_em', `null, now(), null, '{}'`, false],
         ['status de entrega', `null, null, 'failed', '{}'`, false],
         ['resultadoEnvio', `null, null, null, '{"resultadoEnvio":{"idExterno":"wamid.sintetico"}}'`, false],
-        ['idExterno', `null, null, null, '{"idExterno":"wamid.sintetico"}'`, false]
+        ['idExterno', `null, null, null, '{"idExterno":"wamid.sintetico"}'`, false],
+        // R4-703-14: linha já gravada com a chave em JSON null fica conservadora (a entrada nova não grava essas chaves).
+        ['resultadoEnvio JSON null', `null, null, null, '{"resultadoEnvio":null}'`, false],
+        ['idExterno JSON null', `null, null, null, '{"idExterno":null}'`, false],
+        ['outra chave em JSON null', `null, null, null, '{"destino":null}'`, true]
       ];
       for (const [descricao, valores, esperado] of casos) {
         const id = randomUUID();
