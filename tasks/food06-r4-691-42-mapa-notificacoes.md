@@ -63,6 +63,19 @@ sobre o paciente e idempotência. Sem migration.
   lógico da mesma consulta (`ancoraOcorrenciaAvisoConsulta`, só id interno, dentro do hash). No A → B → A, a volta
   a A ganha mensagem nova em vez de reaproveitar o A1 já enviado. Formato: `aviso-inicial:` + sha256 hex.
 
+## Reconferência Codex em `04c335d3` (R4-703-05..07)
+
+- R4-703-05 (P2): no reprocessamento explícito, o pendente vigente gravado deixa de ser promovido a reenvio
+  explícito. `ServicoComunicacoes.recuperarEventoNotificacao` lê a mensagem com a linha travada e, só se ela
+  continua `pendente`, retoma o job pelo mesmo id na mesma transação, sem gravar `reenvioExplicito`. O worker
+  continua aplicando a deduplicação lógica do automático: se outro id do mesmo aviso já saiu, a mensagem é
+  suprimida. A retomada com autorização (`retomarEventoNotificacao`) continua só para falha e substituto.
+- R4-703-06 (P3): a âncora deixa de ler um lote de 200 por criação. O aviso atual é excluído no banco (linha
+  legada sem chave conta como outro aviso), e duas consultas com `take: 1` trazem o topo exato pela tentativa
+  externa e pela entrega sem tentativa. O mesmo comparador do R4-691-50 escolhe entre as duas.
+- R4-703-07 (P3): um pendente atrasado do mesmo id não esconde a falha gravada por outra operação, na criação e
+  no reprocessamento. A exceção é a retomada da falha que a própria operação leu (`falhasLidas`).
+
 ## Testes
 
 `servico-agenda.spec.ts`, bloco "R4-691-42". RED na base, com a fixture corrigida, depois GREEN:
@@ -77,8 +90,13 @@ sobre o paciente e idempotência. Sem migration.
   criação e no cancelamento, retomada explícita do pendente, âncora na chave e falha ao ler a âncora;
 - `saida-aviso-consulta.spec.ts` (5 testes): última saída de outro aviso lógico, ordem pela data efetiva e filtro
   por tenant, consulta e canal;
-- os testes antigos que fixavam "pendente vigente não é republicado no explícito" passaram a esperar a retomada
-  do mesmo id (mudança deliberada do R4-703-03).
+- R4-703-05..07 (RED antes, GREEN depois): recuperação sem marca explícita, linha travada, estados `falhou`,
+  `enviado`, `cancelado` e `processando` sem mexer na fila, recuperação indisponível e em envio na agenda, falha
+  gravada preservada contra pendente atrasado (criação e reprocessamento) e controle da retomada legítima;
+- âncora com repositório sintético que aplica where, ordem e limite: B continua âncora com 199, 200, 201 e 450
+  saídas de A, desempate por criação e id, linha legada e isolamento por canal, consulta e tenant;
+- os testes antigos que fixavam "pendente vigente não é republicado no explícito" passaram a esperar a
+  recuperação do mesmo id sem autorização de reenvio (R4-703-03/05).
 
 ## Rollback
 

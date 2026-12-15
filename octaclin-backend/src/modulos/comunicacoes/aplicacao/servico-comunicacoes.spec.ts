@@ -615,6 +615,46 @@ describe('ServicoComunicacoes', () => {
       expect(fila.add).not.toHaveBeenCalled();
     });
 
+    describe('R4-703-05: recuperar o pendente não autoriza reenvio', () => {
+      for (const estado of ['failed', 'completed']) {
+        it(`pendente com job retido em ${estado} volta à fila pelo mesmo id, sem marcar reenvio explícito`, async () => {
+          const { servico, fila, repositorios } = comRedis();
+          const job = jobNoEstado(estado);
+          fila.getJob.mockResolvedValue(job);
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+          await expect(servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe('retomada');
+          expect(job.retry).toHaveBeenCalledWith(estado, { resetAttemptsMade: true, resetAttemptsStarted: true });
+          // O worker continua tratando o envio como automático (deduplicação lógica do aviso).
+          expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+          expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+        });
+      }
+
+      it('lê o estado com a linha travada (o worker não reivindica no meio) e só no tenant', async () => {
+        const { servico, fila, repositorios } = comRedis();
+        fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+        (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+        await servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1');
+        expect(repositorios.mensagem.findOne).toHaveBeenCalledWith(expect.objectContaining({
+          where: { id: 'mensagem-1', tenantId: 'tenant-1' },
+          lock: { mode: 'pessimistic_write' }
+        }));
+      });
+
+      for (const [status, esperado] of [['falhou', 'indisponivel'], ['enviado', 'indisponivel'], ['cancelado', 'indisponivel'], ['processando', 'em_envio']] as const) {
+        it(`mensagem ${status}: não mexe na fila e devolve ${esperado}`, async () => {
+          const { servico, fila, repositorios } = comRedis();
+          const job = jobNoEstado('completed');
+          fila.getJob.mockResolvedValue(job);
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status });
+          await expect(servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe(esperado);
+          expect(fila.getJob).not.toHaveBeenCalled();
+          expect(job.retry).not.toHaveBeenCalled();
+          expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+        });
+      }
+    });
+
     it('corrida que não se resolve em poucas voltas termina em erro, sem sucesso falso', async () => {
       const { servico, fila } = comRedis();
       const job = jobNoEstado('unknown');

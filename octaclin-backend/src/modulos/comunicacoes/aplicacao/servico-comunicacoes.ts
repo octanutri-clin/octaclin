@@ -1211,6 +1211,27 @@ export class ServicoComunicacoes {
     return 'retomada';
   }
 
+  /**
+   * R4-703-05: recupera o job de uma mensagem ainda `pendente` pelo mesmo id (a outbox pode ter esgotado as
+   * tentativas sem enfileirar), sem autorizar reenvio: `reenvioExplicito` não muda, e o worker continua aplicando a
+   * deduplicação lógica do aviso automático (outro id do mesmo aviso já entregue suprime esta mensagem). O estado é
+   * lido com a linha travada e o job é retomado dentro da mesma transação: o worker não reivindica a mensagem no
+   * meio, então só um job de mensagem que continua `pendente` volta à fila (nunca uma falha, que exigiria reenvio
+   * explícito). `em_envio`: o worker está com ela; `indisponivel`: ela saiu, falhou ou foi suprimida.
+   */
+  async recuperarEventoNotificacao(tenantId: string, mensagemId: string): Promise<ResultadoRetomadaNotificacao> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const atual = await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({
+        select: { id: true, status: true },
+        where: { id: mensagemId, tenantId },
+        lock: { mode: 'pessimistic_write' }
+      });
+      if (atual?.status === 'processando') return 'em_envio';
+      if (atual?.status !== 'pendente') return 'indisponivel';
+      await this.enfileirarNotificacao(tenantId, mensagemId, true);
+      return 'retomada';
+    });
+  }
 
   /**
    * R4-691-34: só retorna quando um estado conhecido prova que o job está na fila (ou foi retomado por outra

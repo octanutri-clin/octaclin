@@ -224,10 +224,16 @@ function criarServico(dados: Record<string, unknown> = {}) {
     conferirMensagemParaRepublicar: jest.fn(async (..._args: unknown[]): Promise<DecisaoConferencia> => ({
       decisao: 'republicar', mensagemId: String(_args[1])
     })),
+    // R4-703-05: recuperação do pendente pelo mesmo id, sem autorizar reenvio.
+    recuperarEventoNotificacao: jest.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
     // R4-703-04: última saída, no canal, de outro aviso lógico da consulta (âncora da ocorrência).
     ancoraOcorrenciaAvisoConsulta: jest.fn(async (..._args: unknown[]): Promise<string | undefined> => undefined)
   };
   comunicacoes.retomarEventoNotificacao.mockImplementation(async (...args: unknown[]) => {
+    await comunicacoes.publicarEventoNotificacao(...args);
+    return 'retomada';
+  });
+  comunicacoes.recuperarEventoNotificacao.mockImplementation(async (...args: unknown[]) => {
     await comunicacoes.publicarEventoNotificacao(...args);
     return 'retomada';
   });
@@ -1721,10 +1727,11 @@ describe('ServicoAgenda', () => {
           const montado = cenario('ACTIVE', remarcada());
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           // R4-691-31: o pendente do WhatsApp também é conferido; continua vigente.
-          // R4-703-03: no reprocessamento explícito, o pendente vigente é retomado pelo mesmo id (sem id novo).
+          // R4-703-03/05: no reprocessamento explícito, a falha é retomada com autorização explícita e o pendente
+          // vigente só é recuperado pelo mesmo id (sem id novo e sem autorizar reenvio).
           expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledTimes(2);
-          expect(montado.comunicacoes.retomarEventoNotificacao.mock.calls.map((chamada) => chamada[1]))
-            .toEqual(['mensagem-antiga', 'mensagem-whatsapp']);
+          expect(montado.comunicacoes.retomarEventoNotificacao.mock.calls.map((chamada) => chamada[1])).toEqual(['mensagem-antiga']);
+          expect(montado.comunicacoes.recuperarEventoNotificacao.mock.calls.map((chamada) => chamada[1])).toEqual(['mensagem-whatsapp']);
           expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
         });
 
@@ -1819,7 +1826,8 @@ describe('ServicoAgenda', () => {
           // R4-691-31: o pendente do WhatsApp também é conferido (vigente: continua no mesmo id).
           expect(chamadas).toEqual(['mensagem-antiga', 'mensagem-email', 'mensagem-whatsapp']);
           // R4-703-03: o explícito retoma o pendente vigente pelo mesmo id; nenhuma mensagem nova no WhatsApp.
-          expect(montado.comunicacoes.retomarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-whatsapp');
+          expect(montado.comunicacoes.recuperarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-whatsapp');
+          expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-whatsapp');
           expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalledTimes(1);
           expect(montado.comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email');
           expect((resposta as unknown as { notificacoes: { email: Record<string, unknown> } }).notificacoes.email)
@@ -2272,12 +2280,13 @@ describe('ServicoAgenda', () => {
           expect(ultimoEmail(montado)).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
         });
 
-        it('pendente ainda vigente: retoma o mesmo id (R4-703-03) e mantém o gravado', async () => {
+        it('pendente ainda vigente: recupera o mesmo id sem autorizar reenvio (R4-703-03/05) e mantém o gravado', async () => {
           const montado = cenario('ACTIVE', com(pendenteT1));
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledTimes(1);
-          expect(montado.comunicacoes.retomarEventoNotificacao).toHaveBeenCalledTimes(1);
-          expect(montado.comunicacoes.retomarEventoNotificacao).toHaveBeenCalledWith('tenant-1', pendenteT1.mensagemId);
+          expect(montado.comunicacoes.recuperarEventoNotificacao).toHaveBeenCalledTimes(1);
+          expect(montado.comunicacoes.recuperarEventoNotificacao).toHaveBeenCalledWith('tenant-1', pendenteT1.mensagemId);
+          expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
           expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
           expect(ultimoEmail(montado)).toEqual(pendenteT1);
         });
@@ -4191,15 +4200,75 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     expect(final.cancelamentoWhatsapp).toEqual({ status: 'pendente', mensagemId: 'mensagem-whatsapp' });
   });
 
-  it('R4-703-03: reprocessamento explícito retoma o pendente gravado que voltou a valer', async () => {
-    const pendente = { status: 'pendente', mensagemId: 'mensagem-email' };
+  it('R4-703-03/05: reprocessamento explícito recupera o pendente gravado sem autorizar reenvio', async () => {
+    // M1 (mesmo aviso lógico, outro id) já saiu; o resumo aponta para M2 pendente. Recuperar M2 não pode marcá-lo
+    // como reenvio explícito: o worker continua tratando M2 como automático e o suprime por aviso_ja_entregue.
+    const pendente = { status: 'pendente', mensagemId: 'mensagem-m2' };
     const montado = criarServico({ consultas: [consultaCancelada({ notificacoes: { cancelamentoEmail: pendente } })], pacientes: [pacienteAtivo()] });
     montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
       { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'pendente' }
     ));
     await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-    expect(montado.comunicacoes.retomarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email');
+    expect(montado.comunicacoes.recuperarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-m2');
+    expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-m2');
     expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual(pendente);
+  });
+
+  it('R4-703-05: recuperação indisponível confere o mesmo elo de novo; em envio mantém o gravado', async () => {
+    const pendente = { status: 'pendente', mensagemId: 'mensagem-m2' };
+    const montado = criarServico({ consultas: [consultaCancelada({ notificacoes: { cancelamentoEmail: pendente } })], pacientes: [pacienteAtivo()] });
+    montado.comunicacoes.conferirMensagemParaRepublicar
+      .mockResolvedValueOnce({ decisao: 'republicar', mensagemId: 'mensagem-m2', situacao: 'pendente' })
+      .mockResolvedValueOnce({ decisao: 'enviada', mensagemId: 'mensagem-m2' });
+    montado.comunicacoes.recuperarEventoNotificacao.mockResolvedValueOnce('indisponivel');
+    await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+    const elos = montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls.map((chamada) => chamada[1]);
+    expect(elos.slice(0, 2)).toEqual(['mensagem-m2', 'mensagem-m2']);
+    expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual({ status: 'enviado', mensagemId: 'mensagem-m2' });
+
+    const emEnvio = criarServico({ consultas: [consultaCancelada({ notificacoes: { cancelamentoEmail: pendente } })], pacientes: [pacienteAtivo()] });
+    emEnvio.comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'republicar', mensagemId: 'mensagem-m2', situacao: 'pendente' });
+    emEnvio.comunicacoes.recuperarEventoNotificacao.mockResolvedValueOnce('em_envio');
+    await emEnvio.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+    expect(ultimoSave(emEnvio.repositorios).notificacoes.cancelamentoEmail).toEqual(pendente);
+  });
+
+  it('R4-703-07: pendente atrasado não esconde a falha já gravada para o mesmo id', async () => {
+    const consulta: Record<string, unknown> = consultaCancelada();
+    const montado = criarServico({ consultas: [consulta], pacientes: [pacienteAtivo()] });
+    const falha = { status: 'falhou', mensagemId: 'mensagem-email', erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
+    const conferir = montado.comunicacoes.conferirMensagemParaRepublicar.getMockImplementation()!;
+    montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementationOnce(async (...args: unknown[]) => {
+      // A outra operação que partiu do canal vazio conferiu o mesmo id depois, viu a falha e já gravou.
+      consulta.notificacoes = { cancelamentoEmail: falha };
+      return conferir(...args);
+    });
+    await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+    expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual(falha);
+  });
+
+  it('R4-703-07 (controle): a retomada explícita da falha lida por esta operação volta a pendente', async () => {
+    const falha = { status: 'falhou', mensagemId: 'mensagem-email', erro: 'falha sintetica' };
+    const montado = criarServico({ consultas: [consultaCancelada({ notificacoes: { cancelamentoEmail: falha } })], pacientes: [pacienteAtivo()] });
+    montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+      { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'falhou' }
+    ));
+    await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+    expect(montado.comunicacoes.retomarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email');
+    expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
+  });
+
+  it('R4-703-07: na criação, pendente atrasado também não esconde a falha gravada do mesmo id', async () => {
+    const { servico, repositorios, comunicacoes } = criarServico({ paciente: pacienteAtivo(), profissional });
+    const falha = { status: 'falhou', mensagemId: 'mensagem-email', erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
+    const conferir = comunicacoes.conferirMensagemParaRepublicar.getMockImplementation()!;
+    comunicacoes.conferirMensagemParaRepublicar.mockImplementationOnce(async (...args: unknown[]) => {
+      const gravada = (await repositorios.consulta.findOne({})) as Record<string, unknown>;
+      await repositorios.consulta.save({ ...gravada, notificacoes: { email: falha } });
+      return conferir(...args);
+    });
+    await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
+    expect(ultimoSave(repositorios).notificacoes.email).toEqual(falha);
   });
 
   it('R4-703-04: a chave do primeiro aviso acompanha a última saída de outro aviso do canal (A → B → A)', async () => {

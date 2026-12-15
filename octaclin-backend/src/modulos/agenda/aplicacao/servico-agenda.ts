@@ -86,10 +86,19 @@ interface ResultadoAvisosReprocessados {
    * não é sobrescrito.
    */
   origens?: Partial<Record<CanalAvisoAgenda, string | undefined>>;
+  /**
+   * R4-703-07: id em falha que esta operação leu no canal. Só a retomada dessa falha (lida antes) devolve pendente
+   * para o mesmo id legitimamente; sem ela, um pendente atrasado não esconde a falha gravada depois.
+   */
+  falhasLidas?: Partial<Record<CanalAvisoAgenda, string | undefined>>;
 }
 
 function idMensagemResultado(resultado: ResultadoNotificacaoAgenda | null | undefined): string | undefined {
   return resultado && 'mensagemId' in resultado ? resultado.mensagemId : undefined;
+}
+
+function idFalhaLida(resultado: ResultadoNotificacaoAgenda | null | undefined): string | undefined {
+  return resultado?.status === 'falhou' ? idMensagemResultado(resultado) : undefined;
 }
 
 /** R4-691-37 / R4-703-01: resultado não enviado da mesma mensagem não substitui o envio já gravado. */
@@ -99,6 +108,19 @@ function naoRebaixaEnvio(
 ): boolean {
   return gravado?.status === 'enviado' && resultado.status !== 'enviado' && gravado.mensagemId === idMensagemResultado(resultado);
 }
+/**
+ * R4-703-07: pendente atrasado do mesmo id não esconde a falha gravada por outra operação depois, salvo quando
+ * esta operação leu essa falha e a retomou (`falhaLida`).
+ */
+function naoEscondeFalha(
+  gravado: ResultadoNotificacaoAgenda | undefined,
+  resultado: ResultadoNotificacaoAgenda,
+  falhaLida?: string
+): boolean {
+  return gravado?.status === 'falhou' && resultado.status === 'pendente' &&
+    gravado.mensagemId !== undefined && gravado.mensagemId === idMensagemResultado(resultado) && falhaLida !== gravado.mensagemId;
+}
+
 /** R4-703-01: resultado dos canais da criação; null (conferência obsoleta) mantém o que estiver gravado. */
 type ResultadoCanaisCriacao = { email?: ResultadoNotificacaoAgenda | null; whatsapp?: ResultadoNotificacaoAgenda | null };
 
@@ -880,7 +902,10 @@ export class ServicoAgenda {
           : notificacoesReprocessadas.templates,
         origens: cancelamento
           ? { cancelamentoEmail: idMensagemResultado(anteriores.email), cancelamentoWhatsapp: idMensagemResultado(anteriores.whatsapp) }
-          : { email: idMensagemResultado(anteriores.email), whatsapp: idMensagemResultado(anteriores.whatsapp) }
+          : { email: idMensagemResultado(anteriores.email), whatsapp: idMensagemResultado(anteriores.whatsapp) },
+        falhasLidas: cancelamento
+          ? { cancelamentoEmail: idFalhaLida(anteriores.email), cancelamentoWhatsapp: idFalhaLida(anteriores.whatsapp) }
+          : { email: idFalhaLida(anteriores.email), whatsapp: idFalhaLida(anteriores.whatsapp) }
       }
     );
     if (!gravado) await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
@@ -1351,6 +1376,10 @@ export class ServicoAgenda {
       origens: {
         cancelamentoEmail: idMensagemResultado(atuais.cancelamentoEmail),
         cancelamentoWhatsapp: idMensagemResultado(atuais.cancelamentoWhatsapp)
+      },
+      falhasLidas: {
+        cancelamentoEmail: idFalhaLida(atuais.cancelamentoEmail),
+        cancelamentoWhatsapp: idFalhaLida(atuais.cancelamentoWhatsapp)
       }
     });
     return gravada;
@@ -1568,7 +1597,7 @@ export class ServicoAgenda {
         // R4-703-01: aviso montado com uma versão que já não vale (remarcação no meio) não entra no resumo; o
         // worker suprime a mensagem e o próximo reprocessamento parte do canal como está.
         if (resultadoId && !versaoVale) continue;
-        if (naoRebaixaEnvio(gravado, resultado)) continue;
+        if (naoRebaixaEnvio(gravado, resultado) || naoEscondeFalha(gravado, resultado)) continue;
         mescladas[canal] = resultado;
       }
       consulta.notificacoes = { ...mescladas };
@@ -1705,7 +1734,7 @@ export class ServicoAgenda {
       // R4-691-37 / R4-703-01: falha ou pendente observado antes não rebaixa o envio já gravado (sob este lock)
       // para a mesma mensagem (duas operações que partiram do canal vazio compartilham o id pela chave).
       const gravado = mescladas[canal];
-      if (naoRebaixaEnvio(gravado, resultado)) continue;
+      if (naoRebaixaEnvio(gravado, resultado) || naoEscondeFalha(gravado, resultado, avisos.falhasLidas?.[canal])) continue;
       // R4-691-46: sucessor gravado por outra operação depois da leitura desta não é sobrescrito.
       if (avisos.origens && canal in avisos.origens) {
         const gravadoId = idMensagemResultado(gravado);
@@ -1993,10 +2022,9 @@ export class ServicoAgenda {
       }
       if (decisao === 'republicar') {
         const explicito = intencao === 'reprocessamento';
+        const pendenteVigente = mensagemId === pendenteGravado && situacao !== 'falhou';
         // O pendente gravado continua valendo e ainda aguarda o worker: o automático não publica de novo nem regrava.
-        // R4-703-03: o reprocessamento explícito retoma o mesmo id (a outbox pode ter esgotado as tentativas sem
-        // enfileirar); a retomada não duplica um job que já está na fila e respeita o envio em andamento.
-        if (mensagemId === pendenteGravado && situacao !== 'falhou' && !explicito) return null;
+        if (pendenteVigente && !explicito) return null;
         // R4-691-35: fora do reprocessamento explícito, mensagem em falha final não volta à fila (evita nova
         // tentativa externa após falha ambígua); o canal fica em falha, reprocessável pela ação explícita.
         if (situacao === 'falhou' && !explicito) {
@@ -2008,7 +2036,18 @@ export class ServicoAgenda {
         if (podeDespachar && !(await podeDespachar())) return null;
         try {
           // R4-691-32/33: só o reprocessamento explícito retoma o job retido; o resto publica de forma idempotente.
-          if (explicito) {
+          if (explicito && pendenteVigente) {
+            // R4-703-03/05: o reprocessamento explícito recupera o pendente vigente pelo mesmo id (a outbox pode ter
+            // esgotado as tentativas sem enfileirar), sem autorizar reenvio: o worker continua tratando a mensagem
+            // como automática e a suprime se outro id do mesmo aviso lógico já saiu. Indisponível: confere de novo
+            // o mesmo elo; em envio: o worker está com ela e o gravado fica.
+            const recuperacao = await this.comunicacoes.recuperarEventoNotificacao(tenantId, mensagemId);
+            if (recuperacao === 'indisponivel') {
+              elo = mensagemId;
+              continue;
+            }
+            if (recuperacao === 'em_envio') return null;
+          } else if (explicito) {
             // R4-691-49 (rodada 25): entre a conferência e a marca explícita o worker pode ter suprimido ou
             // enviado o id. Indisponível: confere de novo o mesmo elo (vira `substituir` ou `enviada`). Em envio:
             // o worker está com ele, nada foi retomado.

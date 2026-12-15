@@ -51,8 +51,26 @@ export async function ultimaSaidaDeOutroAvisoConsulta(
   filtro: { tenantId: string; consultaId: string; canalId: string; chaveAvisoLogico: string }
 ): Promise<string | undefined> {
   const base = { tenantId: filtro.tenantId, avisoConsultaId: filtro.consultaId, canalId: filtro.canalId };
-  const saidas = await saidasOrdenadas(repositorio, base, true);
-  return saidas.find((linha) => linha.chaveAvisoLogico !== filtro.chaveAvisoLogico)?.id;
+  // R4-703-06: o aviso atual é excluído no banco (linha legada sem chave conta como outro aviso) e cada consulta
+  // devolve só o topo exato pela data efetiva, sem lote: um histórico longo do aviso atual não esconde a âncora.
+  // A data efetiva é a tentativa externa ou, sem ela, a entrega (R4-691-50); por isso são duas consultas, uma por
+  // coluna, com o mesmo desempate (criação e id) da ordem em memória.
+  const outros = [{ chaveAvisoLogico: Not(filtro.chaveAvisoLogico) }, { chaveAvisoLogico: IsNull() }];
+  const selecao = { id: true, chaveAvisoLogico: true, status: true, tentativaExternaEm: true, enviadoEm: true, criadoEm: true } as const;
+  const [porTentativa] = await repositorio.find({
+    select: selecao,
+    where: outros.map((outro) => ({ ...base, ...outro, tentativaExternaEm: Not(IsNull()) })),
+    order: { tentativaExternaEm: 'DESC', criadoEm: 'DESC', id: 'DESC' },
+    take: 1
+  });
+  const [porEntrega] = await repositorio.find({
+    select: selecao,
+    where: outros.map((outro) => ({ ...base, ...outro, status: 'enviado', tentativaExternaEm: IsNull() })),
+    order: { enviadoEm: { direction: 'DESC', nulls: 'LAST' }, criadoEm: 'DESC', id: 'DESC' },
+    take: 1
+  });
+  const [ultima] = ordenarPorSaidaEfetiva([porTentativa, porEntrega].filter((linha) => linha !== undefined));
+  return ultima?.id;
 }
 
 /** Saídas do canal, da mais recente para a mais antiga pela data efetiva da saída (R4-691-50). */
@@ -69,9 +87,14 @@ async function saidasOrdenadas(
     order: { criadoEm: 'DESC', id: 'DESC' },
     take: LIMITE_SAIDAS_AVISO
   });
+  return ordenarPorSaidaEfetiva(candidatas);
+}
+
+/** R4-691-50: da saída efetiva mais recente para a mais antiga; desempate pela criação e pelo id. */
+function ordenarPorSaidaEfetiva(linhas: MensagemNotificacaoOrm[]): MensagemNotificacaoOrm[] {
   const instante = (data?: Date | null) => (data ? new Date(data).getTime() : Number.NEGATIVE_INFINITY);
   const efetiva = (linha: MensagemNotificacaoOrm) => instante(linha.tentativaExternaEm ?? linha.enviadoEm);
-  return [...candidatas].sort((a, b) =>
+  return [...linhas].sort((a, b) =>
     efetiva(b) - efetiva(a) ||
     instante(b.criadoEm) - instante(a.criadoEm) ||
     (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
