@@ -22,6 +22,12 @@ interface CriarEventoGoogleEntrada {
   emailConvidado?: string;
   consultaId: string;
   credenciais?: CredenciaisGoogleCalendar;
+  /**
+   * R4-691-44: conferência da ficha depois de obter o token OAuth, imediatamente antes de montar o POST ou o PATCH
+   * (a espera pelo token pode durar o bastante para a ficha mudar). `false` não chama o Google e devolve
+   * `ficha_indisponivel`. Fica a janela residual entre esta leitura e o envio (opção C).
+   */
+  confirmarNoEnvio?: () => Promise<boolean>;
 }
 
 interface AtualizarEventoGoogleEntrada extends CriarEventoGoogleEntrada {
@@ -140,6 +146,7 @@ export class ServicoGoogleCalendar {
 
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
+      if (entrada.confirmarNoEnvio && !(await entrada.confirmarNoEnvio())) return { sincronizado: false, motivo: 'ficha_indisponivel' };
       const eventId = this.identificadorEvento(entrada.consultaId);
       const resposta = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(configuracao.calendarId)}/events?sendUpdates=all`,
@@ -173,6 +180,7 @@ export class ServicoGoogleCalendar {
 
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
+      if (entrada.confirmarNoEnvio && !(await entrada.confirmarNoEnvio())) return { sincronizado: false, motivo: 'ficha_indisponivel' };
       const resposta = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}?sendUpdates=all`,
         {
