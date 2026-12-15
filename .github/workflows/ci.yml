@@ -239,6 +239,11 @@ jobs:
           REDIS_PROVA_REAL: "true"
         run: pnpm test:abuso:redis-real
 
+      - name: Provar fila BullMQ e state OAuth com Redis real
+        env:
+          REDIS_PROVA_REAL: "true"
+        run: pnpm test:fila:redis-real
+
       - name: Provar RLS com Testcontainers descartavel
         run: pnpm test:rls:testcontainers
 
