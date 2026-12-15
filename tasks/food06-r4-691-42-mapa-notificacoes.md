@@ -124,6 +124,11 @@ sobre o paciente e idempotência. Sem migration.
   de todos os disparos) passa a remover essas duas chaves da entrada (`semRastroDeProvedor`); só o envio e o webhook
   as gravam. Linha já gravada com a chave em JSON null continua conservadora (exige reenvio explícito). O mock do
   worker passou a distinguir chave ausente de JSON null, como o PostgreSQL.
+- R4-703-15 (reconferência em `af107e4e`, aprovada): efeito colateral do R4-703-14. Um template configurado com
+  `{{idExterno}}` ou `{{resultadoEnvio}}` como variável de negócio passa a renderizar vazio. Nenhum template versionado
+  usa essas variáveis (busca no código). A restrição ficou explícita no contrato (`DispararMensagemDto.payload` e
+  `CriarTemplateMensagemDto.conteudo`): são chaves reservadas ao rastro do provedor; referência de negócio usa outra
+  chave, como `referencia`. Templates de tenants reais não foram verificados; conferir antes da ativação.
 - Limite pré-existente: `tentativa_externa_em` é gravada junto com o resultado, na mesma transação do envio. Se o
   processo morre durante a chamada ao provedor, a transação é desfeita e a marca não fica; esse caso já se
   comportava assim antes desta PR (R4-691-38). Linhas antigas sem a marca e sem nenhum desses rastros também contam como "antes do provedor".
