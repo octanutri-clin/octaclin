@@ -755,6 +755,51 @@ describe('ServicoOperacoes', () => {
     });
   });
 
+  describe('R4-691-44: reprocessar Google pela central confere a ficha depois do token OAuth', () => {
+    type Montado = ReturnType<typeof criarServico>;
+    const comIds = (montado: Montado): void => {
+      Object.assign(montado.consultas[0], { googleCalendarId: 'primary', googleEventId: 'google-event-1' });
+    };
+
+    it.each([
+      ['criarEvento', (_montado: Montado): void => undefined],
+      ['atualizarEvento', comIds]
+    ] as const)('%s: ficha em eliminação durante o OAuth não chega ao Google; controle ativo confirma', async (chamada, preparar) => {
+      for (const [duranteOAuth, esperado] of [['DELETION_PENDING', false], ['DELETED', false], [undefined, true]] as const) {
+        const montado = criarServico();
+        preparar(montado);
+        let confirmou: boolean | undefined;
+        montado.googleCalendar[chamada].mockImplementationOnce((async (entrada: { confirmarNoEnvio?: () => Promise<boolean> }) => {
+          if (duranteOAuth) montado.paciente.statusCicloVida = duranteOAuth;
+          confirmou = entrada.confirmarNoEnvio ? await entrada.confirmarNoEnvio() : undefined;
+          return confirmou === false
+            ? { sincronizado: false, motivo: 'ficha_indisponivel' }
+            : { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1' };
+        }) as never);
+        await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
+        expect(confirmou).toBe(esperado);
+      }
+    });
+
+    it.each([
+      ['DELETION_PENDING', 'abortar'],
+      ['DELETED', 'abortar'],
+      [undefined, 'notificar']
+    ] as const)('cancelamento: ficha %s durante o OAuth decide %s antes do DELETE', async (duranteOAuth, esperado) => {
+      const montado = criarServico();
+      comIds(montado);
+      montado.consultas[0].status = 'cancelada';
+      let decisao: string | undefined;
+      montado.googleCalendar.cancelarEvento.mockImplementationOnce((async (entrada: { decidirAvisoNoEnvio?: () => Promise<string> }) => {
+        if (duranteOAuth) montado.paciente.statusCicloVida = duranteOAuth;
+        decisao = await entrada.decidirAvisoNoEnvio?.();
+        return decisao === 'abortar' ? { sincronizado: false, motivo: 'ficha_indisponivel' } : { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1' };
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
+      expect(decisao).toBe(esperado);
+    });
+  });
+
   describe('R4-691-07/08: reprocessar Google pela central sem efeito indevido', () => {
     it('R4-691-07: evento recuperado por 409 não é compensado quando a ficha bloqueia durante a chamada', async () => {
       const montado = criarServico();

@@ -8,7 +8,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
-import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../../agenda/dominio/reagendamento-apos-falta';
 import { PlanoAlimentarOrm } from '../../planos-alimentares/infraestrutura/plano-alimentar.orm';
@@ -85,7 +85,10 @@ export type ResultadoMensagemAutomacao =
     };
 
 /** Opção interna (nunca vem do DTO HTTP): exige que a ficha aceite escrita clínica. */
-type OpcoesEscopoFicha = { exigirFichaAceitaEscrita?: boolean; reenvioExplicito?: boolean };
+type OpcoesEscopoFicha = { exigirFichaAceitaEscrita?: boolean; reenvioExplicito?: boolean; fichaBloqueadaSemErro?: boolean };
+
+/** R4-691-40: sinal interno de `dispararAvisoAgenda`; nunca sai do serviço. */
+class FichaIndisponivelParaAviso extends Error {}
 
 @Injectable()
 export class ServicoComunicacoes {
@@ -537,6 +540,33 @@ export class ServicoComunicacoes {
   }
 
   /**
+   * R4-691-40: avisos da agenda (agendamento, cancelamento e reprocessamento). Mesmo caminho de
+   * `dispararMensagemSistema`, mas a ficha é lida sem DELETED e travada em FOR SHARE na transação que grava a
+   * mensagem e a outbox, até o commit. Ficha que não aceita escrita (DELETION_PENDING, DELETED ou ausente) devolve
+   * `null`, sem gravar nada: para a agenda é "nada a avisar" (`ficha_indisponivel`), não erro. A releitura da ficha
+   * antes de publicar continua com a agenda.
+   * R4-701-01: o `null` e o FOR SHARE valem para a tentativa de criação. Com `chaveIdempotencia` já usada, a mensagem
+   * existente volta antes de ler a ficha (também na recuperação de conflito de unicidade), sem gravar nada. Mensagem
+   * devolvida não autoriza publicar: quem chama confere a ficha de novo antes de publicar, como a agenda faz.
+   */
+  async dispararAvisoAgenda(
+    tenantId: string,
+    dados: DispararMensagemDto,
+    opcoes: { reenvioExplicito?: boolean } = {}
+  ): Promise<MensagemNotificacaoOrm | null> {
+    try {
+      return await this.dispararMensagemNoEscopo(tenantId, dados, undefined, {
+        reenvioExplicito: opcoes.reenvioExplicito === true,
+        exigirFichaAceitaEscrita: true,
+        fichaBloqueadaSemErro: true
+      });
+    } catch (erro) {
+      if (erro instanceof FichaIndisponivelParaAviso) return null;
+      throw erro;
+    }
+  }
+
+  /**
    * Caminho fechado das automacoes genericas. Idempotencia, politicas do
    * paciente, limite de frequencia, mensagem e outbox compartilham a mesma
    * transacao. O advisory lock impede duas regras concorrentes de furarem o
@@ -857,6 +887,9 @@ export class ServicoComunicacoes {
       },
       ...(opcoes.exigirFichaAceitaEscrita ? { lock: { mode: 'pessimistic_read' as const } } : {})
     });
+    if (opcoes.fichaBloqueadaSemErro && (!paciente || !fichaAceitaEscrita(paciente.statusCicloVida))) {
+      throw new FichaIndisponivelParaAviso();
+    }
     if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
     if (opcoes.exigirFichaAceitaEscrita) exigirFichaAceitaEscrita(paciente.statusCicloVida);
     return { paciente, profissionalId };

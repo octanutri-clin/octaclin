@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:abuso:redis-real": "jest --runInBand src/modulos/auth/aplicacao/servico-protecao-abuso.redis.integracao.spec.ts src/modulos/comunicacoes/aplicacao/servico-comunicacoes.fila.redis.integracao.spec.ts",
+    "test:fila:redis-real": "jest --runInBand src/infraestrutura/processamento/fila-bullmq.redis.integracao.spec.ts",
     "test:rls:testcontainers": "node scripts/test-rls-testcontainers.mjs",
     "test:food04:clinica-local": "node scripts/prova-food04-clinica-local.cjs --descartavel",
     "test:food03:postgres": "FOOD03_RLS_TESTCONTAINERS=true jest --runInBand src/infraestrutura/banco-dados/migracoes/1720000001077-FavoritosAlimentosProfissional.integracao.spec.ts",
@@ -44,8 +45,8 @@
     "mock:api": "node scripts/api-demo-local.mjs"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1185.0",
-    "@aws-sdk/s3-request-presigner": "^3.1185.0",
+    "@aws-sdk/client-s3": "^3.1186.0",
+    "@aws-sdk/s3-request-presigner": "^3.1186.0",
     "@nestjs/bullmq": "^11.0.5",
     "@nestjs/common": "^11.2.12",
     "@nestjs/config": "^4.0.4",
@@ -59,7 +60,7 @@
     "class-validator": "^0.15.1",
     "cron-parser": "^5.10.7",
     "dotenv": "^18.0.10",
-    "ioredis": "^5.4.2",
+    "ioredis": "^6.1.1",
     "nodemailer": "10.6.6",
     "otpauth": "^9.6.0",
     "pg": "^8.23.1",

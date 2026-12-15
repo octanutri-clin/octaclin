@@ -12,6 +12,7 @@ import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.or
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import {
   lerConsultaSemGravar,
+  fichaAceitaEfeitosExternos,
   lerEstadoFichaParaEfeitos,
   podeCompensarEventoCriado,
   travarConsultaComFicha
@@ -1223,7 +1224,11 @@ export class ServicoOperacoes {
     if (estadoFicha === 'indisponivel') throw new NotFoundException(mensagemNaoEncontrada);
     if (estadoFicha !== 'aceita') return this.mapearFalhaGoogleSemGravar(consulta);
 
-    const google = await this.executarSincronizacaoGoogle(consulta, credenciais);
+    // R4-691-44: a ficha é relida dentro do adaptador, depois do token OAuth, imediatamente antes da requisição.
+    const fichaAceitaNoEnvio = () => this.executorTenant.executar(tenantId, (gerenciador) =>
+      fichaAceitaEfeitosExternos(gerenciador, tenantId, consulta.pacienteId)
+    );
+    const google = await this.executarSincronizacaoGoogle(consulta, credenciais, fichaAceitaNoEnvio);
 
     const { salvo, visivel } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
@@ -1287,9 +1292,11 @@ export class ServicoOperacoes {
 
   private async executarSincronizacaoGoogle(
     consulta: AgendaConsultaOrm,
-    credenciais: CredenciaisGoogleCalendar | undefined
+    credenciais: CredenciaisGoogleCalendar | undefined,
+    confirmarNoEnvio: () => Promise<boolean>
   ): Promise<ResultadoGoogleCalendar> {
     const entrada = {
+      confirmarNoEnvio,
       resumo: consulta.titulo,
       descricao: this.montarDescricaoGoogleOperacional(consulta),
       inicioEm: consulta.inicioEm,
@@ -1304,7 +1311,12 @@ export class ServicoOperacoes {
       if (!consulta.googleCalendarId || !consulta.googleEventId) {
         return { sincronizado: false, motivo: 'evento_google_ausente' };
       }
-      return this.googleCalendar.cancelarEvento({ calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId, credenciais });
+      return this.googleCalendar.cancelarEvento({
+        calendarId: consulta.googleCalendarId,
+        eventId: consulta.googleEventId,
+        credenciais,
+        decidirAvisoNoEnvio: async () => ((await confirmarNoEnvio()) ? 'notificar' : 'abortar')
+      });
     }
     if (consulta.googleCalendarId && consulta.googleEventId) {
       return this.googleCalendar.atualizarEvento({
