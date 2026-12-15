@@ -13,6 +13,12 @@
 
 Referências: [critérios](tasks/food06-pendencias-por-criterio.md).
 
+Fases canônicas (conferidas por `scripts/validar-fase-atual.ps1`):
+
+- Fase 320 concluida: NO-GO para ingestão/uso da TBCA; catálogo TACO/USDA/IBGE.
+- Fase 321 em andamento: frente FOOD06 descrita acima (restrições, M12 e ciclo de
+  vida da ficha).
+
 **FOOD06 — histórico: seleção M11 integrada à prévia M04, PR #455 Draft.**
 Consulta preenche proposta em gramas, sem alterar plano antes da confirmação.
 46browser/180serviço/150BFF PASS; lint/typecheck/linguagem/buildNode22 PASS.
