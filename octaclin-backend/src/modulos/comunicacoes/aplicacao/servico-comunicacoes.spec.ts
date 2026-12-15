@@ -1540,6 +1540,16 @@ describe('ServicoComunicacoes - aviso da agenda trava a ficha até o commit (R4-
     expect((repositorios.mensagem.save as jest.Mock).mock.calls[0][0]).toEqual(expect.objectContaining({ reenvioExplicito: true }));
   });
 
+  it('R4-701-01: chave já usada devolve a mesma mensagem sem ler a ficha nem gravar, mesmo com a ficha bloqueada', async () => {
+    const existente = { id: 'mensagem-existente', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'pendente' };
+    const { servico, repositorios } = criarServico({ ...contexto('DELETION_PENDING'), mensagem: existente });
+    await expect(servico.dispararAvisoAgenda('tenant-1', { ...aviso, chaveIdempotencia: 'mensagem-substituta:anterior' }))
+      .resolves.toEqual(expect.objectContaining({ id: 'mensagem-existente' }));
+    expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.outbox.save).not.toHaveBeenCalled();
+  });
+
   it('canal inexistente continua sendo erro, não ficha indisponível', async () => {
     const { servico } = criarServico({ ...contexto('ACTIVE'), canal: null });
     await expect(servico.dispararAvisoAgenda('tenant-1', aviso)).rejects.toThrow('Canal de notificacao nao encontrado ou inativo.');
