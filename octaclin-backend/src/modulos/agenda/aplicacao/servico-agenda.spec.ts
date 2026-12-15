@@ -4284,6 +4284,21 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual(f2);
   });
 
+  it('R4-703-11: mensagem suprimida (cancelado) antes da gravação não vira pendente no resumo', async () => {
+    const f2 = { status: 'falhou', mensagemId: 'mensagem-email', erro: 'falha sintetica 2' };
+    const montado = criarServico({ consultas: [consultaCancelada({ notificacoes: { cancelamentoEmail: f2 } })], pacientes: [pacienteAtivo()] });
+    montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => (
+      { decisao: 'republicar', mensagemId: String(args[1]), situacao: 'falhou' }
+    ));
+    montado.comunicacoes.retomarEventoNotificacao.mockImplementation(async () => {
+      // O worker suprime a mensagem (outro id do mesmo aviso já saiu) antes da gravação do resumo.
+      montado.repositorios.mensagem.findOne.mockResolvedValue({ id: 'mensagem-email', status: 'cancelado' });
+      return 'retomada';
+    });
+    await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+    expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual(f2);
+  });
+
   it('R4-703-07 (controle): retomada legítima depois de F2 grava pendente (a mensagem voltou à fila)', async () => {
     const f2 = { status: 'falhou', mensagemId: 'mensagem-email', erro: 'falha sintetica 2' };
     const montado = criarServico({ consultas: [consultaCancelada({ notificacoes: { cancelamentoEmail: f2 } })], pacientes: [pacienteAtivo()] });

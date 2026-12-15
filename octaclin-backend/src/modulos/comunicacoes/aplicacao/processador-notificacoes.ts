@@ -35,6 +35,8 @@ interface JobEnvioNotificacao {
 
 interface OpcoesProcessamentoNotificacao {
   propagarErro?: boolean;
+  /** R4-703-10: só o job do BullMQ informa; reivindicar `falhou` passa a exigir `reenvioExplicito`. */
+  falhaExigeAutorizacao?: boolean;
 }
 
 /** Fluxos ligados a consulta que já validam a origem por conta própria (inclusive conteúdo ilegível). */
@@ -54,7 +56,13 @@ export class ProcessadorNotificacoes extends WorkerHost {
   }
 
   async process(job: Job<JobEnvioNotificacao>): Promise<void> {
-    await this.processarMensagem(job.data.tenantId, job.data.mensagemId);
+    // R4-703-10: na primeira execução do job (inclusive depois de `retry` com as tentativas zeradas), uma mensagem
+    // em `falhou` só é reivindicada com autorização explícita. A falha pode ter tido tentativa externa ambígua;
+    // um job retomado para um pendente (recuperação) ou um retry tardio não a reenvia. As novas tentativas do
+    // próprio job (`attemptsMade` > 0) continuam como antes.
+    await this.processarMensagem(job.data.tenantId, job.data.mensagemId, {
+      falhaExigeAutorizacao: !(job.attemptsMade > 0)
+    });
   }
 
   async processarMensagem(
@@ -81,11 +89,15 @@ export class ProcessadorNotificacoes extends WorkerHost {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
       if (reservaFollowup === 'legado') {
-        const reivindicacao = await repositorioMensagens.update(
-          { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
-          { status: 'processando' }
-        );
-        if (!reivindicacao.affected) return;
+        // R4-703-10: cada UPDATE é condicional e atômico no banco; sem autorização, `falhou` não é reivindicada.
+        const reivindicacao = opcoes.falhaExigeAutorizacao
+          ? (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'pendente' }, { status: 'processando' })).affected ||
+            (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', reenvioExplicito: true }, { status: 'processando' })).affected
+          : (await repositorioMensagens.update(
+            { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
+            { status: 'processando' }
+          )).affected;
+        if (!reivindicacao) return;
       }
 
       const mensagem = await repositorioMensagens.findOne({

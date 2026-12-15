@@ -91,6 +91,24 @@ sobre o paciente e idempotência. Sem migration.
   por `coalesce(tentativa_externa_em, enviado_em)`, `criado_em` e `id`, sem comparar datas em memória (o
   `Date` do JavaScript perdia os microssegundos).
 
+## Reconferência Codex em `5fb663ad` (R4-703-10 P2, R4-703-11 P3)
+
+- R4-703-10: o `Promise.race` do prazo não interrompia a operação; uma leitura do Redis que voltasse depois do
+  rollback ainda podia chamar `retry` de uma mensagem que o worker já tinha deixado em `falhou`. Correção em
+  duas camadas:
+  - `comPrazo` entrega à operação um `conferirPrazo`, chamado depois de cada `getJob`/`getState` e antes de
+    `add`/`retry`. Depois da expiração nada novo é emitido.
+  - o worker, na primeira execução do job (`attemptsMade` 0, inclusive depois de `retry` com as tentativas
+    zeradas), só reivindica `falhou` com `reenvioExplicito`; o `pendente` continua reivindicado. Cada UPDATE é
+    condicional no banco. As novas tentativas do próprio job (`attemptsMade` > 0) e o processamento direto pela
+    outbox não mudam.
+  - Limite: um comando `retry` já em voo no momento do prazo ainda pode concluir; o job volta à fila, mas o
+    worker não reivindica `falhou` sem autorização. `reenvioExplicito` não é limpo depois do envio (pré-existente):
+    uma mensagem já autorizada continua autorizada.
+- R4-703-11: a releitura da agenda aceita o pendente só com estados que provam a retomada (`pendente`,
+  `processando`, `enviado`). `cancelado` (supressão do worker), `falhou`, ausente ou outro estado mantêm o resumo
+  gravado. A leitura continua sem lock na linha da mensagem, para não inverter a ordem de locks do worker.
+
 ## Testes
 
 `servico-agenda.spec.ts`, bloco "R4-691-42". RED na base, com a fixture corrigida, depois GREEN:
@@ -115,6 +133,11 @@ sobre o paciente e idempotência. Sem migration.
 - R4-703-07 residual: F1 → retomada → F2 do mesmo id mantém F2; retomada legítima depois de F2 grava o pendente
   e relê a mensagem por id e tenant;
 - R4-703-08: Redis sem resposta termina em erro fixo no prazo (timers falsos) e o caminho normal não deixa timer;
+- R4-703-10: `getState` e `getJob` que respondem depois do prazo não levam a `retry` nem `add` (timers falsos);
+  com BullMQ e Redis reais (`test:abuso:redis-real`), o job retido em `failed` continua `failed`, com
+  `attemptsMade` 1 e fila vazia (a mutação que ignora o prazo faz esse teste falhar); no worker, `falhou` sem
+  reenvio explícito e `attemptsMade` 0 não sai, com autorização sai, `attemptsMade` 1 continua e `pendente` sai;
+- R4-703-11: mensagem `cancelado` na releitura mantém a falha gravada;
 - os testes antigos que fixavam "pendente vigente não é republicado no explícito" passaram a esperar a
   recuperação do mesmo id sem autorização de reenvio (R4-703-03/05).
 

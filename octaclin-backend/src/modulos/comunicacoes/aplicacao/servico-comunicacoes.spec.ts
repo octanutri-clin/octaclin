@@ -669,6 +669,46 @@ describe('ServicoComunicacoes', () => {
         }
       });
 
+      it('R4-703-10: leitura do Redis que volta depois do prazo não emite retry nem add', async () => {
+        jest.useFakeTimers();
+        try {
+          const { servico, fila, repositorios } = comRedis();
+          let liberarEstado: (estado: string) => void = () => undefined;
+          const job = { getState: jest.fn(() => new Promise<string>((resolver) => { liberarEstado = resolver; })), retry: jest.fn(async () => undefined) };
+          fila.getJob.mockResolvedValue(job);
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+          const resultado = servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1');
+          const conferido = expect(resultado).rejects.toThrow('Fila indisponível; reprocesse para tentar de novo.');
+          await jest.advanceTimersByTimeAsync(PRAZO_RECUPERACAO_FILA_MS);
+          await conferido;
+          // Depois do rollback o worker grava `falhou`; só então o Redis responde.
+          liberarEstado('failed');
+          await jest.advanceTimersByTimeAsync(1);
+          expect(job.retry).not.toHaveBeenCalled();
+          expect(fila.add).not.toHaveBeenCalled();
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('R4-703-10: getJob que volta depois do prazo com job ausente não faz add', async () => {
+        jest.useFakeTimers();
+        try {
+          const { servico, fila, repositorios } = comRedis();
+          let liberarJob: (job: unknown) => void = () => undefined;
+          fila.getJob.mockImplementation(() => new Promise((resolver) => { liberarJob = resolver; }));
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+          const conferido = expect(servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1')).rejects.toThrow('Fila indisponível');
+          await jest.advanceTimersByTimeAsync(PRAZO_RECUPERACAO_FILA_MS);
+          await conferido;
+          liberarJob(undefined);
+          await jest.advanceTimersByTimeAsync(1);
+          expect(fila.add).not.toHaveBeenCalled();
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
       it('R4-703-08: dentro do prazo a recuperação segue normal e não deixa timer pendente', async () => {
         jest.useFakeTimers();
         try {

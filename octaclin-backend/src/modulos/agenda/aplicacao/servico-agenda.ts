@@ -100,6 +100,9 @@ function naoRebaixaEnvio(
 ): boolean {
   return gravado?.status === 'enviado' && resultado.status !== 'enviado' && gravado.mensagemId === idMensagemResultado(resultado);
 }
+/** R4-703-11: estados da mensagem que provam que a retomada a devolveu à fila (ou ela já saiu). */
+const ESTADOS_QUE_PROVAM_RETOMADA: ReadonlySet<string> = new Set(['pendente', 'processando', 'enviado']);
+
 /** R4-703-07: pendente desta operação e falha gravada para a mesma mensagem; decide-se pelo estado da mensagem. */
 function pendenteContraFalha(
   gravado: ResultadoNotificacaoAgenda | null | undefined,
@@ -1734,6 +1737,9 @@ export class ServicoAgenda {
    * consulta, registra em falha, e a mensagem continua em falha. O estado efetivo decide, não a falha lida antes:
    * uma retomada antiga não esconde uma falha posterior (F1 → retomada → F2), e a retomada que de fato devolveu a
    * mensagem à fila (`pendente`, `processando` ou já `enviado`) grava o resultado desta operação.
+   * R4-703-11: lista explícita. `cancelado` (suprimida pelo worker), `falhou`, ausente ou qualquer outro estado
+   * mantêm o resumo gravado. Leitura sem lock na linha da mensagem (o worker trava a mensagem antes da consulta;
+   * travar aqui inverteria a ordem): o resultado é um retrato sob o lock da consulta.
    */
   private async canaisComFalhaVigente<C extends string>(
     gerenciador: EntityManager,
@@ -1749,7 +1755,7 @@ export class ServicoAgenda {
         select: { id: true, status: true },
         where: { id: mensagemId, tenantId }
       });
-      if (!mensagem || mensagem.status === 'falhou') falhas.add(canal);
+      if (!mensagem || !ESTADOS_QUE_PROVAM_RETOMADA.has(mensagem.status)) falhas.add(canal);
     }
     return falhas;
   }
