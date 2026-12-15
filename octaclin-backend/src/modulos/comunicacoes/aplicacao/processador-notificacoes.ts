@@ -1,7 +1,8 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Job } from 'bullmq';
-import { EntityManager, In, IsNull, MoreThanOrEqual } from 'typeorm';
+import { EntityManager, In, MoreThanOrEqual } from 'typeorm';
+import { SEM_EVIDENCIA_DE_PROVEDOR } from './evidencia-provedor';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OPCOES_WORKER_BULLMQ } from '../../../infraestrutura/processamento/opcoes-worker-bullmq';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -35,6 +36,8 @@ interface JobEnvioNotificacao {
 
 interface OpcoesProcessamentoNotificacao {
   propagarErro?: boolean;
+  /** R4-703-10: só o job do BullMQ informa; reivindicar `falhou` passa a exigir `reenvioExplicito`. */
+  falhaExigeAutorizacao?: boolean;
 }
 
 /** Fluxos ligados a consulta que já validam a origem por conta própria (inclusive conteúdo ilegível). */
@@ -54,7 +57,13 @@ export class ProcessadorNotificacoes extends WorkerHost {
   }
 
   async process(job: Job<JobEnvioNotificacao>): Promise<void> {
-    await this.processarMensagem(job.data.tenantId, job.data.mensagemId);
+    // R4-703-10: na primeira execução do job (inclusive depois de `retry` com as tentativas zeradas), uma mensagem
+    // em `falhou` só é reivindicada com autorização explícita ou sem tentativa externa registrada (R4-703-12). A falha pode ter tido tentativa externa ambígua;
+    // um job retomado para um pendente (recuperação) ou um retry tardio não a reenvia. As novas tentativas do
+    // próprio job (`attemptsMade` > 0) continuam como antes.
+    await this.processarMensagem(job.data.tenantId, job.data.mensagemId, {
+      falhaExigeAutorizacao: !(job.attemptsMade > 0)
+    });
   }
 
   async processarMensagem(
@@ -81,11 +90,22 @@ export class ProcessadorNotificacoes extends WorkerHost {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
       if (reservaFollowup === 'legado') {
-        const reivindicacao = await repositorioMensagens.update(
-          { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
-          { status: 'processando' }
-        );
-        if (!reivindicacao.affected) return;
+        // R4-703-10: cada UPDATE é condicional e atômico no banco; sem autorização, `falhou` só é reivindicada
+        // quando a falha foi anterior ao provedor. R4-703-12: `tentativa_externa_em` é gravada imediatamente antes do
+        // adaptador (R4-691-38) e preservada na falha; nula prova que nenhuma tentativa chegou ao provedor (ex.:
+        // fallback direto da outbox que falhou antes e um job novo depois que o Redis voltou).
+        const reivindicacao = opcoes.falhaExigeAutorizacao
+          ? (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'pendente' }, { status: 'processando' })).affected ||
+            (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', reenvioExplicito: true }, { status: 'processando' })).affected ||
+            (await repositorioMensagens.update(
+              { id: mensagemId, tenantId, status: 'falhou', ...SEM_EVIDENCIA_DE_PROVEDOR },
+              { status: 'processando' }
+            )).affected
+          : (await repositorioMensagens.update(
+            { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
+            { status: 'processando' }
+          )).affected;
+        if (!reivindicacao) return;
       }
 
       const mensagem = await repositorioMensagens.findOne({

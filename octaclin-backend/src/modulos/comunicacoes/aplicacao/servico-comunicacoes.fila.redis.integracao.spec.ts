@@ -146,6 +146,42 @@ descreverRedisReal('Publicação de notificação com BullMQ e Redis real', () =
     expect(((await fila.getJob(jobId)) as Job).attemptsMade).toBe(0);
   });
 
+  it('R4-703-10: getState que responde depois do prazo da recuperação não emite retry no job retido', async () => {
+    const jobId = await jobRetidoEmFalha('mensagem-recuperada');
+    // Linha da mensagem `pendente` sob lock, como na recuperação; a fila e o Redis continuam reais.
+    const executorPendente = {
+      executar: async (_tenantId: string, operacao: (gerenciador: unknown) => Promise<unknown>) => operacao({
+        getRepository: () => ({ findOne: async () => ({ id: 'mensagem-recuperada', status: 'pendente' }) })
+      })
+    };
+    let liberar: () => void = () => undefined;
+    const portao = new Promise<void>((resolver) => { liberar = resolver; });
+    const filaLenta: FilaPublicacao = {
+      add: fila.add.bind(fila),
+      getJob: async (id: string) => {
+        const job = await fila.getJob(id);
+        if (job) {
+          const estadoOriginal = job.getState.bind(job);
+          job.getState = async () => {
+            await portao;
+            return estadoOriginal();
+          };
+        }
+        return job;
+      }
+    };
+    const servico = servicoCom(filaLenta);
+    Object.assign(servico, { executorTenant: executorPendente, prazoRecuperacaoFilaMs: 50 });
+    await expect(servico.recuperarEventoNotificacao('tenant-sintetico', 'mensagem-recuperada'))
+      .rejects.toThrow('Fila indisponível; reprocesse para tentar de novo.');
+    // Depois do rollback, o Redis responde `failed` à leitura antiga.
+    liberar();
+    await new Promise((resolver) => setTimeout(resolver, 200));
+    expect(await estadoDe(jobId)).toBe('failed');
+    expect(((await fila.getJob(jobId)) as Job).attemptsMade).toBe(1);
+    expect(await fila.getWaitingCount()).toBe(0);
+  });
+
   it('conecta em RESP2, como o provider de producao', async () => {
     const redis = new Redis({ ...conexao, lazyConnect: true, maxRetriesPerRequest: 1 });
     try {

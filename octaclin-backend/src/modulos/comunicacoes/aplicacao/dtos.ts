@@ -31,6 +31,10 @@ export class CriarTemplateMensagemDto {
   @MaxLength(160)
   nome: string;
 
+  /**
+   * R4-703-15: `{{idExterno}}` e `{{resultadoEnvio}}` são reservadas ao rastro do provedor e chegam vazias na
+   * renderização (o disparo descarta essas chaves). Para referência de negócio, use outra variável, como `{{referencia}}`.
+   */
   @IsObject()
   conteudo: Record<string, unknown>;
 
@@ -49,6 +53,11 @@ export class DispararMensagemDto {
   @IsUUID()
   templateId: string;
 
+  /**
+   * R4-703-14/15: `idExterno` e `resultadoEnvio` são reservadas ao rastro do provedor (gravadas só pelo envio e pelo
+   * webhook). Na entrada são descartadas, com ou sem valor, e não chegam ao template. Use outra chave para referência
+   * de negócio, como `referencia`.
+   */
   @IsObject()
   payload: Record<string, unknown>;
 

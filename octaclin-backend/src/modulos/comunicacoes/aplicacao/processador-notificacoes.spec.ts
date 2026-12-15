@@ -204,6 +204,98 @@ describe('ProcessadorNotificacoes', () => {
     expect(mensagem.status).toBe('cancelado');
     expect(mensagem.erro).toBe('politica_alterada');
   });
+  describe('R4-703-10: o job na primeira execução não reivindica falha sem autorização explícita', () => {
+    const preparar = (status: 'pendente' | 'falhou', reenvioExplicito?: boolean) => {
+      const email = { enviar: jest.fn(async () => ({ id: 'envio-1' })) };
+      const criado = criarProcessador(email);
+      criado.mensagem.status = status;
+      (criado.mensagem as Record<string, unknown>).reenvioExplicito = reenvioExplicito;
+      // UPDATE condicional sintético: aplica igualdade e `In` no estado gravado, como o banco.
+      criado.repositorioMensagens.update.mockImplementation((async (where: Record<string, unknown>) => {
+        const linha = criado.mensagem as Record<string, unknown>;
+        const confere = Object.entries(where).every(([campo, valor]) => {
+          const operador = valor as { _type?: string; _value?: unknown[] } | undefined;
+          if (operador && typeof operador === 'object' && operador._type === 'in') return (operador._value ?? []).includes(linha[campo]);
+          if (operador && typeof operador === 'object' && operador._type === 'isNull') return linha[campo] == null;
+          // Raw do payload: espelha `payload -> 'chave' IS NULL`, verdadeiro só com a chave ausente (JSON null é rastro);
+          // o SQL real é provado no PostgreSQL.
+          if (operador && typeof operador === 'object' && operador._type === 'raw' && campo === 'payload') {
+            const payload = (linha.payload ?? {}) as Record<string, unknown>;
+            return !Object.prototype.hasOwnProperty.call(payload, 'resultadoEnvio') && !Object.prototype.hasOwnProperty.call(payload, 'idExterno');
+          }
+          return linha[campo] === valor;
+        });
+        return { affected: confere ? 1 : 0 };
+      }) as never);
+      return { ...criado, email };
+    };
+    const job = (attemptsMade: number) => ({ data: { tenantId: 'tenant-1', mensagemId: 'mensagem-1' }, attemptsMade }) as never;
+
+    it('falhou com tentativa externa, sem reenvio explícito e attemptsMade 0 (recuperação despachada ou retry tardio): não sai', async () => {
+      const { processador, email, mensagem } = preparar('falhou');
+      mensagem.tentativaExternaEm = new Date('2026-12-15T10:00:00.000Z');
+      await processador.process(job(0));
+      expect(email.enviar).not.toHaveBeenCalled();
+      expect(mensagem.status).toBe('falhou');
+    });
+
+    it('falhou com reenvio explícito e attemptsMade 0: sai (retomada autorizada)', async () => {
+      const { processador, email } = preparar('falhou', true);
+      await processador.process(job(0));
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    it('falhou com attemptsMade 1: nova tentativa do próprio job continua reivindicando', async () => {
+      const { processador, email } = preparar('falhou');
+      await processador.process(job(1));
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    it('R4-703-12: falhou sem tentativa externa (falha anterior ao provedor) e attemptsMade 0: sai', async () => {
+      const { processador, email } = preparar('falhou');
+      await processador.process(job(0));
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    for (const [descricao, evidencia] of [
+      ['enviado_em', { enviadoEm: new Date('2026-01-10T10:00:00.000Z') }],
+      ['status de entrega do provedor', { statusEntregaWhatsapp: 'failed' }],
+      ['id externo no resultado do envio', { payload: { destino: 'paciente@example.com', resultadoEnvio: { idExterno: 'wamid.sintetico' } } }],
+      ['id externo no payload', { payload: { destino: 'paciente@example.com', idExterno: 'wamid.sintetico' } }],
+      // R4-703-14: linha já gravada com a chave em JSON null segue a política conservadora do PostgreSQL.
+      ['resultadoEnvio gravado como JSON null', { payload: { destino: 'paciente@example.com', resultadoEnvio: null } }],
+      ['idExterno gravado como JSON null', { payload: { destino: 'paciente@example.com', idExterno: null } }]
+    ] as const) {
+      it(`R4-703-13: falhou legado sem marca, mas com ${descricao}, não sai sem autorização`, async () => {
+        const { processador, email, mensagem } = preparar('falhou');
+        Object.assign(mensagem, evidencia);
+        await processador.process(job(0));
+        expect(email.enviar).not.toHaveBeenCalled();
+        expect(mensagem.status).toBe('falhou');
+      });
+    }
+
+    it('R4-703-12: fallback direto da outbox falha antes do provedor; o job novo, com o Redis de volta, continua', async () => {
+      const { processador, email, mensagem, gerenciador } = preparar('pendente');
+      const repositorioCanais = gerenciador.getRepository(CanalNotificacaoOrm as never) as { findOneByOrFail: jest.Mock };
+      repositorioCanais.findOneByOrFail.mockRejectedValueOnce(new Error('banco sintetico indisponivel'));
+      // Rodada 1: Redis fora, a outbox processa direto e a falha acontece antes do adaptador.
+      await processador.processarMensagem('tenant-1', mensagem.id, { propagarErro: false });
+      expect(mensagem.status).toBe('falhou');
+      expect(mensagem.tentativaExternaEm).toBeUndefined();
+      expect(email.enviar).not.toHaveBeenCalled();
+      // Rodada 2: Redis de volta, a outbox publica um job novo (attemptsMade 0) para o mesmo id.
+      await processador.process(job(0));
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+    });
+
+    it('pendente com attemptsMade 0: sai normalmente', async () => {
+      const { processador, email } = preparar('pendente');
+      await processador.process(job(0));
+      expect(email.enviar).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('deve persistir falha e nao propagar erro quando solicitado', async () => {
     const erro = new Error('SMTP indisponivel');
     const { processador, mensagem, repositorioMensagens } = criarProcessador({

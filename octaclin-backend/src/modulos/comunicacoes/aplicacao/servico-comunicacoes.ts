@@ -34,8 +34,9 @@ import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.o
 import { aplicarConteudoMensagem, comPayloadCompleto, lerPayloadMensagem } from './cripto-conteudo-mensagem';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
-import { avisoConsultaVigente, lerAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
-import { ultimaSaidaAvisoConsulta } from './saida-aviso-consulta';
+import { avisoConsultaVigente, lerAvisoConsulta, TipoAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
+import { ultimaSaidaAvisoConsulta, ultimaSaidaDeOutroAvisoConsulta } from './saida-aviso-consulta';
+import { semRastroDeProvedor } from './evidencia-provedor';
 import {
   instalarTemplatesIniciaisNoTenant,
   TEMPLATES_INICIAIS_EMAIL,
@@ -89,6 +90,38 @@ type OpcoesEscopoFicha = { exigirFichaAceitaEscrita?: boolean; reenvioExplicito?
 
 /** R4-691-40: sinal interno de `dispararAvisoAgenda`; nunca sai do serviço. */
 class FichaIndisponivelParaAviso extends Error {}
+
+/** R4-703-08: prazo da espera pelo Redis enquanto a linha da mensagem está travada. */
+export const PRAZO_RECUPERACAO_FILA_MS = 5000;
+const MENSAGEM_FILA_SEM_RESPOSTA = 'Fila indisponível; reprocesse para tentar de novo.';
+
+/**
+ * R4-703-10: além de rejeitar no prazo, entrega à operação um `conferirPrazo` que lança depois da expiração. A
+ * operação o chama depois de cada leitura e antes de cada escrita, então nada novo sai depois do rollback.
+ */
+async function comPrazo<T>(
+  operacao: (conferirPrazo: () => void) => Promise<T>, prazoMs: number, mensagem: string
+): Promise<T> {
+  let temporizador: ReturnType<typeof setTimeout> | undefined;
+  let expirado = false;
+  const conferirPrazo = () => {
+    if (expirado) throw new Error(mensagem);
+  };
+  const expirou = new Promise<never>((_, rejeitar) => {
+    temporizador = setTimeout(() => {
+      expirado = true;
+      rejeitar(new Error(mensagem));
+    }, prazoMs);
+  });
+  const emCurso = operacao(conferirPrazo);
+  // A operação abandonada pode rejeitar depois do prazo; o erro dela já foi substituído pelo do prazo.
+  emCurso.catch(() => undefined);
+  try {
+    return await Promise.race([emCurso, expirou]);
+  } finally {
+    clearTimeout(temporizador);
+  }
+}
 
 @Injectable()
 export class ServicoComunicacoes {
@@ -847,7 +880,8 @@ export class ServicoComunicacoes {
       chaveAvisoLogico: marcaAviso ? this.criptografia.gerarChaveAvisoConsulta(tenantId, marcaAviso) : null,
       reenvioExplicito
     });
-    aplicarConteudoMensagem(novaMensagem, payload, this.criptografia);
+    // R4-703-14: rastro do provedor só nasce do envio; na entrada, essas chaves (até em JSON null) bloqueariam a retomada.
+    aplicarConteudoMensagem(novaMensagem, semRastroDeProvedor(payload), this.criptografia);
     const mensagemCriada = await repositorioMensagens.save(novaMensagem);
 
     const repositorioOutbox = gerenciador.getRepository(OutboxEventoOrm);
@@ -1079,6 +1113,29 @@ export class ServicoComunicacoes {
   }
 
   /**
+   * R4-703-04: âncora da ocorrência do primeiro aviso de uma consulta num canal: id da última saída (entrega ou
+   * tentativa externa) de outro aviso lógico. A agenda a usa na chave de idempotência do primeiro aviso, para que
+   * a volta a um conteúdo já enviado (A → B → A) ganhe uma mensagem nova, e operações concorrentes da mesma volta
+   * peçam a mesma. Devolve só o id; nada do conteúdo.
+   */
+  async ancoraOcorrenciaAvisoConsulta(
+    tenantId: string,
+    aviso: { consultaId: string; canalId: string; tipo: TipoAvisoConsulta; versao: string }
+  ): Promise<string | undefined> {
+    return this.executorTenant.executar(tenantId, (gerenciador) => ultimaSaidaDeOutroAvisoConsulta(
+      gerenciador.getRepository(MensagemNotificacaoOrm),
+      {
+        tenantId,
+        consultaId: aviso.consultaId,
+        canalId: aviso.canalId,
+        chaveAvisoLogico: this.criptografia.gerarChaveAvisoConsulta(tenantId, {
+          consultaId: aviso.consultaId, tipo: aviso.tipo, versao: aviso.versao
+        })
+      }
+    ));
+  }
+
+  /**
    * R4-691-39 (rodadas 22-23) / R4-691-48: saída do mesmo aviso lógico, sem depender da cadeia de substitutos.
    * Lê a última mensagem da consulta no canal da mensagem de referência que saiu (enviada) ou pode ter saído
    * (tentativa externa) pelas colunas indexadas e compara a chave cega (consulta, tipo e versão), com o mesmo
@@ -1188,13 +1245,48 @@ export class ServicoComunicacoes {
     return 'retomada';
   }
 
+  /**
+   * R4-703-05: recupera o job de uma mensagem ainda `pendente` pelo mesmo id (a outbox pode ter esgotado as
+   * tentativas sem enfileirar), sem autorizar reenvio: `reenvioExplicito` não muda, e o worker continua aplicando a
+   * deduplicação lógica do aviso automático (outro id do mesmo aviso já entregue suprime esta mensagem). O estado é
+   * lido com a linha travada e o job é retomado dentro da mesma transação: o worker não reivindica a mensagem no
+   * meio, então só um job de mensagem que continua `pendente` volta à fila (nunca uma falha, que exigiria reenvio
+   * explícito). `em_envio`: o worker está com ela; `indisponivel`: ela saiu, falhou ou foi suprimida.
+   */
+  /** R4-703-10: só a prova com Redis real encurta o prazo; em produção vale `PRAZO_RECUPERACAO_FILA_MS`. */
+  protected prazoRecuperacaoFilaMs?: number;
+
+  async recuperarEventoNotificacao(tenantId: string, mensagemId: string): Promise<ResultadoRetomadaNotificacao> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const atual = await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({
+        select: { id: true, status: true },
+        where: { id: mensagemId, tenantId },
+        lock: { mode: 'pessimistic_write' }
+      });
+      if (atual?.status === 'processando') return 'em_envio';
+      if (atual?.status !== 'pendente') return 'indisponivel';
+      // R4-703-08: a espera pelo Redis acontece com a linha travada; um Redis que não responde não pode segurar o
+      // lock e a conexão. No prazo, a transação termina em erro fixo (rollback libera o lock) e a agenda grava a
+      // falha reprocessável. R4-703-10: depois do prazo, nenhuma leitura tardia do Redis leva a `add` ou `retry`;
+      // um comando já em voo só retoma o job, e o worker não reivindica `falhou` sem autorização na primeira
+      // execução (o UPDATE condicional decide no banco).
+      await comPrazo(
+        (conferirPrazo) => this.enfileirarNotificacao(tenantId, mensagemId, true, conferirPrazo),
+        this.prazoRecuperacaoFilaMs ?? PRAZO_RECUPERACAO_FILA_MS,
+        MENSAGEM_FILA_SEM_RESPOSTA
+      );
+      return 'retomada';
+    });
+  }
 
   /**
    * R4-691-34: só retorna quando um estado conhecido prova que o job está na fila (ou foi retomado por outra
    * chamada). A ausência no meio da operação volta ao `add`; se a corrida persistir, lança erro em vez de
    * sucesso falso, e a mensagem continua reprocessável.
    */
-  private async enfileirarNotificacao(tenantId: string, mensagemId: string, retomarEncerrado: boolean) {
+  private async enfileirarNotificacao(
+    tenantId: string, mensagemId: string, retomarEncerrado: boolean, conferirPrazo: () => void = () => undefined
+  ) {
     if (!redisConfigurado()) return;
 
     const jobId = `mensagem-${mensagemId}`;
@@ -1202,7 +1294,9 @@ export class ServicoComunicacoes {
     let ultimoErro: unknown;
     for (let volta = 0; volta <= LIMITE_VOLTAS_PUBLICACAO; volta++) {
       const job = await this.filaNotificacoes.getJob(jobId);
+      conferirPrazo();
       const estado = job ? await job.getState() : 'unknown';
+      conferirPrazo();
 
       if (estado === 'unknown') {
         if (volta === LIMITE_VOLTAS_PUBLICACAO) break;
@@ -1226,11 +1320,14 @@ export class ServicoComunicacoes {
       if (!retomarEncerrado) return;
 
       try {
+        conferirPrazo();
         await job.retry(estado, { resetAttemptsMade: true, resetAttemptsStarted: true });
         return;
       } catch (erro) {
         // Ainda no mesmo estado final: a falha é real. Outro estado é reconferido na próxima volta.
-        if ((await job.getState()) === estado) throw erro;
+        const estadoAtual = await job.getState();
+        conferirPrazo();
+        if (estadoAtual === estado) throw erro;
         ultimoErro = erro;
       }
     }

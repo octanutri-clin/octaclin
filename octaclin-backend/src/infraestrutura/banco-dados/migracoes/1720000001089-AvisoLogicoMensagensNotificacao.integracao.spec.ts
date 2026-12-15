@@ -4,6 +4,9 @@ import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { AvisoLogicoMensagensNotificacao1720000001089 } from './1720000001089-AvisoLogicoMensagensNotificacao';
+import { SQL_ULTIMA_SAIDA_DE_OUTRO_AVISO } from '../../../modulos/comunicacoes/aplicacao/saida-aviso-consulta';
+import { SEM_EVIDENCIA_DE_PROVEDOR } from '../../../modulos/comunicacoes/aplicacao/evidencia-provedor';
+import { MensagemNotificacaoOrm } from '../../../modulos/comunicacoes/infraestrutura/mensagem-notificacao.orm';
 
 // Somente PostgreSQL 15 descartável, credenciais e dados sintéticos; nenhuma URL externa.
 const suite = process.env.RLS_TESTCONTAINERS === 'true' ? describe : describe.skip;
@@ -129,6 +132,133 @@ suite('1089 identidade indexada do aviso de consulta em PostgreSQL/RLS descartá
       await outroRuntime.query('rollback').catch(() => undefined);
       await outroRuntime.end();
     }
+  });
+
+  describe('R4-703-04/06/09: âncora da ocorrência (SQL real do helper)', () => {
+    const ancora = async (tenantId: string, consultaId: string, canalId: string, chaveAtual: string, cliente = runtime) =>
+      (await cliente.query(SQL_ULTIMA_SAIDA_DE_OUTRO_AVISO, [tenantId, consultaId, canalId, chaveAtual])).rows[0]?.id as string | undefined;
+    const inserir = (linhas: Array<{ id: string; status: string; chave: string | null; tentativa?: string | null; enviado?: string | null; criado: string; consulta?: string; canal?: string }>, consultaId: string) =>
+      Promise.all(linhas.map((l) => runtime.query(`insert into mensagens_notificacao(id,tenant_id,canal_id,status,aviso_consulta_id,chave_aviso_logico,tentativa_externa_em,enviado_em,criado_em)
+        values($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9::timestamptz)`,
+        [l.id, tenantA, l.canal ?? canal, l.status, l.consulta ?? consultaId, l.chave, l.tentativa ?? null, l.enviado ?? null, l.criado])));
+
+    it('B continua âncora atrás de 450 saídas mais recentemente criadas do aviso atual', async () => {
+      const consultaLonga = randomUUID(), b1 = randomUUID();
+      await inserir([{ id: b1, status: 'enviado', chave: 'chave-b', enviado: '2026-07-20T23:00:00Z', criado: '2026-07-20T00:00:00Z' }], consultaLonga);
+      await runtime.query(`insert into mensagens_notificacao(id,tenant_id,canal_id,status,aviso_consulta_id,chave_aviso_logico,enviado_em,criado_em)
+        select gen_random_uuid(), $1, $2, 'enviado', $3, 'chave-a', timestamptz '2026-07-20 12:00:00+00' + (n || ' seconds')::interval,
+               timestamptz '2026-07-20 01:00:00+00' + (n || ' seconds')::interval
+        from generate_series(1, 450) n`, [tenantA, canal, consultaLonga]);
+      await expect(ancora(tenantA, consultaLonga, canal, 'chave-a')).resolves.toBe(b1);
+    });
+
+    it('compara tentativa e entrega com precisão de microssegundos no mesmo milissegundo', async () => {
+      const consultaMicro = randomUUID(), tentativa = randomUUID(), entrega = randomUUID();
+      // A entrega foi criada depois, mas a tentativa saiu 998 µs mais tarde dentro do mesmo milissegundo.
+      await inserir([
+        { id: tentativa, status: 'falhou', chave: 'chave-b', tentativa: '2026-07-20T12:00:00.000999Z', criado: '2026-07-20T10:00:00Z' },
+        { id: entrega, status: 'enviado', chave: 'chave-c', enviado: '2026-07-20T12:00:00.000001Z', criado: '2026-07-20T11:00:00Z' }
+      ], consultaMicro);
+      await expect(ancora(tenantA, consultaMicro, canal, 'chave-a')).resolves.toBe(tentativa);
+    });
+
+    it('empate exato na data efetiva: vence a criação mais recente e, depois, o maior id', async () => {
+      const consultaEmpate = randomUUID();
+      const [menor, maior] = [randomUUID(), randomUUID()].sort();
+      const recente = randomUUID();
+      await inserir([
+        { id: menor, status: 'enviado', chave: 'chave-b', enviado: '2026-07-20T12:00:00.000500Z', criado: '2026-07-20T10:00:00Z' },
+        { id: maior, status: 'enviado', chave: 'chave-c', enviado: '2026-07-20T12:00:00.000500Z', criado: '2026-07-20T10:00:00Z' }
+      ], consultaEmpate);
+      await expect(ancora(tenantA, consultaEmpate, canal, 'chave-a')).resolves.toBe(maior);
+      await inserir([{ id: recente, status: 'falhou', chave: 'chave-d', tentativa: '2026-07-20T12:00:00.000500Z', criado: '2026-07-20T10:30:00Z' }], consultaEmpate);
+      await expect(ancora(tenantA, consultaEmpate, canal, 'chave-a')).resolves.toBe(recente);
+    });
+
+    it('a tentativa vale pela tentativa, mesmo com entrega registrada depois', async () => {
+      const consultaT = randomUUID(), b1 = randomUUID(), c1 = randomUUID();
+      await inserir([
+        { id: b1, status: 'enviado', chave: 'chave-b', tentativa: '2026-07-20T12:05:00Z', enviado: '2026-07-20T12:50:00Z', criado: '2026-07-20T10:00:00Z' },
+        { id: c1, status: 'enviado', chave: 'chave-c', enviado: '2026-07-20T12:06:00Z', criado: '2026-07-20T09:00:00Z' }
+      ], consultaT);
+      await expect(ancora(tenantA, consultaT, canal, 'chave-a')).resolves.toBe(c1);
+    });
+
+    it('legado sem chave conta como outro aviso; pendente sem tentativa, outro canal e o próprio aviso não contam', async () => {
+      const consultaL = randomUUID(), legadoSemChave = randomUUID();
+      await inserir([
+        { id: legadoSemChave, status: 'enviado', chave: null, enviado: '2026-07-20T12:00:00Z', criado: '2026-07-20T10:00:00Z' },
+        { id: randomUUID(), status: 'pendente', chave: 'chave-b', criado: '2026-07-20T13:00:00Z' },
+        { id: randomUUID(), status: 'enviado', chave: 'chave-b', enviado: '2026-07-20T14:00:00Z', criado: '2026-07-20T13:00:00Z', canal: randomUUID() },
+        { id: randomUUID(), status: 'enviado', chave: 'chave-a', enviado: '2026-07-20T15:00:00Z', criado: '2026-07-20T13:00:00Z' }
+      ], consultaL);
+      await expect(ancora(tenantA, consultaL, canal, 'chave-a')).resolves.toBe(legadoSemChave);
+    });
+
+    it('RLS: o runtime de outro tenant não vê a âncora, nem forjando o tenant no filtro', async () => {
+      const consultaR = randomUUID(), b1 = randomUUID();
+      await inserir([{ id: b1, status: 'enviado', chave: 'chave-b', enviado: '2026-07-20T12:00:00Z', criado: '2026-07-20T10:00:00Z' }], consultaR);
+      const runtimeB = await runtimeDoTenant(tenantB);
+      try {
+        await expect(ancora(tenantA, consultaR, canal, 'chave-a', runtimeB)).resolves.toBeUndefined();
+      } finally {
+        await runtimeB.end();
+      }
+    });
+
+    it('usa o índice parcial do aviso, sem seq scan', async () => {
+      const plano = (await runtime.query(`explain (format json) ${SQL_ULTIMA_SAIDA_DE_OUTRO_AVISO}`, [tenantA, consulta, canal, 'chave-a'])).rows[0]['QUERY PLAN'];
+      expect(JSON.stringify(plano)).toContain('ix_mensagens_notificacao_aviso_consulta');
+      expect(JSON.stringify(plano)).not.toContain('Seq Scan');
+    });
+  });
+
+  describe('R4-703-12/13/14: reivindicação de falha sem evidência de provedor (UPDATE real do worker, ORM e RLS)', () => {
+    let ds: DataSource;
+    beforeAll(async () => {
+      // Coluna do webhook (existe no schema real; o schema mínimo desta suíte não a tinha).
+      await owner.query('alter table mensagens_notificacao add column if not exists status_entrega_whatsapp varchar(20)');
+      ds = new DataSource({ type: 'postgres', ...conn, username: 'app_runtime', password: 'runtime-synthetic', entities: [MensagemNotificacaoOrm], synchronize: false, logging: false });
+      await ds.initialize();
+    });
+    afterAll(async () => { await ds?.destroy(); });
+
+    async function reivindicar(tenantDaSessao: string, tenantFiltro: string, id: string): Promise<number> {
+      const q = ds.createQueryRunner();
+      try {
+        await q.startTransaction();
+        await q.query("select set_config('app.tenant_id',$1,true)", [tenantDaSessao]);
+        const resultado = await q.manager.getRepository(MensagemNotificacaoOrm).update(
+          { id, tenantId: tenantFiltro, status: 'falhou', ...SEM_EVIDENCIA_DE_PROVEDOR }, { status: 'processando' }
+        );
+        await q.rollbackTransaction();
+        return resultado.affected ?? 0;
+      } finally { await q.release(); }
+    }
+
+    it('só a falha sem marca e sem rastro do provedor é reivindicada; outro tenant não', async () => {
+      const casos: Array<[string, string, boolean]> = [
+        ['sem rastro', `null, null, null, '{}'`, true],
+        ['marca de tentativa', `now(), null, null, '{}'`, false],
+        ['enviado_em', `null, now(), null, '{}'`, false],
+        ['status de entrega', `null, null, 'failed', '{}'`, false],
+        ['resultadoEnvio', `null, null, null, '{"resultadoEnvio":{"idExterno":"wamid.sintetico"}}'`, false],
+        ['idExterno', `null, null, null, '{"idExterno":"wamid.sintetico"}'`, false],
+        // R4-703-14: linha já gravada com a chave em JSON null fica conservadora (a entrada nova não grava essas chaves).
+        ['resultadoEnvio JSON null', `null, null, null, '{"resultadoEnvio":null}'`, false],
+        ['idExterno JSON null', `null, null, null, '{"idExterno":null}'`, false],
+        ['outra chave em JSON null', `null, null, null, '{"destino":null}'`, true]
+      ];
+      for (const [descricao, valores, esperado] of casos) {
+        const id = randomUUID();
+        await owner.query(`insert into mensagens_notificacao(id,tenant_id,canal_id,status,tentativa_externa_em,enviado_em,status_entrega_whatsapp,payload)
+          values($1,$2,$3,'falhou',${valores})`, [id, tenantA, canal]);
+        expect([descricao, await reivindicar(tenantA, tenantA, id)]).toEqual([descricao, esperado ? 1 : 0]);
+      }
+      const alheia = randomUUID();
+      await owner.query(`insert into mensagens_notificacao(id,tenant_id,canal_id,status) values($1,$2,$3,'falhou')`, [alheia, tenantB, canal]);
+      expect(await reivindicar(tenantA, tenantB, alheia)).toBe(0);
+    });
   });
 
   it('rollback falha fechado depois de uso; antes do uso remove só o aditivo e o up volta', async () => {

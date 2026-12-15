@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { QueryFailedError, FindOperator, Not } from 'typeorm';
-import { ServicoComunicacoes } from './servico-comunicacoes';
+import { PRAZO_RECUPERACAO_FILA_MS, ServicoComunicacoes } from './servico-comunicacoes';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
@@ -613,6 +613,114 @@ describe('ServicoComunicacoes', () => {
       fila.getJob.mockResolvedValue(job);
       await expect(servico.retomarEventoNotificacao('tenant-1', 'mensagem-1')).rejects.toThrow('redis indisponivel');
       expect(fila.add).not.toHaveBeenCalled();
+    });
+
+    describe('R4-703-05: recuperar o pendente não autoriza reenvio', () => {
+      for (const estado of ['failed', 'completed']) {
+        it(`pendente com job retido em ${estado} volta à fila pelo mesmo id, sem marcar reenvio explícito`, async () => {
+          const { servico, fila, repositorios } = comRedis();
+          const job = jobNoEstado(estado);
+          fila.getJob.mockResolvedValue(job);
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+          await expect(servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe('retomada');
+          expect(job.retry).toHaveBeenCalledWith(estado, { resetAttemptsMade: true, resetAttemptsStarted: true });
+          // O worker continua tratando o envio como automático (deduplicação lógica do aviso).
+          expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+          expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+        });
+      }
+
+      it('lê o estado com a linha travada (o worker não reivindica no meio) e só no tenant', async () => {
+        const { servico, fila, repositorios } = comRedis();
+        fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+        (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+        await servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1');
+        expect(repositorios.mensagem.findOne).toHaveBeenCalledWith(expect.objectContaining({
+          where: { id: 'mensagem-1', tenantId: 'tenant-1' },
+          lock: { mode: 'pessimistic_write' }
+        }));
+      });
+
+      for (const [status, esperado] of [['falhou', 'indisponivel'], ['enviado', 'indisponivel'], ['cancelado', 'indisponivel'], ['processando', 'em_envio']] as const) {
+        it(`mensagem ${status}: não mexe na fila e devolve ${esperado}`, async () => {
+          const { servico, fila, repositorios } = comRedis();
+          const job = jobNoEstado('completed');
+          fila.getJob.mockResolvedValue(job);
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status });
+          await expect(servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe(esperado);
+          expect(fila.getJob).not.toHaveBeenCalled();
+          expect(job.retry).not.toHaveBeenCalled();
+          expect(repositorios.mensagem.update).not.toHaveBeenCalled();
+        });
+      }
+
+      it('R4-703-08: Redis que não responde não segura a linha travada: a transação termina em erro fixo no prazo', async () => {
+        jest.useFakeTimers();
+        try {
+          const { servico, fila, repositorios } = comRedis();
+          fila.getJob.mockImplementation(() => new Promise(() => undefined));
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+          const resultado = servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1');
+          const conferido = expect(resultado).rejects.toThrow('Fila indisponível; reprocesse para tentar de novo.');
+          await jest.advanceTimersByTimeAsync(PRAZO_RECUPERACAO_FILA_MS);
+          await conferido;
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('R4-703-10: leitura do Redis que volta depois do prazo não emite retry nem add', async () => {
+        jest.useFakeTimers();
+        try {
+          const { servico, fila, repositorios } = comRedis();
+          let liberarEstado: (estado: string) => void = () => undefined;
+          const job = { getState: jest.fn(() => new Promise<string>((resolver) => { liberarEstado = resolver; })), retry: jest.fn(async () => undefined) };
+          fila.getJob.mockResolvedValue(job);
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+          const resultado = servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1');
+          const conferido = expect(resultado).rejects.toThrow('Fila indisponível; reprocesse para tentar de novo.');
+          await jest.advanceTimersByTimeAsync(PRAZO_RECUPERACAO_FILA_MS);
+          await conferido;
+          // Depois do rollback o worker grava `falhou`; só então o Redis responde.
+          liberarEstado('failed');
+          await jest.advanceTimersByTimeAsync(1);
+          expect(job.retry).not.toHaveBeenCalled();
+          expect(fila.add).not.toHaveBeenCalled();
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('R4-703-10: getJob que volta depois do prazo com job ausente não faz add', async () => {
+        jest.useFakeTimers();
+        try {
+          const { servico, fila, repositorios } = comRedis();
+          let liberarJob: (job: unknown) => void = () => undefined;
+          fila.getJob.mockImplementation(() => new Promise((resolver) => { liberarJob = resolver; }));
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+          const conferido = expect(servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1')).rejects.toThrow('Fila indisponível');
+          await jest.advanceTimersByTimeAsync(PRAZO_RECUPERACAO_FILA_MS);
+          await conferido;
+          liberarJob(undefined);
+          await jest.advanceTimersByTimeAsync(1);
+          expect(fila.add).not.toHaveBeenCalled();
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('R4-703-08: dentro do prazo a recuperação segue normal e não deixa timer pendente', async () => {
+        jest.useFakeTimers();
+        try {
+          const { servico, fila, repositorios } = comRedis();
+          fila.getJob.mockResolvedValue(jobNoEstado('failed'));
+          (repositorios.mensagem.findOne as jest.Mock).mockResolvedValueOnce({ id: 'mensagem-1', tenantId: 'tenant-1', status: 'pendente' });
+          await expect(servico.recuperarEventoNotificacao('tenant-1', 'mensagem-1')).resolves.toBe('retomada');
+          expect(jest.getTimerCount()).toBe(0);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
     });
 
     it('corrida que não se resolve em poucas voltas termina em erro, sem sucesso falso', async () => {
@@ -1392,6 +1500,34 @@ describe('ServicoComunicacoes - conteudo fora do payload em claro', () => {
     expect(JSON.stringify(gravada.payload)).not.toContain('Ana Souza');
     expect(JSON.stringify(gravada.payload)).not.toContain('compareceu');
     expect(Buffer.isBuffer(gravada.conteudoCriptografado)).toBe(true);
+  });
+
+  it('R4-703-14: chaves reservadas de rastro do provedor no payload do disparo não são gravadas, nem como JSON null', async () => {
+    const { servico, repositorios } = criarServico({
+      canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+      template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
+      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+    });
+
+    await servico.dispararMensagem('tenant-1', {
+      pacienteId: 'paciente-1',
+      canalId: 'canal-1',
+      templateId: 'template-1',
+      payload: { destino: 'ana@example.com', idExterno: null, resultadoEnvio: null }
+    }, usuarioColaborador);
+    await servico.dispararMensagem('tenant-1', {
+      pacienteId: 'paciente-1',
+      canalId: 'canal-1',
+      templateId: 'template-1',
+      payload: { destino: 'ana@example.com', idExterno: 'wamid.sintetico', resultadoEnvio: { idExterno: 'wamid.sintetico' } }
+    }, usuarioColaborador);
+
+    for (const [gravada] of repositorios.mensagem.save.mock.calls) {
+      expect(gravada.payload).toEqual({ destino: 'ana@example.com' });
+      expect(gravada.payload).not.toHaveProperty('idExterno');
+      expect(gravada.payload).not.toHaveProperty('resultadoEnvio');
+    }
+    expect(repositorios.mensagem.save).toHaveBeenCalledTimes(2);
   });
 
   it('grava categoria administrativo por padrao quando o chamador nao informa', async () => {
