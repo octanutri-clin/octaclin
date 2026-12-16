@@ -245,16 +245,23 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   e o numero e estritamente maior que o do resumo. Escrita que partiu sem
   vinculo adota o evento devolvido; se ja nao vale, grava falha reprocessavel
   ("evento desatualizado"), sem rebaixar sucesso ou falha mais novos. A
-  recuperacao do POST por 409 so vale como escrita se o evento tem exatamente o
-  intervalo pedido; senao conta como evento nao confirmado. A adocao pela
+  recuperacao do POST por 409 so vale como escrita se o evento tem o intervalo,
+  o local, a descricao e o convidado pedidos; senao conta como evento nao
+  confirmado. Exclusao devolvida sem marcador e reconhecida pelo id
+  deterministico lido no calendario da chamada. A adocao pela
   importacao grava o link e transforma "evento ausente" em falha reprocessavel.
   Evento recuperado no 409 que esta cancelado no Google nao e sucesso: tem
   resultado proprio (`evento_google_cancelado`), nao reprocessavel; enquanto a
   consulta nao tem vinculo, nenhuma escrita automatica recria o evento nem
-  troca esse diagnostico por "evento ausente". O POST decide sob o lock
-  ficha -> consulta depois do token OAuth, como o PATCH; sem vinculo, so
-  confirmacao mais nova do provedor substitui a exclusao confirmada, e uma
-  remarcacao local concorrente nao a descarta. Consulta
+  troca esse diagnostico por "evento ausente". O POST (inclusive o da
+  criacao) decide sob o lock ficha -> consulta depois do token OAuth e da
+  releitura da ficha, como o PATCH: a decisao e a ultima espera antes do envio.
+  Sem vinculo, nenhum resultado de escrita sem vinculo substitui a exclusao
+  confirmada; a volta e a importacao adotar o evento ativo (falha
+  reprocessavel). Uma remarcacao local concorrente nao descarta a exclusao, e o
+  POST superado por ela deixa pendencia reprocessavel. POST ja enviado quando a
+  consulta e cancelada tem o evento vinculado cancelado por uma escrita de
+  cancelamento numerada, com as guardas de vinculo e ficha. Consulta
   legada (numero zero) ganha numero novo na correcao da adocao.
   O resumo e copiado no JSON legado (`notificacoes`/`payload`, sem numero) so
   para o codigo anterior em rollback; leitores usam somente a coluna quando ha

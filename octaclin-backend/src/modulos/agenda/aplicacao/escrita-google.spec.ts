@@ -2,15 +2,18 @@ import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import {
   alocarSeqEscritaGoogle,
   ERRO_EVENTO_GOOGLE_DESATUALIZADO,
+  ERRO_EVENTO_GOOGLE_PENDENTE,
   escritaGoogleVigente,
   eventoGoogleExcluido,
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
+  prepararCancelamentoDoEventoVinculado,
   reconhecerVinculoAdotadoGoogle,
   registrarResultadoGoogle,
   resumoGoogleDaConsulta
 } from './escrita-google';
 import type { ResultadoGoogleCalendar } from './servico-google-calendar';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 
 // Dados sintéticos. O "banco" é a própria entidade: o fake aplica o SQL explícito nela, como o registro faria.
 function consultaSintetica(sobrescrever: Partial<AgendaConsultaOrm> = {}): AgendaConsultaOrm {
@@ -454,12 +457,14 @@ describe('escrita-google (R4-709 v4)', () => {
       expect(gerenciador.query).not.toHaveBeenCalled();
     });
 
-    it('R4-709-38: controle — confirmação mais nova do provedor (número maior) vincula e substitui a exclusão', async () => {
+    it('R4-709-43 (v10): recuperação 409 ativa com número maior não substitui a exclusão confirmada', async () => {
       const consulta = excluida();
       const gerenciador = gerenciadorSobre(consulta);
       const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '4');
-      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso(), post)).toBe(true);
-      expect(consulta).toEqual(expect.objectContaining({ googleEventId: 'event-1', googleResumo: sucesso(), googleResumoSeq: '4' }));
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso(), post)).toBe(false);
+      expect(consulta.googleEventId).toBeUndefined();
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: cancelado, googleResumoSeq: '3' }));
+      expect(gerenciador.query).not.toHaveBeenCalled();
     });
 
     it('R4-709-39: exclusão confirmada por escrita mais antiga prevalece sobre "ausente" de remarcação local mais nova', async () => {
@@ -509,6 +514,110 @@ describe('escrita-google (R4-709 v4)', () => {
       const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
       expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, cancelado, post)).toBe(false);
       expect(consulta.googleResumo).toEqual(ausente);
+    });
+  });
+
+  describe('R4-709-43/44/47 (v10)', () => {
+    const cancelado: ResultadoGoogleCalendar = { sincronizado: false, motivo: 'evento_google_cancelado' };
+    const superada: ResultadoGoogleCalendar = { sincronizado: false, motivo: 'remarcacao_superada' };
+    const pendente = { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_PENDENTE };
+
+    it('R4-709-43: sem vínculo e com exclusão confirmada, nenhum sucesso de escrita sem vínculo vincula (nem com número maior)', async () => {
+      for (const seq of ['2', '4', '9']) {
+        const consulta = consultaSintetica({ googleResumo: { ...cancelado }, googleResumoSeq: '3', googleEscritaSeq: '9' } as Partial<AgendaConsultaOrm>);
+        const gerenciador = gerenciadorSobre(consulta);
+        const post = iniciarEscritaGoogle(consultaSintetica(), projetar, seq);
+        expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, { ...sucesso(), criadoAgora: true } as ResultadoGoogleCalendar, post)).toBe(false);
+        expect(consulta).toEqual(expect.objectContaining({ googleResumo: cancelado, googleResumoSeq: '3' }));
+        expect(consulta.googleEventId).toBeUndefined();
+      }
+    });
+
+    it('R4-709-44: POST superado por remarcação local (sem vínculo) deixa pendência reprocessável no lugar de "ausente"', async () => {
+      const consulta = remarcar(consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>), '18');
+      const gerenciador = gerenciadorSobre(consulta);
+      const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, superada, post)).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: pendente, googleResumoSeq: '3' }));
+      expect(consulta.googleEventId).toBeUndefined();
+    });
+
+    it('R4-709-44: pendência também substitui resumo vazio, no número do POST', async () => {
+      const consulta = remarcar(consultaSintetica({ googleResumoSeq: '0', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>), '18');
+      const gerenciador = gerenciadorSobre(consulta);
+      const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, superada, post)).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: pendente, googleResumoSeq: '2' }));
+    });
+
+    it('R4-709-44: controles — superada não grava com vínculo, cancelamento, exclusão, PATCH, falha vigente ou sucesso', async () => {
+      const casos: Array<[string, AgendaConsultaOrm, boolean]> = [
+        ['vinculada', vincular(remarcar(consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '3' } as Partial<AgendaConsultaOrm>), '18')), false],
+        ['cancelada', consultaSintetica({ status: 'cancelada', googleResumo: { ...ausente }, googleResumoSeq: '3' } as Partial<AgendaConsultaOrm>), false],
+        ['excluida', remarcar(consultaSintetica({ googleResumo: { ...cancelado }, googleResumoSeq: '3' } as Partial<AgendaConsultaOrm>), '18'), false],
+        ['falha', remarcar(consultaSintetica({ googleResumo: { ...falha }, googleResumoSeq: '3' } as Partial<AgendaConsultaOrm>), '18'), false],
+        ['patch', remarcar(consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '3' } as Partial<AgendaConsultaOrm>), '18'), true]
+      ];
+      for (const [nome, consulta, patch] of casos) {
+        const antes = { ...consulta.googleResumo };
+        const gerenciador = gerenciadorSobre(consulta);
+        const escrita = patch
+          ? iniciarEscritaGoogle(vincular(consultaSintetica()), projetar, '2')
+          : iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
+        expect([nome, await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, superada, escrita)]).toEqual([nome, false]);
+        expect([nome, consulta.googleResumo]).toEqual([nome, antes]);
+      }
+      const cancelamento = consultaSintetica({ status: 'cancelada', googleResumo: { ...ausente }, googleResumoSeq: '3' } as Partial<AgendaConsultaOrm>);
+      expect(await registrarResultadoGoogle(gerenciadorSobre(cancelamento), 'tenant-1', cancelamento, superada, iniciarCancelamentoGoogle(consultaSintetica(), '2'))).toBe(false);
+    });
+
+    it('R4-709-47: importação que adota evento ativo sobre a exclusão troca o aviso por falha reprocessável', async () => {
+      const consulta = vincular(consultaSintetica({ googleResumo: { ...cancelado }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>));
+      const gerenciador = gerenciadorSobre(consulta);
+      expect(await reconhecerVinculoAdotadoGoogle(gerenciador, 'tenant-1', consulta, { eventoAtivo: true })).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: desatualizado, googleResumoSeq: '3' }));
+    });
+
+    describe('R4-709-42: preparo do cancelamento do evento que um POST vinculou a consulta cancelada', () => {
+      function comLock(consulta: AgendaConsultaOrm, statusCicloVida = 'ACTIVE') {
+        const gerenciador = gerenciadorSobre(consulta) as unknown as Record<string, unknown>;
+        gerenciador.getRepository = (entidade: unknown) => ({
+          findOne: async () => (entidade === PacienteOrm ? (statusCicloVida === 'DELETED' ? null : { id: 'paciente-1', statusCicloVida }) : consulta)
+        });
+        return gerenciador as unknown as Parameters<typeof prepararCancelamentoDoEventoVinculado>[0];
+      }
+      const cancelada = () => vincular(consultaSintetica({ status: 'cancelada', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>));
+      const post = () => iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
+
+      it('consulta cancelada e vinculada ao evento do POST: escrita de cancelamento com número novo, alocado sob o lock', async () => {
+        const consulta = cancelada();
+        const escrita = await prepararCancelamentoDoEventoVinculado(comLock(consulta), 'tenant-1', 'consulta-1', sucesso(), post());
+        expect(escrita).toEqual(expect.objectContaining({ tipo: 'cancelamento', seq: '4', vinculoInicial: { calendarId: 'primary', eventId: 'event-1' } }));
+      });
+
+      it.each([
+        ['consulta não cancelada', () => vincular(consultaSintetica()), sucesso(), post()],
+        ['vínculo de outro evento', cancelada, sucesso('event-2'), post()],
+        ['resultado sem sincronização', cancelada, falha, post()],
+        ['escrita que partiu com vínculo (PATCH: o cancelamento já propaga o DELETE)', cancelada, sucesso(), iniciarEscritaGoogle(vincular(consultaSintetica()), projetar, '2')],
+        ['escrita de cancelamento', cancelada, sucesso(), iniciarCancelamentoGoogle(consultaSintetica(), '2')]
+      ] as const)('%s: nenhum cancelamento', async (_caso, montar, resultado, escrita) => {
+        const gerenciador = comLock(montar());
+        expect(await prepararCancelamentoDoEventoVinculado(gerenciador, 'tenant-1', 'consulta-1', resultado, escrita)).toBeUndefined();
+        // Sem número alocado: nenhuma escrita nova.
+        expect((gerenciador as unknown as { query: jest.Mock }).query).not.toHaveBeenCalled();
+      });
+
+      it('ficha eliminada: nenhum cancelamento', async () => {
+        expect(await prepararCancelamentoDoEventoVinculado(comLock(cancelada(), 'DELETED'), 'tenant-1', 'consulta-1', sucesso(), post())).toBeUndefined();
+      });
+    });
+
+    it('R4-709-47: adoção de evento cancelado mantém a exclusão', async () => {
+      const consulta = vincular(consultaSintetica({ googleResumo: { ...cancelado }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>));
+      const gerenciador = gerenciadorSobre(consulta);
+      expect(await reconhecerVinculoAdotadoGoogle(gerenciador, 'tenant-1', consulta)).toBe(false);
+      expect(consulta.googleResumo).toEqual(cancelado);
     });
   });
 });

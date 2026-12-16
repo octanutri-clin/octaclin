@@ -896,6 +896,28 @@ describe('ServicoOperacoes', () => {
       );
     });
 
+    it('R4-709-42: cancelamento durante o POST da central (já enviado) cancela no Google o evento vinculado', async () => {
+      const montado = criarServico();
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+        // O cancelamento local acontece com o POST em voo (sem evento vinculado para cancelar).
+        montado.consultas[0].status = 'cancelada';
+        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', criadoAgora: true };
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledTimes(1);
+      expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'primary', eventId: 'google-event-1' }));
+      expect(montado.consultas[0]).toEqual(expect.objectContaining({ googleEventId: 'google-event-1' }));
+    });
+
+    it('R4-709-42: controle — sem cancelamento, a central não cancela o evento criado', async () => {
+      const montado = criarServico();
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async () => (
+        { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', criadoAgora: true }
+      )) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+    });
+
     it('R4-691-08: consulta cancelada sem evento não cria, não atualiza nem cancela no Google', async () => {
       const montado = criarServico();
       montado.consultas[0].status = 'cancelada';

@@ -21,10 +21,12 @@ import {
   alocarSeqEscritaGoogle,
   decidirEscritaGoogle,
   DecisaoEscritaGoogle,
+  EscritaGoogle,
   ERRO_EVENTO_GOOGLE_CANCELADO,
   eventoGoogleExcluido,
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
+  prepararCancelamentoDoEventoVinculado,
   registrarResultadoGoogle,
   resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
@@ -1299,7 +1301,53 @@ export class ServicoOperacoes {
       if (!visivel) throw new NotFoundException(mensagemNaoEncontrada);
       return this.mapearFalhaGoogleSemGravar(visivel);
     }
-    return this.mapearFalhasGoogleCalendar(salvo)[0] ?? this.mapearFalhaGoogleSemGravar(salvo);
+    // R4-709-42: o POST já tinha saído quando a consulta foi cancelada; o evento vinculado é cancelado no Google.
+    const final = escrita.tipo === 'evento' && !escrita.vinculoInicial
+      ? await this.cancelarEventoVinculadoAposCancelamento(tenantId, consultaId, consulta.pacienteId, google, credenciais, escrita)
+      : undefined;
+    const consultaFinal = final ?? salvo;
+    return this.mapearFalhasGoogleCalendar(consultaFinal)[0] ?? this.mapearFalhaGoogleSemGravar(consultaFinal);
+  }
+
+  /**
+   * R4-709-42: como na Agenda, cancela no Google o evento que um POST já enviado vinculou a uma consulta cancelada no
+   * meio. A preparação (lock ficha → consulta, vínculo conferido e número alocado) é compartilhada; o DELETE decide o
+   * aviso pela ficha relida imediatamente antes do envio, e o resultado é registrado sob o mesmo lock.
+   */
+  private async cancelarEventoVinculadoAposCancelamento(
+    tenantId: string,
+    consultaId: string,
+    pacienteId: string,
+    google: ResultadoGoogleCalendar,
+    credenciais: CredenciaisGoogleCalendar | undefined,
+    escritaDoPost: EscritaGoogle
+  ): Promise<AgendaConsultaOrm | undefined> {
+    if (!google.sincronizado) return undefined;
+    const escrita = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      prepararCancelamentoDoEventoVinculado(gerenciador, tenantId, consultaId, google, escritaDoPost)
+    );
+    if (!escrita) return undefined;
+    const resultado = await this.googleCalendar.cancelarEvento({
+      calendarId: google.calendarId,
+      eventId: google.eventId,
+      credenciais,
+      decidirAvisoNoEnvio: async () => {
+        const estado = await this.executorTenant.executar(tenantId, (gerenciador) =>
+          lerEstadoFichaParaEfeitos(gerenciador, tenantId, pacienteId)
+        );
+        if (estado === 'indisponivel') return 'abortar';
+        return estado === 'aceita' ? 'notificar' : 'silencioso';
+      }
+    });
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+        finalidade: 'cancelamento',
+        ignorarFichaBloqueada: true
+      });
+      if (!atual) return undefined;
+      await registrarResultadoGoogle(gerenciador, tenantId, atual, resultado, escrita);
+      return atual;
+    });
   }
 
   private mapearFalhaGoogleSemGravar(consulta: AgendaConsultaOrm): FalhaComunicacaoOperacional {

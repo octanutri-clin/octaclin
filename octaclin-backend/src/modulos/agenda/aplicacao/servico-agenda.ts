@@ -67,6 +67,7 @@ import {
   EscritaGoogle,
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
+  prepararCancelamentoDoEventoVinculado,
   registrarResultadoGoogle,
   reconhecerVinculoAdotadoGoogle,
   resultadoGoogleSemVinculo,
@@ -427,6 +428,14 @@ export class ServicoAgenda {
     if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
       return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
     }
+    // R4-709-11/42: a criação é uma escrita como as outras (sem vínculo no início), montada antes do POST. Depois do
+    // token OAuth, sob o lock ficha → consulta, o POST só sai se a consulta continua sem vínculo, não cancelada e com
+    // o mesmo conteúdo; o resultado passa pela mesma precedência.
+    const escritaCriacao = iniciarEscritaGoogle(
+      contexto.consulta,
+      (atual) => this.conteudoEventoGoogle(atual),
+      contexto.seqEscritaGoogle as string
+    );
     const google = await this.googleCalendar.criarEvento({
       resumo: `Consulta OctaClin - ${contexto.pacienteNome}`,
       descricao: this.montarDescricaoEvento(contexto),
@@ -437,7 +446,8 @@ export class ServicoAgenda {
       emailConvidado: contexto.emailContato,
       consultaId: contexto.consulta.id,
       credenciais,
-      confirmarNoEnvio: () => this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
+      confirmarNoEnvio: () => this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId),
+      confirmarVigencia: this.decisaoEscritaGoogle(tenantId, contexto.consulta.id, escritaCriacao)
     });
     // CV-02a (R4-684-06, opção C): a ficha é relida antes de cada efeito externo. Se ela entrou em
     // eliminação durante a chamada ao Google, as notificações não saem e o evento recém-criado é removido.
@@ -461,13 +471,6 @@ export class ServicoAgenda {
           ? { email: { status: 'ignorado', motivo: 'consulta_encerrada' }, whatsapp: { status: 'ignorado', motivo: 'consulta_encerrada' } }
           : { email: enviadas.email, whatsapp: enviadas.whatsapp };
 
-    // R4-709-11: a criação é uma escrita como as outras (sem vínculo no início); o resultado passa pela mesma
-    // precedência e, se a consulta mudou durante o POST, o evento adotado vira falha reprocessável.
-    const escritaCriacao = iniciarEscritaGoogle(
-      contexto.consulta,
-      (atual) => this.conteudoEventoGoogle(atual),
-      contexto.seqEscritaGoogle as string
-    );
     const { consulta: consultaAtualizada, gravado } = await this.atualizarResultadoIntegracoes(
       tenantId, contexto.consulta.id, google, notificacoes,
       enviadas?.versao ?? versaoAvisoConsulta(contextoAtual?.consulta ?? contexto.consulta, 'agendamento'),
@@ -477,7 +480,41 @@ export class ServicoAgenda {
     // Resultado descartado porque a ficha entrou em eliminação durante as notificações: o id do evento
     // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
     if (!gravado) await this.compensarEventoGoogleCriado(tenantId, contexto.consulta, google, credenciais);
-    return this.mapearResposta(consultaAtualizada, contexto.pacienteNome, contexto.profissionalNome);
+    // R4-709-42: o POST saiu antes de um cancelamento concorrente (que não tinha evento para cancelar). O evento
+    // ficou vinculado à consulta cancelada e é cancelado no Google pelo fluxo de cancelamento.
+    const final = gravado ? await this.cancelarEventoVinculadoAposCancelamento(tenantId, consultaAtualizada, google, credenciais, escritaCriacao) : undefined;
+    return this.mapearResposta(final ?? consultaAtualizada, contexto.pacienteNome, contexto.profissionalNome);
+  }
+
+  /**
+   * R4-709-42: cancela no Google o evento que um POST (já enviado) vinculou a uma consulta cancelada no meio. Sob o
+   * lock ficha → consulta (finalidade de cancelamento), confere que a consulta está cancelada e vinculada ao evento
+   * deste resultado e aloca o número da escrita; o DELETE decide o aviso aos convidados pela ficha relida
+   * imediatamente antes do envio, como o cancelamento. Devolve a consulta gravada, ou `undefined` sem efeito.
+   */
+  private async cancelarEventoVinculadoAposCancelamento(
+    tenantId: string,
+    consulta: AgendaConsultaOrm,
+    google: ResultadoGoogleCalendar,
+    credenciais: CredenciaisGoogleCalendar | undefined,
+    escritaDoPost: EscritaGoogle
+  ): Promise<AgendaConsultaOrm | undefined> {
+    if (!google.sincronizado || consulta.status !== 'cancelada') return undefined;
+    const escrita = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      prepararCancelamentoDoEventoVinculado(gerenciador, tenantId, consulta.id, google, escritaDoPost)
+    );
+    if (!escrita) return undefined;
+    const resultado = await this.googleCalendar.cancelarEvento({
+      calendarId: google.calendarId,
+      eventId: google.eventId,
+      credenciais,
+      decidirAvisoNoEnvio: async () => {
+        const estado = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
+        if (estado === 'indisponivel') return 'abortar';
+        return estado === 'aceita' ? 'notificar' : 'silencioso';
+      }
+    });
+    return this.aplicarResultadoGoogle(tenantId, consulta.id, resultado, 'cancelamento', escrita);
   }
 
   /**
@@ -924,7 +961,11 @@ export class ServicoAgenda {
     );
     if (!gravado) await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
     if (!atualizada) throw new NotFoundException('Consulta nao encontrada.');
-    return this.mapearResposta(atualizada);
+    // R4-709-42: POST do reprocessamento já enviado quando a consulta foi cancelada: o evento vinculado é cancelado.
+    const final = gravado && escritaReprocessamento.tipo === 'evento'
+      ? await this.cancelarEventoVinculadoAposCancelamento(tenantId, atualizada, google, credenciais, escritaReprocessamento)
+      : undefined;
+    return this.mapearResposta(final ?? atualizada);
   }
 
   async remarcarConsulta(
@@ -973,7 +1014,8 @@ export class ServicoAgenda {
         htmlLink: googleEventHtmlLink
       });
       // R4-709-16: com o vínculo, "evento ausente" deixa de ser verdade; o conteúdo do evento não foi confirmado.
-      await reconhecerVinculoAdotadoGoogle(gerenciador, tenantId, consulta);
+      // R4-709-47: evento ativo adotado também desmente a exclusão (evento restaurado no Google).
+      await reconhecerVinculoAdotadoGoogle(gerenciador, tenantId, consulta, { eventoAtivo: finalidade === 'escrita' });
       return true;
     });
   }

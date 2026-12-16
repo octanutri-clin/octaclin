@@ -41,6 +41,12 @@ export interface EscritaGoogle<P = unknown> {
 export const ERRO_EVENTO_GOOGLE_DESATUALIZADO = 'Evento do Google desatualizado; reprocesse para atualizar.';
 
 /**
+ * R4-709-44: erro fixo da criação que ficou pendente porque a consulta mudou antes do POST (sem evento no Google).
+ * Reprocessável: o próximo reprocessamento cria o evento com o conteúdo vigente.
+ */
+export const ERRO_EVENTO_GOOGLE_PENDENTE = 'Evento do Google pendente; reprocesse para criar.';
+
+/**
  * R4-709-29: orientação fixa do evento da consulta que já está cancelado no Google (não reprocessável; o OctaClin não
  * recria nem restaura o evento por conta própria).
  */
@@ -157,6 +163,29 @@ export async function decidirEscritaGoogle(
   return escritaGoogleVigente(consulta, escrita) ? 'vigente' : 'superada';
 }
 
+/**
+ * R4-709-42: prepara, sob o lock ficha → consulta (finalidade de cancelamento), o cancelamento no Google do evento que
+ * um POST já enviado vinculou a uma consulta cancelada no meio. Só devolve a escrita (com número alocado sob este
+ * lock) quando a consulta está cancelada e vinculada ao evento do resultado; a ficha eliminada não tem efeito.
+ */
+export async function prepararCancelamentoDoEventoVinculado(
+  gerenciador: EntityManager,
+  tenantId: string,
+  consultaId: string,
+  google: ResultadoGoogleCalendar,
+  escritaDoPost: EscritaGoogle
+): Promise<EscritaGoogle | undefined> {
+  // Só o POST (escrita de evento que partiu sem vínculo): o cancelamento de consulta já vinculada propaga o DELETE.
+  if (!google.sincronizado || escritaDoPost.tipo !== 'evento' || escritaDoPost.vinculoInicial) return undefined;
+  const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
+    finalidade: 'cancelamento',
+    ignorarFichaBloqueada: true
+  });
+  if (!consulta || consulta.status !== 'cancelada') return undefined;
+  if (!mesmoVinculo(vinculoDaConsulta(consulta), { calendarId: google.calendarId, eventId: google.eventId })) return undefined;
+  return iniciarCancelamentoGoogle(consulta, await alocarSeqEscritaGoogle(gerenciador, tenantId, consulta.id));
+}
+
 /** Grava o vínculo do evento (SQL explícito; o chamador já trava a consulta) e o reflete na entidade em memória. */
 export async function gravarVinculoGoogle(
   gerenciador: EntityManager,
@@ -200,10 +229,20 @@ const FALHA_DESATUALIZADO: ResultadoGoogleCalendar = {
   erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO
 };
 
-/** "Evento ausente" deixa de ser verdade quando a consulta tem vínculo: o evento existe com conteúdo não confirmado. */
-function ausenteDesmentido(consulta: AgendaConsultaOrm): boolean {
+const FALHA_PENDENTE: ResultadoGoogleCalendar = {
+  sincronizado: false,
+  motivo: 'falha_google_calendar',
+  erro: ERRO_EVENTO_GOOGLE_PENDENTE
+};
+
+/**
+ * "Evento ausente" deixa de ser verdade quando a consulta tem vínculo: o evento existe com conteúdo não confirmado.
+ * R4-709-47: a exclusão também é desmentida quando o vínculo veio da adoção de um evento ativo (restaurado no Google).
+ */
+function ausenteDesmentido(consulta: AgendaConsultaOrm, eventoAtivo: boolean): boolean {
   const atual = resumoGoogleDaConsulta(consulta);
-  return Boolean(vinculoDaConsulta(consulta) && atual && !atual.sincronizado && atual.motivo === 'evento_google_ausente');
+  if (!vinculoDaConsulta(consulta) || !atual || atual.sincronizado) return false;
+  return atual.motivo === 'evento_google_ausente' || (eventoAtivo && atual.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO);
 }
 
 /**
@@ -217,9 +256,10 @@ function ausenteDesmentido(consulta: AgendaConsultaOrm): boolean {
 export async function reconhecerVinculoAdotadoGoogle(
   gerenciador: EntityManager,
   tenantId: string,
-  consulta: AgendaConsultaOrm
+  consulta: AgendaConsultaOrm,
+  opcoes: { eventoAtivo?: boolean } = {}
 ): Promise<boolean> {
-  if (!ausenteDesmentido(consulta)) return false;
+  if (!ausenteDesmentido(consulta, opcoes.eventoAtivo === true)) return false;
   let seq = seqValida(consulta.googleResumoSeq);
   if (seq === 0n) {
     const alocada = await alocarSeqEscritaGoogle(gerenciador, tenantId, consulta.id);
@@ -233,7 +273,8 @@ export async function reconhecerVinculoAdotadoGoogle(
 /**
  * R4-709-02/07/10/11/13/15/17/18: grava, sob o lock da consulta já tomado pelo chamador, o resultado de uma escrita
  * no Google.
- * 1. Resultado devolvido como superado pelo adaptador (decisão antes do PATCH): nada muda; quem superou escreve.
+ * 1. Resultado devolvido como superado pelo adaptador (decisão antes do envio): nada muda; quem superou escreve.
+ *    R4-709-44: POST superado por mudança local sem escrita no Google vira pendência reprocessável.
  * 2. Evento sincronizado e consulta sem vínculo: o vínculo é adotado (o evento existe e precisa ser alcançável).
  * 3. Escrita vigente (mesmo vínculo do início, ou nenhum, e mesmo conteúdo), com conteúdo efetivamente escrito
  *    (não a recuperação 409 de outro horário, R4-709-15): link novo do mesmo evento é gravado (R4-709-17) e, se
@@ -251,14 +292,17 @@ export async function registrarResultadoGoogle(
   google: ResultadoGoogleCalendar,
   escrita: EscritaGoogle
 ): Promise<boolean> {
-  if (!google.sincronizado && google.motivo === 'remarcacao_superada') return false;
   const seq = BigInt(escrita.seq);
   const seqResumo = seqValida(consulta.googleResumoSeq);
   const semVinculoNoInicio = escrita.tipo === 'evento' && !escrita.vinculoInicial && !vinculoDaConsulta(consulta);
-  // R4-709-38/39: com a exclusão confirmada e sem vínculo, só uma confirmação mais nova do provedor (evento
-  // sincronizado, número maior) segue o caminho normal. Sucesso atrasado não vincula sobre ela; "ausente" de escrita
-  // local, falha antes do envio ou nova constatação da exclusão não a substituem.
-  if (semVinculoNoInicio && eventoGoogleExcluido(consulta) && !(google.sincronizado && seq > seqResumo)) return false;
+  if (!google.sincronizado && google.motivo === 'remarcacao_superada') {
+    return semVinculoNoInicio ? registrarCriacaoPendente(gerenciador, tenantId, consulta, seq, seqResumo) : false;
+  }
+  // R4-709-38/39/43: com a exclusão confirmada e sem vínculo, nenhum resultado de escrita que partiu sem vínculo a
+  // substitui, qualquer que seja o número: sucesso atrasado, recuperação 409 anterior à exclusão, "ausente" de
+  // escrita local, falha antes do envio ou nova constatação da exclusão. A saída é a adoção de um evento ativo pela
+  // importação (R4-709-47), que relê o Google.
+  if (semVinculoNoInicio && eventoGoogleExcluido(consulta)) return false;
   if (
     semVinculoNoInicio &&
     !google.sincronizado &&
@@ -302,6 +346,27 @@ export async function registrarResultadoGoogle(
     return true;
   }
   return (await reconhecerVinculoAdotadoGoogle(gerenciador, tenantId, consulta)) || gravou;
+}
+
+/**
+ * R4-709-44: o POST (escrita sem vínculo) foi superado por uma mudança local antes do envio. Se a consulta continua
+ * aberta, sem vínculo e sem exclusão confirmada, e o resumo não mostra uma falha reprocessável, ninguém mais criaria
+ * o evento: a criação vira pendência reprocessável, no maior número conhecido (corrige o "ausente" da remarcação sem
+ * Google; uma escrita posterior, de número maior, continua substituindo).
+ */
+async function registrarCriacaoPendente(
+  gerenciador: EntityManager,
+  tenantId: string,
+  consulta: AgendaConsultaOrm,
+  seq: bigint,
+  seqResumo: bigint
+): Promise<boolean> {
+  if (consulta.status === 'cancelada') return false;
+  // Só substitui "ausente" ou resumo vazio: exclusão confirmada, falha reprocessável e sucesso ficam.
+  const atual = resumoGoogleDaConsulta(consulta);
+  if (atual && (atual.sincronizado || atual.motivo !== 'evento_google_ausente')) return false;
+  await gravarResumo(gerenciador, tenantId, consulta, FALHA_PENDENTE, seq > seqResumo ? seq : seqResumo);
+  return true;
 }
 
 /** Remove o metadado de ordem do resumo legado (R4-709-09) e a marca interna `criadoAgora`. */

@@ -45,11 +45,22 @@ Histórico desta PR:
   outra tentativa confirmar a exclusão (e um sucesso atrasado vinculava sobre ela); uma remarcação local concorrente
   descartava a primeira confirmação da exclusão; o diagnóstico não distingue a conta Google; o roteiro das pendências
   mandava remarcar consulta encerrada.
-- Esta versão (v9), dentro da mesma decisão: o POST decide sob o lock ficha → consulta depois do OAuth (sem vínculo,
+- `244efaa2` (v9), dentro da mesma decisão: o POST decide sob o lock ficha → consulta depois do OAuth (sem vínculo,
   mesmo conteúdo e sem exclusão confirmada); com a exclusão confirmada e sem vínculo, só uma confirmação mais nova do
   provedor muda o resumo; a exclusão confirmada sobrevive a uma remarcação local concorrente; a lista do rollback traz
   a situação (aberta/encerrada) e o roteiro não manda reabrir nem remarcar consulta encerrada. R4-709-40 (conta Google
-  trocada) fica para a PR do aviso de divergência (motivo em "Limites").
+  trocada) fica para a PR do aviso de divergência (motivo em "Limites"). Reprovada (R4-709-42..48): o POST inicial da
+  criação não usava a decisão (cancelamento concorrente ainda recebia evento); uma recuperação 409 anterior à exclusão
+  com número maior a substituía; o 409 conferia só o horário; exclusão devolvida sem marcador virava falha
+  reprocessável; a importação de evento restaurado mantinha "excluído"; a decisão não era a última espera antes do
+  envio; uma remarcação durante o OAuth do POST deixava a consulta sem evento e sem pendência.
+- Esta versão (v10), dentro da mesma decisão: a criação monta a escrita antes do POST e usa a mesma decisão sob lock;
+  um POST já enviado quando a consulta é cancelada tem o evento vinculado cancelado no Google (Agenda: criação e
+  reprocessamento; Central); com a exclusão confirmada e sem vínculo, nenhum resultado de escrita sem vínculo a
+  substitui (a saída é a importação adotar um evento ativo, que vira falha reprocessável); o 409 confere intervalo,
+  local, descrição e convidado; exclusão sem marcador é reconhecida pelo id determinístico; a releitura da ficha vem
+  antes e a decisão é a última espera antes do POST e do PATCH; POST superado por remarcação local deixa pendência
+  reprocessável.
 
 ## Fato
 
@@ -165,7 +176,29 @@ constatação da exclusão por uma escrita sem vínculo vale sobre a consulta ai
 o horário tenha mudado no meio (o id do evento é o da consulta, não do horário): grava no maior número conhecido.
 Troca de vínculo e cancelamento local prevalecem. Janela residual: um POST já enviado antes de outra tentativa gravar
 a exclusão; no Google real o id determinístico de um evento excluído responde 409, e o resultado não vincula sobre a
-exclusão mais nova. Para
+exclusão mais nova.
+
+v10 (R4-709-42..48):
+- Criação (R4-709-42): a escrita da criação é montada antes do POST, e o POST inicial usa a mesma decisão sob lock
+  (sem vínculo, não cancelada, mesmo conteúdo, sem exclusão). Se o POST já saiu e a consulta foi cancelada no meio, o
+  resultado adota o vínculo e, em seguida, sob o lock ficha → consulta (finalidade de cancelamento), uma escrita de
+  cancelamento numerada cancela o evento no Google, com o aviso decidido pela ficha relida antes do DELETE, como no
+  cancelamento. Vale para a criação, o reprocessamento da Agenda e o da Central; só para escrita que partiu sem
+  vínculo (com vínculo, o próprio cancelamento propaga o DELETE).
+- Exclusão (R4-709-43): com a exclusão confirmada e sem vínculo, nenhum resultado de escrita sem vínculo a substitui,
+  qualquer que seja o número (a recuperação 409 anterior à exclusão também não). A volta é a importação adotar o
+  evento ativo de id determinístico (R4-709-47): o vínculo é gravado e o resumo vira falha reprocessável, para o
+  PATCH condicional confirmar o conteúdo. A adoção de um evento cancelado mantém a exclusão.
+- 409 (R4-709-45/46): o evento recuperado precisa ter o intervalo, o local, a descrição (instruções de acesso) e o
+  convidado pedidos; senão o vínculo vale e o resultado fica divergente (falha reprocessável, PATCH condicional). O
+  título fica fora: é fixado na criação e formatado de modo diferente na criação e no reprocessamento. Evento
+  cancelado devolvido sem `extendedProperties` é reconhecido pelo id determinístico exato lido no calendário desta
+  chamada; marcador presente e de outra consulta continua falha.
+- Ordem (R4-709-48): no POST e no PATCH, a ficha é relida antes e a decisão sob lock (que também vê a ficha) é a
+  última espera de banco antes do envio.
+- Pendência (R4-709-44): POST superado por mudança local (remarcação sem Google) numa consulta aberta, sem vínculo e
+  sem exclusão troca o "evento ausente" por falha reprocessável ("Evento do Google pendente; reprocesse para criar."),
+  no maior número conhecido; falha já reprocessável e escrita mais nova prevalecem. Para
 consulta ativa, a regra existente da importação (evento cancelado no Google cancela a consulta) continua sendo o
 caminho; consulta encerrada não é alterada (R4-691-17).
 
@@ -266,6 +299,18 @@ remove. Não há mais `escritaGoogle` no payload.
   `servico-operacoes.spec.ts` (o POST da Central decide sob lock depois do OAuth). Integração PostgreSQL/RLS: a lista
   traz a situação aberta/encerrada (consulta concluída com "ausente" com vínculo). RED com o código da v8: 17 falhas
   (Jest) e 1 (PostgreSQL).
+- v10: `escrita-google.spec.ts` (nenhum sucesso sem vínculo substitui a exclusão, com qualquer número; POST superado
+  vira pendência reprocessável e os controles com vínculo, cancelada, excluída, falha e PATCH não gravam; adoção de
+  evento ativo desmente a exclusão e a de evento cancelado não; preparo do cancelamento pós-POST só para consulta
+  cancelada, vinculada ao evento do resultado, escrita sem vínculo e ficha não eliminada),
+  `servico-google-calendar.spec.ts` (409 com local, descrição ou convidado diferentes é divergente, título não;
+  exclusão sem marcador com o id determinístico é exclusão, com marcador alheio ou outro id é falha, evento ativo sem
+  marcador continua falha; ficha antes e decisão por último no POST e no PATCH, com mudança durante a releitura vista
+  pela decisão), `servico-agenda.spec.ts` (cancelamento durante o OAuth da criação: decisão `superada`, sem POST;
+  controle `vigente`; cancelamento com o POST já enviado na criação e no reprocessamento: DELETE do evento vinculado;
+  PATCH com cancelamento no meio: um só DELETE; remarcação durante o OAuth: pendência; adoção pela importação),
+  `servico-operacoes.spec.ts` (Central: DELETE pós-POST e controle). RED com o código da v9: 24 falhas (Jest). Sem
+  mudança de SQL nesta versão.
 
 ## Limites
 
@@ -314,6 +359,16 @@ v9 (R4-709-38/39/41): sem texto novo nem mudança de tela. A exclusão confirmad
 concorrente, então a Agenda e a Central não voltam a oferecer criar o evento. O roteiro do rollback é operacional
 (equipe de manutenção) e não pede ao profissional ação que a tela recusa (remarcar consulta encerrada). Mesma
 perspectiva, simulação sequencial (não independente). Paciente N/A: o paciente não vê o estado da integração.
+
+v10 (R4-709-44/47): texto novo de falha reprocessável na Agenda e na Central, "Evento do Google pendente;
+reprocesse para criar.", para a consulta remarcada enquanto a criação esperava o Google (antes ficava "evento
+ausente", que a Central não lista). A importação que encontra o evento restaurado no Google troca "Evento excluído no
+Google" pela falha reprocessável já existente ("Evento do Google desatualizado; reprocesse para atualizar."), em vez
+de manter a orientação de criar outro evento. O cancelamento durante a criação passa a cancelar o evento criado (o
+paciente recebe do Google o cancelamento do convite que acabou de receber, como num cancelamento comum). Perspectiva
+`octaclin-nutricionista-ux` por simulação sequencial do agente principal (não independente): o texto diz o estado e a
+ação, sem código técnico, e a ação oferecida resolve. Paciente: o convite seguido de cancelamento é o comportamento do
+cancelamento comum; sem texto novo ao paciente (perspectiva `octaclin-paciente-ux` N/A pelo mesmo motivo).
 
 v8 (R4-709-33/34): sem texto novo. O botão "Tentar integrações novamente" que aparece por causa de um aviso em falha
 deixa de tentar recriar o evento excluído; o estado "Evento excluído no Google (não é recriado)" continua visível

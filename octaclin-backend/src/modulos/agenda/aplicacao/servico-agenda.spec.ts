@@ -12,7 +12,7 @@ import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-exte
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { ServicoAgenda } from './servico-agenda';
-import { ERRO_EVENTO_GOOGLE_DESATUALIZADO } from './escrita-google';
+import { ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_PENDENTE } from './escrita-google';
 import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 
@@ -1397,6 +1397,59 @@ describe('ServicoAgenda', () => {
           expect(estadoBanco(montado).googleEventId).toBeNull();
           expect(resumo(montado)).toEqual(cancelado);
           expect(estadoBanco(montado).googleResumoSeq).toBe('3');
+        });
+
+        it('R4-709-42: cancelamento com o POST do reprocessamento em voo: o evento vinculado é cancelado no Google', async () => {
+          const montado = cenario('ACTIVE');
+          semVinculo(montado);
+          montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+            await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+            return { ...sucesso('a'), criadoAgora: true };
+          }) as never);
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledTimes(1);
+          expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' }));
+          expect(estadoBanco(montado)).toEqual(expect.objectContaining({ status: 'cancelada', googleEventId: 'event-1' }));
+          expect(resumo(montado)).toEqual(expect.objectContaining({ sincronizado: true }));
+        });
+
+        it('R4-709-42: controle — PATCH de consulta vinculada cancelada no meio: só o cancelamento propaga o DELETE', async () => {
+          const montado = cenario('ACTIVE');
+          montado.googleCalendar.atualizarEvento.mockImplementationOnce((async () => {
+            await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+            return sucesso('a');
+          }) as never);
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledTimes(1);
+        });
+
+        it('R4-709-44: remarcação durante o OAuth do POST deixa pendência reprocessável (não "ausente")', async () => {
+          const montado = cenario('ACTIVE');
+          semVinculo(montado);
+          montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: EntradaCriar) => {
+            await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezoito, usuarioColaborador);
+            return (await entrada.confirmarVigencia?.()) === 'vigente'
+              ? sucesso('a')
+              : { sincronizado: false, motivo: 'remarcacao_superada' };
+          }) as never);
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(resumo(montado)).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_PENDENTE });
+          expect(estadoBanco(montado).googleEventId).toBeNull();
+        });
+
+        it('R4-709-47: importação que adota o evento ativo sobre a exclusão troca o aviso por falha reprocessável', async () => {
+          const montado = cenario('ACTIVE');
+          Object.assign(semVinculo(montado), { googleResumo: cancelado, googleResumoSeq: '1' });
+          expect(await montado.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-1', 'primary', 'escrita', 'https://calendar.google/restaurado')).toBe(true);
+          expect(estadoBanco(montado)).toEqual(expect.objectContaining({ googleEventId: 'event-1', googleResumoSeq: '1' }));
+          expect(resumo(montado)).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO });
+        });
+
+        it('R4-709-47: controle — adoção de evento cancelado mantém a exclusão', async () => {
+          const montado = cenario('ACTIVE');
+          Object.assign(semVinculo(montado), { googleResumo: cancelado, googleResumoSeq: '1' });
+          await montado.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-1', 'primary', 'cancelamento');
+          expect(resumo(montado)).toEqual(cancelado);
         });
 
         it('R4-709-39: remarcação local durante a chamada de A não descarta a exclusão que A confirmou', async () => {
@@ -4408,11 +4461,58 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
       expect(fonte).toEqual(expect.objectContaining({ googleCalendar: linha.googleResumo }));
       expect(fonte).not.toHaveProperty('googleCalendarSeq');
     }
-    // R4-709-11: o evento criado é adotado (alcançável), mas a consulta já não pede esse conteúdo: falha reprocessável.
+    // R4-709-42 (v10): o evento criado depois do cancelamento é adotado e cancelado no Google pelo fluxo de
+    // cancelamento (vínculo e ficha conferidos sob lock), com o resultado do DELETE no resumo.
+    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' }));
     expect(repositorios.consulta.linhas('consulta-1')[0]).toEqual(expect.objectContaining({
       googleEventId: 'event-1',
-      googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO }
+      googleResumo: expect.objectContaining({ sincronizado: true, eventId: 'event-1' })
     }));
+  });
+
+  it('R4-709-42: cancelamento durante o OAuth do POST inicial: a decisão sob lock vê o cancelamento e o POST não sai', async () => {
+    const { servico, repositorios, googleCalendar } = criarServico({ consultas: [], paciente: pacienteAtivo(), profissional });
+    let decisao: unknown;
+    googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: () => Promise<unknown> }) => {
+      await servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+      decisao = await entrada.confirmarVigencia?.();
+      return decisao === 'vigente'
+        ? { sincronizado: true, calendarId: 'primary', eventId: 'event-1', criadoAgora: true }
+        : { sincronizado: false, motivo: 'remarcacao_superada' };
+    }) as never);
+    await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
+    expect(decisao).toBe('superada');
+    const linha = repositorios.consulta.linhas('consulta-1')[0] as Record<string, unknown>;
+    expect(linha.status).toBe('cancelada');
+    expect(linha.googleEventId ?? null).toBeNull();
+    expect(googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+  });
+
+  it('R4-709-42: controle — sem concorrência, a decisão do POST inicial é "vigente" e o evento fica vinculado', async () => {
+    const { servico, repositorios, googleCalendar } = criarServico({ consultas: [], paciente: pacienteAtivo(), profissional });
+    let decisao: unknown;
+    googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: () => Promise<unknown> }) => {
+      decisao = await entrada.confirmarVigencia?.();
+      return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', criadoAgora: true };
+    }) as never);
+    await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
+    expect(decisao).toBe('vigente');
+    expect(repositorios.consulta.linhas('consulta-1')[0]).toEqual(expect.objectContaining({ googleEventId: 'event-1', status: 'agendada' }));
+    expect(googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+  });
+
+  it('R4-709-42: cancelamento depois do POST inicial (já enviado) cancela o evento vinculado', async () => {
+    const { servico, repositorios, googleCalendar } = criarServico({ consultas: [], paciente: pacienteAtivo(), profissional });
+    googleCalendar.criarEvento.mockImplementationOnce((async () => {
+      await servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+      return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', criadoAgora: true };
+    }) as never);
+    await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
+    expect(googleCalendar.cancelarEvento).toHaveBeenCalledTimes(1);
+    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' }));
+    const linha = repositorios.consulta.linhas('consulta-1')[0] as Record<string, unknown>;
+    expect(linha).toEqual(expect.objectContaining({ status: 'cancelada', googleEventId: 'event-1' }));
+    expect(linha.googleResumo).toEqual(expect.objectContaining({ sincronizado: true }));
   });
 
   it('duas operações que leem o canal de cancelamento vazio pedem a mesma mensagem (chave estável)', async () => {
