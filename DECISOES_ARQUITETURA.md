@@ -261,7 +261,10 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   reprocessavel). Uma remarcacao local concorrente nao descarta a exclusao, e o
   POST superado por ela deixa pendencia reprocessavel. POST ja enviado quando a
   consulta e cancelada tem o evento vinculado cancelado por uma escrita de
-  cancelamento numerada, com as guardas de vinculo e ficha. Consulta
+  cancelamento numerada, com as guardas de vinculo e ficha. Falha depois do
+  envio do POST (resposta perdida) deixa pendencia reprocessavel que "evento
+  ausente" local nao apaga; na consulta cancelada, a nova tentativa le o evento
+  de id deterministico e apaga o ativo da consulta (R4-709-49). Consulta
   legada (numero zero) ganha numero novo na correcao da adocao.
   O resumo e copiado no JSON legado (`notificacoes`/`payload`, sem numero) so
   para o codigo anterior em rollback; leitores usam somente a coluna quando ha

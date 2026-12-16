@@ -12,7 +12,7 @@ import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-exte
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { ServicoAgenda } from './servico-agenda';
-import { ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_PENDENTE } from './escrita-google';
+import { ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO, ERRO_EVENTO_GOOGLE_PENDENTE } from './escrita-google';
 import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 
@@ -260,7 +260,11 @@ function criarServico(dados: Record<string, unknown> = {}) {
   const googleCalendar = {
     criarEvento: jest.fn(async (): Promise<Record<string, unknown>> => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true })),
     atualizarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' })),
-    cancelarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' }))
+    cancelarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' })),
+    // R4-709-49: conferência do id determinístico da consulta cancelada sem vínculo (padrão: nenhum evento no Google).
+    cancelarEventoDaConsultaSemVinculo: jest.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({
+      sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true
+    }))
   };
   const comunicacoes = {
     listarCanais: jest.fn(async () => [
@@ -1435,6 +1439,89 @@ describe('ServicoAgenda', () => {
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(resumo(montado)).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_PENDENTE });
           expect(estadoBanco(montado).googleEventId).toBeNull();
+        });
+
+        describe('R4-709-49: POST enviado com resposta perdida e consulta cancelada no meio', () => {
+          const incerta = { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO };
+          const respostaPerdida = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true };
+
+          it('a consulta cancelada fica com pendência reprocessável (não "ausente")', async () => {
+            const montado = cenario('ACTIVE');
+            semVinculo(montado);
+            montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+              await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+              return respostaPerdida;
+            }) as never);
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(estadoBanco(montado).status).toBe('cancelada');
+            expect(resumo(montado)).toEqual(incerta);
+            expect(estadoBanco(montado).googleEventId).toBeNull();
+          });
+
+          it('tentar de novo confere o id da consulta no Google e apaga o evento ativo', async () => {
+            const montado = cenario('ACTIVE');
+            semVinculo(montado);
+            montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+              await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+              return respostaPerdida;
+            }) as never);
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(sucesso('a'));
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledWith(
+              expect.objectContaining({ consultaId: 'consulta-1' })
+            );
+            expect(montado.googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
+            expect(estadoBanco(montado)).toEqual(expect.objectContaining({ status: 'cancelada', googleEventId: 'event-1' }));
+            expect(resumo(montado)).toEqual(expect.objectContaining({ sincronizado: true }));
+          });
+
+          it('conferência que falha mantém a pendência', async () => {
+            const montado = cenario('ACTIVE');
+            semVinculo(montado);
+            montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+              await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+              return respostaPerdida;
+            }) as never);
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(respostaPerdida);
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(resumo(montado)).toEqual(incerta);
+          });
+
+          it('conferência sem evento no Google troca a pendência por "ausente"', async () => {
+            const montado = cenario('ACTIVE');
+            semVinculo(montado);
+            montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+              await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+              return respostaPerdida;
+            }) as never);
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledTimes(1);
+            expect(resumo(montado)).toEqual({ sincronizado: false, motivo: 'evento_google_ausente' });
+          });
+
+          it('cancelar a consulta com a resposta do POST perdida antes confere e apaga o evento', async () => {
+            const montado = cenario('ACTIVE');
+            semVinculo(montado);
+            montado.googleCalendar.criarEvento.mockResolvedValueOnce(respostaPerdida);
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(resumo(montado)).toEqual(incerta);
+            montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(sucesso('a'));
+            await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+            expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledTimes(1);
+            expect(estadoBanco(montado)).toEqual(expect.objectContaining({ status: 'cancelada', googleEventId: 'event-1' }));
+          });
+
+          it('controle — consulta cancelada com "ausente" comum não chama o Google ao tentar de novo', async () => {
+            const montado = cenario('ACTIVE');
+            semVinculo(montado);
+            await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).not.toHaveBeenCalled();
+            expect(resumo(montado)).toEqual({ sincronizado: false, motivo: 'evento_google_ausente' });
+          });
         });
 
         it('R4-709-47: importação que adota o evento ativo sobre a exclusão troca o aviso por falha reprocessável', async () => {

@@ -60,7 +60,10 @@ Histórico desta PR:
   substitui (a saída é a importação adotar um evento ativo, que vira falha reprocessável); o 409 confere intervalo,
   local, descrição e convidado; exclusão sem marcador é reconhecida pelo id determinístico; a releitura da ficha vem
   antes e a decisão é a última espera antes do POST e do PATCH; POST superado por remarcação local deixa pendência
-  reprocessável.
+  reprocessável. Reprovado (R4-709-49..52).
+- Esta versão (v11), por decisão do proprietário de 2026-12-16 ("Só 49 aqui"): corrige R4-709-49 (POST enviado com a
+  resposta perdida e a consulta cancelada no meio); R4-709-50/51/52 (P3) ficam como limites, adiados para a PR do
+  aviso de divergência, junto com o R4-709-40.
 
 ## Fato
 
@@ -196,6 +199,17 @@ v10 (R4-709-42..48):
   chamada; marcador presente e de outra consulta continua falha.
 - Ordem (R4-709-48): no POST e no PATCH, a ficha é relida antes e a decisão sob lock (que também vê a ficha) é a
   última espera de banco antes do envio.
+- Envio incerto (R4-709-49, v11): falha depois de o POST sair (rede, resposta perdida, 5xx) é marcada como incerta
+  pelo adaptador (marca interna, nunca gravada). Numa escrita que partiu sem vínculo e com a consulta ainda sem
+  vínculo, o registrador grava a falha reprocessável "Evento do Google pode ter sido criado; reprocesse para
+  conferir." no maior número conhecido, qualquer que seja o horário ou a situação atual (inclusive cancelada); a
+  exclusão confirmada continua prevalecendo. "Ausente" de escrita local (sem chamada ao Google: cancelamento ou
+  remarcação sem vínculo) não apaga essa pendência. Consulta aberta: o reprocessamento repete o POST idempotente
+  (409 → recuperação). Consulta cancelada: o cancelamento e os reprocessamentos da Agenda e da Central leem o evento
+  de id determinístico no calendário da conexão; ausente, excluído ou de outra consulta → nada a apagar ("ausente"
+  conferido, que resolve a pendência); ativo e com o marcador da consulta → DELETE pelo fluxo de cancelamento, com o
+  aviso decidido pela ficha no envio, e o resultado vincula a consulta cancelada ao evento apagado. Leitura ou DELETE
+  que falham mantêm a pendência.
 - Pendência (R4-709-44): POST superado por mudança local (remarcação sem Google) numa consulta aberta, sem vínculo e
   sem exclusão troca o "evento ausente" por falha reprocessável ("Evento do Google pendente; reprocesse para criar."),
   no maior número conhecido; falha já reprocessável e escrita mais nova prevalecem. Para
@@ -311,6 +325,18 @@ remove. Não há mais `escritaGoogle` no payload.
   PATCH com cancelamento no meio: um só DELETE; remarcação durante o OAuth: pendência; adoção pela importação),
   `servico-operacoes.spec.ts` (Central: DELETE pós-POST e controle). RED com o código da v9: 24 falhas (Jest). Sem
   mudança de SQL nesta versão.
+- v11 (R4-709-49): `servico-google-calendar.spec.ts` (falha de rede ou 5xx depois do POST é incerta; falha no OAuth e
+  POST superado não; conferência: evento ativo da consulta → DELETE do id determinístico; 404, 410 e excluído →
+  "ausente" conferido sem DELETE; outra consulta → falha sem DELETE; leitura 5xx, DELETE falho e ficha indisponível →
+  continua incerta), `escrita-google.spec.ts` (pendência na consulta cancelada e na remarcada, no maior número, sem a
+  marca interna; "ausente" local não apaga e o conferido apaga; DELETE achado vincula; exclusão, vínculo e falha antes
+  do envio não viram pendência), `servico-agenda.spec.ts` (cenário do parecer: cancelamento com o POST em voo e
+  resposta perdida → pendência; tentar de novo confere e apaga, sem novo POST; conferência que falha mantém; sem evento
+  → "ausente"; cancelar depois da resposta perdida confere e apaga; controle sem pendência não chama o Google),
+  `servico-operacoes.spec.ts` (Central: pendência reprocessável visível; reprocessar confere e apaga). RED com o código
+  da v10: 22 falhas (Jest). Sem mudança de SQL.
+  Mutações v11 (M97–M114): todas mortas por falha de teste, exceto M110 (retirar a remoção de `envioIncerto` antes
+  de gravar), equivalente: o registrador grava sempre o texto fixo de pendência, sem a marca; a remoção fica como defesa.
 
 ## Limites
 
@@ -332,6 +358,17 @@ remove. Não há mais `escritaGoogle` no payload.
   conexão (o e-mail da conta é PII; a data da conexão serviria como geração) e uma forma explícita de revalidar na
   Agenda e na Central (botão e texto novos), que é mudança de tela. Até lá vale a orientação exibida: criar o evento
   direto no Google Agenda. O comportamento seguro (não recriar) é preservado.
+- **R4-709-50/51/52 (P3) adiados para a PR do aviso de divergência** (decisão do proprietário de 2026-12-16, junto
+  com o R4-709-40):
+  - R4-709-50: uma página da importação lida antes de uma exclusão confirmada por outra tentativa pode, ao ser
+    aplicada depois, trocar a exclusão por falha reprocessável com vínculo (orientação errada até a próxima evidência;
+    nada é recriado);
+  - R4-709-51: a remarcação local que grava "ausente" depois da pendência de um POST superado (R4-709-44) a apaga; a
+    Agenda continua permitindo tentar de novo, a Central deixa de listar;
+  - R4-709-52: evento restaurado no Google para consulta concluída ou com falta continua aparecendo como excluído (a
+    importação não adota evento de consulta encerrada).
+- Envio incerto sem conexão Google ativa (R4-709-49): a pendência fica até a conexão voltar; a importação não adota
+  evento de consulta cancelada.
 - O suporte a `If-Match`/412 em `events.patch` foi conferido na documentação do Google Calendar (guias "Get
   specific versions of resources", "Errors: 412" e "Performance: patch"); não há prova contra o Google real neste
   ciclo (sem credenciais; smoke de staging continua como gate de deploy da matriz).
@@ -369,6 +406,14 @@ paciente recebe do Google o cancelamento do convite que acabou de receber, como 
 `octaclin-nutricionista-ux` por simulação sequencial do agente principal (não independente): o texto diz o estado e a
 ação, sem código técnico, e a ação oferecida resolve. Paciente: o convite seguido de cancelamento é o comportamento do
 cancelamento comum; sem texto novo ao paciente (perspectiva `octaclin-paciente-ux` N/A pelo mesmo motivo).
+
+v11 (R4-709-49): texto novo de falha reprocessável na Agenda e na Central, "Evento do Google pode ter sido criado;
+reprocesse para conferir.", para a consulta cuja criação no Google ficou sem resposta (antes, se a consulta fosse
+cancelada no meio, ficava "evento ausente" e o evento podia continuar no Google). Tentar de novo numa consulta
+cancelada confere e apaga o evento (o paciente recebe do Google o cancelamento, como num cancelamento comum).
+Perspectiva `octaclin-nutricionista-ux` por simulação sequencial do agente principal (não independente): o texto diz
+o estado incerto e a ação, sem código técnico, e a ação oferecida resolve. Paciente: sem texto novo ao paciente
+(`octaclin-paciente-ux` N/A pelo mesmo motivo).
 
 v8 (R4-709-33/34): sem texto novo. O botão "Tentar integrações novamente" que aparece por causa de um aviso em falha
 deixa de tentar recriar o evento excluído; o estado "Evento excluído no Google (não é recriado)" continua visível

@@ -92,6 +92,13 @@ export type ResultadoGoogleCalendar =
       sincronizado: false;
       motivo: string;
       erro?: string;
+      /**
+       * R4-709-49: marca interna (nunca gravada) de falha depois de o POST, a leitura ou o DELETE terem saído: o
+       * evento de id determinístico da consulta pode existir no Google.
+       */
+      envioIncerto?: true;
+      /** R4-709-49: marca interna (nunca gravada) do "ausente" confirmado por leitura no Google, não por escrita local. */
+      conferidoNoGoogle?: true;
     };
 
 export interface EventoGoogleAlterado {
@@ -211,11 +218,14 @@ export class ServicoGoogleCalendar {
     const configuracao = this.obterConfiguracao(entrada.credenciais);
     if (!configuracao) return { sincronizado: false, motivo: 'configuracao_ausente' };
 
+    let enviado = false;
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
       const bloqueio = await this.conferirAntesDoEnvio(entrada);
       if (bloqueio) return bloqueio;
       const eventId = this.identificadorEvento(entrada.consultaId);
+      // R4-709-49: daqui em diante uma falha não prova que o evento deixou de ser criado.
+      enviado = true;
       const resposta = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(configuracao.calendarId)}/events?sendUpdates=all`,
         {
@@ -237,7 +247,53 @@ export class ServicoGoogleCalendar {
       return {
         sincronizado: false,
         motivo: 'falha_google_calendar',
-        erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao sincronizar Google Calendar.'
+        erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao sincronizar Google Calendar.',
+        ...(enviado ? { envioIncerto: true as const } : {})
+      };
+    }
+  }
+
+  /**
+   * R4-709-49: consulta cancelada sem vínculo cujo POST pode ter criado o evento (resposta perdida). Lê o evento de id
+   * determinístico no calendário da conexão: ausente, excluído ou de outra consulta → nada a apagar; ativo e da
+   * consulta (marcador) → DELETE pelo fluxo de cancelamento, com o aviso decidido no envio. Falha de leitura ou do
+   * DELETE continua incerta (a pendência fica e a próxima tentativa confere de novo).
+   */
+  async cancelarEventoDaConsultaSemVinculo(entrada: {
+    consultaId: string;
+    credenciais?: CredenciaisGoogleCalendar;
+    decidirAvisoNoEnvio?: CancelarEventoGoogleEntrada['decidirAvisoNoEnvio'];
+  }): Promise<ResultadoGoogleCalendar> {
+    const configuracao = this.obterConfiguracao(entrada.credenciais);
+    if (!configuracao) return { sincronizado: false, motivo: 'configuracao_ausente', envioIncerto: true };
+    const eventId = this.identificadorEvento(entrada.consultaId);
+    try {
+      const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
+      const resposta = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(configuracao.calendarId)}/events/${encodeURIComponent(eventId)}`,
+        { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      const nadaAApagar = { sincronizado: false as const, motivo: 'evento_google_ausente', conferidoNoGoogle: true as const };
+      if (resposta.status === 404 || resposta.status === 410) return nadaAApagar;
+      if (!resposta.ok) throw new InternalServerErrorException(`Falha ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
+      const evento = (await lerJsonSemConteudoRemoto(resposta)) as EventoGoogleBruto | undefined;
+      if (evento?.status === 'cancelled') return nadaAApagar;
+      if (evento?.extendedProperties?.private?.octaclinConsultaId !== entrada.consultaId) {
+        return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Evento do Google Calendar nao pertence a consulta.' };
+      }
+      const cancelado = await this.cancelarEvento({
+        calendarId: configuracao.calendarId,
+        eventId,
+        credenciais: entrada.credenciais,
+        decidirAvisoNoEnvio: entrada.decidirAvisoNoEnvio
+      });
+      return cancelado.sincronizado ? cancelado : { ...cancelado, envioIncerto: true };
+    } catch (erro) {
+      return {
+        sincronizado: false,
+        motivo: 'falha_google_calendar',
+        erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao conferir Google Calendar.',
+        envioIncerto: true
       };
     }
   }

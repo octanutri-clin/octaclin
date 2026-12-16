@@ -1,7 +1,7 @@
 import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { ServicoAuditoria, zerarTotalFalhasAuditoriaParaTeste } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
-import { ERRO_EVENTO_GOOGLE_CANCELADO, ERRO_EVENTO_GOOGLE_DESATUALIZADO } from '../../agenda/aplicacao/escrita-google';
+import { ERRO_EVENTO_GOOGLE_CANCELADO, ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO } from '../../agenda/aplicacao/escrita-google';
 import {
   registrarAutorizacaoNegada,
   reiniciarJanelaAutorizacaoNegada,
@@ -317,7 +317,10 @@ function criarServico(
       eventId: 'google-event-1',
       htmlLink: 'https://calendar.google/event'
     })),
-    cancelarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'google-event-1' }))
+    cancelarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'google-event-1' })),
+    cancelarEventoDaConsultaSemVinculo: jest.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({
+      sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true
+    }))
   };
   const servicoConexaoGoogle = {
     obterConexaoAtiva: jest.fn(async () => undefined)
@@ -916,6 +919,33 @@ describe('ServicoOperacoes', () => {
       )) as never);
       await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
       expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+    });
+
+    it('R4-709-49: resposta do POST da central perdida com a consulta cancelada no meio deixa pendência visível', async () => {
+      const montado = criarServico();
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+        montado.consultas[0].status = 'cancelada';
+        return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true };
+      }) as never);
+      const falha = await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect((montado.consultas[0] as Record<string, unknown>).googleResumo).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO });
+      expect(falha).toEqual(expect.objectContaining({ id: 'google_calendar:consulta-google-1', reprocessavel: true }));
+    });
+
+    it('R4-709-49: reprocessar pela central a consulta cancelada com pendência confere e apaga o evento', async () => {
+      const montado = criarServico();
+      Object.assign(montado.consultas[0], {
+        status: 'cancelada',
+        googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO },
+        googleResumoSeq: '1',
+        googleEscritaSeq: '1'
+      });
+      const evento = `octaclin-sintetico`;
+      montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce({ sincronizado: true, calendarId: 'primary', eventId: evento });
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledWith(expect.objectContaining({ consultaId: 'consulta-google-1' }));
+      expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
+      expect(montado.consultas[0]).toEqual(expect.objectContaining({ googleEventId: evento, googleResumo: expect.objectContaining({ sincronizado: true }) }));
     });
 
     it('R4-691-08: consulta cancelada sem evento não cria, não atualiza nem cancela no Google', async () => {

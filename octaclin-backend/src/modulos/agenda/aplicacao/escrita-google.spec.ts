@@ -2,7 +2,9 @@ import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import {
   alocarSeqEscritaGoogle,
   ERRO_EVENTO_GOOGLE_DESATUALIZADO,
+  ERRO_EVENTO_GOOGLE_INCERTO,
   ERRO_EVENTO_GOOGLE_PENDENTE,
+  envioGoogleIncerto,
   escritaGoogleVigente,
   eventoGoogleExcluido,
   iniciarCancelamentoGoogle,
@@ -514,6 +516,62 @@ describe('escrita-google (R4-709 v4)', () => {
       const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
       expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, cancelado, post)).toBe(false);
       expect(consulta.googleResumo).toEqual(ausente);
+    });
+  });
+
+  describe('R4-709-49 (v11): POST enviado com resposta perdida', () => {
+    const incerta = { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO };
+    const perdida = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true } as ResultadoGoogleCalendar;
+    const cancelada = (extra: Partial<AgendaConsultaOrm> = {}) =>
+      consultaSintetica({ status: 'cancelada', googleResumo: { ...ausente }, googleResumoSeq: '3', googleEscritaSeq: '3', ...extra } as Partial<AgendaConsultaOrm>);
+
+    it('consulta cancelada sem vínculo: grava a pendência no maior número, sem a marca interna', async () => {
+      const consulta = cancelada();
+      const gerenciador = gerenciadorSobre(consulta);
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'))).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: incerta, googleResumoSeq: '3' }));
+      expect(JSON.stringify(gerenciador.query.mock.calls)).not.toContain('envioIncerto');
+      expect(envioGoogleIncerto(consulta)).toBe(true);
+    });
+
+    it('consulta aberta remarcada no meio: a pendência vale (o id do evento é da consulta, não do horário)', async () => {
+      const consulta = remarcar(consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>), '18');
+      const gerenciador = gerenciadorSobre(consulta);
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'))).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: incerta, googleResumoSeq: '3' }));
+    });
+
+    it('"ausente" local (sem chamada ao Google) não apaga a pendência; "ausente" conferido no Google apaga', async () => {
+      const consulta = cancelada({ googleResumo: { ...incerta } } as Partial<AgendaConsultaOrm>);
+      const gerenciador = gerenciadorSobre(consulta);
+      const cancelamento = iniciarCancelamentoGoogle(consulta, '4');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, { ...ausente } as ResultadoGoogleCalendar, cancelamento)).toBe(false);
+      expect(consulta.googleResumo).toEqual(incerta);
+      const conferido = { ...ausente, conferidoNoGoogle: true } as ResultadoGoogleCalendar;
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, conferido, iniciarCancelamentoGoogle(consulta, '5'))).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: ausente, googleResumoSeq: '5' }));
+      expect(JSON.stringify(gerenciador.query.mock.calls)).not.toContain('conferidoNoGoogle');
+    });
+
+    it('DELETE do evento achado pela conferência vincula a consulta cancelada e grava o sucesso', async () => {
+      const consulta = cancelada({ googleResumo: { ...incerta } } as Partial<AgendaConsultaOrm>);
+      const gerenciador = gerenciadorSobre(consulta);
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso(), iniciarCancelamentoGoogle(consulta, '4'))).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleEventId: 'event-1', googleResumoSeq: '4' }));
+      expect(envioGoogleIncerto(consulta)).toBe(false);
+    });
+
+    it('controles — exclusão confirmada, vínculo novo e falha antes do envio não viram pendência', async () => {
+      const excluida = cancelada({ googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' } } as Partial<AgendaConsultaOrm>);
+      expect(await registrarResultadoGoogle(gerenciadorSobre(excluida), 'tenant-1', excluida, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'))).toBe(false);
+      const vinculada = vincular(cancelada());
+      await registrarResultadoGoogle(gerenciadorSobre(vinculada), 'tenant-1', vinculada, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'));
+      expect(vinculada.googleResumo).not.toEqual(incerta);
+      const antes = cancelada();
+      const semEnvio = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'oauth' } as ResultadoGoogleCalendar;
+      expect(await registrarResultadoGoogle(gerenciadorSobre(antes), 'tenant-1', antes, semEnvio, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'))).toBe(false);
+      expect(antes.googleResumo).toEqual(ausente);
+      expect(envioGoogleIncerto(vincular(cancelada({ googleResumo: { ...incerta } } as Partial<AgendaConsultaOrm>)))).toBe(false);
     });
   });
 

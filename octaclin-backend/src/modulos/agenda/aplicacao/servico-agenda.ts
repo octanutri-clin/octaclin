@@ -62,6 +62,7 @@ import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar'
 import {
   alocarSeqEscritaGoogle,
   decidirEscritaGoogle,
+  envioGoogleIncerto,
   eventoGoogleExcluido,
   gravarVinculoGoogle,
   EscritaGoogle,
@@ -866,7 +867,14 @@ export class ServicoAgenda {
             // R4-691-44: reprocessar é escrita; ficha que deixou de aceitá-la durante o OAuth não chega ao DELETE.
             decidirAvisoNoEnvio: async () => ((await podeDespachar()) ? 'notificar' : 'abortar')
           })
-        : { sincronizado: false as const, motivo: 'evento_google_ausente' }
+        : envioGoogleIncerto(consulta)
+          // R4-709-49: um POST sem resposta pode ter criado o evento: confere o id da consulta e apaga o ativo.
+          ? await this.googleCalendar.cancelarEventoDaConsultaSemVinculo({
+              consultaId: consulta.id,
+              credenciais,
+              decidirAvisoNoEnvio: async () => ((await podeDespachar()) ? 'notificar' : 'abortar')
+            })
+          : { sincronizado: false as const, motivo: 'evento_google_ausente' }
       : consulta.googleCalendarId && consulta.googleEventId
         ? await this.googleCalendar.atualizarEvento({
             calendarId: consulta.googleCalendarId,
@@ -1347,23 +1355,27 @@ export class ServicoAgenda {
     );
     if (estadoFicha === 'indisponivel') return undefined;
     const notificarConvidados = estadoFicha === 'aceita';
+    // R4-691-44: a espera pelo token OAuth pode durar o bastante para a ficha mudar. A decisão final
+    // (avisar, remover sem aviso ou não chamar o Google) usa a leitura feita imediatamente antes do DELETE.
+    const decidirAvisoNoEnvio = async (): Promise<'notificar' | 'silencioso' | 'abortar'> => {
+      const estadoNoEnvio = await this.executorTenant.executar(tenantId, (gerenciador) =>
+        lerEstadoFichaParaEfeitos(gerenciador, tenantId, consulta.pacienteId)
+      );
+      if (estadoNoEnvio === 'indisponivel') return 'abortar';
+      return estadoNoEnvio === 'aceita' ? 'notificar' : 'silencioso';
+    };
     const google = consulta.googleCalendarId && consulta.googleEventId
       ? await this.googleCalendar.cancelarEvento({
           calendarId: consulta.googleCalendarId,
           eventId: consulta.googleEventId,
           credenciais,
           ...(notificarConvidados ? {} : { notificarConvidados: false }),
-          // R4-691-44: a espera pelo token OAuth pode durar o bastante para a ficha mudar. A decisão final
-          // (avisar, remover sem aviso ou não chamar o Google) usa a leitura feita imediatamente antes do DELETE.
-          decidirAvisoNoEnvio: async () => {
-            const estadoNoEnvio = await this.executorTenant.executar(tenantId, (gerenciador) =>
-              lerEstadoFichaParaEfeitos(gerenciador, tenantId, consulta.pacienteId)
-            );
-            if (estadoNoEnvio === 'indisponivel') return 'abortar';
-            return estadoNoEnvio === 'aceita' ? 'notificar' : 'silencioso';
-          }
+          decidirAvisoNoEnvio
         })
-      : { sincronizado: false as const, motivo: 'evento_google_ausente' };
+      : envioGoogleIncerto(consulta)
+        // R4-709-49: um POST anterior sem resposta pode ter criado o evento: confere o id da consulta e apaga o ativo.
+        ? await this.googleCalendar.cancelarEventoDaConsultaSemVinculo({ consultaId: consulta.id, credenciais, decidirAvisoNoEnvio })
+        : { sincronizado: false as const, motivo: 'evento_google_ausente' };
 
     // R4-691-11: ficha eliminada durante a chamada ao Google → undefined (404 uniforme no chamador).
     let consultaFinal = await this.aplicarResultadoGoogle(

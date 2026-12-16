@@ -47,6 +47,13 @@ export const ERRO_EVENTO_GOOGLE_DESATUALIZADO = 'Evento do Google desatualizado;
 export const ERRO_EVENTO_GOOGLE_PENDENTE = 'Evento do Google pendente; reprocesse para criar.';
 
 /**
+ * R4-709-49: erro fixo da escrita sem vínculo cujo POST saiu e cuja resposta se perdeu (o evento pode existir no
+ * Google). Reprocessável: consulta aberta repete o POST idempotente (409 → recuperação); consulta cancelada confere o
+ * id determinístico e apaga o evento ativo.
+ */
+export const ERRO_EVENTO_GOOGLE_INCERTO = 'Evento do Google pode ter sido criado; reprocesse para conferir.';
+
+/**
  * R4-709-29: orientação fixa do evento da consulta que já está cancelado no Google (não reprocessável; o OctaClin não
  * recria nem restaura o evento por conta própria).
  */
@@ -229,6 +236,12 @@ const FALHA_DESATUALIZADO: ResultadoGoogleCalendar = {
   erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO
 };
 
+const FALHA_INCERTA: ResultadoGoogleCalendar = {
+  sincronizado: false,
+  motivo: 'falha_google_calendar',
+  erro: ERRO_EVENTO_GOOGLE_INCERTO
+};
+
 const FALHA_PENDENTE: ResultadoGoogleCalendar = {
   sincronizado: false,
   motivo: 'falha_google_calendar',
@@ -289,12 +302,18 @@ export async function registrarResultadoGoogle(
   gerenciador: EntityManager,
   tenantId: string,
   consulta: AgendaConsultaOrm,
-  google: ResultadoGoogleCalendar,
+  resultado: ResultadoGoogleCalendar,
   escrita: EscritaGoogle
 ): Promise<boolean> {
   const seq = BigInt(escrita.seq);
   const seqResumo = seqValida(consulta.googleResumoSeq);
   const semVinculoNoInicio = escrita.tipo === 'evento' && !escrita.vinculoInicial && !vinculoDaConsulta(consulta);
+  // R4-709-49: conferência (cancelamento) que falhou depois de sair: a pendência continua com o mesmo texto, pelas
+  // regras normais.
+  const google =
+    !resultado.sincronizado && resultado.envioIncerto && !semVinculoNoInicio && !vinculoDaConsulta(consulta)
+      ? FALHA_INCERTA
+      : resultado;
   if (!google.sincronizado && google.motivo === 'remarcacao_superada') {
     return semVinculoNoInicio ? registrarCriacaoPendente(gerenciador, tenantId, consulta, seq, seqResumo) : false;
   }
@@ -303,6 +322,17 @@ export async function registrarResultadoGoogle(
   // escrita local, falha antes do envio ou nova constatação da exclusão. A saída é a adoção de um evento ativo pela
   // importação (R4-709-47), que relê o Google.
   if (semVinculoNoInicio && eventoGoogleExcluido(consulta)) return false;
+  if (semVinculoNoInicio && !google.sincronizado && google.envioIncerto) {
+    // R4-709-49: o POST saiu e a resposta se perdeu; o evento de id determinístico pode existir, qualquer que seja o
+    // horário ou a situação atual (inclusive cancelada). A pendência reprocessável vai para o maior número conhecido.
+    await gravarResumo(gerenciador, tenantId, consulta, FALHA_INCERTA, seq > seqResumo ? seq : seqResumo);
+    return true;
+  }
+  // R4-709-49: "ausente" de escrita local (sem chamada ao Google) não apaga a pendência de envio incerto; só a
+  // conferência no Google (ou um resultado do provedor) a resolve.
+  if (!google.sincronizado && google.motivo === 'evento_google_ausente' && !google.conferidoNoGoogle && envioGoogleIncerto(consulta)) {
+    return false;
+  }
   if (
     semVinculoNoInicio &&
     !google.sincronizado &&
@@ -372,7 +402,14 @@ async function registrarCriacaoPendente(
 /** Remove o metadado de ordem do resumo legado (R4-709-09) e a marca interna `criadoAgora`. */
 function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefined {
   if (!resumo || typeof resumo !== 'object') return undefined;
-  const { ordemEscrita: _ordem, criadoAgora: _criado, conteudoDivergente: _divergente, ...resto } = resumo as Record<string, unknown>;
+  const {
+    ordemEscrita: _ordem,
+    criadoAgora: _criado,
+    conteudoDivergente: _divergente,
+    envioIncerto: _incerto,
+    conferidoNoGoogle: _conferido,
+    ...resto
+  } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;
 }
 
@@ -384,6 +421,13 @@ export function eventoGoogleExcluido(consulta: AgendaConsultaOrm): boolean {
   if (vinculoDaConsulta(consulta)) return false;
   const atual = resumoGoogleDaConsulta(consulta);
   return Boolean(atual && !atual.sincronizado && atual.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO);
+}
+
+/** R4-709-49: consulta sem vínculo com a pendência de um POST cuja resposta se perdeu. */
+export function envioGoogleIncerto(consulta: AgendaConsultaOrm): boolean {
+  if (vinculoDaConsulta(consulta)) return false;
+  const atual = resumoGoogleDaConsulta(consulta);
+  return Boolean(atual && !atual.sincronizado && atual.erro === ERRO_EVENTO_GOOGLE_INCERTO);
 }
 
 /** R4-709-33/34: resultado de uma escrita que não chamou o Google porque a consulta não tem vínculo. */

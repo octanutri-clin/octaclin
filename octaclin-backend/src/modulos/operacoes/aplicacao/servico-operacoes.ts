@@ -23,6 +23,7 @@ import {
   DecisaoEscritaGoogle,
   EscritaGoogle,
   ERRO_EVENTO_GOOGLE_CANCELADO,
+  envioGoogleIncerto,
   eventoGoogleExcluido,
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
@@ -1379,6 +1380,14 @@ export class ServicoOperacoes {
     // R4-691-08: consulta cancelada nunca cria nem atualiza evento; sem os ids, não há o que cancelar.
     if (consulta.status === 'cancelada') {
       if (!consulta.googleCalendarId || !consulta.googleEventId) {
+        // R4-709-49: um POST sem resposta pode ter criado o evento: confere o id da consulta e apaga o ativo.
+        if (envioGoogleIncerto(consulta)) {
+          return this.googleCalendar.cancelarEventoDaConsultaSemVinculo({
+            consultaId: consulta.id,
+            credenciais,
+            decidirAvisoNoEnvio: async () => ((await confirmarNoEnvio()) ? 'notificar' : 'abortar')
+          });
+        }
         return { sincronizado: false, motivo: 'evento_google_ausente' };
       }
       return this.googleCalendar.cancelarEvento({
