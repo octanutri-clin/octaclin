@@ -288,12 +288,58 @@ describe('ServicoGoogleCalendar', () => {
       expect(urlDelete).toContain(`/calendars/primary/events/${eventId}?sendUpdates=all`);
     });
 
-    it('R4-709-54: conferência 404 → "ausente" conferido marcado como não encontrado (o registrador aplica a janela)', async () => {
+    it('R4-709-54/57/58: conferência 404 com o calendário acessível → "ausente" conferido, com o instante do 404', async () => {
       configurar();
-      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 });
+      const instante = '2026-12-16T12:09:55.000Z';
+      const agoraReal = Date.now;
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante); return { ok: false, status: 404 }; })
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante) + 6_000; return { ok: true, status: 200, json: jest.fn(async () => ({ items: [] })) }; });
+      try {
+        const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+        expect(resultado).toEqual({
+          sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true, naoEncontradoEm: instante
+        });
+      } finally {
+        Date.now = agoraReal;
+      }
+      expect((fetch as jest.Mock).mock.calls[2][0]).toContain('/calendars/primary/events?maxResults=1');
+      expect(metodos()).toEqual(['POST', 'GET', 'GET']);
+    });
+
+    it.each([
+      ['404 (calendário inacessível)', { ok: false, status: 404 }],
+      ['403', { ok: false, status: 403 }],
+      ['500', { ok: false, status: 500 }]
+    ])('R4-709-58: 404 do evento com a confirmação de acesso ao calendário em %s → inconclusivo, sem DELETE', async (_caso, acesso) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(acesso);
       const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
-      expect(resultado).toEqual({ sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
       expect(metodos()).not.toContain('DELETE');
+    });
+
+    it('R4-709-58: com calendário compartilhado, a confirmação de acesso lê o mesmo calendário do evento', async () => {
+      const credenciais = { clientId: 'client-id', clientSecret: 'client-secret', refreshToken: 'refresh-token', calendarId: 'agenda-sintetica@group.calendar.google.com' };
+      process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ({ items: [] })) });
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', credenciais });
+      expect(resultado).toEqual(expect.objectContaining({ eventoNaoEncontrado: true }));
+      const calendario = encodeURIComponent(credenciais.calendarId);
+      expect((fetch as jest.Mock).mock.calls[1][0]).toContain(`/calendars/${calendario}/events/${eventId}`);
+      expect((fetch as jest.Mock).mock.calls[2][0]).toContain(`/calendars/${calendario}/events?maxResults=1`);
+    });
+
+    it('R4-709-58: confirmação de acesso que falha na rede → inconclusivo', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockRejectedValueOnce(new Error('rede'));
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
     });
 
     it.each([

@@ -64,9 +64,12 @@ Histórico desta PR:
 - v11, por decisão do proprietário de 2026-12-16 ("Só 49 aqui"): corrige R4-709-49 (POST enviado com a resposta
   perdida e a consulta cancelada no meio); R4-709-50/51/52 (P3) ficam como limites, adiados para a PR do aviso de
   divergência, junto com o R4-709-40. Reprovada (R4-709-53..56).
-- Esta versão (v12), por decisão do proprietário de 2026-12-16 ("53, 54 e 56 aqui"): a pendência de envio incerto só
+- v12, por decisão do proprietário de 2026-12-16 ("53, 54 e 56 aqui"): a pendência de envio incerto só
   termina com conferência válida (R4-709-53), 404 logo depois do envio não a encerra (R4-709-54) e a reconciliação de
   rollback a preserva (R4-709-56). R4-709-55 (P2, troca de conta) fica como limite, adiado com o R4-709-40.
+  Reprovada (R4-709-57/58).
+- Esta versão (v13), dentro da mesma decisão (continuação do R4-709-54): a janela usa o instante em que o 404 foi
+  recebido (R4-709-57) e o 404 só conta com o acesso ao mesmo calendário confirmado na mesma tentativa (R4-709-58).
 
 ## Fato
 
@@ -216,7 +219,11 @@ v10 (R4-709-42..48):
 - Fim da pendência (R4-709-53/54, v12): a pendência guarda o momento (relógio do servidor) do último POST incerto
   (`envioIncertoEm`, no resumo) e só termina com resultado que prove algo sobre o evento de id determinístico:
   sucesso (vínculo), exclusão confirmada, evento cancelado ou 410 na conferência, ou 404 na conferência passados 10
-  minutos do envio (antes disso o POST pode ainda estar terminando no Google; o envio local desiste em 15 s). Falhas da
+  minutos do envio (antes disso o POST pode ainda estar terminando no Google; o envio local desiste em 15 s). A
+  janela compara o instante em que o 404 foi recebido pelo adaptador, não o da gravação (R4-709-57, v13); sem esse
+  instante o 404 não encerra. Como o Google também responde 404 a calendário inacessível, depois do 404 do evento o
+  adaptador lista o mesmo calendário (`events?maxResults=1`) com as mesmas credenciais; qualquer resposta que não seja
+  sucesso, ou falha de rede, torna a conferência inconclusiva e a pendência fica (R4-709-58, v13). Falhas da
   tentativa atual (OAuth, configuração, Google indisponível), POST superado, "ausente" local e conferência inconclusiva
   (corpo ilegível, vazio ou de outro id; evento de outra consulta) a preservam com o momento original. Novo POST
   incerto renova o momento.
@@ -357,6 +364,10 @@ remove. Não há mais `escritaGoogle` no payload.
   com falha legada mantêm a pendência e entram na lista como `envio_google_incerto`). RED com o código da v11: 16
   falhas (Jest) e 2 no PostgreSQL local. Mutações v12 (M114–M125): todas mortas por falha de teste (M119 depois do teste
   da exclusão confirmada).
+- v13 (R4-709-57/58): `escrita-google.spec.ts` (404 recebido aos 9min55s do envio e gravado aos 10min01s preserva; 404
+  sem instante preserva; fora da janela encerra) e `servico-google-calendar.spec.ts` (404 com calendário acessível →
+  "ausente" conferido com o instante do 404, sem DELETE; confirmação de acesso com 404, 403, 500 ou falha de rede →
+  inconclusivo, sem DELETE). RED com o código da v12: 7 falhas (Jest). Sem mudança de SQL. Mutações v13 (M126–M131): todas mortas por falha de teste (M131 depois do teste do calendário compartilhado).
 
 ## Limites
 
@@ -394,7 +405,8 @@ remove. Não há mais `escritaGoogle` no payload.
   conferência lê o `primary` da conta nova; o 404 dela (passada a janela) encerra a pendência, e o evento pode ficar
   ativo na conta original. Resolver exige a mesma identidade estável da conexão do R4-709-40.
 - Janela do 404 (R4-709-54): supõe que o Google conclui ou descarta um POST em até 10 minutos depois do envio (o
-  envio local desiste em 15 s). Não há conferência automática agendada: dentro da janela a pendência continua visível
+  envio local desiste em 15 s). A confirmação de acesso (R4-709-58) é uma leitura a mais, só depois de um 404 de
+  conferência. Não há conferência automática agendada: dentro da janela a pendência continua visível
   na Agenda e na Central, e a próxima tentativa confere de novo.
 - O suporte a `If-Match`/412 em `events.patch` foi conferido na documentação do Google Calendar (guias "Get
   specific versions of resources", "Errors: 412" e "Performance: patch"); não há prova contra o Google real neste

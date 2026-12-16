@@ -104,6 +104,8 @@ export type ResultadoGoogleCalendar =
        * terminado no Google; o registrador só aceita esse 404 depois da janela.
        */
       eventoNaoEncontrado?: true;
+      /** R4-709-57: instante (relógio do servidor) em que o 404 foi recebido; marca interna, nunca gravada. */
+      naoEncontradoEm?: string;
       /** R4-709-54: momento (relógio do servidor) do último POST cuja resposta se perdeu; gravado no resumo da pendência. */
       envioIncertoEm?: string;
     };
@@ -283,7 +285,18 @@ export class ServicoGoogleCalendar {
       const nadaAApagar = { sincronizado: false as const, motivo: 'evento_google_ausente', conferidoNoGoogle: true as const };
       // R4-709-54: 404 pode anteceder o fim do POST incerto no Google (o registrador decide pela janela); 410 e o
       // evento cancelado mostram que ele existiu.
-      if (resposta.status === 404) return { ...nadaAApagar, eventoNaoEncontrado: true };
+      if (resposta.status === 404) {
+        // R4-709-57: a janela vale para o instante em que o 404 foi recebido, não para a gravação.
+        const naoEncontradoEm = new Date(Date.now()).toISOString();
+        // R4-709-58: o Google também responde 404 a calendário inacessível; o 404 do evento só conta com o acesso ao
+        // mesmo calendário confirmado na mesma tentativa. Sem confirmação, a conferência é inconclusiva.
+        const acesso = await fetch(
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(configuracao.calendarId)}/events?maxResults=1`,
+          { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        if (!acesso.ok) throw new InternalServerErrorException(`Calendario nao confirmado ao conferir evento Google Calendar: HTTP ${acesso.status}.`);
+        return { ...nadaAApagar, eventoNaoEncontrado: true, naoEncontradoEm };
+      }
       if (resposta.status === 410) return nadaAApagar;
       if (!resposta.ok) throw new InternalServerErrorException(`Falha ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
       const evento = (await lerJsonSemConteudoRemoto(resposta)) as EventoGoogleBruto | undefined;

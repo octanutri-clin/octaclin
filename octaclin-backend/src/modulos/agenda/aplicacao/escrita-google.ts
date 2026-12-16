@@ -260,8 +260,12 @@ function encerraPendenciaIncerta(pendencia: ResultadoGoogleCalendar, resultado: 
   if (resultado.sincronizado || resultado.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO) return true;
   if (!resultado.conferidoNoGoogle) return false;
   if (!resultado.eventoNaoEncontrado) return true;
+  // R4-709-57: compara o instante em que o 404 foi recebido (não o da gravação) com o envio incerto gravado sob lock;
+  // sem esse instante, o 404 não encerra.
+  const observado = Date.parse(String(resultado.naoEncontradoEm ?? ''));
+  if (!Number.isFinite(observado)) return false;
   const desde = Date.parse(String((pendencia as { envioIncertoEm?: unknown }).envioIncertoEm ?? ''));
-  return !Number.isFinite(desde) || Date.now() - desde >= JANELA_CONFERENCIA_ENVIO_INCERTO_MS;
+  return !Number.isFinite(desde) || observado - desde >= JANELA_CONFERENCIA_ENVIO_INCERTO_MS;
 }
 
 const FALHA_PENDENTE: ResultadoGoogleCalendar = {
@@ -429,6 +433,7 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
     envioIncerto: _incerto,
     conferidoNoGoogle: _conferido,
     eventoNaoEncontrado: _naoEncontrado,
+    naoEncontradoEm: _naoEncontradoEm,
     ...resto
   } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;
