@@ -432,6 +432,10 @@ export class ServicoGoogleCalendar {
         'Falha ao recuperar evento Google Calendar idempotente: evento existente nao pertence a consulta.'
       );
     }
+    // R4-709-24: evento cancelado no Google não é um evento ativo da consulta; falha explícita, sem vínculo.
+    if (evento.status === 'cancelled') {
+      throw new InternalServerErrorException('Falha ao recuperar evento Google Calendar idempotente: evento cancelado no Google.');
+    }
     // R4-709-15: o 409 só prova que o evento existe. O conteúdo pedido por esta chamada não foi escrito; sem o
     // mesmo intervalo, o resultado não pode ser publicado como sincronizado.
     const mesmoInstante = (valor: string | undefined, esperado: Date) =>

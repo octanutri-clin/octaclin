@@ -52,20 +52,17 @@ export const SQL_GRAVAR_VINCULO_GOOGLE = `UPDATE agenda_consultas
   WHERE id = $1 AND tenant_id = $2`;
 
 /**
- * R4-709-19: o resumo também é espelhado no JSON legado (`notificacoes` e `payload`), com o número que o gravou
- * (`googleCalendarSeq`). A versão anterior do código lê e regrava só `googleCalendar` e preserva as demais chaves;
- * assim, depois de um rollback e da volta a esta versão, um JSON com o mesmo número e outro conteúdo só pode ter
- * sido regravado pela versão anterior (ver `resumoGoogleDaConsulta`).
+ * R4-709-19/21/25: o resumo também é copiado no JSON legado (`notificacoes` e `payload`, chave `googleCalendar`,
+ * sem número), só para que a versão anterior do código continue vendo o estado durante um rollback. Esta versão não
+ * lê essa cópia depois que há número; a volta depois de um rollback passa pela reconciliação fora de banda
+ * (`scripts/sql/reconciliar-resumo-google-pos-rollback.sql`).
  */
 export const SQL_GRAVAR_RESUMO_GOOGLE = `UPDATE agenda_consultas
     SET google_resumo = $3::jsonb, google_resumo_seq = $4::bigint,
-      notificacoes = COALESCE(notificacoes, '{}'::jsonb) || jsonb_build_object('googleCalendar', $3::jsonb, 'googleCalendarSeq', $4::text),
-      payload = COALESCE(payload, '{}'::jsonb) || jsonb_build_object('googleCalendar', $3::jsonb, 'googleCalendarSeq', $4::text),
+      notificacoes = COALESCE(notificacoes, '{}'::jsonb) || jsonb_build_object('googleCalendar', $3::jsonb),
+      payload = COALESCE(payload, '{}'::jsonb) || jsonb_build_object('googleCalendar', $3::jsonb),
       atualizado_em = now()
   WHERE id = $1 AND tenant_id = $2`;
-
-/** Chave do número no espelho legado; nunca sai nas respostas da API. */
-export const CHAVE_SEQ_ESPELHO_GOOGLE = 'googleCalendarSeq';
 
 function vinculoDaConsulta(consulta: AgendaConsultaOrm): VinculoEventoGoogle | undefined {
   return consulta.googleCalendarId && consulta.googleEventId
@@ -170,7 +167,8 @@ async function gravarResumo(
   await gerenciador.query(SQL_GRAVAR_RESUMO_GOOGLE, [consulta.id, tenantId, JSON.stringify(semMarca), seq.toString()]);
   consulta.googleResumo = semMarca as unknown as Record<string, unknown>;
   consulta.googleResumoSeq = seq.toString();
-  const espelho = { googleCalendar: semMarca, [CHAVE_SEQ_ESPELHO_GOOGLE]: seq.toString() };
+  // R4-709-19/21/25: cópia sem número, só para o código anterior em rollback; a v6 nunca a lê depois do número.
+  const espelho = { googleCalendar: semMarca };
   consulta.notificacoes = { ...(consulta.notificacoes ?? {}), ...espelho };
   consulta.payload = { ...(consulta.payload ?? {}), ...espelho };
 }
@@ -238,8 +236,10 @@ export async function registrarResultadoGoogle(
     : !vinculo || mesmoVinculo(vinculo, vinculoDoResultado);
   const escrito = !(google.sincronizado && google.conteudoDivergente);
   if (vinculoConfere && escrito && conteudoVigente(consulta, escrita)) {
-    // R4-709-17: resultado aceito do mesmo evento com link novo atualiza o link; sem link, o conhecido fica.
-    if (google.sincronizado && google.htmlLink && google.htmlLink !== consulta.googleEventHtmlLink && mesmoVinculo(vinculo, vinculoDoResultado)) {
+    // R4-709-17/23: link novo do mesmo evento vale com a mesma precedência do resumo (número maior); link vazio é
+    // preenchido por qualquer resultado aceito do mesmo evento. Sem link no resultado, o conhecido fica.
+    const linkNovo = google.sincronizado && google.htmlLink && google.htmlLink !== consulta.googleEventHtmlLink;
+    if (linkNovo && mesmoVinculo(vinculo, vinculoDoResultado) && (seq > seqResumo || !consulta.googleEventHtmlLink)) {
       await gravarVinculoGoogle(gerenciador, tenantId, consulta, google);
       gravou = true;
     }
@@ -271,27 +271,11 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
 export function resumoGoogleDaConsulta(consulta: AgendaConsultaOrm): ResultadoGoogleCalendar | undefined {
   const seqResumo = seqValida(consulta.googleResumoSeq);
   if (seqResumo > 0n) {
-    const coluna = semMetadadosInternos(consulta.googleResumo);
-    // R4-709-19: JSON com o mesmo número do resumo e outro conteúdo foi regravado pela versão anterior do código
-    // (rollback) depois desta escrita; ele é o estado mais novo. Número diferente ou ausente: save com retrato
-    // velho ou legado anterior; a coluna vale.
-    for (const fonte of [consulta.notificacoes, consulta.payload] as Array<Record<string, unknown> | undefined>) {
-      if (fonte?.[CHAVE_SEQ_ESPELHO_GOOGLE] !== seqResumo.toString()) continue;
-      const espelho = semMetadadosInternos(fonte.googleCalendar);
-      if (espelho && jsonCanonico(espelho) !== jsonCanonico(coluna)) return espelho;
-    }
-    return coluna;
+    // R4-709-21/22: com número gravado, só a coluna vale. O JSON legado é cópia para o código anterior e pode ser
+    // regravado por saves com retrato velho; a volta depois de rollback passa pela reconciliação fora de banda.
+    return semMetadadosInternos(consulta.googleResumo);
   }
   const notificacoes = consulta.notificacoes as { googleCalendar?: unknown } | undefined;
   const payload = consulta.payload as { googleCalendar?: unknown } | undefined;
   return semMetadadosInternos(notificacoes?.googleCalendar ?? payload?.googleCalendar);
-}
-
-function jsonCanonico(valor: unknown): string {
-  if (Array.isArray(valor)) return `[${valor.map(jsonCanonico).join(',')}]`;
-  if (valor && typeof valor === 'object') {
-    const chaves = Object.keys(valor as Record<string, unknown>).sort();
-    return `{${chaves.map((chave) => `${JSON.stringify(chave)}:${jsonCanonico((valor as Record<string, unknown>)[chave])}`).join(',')}}`;
-  }
-  return JSON.stringify(valor) ?? 'null';
 }

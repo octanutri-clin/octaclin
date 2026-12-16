@@ -268,7 +268,7 @@ function criarServico(
       }
       if (typeof sql === 'string' && sql.includes('SET google_resumo')) {
         const resumo = JSON.parse(parametros[2] as string);
-        const espelho = { googleCalendar: resumo, googleCalendarSeq: parametros[3] };
+        const espelho = { googleCalendar: resumo };
         Object.assign(linha ?? {}, {
           googleResumo: resumo,
           googleResumoSeq: parametros[3],

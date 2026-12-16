@@ -218,7 +218,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
         for (const linha of repositorios.consulta.linhas(id)) {
           // R4-709-19: o SQL também espelha o resumo e o número no JSON legado.
           const resumo = JSON.parse(parametros[2] as string);
-          const espelho = { googleCalendar: resumo, googleCalendarSeq: parametros[3] };
+          const espelho = { googleCalendar: resumo };
           Object.assign(linha, {
             googleResumo: resumo,
             googleResumoSeq: parametros[3],
@@ -1194,10 +1194,9 @@ describe('ServicoAgenda', () => {
           }) as never);
         await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
         expect(resumo(montado)).toEqual(falha);
-        // R4-709-19: o JSON legado só espelha a coluna (com o número dela), sem conteúdo próprio.
+        // R4-709-19/21: o JSON legado só espelha a coluna (sem número), para o código anterior em rollback.
         expect(estadoBanco(montado).payload).toEqual(expect.objectContaining({
-          googleCalendar: estadoBanco(montado).googleResumo,
-          googleCalendarSeq: estadoBanco(montado).googleResumoSeq
+          googleCalendar: estadoBanco(montado).googleResumo
         }));
       });
 
@@ -1231,30 +1230,30 @@ describe('ServicoAgenda', () => {
           }) as never);
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
         expect(resumo(montado)).toEqual(sucesso('r2'));
-        // R4-709-19: o JSON legado só espelha a coluna (com o número dela), sem conteúdo próprio.
+        // R4-709-19/21: o JSON legado só espelha a coluna (sem número), para o código anterior em rollback.
         expect(estadoBanco(montado).payload).toEqual(expect.objectContaining({
-          googleCalendar: estadoBanco(montado).googleResumo,
-          googleCalendarSeq: estadoBanco(montado).googleResumoSeq
+          googleCalendar: estadoBanco(montado).googleResumo
         }));
       });
 
-      it('R4-709-19: a resposta mostra o resumo sem o número interno do espelho legado', async () => {
+      it('R4-709-25: nem o JSON gravado nem a resposta levam número interno do resumo', async () => {
         const montado = cenario('ACTIVE');
         const resposta = (await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)) as unknown as {
           payload: Record<string, unknown>;
           notificacoes: Record<string, unknown>;
         };
-        expect(estadoBanco(montado).notificacoes).toEqual(expect.objectContaining({ googleCalendarSeq: '1' }));
+        expect(estadoBanco(montado).notificacoes).not.toHaveProperty('googleCalendarSeq');
+        expect(estadoBanco(montado).payload).not.toHaveProperty('googleCalendarSeq');
         for (const fonte of [resposta.payload, resposta.notificacoes]) {
           expect(fonte.googleCalendar).toEqual(expect.objectContaining({ sincronizado: true }));
           expect(fonte).not.toHaveProperty('googleCalendarSeq');
         }
       });
 
-      it('R4-709-19: JSON com número antigo (save com retrato velho) não substitui a coluna na resposta', () => {
+      it('R4-709-21/22: JSON regravado por save com retrato velho nunca substitui a coluna na resposta', () => {
         const montado = cenario('ACTIVE');
         const daColuna = { sincronizado: true, calendarId: 'primary', eventId: 'evento-coluna' };
-        const velho = { googleCalendar: falha, googleCalendarSeq: '2' };
+        const velho = { googleCalendar: falha };
         const consulta = Object.assign(consultaFixture(), { googleResumo: daColuna, googleResumoSeq: '3', notificacoes: velho, payload: velho });
         const resposta = montado.servico.mapearRespostaPublica(consulta as never) as unknown as {
           payload: Record<string, unknown>;
@@ -1386,10 +1385,9 @@ describe('ServicoAgenda', () => {
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
         expect(decisoes).toEqual({ reprocessamento: 'superada', remarcacao: 'vigente' });
         expect(resumo(montado)).toEqual(sucesso('b'));
-        // R4-709-19: o JSON legado só espelha a coluna (com o número dela), sem conteúdo próprio.
+        // R4-709-19/21: o JSON legado só espelha a coluna (sem número), para o código anterior em rollback.
         expect(estadoBanco(montado).payload).toEqual(expect.objectContaining({
-          googleCalendar: estadoBanco(montado).googleResumo,
-          googleCalendarSeq: estadoBanco(montado).googleResumoSeq
+          googleCalendar: estadoBanco(montado).googleResumo
         }));
       });
 
@@ -4254,7 +4252,8 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     // R4-709-10/19: o JSON legado só espelha a coluna; a resposta não leva o número interno.
     const linha = repositorios.consulta.linhas('consulta-1')[0] as Record<string, unknown> & { payload?: Record<string, unknown>; notificacoes?: Record<string, unknown> };
     for (const fonte of [linha.payload, linha.notificacoes]) {
-      expect(fonte).toEqual(expect.objectContaining({ googleCalendar: linha.googleResumo, googleCalendarSeq: linha.googleResumoSeq }));
+      expect(fonte).toEqual(expect.objectContaining({ googleCalendar: linha.googleResumo }));
+      expect(fonte).not.toHaveProperty('googleCalendarSeq');
     }
     // R4-709-11: o evento criado é adotado (alcançável), mas a consulta já não pede esse conteúdo: falha reprocessável.
     expect(repositorios.consulta.linhas('consulta-1')[0]).toEqual(expect.objectContaining({

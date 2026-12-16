@@ -192,6 +192,39 @@ describe('ServicoGoogleCalendar', () => {
     });
   });
 
+  it('R4-709-24: 409 com o evento recuperado cancelado no Google não vira sucesso nem vínculo, mesmo com o intervalo pedido', async () => {
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+    process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+    process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+    const eventId = `octaclin${createHash('sha256').update('consulta-1').digest('hex')}`;
+    (fetch as jest.Mock)
+      .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+      .mockResolvedValueOnce({ ok: false, status: 409 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn(async () => ({
+          id: eventId,
+          status: 'cancelled',
+          htmlLink: 'https://calendar.google/evento-cancelado',
+          start: { dateTime: '2026-07-22T15:00:00.000Z' },
+          end: { dateTime: '2026-07-22T16:00:00.000Z' },
+          extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
+        }))
+      });
+    const resultado = await new ServicoGoogleCalendar().criarEvento({
+      resumo: 'Consulta OctaClin - Ana',
+      descricao: 'Consulta agendada pelo OctaClin.',
+      inicioEm: new Date('2026-07-22T15:00:00.000Z'),
+      fimEm: new Date('2026-07-22T16:00:00.000Z'),
+      timezone: 'America/Sao_Paulo',
+      consultaId: 'consulta-1'
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
+    expect(JSON.stringify(resultado)).not.toContain('evento-cancelado');
+  });
+
   it('nao vincula um evento 409 que pertence a outra consulta', async () => {
     process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
     process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';

@@ -39,7 +39,7 @@ function gerenciadorSobre(consulta: AgendaConsultaOrm) {
       Object.assign(consulta, { googleCalendarId: parametros[2], googleEventId: parametros[3], googleEventHtmlLink: parametros[4] ?? undefined });
     } else if (sql.includes('SET google_resumo')) {
       const resumo = JSON.parse(parametros[2] as string);
-      const espelho = { googleCalendar: resumo, googleCalendarSeq: parametros[3] };
+      const espelho = { googleCalendar: resumo };
       Object.assign(consulta, {
         googleResumo: resumo,
         googleResumoSeq: parametros[3],
@@ -349,43 +349,42 @@ describe('escrita-google (R4-709 v4)', () => {
       expect(consulta).toEqual(expect.objectContaining({ googleResumo: falha, googleResumoSeq: '3' }));
     });
 
-    it('R4-709-19: o resumo também é espelhado no JSON legado com o número, numa só gravação', async () => {
+    it('R4-709-19/25: o resumo também é espelhado no JSON legado, sem número, numa só gravação', async () => {
       const consulta = consultaSintetica();
       const gerenciador = gerenciadorSobre(consulta);
       await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso(), iniciarEscritaGoogle(consulta, projetar, '1'));
       const sql = gerenciador.query.mock.calls.find(([texto]) => texto.includes('SET google_resumo'))![0] as string;
-      expect(sql).toMatch(/notificacoes = COALESCE\(notificacoes, '\{\}'::jsonb\) \|\| jsonb_build_object\('googleCalendar', \$3::jsonb, 'googleCalendarSeq', \$4::text\)/);
-      expect(sql).toMatch(/payload = COALESCE\(payload, '\{\}'::jsonb\) \|\| jsonb_build_object\('googleCalendar', \$3::jsonb, 'googleCalendarSeq', \$4::text\)/);
-      expect(consulta.notificacoes).toEqual(expect.objectContaining({ googleCalendar: sucesso(), googleCalendarSeq: '1' }));
-      // O objeto em memória também espelha (um save posterior na mesma transação não volta o JSON sem o número).
+      expect(sql).toMatch(/notificacoes = COALESCE\(notificacoes, '\{\}'::jsonb\) \|\| jsonb_build_object\('googleCalendar', \$3::jsonb\)/);
+      expect(sql).toMatch(/payload = COALESCE\(payload, '\{\}'::jsonb\) \|\| jsonb_build_object\('googleCalendar', \$3::jsonb\)/);
+      expect(sql).not.toContain('googleCalendarSeq');
+      // O objeto em memória também espelha (um save posterior na mesma transação não volta o JSON anterior).
       const emMemoria = consultaSintetica({ notificacoes: { lembrete: true }, payload: { origem: 'sintetica' } } as Partial<AgendaConsultaOrm>);
       const semEfeito = { query: jest.fn(async () => []) } as unknown as Parameters<typeof registrarResultadoGoogle>[0];
       await registrarResultadoGoogle(semEfeito, 'tenant-1', emMemoria, sucesso(), iniciarEscritaGoogle(emMemoria, projetar, '1'));
-      expect(emMemoria.notificacoes).toEqual({ lembrete: true, googleCalendar: sucesso(), googleCalendarSeq: '1' });
-      expect(emMemoria.payload).toEqual({ origem: 'sintetica', googleCalendar: sucesso(), googleCalendarSeq: '1' });
+      expect(emMemoria.notificacoes).toEqual({ lembrete: true, googleCalendar: sucesso() });
+      expect(emMemoria.payload).toEqual({ origem: 'sintetica', googleCalendar: sucesso() });
     });
 
-    it('R4-709-19: JSON regravado pela versão anterior depois do resumo numerado (mesmo número no JSON) vence a coluna', () => {
-      const posRollback = consultaSintetica({
-        googleResumo: sucesso(),
-        googleResumoSeq: '3',
-        notificacoes: { googleCalendar: falha, googleCalendarSeq: '3' },
-        payload: { googleCalendar: sucesso(), googleCalendarSeq: '3' }
-      } as Partial<AgendaConsultaOrm>);
-      expect(resumoGoogleDaConsulta(posRollback)).toEqual(falha);
-      const soPayload = consultaSintetica({
-        googleResumo: sucesso(),
-        googleResumoSeq: '3',
-        payload: { googleCalendar: falha, googleCalendarSeq: '3' }
-      } as Partial<AgendaConsultaOrm>);
-      expect(resumoGoogleDaConsulta(soPayload)).toEqual(falha);
-    });
-
-    it('R4-709-19: JSON com número antigo (save com retrato velho) ou sem número não vence a coluna', () => {
-      for (const fonte of [{ googleCalendar: falha, googleCalendarSeq: '2' }, { googleCalendar: falha }, { googleCalendar: sucesso(), googleCalendarSeq: '3' }]) {
-        const consulta = consultaSintetica({ googleResumo: sucesso(), googleResumoSeq: '3', notificacoes: fonte, payload: fonte } as Partial<AgendaConsultaOrm>);
-        expect(resumoGoogleDaConsulta(consulta)).toEqual(sucesso());
+    it('R4-709-21/22: com número gravado, o leitor usa só a coluna; qualquer JSON (save velho, código anterior) é ignorado', () => {
+      for (const fonte of [{ googleCalendar: falha }, { googleCalendar: ausente }, { googleCalendar: falha, googleCalendarSeq: '3' }, {}]) {
+        const consulta = consultaSintetica({ googleResumo: desatualizado, googleResumoSeq: '3', notificacoes: fonte, payload: fonte } as Partial<AgendaConsultaOrm>);
+        expect(resumoGoogleDaConsulta(consulta)).toEqual(desatualizado);
       }
+    });
+
+    it('R4-709-23: resultado aceito mais antigo não troca o link gravado por um mais novo; link vazio é preenchido', async () => {
+      const consulta = vincular(consultaSintetica());
+      const gerenciador = gerenciadorSobre(consulta);
+      const a = iniciarEscritaGoogle(consulta, projetar, '1');
+      const b = iniciarEscritaGoogle(consulta, projetar, '2');
+      await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso('event-1', 'b'), b);
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso('event-1', 'a'), a)).toBe(false);
+      expect(consulta).toEqual(expect.objectContaining({ googleEventHtmlLink: 'https://calendar.google/b', googleResumoSeq: '2' }));
+      // Sem link conhecido, o mesmo evento preenche mesmo sendo mais antigo (não troca valor mais novo).
+      const vazio = vincular(consultaSintetica({ googleResumo: sucesso(), googleResumoSeq: '5' } as Partial<AgendaConsultaOrm>));
+      vazio.googleEventHtmlLink = undefined;
+      await registrarResultadoGoogle(gerenciadorSobre(vazio), 'tenant-1', vazio, sucesso('event-1', 'a'), iniciarEscritaGoogle(vazio, projetar, '4'));
+      expect(vazio.googleEventHtmlLink).toBe('https://calendar.google/a');
     });
   });
 });

@@ -248,13 +248,15 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   recuperacao do POST por 409 so vale como escrita se o evento tem exatamente o
   intervalo pedido; senao conta como evento nao confirmado. A adocao pela
   importacao grava o link e transforma "evento ausente" em falha reprocessavel.
-  O resumo e espelhado no JSON legado (`notificacoes`/`payload`) com o marcador
-  `googleCalendarSeq`; leitores usam a coluna quando ha numero gravado, salvo
-  JSON com o mesmo marcador e outro conteudo (regravado pelo codigo anterior
-  depois de rollback), e o JSON legado so antes disso. O marcador nunca sai na
-  API. Rollback: reverter o codigo; o `down` da 1090 recusa apagar colunas ja
-  usadas e so e confiavel com papel que enxergue todos os tenants (FORCE RLS);
-  sem ele, manter as colunas.
+  Evento recuperado no 409 que esta cancelado no Google e falha, nao sucesso.
+  O resumo e copiado no JSON legado (`notificacoes`/`payload`, sem numero) so
+  para o codigo anterior em rollback; leitores usam somente a coluna quando ha
+  numero gravado e o JSON legado so antes disso. Rollback: reverter o codigo; a
+  volta a esta versao exige antes o SQL de reconciliacao fora de banda
+  (`octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql`,
+  decisao do proprietario de 2026-12-16). O `down` da 1090 recusa apagar
+  colunas ja usadas e so e confiavel com papel que enxergue todos os tenants
+  (FORCE RLS); sem ele, manter as colunas.
 - Link publico: antes de existir contexto de tenant, uma funcao
   `SECURITY DEFINER` com `search_path` fixo resolve somente hash de token ativo,
   tenant, profissional e duracao. RLS e FORCE RLS da tabela permanecem ativos.

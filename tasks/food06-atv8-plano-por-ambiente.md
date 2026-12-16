@@ -34,7 +34,8 @@ fora de banda) entra na mesma regra: pendente no `migration:show` exige a mesma 
 O mesmo vale para `1720000001090-EstadoGoogleConsulta` (agenda, aditiva) se a #709 for mergeada: ela precisa estar
 aplicada **antes** do deploy desse código, porque o ORM passa a selecionar as colunas novas. O `down` da 1090 só é
 confiável com papel de manutenção que enxergue todos os tenants (superusuário ou `BYPASSRLS`); sem ele, manter as
-colunas e reverter só o código.
+colunas e reverter só o código. Se houver rollback de código depois do uso, a volta exige antes o SQL
+`octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql` (fora de banda, mesmo papel).
 
 O `migration:run` do TypeORM aplica **todas** as pendentes em ordem e não para numa versão escolhida. Antes de começar:
 
