@@ -22,9 +22,11 @@ import {
   decidirEscritaGoogle,
   DecisaoEscritaGoogle,
   ERRO_EVENTO_GOOGLE_CANCELADO,
+  eventoGoogleExcluido,
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
   registrarResultadoGoogle,
+  resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
 } from '../../agenda/aplicacao/escrita-google';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
@@ -1345,6 +1347,8 @@ export class ServicoOperacoes {
         confirmarVigencia
       });
     }
+    // R4-709-33: o evento foi excluído no Google; o reprocessamento direto não o recria.
+    if (eventoGoogleExcluido(consulta)) return resultadoGoogleSemVinculo(consulta);
     return this.googleCalendar.criarEvento(entrada);
   }
 

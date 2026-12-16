@@ -30,10 +30,18 @@ Histórico desta PR:
   Reprovada (R4-709-26..31): a reconciliação usava `atualizado_em` e promovia JSON antigo; escrita legada entre o SQL e
   o deploy ficava fora; o SQL concluía com parte dos tenants e o exemplo confirmava sozinho; o cancelado aparecia como
   reprocessável; o marcador da v5 voltava à API; a adoção de consulta legada ficava com número zero.
-- Esta versão (v7), dentro da mesma decisão: captura do resumo legado na entrada do rollback e reconciliação só do
+- v7, dentro da mesma decisão: captura do resumo legado na entrada do rollback e reconciliação só do
   que mudou desde a captura, com ponto de corte (escritores parados), falha fechada sem visibilidade global e
   confirmação manual; número novo na correção da adoção de consulta legada; evento cancelado com resultado próprio e
-  não reprocessável; marcador da v5 removido do JSON e da resposta.
+  não reprocessável; marcador da v5 removido do JSON e da resposta. Reprovada (R4-709-32..37): a reconciliação
+  descartava sucesso sem motivo em consulta vinculada; tentar de novo um aviso (ou o reprocessamento direto da
+  Central) ainda recriava o evento excluído; a remarcação local trocava "excluído" por "ausente"; o marcador da v5
+  restaurado por save velho chegava à API anterior; JSON legado escalar abortava a reconciliação; as pendências
+  mantidas não eram identificadas.
+- Esta versão (v8), dentro da mesma decisão: nenhuma escrita automática recria o evento excluído nem troca esse
+  diagnóstico sem nova evidência do Google; a reconciliação promove sucesso sem motivo, confere o tipo antes de
+  remover chaves, trata JSON `null` como o leitor anterior e lista as pendências (tenant, consulta, tipo); a captura
+  remove o marcador da v5 dos JSONs.
 
 ## Fato
 
@@ -128,7 +136,15 @@ vínculo. O adaptador devolve o resultado próprio `evento_google_cancelado`, **
 mesmo id só repetiria o 409. A Central mostra a orientação fixa ("O evento desta consulta foi excluído no Google Agenda
 e não é recriado automaticamente. Se precisar dele, crie o evento direto no Google Agenda.") com o botão desabilitado;
 a Agenda mostra "Evento excluído no Google (não é recriado)" e não oferece "Tentar integrações novamente" por causa do
-Google (falhas de e-mail/WhatsApp continuam oferecendo). O OctaClin não restaura o evento por conta própria. Para
+Google (falhas de e-mail/WhatsApp continuam oferecendo). O OctaClin não restaura o evento por conta própria.
+
+Nenhuma escrita automática recria o evento excluído (R4-709-33/34, v8): enquanto a consulta não tem vínculo e o resumo
+vigente é `evento_google_cancelado`, o reprocessamento da Agenda (inclusive quando o botão aparece por causa de um
+e-mail ou WhatsApp em falha) e o reprocessamento direto da Central não chamam o Google: gravam de novo
+`evento_google_cancelado` num número novo e seguem com os avisos. A remarcação local sem vínculo, que não fala com o
+Google, também preserva esse diagnóstico em vez de gravar "evento ausente". Sem esse resumo, a consulta sem vínculo
+continua criando o evento como antes. O cancelamento da consulta continua gravando "evento ausente" (nada a fazer no
+Google para uma consulta cancelada). Para
 consulta ativa, a regra existente da importação (evento cancelado no Google cancela a consulta) continua sendo o
 caminho; consulta encerrada não é alterada (R4-691-17).
 
@@ -212,6 +228,13 @@ remove. Não há mais `escritaGoogle` no payload.
   "ausente" com vínculo fica para conferir; papel runtime recebe erro de RLS e nada muda; idempotente; captura não é
   sobrescrita). Rodada local em PostgreSQL 16 descartável (cópia local da suíte apontando para `127.0.0.1`, não
   versionada) e prova no CI com Testcontainers.
+- v8: `servico-agenda.spec.ts` (evento excluído: tentar de novo não chama o Google, grava o mesmo diagnóstico num
+  número novo e reprocessa os avisos; remarcação sem vínculo preserva o diagnóstico; controles sem o diagnóstico
+  continuam criando e gravando "ausente"; o fake do contador passa a partir do valor da linha, como o SQL),
+  `servico-operacoes.spec.ts` (reprocessamento direto da Central não recria). Integração PostgreSQL/RLS: sucesso sem
+  motivo em consulta vinculada é promovido; JSON `null` cai no `payload`; JSON escalar vai para a lista sem abortar as
+  outras; a lista traz tenant, consulta e tipo; a captura remove o marcador da v5 restaurado por save velho, inclusive
+  em outra linha da suíte. RED com os dois SQL da v7: 2 falhas.
 
 ## Limites
 
@@ -250,6 +273,11 @@ simulação sequencial do agente principal (não independente): o estado diz o q
 técnico, e não oferece ação que só repete o erro; restaurar o evento pelo OctaClin fica fora (mudança de produto).
 Paciente N/A: o paciente não vê o estado da integração.
 
+v8 (R4-709-33/34): sem texto novo. O botão "Tentar integrações novamente" que aparece por causa de um aviso em falha
+deixa de tentar recriar o evento excluído; o estado "Evento excluído no Google (não é recriado)" continua visível
+depois de tentar de novo e depois de remarcar a consulta. Mesma perspectiva, simulação sequencial (não independente):
+coerente com o que a tela promete. Paciente N/A pelo mesmo motivo.
+
 ## Rollback
 
 Antes do uso: reverter a PR e, se preciso, `migration:revert` da 1090 (o `down` exige transação READ COMMITTED e só
@@ -258,7 +286,7 @@ recusa e as colunas ficam (aditivas, ignoradas pela versão anterior). Limite de
 JSON legado; com a cópia (R4-709-19) os resumos gravados por esta versão continuam visíveis a ela, salvo se um save
 com retrato velho tiver regravado a cópia (mesmo comportamento de antes desta PR).
 
-**Rollback de código depois do uso e volta a esta versão (R4-709-22/26/27/28, decisão de 2026-12-16):** dois scripts
+**Rollback de código depois do uso e volta a esta versão (R4-709-22/26/27/28/32/35/36/37, decisão de 2026-12-16):** dois scripts
 fora de banda, com o papel de manutenção que enxerga todos os tenants (superusuário ou `BYPASSRLS`), em sessão
 interativa do `psql` (cada script abre a transação, mostra a contagem e **não** confirma: o operador digita `COMMIT;`
 ou `ROLLBACK;`). Os dois usam `SET LOCAL row_security = off`: com papel sem visibilidade global o PostgreSQL recusa a
@@ -267,16 +295,33 @@ leitura em vez de rodar só num tenant.
 1. Ida (rollback): parar requisições e workers desta versão; rodar
    `octaclin-backend/scripts/sql/capturar-resumo-google-pre-rollback.sql` (cria
    `manutencao_r4_709_resumo_google_pre_rollback` com o resumo legado de cada consulta numerada; RLS forçado sem
-   política; não sobrescreve uma captura existente); conferir e `COMMIT;`; fazer o deploy da versão anterior.
+   política; não sobrescreve uma captura existente). A mesma transação remove a chave `googleCalendarSeq` (número
+   interno gravado só pela v5) dos dois JSONs, porque o código anterior devolve os JSONs inteiros (R4-709-35); resumos
+   e demais chaves ficam. Conferir `consultas_capturadas` e `marcadores_v5_removidos` e `COMMIT;`; fazer o deploy da
+   versão anterior.
 2. Volta: parar requisições e workers da versão anterior (ponto de corte: escrita legada depois daqui não entra);
-   rodar `octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql`; conferir
-   `consultas_reconciliadas` e `mantidas_para_conferir` e `COMMIT;`; fazer o deploy desta versão; conferir a Agenda;
-   `DROP TABLE manutencao_r4_709_resumo_google_pre_rollback;`.
+   rodar `octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql`; conferir a lista "conferir"
+   (tenant, consulta e tipo de pendência, sem conteúdo do resumo) e as contagens `consultas_reconciliadas` e
+   `mantidas_para_conferir`; **antes do `COMMIT;`**, registrar a lista no registro interno do incidente (nunca em
+   ferramenta externa); `COMMIT;`; fazer o deploy desta versão; tratar cada item (abaixo) e registrar o
+   encaminhamento; só então `DROP TABLE manutencao_r4_709_resumo_google_pre_rollback;`.
+
+   Tratamento da lista (R4-709-37):
+   - `evento_ausente_com_vinculo`: a Agenda continua mostrando o resultado anterior desta versão (por exemplo
+     "Sincronizado") e pode não oferecer ação do Google. O profissional confere o evento no próprio Google Agenda; se
+     faltar ou estiver diferente, edita ou remarca a consulta no OctaClin, o que gera uma escrita nova com o resultado
+     real do Google. Se o evento estiver correto, registrar "sem ação".
+   - `resumo_legado_invalido`: o JSON legado não é um objeto (por exemplo um texto); a coluna desta versão fica como
+     estava. Registrar e conferir a consulta na Agenda.
 
 A reconciliação só troca a coluna nas consultas cujo resumo legado **mudou desde a captura** (a versão anterior gravou
 um resultado Google no período): mudança alheia ao Google (confirmação, lembrete) e JSON antigo que já divergia na
-entrada do rollback não são promovidos. "Evento ausente" em consulta com vínculo não é copiado e fica em
-`mantidas_para_conferir` (reprocessar pela Agenda depois do deploy). Não mexe no número nem no contador; idempotente.
+entrada do rollback não são promovidos. Sucesso (sem motivo), falha e qualquer motivo são promovidos (R4-709-32: a
+v7 descartava o sucesso porque `NOT (vínculo AND motivo = ausente)` dá nulo sem motivo). JSON `null` em `notificacoes`
+conta como ausente, como no leitor anterior, e cai no `payload`. Não são copiados (ficam na lista e em
+`mantidas_para_conferir`): "evento ausente" em consulta com vínculo e resumo legado que não é objeto JSON (R4-709-36:
+o tipo é conferido antes de remover chaves, então uma linha inválida não aborta a reconciliação das outras). Não mexe
+no número nem no contador; idempotente.
 Limites: sem a captura o script falha (não há volta automática); uma escrita do código anterior que repita exatamente
 o resumo capturado não é distinguida; um save com retrato velho durante o rollback que restaure o resumo da captura
 apaga o resultado do período (mesmo defeito do código anterior). Sem rollback, não rodar nenhum dos dois.

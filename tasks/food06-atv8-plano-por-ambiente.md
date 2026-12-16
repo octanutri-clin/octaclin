@@ -37,7 +37,7 @@ confiável com papel de manutenção que enxergue todos os tenants (superusuári
 colunas e reverter só o código. Rollback de código depois do uso: na ida, com os escritores parados,
 `octaclin-backend/scripts/sql/capturar-resumo-google-pre-rollback.sql`; na volta, com os escritores da versão anterior
 parados, `octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql` antes do deploy (fora de banda,
-mesmo papel, `COMMIT;` manual). Roteiro em `tasks/food06-r4-691-43-ordem-google.md`, seção Rollback.
+mesmo papel, `COMMIT;` manual; registrar a lista de pendências antes do `COMMIT;` e tratá-la antes do `DROP TABLE`). Roteiro em `tasks/food06-r4-691-43-ordem-google.md`, seção Rollback.
 
 O `migration:run` do TypeORM aplica **todas** as pendentes em ordem e não para numa versão escolhida. Antes de começar:
 

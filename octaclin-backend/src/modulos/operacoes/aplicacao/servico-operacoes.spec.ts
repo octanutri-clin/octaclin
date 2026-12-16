@@ -851,6 +851,26 @@ describe('ServicoOperacoes', () => {
       );
     });
 
+    it('R4-709-33: reprocessar direto a falha de evento excluído no Google não recria o evento', async () => {
+      const montado = criarServico();
+      Object.assign(montado.consultas[0], {
+        googleCalendarId: null,
+        googleEventId: null,
+        googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' },
+        googleResumoSeq: '3',
+        googleEscritaSeq: '3'
+      });
+      const falha = await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+      expect((montado.consultas[0] as { googleEventId?: string | null }).googleEventId).toBeFalsy();
+      expect(montado.consultas[0]).toEqual(
+        expect.objectContaining({ googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' }, googleResumoSeq: '4' })
+      );
+      expect(falha).toEqual(expect.objectContaining({ reprocessavel: false, erro: ERRO_EVENTO_GOOGLE_CANCELADO }));
+    });
+
     it('R4-691-08: consulta cancelada sem evento não cria, não atualiza nem cancela no Google', async () => {
       const montado = criarServico();
       montado.consultas[0].status = 'cancelada';

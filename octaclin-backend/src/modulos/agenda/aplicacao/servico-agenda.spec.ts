@@ -203,7 +203,9 @@ function criarServico(dados: Record<string, unknown> = {}) {
       if (typeof sql !== 'string') return [];
       const [id] = parametros;
       if (sql.includes('google_escrita_seq = google_escrita_seq + 1')) {
-        const proxima = (seqsEscrita.get(id) ?? 0) + 1;
+        // Como o SQL: parte do contador gravado na linha (google_escrita_seq + 1).
+        const naLinha = Number(repositorios.consulta.linhas(id)[0]?.googleEscritaSeq ?? 0);
+        const proxima = Math.max(seqsEscrita.get(id) ?? 0, naLinha) + 1;
         seqsEscrita.set(id, proxima);
         for (const linha of repositorios.consulta.linhas(id)) linha.googleEscritaSeq = String(proxima);
         return [{ seq: String(proxima) }];
@@ -1279,6 +1281,59 @@ describe('ServicoAgenda', () => {
             expect(fonte.lembrete).toEqual({ enviado: true });
           }
         }
+      });
+
+      describe('R4-709-33/34: evento excluído no Google não é recriado nem trocado por "ausente" sem nova evidência', () => {
+        const cancelado = { sincronizado: false, motivo: 'evento_google_cancelado' };
+        const excluidoNoGoogle = (montado: ReturnType<typeof cenario>) => {
+          Object.assign(estadoBanco(montado), {
+            googleCalendarId: null,
+            googleEventId: null,
+            googleResumo: cancelado,
+            googleResumoSeq: '3',
+            googleEscritaSeq: '3'
+          });
+        };
+
+        it('R4-709-33: tentar novamente (aviso em falha) não chama o Google e mantém o evento como excluído', async () => {
+          const montado = cenario('ACTIVE');
+          excluidoNoGoogle(montado);
+          const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
+          expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
+          expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+          expect(resumo(montado)).toEqual(cancelado);
+          expect(estadoBanco(montado).googleResumoSeq).toBe('4');
+          expect(estadoBanco(montado).googleEventId).toBeNull();
+          expect(resposta.notificacoes?.googleCalendar).toEqual(cancelado);
+          // Os avisos continuam sendo reprocessados.
+          expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalled();
+        });
+
+        it('R4-709-33: sem o resumo de evento excluído, a consulta sem vínculo continua criando o evento', async () => {
+          const montado = cenario('ACTIVE');
+          Object.assign(estadoBanco(montado), { googleCalendarId: null, googleEventId: null });
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(montado.googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
+        });
+
+        it('R4-709-34: remarcação local sem vínculo preserva "evento excluído" (não vira "ausente")', async () => {
+          const montado = cenario('ACTIVE');
+          excluidoNoGoogle(montado);
+          const resposta = await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
+          expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
+          expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
+          expect(resumo(montado)).toEqual(cancelado);
+          expect(estadoBanco(montado).googleResumoSeq).toBe('4');
+          expect(new Date(resposta.inicioEm).toISOString()).toBe('2026-07-23T16:00:00.000Z');
+        });
+
+        it('R4-709-34: remarcação sem vínculo e sem evento excluído continua gravando "ausente"', async () => {
+          const montado = cenario('ACTIVE');
+          Object.assign(estadoBanco(montado), { googleCalendarId: null, googleEventId: null });
+          await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
+          expect(resumo(montado)).toEqual({ sincronizado: false, motivo: 'evento_google_ausente' });
+        });
       });
 
       it('R4-709-07: controle de ordem — o resultado da escrita mais nova substitui o da mais antiga', async () => {

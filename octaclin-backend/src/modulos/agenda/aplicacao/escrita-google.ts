@@ -1,7 +1,7 @@
 import { EntityManager } from 'typeorm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { travarConsultaComFicha } from './ficha-da-consulta';
-import type { ResultadoGoogleCalendar } from './servico-google-calendar';
+import { MOTIVO_EVENTO_GOOGLE_CANCELADO, type ResultadoGoogleCalendar } from './servico-google-calendar';
 
 /**
  * R4-691-43 / R4-709: escritas do OctaClin no Google Calendar (criação, remarcação, cancelamento e reprocessamento
@@ -285,6 +285,23 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
   if (!resumo || typeof resumo !== 'object') return undefined;
   const { ordemEscrita: _ordem, criadoAgora: _criado, conteudoDivergente: _divergente, ...resto } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;
+}
+
+/**
+ * R4-709-33/34: consulta sem vínculo cujo resumo vigente diz que o evento foi excluído no Google. Nenhuma escrita
+ * automática recria o evento nem troca esse diagnóstico por "evento ausente" sem nova evidência do Google.
+ */
+export function eventoGoogleExcluido(consulta: AgendaConsultaOrm): boolean {
+  if (vinculoDaConsulta(consulta)) return false;
+  const atual = resumoGoogleDaConsulta(consulta);
+  return Boolean(atual && !atual.sincronizado && atual.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO);
+}
+
+/** R4-709-33/34: resultado de uma escrita que não chamou o Google porque a consulta não tem vínculo. */
+export function resultadoGoogleSemVinculo(consulta: AgendaConsultaOrm): ResultadoGoogleCalendar {
+  return eventoGoogleExcluido(consulta)
+    ? { sincronizado: false, motivo: MOTIVO_EVENTO_GOOGLE_CANCELADO }
+    : { sincronizado: false, motivo: 'evento_google_ausente' };
 }
 
 /**

@@ -62,12 +62,14 @@ import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar'
 import {
   alocarSeqEscritaGoogle,
   decidirEscritaGoogle,
+  eventoGoogleExcluido,
   gravarVinculoGoogle,
   EscritaGoogle,
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
   registrarResultadoGoogle,
   reconhecerVinculoAdotadoGoogle,
+  resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
 } from './escrita-google';
 import { ServicoFollowupsAgenda } from './servico-followups-agenda';
@@ -839,23 +841,26 @@ export class ServicoAgenda {
             // R4-691-43: o reprocessamento leu a consulta antes; não reenvia conteúdo superado.
             confirmarVigencia: this.decisaoEscritaGoogle(tenantId, consulta.id, escritaReprocessamento)
           })
-        : await this.googleCalendar.criarEvento({
-            resumo: consulta.titulo,
-            descricao: this.montarDescricaoEvento({
-              consulta,
-              pacienteNome: this.nomePacientePayload(consulta),
-              profissionalNome: this.nomeProfissionalPayload(consulta),
-              textoMensagem: ''
-            }),
-            inicioEm: consulta.inicioEm,
-            fimEm: consulta.fimEm,
-            timezone: consulta.timezone,
-            local: consulta.local,
-            emailConvidado: this.emailContatoPayload(consulta),
-            consultaId: consulta.id,
-            credenciais,
-            confirmarNoEnvio: podeDespachar
-          });
+        : eventoGoogleExcluido(consulta)
+          // R4-709-33: o evento foi excluído no Google; tentar de novo (por causa de um aviso) não o recria.
+          ? resultadoGoogleSemVinculo(consulta)
+          : await this.googleCalendar.criarEvento({
+              resumo: consulta.titulo,
+              descricao: this.montarDescricaoEvento({
+                consulta,
+                pacienteNome: this.nomePacientePayload(consulta),
+                profissionalNome: this.nomeProfissionalPayload(consulta),
+                textoMensagem: ''
+              }),
+              inicioEm: consulta.inicioEm,
+              fimEm: consulta.fimEm,
+              timezone: consulta.timezone,
+              local: consulta.local,
+              emailConvidado: this.emailContatoPayload(consulta),
+              consultaId: consulta.id,
+              credenciais,
+              confirmarNoEnvio: podeDespachar
+            });
 
     const cancelamento = consulta.status === 'cancelada';
     // Evento criado por esta tentativa: se o resultado não for gravado, o id só existe em memória e o evento
@@ -1046,7 +1051,8 @@ export class ServicoAgenda {
           // R4-691-43: PATCH condicional; a remarcação mais nova vence o PATCH atrasado desta.
           confirmarVigencia: this.decisaoEscritaGoogle(tenantId, consulta.id, escrita)
         })
-      : { sincronizado: false as const, motivo: 'evento_google_ausente' };
+      // R4-709-34: sem vínculo, não houve chamada ao Google; "evento excluído" é preservado.
+      : resultadoGoogleSemVinculo(consulta);
 
     // R4-709-02: o resultado só substitui o gravado se esta escrita ainda é a vigente.
     const remarcadaFinal = await this.aplicarResultadoGoogle(tenantId, consulta.id, google, 'escrita', escrita);
