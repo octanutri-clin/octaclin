@@ -866,9 +866,34 @@ describe('ServicoOperacoes', () => {
       expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
       expect((montado.consultas[0] as { googleEventId?: string | null }).googleEventId).toBeFalsy();
       expect(montado.consultas[0]).toEqual(
-        expect.objectContaining({ googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' }, googleResumoSeq: '4' })
+        expect.objectContaining({ googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' }, googleResumoSeq: '3' })
       );
       expect(falha).toEqual(expect.objectContaining({ reprocessavel: false, erro: ERRO_EVENTO_GOOGLE_CANCELADO }));
+    });
+
+    it('R4-709-38: o POST da central decide sob lock depois do OAuth; exclusão gravada por outra tentativa o supera', async () => {
+      const montado = criarServico();
+      const decisoes: string[] = [];
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: () => Promise<string> }) => {
+        decisoes.push(String(await entrada.confirmarVigencia?.()));
+        // Outra tentativa confirma a exclusão no Google enquanto a central espera o OAuth.
+        Object.assign(montado.consultas[0], {
+          googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' },
+          googleResumoSeq: '7',
+          googleEscritaSeq: '7'
+        });
+        const decisao = String(await entrada.confirmarVigencia?.());
+        decisoes.push(decisao);
+        return decisao === 'vigente'
+          ? { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', criadoAgora: true }
+          : { sincronizado: false, motivo: 'remarcacao_superada' };
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(decisoes).toEqual(['vigente', 'superada']);
+      expect((montado.consultas[0] as { googleEventId?: string | null }).googleEventId).toBeFalsy();
+      expect(montado.consultas[0]).toEqual(
+        expect.objectContaining({ googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' }, googleResumoSeq: '7' })
+      );
     });
 
     it('R4-691-08: consulta cancelada sem evento não cria, não atualiza nem cancela no Google', async () => {

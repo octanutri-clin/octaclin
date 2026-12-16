@@ -38,10 +38,18 @@ Histórico desta PR:
   Central) ainda recriava o evento excluído; a remarcação local trocava "excluído" por "ausente"; o marcador da v5
   restaurado por save velho chegava à API anterior; JSON legado escalar abortava a reconciliação; as pendências
   mantidas não eram identificadas.
-- Esta versão (v8), dentro da mesma decisão: nenhuma escrita automática recria o evento excluído nem troca esse
+- `090a1b66` (v8), dentro da mesma decisão: nenhuma escrita automática recria o evento excluído nem troca esse
   diagnóstico sem nova evidência do Google; a reconciliação promove sucesso sem motivo, confere o tipo antes de
   remover chaves, trata JSON `null` como o leitor anterior e lista as pendências (tenant, consulta, tipo); a captura
-  remove o marcador da v5 dos JSONs.
+  remove o marcador da v5 dos JSONs. Reprovada (R4-709-38..41): um POST que esperava o OAuth ainda saía depois de
+  outra tentativa confirmar a exclusão (e um sucesso atrasado vinculava sobre ela); uma remarcação local concorrente
+  descartava a primeira confirmação da exclusão; o diagnóstico não distingue a conta Google; o roteiro das pendências
+  mandava remarcar consulta encerrada.
+- Esta versão (v9), dentro da mesma decisão: o POST decide sob o lock ficha → consulta depois do OAuth (sem vínculo,
+  mesmo conteúdo e sem exclusão confirmada); com a exclusão confirmada e sem vínculo, só uma confirmação mais nova do
+  provedor muda o resumo; a exclusão confirmada sobrevive a uma remarcação local concorrente; a lista do rollback traz
+  a situação (aberta/encerrada) e o roteiro não manda reabrir nem remarcar consulta encerrada. R4-709-40 (conta Google
+  trocada) fica para a PR do aviso de divergência (motivo em "Limites").
 
 ## Fato
 
@@ -144,7 +152,20 @@ e-mail ou WhatsApp em falha) e o reprocessamento direto da Central não chamam o
 `evento_google_cancelado` num número novo e seguem com os avisos. A remarcação local sem vínculo, que não fala com o
 Google, também preserva esse diagnóstico em vez de gravar "evento ausente". Sem esse resumo, a consulta sem vínculo
 continua criando o evento como antes. O cancelamento da consulta continua gravando "evento ausente" (nada a fazer no
-Google para uma consulta cancelada). Para
+Google para uma consulta cancelada). A evidência fica no número em que foi confirmada (v9): a escrita sem Google não
+a regrava.
+
+Corridas com outra tentativa (R4-709-38/39, v9): o POST de uma consulta sem vínculo decide sob o lock ficha →
+consulta, depois do token OAuth e antes de reler a ficha, com a mesma decisão do PATCH: a consulta precisa continuar
+sem vínculo, com o mesmo conteúdo e sem exclusão confirmada por outra tentativa; senão o POST não sai
+(`remarcacao_superada`, ignorado pelo registrador) e os avisos elegíveis continuam. Com a exclusão confirmada e sem
+vínculo, o registrador só aceita uma confirmação mais nova do provedor (evento sincronizado com número maior): sucesso
+atrasado não vincula, e "ausente" de escrita local, falha antes do envio ou nova constatação não trocam o resumo. A
+constatação da exclusão por uma escrita sem vínculo vale sobre a consulta ainda sem vínculo e não cancelada mesmo que
+o horário tenha mudado no meio (o id do evento é o da consulta, não do horário): grava no maior número conhecido.
+Troca de vínculo e cancelamento local prevalecem. Janela residual: um POST já enviado antes de outra tentativa gravar
+a exclusão; no Google real o id determinístico de um evento excluído responde 409, e o resultado não vincula sobre a
+exclusão mais nova. Para
 consulta ativa, a regra existente da importação (evento cancelado no Google cancela a consulta) continua sendo o
 caminho; consulta encerrada não é alterada (R4-691-17).
 
@@ -235,6 +256,16 @@ remove. Não há mais `escritaGoogle` no payload.
   motivo em consulta vinculada é promovido; JSON `null` cai no `payload`; JSON escalar vai para a lista sem abortar as
   outras; a lista traz tenant, consulta e tipo; a captura remove o marcador da v5 restaurado por save velho, inclusive
   em outra linha da suíte. RED com os dois SQL da v7: 2 falhas.
+- v9: `escrita-google.spec.ts` (POST sem vínculo deixa de ser vigente com exclusão, vínculo ou horário novo; sucesso
+  atrasado não vincula sobre exclusão mais nova e o controle com número maior vincula; falha antes do envio não troca
+  a exclusão; exclusão de escrita mais antiga vence "ausente" mais novo e resumo vazio; "ausente" mais novo não apaga
+  a exclusão; vínculo e cancelamento local prevalecem), `servico-google-calendar.spec.ts` (decisão `superada` ou
+  `ficha_indisponivel` depois do OAuth: nenhum POST; `vigente`: ficha relida por último e POST),
+  `servico-agenda.spec.ts` (POST de A não sai quando B confirma a exclusão durante o OAuth, com avisos; controle
+  `vigente`; sucesso atrasado não vincula; remarcação durante a chamada de A não descarta a exclusão),
+  `servico-operacoes.spec.ts` (o POST da Central decide sob lock depois do OAuth). Integração PostgreSQL/RLS: a lista
+  traz a situação aberta/encerrada (consulta concluída com "ausente" com vínculo). RED com o código da v8: 17 falhas
+  (Jest) e 1 (PostgreSQL).
 
 ## Limites
 
@@ -250,6 +281,12 @@ remove. Não há mais `escritaGoogle` no payload.
 - O GET da versão é uma chamada a mais por PATCH (dentro da cota).
 - Cancelamento (DELETE) e criação (POST) continuam fora do PATCH condicional; o resultado deles passa pelo mesmo
   registro numerado.
+- **R4-709-40 (P3) adiado para a PR do aviso de divergência (precisa de UX):** o diagnóstico "evento excluído no
+  Google" não guarda a conta Google em que a exclusão foi vista. Se o profissional reconectar o OctaClin a outra
+  conta, a consulta continua sem tentar criar o evento na conta nova. Resolver exige guardar uma identidade estável da
+  conexão (o e-mail da conta é PII; a data da conexão serviria como geração) e uma forma explícita de revalidar na
+  Agenda e na Central (botão e texto novos), que é mudança de tela. Até lá vale a orientação exibida: criar o evento
+  direto no Google Agenda. O comportamento seguro (não recriar) é preservado.
 - O suporte a `If-Match`/412 em `events.patch` foi conferido na documentação do Google Calendar (guias "Get
   specific versions of resources", "Errors: 412" e "Performance: patch"); não há prova contra o Google real neste
   ciclo (sem credenciais; smoke de staging continua como gate de deploy da matriz).
@@ -272,6 +309,11 @@ Google Agenda.", sem botão de nova tentativa para o Google. Perspectiva `octacl
 simulação sequencial do agente principal (não independente): o estado diz o que aconteceu e o que fazer, sem código
 técnico, e não oferece ação que só repete o erro; restaurar o evento pelo OctaClin fica fora (mudança de produto).
 Paciente N/A: o paciente não vê o estado da integração.
+
+v9 (R4-709-38/39/41): sem texto novo nem mudança de tela. A exclusão confirmada não some depois de uma remarcação
+concorrente, então a Agenda e a Central não voltam a oferecer criar o evento. O roteiro do rollback é operacional
+(equipe de manutenção) e não pede ao profissional ação que a tela recusa (remarcar consulta encerrada). Mesma
+perspectiva, simulação sequencial (não independente). Paciente N/A: o paciente não vê o estado da integração.
 
 v8 (R4-709-33/34): sem texto novo. O botão "Tentar integrações novamente" que aparece por causa de um aviso em falha
 deixa de tentar recriar o evento excluído; o estado "Evento excluído no Google (não é recriado)" continua visível
@@ -301,16 +343,23 @@ leitura em vez de rodar só num tenant.
    versão anterior.
 2. Volta: parar requisições e workers da versão anterior (ponto de corte: escrita legada depois daqui não entra);
    rodar `octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql`; conferir a lista "conferir"
-   (tenant, consulta e tipo de pendência, sem conteúdo do resumo) e as contagens `consultas_reconciliadas` e
+   (tenant, consulta, tipo de pendência e situação aberta/encerrada, sem conteúdo do resumo) e as contagens `consultas_reconciliadas` e
    `mantidas_para_conferir`; **antes do `COMMIT;`**, registrar a lista no registro interno do incidente (nunca em
    ferramenta externa); `COMMIT;`; fazer o deploy desta versão; tratar cada item (abaixo) e registrar o
    encaminhamento; só então `DROP TABLE manutencao_r4_709_resumo_google_pre_rollback;`.
 
    Tratamento da lista (R4-709-37):
    - `evento_ausente_com_vinculo`: a Agenda continua mostrando o resultado anterior desta versão (por exemplo
-     "Sincronizado") e pode não oferecer ação do Google. O profissional confere o evento no próprio Google Agenda; se
-     faltar ou estiver diferente, edita ou remarca a consulta no OctaClin, o que gera uma escrita nova com o resultado
-     real do Google. Se o evento estiver correto, registrar "sem ação".
+     "Sincronizado") e pode não oferecer ação do Google. O profissional confere o evento no próprio Google Agenda e o
+     encaminhamento depende da coluna `situacao` (R4-709-41):
+     - `aberta` (agendada ou reagendada): se o evento faltar ou estiver diferente, edita ou remarca a consulta no
+       OctaClin, o que gera uma escrita nova com o resultado real do Google. Se estiver correto, registrar "sem ação".
+     - `encerrada` (concluída, falta ou cancelada): **nunca reabrir nem remarcar** (o backend recusa remarcar consulta
+       encerrada e o desfecho registrado não muda). Concluída ou falta: se o profissional quiser o evento no histórico
+       do Google, cria ou ajusta o evento direto no Google Agenda; senão, nada a fazer. Cancelada: se o evento ainda
+       existir no Google, o profissional o exclui direto no Google Agenda. Registrar a decisão ("ajustado no Google"
+       ou "mantido como está"); a Agenda do OctaClin pode continuar mostrando o resultado anterior desta versão, e isso
+       também fica registrado.
    - `resumo_legado_invalido`: o JSON legado não é um objeto (por exemplo um texto); a coluna desta versão fica como
      estava. Registrar e conferir a consulta na Agenda.
 

@@ -29,6 +29,12 @@ interface CriarEventoGoogleEntrada {
    * `ficha_indisponivel`. Fica a janela residual entre esta leitura e o envio (opção C).
    */
   confirmarNoEnvio?: () => Promise<boolean>;
+  /**
+   * R4-709-38: decisão sob o lock ficha → consulta, depois do token OAuth e antes do POST (e, no PATCH, antes de cada
+   * envio). `superada` (vínculo mudou, conteúdo mudou ou o evento foi confirmado excluído por outra tentativa) não
+   * chama o Google e devolve `remarcacao_superada`, que o registrador ignora.
+   */
+  confirmarVigencia?: () => Promise<DecisaoEscritaGoogle>;
 }
 
 interface AtualizarEventoGoogleEntrada extends CriarEventoGoogleEntrada {
@@ -180,6 +186,11 @@ export class ServicoGoogleCalendar {
 
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
+      if (entrada.confirmarVigencia) {
+        const decisao = await entrada.confirmarVigencia();
+        if (decisao === 'ficha_indisponivel') return { sincronizado: false, motivo: 'ficha_indisponivel' };
+        if (decisao !== 'vigente') return { sincronizado: false, motivo: 'remarcacao_superada' };
+      }
       if (entrada.confirmarNoEnvio && !(await entrada.confirmarNoEnvio())) return { sincronizado: false, motivo: 'ficha_indisponivel' };
       const eventId = this.identificadorEvento(entrada.consultaId);
       const resposta = await fetch(

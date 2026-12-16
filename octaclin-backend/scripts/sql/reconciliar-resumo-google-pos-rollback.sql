@@ -13,8 +13,8 @@
 --      ANTES do COMMIT, registre a lista "conferir" (tenant e consulta, sem conteúdo do resumo; R4-709-37) no
 --      registro interno do incidente, sem copiá-la para ferramentas externas;
 --   3. faça o deploy desta versão e libere o tráfego;
---   4. trate cada consulta da lista (roteiro em tasks/food06-r4-691-43-ordem-google.md, "Rollback") e registre o
---      encaminhamento; só então remova a captura: DROP TABLE manutencao_r4_709_resumo_google_pre_rollback;
+--   4. trate cada consulta da lista (roteiro em tasks/food06-r4-691-43-ordem-google.md, "Rollback"; consulta
+--      encerrada nunca é reaberta nem remarcada, R4-709-41) e registre o encaminhamento; só então remova a captura: DROP TABLE manutencao_r4_709_resumo_google_pre_rollback;
 -- Uma escrita da versão anterior depois do passo 2 não entra na coluna: por isso o passo 1 vem antes.
 -- Falha fechada (R4-709-28): com papel sem visibilidade global, `row_security = off` faz o PostgreSQL recusar a
 -- leitura em vez de reconciliar só um tenant.
@@ -35,6 +35,7 @@ WITH legado AS (
   SELECT c.id,
          c.tenant_id,
          c.google_event_id IS NOT NULL AS com_vinculo,
+         CASE WHEN c.status IN ('concluida', 'falta', 'cancelada') THEN 'encerrada' ELSE 'aberta' END AS situacao,
          COALESCE(NULLIF(c.notificacoes -> 'googleCalendar', 'null'::jsonb), c.payload -> 'googleCalendar') AS resumo_legado,
          captura.resumo_legado AS capturado
     FROM agenda_consultas AS c
@@ -43,6 +44,7 @@ WITH legado AS (
 )
 SELECT id,
        tenant_id,
+       situacao,
        CASE WHEN jsonb_typeof(resumo_legado) = 'object'
             THEN resumo_legado - 'ordemEscrita' - 'criadoAgora' - 'conteudoDivergente'
        END AS resumo,
@@ -52,8 +54,9 @@ SELECT id,
        END AS conferir
   FROM legado
  WHERE resumo_legado IS DISTINCT FROM capturado;
--- Lista para conferência (R4-709-37): só identificadores e o tipo de pendência, nunca o conteúdo do resumo.
-SELECT tenant_id, id AS consulta_id, conferir
+-- Lista para conferência (R4-709-37): só identificadores, o tipo de pendência e a situação da consulta (aberta ou
+-- encerrada: concluída, falta ou cancelada; R4-709-41), nunca o conteúdo do resumo.
+SELECT tenant_id, id AS consulta_id, conferir, situacao
   FROM r4_709_candidatas
  WHERE conferir IS NOT NULL
  ORDER BY tenant_id, id;

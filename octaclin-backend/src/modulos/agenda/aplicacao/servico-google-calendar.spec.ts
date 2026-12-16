@@ -474,6 +474,56 @@ describe('ServicoGoogleCalendar', () => {
     });
   });
 
+  describe('R4-709-38: o POST decide a vigência sob lock depois do token OAuth', () => {
+    const entrada = {
+      resumo: 'Consulta sintetica', descricao: 'Sintetico', inicioEm: new Date('2026-07-22T12:00:00.000Z'),
+      fimEm: new Date('2026-07-22T13:00:00.000Z'), timezone: 'America/Sao_Paulo', emailConvidado: 'sintetico@example.test',
+      consultaId: 'consulta-1'
+    };
+    function configurar() {
+      process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+      process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+      process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+      process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ({ id: 'google-event-1' })) });
+    }
+
+    it.each([
+      ['superada', { sincronizado: false, motivo: 'remarcacao_superada' }],
+      ['ficha_indisponivel', { sincronizado: false, motivo: 'ficha_indisponivel' }]
+    ] as const)('decisão "%s" depois do OAuth: nenhum POST', async (decisao, esperado) => {
+      configurar();
+      const momentos: number[] = [];
+      const confirmarNoEnvio = jest.fn(async () => true);
+      const resultado = await new ServicoGoogleCalendar().criarEvento({
+        ...entrada,
+        confirmarNoEnvio,
+        confirmarVigencia: async () => {
+          momentos.push((fetch as jest.Mock).mock.calls.length);
+          return decisao;
+        }
+      });
+      expect(momentos).toEqual([1]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(confirmarNoEnvio).not.toHaveBeenCalled();
+      expect(resultado).toEqual(esperado);
+    });
+
+    it('controle: decisão "vigente" relê a ficha por último e envia o POST', async () => {
+      configurar();
+      const ordem: string[] = [];
+      await new ServicoGoogleCalendar().criarEvento({
+        ...entrada,
+        confirmarVigencia: async () => { ordem.push(`vigencia@${(fetch as jest.Mock).mock.calls.length}`); return 'vigente'; },
+        confirmarNoEnvio: async () => { ordem.push(`ficha@${(fetch as jest.Mock).mock.calls.length}`); return true; }
+      });
+      expect(ordem).toEqual(['vigencia@1', 'ficha@1']);
+      expect(fetch).toHaveBeenNthCalledWith(2, expect.any(String), expect.objectContaining({ method: 'POST' }));
+    });
+  });
+
   it('inclui extendedProperties.private.octaclinConsultaId ao criar evento', async () => {
     process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
     process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';

@@ -127,9 +127,16 @@ function conteudoVigente(consulta: AgendaConsultaOrm, escrita: EscritaGoogle): b
   return consulta.status !== 'cancelada' && chaveConteudo(consulta, escrita.projetar) === escrita.chave;
 }
 
-/** Vigência antes do PATCH: o mesmo vínculo do início e o mesmo conteúdo. */
+/**
+ * Vigência antes do envio: o mesmo vínculo do início e o mesmo conteúdo. R4-709-38: a escrita que partiu sem vínculo
+ * (POST) exige que a consulta continue sem vínculo e que nenhuma outra tentativa tenha confirmado, depois do início
+ * desta, que o evento foi excluído no Google.
+ */
 export function escritaGoogleVigente(consulta: AgendaConsultaOrm, escrita: EscritaGoogle): boolean {
-  return mesmoVinculo(vinculoDaConsulta(consulta), escrita.vinculoInicial) && conteudoVigente(consulta, escrita);
+  const vinculoConfere = escrita.vinculoInicial
+    ? mesmoVinculo(vinculoDaConsulta(consulta), escrita.vinculoInicial)
+    : !vinculoDaConsulta(consulta) && !(escrita.tipo === 'evento' && eventoGoogleExcluido(consulta));
+  return vinculoConfere && conteudoVigente(consulta, escrita);
 }
 
 /**
@@ -247,6 +254,23 @@ export async function registrarResultadoGoogle(
   if (!google.sincronizado && google.motivo === 'remarcacao_superada') return false;
   const seq = BigInt(escrita.seq);
   const seqResumo = seqValida(consulta.googleResumoSeq);
+  const semVinculoNoInicio = escrita.tipo === 'evento' && !escrita.vinculoInicial && !vinculoDaConsulta(consulta);
+  // R4-709-38/39: com a exclusão confirmada e sem vínculo, só uma confirmação mais nova do provedor (evento
+  // sincronizado, número maior) segue o caminho normal. Sucesso atrasado não vincula sobre ela; "ausente" de escrita
+  // local, falha antes do envio ou nova constatação da exclusão não a substituem.
+  if (semVinculoNoInicio && eventoGoogleExcluido(consulta) && !(google.sincronizado && seq > seqResumo)) return false;
+  if (
+    semVinculoNoInicio &&
+    !google.sincronizado &&
+    google.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO &&
+    consulta.status !== 'cancelada'
+  ) {
+    // R4-709-39: a exclusão é evidência sobre o evento de id determinístico da consulta, não sobre o horário. Uma
+    // remarcação local concorrente (sem escrita no Google) não a descarta: grava no maior número conhecido. Sem
+    // vínculo nenhum resumo vale mais que ela (sucesso adota o vínculo; "ausente" e falha não mostram que o evento existe no Google).
+    await gravarResumo(gerenciador, tenantId, consulta, google, seq > seqResumo ? seq : seqResumo);
+    return true;
+  }
   let gravou = false;
   const vinculoDoResultado = google.sincronizado ? { calendarId: google.calendarId, eventId: google.eventId } : undefined;
   if (google.sincronizado && !vinculoDaConsulta(consulta)) {

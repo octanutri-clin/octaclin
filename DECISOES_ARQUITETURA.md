@@ -251,7 +251,10 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   Evento recuperado no 409 que esta cancelado no Google nao e sucesso: tem
   resultado proprio (`evento_google_cancelado`), nao reprocessavel; enquanto a
   consulta nao tem vinculo, nenhuma escrita automatica recria o evento nem
-  troca esse diagnostico por "evento ausente". Consulta
+  troca esse diagnostico por "evento ausente". O POST decide sob o lock
+  ficha -> consulta depois do token OAuth, como o PATCH; sem vinculo, so
+  confirmacao mais nova do provedor substitui a exclusao confirmada, e uma
+  remarcacao local concorrente nao a descarta. Consulta
   legada (numero zero) ganha numero novo na correcao da adocao.
   O resumo e copiado no JSON legado (`notificacoes`/`payload`, sem numero) so
   para o codigo anterior em rollback; leitores usam somente a coluna quando ha
@@ -261,7 +264,7 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   na volta, com os escritores da versao anterior parados, a reconciliacao
   (`octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql`),
   que so traz para a coluna o resumo que mudou desde a captura e lista as
-  pendencias que nao copia (a captura tambem remove o marcador da v5); os dois
+  pendencias que nao copia, com a situacao aberta/encerrada (a captura tambem remove o marcador da v5); os dois
   falham fechado sem visibilidade global e esperam COMMIT manual (decisao do
   proprietario de 2026-12-16). O `down` da 1090 recusa apagar
   colunas ja usadas e so e confiavel com papel que enxergue todos os tenants

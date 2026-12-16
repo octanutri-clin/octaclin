@@ -1303,7 +1303,8 @@ describe('ServicoAgenda', () => {
           expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
           expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
           expect(resumo(montado)).toEqual(cancelado);
-          expect(estadoBanco(montado).googleResumoSeq).toBe('4');
+          // R4-709-38/39: a evidência fica no número em que foi confirmada; a escrita sem Google não a regrava.
+          expect(estadoBanco(montado).googleResumoSeq).toBe('3');
           expect(estadoBanco(montado).googleEventId).toBeNull();
           expect(resposta.notificacoes?.googleCalendar).toEqual(cancelado);
           // Os avisos continuam sendo reprocessados.
@@ -1324,7 +1325,8 @@ describe('ServicoAgenda', () => {
           expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
           expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
           expect(resumo(montado)).toEqual(cancelado);
-          expect(estadoBanco(montado).googleResumoSeq).toBe('4');
+          // R4-709-38/39: a evidência fica no número em que foi confirmada; a escrita sem Google não a regrava.
+          expect(estadoBanco(montado).googleResumoSeq).toBe('3');
           expect(new Date(resposta.inicioEm).toISOString()).toBe('2026-07-23T16:00:00.000Z');
         });
 
@@ -1333,6 +1335,84 @@ describe('ServicoAgenda', () => {
           Object.assign(estadoBanco(montado), { googleCalendarId: null, googleEventId: null });
           await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
           expect(resumo(montado)).toEqual({ sincronizado: false, motivo: 'evento_google_ausente' });
+        });
+      });
+
+      describe('R4-709-38/39: exclusão confirmada por outra tentativa durante o OAuth ou a chamada ao Google', () => {
+        const cancelado = { sincronizado: false, motivo: 'evento_google_cancelado' };
+        type EntradaCriar = { confirmarVigencia?: () => Promise<Decisao> };
+        const semVinculo = (montado: ReturnType<typeof cenario>) =>
+          Object.assign(estadoBanco(montado), {
+            googleCalendarId: null,
+            googleEventId: null,
+            googleResumo: { sincronizado: false, motivo: 'evento_google_ausente' },
+            googleResumoSeq: '1',
+            googleEscritaSeq: '1'
+          });
+
+        it('R4-709-38: POST de A não sai quando B confirmou a exclusão enquanto A esperava o OAuth', async () => {
+          const montado = cenario('ACTIVE');
+          semVinculo(montado);
+          let decisaoA: Decisao | undefined;
+          montado.googleCalendar.criarEvento
+            .mockImplementationOnce((async (entradaA: EntradaCriar) => {
+              await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+              decisaoA = await entradaA.confirmarVigencia?.();
+              return decisaoA === 'vigente'
+                ? { ...sucesso('a'), criadoAgora: true }
+                : { sincronizado: false, motivo: 'remarcacao_superada' };
+            }) as never)
+            .mockImplementationOnce((async () => cancelado) as never);
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(decisaoA).toBe('superada');
+          expect(resumo(montado)).toEqual(cancelado);
+          expect(estadoBanco(montado).googleEventId).toBeNull();
+          // Os avisos das duas tentativas continuam.
+          expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalled();
+        });
+
+        it('R4-709-38: controle — sem exclusão de outra tentativa, a decisão do POST é "vigente"', async () => {
+          const montado = cenario('ACTIVE');
+          semVinculo(montado);
+          let decisao: Decisao | undefined;
+          montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: EntradaCriar) => {
+            decisao = await entrada.confirmarVigencia?.();
+            return sucesso('a');
+          }) as never);
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(decisao).toBe('vigente');
+          expect(estadoBanco(montado).googleEventId).toBe('event-1');
+        });
+
+        it('R4-709-38: sucesso atrasado de A (POST já enviado) não vincula sobre a exclusão mais nova de B', async () => {
+          const montado = cenario('ACTIVE');
+          semVinculo(montado);
+          montado.googleCalendar.criarEvento
+            .mockImplementationOnce((async () => {
+              await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+              return { ...sucesso('a'), criadoAgora: true };
+            }) as never)
+            .mockImplementationOnce((async () => cancelado) as never);
+          await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(estadoBanco(montado).googleEventId).toBeNull();
+          expect(resumo(montado)).toEqual(cancelado);
+          expect(estadoBanco(montado).googleResumoSeq).toBe('3');
+        });
+
+        it('R4-709-39: remarcação local durante a chamada de A não descarta a exclusão que A confirmou', async () => {
+          const montado = cenario('ACTIVE');
+          semVinculo(montado);
+          montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+            await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezoito, usuarioColaborador);
+            return cancelado;
+          }) as never);
+          const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+          expect(resumo(montado)).toEqual(cancelado);
+          expect(estadoBanco(montado).googleResumoSeq).toBe('3');
+          expect(estadoBanco(montado).googleEventId).toBeNull();
+          expect(resposta.notificacoes?.googleCalendar).toEqual(cancelado);
+          expect(new Date(estadoBanco(montado).inicioEm).toISOString()).toBe('2026-07-23T18:00:00.000Z');
+          expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
         });
       });
 

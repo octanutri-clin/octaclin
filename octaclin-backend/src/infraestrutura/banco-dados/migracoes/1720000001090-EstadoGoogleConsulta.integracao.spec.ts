@@ -226,6 +226,12 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
     expect(await ler(z, tenantA)).toEqual(falha);
     await escrever(y, tenantB, sucesso('event-y'));
     await escrever(w, tenantB, sucesso('event-w'));
+    // W2/W3 (R4-709-41): como W, mas a consulta já foi concluída ou cancelada (encerrada; o roteiro não manda remarcar).
+    const w2 = await criarConsulta(tenantB), w3 = await criarConsulta(tenantB);
+    await escrever(w2, tenantB, sucesso('event-w2'));
+    await escrever(w3, tenantB, sucesso('event-w3'));
+    await noTenant(tenantB, (gerenciador) => gerenciador.query(`UPDATE agenda_consultas SET status = 'concluida' WHERE id = $1`, [w2]));
+    await noTenant(tenantB, (gerenciador) => gerenciador.query(`UPDATE agenda_consultas SET status = 'cancelada' WHERE id = $1`, [w3]));
     // S (R4-709-32): vínculo com falha na coluna; a versão anterior reprocessa com sucesso (sem motivo).
     const s = await criarConsulta(tenantB);
     await escrever(s, tenantB, sucesso('event-s'));
@@ -259,6 +265,8 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
     await noTenant(tenantA, (gerenciador) => gerenciador.query(
       `UPDATE agenda_consultas SET notificacoes = notificacoes || '{"confirmacaoPaciente":{"status":"confirmada"}}'::jsonb, atualizado_em = now() WHERE id = $1`, [z]));
     await escritorAnterior(w, tenantB, ausente);
+    await escritorAnterior(w2, tenantB, ausente);
+    await escritorAnterior(w3, tenantB, ausente);
     // R4-709-27 (ensaio): última escrita legada no fim da janela, antes do ponto de corte.
     await escritorAnterior(x, tenantA, falhaB);
     await escritorAnterior(s, tenantB, sucesso('event-s'));
@@ -285,12 +293,15 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
     // Volta (papel de manutenção): X, S e N1, que a versão anterior realmente regravou, mudam; W e N2 ficam para
     // conferir e são listados (R4-709-37), sem conteúdo do resumo.
     const resultados = await rodarArquivoCompleto(owner, 'reconciliar-resumo-google-pos-rollback.sql');
-    expect(resultados[resultados.length - 1][0]).toEqual({ consultas_reconciliadas: '3', mantidas_para_conferir: '2' });
+    expect(resultados[resultados.length - 1][0]).toEqual({ consultas_reconciliadas: '3', mantidas_para_conferir: '4' });
     const lista = resultados[resultados.length - 2];
-    expect(lista).toHaveLength(2);
+    expect(lista).toHaveLength(4);
+    // R4-709-41: a situação separa a recuperação (aberta) do registro operacional (encerrada).
     expect(lista).toEqual(expect.arrayContaining([
-      { tenant_id: tenantB, consulta_id: w, conferir: 'evento_ausente_com_vinculo' },
-      { tenant_id: tenantB, consulta_id: n2, conferir: 'resumo_legado_invalido' }
+      { tenant_id: tenantB, consulta_id: w, conferir: 'evento_ausente_com_vinculo', situacao: 'aberta' },
+      { tenant_id: tenantB, consulta_id: w2, conferir: 'evento_ausente_com_vinculo', situacao: 'encerrada' },
+      { tenant_id: tenantB, consulta_id: w3, conferir: 'evento_ausente_com_vinculo', situacao: 'encerrada' },
+      { tenant_id: tenantB, consulta_id: n2, conferir: 'resumo_legado_invalido', situacao: 'aberta' }
     ]));
     await owner.query('COMMIT');
     expect(await ler(x, tenantA)).toEqual(falhaB);
@@ -302,7 +313,7 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
     expect(await ler(w, tenantB)).toEqual(sucesso('event-w'));
     expect((await lerColunas(x)).google_resumo_seq).toBe('1');
     // Idempotente.
-    expect(await rodarArquivo(owner, 'reconciliar-resumo-google-pos-rollback.sql')).toEqual({ consultas_reconciliadas: '0', mantidas_para_conferir: '2' });
+    expect(await rodarArquivo(owner, 'reconciliar-resumo-google-pos-rollback.sql')).toEqual({ consultas_reconciliadas: '0', mantidas_para_conferir: '4' });
     await owner.query('ROLLBACK');
     // A captura não é sobrescrita por uma segunda execução.
     await expect(rodarArquivo(owner, 'capturar-resumo-google-pre-rollback.sql')).rejects.toThrow(/already exists/);

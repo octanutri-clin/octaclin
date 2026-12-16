@@ -3,6 +3,7 @@ import {
   alocarSeqEscritaGoogle,
   ERRO_EVENTO_GOOGLE_DESATUALIZADO,
   escritaGoogleVigente,
+  eventoGoogleExcluido,
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
   reconhecerVinculoAdotadoGoogle,
@@ -421,6 +422,93 @@ describe('escrita-google (R4-709 v4)', () => {
       expect(await reconhecerVinculoAdotadoGoogle(gerenciador, 'tenant-1', consulta)).toBe(true);
       expect(consulta).toEqual(expect.objectContaining({ googleResumo: desatualizado, googleResumoSeq: '2', googleEscritaSeq: '5' }));
       expect(gerenciador.query.mock.calls.some(([sql]) => sql.includes('google_escrita_seq + 1'))).toBe(false);
+    });
+  });
+  describe('R4-709-38/39 (v9): evidência de evento excluído sob lock', () => {
+    const cancelado: ResultadoGoogleCalendar = { sincronizado: false, motivo: 'evento_google_cancelado' };
+    const excluida = (sobrescrever: Partial<AgendaConsultaOrm> = {}) =>
+      consultaSintetica({ googleResumo: { ...cancelado }, googleResumoSeq: '3', googleEscritaSeq: '3', ...sobrescrever } as Partial<AgendaConsultaOrm>);
+
+    it('R4-709-38: POST sem vínculo deixa de ser vigente quando outra tentativa confirmou a exclusão', () => {
+      const consulta = consultaSintetica();
+      const post = iniciarEscritaGoogle(consulta, projetar, '2');
+      expect(escritaGoogleVigente(consulta, post)).toBe(true);
+      Object.assign(consulta, { googleResumo: { ...cancelado }, googleResumoSeq: '3' });
+      expect(escritaGoogleVigente(consulta, post)).toBe(false);
+    });
+
+    it('R4-709-38: POST sem vínculo deixa de ser vigente quando a consulta ganhou vínculo ou mudou de horário', () => {
+      const consulta = consultaSintetica();
+      const post = iniciarEscritaGoogle(consulta, projetar, '2');
+      expect(escritaGoogleVigente(vincular(consultaSintetica()), post)).toBe(false);
+      expect(escritaGoogleVigente(remarcar(consultaSintetica(), '18'), post)).toBe(false);
+    });
+
+    it('R4-709-38: sucesso atrasado (número menor) não vincula sobre a exclusão mais nova', async () => {
+      const consulta = excluida();
+      const gerenciador = gerenciadorSobre(consulta);
+      const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, { ...sucesso(), criadoAgora: true } as ResultadoGoogleCalendar, post)).toBe(false);
+      expect(consulta.googleEventId).toBeUndefined();
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: cancelado, googleResumoSeq: '3' }));
+      expect(gerenciador.query).not.toHaveBeenCalled();
+    });
+
+    it('R4-709-38: controle — confirmação mais nova do provedor (número maior) vincula e substitui a exclusão', async () => {
+      const consulta = excluida();
+      const gerenciador = gerenciadorSobre(consulta);
+      const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '4');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso(), post)).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleEventId: 'event-1', googleResumo: sucesso(), googleResumoSeq: '4' }));
+    });
+
+    it('R4-709-39: exclusão confirmada por escrita mais antiga prevalece sobre "ausente" de remarcação local mais nova', async () => {
+      const consulta = remarcar(consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>), '18');
+      const gerenciador = gerenciadorSobre(consulta);
+      const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, cancelado, post)).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: cancelado, googleResumoSeq: '3' }));
+      expect(eventoGoogleExcluido(consulta)).toBe(true);
+    });
+
+    it('R4-709-39: exclusão também substitui resumo vazio (consulta legada sem número)', async () => {
+      const consulta = remarcar(consultaSintetica({ googleResumoSeq: '0', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>), '18');
+      const gerenciador = gerenciadorSobre(consulta);
+      const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, cancelado, post)).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: cancelado, googleResumoSeq: '2' }));
+    });
+
+    it('R4-709-39: "ausente" de remarcação local (número maior) não apaga a exclusão já gravada', async () => {
+      const consulta = remarcar(excluida(), '18');
+      const gerenciador = gerenciadorSobre(consulta);
+      const remarcacao = iniciarEscritaGoogle(consulta, projetar, '4');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, ausente, remarcacao)).toBe(false);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: cancelado, googleResumoSeq: '3' }));
+    });
+
+    it('R4-709-38: falha antes do envio (OAuth) de escrita mais nova não troca a exclusão por falha reprocessável', async () => {
+      const consulta = excluida();
+      const gerenciador = gerenciadorSobre(consulta);
+      const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '4');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, falha, post)).toBe(false);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: cancelado, googleResumoSeq: '3' }));
+    });
+
+    it('R4-709-39: troca de vínculo prevalece — com vínculo, a exclusão atrasada não é gravada', async () => {
+      const consulta = vincular(remarcar(consultaSintetica({ googleResumo: sucesso(), googleResumoSeq: '3' } as Partial<AgendaConsultaOrm>), '18'));
+      const gerenciador = gerenciadorSobre(consulta);
+      const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
+      await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, cancelado, post);
+      expect(consulta).toEqual(expect.objectContaining({ googleEventId: 'event-1', googleResumo: sucesso() }));
+    });
+
+    it('R4-709-39: consulta cancelada no meio não recebe a exclusão (o cancelamento local prevalece)', async () => {
+      const consulta = consultaSintetica({ status: 'cancelada', googleResumo: { ...ausente }, googleResumoSeq: '3' } as Partial<AgendaConsultaOrm>);
+      const gerenciador = gerenciadorSobre(consulta);
+      const post = iniciarEscritaGoogle(consultaSintetica(), projetar, '2');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, cancelado, post)).toBe(false);
+      expect(consulta.googleResumo).toEqual(ausente);
     });
   });
 });

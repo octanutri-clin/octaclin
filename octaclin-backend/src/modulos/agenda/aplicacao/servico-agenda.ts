@@ -859,7 +859,10 @@ export class ServicoAgenda {
               emailConvidado: this.emailContatoPayload(consulta),
               consultaId: consulta.id,
               credenciais,
-              confirmarNoEnvio: podeDespachar
+              confirmarNoEnvio: podeDespachar,
+              // R4-709-38: depois do OAuth, sob o lock ficha → consulta, o POST só sai se a consulta continua sem
+              // vínculo, com o mesmo conteúdo e sem exclusão confirmada por outra tentativa.
+              confirmarVigencia: this.decisaoEscritaGoogle(tenantId, consulta.id, escritaReprocessamento)
             });
 
     const cancelamento = consulta.status === 'cancelada';

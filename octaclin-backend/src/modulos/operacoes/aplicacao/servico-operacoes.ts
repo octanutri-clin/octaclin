@@ -1256,7 +1256,8 @@ export class ServicoOperacoes {
       consulta.status === 'cancelada'
         ? iniciarCancelamentoGoogle(consulta, seqEscrita)
         : iniciarEscritaGoogle(consulta, (atual: AgendaConsultaOrm) => this.projecaoGoogleOperacional(atual), seqEscrita);
-    const confirmarVigencia = consulta.status !== 'cancelada' && consulta.googleCalendarId && consulta.googleEventId
+    // R4-709-38: a mesma decisão vale para o POST (consulta sem vínculo), depois do OAuth e antes do envio.
+    const confirmarVigencia = consulta.status !== 'cancelada'
       ? () => this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita))
       : undefined;
     const google = await this.executarSincronizacaoGoogle(consulta, credenciais, fichaAceitaNoEnvio, confirmarVigencia);
@@ -1349,7 +1350,7 @@ export class ServicoOperacoes {
     }
     // R4-709-33: o evento foi excluído no Google; o reprocessamento direto não o recria.
     if (eventoGoogleExcluido(consulta)) return resultadoGoogleSemVinculo(consulta);
-    return this.googleCalendar.criarEvento(entrada);
+    return this.googleCalendar.criarEvento({ ...entrada, confirmarVigencia });
   }
 
   /** Conteúdo que a central transmite ao Google; é também o conteúdo congelado da escrita (R4-709-01). */
