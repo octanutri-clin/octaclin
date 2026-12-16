@@ -24,7 +24,9 @@
 -- conta, e um JSON antigo que já estava diferente da coluna na entrada do rollback não é promovido. Sucesso, falha e
 -- motivo ausente são promovidos (R4-709-32). Não são copiados, e ficam na lista "conferir" e em
 -- mantidas_para_conferir: "evento ausente" em consulta com vínculo (evento_ausente_com_vinculo) e resumo legado que não
--- é objeto JSON (resumo_legado_invalido, R4-709-36; não aborta a reconciliação das demais). JSON null em
+-- é objeto JSON (resumo_legado_invalido, R4-709-36; não aborta a reconciliação das demais) e, sem vínculo, a pendência
+-- de envio incerto da coluna diante de resultado legado que não é sucesso (envio_google_incerto, R4-709-56: o código
+-- anterior não confere o evento de id determinístico; a coluna fica e a Agenda e a Central seguem conferindo). JSON null em
 -- notificacoes conta como ausente, como no leitor anterior (cai no payload). Não mexe no número nem no contador: a
 -- próxima escrita desta versão aloca número maior. Idempotente.
 \set ON_ERROR_STOP on
@@ -37,7 +39,8 @@ WITH legado AS (
          c.google_event_id IS NOT NULL AS com_vinculo,
          CASE WHEN c.status IN ('concluida', 'falta', 'cancelada') THEN 'encerrada' ELSE 'aberta' END AS situacao,
          COALESCE(NULLIF(c.notificacoes -> 'googleCalendar', 'null'::jsonb), c.payload -> 'googleCalendar') AS resumo_legado,
-         captura.resumo_legado AS capturado
+         captura.resumo_legado AS capturado,
+         c.google_resumo AS coluna
     FROM agenda_consultas AS c
     JOIN manutencao_r4_709_resumo_google_pre_rollback AS captura ON captura.consulta_id = c.id
    WHERE c.google_resumo_seq > 0
@@ -51,6 +54,10 @@ SELECT id,
        CASE WHEN jsonb_typeof(resumo_legado) IS DISTINCT FROM 'object' THEN 'resumo_legado_invalido'
             WHEN com_vinculo AND (resumo_legado ->> 'motivo') IS NOT DISTINCT FROM 'evento_google_ausente'
               THEN 'evento_ausente_com_vinculo'
+            WHEN NOT com_vinculo
+                 AND (coluna ->> 'erro') IS NOT DISTINCT FROM 'Evento do Google pode ter sido criado; reprocesse para conferir.'
+                 AND (resumo_legado ->> 'sincronizado') IS DISTINCT FROM 'true'
+              THEN 'envio_google_incerto'
        END AS conferir
   FROM legado
  WHERE resumo_legado IS DISTINCT FROM capturado;

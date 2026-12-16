@@ -5,6 +5,7 @@ import {
   ERRO_EVENTO_GOOGLE_INCERTO,
   ERRO_EVENTO_GOOGLE_PENDENTE,
   envioGoogleIncerto,
+  JANELA_CONFERENCIA_ENVIO_INCERTO_MS,
   escritaGoogleVigente,
   eventoGoogleExcluido,
   iniciarCancelamentoGoogle,
@@ -529,8 +530,8 @@ describe('escrita-google (R4-709 v4)', () => {
       const consulta = cancelada();
       const gerenciador = gerenciadorSobre(consulta);
       expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'))).toBe(true);
-      expect(consulta).toEqual(expect.objectContaining({ googleResumo: incerta, googleResumoSeq: '3' }));
-      expect(JSON.stringify(gerenciador.query.mock.calls)).not.toContain('envioIncerto');
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: { ...incerta, envioIncertoEm: expect.any(String) }, googleResumoSeq: '3' }));
+      expect(Object.keys(JSON.parse(String((gerenciador.query.mock.calls[0] as unknown[][])[1][2])))).not.toContain('envioIncerto');
       expect(envioGoogleIncerto(consulta)).toBe(true);
     });
 
@@ -538,7 +539,7 @@ describe('escrita-google (R4-709 v4)', () => {
       const consulta = remarcar(consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>), '18');
       const gerenciador = gerenciadorSobre(consulta);
       expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'))).toBe(true);
-      expect(consulta).toEqual(expect.objectContaining({ googleResumo: incerta, googleResumoSeq: '3' }));
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: { ...incerta, envioIncertoEm: expect.any(String) }, googleResumoSeq: '3' }));
     });
 
     it('"ausente" local (sem chamada ao Google) não apaga a pendência; "ausente" conferido no Google apaga', async () => {
@@ -572,6 +573,88 @@ describe('escrita-google (R4-709 v4)', () => {
       expect(await registrarResultadoGoogle(gerenciadorSobre(antes), 'tenant-1', antes, semEnvio, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'))).toBe(false);
       expect(antes.googleResumo).toEqual(ausente);
       expect(envioGoogleIncerto(vincular(cancelada({ googleResumo: { ...incerta } } as Partial<AgendaConsultaOrm>)))).toBe(false);
+    });
+  });
+
+  describe('R4-709-53/54 (v12): a pendência de envio incerto só termina com conferência válida', () => {
+    const agora = Date.parse('2026-12-16T12:00:00.000Z');
+    const minutos = (n: number) => new Date(agora - n * 60_000).toISOString();
+    const incertaDesde = (iso: string) => ({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: iso });
+    const perdida = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true } as ResultadoGoogleCalendar;
+    const comPendencia = (extra: Partial<AgendaConsultaOrm> = {}, desde = minutos(30)) =>
+      consultaSintetica({ googleResumo: incertaDesde(desde), googleResumoSeq: '3', googleEscritaSeq: '3', ...extra } as Partial<AgendaConsultaOrm>);
+    beforeEach(() => jest.useFakeTimers({ now: agora, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }));
+    afterEach(() => jest.useRealTimers());
+
+    it('novo envio incerto registra o momento do envio (relógio do servidor), sem a marca interna', async () => {
+      const consulta = consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>);
+      const gerenciador = gerenciadorSobre(consulta);
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '4'))).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: incertaDesde(minutos(0)), googleResumoSeq: '4' }));
+      expect(envioGoogleIncerto(consulta)).toBe(true);
+    });
+
+    it('R4-709-53: falhas da tentativa atual (OAuth, configuração, superada, leitura inconclusiva) não apagam a pendência', async () => {
+      const falhas: Array<[string, ResultadoGoogleCalendar, 'evento' | 'cancelamento']> = [
+        ['oauth no POST seguinte', { sincronizado: false, motivo: 'falha_google_calendar', erro: 'HTTP 503 oauth' }, 'evento'],
+        ['configuração ausente', { sincronizado: false, motivo: 'configuracao_ausente' }, 'evento'],
+        ['POST superado', { sincronizado: false, motivo: 'remarcacao_superada' }, 'evento'],
+        ['conferência inconclusiva', { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Evento do Google Calendar nao pertence a consulta.' }, 'cancelamento'],
+        ['google indisponível', { sincronizado: false, motivo: 'google_calendar_indisponivel' }, 'cancelamento']
+      ];
+      for (const [nome, resultado, tipo] of falhas) {
+        const consulta = comPendencia(tipo === 'cancelamento' ? { status: 'cancelada' } : {});
+        const gerenciador = gerenciadorSobre(consulta);
+        const escrita = tipo === 'evento' ? iniciarEscritaGoogle(consultaSintetica(), projetar, '4') : iniciarCancelamentoGoogle(consulta, '4');
+        await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, resultado, escrita);
+        expect([nome, consulta.googleResumo]).toEqual([nome, incertaDesde(minutos(30))]);
+        expect([nome, envioGoogleIncerto(consulta)]).toEqual([nome, true]);
+      }
+    });
+
+    it('R4-709-54: 404 logo depois do envio incerto é inconclusivo; o mesmo 404 depois da janela encerra', async () => {
+      const naoEncontrado = { sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true } as ResultadoGoogleCalendar;
+      const recente = comPendencia({ status: 'cancelada' }, minutos(2));
+      expect(await registrarResultadoGoogle(gerenciadorSobre(recente), 'tenant-1', recente, naoEncontrado, iniciarCancelamentoGoogle(recente, '4'))).toBe(false);
+      expect(envioGoogleIncerto(recente)).toBe(true);
+      const limite = comPendencia({ status: 'cancelada' }, new Date(agora - JANELA_CONFERENCIA_ENVIO_INCERTO_MS + 1).toISOString());
+      expect(await registrarResultadoGoogle(gerenciadorSobre(limite), 'tenant-1', limite, naoEncontrado, iniciarCancelamentoGoogle(limite, '4'))).toBe(false);
+      const antiga = comPendencia({ status: 'cancelada' }, new Date(agora - JANELA_CONFERENCIA_ENVIO_INCERTO_MS).toISOString());
+      const gerenciador = gerenciadorSobre(antiga);
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', antiga, naoEncontrado, iniciarCancelamentoGoogle(antiga, '4'))).toBe(true);
+      expect(antiga).toEqual(expect.objectContaining({ googleResumo: ausente, googleResumoSeq: '4' }));
+      expect(JSON.stringify(gerenciador.query.mock.calls)).not.toContain('eventoNaoEncontrado');
+    });
+
+    it('R4-709-54: evento excluído no Google (existe, cancelado) encerra a pendência mesmo dentro da janela', async () => {
+      const consulta = comPendencia({ status: 'cancelada' }, minutos(1));
+      const conferido = { sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true } as ResultadoGoogleCalendar;
+      expect(await registrarResultadoGoogle(gerenciadorSobre(consulta), 'tenant-1', consulta, conferido, iniciarCancelamentoGoogle(consulta, '4'))).toBe(true);
+      expect(envioGoogleIncerto(consulta)).toBe(false);
+    });
+
+    it('R4-709-54: pendência sem momento registrado (escrita da v11) não fica presa pela janela', async () => {
+      const consulta = comPendencia({ status: 'cancelada', googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO } } as Partial<AgendaConsultaOrm>);
+      const naoEncontrado = { sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true } as ResultadoGoogleCalendar;
+      expect(await registrarResultadoGoogle(gerenciadorSobre(consulta), 'tenant-1', consulta, naoEncontrado, iniciarCancelamentoGoogle(consulta, '4'))).toBe(true);
+      expect(envioGoogleIncerto(consulta)).toBe(false);
+    });
+
+    it('R4-709-53: exclusão confirmada pelo Google (POST com 409 de evento cancelado) encerra a pendência', async () => {
+      const consulta = comPendencia({}, minutos(1));
+      const excluido = { sincronizado: false, motivo: 'evento_google_cancelado' } as ResultadoGoogleCalendar;
+      expect(await registrarResultadoGoogle(gerenciadorSobre(consulta), 'tenant-1', consulta, excluido, iniciarEscritaGoogle(consultaSintetica(), projetar, '4'))).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: excluido, googleResumoSeq: '4' }));
+      expect(envioGoogleIncerto(consulta)).toBe(false);
+    });
+
+    it('controles: sucesso vincula; novo envio incerto renova o momento', async () => {
+      const vinculada = comPendencia({ status: 'cancelada' });
+      expect(await registrarResultadoGoogle(gerenciadorSobre(vinculada), 'tenant-1', vinculada, sucesso(), iniciarCancelamentoGoogle(vinculada, '4'))).toBe(true);
+      expect(vinculada.googleEventId).toBe('event-1');
+      const renovada = comPendencia();
+      expect(await registrarResultadoGoogle(gerenciadorSobre(renovada), 'tenant-1', renovada, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '4'))).toBe(true);
+      expect(renovada.googleResumo).toEqual(incertaDesde(minutos(0)));
     });
   });
 

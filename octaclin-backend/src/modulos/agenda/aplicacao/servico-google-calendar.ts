@@ -99,6 +99,13 @@ export type ResultadoGoogleCalendar =
       envioIncerto?: true;
       /** R4-709-49: marca interna (nunca gravada) do "ausente" confirmado por leitura no Google, não por escrita local. */
       conferidoNoGoogle?: true;
+      /**
+       * R4-709-54: marca interna (nunca gravada) do 404 da conferência. Logo depois do envio incerto o POST pode não ter
+       * terminado no Google; o registrador só aceita esse 404 depois da janela.
+       */
+      eventoNaoEncontrado?: true;
+      /** R4-709-54: momento (relógio do servidor) do último POST cuja resposta se perdeu; gravado no resumo da pendência. */
+      envioIncertoEm?: string;
     };
 
 export interface EventoGoogleAlterado {
@@ -274,10 +281,17 @@ export class ServicoGoogleCalendar {
         { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
       );
       const nadaAApagar = { sincronizado: false as const, motivo: 'evento_google_ausente', conferidoNoGoogle: true as const };
-      if (resposta.status === 404 || resposta.status === 410) return nadaAApagar;
+      // R4-709-54: 404 pode anteceder o fim do POST incerto no Google (o registrador decide pela janela); 410 e o
+      // evento cancelado mostram que ele existiu.
+      if (resposta.status === 404) return { ...nadaAApagar, eventoNaoEncontrado: true };
+      if (resposta.status === 410) return nadaAApagar;
       if (!resposta.ok) throw new InternalServerErrorException(`Falha ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
       const evento = (await lerJsonSemConteudoRemoto(resposta)) as EventoGoogleBruto | undefined;
-      if (evento?.status === 'cancelled') return nadaAApagar;
+      // R4-709-53: corpo ilegível, vazio ou de outro id não prova nada sobre o evento: conferência inconclusiva.
+      if (!evento || typeof evento !== 'object' || evento.id !== eventId) {
+        throw new InternalServerErrorException('Resposta ilegivel ao conferir evento Google Calendar.');
+      }
+      if (evento.status === 'cancelled') return nadaAApagar;
       if (evento?.extendedProperties?.private?.octaclinConsultaId !== entrada.consultaId) {
         return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Evento do Google Calendar nao pertence a consulta.' };
       }

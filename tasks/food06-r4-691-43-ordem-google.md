@@ -61,9 +61,12 @@ Histórico desta PR:
   local, descrição e convidado; exclusão sem marcador é reconhecida pelo id determinístico; a releitura da ficha vem
   antes e a decisão é a última espera antes do POST e do PATCH; POST superado por remarcação local deixa pendência
   reprocessável. Reprovado (R4-709-49..52).
-- Esta versão (v11), por decisão do proprietário de 2026-12-16 ("Só 49 aqui"): corrige R4-709-49 (POST enviado com a
-  resposta perdida e a consulta cancelada no meio); R4-709-50/51/52 (P3) ficam como limites, adiados para a PR do
-  aviso de divergência, junto com o R4-709-40.
+- v11, por decisão do proprietário de 2026-12-16 ("Só 49 aqui"): corrige R4-709-49 (POST enviado com a resposta
+  perdida e a consulta cancelada no meio); R4-709-50/51/52 (P3) ficam como limites, adiados para a PR do aviso de
+  divergência, junto com o R4-709-40. Reprovada (R4-709-53..56).
+- Esta versão (v12), por decisão do proprietário de 2026-12-16 ("53, 54 e 56 aqui"): a pendência de envio incerto só
+  termina com conferência válida (R4-709-53), 404 logo depois do envio não a encerra (R4-709-54) e a reconciliação de
+  rollback a preserva (R4-709-56). R4-709-55 (P3 de fato, troca de conta) fica como limite, adiado com o R4-709-40.
 
 ## Fato
 
@@ -210,6 +213,13 @@ v10 (R4-709-42..48):
   conferido, que resolve a pendência); ativo e com o marcador da consulta → DELETE pelo fluxo de cancelamento, com o
   aviso decidido pela ficha no envio, e o resultado vincula a consulta cancelada ao evento apagado. Leitura ou DELETE
   que falham mantêm a pendência.
+- Fim da pendência (R4-709-53/54, v12): a pendência guarda o momento (relógio do servidor) do último POST incerto
+  (`envioIncertoEm`, no resumo) e só termina com resultado que prove algo sobre o evento de id determinístico:
+  sucesso (vínculo), exclusão confirmada, evento cancelado ou 410 na conferência, ou 404 na conferência passados 10
+  minutos do envio (antes disso o POST pode ainda estar terminando no Google; o envio local desiste em 15 s). Falhas da
+  tentativa atual (OAuth, configuração, Google indisponível), POST superado, "ausente" local e conferência inconclusiva
+  (corpo ilegível, vazio ou de outro id; evento de outra consulta) a preservam com o momento original. Novo POST
+  incerto renova o momento.
 - Pendência (R4-709-44): POST superado por mudança local (remarcação sem Google) numa consulta aberta, sem vínculo e
   sem exclusão troca o "evento ausente" por falha reprocessável ("Evento do Google pendente; reprocesse para criar."),
   no maior número conhecido; falha já reprocessável e escrita mais nova prevalecem. Para
@@ -337,6 +347,16 @@ remove. Não há mais `escritaGoogle` no payload.
   da v10: 22 falhas (Jest). Sem mudança de SQL.
   Mutações v11 (M97–M114): todas mortas por falha de teste, exceto M110 (retirar a remoção de `envioIncerto` antes
   de gravar), equivalente: o registrador grava sempre o texto fixo de pendência, sem a marca; a remoção fica como defesa.
+- v12 (R4-709-53/54/56): `escrita-google.spec.ts` (momento do envio gravado; OAuth, configuração, superada,
+  conferência inconclusiva e Google indisponível preservam a pendência; 404 dentro da janela preserva, no limite e
+  depois encerra; evento excluído encerra dentro da janela; pendência sem momento não fica presa; sucesso vincula),
+  `servico-google-calendar.spec.ts` (404 marcado como não encontrado; corpo truncado, vazio ou sem o id do evento →
+  inconclusivo, sem DELETE), `servico-agenda.spec.ts` (cenário A do parecer: OAuth depois do POST perdido e
+  cancelamento que ainda confere e apaga; 404 logo depois mantém e a próxima tentativa confere de novo) e
+  `1720000001090-EstadoGoogleConsulta.integracao.spec.ts` (rollback: consulta cancelada com "ausente" legado e aberta
+  com falha legada mantêm a pendência e entram na lista como `envio_google_incerto`). RED com o código da v11: 16
+  falhas (Jest) e 2 no PostgreSQL local. Mutações v12 (M114–M125): todas mortas por falha de teste (M119 depois do teste
+  da exclusão confirmada).
 
 ## Limites
 
@@ -369,6 +389,13 @@ remove. Não há mais `escritaGoogle` no payload.
     importação não adota evento de consulta encerrada).
 - Envio incerto sem conexão Google ativa (R4-709-49): a pendência fica até a conexão voltar; a importação não adota
   evento de consulta cancelada.
+- **R4-709-55 adiado para a PR do aviso de divergência** (decisão do proprietário de 2026-12-16, mesma família do
+  R4-709-40): a pendência não guarda a conta Google que recebeu o POST incerto. Reconectado a outra conta, a
+  conferência lê o `primary` da conta nova; o 404 dela (passada a janela) encerra a pendência, e o evento pode ficar
+  ativo na conta original. Resolver exige a mesma identidade estável da conexão do R4-709-40.
+- Janela do 404 (R4-709-54): supõe que o Google conclui ou descarta um POST em até 10 minutos depois do envio (o
+  envio local desiste em 15 s). Não há conferência automática agendada: dentro da janela a pendência continua visível
+  na Agenda e na Central, e a próxima tentativa confere de novo.
 - O suporte a `If-Match`/412 em `events.patch` foi conferido na documentação do Google Calendar (guias "Get
   specific versions of resources", "Errors: 412" e "Performance: patch"); não há prova contra o Google real neste
   ciclo (sem credenciais; smoke de staging continua como gate de deploy da matriz).
@@ -414,6 +441,14 @@ cancelada confere e apaga o evento (o paciente recebe do Google o cancelamento, 
 Perspectiva `octaclin-nutricionista-ux` por simulação sequencial do agente principal (não independente): o texto diz
 o estado incerto e a ação, sem código técnico, e a ação oferecida resolve. Paciente: sem texto novo ao paciente
 (`octaclin-paciente-ux` N/A pelo mesmo motivo).
+
+v12 (R4-709-53/54/56): sem texto novo. A pendência "Evento do Google pode ter sido criado; reprocesse para conferir."
+deixa de sumir depois de uma falha da tentativa seguinte (por exemplo, a conexão Google indisponível) e de um "não
+encontrado" logo depois do envio; nos primeiros 10 minutos, tentar de novo pode manter a mesma pendência (o texto
+continua verdadeiro: ainda não dá para conferir). Perspectiva `octaclin-nutricionista-ux` por simulação sequencial do
+agente principal (não independente): o texto continua dizendo o estado e a ação; a pendência persistente evita o falso
+"evento ausente". Ponto para a PR do aviso de divergência: dizer quando conferir de novo. Paciente: N/A (sem texto ao
+paciente; o cancelamento do convite segue o do cancelamento comum).
 
 v8 (R4-709-33/34): sem texto novo. O botão "Tentar integrações novamente" que aparece por causa de um aviso em falha
 deixa de tentar recriar o evento excluído; o estado "Evento excluído no Google (não é recriado)" continua visível
@@ -462,6 +497,10 @@ leitura em vez de rodar só num tenant.
        também fica registrado.
    - `resumo_legado_invalido`: o JSON legado não é um objeto (por exemplo um texto); a coluna desta versão fica como
      estava. Registrar e conferir a consulta na Agenda.
+   - `envio_google_incerto` (R4-709-56): consulta sem vínculo com a pendência "Evento do Google pode ter sido criado"
+     e um resultado legado que não é sucesso (o código anterior não confere o evento). A coluna fica com a pendência;
+     depois do deploy desta versão, usar "tentar de novo" na Agenda ou na Central: na consulta cancelada a nova
+     tentativa confere o evento e apaga o ativo; na aberta repete a criação idempotente. Registrar o encaminhamento.
 
 A reconciliação só troca a coluna nas consultas cujo resumo legado **mudou desde a captura** (a versão anterior gravou
 um resultado Google no período): mudança alheia ao Google (confirmação, lembrete) e JSON antigo que já divergia na

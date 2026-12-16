@@ -236,11 +236,33 @@ const FALHA_DESATUALIZADO: ResultadoGoogleCalendar = {
   erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO
 };
 
-const FALHA_INCERTA: ResultadoGoogleCalendar = {
-  sincronizado: false,
-  motivo: 'falha_google_calendar',
-  erro: ERRO_EVENTO_GOOGLE_INCERTO
-};
+/**
+ * R4-709-54: depois do último POST incerto, um 404 da conferência só encerra a pendência passada esta janela (o POST
+ * pode ainda estar terminando no Google; o envio local desiste em 15 s).
+ */
+export const JANELA_CONFERENCIA_ENVIO_INCERTO_MS = 10 * 60_000;
+
+function falhaIncerta(): ResultadoGoogleCalendar {
+  return {
+    sincronizado: false,
+    motivo: 'falha_google_calendar',
+    erro: ERRO_EVENTO_GOOGLE_INCERTO,
+    envioIncertoEm: new Date().toISOString()
+  };
+}
+
+/**
+ * R4-709-53/54: a pendência de envio incerto só termina com um resultado que prove algo sobre o evento de id
+ * determinístico: sucesso (vínculo), exclusão confirmada, ou conferência no Google (404 só depois da janela). Falhas
+ * da tentativa atual (OAuth, configuração, leitura inconclusiva), POST superado e "ausente" local a preservam.
+ */
+function encerraPendenciaIncerta(pendencia: ResultadoGoogleCalendar, resultado: ResultadoGoogleCalendar): boolean {
+  if (resultado.sincronizado || resultado.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO) return true;
+  if (!resultado.conferidoNoGoogle) return false;
+  if (!resultado.eventoNaoEncontrado) return true;
+  const desde = Date.parse(String((pendencia as { envioIncertoEm?: unknown }).envioIncertoEm ?? ''));
+  return !Number.isFinite(desde) || Date.now() - desde >= JANELA_CONFERENCIA_ENVIO_INCERTO_MS;
+}
 
 const FALHA_PENDENTE: ResultadoGoogleCalendar = {
   sincronizado: false,
@@ -308,11 +330,14 @@ export async function registrarResultadoGoogle(
   const seq = BigInt(escrita.seq);
   const seqResumo = seqValida(consulta.googleResumoSeq);
   const semVinculoNoInicio = escrita.tipo === 'evento' && !escrita.vinculoInicial && !vinculoDaConsulta(consulta);
-  // R4-709-49: conferência (cancelamento) que falhou depois de sair: a pendência continua com o mesmo texto, pelas
-  // regras normais.
+  const pendencia = envioGoogleIncerto(consulta) ? resumoGoogleDaConsulta(consulta) : undefined;
+  const novoEnvioIncerto = semVinculoNoInicio && !resultado.sincronizado && Boolean(resultado.envioIncerto);
+  // R4-709-53/54: a pendência (com o momento do envio) fica até uma conferência válida.
+  if (pendencia && !novoEnvioIncerto && !encerraPendenciaIncerta(pendencia, resultado)) return false;
+  // R4-709-49: conferência (cancelamento) que falhou depois de sair, sem pendência gravada: vira pendência.
   const google =
     !resultado.sincronizado && resultado.envioIncerto && !semVinculoNoInicio && !vinculoDaConsulta(consulta)
-      ? FALHA_INCERTA
+      ? falhaIncerta()
       : resultado;
   if (!google.sincronizado && google.motivo === 'remarcacao_superada') {
     return semVinculoNoInicio ? registrarCriacaoPendente(gerenciador, tenantId, consulta, seq, seqResumo) : false;
@@ -325,13 +350,8 @@ export async function registrarResultadoGoogle(
   if (semVinculoNoInicio && !google.sincronizado && google.envioIncerto) {
     // R4-709-49: o POST saiu e a resposta se perdeu; o evento de id determinístico pode existir, qualquer que seja o
     // horário ou a situação atual (inclusive cancelada). A pendência reprocessável vai para o maior número conhecido.
-    await gravarResumo(gerenciador, tenantId, consulta, FALHA_INCERTA, seq > seqResumo ? seq : seqResumo);
+    await gravarResumo(gerenciador, tenantId, consulta, falhaIncerta(), seq > seqResumo ? seq : seqResumo);
     return true;
-  }
-  // R4-709-49: "ausente" de escrita local (sem chamada ao Google) não apaga a pendência de envio incerto; só a
-  // conferência no Google (ou um resultado do provedor) a resolve.
-  if (!google.sincronizado && google.motivo === 'evento_google_ausente' && !google.conferidoNoGoogle && envioGoogleIncerto(consulta)) {
-    return false;
   }
   if (
     semVinculoNoInicio &&
@@ -408,6 +428,7 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
     conteudoDivergente: _divergente,
     envioIncerto: _incerto,
     conferidoNoGoogle: _conferido,
+    eventoNaoEncontrado: _naoEncontrado,
     ...resto
   } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;

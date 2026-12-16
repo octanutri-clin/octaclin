@@ -264,7 +264,9 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   cancelamento numerada, com as guardas de vinculo e ficha. Falha depois do
   envio do POST (resposta perdida) deixa pendencia reprocessavel que "evento
   ausente" local nao apaga; na consulta cancelada, a nova tentativa le o evento
-  de id deterministico e apaga o ativo da consulta (R4-709-49). Consulta
+  de id deterministico e apaga o ativo da consulta (R4-709-49); a pendencia so
+  termina com conferencia valida, 404 so passados 10 minutos do envio, e a
+  reconciliacao de rollback a preserva (R4-709-53/54/56). Consulta
   legada (numero zero) ganha numero novo na correcao da adocao.
   O resumo e copiado no JSON legado (`notificacoes`/`payload`, sem numero) so
   para o codigo anterior em rollback; leitores usam somente a coluna quando ha

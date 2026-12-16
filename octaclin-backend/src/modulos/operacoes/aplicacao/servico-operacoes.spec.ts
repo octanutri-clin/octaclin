@@ -928,7 +928,7 @@ describe('ServicoOperacoes', () => {
         return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true };
       }) as never);
       const falha = await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
-      expect((montado.consultas[0] as Record<string, unknown>).googleResumo).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO });
+      expect((montado.consultas[0] as Record<string, unknown>).googleResumo).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: expect.any(String) });
       expect(falha).toEqual(expect.objectContaining({ id: 'google_calendar:consulta-google-1', reprocessavel: true }));
     });
 

@@ -10,6 +10,7 @@ import { AgendaConsultaOrm } from '../../../modulos/agenda/infraestrutura/agenda
 import {
   alocarSeqEscritaGoogle,
   ERRO_EVENTO_GOOGLE_DESATUALIZADO,
+  ERRO_EVENTO_GOOGLE_INCERTO,
   gravarVinculoGoogle,
   iniciarEscritaGoogle,
   reconhecerVinculoAdotadoGoogle,
@@ -240,6 +241,14 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
     const n1 = await criarConsulta(tenantA), n2 = await criarConsulta(tenantB);
     await escrever(n1, tenantA, falha);
     await escrever(n2, tenantB, falha);
+    // I1/I2 (R4-709-56): pendência de envio incerto (POST saiu e a resposta se perdeu), sem vínculo. I1 cancelada.
+    const perdida = { sincronizado: false as const, motivo: 'falha_google_calendar', erro: 'rede sintetica', envioIncerto: true as const };
+    const i1 = await criarConsulta(tenantA), i2 = await criarConsulta(tenantB);
+    await escrever(i1, tenantA, perdida);
+    await escrever(i2, tenantB, perdida);
+    await noTenant(tenantA, (gerenciador) => gerenciador.query(`UPDATE agenda_consultas SET status = 'cancelada' WHERE id = $1`, [i1]));
+    const incertaI1 = await ler(i1, tenantA), incertaI2 = await ler(i2, tenantB);
+    expect(incertaI1).toEqual(expect.objectContaining({ erro: ERRO_EVENTO_GOOGLE_INCERTO }));
     // V (R4-709-35): marcador da v5 restaurado por um save com retrato antigo, depois da escrita da v7.
     const v = await criarConsulta(tenantA);
     await escrever(v, tenantA, sucesso('event-v'));
@@ -267,6 +276,9 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
     await escritorAnterior(w, tenantB, ausente);
     await escritorAnterior(w2, tenantB, ausente);
     await escritorAnterior(w3, tenantB, ausente);
+    // R4-709-56: o código anterior cancela I1 sem chamar o Google (grava "ausente") e reprocessa I2 com falha.
+    await escritorAnterior(i1, tenantA, ausente);
+    await escritorAnterior(i2, tenantB, falhaA);
     // R4-709-27 (ensaio): última escrita legada no fim da janela, antes do ponto de corte.
     await escritorAnterior(x, tenantA, falhaB);
     await escritorAnterior(s, tenantB, sucesso('event-s'));
@@ -293,15 +305,17 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
     // Volta (papel de manutenção): X, S e N1, que a versão anterior realmente regravou, mudam; W e N2 ficam para
     // conferir e são listados (R4-709-37), sem conteúdo do resumo.
     const resultados = await rodarArquivoCompleto(owner, 'reconciliar-resumo-google-pos-rollback.sql');
-    expect(resultados[resultados.length - 1][0]).toEqual({ consultas_reconciliadas: '3', mantidas_para_conferir: '4' });
+    expect(resultados[resultados.length - 1][0]).toEqual({ consultas_reconciliadas: '3', mantidas_para_conferir: '6' });
     const lista = resultados[resultados.length - 2];
-    expect(lista).toHaveLength(4);
+    expect(lista).toHaveLength(6);
     // R4-709-41: a situação separa a recuperação (aberta) do registro operacional (encerrada).
     expect(lista).toEqual(expect.arrayContaining([
       { tenant_id: tenantB, consulta_id: w, conferir: 'evento_ausente_com_vinculo', situacao: 'aberta' },
       { tenant_id: tenantB, consulta_id: w2, conferir: 'evento_ausente_com_vinculo', situacao: 'encerrada' },
       { tenant_id: tenantB, consulta_id: w3, conferir: 'evento_ausente_com_vinculo', situacao: 'encerrada' },
-      { tenant_id: tenantB, consulta_id: n2, conferir: 'resumo_legado_invalido', situacao: 'aberta' }
+      { tenant_id: tenantB, consulta_id: n2, conferir: 'resumo_legado_invalido', situacao: 'aberta' },
+      { tenant_id: tenantA, consulta_id: i1, conferir: 'envio_google_incerto', situacao: 'encerrada' },
+      { tenant_id: tenantB, consulta_id: i2, conferir: 'envio_google_incerto', situacao: 'aberta' }
     ]));
     await owner.query('COMMIT');
     expect(await ler(x, tenantA)).toEqual(falhaB);
@@ -311,9 +325,12 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
     expect(await ler(z, tenantA)).toEqual(falha);
     expect(await ler(y, tenantB)).toEqual(sucesso('event-y'));
     expect(await ler(w, tenantB)).toEqual(sucesso('event-w'));
+    // R4-709-56: a pendência fica na coluna (a Agenda e a Central seguem conferindo o evento de id determinístico).
+    expect(await ler(i1, tenantA)).toEqual(incertaI1);
+    expect(await ler(i2, tenantB)).toEqual(incertaI2);
     expect((await lerColunas(x)).google_resumo_seq).toBe('1');
     // Idempotente.
-    expect(await rodarArquivo(owner, 'reconciliar-resumo-google-pos-rollback.sql')).toEqual({ consultas_reconciliadas: '0', mantidas_para_conferir: '4' });
+    expect(await rodarArquivo(owner, 'reconciliar-resumo-google-pos-rollback.sql')).toEqual({ consultas_reconciliadas: '0', mantidas_para_conferir: '6' });
     await owner.query('ROLLBACK');
     // A captura não é sobrescrita por uma segunda execução.
     await expect(rodarArquivo(owner, 'capturar-resumo-google-pre-rollback.sql')).rejects.toThrow(/already exists/);
