@@ -67,6 +67,7 @@ import {
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
   registrarResultadoGoogle,
+  reconhecerVinculoAdotadoGoogle,
   resumoGoogleDaConsulta
 } from './escrita-google';
 import { ServicoFollowupsAgenda } from './servico-followups-agenda';
@@ -944,7 +945,8 @@ export class ServicoAgenda {
     profissionalId: string,
     googleEventId: string,
     googleCalendarId: string,
-    finalidade: FinalidadeEscritaConsulta
+    finalidade: FinalidadeEscritaConsulta,
+    googleEventHtmlLink?: string
   ): Promise<boolean> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
@@ -957,7 +959,13 @@ export class ServicoAgenda {
       // R4-691-17: consulta encerrada não ganha vínculo novo; o evento é inaplicável e a importação segue.
       if (STATUS_CONSULTA_TERMINAIS.includes(consulta.status)) return false;
       // R4-709-10: o vínculo só é gravado por SQL explícito, sob este lock.
-      await gravarVinculoGoogle(gerenciador, tenantId, consulta, { calendarId: googleCalendarId, eventId: googleEventId });
+      await gravarVinculoGoogle(gerenciador, tenantId, consulta, {
+        calendarId: googleCalendarId,
+        eventId: googleEventId,
+        htmlLink: googleEventHtmlLink
+      });
+      // R4-709-16: com o vínculo, "evento ausente" deixa de ser verdade; o conteúdo do evento não foi confirmado.
+      await reconhecerVinculoAdotadoGoogle(gerenciador, tenantId, consulta);
       return true;
     });
   }
@@ -2463,9 +2471,10 @@ export class ServicoAgenda {
     // R4-709-09/10: o resumo do Google vem da coluna própria (ou do legado, sem metadados internos) e é projetado
     // nos mesmos campos de antes (`notificacoes.googleCalendar` e `payload.googleCalendar`).
     const resumoGoogle = resumoGoogleDaConsulta(consulta);
-    const { googleCalendar: _payloadGoogle, ...payloadSemGoogle } = (consulta.payload ?? {}) as Record<string, unknown>;
+    // R4-709-19: o número do espelho legado (`googleCalendarSeq`) é interno e nunca sai.
+    const { googleCalendar: _payloadGoogle, googleCalendarSeq: _payloadSeq, ...payloadSemGoogle } = (consulta.payload ?? {}) as Record<string, unknown>;
     const payload: Record<string, unknown> = resumoGoogle ? { ...payloadSemGoogle, googleCalendar: resumoGoogle } : payloadSemGoogle;
-    const { googleCalendar: _notificacoesGoogle, ...notificacoesSemGoogle } = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
+    const { googleCalendar: _notificacoesGoogle, googleCalendarSeq: _notificacoesSeq, ...notificacoesSemGoogle } = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda & { googleCalendarSeq?: unknown };
     const notificacoes: NotificacoesConsultaAgenda = resumoGoogle
       ? { ...notificacoesSemGoogle, googleCalendar: resumoGoogle }
       : notificacoesSemGoogle;

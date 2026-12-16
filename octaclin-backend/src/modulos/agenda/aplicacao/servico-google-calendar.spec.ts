@@ -120,6 +120,8 @@ describe('ServicoGoogleCalendar', () => {
         json: jest.fn(async () => ({
           id: eventId,
           htmlLink: 'https://calendar.google/evento-idempotente',
+          start: { dateTime: '2026-07-22T09:00:00-03:00' },
+          end: { dateTime: '2026-07-22T10:00:00-03:00' },
           extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
         }))
       });
@@ -147,6 +149,46 @@ describe('ServicoGoogleCalendar', () => {
       calendarId: 'primary',
       eventId,
       htmlLink: 'https://calendar.google/evento-idempotente'
+    });
+  });
+
+  it.each([
+    ['horário diferente do pedido', { start: { dateTime: '2026-07-22T12:00:00.000Z' }, end: { dateTime: '2026-07-22T13:00:00.000Z' } }],
+    ['sem horário legível', {}],
+    ['fim diferente do pedido', { start: { dateTime: '2026-07-22T15:00:00.000Z' }, end: { dateTime: '2026-07-22T15:50:00.000Z' } }]
+  ])('R4-709-15: 409 com evento recuperado de %s devolve o vínculo marcado como divergente', async (_caso, horario) => {
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+    process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+    process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+    const eventId = `octaclin${createHash('sha256').update('consulta-1').digest('hex')}`;
+    (fetch as jest.Mock)
+      .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+      .mockResolvedValueOnce({ ok: false, status: 409 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn(async () => ({
+          id: eventId,
+          htmlLink: 'https://calendar.google/evento-idempotente',
+          ...horario,
+          extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
+        }))
+      });
+    const resultado = await new ServicoGoogleCalendar().criarEvento({
+      resumo: 'Consulta OctaClin - Ana',
+      descricao: 'Consulta agendada pelo OctaClin.',
+      inicioEm: new Date('2026-07-22T15:00:00.000Z'),
+      fimEm: new Date('2026-07-22T16:00:00.000Z'),
+      timezone: 'America/Sao_Paulo',
+      consultaId: 'consulta-1'
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(resultado).toEqual({
+      sincronizado: true,
+      calendarId: 'primary',
+      eventId,
+      htmlLink: 'https://calendar.google/evento-idempotente',
+      conteudoDivergente: true
     });
   });
 
@@ -480,6 +522,7 @@ describe('ServicoGoogleCalendar', () => {
               status: 'confirmed',
               start: { dateTime: '2026-08-01T10:00:00Z' },
               end: { dateTime: '2026-08-01T10:50:00Z' },
+              htmlLink: 'https://calendar.google/evento-a',
               extendedProperties: { private: { octaclinConsultaId: 'consulta-abc' } }
             },
             { id: 'evento-b', status: 'cancelled' }
@@ -505,7 +548,8 @@ describe('ServicoGoogleCalendar', () => {
         status: 'confirmed',
         octaclinConsultaId: 'consulta-abc',
         inicioEm: new Date('2026-08-01T10:00:00Z'),
-        fimEm: new Date('2026-08-01T10:50:00Z')
+        fimEm: new Date('2026-08-01T10:50:00Z'),
+        htmlLink: 'https://calendar.google/evento-a'
       },
       { id: 'evento-b', status: 'cancelled', octaclinConsultaId: undefined, inicioEm: undefined, fimEm: undefined }
     ]);

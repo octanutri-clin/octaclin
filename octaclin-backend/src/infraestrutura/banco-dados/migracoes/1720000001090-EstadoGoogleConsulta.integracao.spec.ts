@@ -8,7 +8,8 @@ import { AgendaConsultaOrm } from '../../../modulos/agenda/infraestrutura/agenda
 import {
   alocarSeqEscritaGoogle,
   iniciarEscritaGoogle,
-  registrarResultadoGoogle
+  registrarResultadoGoogle,
+  resumoGoogleDaConsulta
 } from '../../../modulos/agenda/aplicacao/escrita-google';
 
 // Somente PostgreSQL 15 descartável, credenciais e dados sintéticos; nenhuma URL externa.
@@ -144,6 +145,33 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
       google_escrita_seq: '1',
       notificacoes: { confirmacaoPaciente: { status: 'confirmada' } }
     }));
+  });
+
+  it('R4-709-19: o resumo espelha no JSON com o número; reescrita do código anterior prevalece, save antigo não', async () => {
+    const id = await criarConsulta(tenantA);
+    await noTenant(tenantA, (gerenciador) => gerenciador.query(
+      `UPDATE agenda_consultas SET notificacoes = '{"lembrete":{"enviado":true}}'::jsonb, payload = '{"origem":"sintetica"}'::jsonb WHERE id = $1`, [id]));
+    const copiaAntiga = await noTenant(tenantA, (gerenciador) => gerenciador.getRepository(AgendaConsultaOrm).findOneByOrFail({ id, tenantId: tenantA }));
+    await noTenant(tenantA, async (gerenciador) => {
+      const atual = await gerenciador.getRepository(AgendaConsultaOrm).findOneOrFail({ where: { id, tenantId: tenantA }, lock: { mode: 'pessimistic_write' } });
+      const escrita = iniciarEscritaGoogle(atual, (consulta) => ({ inicioEm: consulta.inicioEm, fimEm: consulta.fimEm }), await alocarSeqEscritaGoogle(gerenciador, tenantA, id));
+      await registrarResultadoGoogle(gerenciador, tenantA, atual, { sincronizado: true, calendarId: 'primary', eventId: 'event-espelho' }, escrita);
+    });
+    const espelho = { sincronizado: true, calendarId: 'primary', eventId: 'event-espelho' };
+    const linha = (await owner.query('select notificacoes, payload from agenda_consultas where id = $1', [id])).rows[0];
+    expect(linha.notificacoes).toEqual({ lembrete: { enviado: true }, googleCalendar: espelho, googleCalendarSeq: '1' });
+    expect(linha.payload).toEqual({ origem: 'sintetica', googleCalendar: espelho, googleCalendarSeq: '1' });
+    const ler = () => noTenant(tenantA, async (gerenciador) => resumoGoogleDaConsulta(
+      await gerenciador.getRepository(AgendaConsultaOrm).findOneByOrFail({ id, tenantId: tenantA })));
+    expect(await ler()).toEqual(espelho);
+    // Código anterior (depois de rollback de código) troca só a chave googleCalendar e mantém o marcador.
+    const falhaAntiga = { sincronizado: false, motivo: 'google_calendar_indisponivel' };
+    await noTenant(tenantA, (gerenciador) => gerenciador.query(
+      `UPDATE agenda_consultas SET notificacoes = notificacoes || jsonb_build_object('googleCalendar', $2::jsonb) WHERE id = $1`, [id, falhaAntiga]));
+    expect(await ler()).toEqual(falhaAntiga);
+    // Save de cópia anterior ao resumo volta o JSON sem marcador: a coluna prevalece.
+    await noTenant(tenantA, (gerenciador) => gerenciador.getRepository(AgendaConsultaOrm).save({ ...copiaAntiga }));
+    expect(await ler()).toEqual(espelho);
   });
 
   it('rollback recusa depois de qualquer uso do estado do Google', async () => {

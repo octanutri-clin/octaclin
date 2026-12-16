@@ -157,13 +157,13 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       const { deps, servico, chamadasSave } = montar({ id: 'consulta-1', googleEventId: null });
       deps.googleCalendar.listarEventosAlterados = jest.fn(async () => ({
         eventos: [
-          { id: idProprio, status: 'confirmed', octaclinConsultaId: 'consulta-1', inicioEm: new Date('2026-08-01T14:00:00Z'), fimEm: new Date('2026-08-01T14:50:00Z') }
+          { id: idProprio, status: 'confirmed', octaclinConsultaId: 'consulta-1', inicioEm: new Date('2026-08-01T14:00:00Z'), fimEm: new Date('2026-08-01T14:50:00Z'), htmlLink: 'https://calendar.google/proprio' }
         ],
         proximoSyncToken: 'novo-sync-token'
       })) as never;
       await servico.reconciliar('tenant-1', 'prof-1');
       expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).toHaveBeenCalledWith(
-        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'escrita'
+        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'escrita', 'https://calendar.google/proprio'
       );
       expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
     });
@@ -177,7 +177,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       })) as never;
       await servico.reconciliar('tenant-1', 'prof-1');
       expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).toHaveBeenCalledWith(
-        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento'
+        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento', undefined
       );
       expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalled();
     });
@@ -333,7 +333,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       );
       await servico.reconciliar('tenant-1', 'prof-1');
       expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).toHaveBeenCalledWith(
-        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento'
+        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento', undefined
       );
       expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
         'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', idProprio

@@ -32,7 +32,9 @@ Ambas são do trilho de questionários e marcadas `@aplicacao fora-de-banda`.
 Se a #691 for mergeada antes da janela, `1720000001089-AvisoLogicoMensagensNotificacao` (agenda/comunicações, também
 fora de banda) entra na mesma regra: pendente no `migration:show` exige a mesma decisão (a) ou (b) abaixo.
 O mesmo vale para `1720000001090-EstadoGoogleConsulta` (agenda, aditiva) se a #709 for mergeada: ela precisa estar
-aplicada **antes** do deploy desse código, porque o ORM passa a selecionar as colunas novas.
+aplicada **antes** do deploy desse código, porque o ORM passa a selecionar as colunas novas. O `down` da 1090 só é
+confiável com papel de manutenção que enxergue todos os tenants (superusuário ou `BYPASSRLS`); sem ele, manter as
+colunas e reverter só o código.
 
 O `migration:run` do TypeORM aplica **todas** as pendentes em ordem e não para numa versão escolhida. Antes de começar:
 

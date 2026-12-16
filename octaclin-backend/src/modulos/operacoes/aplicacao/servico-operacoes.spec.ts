@@ -267,7 +267,14 @@ function criarServico(
         return [];
       }
       if (typeof sql === 'string' && sql.includes('SET google_resumo')) {
-        Object.assign(linha ?? {}, { googleResumo: JSON.parse(parametros[2] as string), googleResumoSeq: parametros[3] });
+        const resumo = JSON.parse(parametros[2] as string);
+        const espelho = { googleCalendar: resumo, googleCalendarSeq: parametros[3] };
+        Object.assign(linha ?? {}, {
+          googleResumo: resumo,
+          googleResumoSeq: parametros[3],
+          notificacoes: { ...((linha?.notificacoes as object) ?? {}), ...espelho },
+          payload: { ...((linha?.payload as object) ?? {}), ...espelho }
+        });
         return [];
       }
       return [{ total: '0' }];

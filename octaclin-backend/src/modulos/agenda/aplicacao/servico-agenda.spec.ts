@@ -216,7 +216,15 @@ function criarServico(dados: Record<string, unknown> = {}) {
       }
       if (sql.includes('SET google_resumo')) {
         for (const linha of repositorios.consulta.linhas(id)) {
-          Object.assign(linha, { googleResumo: JSON.parse(parametros[2] as string), googleResumoSeq: parametros[3] });
+          // R4-709-19: o SQL também espelha o resumo e o número no JSON legado.
+          const resumo = JSON.parse(parametros[2] as string);
+          const espelho = { googleCalendar: resumo, googleCalendarSeq: parametros[3] };
+          Object.assign(linha, {
+            googleResumo: resumo,
+            googleResumoSeq: parametros[3],
+            notificacoes: { ...((linha.notificacoes as object) ?? {}), ...espelho },
+            payload: { ...((linha.payload as object) ?? {}), ...espelho }
+          });
         }
         return [];
       }
@@ -1186,7 +1194,11 @@ describe('ServicoAgenda', () => {
           }) as never);
         await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
         expect(resumo(montado)).toEqual(falha);
-        expect(estadoBanco(montado).payload?.googleCalendar).toBeUndefined();
+        // R4-709-19: o JSON legado só espelha a coluna (com o número dela), sem conteúdo próprio.
+        expect(estadoBanco(montado).payload).toEqual(expect.objectContaining({
+          googleCalendar: estadoBanco(montado).googleResumo,
+          googleCalendarSeq: estadoBanco(montado).googleResumoSeq
+        }));
       });
 
       it('R4-709-02: falha atrasada de A não apaga o sucesso gravado por B', async () => {
@@ -1219,7 +1231,37 @@ describe('ServicoAgenda', () => {
           }) as never);
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
         expect(resumo(montado)).toEqual(sucesso('r2'));
-        expect(estadoBanco(montado).payload?.googleCalendar).toBeUndefined();
+        // R4-709-19: o JSON legado só espelha a coluna (com o número dela), sem conteúdo próprio.
+        expect(estadoBanco(montado).payload).toEqual(expect.objectContaining({
+          googleCalendar: estadoBanco(montado).googleResumo,
+          googleCalendarSeq: estadoBanco(montado).googleResumoSeq
+        }));
+      });
+
+      it('R4-709-19: a resposta mostra o resumo sem o número interno do espelho legado', async () => {
+        const montado = cenario('ACTIVE');
+        const resposta = (await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)) as unknown as {
+          payload: Record<string, unknown>;
+          notificacoes: Record<string, unknown>;
+        };
+        expect(estadoBanco(montado).notificacoes).toEqual(expect.objectContaining({ googleCalendarSeq: '1' }));
+        for (const fonte of [resposta.payload, resposta.notificacoes]) {
+          expect(fonte.googleCalendar).toEqual(expect.objectContaining({ sincronizado: true }));
+          expect(fonte).not.toHaveProperty('googleCalendarSeq');
+        }
+      });
+
+      it('R4-709-19: JSON com número antigo (save com retrato velho) não substitui a coluna na resposta', () => {
+        const montado = cenario('ACTIVE');
+        const daColuna = { sincronizado: true, calendarId: 'primary', eventId: 'evento-coluna' };
+        const velho = { googleCalendar: falha, googleCalendarSeq: '2' };
+        const consulta = Object.assign(consultaFixture(), { googleResumo: daColuna, googleResumoSeq: '3', notificacoes: velho, payload: velho });
+        const resposta = montado.servico.mapearRespostaPublica(consulta as never) as unknown as {
+          payload: Record<string, unknown>;
+          notificacoes: Record<string, unknown>;
+        };
+        expect(resposta.notificacoes.googleCalendar).toEqual(daColuna);
+        expect(resposta.payload.googleCalendar).toEqual(daColuna);
       });
 
       it('R4-709-07: controle de ordem — o resultado da escrita mais nova substitui o da mais antiga', async () => {
@@ -1344,7 +1386,11 @@ describe('ServicoAgenda', () => {
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
         expect(decisoes).toEqual({ reprocessamento: 'superada', remarcacao: 'vigente' });
         expect(resumo(montado)).toEqual(sucesso('b'));
-        expect(estadoBanco(montado).payload?.googleCalendar).toBeUndefined();
+        // R4-709-19: o JSON legado só espelha a coluna (com o número dela), sem conteúdo próprio.
+        expect(estadoBanco(montado).payload).toEqual(expect.objectContaining({
+          googleCalendar: estadoBanco(montado).googleResumo,
+          googleCalendarSeq: estadoBanco(montado).googleResumoSeq
+        }));
       });
 
       it('R4-709-02: sucesso atrasado do reprocessamento não mascara a falha da remarcação vigente', async () => {
@@ -1894,6 +1940,25 @@ describe('ServicoAgenda', () => {
             ['consulta-1', 'tenant-1', 'primary', 'event-proprio', null]
           );
           ordemDeLocks(montado);
+        });
+
+        it('R4-709-16: adoção depois de "evento ausente" vira falha reprocessável; o link do evento é gravado', async () => {
+          const montado = cenario('ACTIVE', consultaFixture({
+            googleCalendarId: undefined,
+            googleEventId: undefined,
+            googleResumo: { sincronizado: false, motivo: 'evento_google_ausente' },
+            googleResumoSeq: '2'
+          } as never));
+          await expect(
+            montado.servico.adotarEventoGoogleComoSistema('tenant-1', 'consulta-1', 'profissional-1', 'event-proprio', 'primary', 'escrita', 'https://calendar.google/proprio')
+          ).resolves.toBe(true);
+          expect(montado.repositorios.consulta.linhas('consulta-1')[0]).toEqual(expect.objectContaining({
+            googleEventId: 'event-proprio',
+            googleEventHtmlLink: 'https://calendar.google/proprio',
+            googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO },
+            googleResumoSeq: '2'
+          }));
+          expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
         });
 
         it('DELETION_PENDING: recusa a adoção para remarcar e aceita para cancelar', async () => {
@@ -4186,10 +4251,11 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     expect(final.notificacoes.cancelamentoWhatsapp).toEqual(cancelamentoWhatsapp);
     // Os canais da própria criação continuam sendo atualizados por ela.
     expect(final.notificacoes.email).toEqual({ status: 'ignorado', motivo: 'consulta_encerrada' });
-    // R4-709-10: a criação não volta a gravar o resumo no JSON legado (só a coluna própria).
-    const linha = repositorios.consulta.linhas('consulta-1')[0] as { payload?: Record<string, unknown>; notificacoes?: Record<string, unknown> };
-    expect(linha.payload?.googleCalendar).toBeUndefined();
-    expect(linha.notificacoes?.googleCalendar).toBeUndefined();
+    // R4-709-10/19: o JSON legado só espelha a coluna; a resposta não leva o número interno.
+    const linha = repositorios.consulta.linhas('consulta-1')[0] as Record<string, unknown> & { payload?: Record<string, unknown>; notificacoes?: Record<string, unknown> };
+    for (const fonte of [linha.payload, linha.notificacoes]) {
+      expect(fonte).toEqual(expect.objectContaining({ googleCalendar: linha.googleResumo, googleCalendarSeq: linha.googleResumoSeq }));
+    }
     // R4-709-11: o evento criado é adotado (alcançável), mas a consulta já não pede esse conteúdo: falha reprocessável.
     expect(repositorios.consulta.linhas('consulta-1')[0]).toEqual(expect.objectContaining({
       googleEventId: 'event-1',

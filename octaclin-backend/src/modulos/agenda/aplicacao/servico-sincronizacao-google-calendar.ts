@@ -253,7 +253,7 @@ export class ServicoSincronizacaoGoogleCalendar {
     tenantId: string,
     profissionalId: string,
     consultaId: string,
-    evento: { id: string; status: string },
+    evento: { id: string; status: string; htmlLink?: string },
     calendarId: string
   ): Promise<boolean> {
     const consulta = await this.executorTenant.executar(tenantId, (gerenciador) =>
@@ -276,7 +276,8 @@ export class ServicoSincronizacaoGoogleCalendar {
       profissionalId,
       evento.id,
       calendarId,
-      evento.status === 'cancelled' ? 'cancelamento' : 'escrita'
+      evento.status === 'cancelled' ? 'cancelamento' : 'escrita',
+      evento.htmlLink
     );
   }
 

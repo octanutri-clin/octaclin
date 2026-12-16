@@ -5,6 +5,7 @@ import {
   escritaGoogleVigente,
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
+  reconhecerVinculoAdotadoGoogle,
   registrarResultadoGoogle,
   resumoGoogleDaConsulta
 } from './escrita-google';
@@ -37,7 +38,14 @@ function gerenciadorSobre(consulta: AgendaConsultaOrm) {
     if (sql.includes('SET google_calendar_id')) {
       Object.assign(consulta, { googleCalendarId: parametros[2], googleEventId: parametros[3], googleEventHtmlLink: parametros[4] ?? undefined });
     } else if (sql.includes('SET google_resumo')) {
-      Object.assign(consulta, { googleResumo: JSON.parse(parametros[2] as string), googleResumoSeq: parametros[3] });
+      const resumo = JSON.parse(parametros[2] as string);
+      const espelho = { googleCalendar: resumo, googleCalendarSeq: parametros[3] };
+      Object.assign(consulta, {
+        googleResumo: resumo,
+        googleResumoSeq: parametros[3],
+        notificacoes: { ...(consulta.notificacoes ?? {}), ...espelho },
+        payload: { ...(consulta.payload ?? {}), ...espelho }
+      });
     }
     return [];
   });
@@ -280,6 +288,104 @@ describe('escrita-google (R4-709 v4)', () => {
       expect(parametros).toEqual(['consulta-1', 'tenant-1', JSON.stringify(sucesso()), '1']);
       // A Central lista falhas por `atualizado_em`: as gravações explícitas também o atualizam.
       for (const [sql] of gerenciador.query.mock.calls) expect(sql).toMatch(/atualizado_em = now\(\)/);
+    });
+  });
+  describe('R4-709-15..19 (v5)', () => {
+    const divergente = (eventId = 'event-1') => ({ ...sucesso(eventId), conteudoDivergente: true }) as ResultadoGoogleCalendar;
+
+    it('R4-709-15: 409 com evento de outro horário não vira sucesso; o vínculo é adotado e a falha é reprocessável', async () => {
+      const consulta = consultaSintetica();
+      const gerenciador = gerenciadorSobre(consulta);
+      const reprocessamento = iniciarEscritaGoogle(consulta, projetar, '3');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, divergente(), reprocessamento)).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleEventId: 'event-1', googleResumo: desatualizado, googleResumoSeq: '3' }));
+      // Um resultado regular atrasado (mais antigo) não volta a dizer sincronizado.
+      const antigo = iniciarEscritaGoogle(consulta, projetar, '2');
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso(), antigo)).toBe(false);
+      expect(consulta.googleResumo).toEqual(desatualizado);
+      expect(JSON.stringify(consulta.googleResumo)).not.toContain('conteudoDivergente');
+    });
+
+    it('R4-709-16: vínculo adotado depois de "evento ausente" vira falha reprocessável, no mesmo número', async () => {
+      const consulta = consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '2' } as Partial<AgendaConsultaOrm>);
+      const gerenciador = gerenciadorSobre(consulta);
+      vincular(consulta);
+      expect(await reconhecerVinculoAdotadoGoogle(gerenciador, 'tenant-1', consulta)).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: desatualizado, googleResumoSeq: '2' }));
+    });
+
+    it('R4-709-16: adoção não mexe em sucesso, falha já reprocessável, resumo vazio nem consulta sem vínculo', async () => {
+      for (const [resumo, seq] of [[sucesso(), '2'], [falha, '2'], [undefined, '0']] as const) {
+        const consulta = vincular(consultaSintetica({ googleResumo: resumo as never, googleResumoSeq: seq } as Partial<AgendaConsultaOrm>));
+        const gerenciador = gerenciadorSobre(consulta);
+        expect(await reconhecerVinculoAdotadoGoogle(gerenciador, 'tenant-1', consulta)).toBe(false);
+        expect(gerenciador.query).not.toHaveBeenCalled();
+      }
+      const semVinculo = consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '2' } as Partial<AgendaConsultaOrm>);
+      expect(await reconhecerVinculoAdotadoGoogle(gerenciadorSobre(semVinculo), 'tenant-1', semVinculo)).toBe(false);
+    });
+
+    it('R4-709-17: resultado do mesmo evento preenche o link ausente; resultado sem link conserva o conhecido', async () => {
+      const consulta = vincular(consultaSintetica());
+      const gerenciador = gerenciadorSobre(consulta);
+      await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso('event-1', 'novo'), iniciarEscritaGoogle(consulta, projetar, '1'));
+      expect(consulta.googleEventHtmlLink).toBe('https://calendar.google/novo');
+      const { htmlLink: _sem, ...semLink } = sucesso() as { htmlLink?: string };
+      await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, semLink as ResultadoGoogleCalendar, iniciarEscritaGoogle(consulta, projetar, '2'));
+      expect(consulta.googleEventHtmlLink).toBe('https://calendar.google/novo');
+      // Evento de outro id não troca o link.
+      await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso('event-9', 'outro'), iniciarEscritaGoogle(consulta, projetar, '3'));
+      expect(consulta.googleEventHtmlLink).toBe('https://calendar.google/novo');
+    });
+
+    it('R4-709-18: resultado antigo não vigente preserva a falha mais nova (diagnóstico e número dela)', async () => {
+      const consulta = consultaSintetica();
+      const gerenciador = gerenciadorSobre(consulta);
+      const post = iniciarEscritaGoogle(consulta, projetar, '1');
+      vincular(consulta);
+      remarcar(consulta, '18');
+      await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, falha, iniciarEscritaGoogle(consulta, projetar, '3'));
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso(), post)).toBe(false);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: falha, googleResumoSeq: '3' }));
+    });
+
+    it('R4-709-19: o resumo também é espelhado no JSON legado com o número, numa só gravação', async () => {
+      const consulta = consultaSintetica();
+      const gerenciador = gerenciadorSobre(consulta);
+      await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso(), iniciarEscritaGoogle(consulta, projetar, '1'));
+      const sql = gerenciador.query.mock.calls.find(([texto]) => texto.includes('SET google_resumo'))![0] as string;
+      expect(sql).toMatch(/notificacoes = COALESCE\(notificacoes, '\{\}'::jsonb\) \|\| jsonb_build_object\('googleCalendar', \$3::jsonb, 'googleCalendarSeq', \$4::text\)/);
+      expect(sql).toMatch(/payload = COALESCE\(payload, '\{\}'::jsonb\) \|\| jsonb_build_object\('googleCalendar', \$3::jsonb, 'googleCalendarSeq', \$4::text\)/);
+      expect(consulta.notificacoes).toEqual(expect.objectContaining({ googleCalendar: sucesso(), googleCalendarSeq: '1' }));
+      // O objeto em memória também espelha (um save posterior na mesma transação não volta o JSON sem o número).
+      const emMemoria = consultaSintetica({ notificacoes: { lembrete: true }, payload: { origem: 'sintetica' } } as Partial<AgendaConsultaOrm>);
+      const semEfeito = { query: jest.fn(async () => []) } as unknown as Parameters<typeof registrarResultadoGoogle>[0];
+      await registrarResultadoGoogle(semEfeito, 'tenant-1', emMemoria, sucesso(), iniciarEscritaGoogle(emMemoria, projetar, '1'));
+      expect(emMemoria.notificacoes).toEqual({ lembrete: true, googleCalendar: sucesso(), googleCalendarSeq: '1' });
+      expect(emMemoria.payload).toEqual({ origem: 'sintetica', googleCalendar: sucesso(), googleCalendarSeq: '1' });
+    });
+
+    it('R4-709-19: JSON regravado pela versão anterior depois do resumo numerado (mesmo número no JSON) vence a coluna', () => {
+      const posRollback = consultaSintetica({
+        googleResumo: sucesso(),
+        googleResumoSeq: '3',
+        notificacoes: { googleCalendar: falha, googleCalendarSeq: '3' },
+        payload: { googleCalendar: sucesso(), googleCalendarSeq: '3' }
+      } as Partial<AgendaConsultaOrm>);
+      expect(resumoGoogleDaConsulta(posRollback)).toEqual(falha);
+      const soPayload = consultaSintetica({
+        googleResumo: sucesso(),
+        googleResumoSeq: '3',
+        payload: { googleCalendar: falha, googleCalendarSeq: '3' }
+      } as Partial<AgendaConsultaOrm>);
+      expect(resumoGoogleDaConsulta(soPayload)).toEqual(falha);
+    });
+
+    it('R4-709-19: JSON com número antigo (save com retrato velho) ou sem número não vence a coluna', () => {
+      for (const fonte of [{ googleCalendar: falha, googleCalendarSeq: '2' }, { googleCalendar: falha }, { googleCalendar: sucesso(), googleCalendarSeq: '3' }]) {
+        const consulta = consultaSintetica({ googleResumo: sucesso(), googleResumoSeq: '3', notificacoes: fonte, payload: fonte } as Partial<AgendaConsultaOrm>);
+        expect(resumoGoogleDaConsulta(consulta)).toEqual(sucesso());
+      }
     });
   });
 });

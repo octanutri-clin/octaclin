@@ -14,8 +14,13 @@ Histórico desta PR:
   horário do evento de uma consulta; a importação deixa de aplicar alteração de horário nesses eventos. Reprovada
   (R4-709-10..14): o resumo e o vínculo ainda moravam no JSON que qualquer `save` com retrato velho regrava; criação
   sem vínculo e consulta encerrada ficavam fora do controle; a ordem pelo relógio admitia empate e recuo.
-- Esta versão (v4): colunas próprias para o estado Google da consulta (migration 1090) e contador crescente por
-  consulta no lugar do relógio.
+- `180d833d` (v4): colunas próprias para o estado Google da consulta (migration 1090) e contador crescente por
+  consulta no lugar do relógio. Reprovada (R4-709-15..20): a recuperação do 409 publicava sucesso sem conferir o
+  horário; a adoção pela importação deixava "evento ausente" com vínculo; o link não era preenchido; o ramo
+  desatualizado podia sobrescrever uma falha mais nova; um novo deploy depois de rollback de código escondia falhas
+  gravadas pela versão anterior; o `down` exige papel que enxergue todos os tenants.
+- Esta versão (v5): recuperação 409 conferida, correção do "evento ausente" na adoção, link atualizado, precedência
+  no ramo desatualizado e espelho numerado no JSON legado.
 
 ## Fato
 
@@ -72,8 +77,13 @@ de B e A desiste. Um PATCH superado nunca sobrescreve um mais novo.
   colunas novas (estas também `insert: false`). Nenhum `save`/`update` do TypeORM as grava, nem com retrato velho.
 - Só os escritores do Google gravam, por SQL explícito com `id` e `tenant_id` (`escrita-google.ts`): vínculo, resumo e
   alocação do contador; todos atualizam `atualizado_em`.
-- Os escritores deixaram de gravar `googleCalendar` em `notificacoes`/`payload`. Leitores (resposta da Agenda e
-  Central) usam a coluna quando `google_resumo_seq > 0`; antes disso, o JSON legado sem metadados internos.
+- O mesmo `UPDATE` do resumo espelha o resumo em `notificacoes`/`payload` como `googleCalendar` mais o marcador
+  `googleCalendarSeq` (o número do resumo, em texto), preservando as demais chaves (R4-709-19). Leitores (resposta da
+  Agenda e Central) usam a coluna quando `google_resumo_seq > 0`; antes disso, o JSON legado sem metadados internos.
+- Exceção do leitor (R4-709-19): JSON com marcador **igual** ao número do resumo e conteúdo **diferente** da coluna
+  só pode ter sido regravado pela versão anterior do código depois de um rollback (ela troca só `googleCalendar` e
+  preserva o resto); ele vale. Marcador diferente ou ausente (save com retrato velho, legado anterior à v4): a coluna
+  vale. Comparação por JSON canônico (chaves ordenadas). `googleCalendarSeq` nunca sai nas respostas.
 
 ### Resultado: só o da escrita vigente e mais nova (R4-709-02/07/11/12/13)
 
@@ -85,11 +95,23 @@ valor inválido, falha fechada.
 Ao registrar o resultado, sob o lock ficha → consulta (`registrarResultadoGoogle`):
 1. `remarcacao_superada` nunca grava.
 2. Resultado sincronizado e consulta sem vínculo: adota o evento devolvido (só o vínculo).
-3. O vínculo confere (o congelado no início da escrita, ou, para quem partiu sem vínculo, o do resultado) e o conteúdo
-   ainda vale: grava o resumo se o número da escrita é **maior** que o do resumo (empate não substitui).
+3. O vínculo confere (o congelado no início da escrita, ou, para quem partiu sem vínculo, o do resultado), o conteúdo
+   foi de fato escrito por esta chamada e ainda vale: link novo do mesmo evento atualiza o vínculo (R4-709-17; sem
+   link, o conhecido fica) e o resumo é gravado se o número da escrita é **maior** que o do resumo (empate não
+   substitui).
 4. Senão, escrita que partiu com vínculo, ou sem vínculo algum, não grava nada.
-5. Escrita sem vínculo cujo evento já não vale: grava falha reprocessável "Evento do Google desatualizado; reprocesse
-   para atualizar." com `max(número, número do resumo)`, salvo se o resumo atual for um sucesso mais novo (R4-709-11).
+5. Escrita sem vínculo cujo evento não foi confirmado: mais nova que o resumo, grava a falha reprocessável "Evento do
+   Google desatualizado; reprocesse para atualizar." com o número dela. Mais antiga: só corrige um "evento ausente"
+   desmentido pelo vínculo, no número dele; sucesso ou falha mais novos ficam (R4-709-11/18).
+
+Recuperação do POST (409, R4-709-15): o evento com o id determinístico já existe. O adaptador devolve o vínculo e
+`conteudoDivergente` quando início ou fim do evento não são exatamente o intervalo pedido (ou não são legíveis). O
+registro trata esse resultado como "não escrito": adota o vínculo e segue o passo 5. `conteudoDivergente` é interno e
+não é gravado.
+
+Adoção pela importação (R4-709-16/17): a importação que adota o evento próprio grava também o `htmlLink` e, sob o mesmo
+lock, transforma um resumo "evento ausente" (resposta perdida da criação) na falha reprocessável, no mesmo número.
+Sucesso, falha já reprocessável e resumo vazio ficam.
 
 Vigência do conteúdo: evento vale se a consulta não está cancelada e produz a mesma projeção; consulta encerrada
 (concluída, falta) continua vigente (R4-709-12). Cancelamento vale só enquanto a consulta está cancelada.
@@ -120,11 +142,19 @@ remove. Não há mais `escritaGoogle` no payload.
 - `escrita-google.spec.ts` (v4): alocador crescente e falha fechada; empate não substitui; mais nova/mais antiga em
   qualquer ordem; POST vigente, POST contra remarcação nas duas ordens, adoção por fora, falha antiga sem vínculo,
   cancelada durante o POST, sucesso mais novo não rebaixado; encerrada vigente; vínculo trocado; `criadoAgora` fora;
-  `atualizado_em` em todo SQL.
+  `atualizado_em` em todo SQL. v5: 409 divergente vira desatualizado e um sucesso mais antigo não o desfaz;
+  adoção corrige "evento ausente" no mesmo número e não mexe em sucesso, falha, resumo vazio ou consulta sem vínculo;
+  link preenchido, mantido sem link e intocado por outro evento; resultado antigo não vigente mantém falha mais nova;
+  SQL do espelho; marcador igual com conteúdo diferente vale; marcador antigo, ausente ou mesmo conteúdo: coluna.
+- v5 nos demais: `servico-google-calendar.spec.ts` (409 com horário diferente ou ilegível → `conteudoDivergente`;
+  lista de eventos com `htmlLink`), `servico-agenda.spec.ts` (adoção depois de "evento ausente"; espelho com marcador
+  na criação; resposta sem `googleCalendarSeq`), `servico-sincronizacao-google-calendar.spec.ts` (link repassado na
+  adoção).
 - `1720000001090-EstadoGoogleConsulta.spec.ts` (registro, aditiva, `down` recusa, metadados `update:false`) e
   `.integracao.spec.ts` (PostgreSQL/RLS com role runtime: 12 alocações concorrentes dão 1..12; a segunda espera o
   commit da primeira; outro tenant não aloca nem grava; `save` velho não apaga vínculo, resumo nem contadores; `down`
-  recusa depois do uso). Local: SKIPPED (sem Docker); prova no CI (`test:rls:testcontainers`).
+  recusa depois do uso; v5: espelho com marcador preservando as demais chaves, reescrita no formato do código anterior
+  prevalece, save com retrato velho não). Local: SKIPPED (sem Docker); prova no CI (`test:rls:testcontainers`).
 - Prova de mutação no ciclo v4: 28 mutantes (Central sem `confirmarVigencia`/sem registro, decisão sempre vigente, sem
   `If-Match`, ficha ignorada, número não estrito, sem checagem de número, encerrada superada, sem repetição em 412,
   parse sem proteção, superada no adaptador, `remarcacao_superada` aceita, sem adoção, sem desatualizado,
@@ -132,6 +162,11 @@ remove. Não há mais `escritaGoogle` no payload.
   Central lendo JSON, resposta sem coluna, alocador aceitando 0, cancelamento sempre vigente, criação sem escrita,
   `criadoAgora` persistido, sem `atualizado_em`, adoção via `save`, resultado não registrado, JSON legado regravado):
   28 mortos (dois sobreviventes da primeira passada ganharam teste).
+- Prova de mutação no ciclo v5: os 28 da v4 (âncoras atualizadas) mais 17 (divergente aceito, adaptador sem conferir
+  intervalo ou fim, adoção sem correção nas duas pontas, correção com outro número ou de qualquer falha, link não
+  atualizado ou de outro evento, importação e lista sem link, desatualizado sem guarda de número, leitor sem espelho
+  ou sem marcador, SQL e memória sem espelho, resposta com marcador): 45 mortos. Na primeira passada sobreviveram
+  resposta sem coluna (o espelho igualava o JSON), adaptador sem conferir o fim e memória sem espelho; ganharam teste.
 
 ## Limites
 
@@ -167,5 +202,9 @@ próxima rodada de UX da agenda. Paciente: N/A pelo mesmo motivo.
 Antes do uso: reverter a PR e, se preciso, `migration:revert` da 1090 (o `down` exige transação READ COMMITTED e só
 remove as colunas se nenhuma linha tiver resumo ou contador usado). Depois do uso: **só reverter o código**; o `down`
 recusa e as colunas ficam (aditivas, ignoradas pela versão anterior). Limite de não reversão: o código anterior lê só o
-JSON legado, então resumos gravados pela v4 deixam de aparecer até a próxima escrita Google; vínculos continuam nas
-colunas de sempre.
+JSON legado; com o espelho (R4-709-19) os resumos gravados por esta versão continuam visíveis a ela. Novo deploy
+depois do rollback: o leitor reconhece pelo marcador as falhas que a versão anterior gravou no JSON.
+
+`down` antes do uso (R4-709-20): a conferência de "nenhuma linha usada" lê `agenda_consultas`, que tem FORCE RLS. Só
+vale com papel de manutenção que enxergue todos os tenants (superusuário ou `BYPASSRLS`); com o owner comum sob FORCE
+RLS a contagem pode ver zero linhas. Sem esse papel, **não** rodar o `down`: manter as colunas e reverter só o código.

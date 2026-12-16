@@ -76,6 +76,11 @@ export type ResultadoGoogleCalendar =
        * (POST 409 + GET do mesmo id), o evento pode ser de outra tentativa e não é marcado.
        */
       criadoAgora?: true;
+      /**
+       * R4-709-15: marca interna da recuperação idempotente (POST 409 + GET) quando o evento existente não tem o
+       * intervalo pedido (ou não dá para conferi-lo). O vínculo vale; o conteúdo não foi escrito por esta chamada.
+       */
+      conteudoDivergente?: true;
     }
   | {
       sincronizado: false;
@@ -89,6 +94,8 @@ export interface EventoGoogleAlterado {
   octaclinConsultaId?: string;
   inicioEm?: Date;
   fimEm?: Date;
+  /** R4-709-17: link do evento, gravado no vínculo quando a importação adota o evento próprio. */
+  htmlLink?: string;
 }
 
 const JANELA_INICIAL_SINCRONIZACAO_DIAS = 30;
@@ -182,7 +189,7 @@ export class ServicoGoogleCalendar {
         }
       );
       if (resposta.status === 409) {
-        return await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada.consultaId, accessToken);
+        return await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada, accessToken);
       }
       const criado = await this.lerRespostaEvento(resposta, configuracao.calendarId, 'criar evento');
       return criado.sincronizado ? { ...criado, criadoAgora: true } : criado;
@@ -325,7 +332,8 @@ export class ServicoGoogleCalendar {
           status: evento.status,
           octaclinConsultaId: evento.extendedProperties?.private?.octaclinConsultaId,
           inicioEm: evento.start?.dateTime ? new Date(evento.start.dateTime) : undefined,
-          fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined
+          fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined,
+          ...(evento.htmlLink ? { htmlLink: evento.htmlLink } : {})
         });
       }
 
@@ -405,9 +413,10 @@ export class ServicoGoogleCalendar {
   private async recuperarEventoCriado(
     calendarId: string,
     eventId: string,
-    consultaId: string,
+    entrada: CriarEventoGoogleEntrada,
     accessToken: string
   ): Promise<ResultadoGoogleCalendar> {
+    const consultaId = entrada.consultaId;
     const resposta = await fetch(
       `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
       { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
@@ -423,11 +432,17 @@ export class ServicoGoogleCalendar {
         'Falha ao recuperar evento Google Calendar idempotente: evento existente nao pertence a consulta.'
       );
     }
+    // R4-709-15: o 409 só prova que o evento existe. O conteúdo pedido por esta chamada não foi escrito; sem o
+    // mesmo intervalo, o resultado não pode ser publicado como sincronizado.
+    const mesmoInstante = (valor: string | undefined, esperado: Date) =>
+      typeof valor === 'string' && Date.parse(valor) === esperado.getTime();
+    const confere = mesmoInstante(evento.start?.dateTime, entrada.inicioEm) && mesmoInstante(evento.end?.dateTime, entrada.fimEm);
     return {
       sincronizado: true,
       calendarId,
       eventId: evento.id,
-      htmlLink: evento.htmlLink
+      htmlLink: evento.htmlLink,
+      ...(confere ? {} : { conteudoDivergente: true as const })
     };
   }
 

@@ -51,9 +51,21 @@ export const SQL_GRAVAR_VINCULO_GOOGLE = `UPDATE agenda_consultas
     SET google_calendar_id = $3, google_event_id = $4, google_event_html_link = $5, atualizado_em = now()
   WHERE id = $1 AND tenant_id = $2`;
 
+/**
+ * R4-709-19: o resumo também é espelhado no JSON legado (`notificacoes` e `payload`), com o número que o gravou
+ * (`googleCalendarSeq`). A versão anterior do código lê e regrava só `googleCalendar` e preserva as demais chaves;
+ * assim, depois de um rollback e da volta a esta versão, um JSON com o mesmo número e outro conteúdo só pode ter
+ * sido regravado pela versão anterior (ver `resumoGoogleDaConsulta`).
+ */
 export const SQL_GRAVAR_RESUMO_GOOGLE = `UPDATE agenda_consultas
-    SET google_resumo = $3::jsonb, google_resumo_seq = $4::bigint, atualizado_em = now()
+    SET google_resumo = $3::jsonb, google_resumo_seq = $4::bigint,
+      notificacoes = COALESCE(notificacoes, '{}'::jsonb) || jsonb_build_object('googleCalendar', $3::jsonb, 'googleCalendarSeq', $4::text),
+      payload = COALESCE(payload, '{}'::jsonb) || jsonb_build_object('googleCalendar', $3::jsonb, 'googleCalendarSeq', $4::text),
+      atualizado_em = now()
   WHERE id = $1 AND tenant_id = $2`;
+
+/** Chave do número no espelho legado; nunca sai nas respostas da API. */
+export const CHAVE_SEQ_ESPELHO_GOOGLE = 'googleCalendarSeq';
 
 function vinculoDaConsulta(consulta: AgendaConsultaOrm): VinculoEventoGoogle | undefined {
   return consulta.googleCalendarId && consulta.googleEventId
@@ -158,17 +170,49 @@ async function gravarResumo(
   await gerenciador.query(SQL_GRAVAR_RESUMO_GOOGLE, [consulta.id, tenantId, JSON.stringify(semMarca), seq.toString()]);
   consulta.googleResumo = semMarca as unknown as Record<string, unknown>;
   consulta.googleResumoSeq = seq.toString();
+  const espelho = { googleCalendar: semMarca, [CHAVE_SEQ_ESPELHO_GOOGLE]: seq.toString() };
+  consulta.notificacoes = { ...(consulta.notificacoes ?? {}), ...espelho };
+  consulta.payload = { ...(consulta.payload ?? {}), ...espelho };
+}
+
+const FALHA_DESATUALIZADO: ResultadoGoogleCalendar = {
+  sincronizado: false,
+  motivo: 'falha_google_calendar',
+  erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO
+};
+
+/** "Evento ausente" deixa de ser verdade quando a consulta tem vínculo: o evento existe com conteúdo não confirmado. */
+function ausenteDesmentido(consulta: AgendaConsultaOrm): boolean {
+  const atual = resumoGoogleDaConsulta(consulta);
+  return Boolean(vinculoDaConsulta(consulta) && atual && !atual.sincronizado && atual.motivo === 'evento_google_ausente');
 }
 
 /**
- * R4-709-02/07/10/11/13: grava, sob o lock da consulta já tomado pelo chamador, o resultado de uma escrita no Google.
+ * R4-709-16: depois de adotar um vínculo por fora (importação), sob o mesmo lock. Um resumo "evento ausente" vira
+ * falha reprocessável, no mesmo número (correção do mesmo estado, não resultado de outra escrita). Sucesso, falha
+ * já reprocessável e resumo vazio (escrita ainda em voo) ficam como estão.
+ */
+export async function reconhecerVinculoAdotadoGoogle(
+  gerenciador: EntityManager,
+  tenantId: string,
+  consulta: AgendaConsultaOrm
+): Promise<boolean> {
+  if (!ausenteDesmentido(consulta)) return false;
+  await gravarResumo(gerenciador, tenantId, consulta, FALHA_DESATUALIZADO, seqValida(consulta.googleResumoSeq));
+  return true;
+}
+
+/**
+ * R4-709-02/07/10/11/13/15/17/18: grava, sob o lock da consulta já tomado pelo chamador, o resultado de uma escrita
+ * no Google.
  * 1. Resultado devolvido como superado pelo adaptador (decisão antes do PATCH): nada muda; quem superou escreve.
  * 2. Evento sincronizado e consulta sem vínculo: o vínculo é adotado (o evento existe e precisa ser alcançável).
- * 3. Escrita vigente (mesmo vínculo do início, ou nenhum, e mesmo conteúdo) e mais nova que a do resumo: o
- *    resultado vira o resumo.
- * 4. Escrita não vigente que partiu sem vínculo, com a consulta agora vinculada: o evento tem conteúdo que a
- *    consulta já não pede (ou nenhuma escrita o descreve). Vira falha reprocessável, salvo se um resultado
- *    sincronizado mais novo já descreve o evento.
+ * 3. Escrita vigente (mesmo vínculo do início, ou nenhum, e mesmo conteúdo), com conteúdo efetivamente escrito
+ *    (não a recuperação 409 de outro horário, R4-709-15): link novo do mesmo evento é gravado (R4-709-17) e, se
+ *    a escrita é mais nova que a do resumo, o resultado vira o resumo.
+ * 4. Escrita sem vínculo inicial, consulta agora vinculada, sem o caso 3: o evento tem conteúdo que esta escrita
+ *    não confirma. Mais nova que o resumo: falha reprocessável com o número dela. Mais antiga: só corrige um
+ *    "evento ausente" desmentido (no número dele); sucesso ou falha mais novos ficam (R4-709-18).
  * 5. Qualquer outro caso: nada muda.
  * Devolve `true` quando gravou algo.
  */
@@ -183,16 +227,22 @@ export async function registrarResultadoGoogle(
   const seq = BigInt(escrita.seq);
   const seqResumo = seqValida(consulta.googleResumoSeq);
   let gravou = false;
+  const vinculoDoResultado = google.sincronizado ? { calendarId: google.calendarId, eventId: google.eventId } : undefined;
   if (google.sincronizado && !vinculoDaConsulta(consulta)) {
     await gravarVinculoGoogle(gerenciador, tenantId, consulta, google);
     gravou = true;
   }
   const vinculo = vinculoDaConsulta(consulta);
-  const vinculoDoResultado = google.sincronizado ? { calendarId: google.calendarId, eventId: google.eventId } : undefined;
   const vinculoConfere = escrita.vinculoInicial
     ? mesmoVinculo(vinculo, escrita.vinculoInicial)
     : !vinculo || mesmoVinculo(vinculo, vinculoDoResultado);
-  if (vinculoConfere && conteudoVigente(consulta, escrita)) {
+  const escrito = !(google.sincronizado && google.conteudoDivergente);
+  if (vinculoConfere && escrito && conteudoVigente(consulta, escrita)) {
+    // R4-709-17: resultado aceito do mesmo evento com link novo atualiza o link; sem link, o conhecido fica.
+    if (google.sincronizado && google.htmlLink && google.htmlLink !== consulta.googleEventHtmlLink && mesmoVinculo(vinculo, vinculoDoResultado)) {
+      await gravarVinculoGoogle(gerenciador, tenantId, consulta, google);
+      gravou = true;
+    }
     if (seq > seqResumo) {
       await gravarResumo(gerenciador, tenantId, consulta, google, seq);
       gravou = true;
@@ -200,22 +250,17 @@ export async function registrarResultadoGoogle(
     return gravou;
   }
   if (escrita.vinculoInicial || !vinculo) return gravou;
-  const resumoAtual = resumoGoogleDaConsulta(consulta);
-  if (resumoAtual?.sincronizado && seqResumo > seq) return gravou;
-  await gravarResumo(
-    gerenciador,
-    tenantId,
-    consulta,
-    { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO },
-    seq > seqResumo ? seq : seqResumo
-  );
-  return true;
+  if (seq > seqResumo) {
+    await gravarResumo(gerenciador, tenantId, consulta, FALHA_DESATUALIZADO, seq);
+    return true;
+  }
+  return (await reconhecerVinculoAdotadoGoogle(gerenciador, tenantId, consulta)) || gravou;
 }
 
 /** Remove o metadado de ordem do resumo legado (R4-709-09) e a marca interna `criadoAgora`. */
 function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefined {
   if (!resumo || typeof resumo !== 'object') return undefined;
-  const { ordemEscrita: _ordem, criadoAgora: _criado, ...resto } = resumo as Record<string, unknown>;
+  const { ordemEscrita: _ordem, criadoAgora: _criado, conteudoDivergente: _divergente, ...resto } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;
 }
 
@@ -224,8 +269,29 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
  * resumo legado em `notificacoes.googleCalendar` / `payload.googleCalendar`.
  */
 export function resumoGoogleDaConsulta(consulta: AgendaConsultaOrm): ResultadoGoogleCalendar | undefined {
-  if (seqValida(consulta.googleResumoSeq) > 0n) return semMetadadosInternos(consulta.googleResumo);
+  const seqResumo = seqValida(consulta.googleResumoSeq);
+  if (seqResumo > 0n) {
+    const coluna = semMetadadosInternos(consulta.googleResumo);
+    // R4-709-19: JSON com o mesmo número do resumo e outro conteúdo foi regravado pela versão anterior do código
+    // (rollback) depois desta escrita; ele é o estado mais novo. Número diferente ou ausente: save com retrato
+    // velho ou legado anterior; a coluna vale.
+    for (const fonte of [consulta.notificacoes, consulta.payload] as Array<Record<string, unknown> | undefined>) {
+      if (fonte?.[CHAVE_SEQ_ESPELHO_GOOGLE] !== seqResumo.toString()) continue;
+      const espelho = semMetadadosInternos(fonte.googleCalendar);
+      if (espelho && jsonCanonico(espelho) !== jsonCanonico(coluna)) return espelho;
+    }
+    return coluna;
+  }
   const notificacoes = consulta.notificacoes as { googleCalendar?: unknown } | undefined;
   const payload = consulta.payload as { googleCalendar?: unknown } | undefined;
   return semMetadadosInternos(notificacoes?.googleCalendar ?? payload?.googleCalendar);
+}
+
+function jsonCanonico(valor: unknown): string {
+  if (Array.isArray(valor)) return `[${valor.map(jsonCanonico).join(',')}]`;
+  if (valor && typeof valor === 'object') {
+    const chaves = Object.keys(valor as Record<string, unknown>).sort();
+    return `{${chaves.map((chave) => `${JSON.stringify(chave)}:${jsonCanonico((valor as Record<string, unknown>)[chave])}`).join(',')}}`;
+  }
+  return JSON.stringify(valor) ?? 'null';
 }
