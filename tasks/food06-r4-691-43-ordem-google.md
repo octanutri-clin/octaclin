@@ -66,7 +66,7 @@ Histórico desta PR:
   divergência, junto com o R4-709-40. Reprovada (R4-709-53..56).
 - Esta versão (v12), por decisão do proprietário de 2026-12-16 ("53, 54 e 56 aqui"): a pendência de envio incerto só
   termina com conferência válida (R4-709-53), 404 logo depois do envio não a encerra (R4-709-54) e a reconciliação de
-  rollback a preserva (R4-709-56). R4-709-55 (P3 de fato, troca de conta) fica como limite, adiado com o R4-709-40.
+  rollback a preserva (R4-709-56). R4-709-55 (P2, troca de conta) fica como limite, adiado com o R4-709-40.
 
 ## Fato
 
