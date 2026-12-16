@@ -248,13 +248,19 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   recuperacao do POST por 409 so vale como escrita se o evento tem exatamente o
   intervalo pedido; senao conta como evento nao confirmado. A adocao pela
   importacao grava o link e transforma "evento ausente" em falha reprocessavel.
-  Evento recuperado no 409 que esta cancelado no Google e falha, nao sucesso.
+  Evento recuperado no 409 que esta cancelado no Google nao e sucesso: tem
+  resultado proprio (`evento_google_cancelado`), nao reprocessavel. Consulta
+  legada (numero zero) ganha numero novo na correcao da adocao.
   O resumo e copiado no JSON legado (`notificacoes`/`payload`, sem numero) so
   para o codigo anterior em rollback; leitores usam somente a coluna quando ha
-  numero gravado e o JSON legado so antes disso. Rollback: reverter o codigo; a
-  volta a esta versao exige antes o SQL de reconciliacao fora de banda
-  (`octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql`,
-  decisao do proprietario de 2026-12-16). O `down` da 1090 recusa apagar
+  numero gravado e o JSON legado so antes disso. Rollback depois do uso:
+  captura do resumo legado na entrada
+  (`octaclin-backend/scripts/sql/capturar-resumo-google-pre-rollback.sql`) e,
+  na volta, com os escritores da versao anterior parados, a reconciliacao
+  (`octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql`),
+  que so traz para a coluna o resumo que mudou desde a captura; os dois
+  falham fechado sem visibilidade global e esperam COMMIT manual (decisao do
+  proprietario de 2026-12-16). O `down` da 1090 recusa apagar
   colunas ja usadas e so e confiavel com papel que enxergue todos os tenants
   (FORCE RLS); sem ele, manter as colunas.
 - Link publico: antes de existir contexto de tenant, uma funcao

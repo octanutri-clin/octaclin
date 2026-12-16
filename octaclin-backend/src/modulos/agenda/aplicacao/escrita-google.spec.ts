@@ -40,11 +40,15 @@ function gerenciadorSobre(consulta: AgendaConsultaOrm) {
     } else if (sql.includes('SET google_resumo')) {
       const resumo = JSON.parse(parametros[2] as string);
       const espelho = { googleCalendar: resumo };
+      const semV5 = (json: unknown) => {
+        const { googleCalendarSeq: _v5, ...resto } = (json ?? {}) as Record<string, unknown>;
+        return resto;
+      };
       Object.assign(consulta, {
         googleResumo: resumo,
         googleResumoSeq: parametros[3],
-        notificacoes: { ...(consulta.notificacoes ?? {}), ...espelho },
-        payload: { ...(consulta.payload ?? {}), ...espelho }
+        notificacoes: { ...semV5(consulta.notificacoes), ...espelho },
+        payload: { ...semV5(consulta.payload), ...espelho }
       });
     }
     return [];
@@ -354,9 +358,9 @@ describe('escrita-google (R4-709 v4)', () => {
       const gerenciador = gerenciadorSobre(consulta);
       await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, sucesso(), iniciarEscritaGoogle(consulta, projetar, '1'));
       const sql = gerenciador.query.mock.calls.find(([texto]) => texto.includes('SET google_resumo'))![0] as string;
-      expect(sql).toMatch(/notificacoes = COALESCE\(notificacoes, '\{\}'::jsonb\) \|\| jsonb_build_object\('googleCalendar', \$3::jsonb\)/);
-      expect(sql).toMatch(/payload = COALESCE\(payload, '\{\}'::jsonb\) \|\| jsonb_build_object\('googleCalendar', \$3::jsonb\)/);
-      expect(sql).not.toContain('googleCalendarSeq');
+      expect(sql).toMatch(/notificacoes = \(COALESCE\(notificacoes, '\{\}'::jsonb\) - 'googleCalendarSeq'\) \|\| jsonb_build_object\('googleCalendar', \$3::jsonb\)/);
+      expect(sql).toMatch(/payload = \(COALESCE\(payload, '\{\}'::jsonb\) - 'googleCalendarSeq'\) \|\| jsonb_build_object\('googleCalendar', \$3::jsonb\)/);
+      expect(sql).not.toMatch(/'googleCalendarSeq',/);
       // O objeto em memória também espelha (um save posterior na mesma transação não volta o JSON anterior).
       const emMemoria = consultaSintetica({ notificacoes: { lembrete: true }, payload: { origem: 'sintetica' } } as Partial<AgendaConsultaOrm>);
       const semEfeito = { query: jest.fn(async () => []) } as unknown as Parameters<typeof registrarResultadoGoogle>[0];
@@ -385,6 +389,38 @@ describe('escrita-google (R4-709 v4)', () => {
       vazio.googleEventHtmlLink = undefined;
       await registrarResultadoGoogle(gerenciadorSobre(vazio), 'tenant-1', vazio, sucesso('event-1', 'a'), iniciarEscritaGoogle(vazio, projetar, '4'));
       expect(vazio.googleEventHtmlLink).toBe('https://calendar.google/a');
+    });
+  });
+  describe('R4-709-30/31 (v7)', () => {
+    it('R4-709-30: gravar o resumo remove o número que a v5 deixou no JSON (SQL e objeto em memória)', async () => {
+      const v5 = { googleCalendar: falha, googleCalendarSeq: '4', lembrete: true };
+      const consulta = consultaSintetica({ notificacoes: { ...v5 }, payload: { ...v5 } } as Partial<AgendaConsultaOrm>);
+      const semEfeito = { query: jest.fn(async () => []) } as unknown as Parameters<typeof registrarResultadoGoogle>[0];
+      await registrarResultadoGoogle(semEfeito, 'tenant-1', consulta, sucesso(), iniciarEscritaGoogle(consulta, projetar, '1'));
+      for (const json of [consulta.notificacoes, consulta.payload]) {
+        expect(json).toEqual({ lembrete: true, googleCalendar: sucesso() });
+      }
+    });
+
+    it('R4-709-31: consulta legada (sem número) ganha número próprio sob o lock ao corrigir o "evento ausente"', async () => {
+      const legado = { googleCalendar: ausente };
+      const consulta = vincular(consultaSintetica({ notificacoes: { ...legado }, payload: { ...legado }, googleResumoSeq: '0', googleEscritaSeq: '2' } as Partial<AgendaConsultaOrm>));
+      const gerenciador = gerenciadorSobre(consulta);
+      expect(await reconhecerVinculoAdotadoGoogle(gerenciador, 'tenant-1', consulta)).toBe(true);
+      // Número maior que qualquer escrita já alocada (2), gravado na coluna.
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: desatualizado, googleResumoSeq: '3', googleEscritaSeq: '3' }));
+      expect(gerenciador.query.mock.calls[0][0]).toContain('google_escrita_seq = google_escrita_seq + 1');
+      // Save com retrato anterior (lembrete) devolve "evento ausente" ao JSON: a leitura continua na correção.
+      Object.assign(consulta, { notificacoes: { ...legado }, payload: { ...legado } });
+      expect(resumoGoogleDaConsulta(consulta)).toEqual(desatualizado);
+    });
+
+    it('R4-709-31: consulta já numerada conserva o número na correção (nenhuma alocação nova)', async () => {
+      const consulta = vincular(consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '2', googleEscritaSeq: '5' } as Partial<AgendaConsultaOrm>));
+      const gerenciador = gerenciadorSobre(consulta);
+      expect(await reconhecerVinculoAdotadoGoogle(gerenciador, 'tenant-1', consulta)).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: desatualizado, googleResumoSeq: '2', googleEscritaSeq: '5' }));
+      expect(gerenciador.query.mock.calls.some(([sql]) => sql.includes('google_escrita_seq + 1'))).toBe(false);
     });
   });
 });

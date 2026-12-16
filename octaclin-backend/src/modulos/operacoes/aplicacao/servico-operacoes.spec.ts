@@ -1,7 +1,7 @@
 import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { ServicoAuditoria, zerarTotalFalhasAuditoriaParaTeste } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
-import { ERRO_EVENTO_GOOGLE_DESATUALIZADO } from '../../agenda/aplicacao/escrita-google';
+import { ERRO_EVENTO_GOOGLE_CANCELADO, ERRO_EVENTO_GOOGLE_DESATUALIZADO } from '../../agenda/aplicacao/escrita-google';
 import {
   registrarAutorizacaoNegada,
   reiniciarJanelaAutorizacaoNegada,
@@ -836,6 +836,19 @@ describe('ServicoOperacoes', () => {
       });
       await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
       expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+    });
+
+    it('R4-709-29: evento já cancelado no Google (409 + GET) fica visível, sem vínculo e não reprocessável, com orientação fixa', async () => {
+      const montado = criarServico();
+      montado.consultas[0].status = 'concluida';
+      montado.googleCalendar.criarEvento.mockImplementation((async () => ({ sincronizado: false, motivo: 'evento_google_cancelado' })) as never);
+      const falha = await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect((montado.consultas[0] as { googleEventId?: string }).googleEventId).toBeFalsy();
+      expect(falha).toEqual(expect.objectContaining({ tipo: 'evento_google_cancelado', reprocessavel: false, erro: ERRO_EVENTO_GOOGLE_CANCELADO }));
+      const lista = await montado.servico.listarFalhasComunicacao('tenant-1', { pagina: 1, limite: 10 });
+      expect(lista.itens.find((item) => item.id === 'google_calendar:consulta-google-1')).toEqual(
+        expect.objectContaining({ reprocessavel: false, erro: ERRO_EVENTO_GOOGLE_CANCELADO })
+      );
     });
 
     it('R4-691-08: consulta cancelada sem evento não cria, não atualiza nem cancela no Google', async () => {

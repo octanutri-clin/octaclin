@@ -162,6 +162,12 @@ async function lerJsonSemConteudoRemoto(resposta: Response): Promise<unknown> {
 }
 
 /** Id determinístico do evento que o OctaClin cria para a consulta (o mesmo usado no POST idempotente). */
+/**
+ * R4-709-29: o evento da consulta (id determinístico) existe cancelado no Google. Não é reprocessável: o OctaClin não
+ * recria nem restaura o evento por conta própria.
+ */
+export const MOTIVO_EVENTO_GOOGLE_CANCELADO = 'evento_google_cancelado';
+
 export function identificadorEventoGoogleDaConsulta(consultaId: string): string {
   return `octaclin${createHash('sha256').update(consultaId).digest('hex')}`;
 }
@@ -432,9 +438,10 @@ export class ServicoGoogleCalendar {
         'Falha ao recuperar evento Google Calendar idempotente: evento existente nao pertence a consulta.'
       );
     }
-    // R4-709-24: evento cancelado no Google não é um evento ativo da consulta; falha explícita, sem vínculo.
+    // R4-709-24/29: evento cancelado no Google não é um evento ativo da consulta: sem vínculo e com resultado
+    // próprio, não reprocessável (o mesmo id continua cancelado; repetir o POST só repete o 409).
     if (evento.status === 'cancelled') {
-      throw new InternalServerErrorException('Falha ao recuperar evento Google Calendar idempotente: evento cancelado no Google.');
+      return { sincronizado: false, motivo: MOTIVO_EVENTO_GOOGLE_CANCELADO };
     }
     // R4-709-15: o 409 só prova que o evento existe. O conteúdo pedido por esta chamada não foi escrito; sem o
     // mesmo intervalo, o resultado não pode ser publicado como sincronizado.

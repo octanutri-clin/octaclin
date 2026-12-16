@@ -221,7 +221,8 @@ describe('ServicoGoogleCalendar', () => {
       consultaId: 'consulta-1'
     });
     expect(fetch).toHaveBeenCalledTimes(3);
-    expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
+    // R4-709-29: resultado próprio e não reprocessável (repetir o POST com o mesmo id só repete o 409).
+    expect(resultado).toEqual({ sincronizado: false, motivo: 'evento_google_cancelado' });
     expect(JSON.stringify(resultado)).not.toContain('evento-cancelado');
   });
 

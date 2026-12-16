@@ -2471,9 +2471,11 @@ export class ServicoAgenda {
     // R4-709-09/10: o resumo do Google vem da coluna própria (ou do legado, sem metadados internos) e é projetado
     // nos mesmos campos de antes (`notificacoes.googleCalendar` e `payload.googleCalendar`).
     const resumoGoogle = resumoGoogleDaConsulta(consulta);
-    const { googleCalendar: _payloadGoogle, ...payloadSemGoogle } = (consulta.payload ?? {}) as Record<string, unknown>;
+    // R4-709-30: o número que a v5 gravava no JSON (`googleCalendarSeq`) pode continuar em linhas antigas e nunca sai.
+    const { googleCalendar: _payloadGoogle, googleCalendarSeq: _payloadSeq, ...payloadSemGoogle } = (consulta.payload ?? {}) as Record<string, unknown>;
     const payload: Record<string, unknown> = resumoGoogle ? { ...payloadSemGoogle, googleCalendar: resumoGoogle } : payloadSemGoogle;
-    const { googleCalendar: _notificacoesGoogle, ...notificacoesSemGoogle } = consulta.notificacoes ?? {};
+    const { googleCalendar: _notificacoesGoogle, googleCalendarSeq: _notificacoesSeq, ...notificacoesSemGoogle } = (consulta.notificacoes ??
+      {}) as NotificacoesConsultaAgenda & { googleCalendarSeq?: unknown };
     const notificacoes: NotificacoesConsultaAgenda = resumoGoogle
       ? { ...notificacoesSemGoogle, googleCalendar: resumoGoogle }
       : notificacoesSemGoogle;

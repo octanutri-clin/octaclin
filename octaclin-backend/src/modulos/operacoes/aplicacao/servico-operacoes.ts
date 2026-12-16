@@ -21,13 +21,19 @@ import {
   alocarSeqEscritaGoogle,
   decidirEscritaGoogle,
   DecisaoEscritaGoogle,
+  ERRO_EVENTO_GOOGLE_CANCELADO,
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
   registrarResultadoGoogle,
   resumoGoogleDaConsulta
 } from '../../agenda/aplicacao/escrita-google';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
-import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from '../../agenda/aplicacao/servico-google-calendar';
+import {
+  CredenciaisGoogleCalendar,
+  MOTIVO_EVENTO_GOOGLE_CANCELADO,
+  ResultadoGoogleCalendar,
+  ServicoGoogleCalendar
+} from '../../agenda/aplicacao/servico-google-calendar';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { PlanoSaasId, resolverPlanoSaas } from '../../clientes/dominio/planos-saas';
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
@@ -907,6 +913,9 @@ export class ServicoOperacoes {
 
     const motivo = typeof google.motivo === 'string' ? google.motivo : 'google_calendar';
     if (motivo === 'evento_google_ausente') return [];
+    // R4-709-29: evento já cancelado no Google: visível, com orientação fixa e sem reprocessamento (o mesmo POST só
+    // repetiria o 409).
+    const cancelado = motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO;
 
     return [
       {
@@ -916,9 +925,9 @@ export class ServicoOperacoes {
         tipo: motivo,
         referenciaId: consulta.id,
         pacienteId: consulta.pacienteId,
-        erro: typeof google.erro === 'string' ? google.erro : motivo,
+        erro: cancelado ? ERRO_EVENTO_GOOGLE_CANCELADO : typeof google.erro === 'string' ? google.erro : motivo,
         criadoEm: consulta.atualizadoEm ?? consulta.criadoEm,
-        reprocessavel: true,
+        reprocessavel: !cancelado,
         resumo: consulta.titulo
       }
     ];

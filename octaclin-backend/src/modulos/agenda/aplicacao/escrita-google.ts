@@ -40,6 +40,13 @@ export interface EscritaGoogle<P = unknown> {
 /** Erro fixo da falha reprocessável de evento desatualizado (sem dado do paciente nem texto do Google). */
 export const ERRO_EVENTO_GOOGLE_DESATUALIZADO = 'Evento do Google desatualizado; reprocesse para atualizar.';
 
+/**
+ * R4-709-29: orientação fixa do evento da consulta que já está cancelado no Google (não reprocessável; o OctaClin não
+ * recria nem restaura o evento por conta própria).
+ */
+export const ERRO_EVENTO_GOOGLE_CANCELADO =
+  'O evento desta consulta foi excluído no Google Agenda e não é recriado automaticamente. Se precisar dele, crie o evento direto no Google Agenda.';
+
 export const SQL_ALOCAR_SEQ_ESCRITA_GOOGLE = `WITH alocada AS (
     UPDATE agenda_consultas SET google_escrita_seq = google_escrita_seq + 1
     WHERE id = $1 AND tenant_id = $2
@@ -55,12 +62,13 @@ export const SQL_GRAVAR_VINCULO_GOOGLE = `UPDATE agenda_consultas
  * R4-709-19/21/25: o resumo também é copiado no JSON legado (`notificacoes` e `payload`, chave `googleCalendar`,
  * sem número), só para que a versão anterior do código continue vendo o estado durante um rollback. Esta versão não
  * lê essa cópia depois que há número; a volta depois de um rollback passa pela reconciliação fora de banda
- * (`scripts/sql/reconciliar-resumo-google-pos-rollback.sql`).
+ * (`scripts/sql/reconciliar-resumo-google-pos-rollback.sql`). R4-709-30: a mesma gravação remove o número que a v5
+ * deixava no JSON (`googleCalendarSeq`).
  */
 export const SQL_GRAVAR_RESUMO_GOOGLE = `UPDATE agenda_consultas
     SET google_resumo = $3::jsonb, google_resumo_seq = $4::bigint,
-      notificacoes = COALESCE(notificacoes, '{}'::jsonb) || jsonb_build_object('googleCalendar', $3::jsonb),
-      payload = COALESCE(payload, '{}'::jsonb) || jsonb_build_object('googleCalendar', $3::jsonb),
+      notificacoes = (COALESCE(notificacoes, '{}'::jsonb) - 'googleCalendarSeq') || jsonb_build_object('googleCalendar', $3::jsonb),
+      payload = (COALESCE(payload, '{}'::jsonb) - 'googleCalendarSeq') || jsonb_build_object('googleCalendar', $3::jsonb),
       atualizado_em = now()
   WHERE id = $1 AND tenant_id = $2`;
 
@@ -169,8 +177,14 @@ async function gravarResumo(
   consulta.googleResumoSeq = seq.toString();
   // R4-709-19/21/25: cópia sem número, só para o código anterior em rollback; a v6 nunca a lê depois do número.
   const espelho = { googleCalendar: semMarca };
-  consulta.notificacoes = { ...(consulta.notificacoes ?? {}), ...espelho };
-  consulta.payload = { ...(consulta.payload ?? {}), ...espelho };
+  consulta.notificacoes = { ...semNumeroV5(consulta.notificacoes), ...espelho };
+  consulta.payload = { ...semNumeroV5(consulta.payload), ...espelho };
+}
+
+/** R4-709-30: tira o número que a v5 gravava no JSON legado. */
+function semNumeroV5<T extends object>(json: T | undefined): T {
+  const { googleCalendarSeq: _v5, ...resto } = (json ?? {}) as T & { googleCalendarSeq?: unknown };
+  return resto as T;
 }
 
 const FALHA_DESATUALIZADO: ResultadoGoogleCalendar = {
@@ -189,6 +203,9 @@ function ausenteDesmentido(consulta: AgendaConsultaOrm): boolean {
  * R4-709-16: depois de adotar um vínculo por fora (importação), sob o mesmo lock. Um resumo "evento ausente" vira
  * falha reprocessável, no mesmo número (correção do mesmo estado, não resultado de outra escrita). Sucesso, falha
  * já reprocessável e resumo vazio (escrita ainda em voo) ficam como estão.
+ * R4-709-31: consulta legada (anterior à 1090, sem número) ganha um número novo, alocado sob este lock, para que a
+ * correção vá para a coluna com número e um save com retrato velho do JSON não a desfaça. Uma escrita já em voo
+ * fica mais antiga que a correção: o resultado dela não a substitui, e a falha continua reprocessável.
  */
 export async function reconhecerVinculoAdotadoGoogle(
   gerenciador: EntityManager,
@@ -196,7 +213,13 @@ export async function reconhecerVinculoAdotadoGoogle(
   consulta: AgendaConsultaOrm
 ): Promise<boolean> {
   if (!ausenteDesmentido(consulta)) return false;
-  await gravarResumo(gerenciador, tenantId, consulta, FALHA_DESATUALIZADO, seqValida(consulta.googleResumoSeq));
+  let seq = seqValida(consulta.googleResumoSeq);
+  if (seq === 0n) {
+    const alocada = await alocarSeqEscritaGoogle(gerenciador, tenantId, consulta.id);
+    consulta.googleEscritaSeq = alocada;
+    seq = BigInt(alocada);
+  }
+  await gravarResumo(gerenciador, tenantId, consulta, FALHA_DESATUALIZADO, seq);
   return true;
 }
 

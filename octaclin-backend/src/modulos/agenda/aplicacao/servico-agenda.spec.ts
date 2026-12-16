@@ -1263,6 +1263,24 @@ describe('ServicoAgenda', () => {
         expect(resposta.payload.googleCalendar).toEqual(daColuna);
       });
 
+      it('R4-709-30: linha gravada pela v5 (googleCalendarSeq no JSON) não expõe o número na resposta', () => {
+        const montado = cenario('ACTIVE');
+        const daColuna = { sincronizado: true, calendarId: 'primary', eventId: 'evento-coluna' };
+        const v5 = { googleCalendar: daColuna, googleCalendarSeq: '3', lembrete: { enviado: true } };
+        for (const seq of ['3', '0']) {
+          const consulta = Object.assign(consultaFixture(), { googleResumo: daColuna, googleResumoSeq: seq, notificacoes: { ...v5 }, payload: { ...v5 } });
+          const resposta = montado.servico.mapearRespostaPublica(consulta as never) as unknown as {
+            payload: Record<string, unknown>;
+            notificacoes: Record<string, unknown>;
+          };
+          for (const fonte of [resposta.payload, resposta.notificacoes]) {
+            expect(fonte).not.toHaveProperty('googleCalendarSeq');
+            expect(fonte.googleCalendar).toEqual(daColuna);
+            expect(fonte.lembrete).toEqual({ enviado: true });
+          }
+        }
+      });
+
       it('R4-709-07: controle de ordem — o resultado da escrita mais nova substitui o da mais antiga', async () => {
         const montado = cenario('ACTIVE');
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);

@@ -9,7 +9,10 @@ import { EstadoGoogleConsulta1720000001090 } from './1720000001090-EstadoGoogleC
 import { AgendaConsultaOrm } from '../../../modulos/agenda/infraestrutura/agenda-consulta.orm';
 import {
   alocarSeqEscritaGoogle,
+  ERRO_EVENTO_GOOGLE_DESATUALIZADO,
+  gravarVinculoGoogle,
   iniciarEscritaGoogle,
+  reconhecerVinculoAdotadoGoogle,
   registrarResultadoGoogle,
   resumoGoogleDaConsulta
 } from '../../../modulos/agenda/aplicacao/escrita-google';
@@ -149,44 +152,117 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
     }));
   });
 
-  it('R4-709-19/21/22/25: espelho sem número; save velho e código anterior não mudam a leitura; reconciliação depois do rollback', async () => {
+  /** Executa um arquivo de scripts/sql como no psql interativo (sem as linhas de meta-comando) e devolve o último SELECT. */
+  async function rodarArquivo(cliente: Client, arquivo: string): Promise<Record<string, unknown>> {
+    const sql = readFileSync(join(__dirname, '../../../../scripts/sql', arquivo), 'utf8')
+      .split('\n').filter((linha) => !linha.startsWith('\\')).join('\n');
+    const resultados = (await cliente.query(sql)) as unknown as Array<{ rows: Array<Record<string, unknown>> }>;
+    return resultados[resultados.length - 1].rows[0];
+  }
+  const ler = (consultaId: string, tenantId: string) => noTenant(tenantId, async (gerenciador) => resumoGoogleDaConsulta(
+    await gerenciador.getRepository(AgendaConsultaOrm).findOneByOrFail({ id: consultaId, tenantId })));
+  const escrever = (consultaId: string, tenantId: string, google: Parameters<typeof registrarResultadoGoogle>[3]) => noTenant(tenantId, async (gerenciador) => {
+    const atual = await gerenciador.getRepository(AgendaConsultaOrm).findOneOrFail({ where: { id: consultaId, tenantId }, lock: { mode: 'pessimistic_write' } });
+    const escrita = iniciarEscritaGoogle(atual, (consulta) => ({ inicioEm: consulta.inicioEm, fimEm: consulta.fimEm }), await alocarSeqEscritaGoogle(gerenciador, tenantId, consultaId));
+    await registrarResultadoGoogle(gerenciador, tenantId, atual, google, escrita);
+  });
+  /** Escritor da versão anterior: grava o resumo só no JSON (troca a chave googleCalendar). */
+  const escritorAnterior = (consultaId: string, tenantId: string, resumo: unknown) => noTenant(tenantId, (gerenciador) => gerenciador.query(
+    `UPDATE agenda_consultas SET notificacoes = notificacoes || jsonb_build_object('googleCalendar', $2::jsonb),
+       payload = payload || jsonb_build_object('googleCalendar', $2::jsonb), atualizado_em = now() WHERE id = $1`, [consultaId, resumo]));
+
+  it('R4-709-19/21/25/30: espelho sem número e sem o marcador da v5; save velho não muda a leitura', async () => {
     const id = await criarConsulta(tenantA);
-    const intocada = await criarConsulta(tenantB);
     await noTenant(tenantA, (gerenciador) => gerenciador.query(
-      `UPDATE agenda_consultas SET notificacoes = '{"lembrete":{"enviado":true}}'::jsonb, payload = '{"origem":"sintetica"}'::jsonb WHERE id = $1`, [id]));
+      `UPDATE agenda_consultas SET notificacoes = '{"lembrete":{"enviado":true},"googleCalendarSeq":"4"}'::jsonb,
+         payload = '{"origem":"sintetica","googleCalendarSeq":"4"}'::jsonb WHERE id = $1`, [id]));
     const copiaAntiga = await noTenant(tenantA, (gerenciador) => gerenciador.getRepository(AgendaConsultaOrm).findOneByOrFail({ id, tenantId: tenantA }));
-    const escrever = (consultaId: string, tenantId: string, eventId: string) => noTenant(tenantId, async (gerenciador) => {
-      const atual = await gerenciador.getRepository(AgendaConsultaOrm).findOneOrFail({ where: { id: consultaId, tenantId }, lock: { mode: 'pessimistic_write' } });
-      const escrita = iniciarEscritaGoogle(atual, (consulta) => ({ inicioEm: consulta.inicioEm, fimEm: consulta.fimEm }), await alocarSeqEscritaGoogle(gerenciador, tenantId, consultaId));
-      await registrarResultadoGoogle(gerenciador, tenantId, atual, { sincronizado: true, calendarId: 'primary', eventId }, escrita);
-    });
-    await escrever(id, tenantA, 'event-espelho');
-    await escrever(intocada, tenantB, 'event-intocado');
-    const espelho = { sincronizado: true, calendarId: 'primary', eventId: 'event-espelho' };
+    const espelho = { sincronizado: true as const, calendarId: 'primary', eventId: 'event-espelho' };
+    await escrever(id, tenantA, espelho);
     const linha = (await owner.query('select notificacoes, payload from agenda_consultas where id = $1', [id])).rows[0];
     expect(linha.notificacoes).toEqual({ lembrete: { enviado: true }, googleCalendar: espelho });
     expect(linha.payload).toEqual({ origem: 'sintetica', googleCalendar: espelho });
-    const ler = (consultaId: string, tenantId: string) => noTenant(tenantId, async (gerenciador) => resumoGoogleDaConsulta(
-      await gerenciador.getRepository(AgendaConsultaOrm).findOneByOrFail({ id: consultaId, tenantId })));
-    // Save com retrato anterior ao resumo (lembrete, WhatsApp): a leitura continua na coluna.
     await noTenant(tenantA, (gerenciador) => gerenciador.getRepository(AgendaConsultaOrm).save({ ...copiaAntiga }));
     expect(await ler(id, tenantA)).toEqual(espelho);
-    // Rollback de código: a versão anterior grava a falha só no JSON (troca a chave googleCalendar).
-    const inicioRollback = (await owner.query('select now() as agora')).rows[0].agora as Date;
-    const falhaAntiga = { sincronizado: false, motivo: 'google_calendar_indisponivel' };
+  });
+
+  it('R4-709-31: consulta legada adotada ganha número; save com retrato anterior ao vínculo não desfaz a correção', async () => {
+    const id = await criarConsulta(tenantA);
+    const ausenteLegado = { googleCalendar: { sincronizado: false, motivo: 'evento_google_ausente' } };
+    await owner.query('UPDATE agenda_consultas SET notificacoes = $2, payload = $2 WHERE id = $1', [id, ausenteLegado]);
+    const retratoDoLembrete = await noTenant(tenantA, (gerenciador) => gerenciador.getRepository(AgendaConsultaOrm).findOneByOrFail({ id, tenantId: tenantA }));
+    await noTenant(tenantA, async (gerenciador) => {
+      const atual = await gerenciador.getRepository(AgendaConsultaOrm).findOneOrFail({ where: { id, tenantId: tenantA }, lock: { mode: 'pessimistic_write' } });
+      await gravarVinculoGoogle(gerenciador, tenantA, atual, { calendarId: 'primary', eventId: 'event-adotado' });
+      expect(await reconhecerVinculoAdotadoGoogle(gerenciador, tenantA, atual)).toBe(true);
+    });
+    await noTenant(tenantA, (gerenciador) => gerenciador.getRepository(AgendaConsultaOrm).save({ ...retratoDoLembrete }));
+    const desatualizado = { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO };
+    expect(await ler(id, tenantA)).toEqual(desatualizado);
+    expect(await lerColunas(id)).toEqual(expect.objectContaining({
+      google_event_id: 'event-adotado', google_resumo: desatualizado, google_resumo_seq: '1', google_escrita_seq: '1',
+      notificacoes: ausenteLegado
+    }));
+  });
+
+  it('R4-709-22/26/27/28: captura na entrada do rollback, reconciliação só do que mudou, falha fechada sem visibilidade global', async () => {
+    const sucesso = (eventId: string) => ({ sincronizado: true as const, calendarId: 'primary', eventId });
+    const falha = { sincronizado: false as const, motivo: 'falha_google_calendar', erro: 'HTTP 503 sintetico' };
+    const ausente = { sincronizado: false, motivo: 'evento_google_ausente' };
+    // X: resultado normal. Z (R4-709-26): coluna com falha e JSON com "ausente" de um save velho, antes do rollback.
+    // Y e W: outro tenant; W com vínculo.
+    const x = await criarConsulta(tenantA), z = await criarConsulta(tenantA);
+    const y = await criarConsulta(tenantB), w = await criarConsulta(tenantB);
+    await escrever(x, tenantA, sucesso('event-x'));
+    await noTenant(tenantA, (gerenciador) => gerenciador.query(`UPDATE agenda_consultas SET notificacoes = $2, payload = $2 WHERE id = $1`, [z, { googleCalendar: ausente }]));
+    const retratoZ = await noTenant(tenantA, (gerenciador) => gerenciador.getRepository(AgendaConsultaOrm).findOneByOrFail({ id: z, tenantId: tenantA }));
+    await escrever(z, tenantA, falha);
+    await noTenant(tenantA, (gerenciador) => gerenciador.getRepository(AgendaConsultaOrm).save({ ...retratoZ }));
+    expect(await ler(z, tenantA)).toEqual(falha);
+    await escrever(y, tenantB, sucesso('event-y'));
+    await escrever(w, tenantB, sucesso('event-w'));
+
+    // Entrada do rollback: captura (escritores parados), depois a versão anterior entra no ar.
+    expect(await rodarArquivo(owner, 'capturar-resumo-google-pre-rollback.sql')).toEqual(expect.objectContaining({ consultas_capturadas: expect.anything() }));
+    await owner.query('COMMIT');
+    const falhaA = { sincronizado: false, motivo: 'google_calendar_indisponivel' };
+    const falhaB = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'HTTP 500 sintetico' };
+    await escritorAnterior(x, tenantA, falhaA);
+    // Z: só a confirmação do paciente muda (atualizado_em novo, resumo legado igual ao capturado).
     await noTenant(tenantA, (gerenciador) => gerenciador.query(
-      `UPDATE agenda_consultas SET notificacoes = notificacoes || jsonb_build_object('googleCalendar', $2::jsonb), atualizado_em = now() WHERE id = $1`, [id, falhaAntiga]));
-    expect(await ler(id, tenantA)).toEqual(espelho);
-    // Retorno: a reconciliação fora de banda (papel que enxerga todos os tenants) traz o JSON para a coluna.
-    const sql = readFileSync(join(__dirname, '../../../../scripts/sql/reconciliar-resumo-google-pos-rollback.sql'), 'utf8')
-      .replace(":'inicio_rollback'", '$1');
-    const resultado = await owner.query(sql, [inicioRollback]);
-    expect(resultado.rowCount).toBe(1);
-    expect(await ler(id, tenantA)).toEqual(falhaAntiga);
-    expect((await lerColunas(id)).google_resumo_seq).toBe('1');
-    expect(await ler(intocada, tenantB)).toEqual({ sincronizado: true, calendarId: 'primary', eventId: 'event-intocado' });
-    // Idempotente: rodar de novo não muda nada.
-    expect((await owner.query(sql, [inicioRollback])).rowCount).toBe(0);
+      `UPDATE agenda_consultas SET notificacoes = notificacoes || '{"confirmacaoPaciente":{"status":"confirmada"}}'::jsonb, atualizado_em = now() WHERE id = $1`, [z]));
+    await escritorAnterior(w, tenantB, ausente);
+    // R4-709-27 (ensaio): última escrita legada no fim da janela, antes do ponto de corte.
+    await escritorAnterior(x, tenantA, falhaB);
+
+    // R4-709-28: papel runtime no contexto de A não reconcilia só A; o PostgreSQL recusa e nada muda.
+    await owner.query('GRANT SELECT ON manutencao_r4_709_resumo_google_pre_rollback TO app_runtime');
+    const runtimeCliente = new Client({ ...conn, user: 'app_runtime', password: 'runtime-synthetic' });
+    await runtimeCliente.connect();
+    try {
+      await runtimeCliente.query("select set_config('app.tenant_id', $1, false)", [tenantA]);
+      await expect(rodarArquivo(runtimeCliente, 'reconciliar-resumo-google-pos-rollback.sql')).rejects.toThrow(/row-level security/);
+      await runtimeCliente.query('ROLLBACK');
+    } finally {
+      await runtimeCliente.end();
+    }
+    expect(await ler(x, tenantA)).toEqual(sucesso('event-x'));
+
+    // Volta (papel de manutenção): só X, que a versão anterior realmente regravou, muda; W fica para conferir.
+    expect(await rodarArquivo(owner, 'reconciliar-resumo-google-pos-rollback.sql')).toEqual({ consultas_reconciliadas: '1', mantidas_para_conferir: '1' });
+    await owner.query('COMMIT');
+    expect(await ler(x, tenantA)).toEqual(falhaB);
+    expect(await ler(z, tenantA)).toEqual(falha);
+    expect(await ler(y, tenantB)).toEqual(sucesso('event-y'));
+    expect(await ler(w, tenantB)).toEqual(sucesso('event-w'));
+    expect((await lerColunas(x)).google_resumo_seq).toBe('1');
+    // Idempotente.
+    expect(await rodarArquivo(owner, 'reconciliar-resumo-google-pos-rollback.sql')).toEqual({ consultas_reconciliadas: '0', mantidas_para_conferir: '1' });
+    await owner.query('ROLLBACK');
+    // A captura não é sobrescrita por uma segunda execução.
+    await expect(rodarArquivo(owner, 'capturar-resumo-google-pre-rollback.sql')).rejects.toThrow(/already exists/);
+    await owner.query('ROLLBACK');
+    await owner.query('DROP TABLE manutencao_r4_709_resumo_google_pre_rollback');
   });
 
   it('rollback recusa depois de qualquer uso do estado do Google', async () => {
