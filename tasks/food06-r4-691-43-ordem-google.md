@@ -2,16 +2,20 @@
 
 PR independente da #691, por decisão do proprietário de 2026-12-12 ("o que já estava, fazer em uma PR
 independente depois"). O achado veio da varredura completa do Codex sobre a #691 (`febb3bd4`, P2) e já existia
-antes dela. R4: agenda clínica e efeito externo (Google Calendar). Sem migration.
+antes dela. R4: agenda clínica, efeito externo (Google Calendar) e migration aditiva (`1720000001090`, decisão do
+proprietário de 2026-12-15: "Migration (Recomendado)").
 
 Histórico desta PR:
 - `4813313b`: reprovada pelo Codex (R4-709-01..05).
 - `9f900b18`: eco identificado pela versão (`etag`) escrita pelo OctaClin e marca de escrita em voo no payload.
   Reprovada (R4-709-06..09): o estado de coordenação no payload era apagado por escritores com retrato velho, a
   ordem dos resultados de mesma projeção não era garantida e a importação ainda adivinhava a autoria.
-- Esta versão: **decisão do proprietário de 2026-12-15 ("OctaClin manda")**. O OctaClin é a única fonte do horário
-  do evento de uma consulta. A importação deixa de aplicar alteração de horário nesses eventos, o que elimina a
-  adivinhação e todo estado de coordenação gravado na consulta.
+- `04b22fce` (v3): **decisão do proprietário de 2026-12-15 ("OctaClin manda")**. O OctaClin é a única fonte do
+  horário do evento de uma consulta; a importação deixa de aplicar alteração de horário nesses eventos. Reprovada
+  (R4-709-10..14): o resumo e o vínculo ainda moravam no JSON que qualquer `save` com retrato velho regrava; criação
+  sem vínculo e consulta encerrada ficavam fora do controle; a ordem pelo relógio admitia empate e recuo.
+- Esta versão (v4): colunas próprias para o estado Google da consulta (migration 1090) e contador crescente por
+  consulta no lugar do relógio.
 
 ## Fato
 
@@ -59,24 +63,41 @@ Por que basta: se B escreveu no Google antes de A ler a versão, o commit de B t
 desiste. Se B escreveu depois da leitura de A, a versão mudou e o PATCH de A recebe 412; a nova decisão vê o commit
 de B e A desiste. Um PATCH superado nunca sobrescreve um mais novo.
 
-### Resultado: só o da escrita vigente e mais nova (R4-709-02/07)
+### Estado Google em colunas próprias (R4-709-10, migration 1090)
 
-Cada escrita lê, no início e na transação que a origina, uma **ordem**: microssegundos de `clock_timestamp()` do
-banco (fonte única para todas as instâncias). O resumo `googleCalendar` gravado guarda a ordem da escrita que o
-produziu (`ordemEscrita`).
+`1720000001090-EstadoGoogleConsulta` (aditiva, `@aplicacao fora-de-banda`) acrescenta a `agenda_consultas`:
+`google_resumo jsonb`, `google_resumo_seq bigint default 0` e `google_escrita_seq bigint default 0`.
 
-Ao gravar o resultado, sob lock, ele só substitui o resumo quando:
-- o adaptador não devolveu `remarcacao_superada`;
-- a consulta relida ainda produz exatamente o conteúdo daquela escrita; e
-- a ordem da escrita não é menor que a `ordemEscrita` do resumo atual.
+- O ORM marca `update: false` no vínculo (`google_calendar_id`, `google_event_id`, `google_event_html_link`) e nas três
+  colunas novas (estas também `insert: false`). Nenhum `save`/`update` do TypeORM as grava, nem com retrato velho.
+- Só os escritores do Google gravam, por SQL explícito com `id` e `tenant_id` (`escrita-google.ts`): vínculo, resumo e
+  alocação do contador; todos atualizam `atualizado_em`.
+- Os escritores deixaram de gravar `googleCalendar` em `notificacoes`/`payload`. Leitores (resposta da Agenda e
+  Central) usam a coluna quando `google_resumo_seq > 0`; antes disso, o JSON legado sem metadados internos.
 
-Senão o resumo e os ids do evento ficam intactos, **inclusive quando o resumo ainda não existe** (R4-709-07). Isso
-cobre a falha tardia de um reprocessamento antigo depois do sucesso de um mais novo, com a mesma projeção.
+### Resultado: só o da escrita vigente e mais nova (R4-709-02/07/11/12/13)
+
+Toda operação Google (criação, remarcação, cancelamento, reprocessamento da Agenda e da Central) aloca, na transação e
+sob o lock da origem, um número da consulta: `UPDATE ... SET google_escrita_seq = google_escrita_seq + 1 ... RETURNING`.
+O lock de linha serializa as alocações; o número é estritamente crescente por consulta, sem relógio. Sem linha ou
+valor inválido, falha fechada.
+
+Ao registrar o resultado, sob o lock ficha → consulta (`registrarResultadoGoogle`):
+1. `remarcacao_superada` nunca grava.
+2. Resultado sincronizado e consulta sem vínculo: adota o evento devolvido (só o vínculo).
+3. O vínculo confere (o congelado no início da escrita, ou, para quem partiu sem vínculo, o do resultado) e o conteúdo
+   ainda vale: grava o resumo se o número da escrita é **maior** que o do resumo (empate não substitui).
+4. Senão, escrita que partiu com vínculo, ou sem vínculo algum, não grava nada.
+5. Escrita sem vínculo cujo evento já não vale: grava falha reprocessável "Evento do Google desatualizado; reprocesse
+   para atualizar." com `max(número, número do resumo)`, salvo se o resumo atual for um sucesso mais novo (R4-709-11).
+
+Vigência do conteúdo: evento vale se a consulta não está cancelada e produz a mesma projeção; consulta encerrada
+(concluída, falta) continua vigente (R4-709-12). Cancelamento vale só enquanto a consulta está cancelada.
 
 ### Resposta da API (R4-709-09)
 
-`ordemEscrita` é metadado interno: `mapearResposta` o remove de `payload.googleCalendar` e
-`notificacoes.googleCalendar`. A Central já devolve só campos específicos. Não há mais `escritaGoogle` no payload.
+`ordemEscrita` e `criadoAgora` são metadados internos e nunca saem: o resumo gravado não os leva e o leitor legado os
+remove. Não há mais `escritaGoogle` no payload.
 
 ## Testes (TDD; RED antes do GREEN)
 
@@ -96,10 +117,21 @@ cobre a falha tardia de um reprocessamento antigo depois do sucesso de um mais n
   resultado de B; controle `vigente` com a ordem gravada; sucesso e falha tardios da Central não sobrescrevem B;
   mesma projeção: falha tardia da Central não apaga o sucesso mais novo; ficha em eliminação na decisão; nenhum
   `escritaGoogle` no payload.
-- Prova de mutação no ciclo (resultado na PR): Central sem `confirmarVigencia`, Central gravando resultado
-  superado, decisão sempre vigente, sem `If-Match`, ficha ignorada na decisão, sem checagem de ordem, ordem
-  invertida, resultado superado sem resumo anterior aceito, resposta com `ordemEscrita`, sem repetição em 412,
-  parse sem proteção, superada passando no adaptador e `remarcacao_superada` aceita como resultado.
+- `escrita-google.spec.ts` (v4): alocador crescente e falha fechada; empate não substitui; mais nova/mais antiga em
+  qualquer ordem; POST vigente, POST contra remarcação nas duas ordens, adoção por fora, falha antiga sem vínculo,
+  cancelada durante o POST, sucesso mais novo não rebaixado; encerrada vigente; vínculo trocado; `criadoAgora` fora;
+  `atualizado_em` em todo SQL.
+- `1720000001090-EstadoGoogleConsulta.spec.ts` (registro, aditiva, `down` recusa, metadados `update:false`) e
+  `.integracao.spec.ts` (PostgreSQL/RLS com role runtime: 12 alocações concorrentes dão 1..12; a segunda espera o
+  commit da primeira; outro tenant não aloca nem grava; `save` velho não apaga vínculo, resumo nem contadores; `down`
+  recusa depois do uso). Local: SKIPPED (sem Docker); prova no CI (`test:rls:testcontainers`).
+- Prova de mutação no ciclo v4: 28 mutantes (Central sem `confirmarVigencia`/sem registro, decisão sempre vigente, sem
+  `If-Match`, ficha ignorada, número não estrito, sem checagem de número, encerrada superada, sem repetição em 412,
+  parse sem proteção, superada no adaptador, `remarcacao_superada` aceita, sem adoção, sem desatualizado,
+  desatualizado rebaixando sucesso, POST sem conferir vínculo, vínculo inicial não conferido, leitura sempre legado,
+  Central lendo JSON, resposta sem coluna, alocador aceitando 0, cancelamento sempre vigente, criação sem escrita,
+  `criadoAgora` persistido, sem `atualizado_em`, adoção via `save`, resultado não registrado, JSON legado regravado):
+  28 mortos (dois sobreviventes da primeira passada ganharam teste).
 
 ## Limites
 
@@ -109,11 +141,12 @@ cobre a falha tardia de um reprocessamento antigo depois do sucesso de um mais n
   divergência para a nutricionista é PR separada (precisa de UX).
 - Consulta fora do escopo do profissional com evento alterado no Google: antes falhava e prendia o sync token;
   agora a alteração de horário é ignorada (o cancelamento continua rejeitado como antes).
-- `clock_timestamp()` não é estritamente monotônico se o relógio do servidor do banco recuar (NTP); empates são
-  aceitos (`>=`). O efeito possível é um resumo mostrar o resultado de uma escrita de mesma projeção e ordem
-  próxima, nunca o de conteúdo superado.
+- **Ordem de deploy**: a 1090 precisa estar aplicada (fora de banda, role owner) em staging e produção **antes** do
+  deploy deste código, porque o ORM seleciona as colunas novas.
+- Consultas anteriores mostram o resumo do JSON legado até a primeira escrita Google depois do deploy.
 - O GET da versão é uma chamada a mais por PATCH (dentro da cota).
-- Cancelamento (DELETE) e criação (POST) continuam fora do PATCH condicional.
+- Cancelamento (DELETE) e criação (POST) continuam fora do PATCH condicional; o resultado deles passa pelo mesmo
+  registro numerado.
 - O suporte a `If-Match`/412 em `events.patch` foi conferido na documentação do Google Calendar (guias "Get
   specific versions of resources", "Errors: 412" e "Performance: patch"); não há prova contra o Google real neste
   ciclo (sem credenciais; smoke de staging continua como gate de deploy da matriz).
@@ -125,7 +158,14 @@ PR: não houve revisão `octaclin-nutricionista-ux` (subagente nem simulação) 
 pelo proprietário com o texto da opção. Paciente: N/A, o paciente não edita o evento do profissional e não recebe
 aviso novo. O alerta de divergência, se aprovado, passa pelo procedimento completo.
 
+v4: texto novo visível à nutricionista na falha reprocessável da Central/Agenda ("Evento do Google desatualizado;
+reprocesse para atualizar."). Mesma limitação: sem revisão `octaclin-nutricionista-ux` neste ciclo; registrar na
+próxima rodada de UX da agenda. Paciente: N/A pelo mesmo motivo.
+
 ## Rollback
 
-Reverter a PR. Sem migration. `ordemEscrita` no resumo e `escritaGoogle` de versões anteriores no payload são
-ignorados.
+Antes do uso: reverter a PR e, se preciso, `migration:revert` da 1090 (o `down` exige transação READ COMMITTED e só
+remove as colunas se nenhuma linha tiver resumo ou contador usado). Depois do uso: **só reverter o código**; o `down`
+recusa e as colunas ficam (aditivas, ignoradas pela versão anterior). Limite de não reversão: o código anterior lê só o
+JSON legado, então resumos gravados pela v4 deixam de aparecer até a próxima escrita Google; vínculos continuam nas
+colunas de sempre.

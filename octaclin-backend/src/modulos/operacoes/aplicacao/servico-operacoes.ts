@@ -18,12 +18,13 @@ import {
   travarConsultaComFicha
 } from '../../agenda/aplicacao/ficha-da-consulta';
 import {
+  alocarSeqEscritaGoogle,
   decidirEscritaGoogle,
   DecisaoEscritaGoogle,
+  iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
-  lerOrdemEscritaGoogle,
-  resultadoEscritaGoogleAplicavel,
-  resumoGoogleOrdenado
+  registrarResultadoGoogle,
+  resumoGoogleDaConsulta
 } from '../../agenda/aplicacao/escrita-google';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
 import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from '../../agenda/aplicacao/servico-google-calendar';
@@ -900,7 +901,8 @@ export class ServicoOperacoes {
   }
 
   private mapearFalhasGoogleCalendar(consulta: AgendaConsultaOrm): FalhaComunicacaoOperacional[] {
-    const google = this.objeto(consulta.notificacoes?.googleCalendar ?? consulta.payload?.googleCalendar);
+    // R4-709-10: coluna própria do resumo (ou o legado do JSON, antes da primeira escrita com sequência).
+    const google = this.objeto(resumoGoogleDaConsulta(consulta));
     if (google.sincronizado !== false) return [];
 
     const motivo = typeof google.motivo === 'string' ? google.motivo : 'google_calendar';
@@ -1213,14 +1215,14 @@ export class ServicoOperacoes {
    */
   private async reprocessarGoogleCalendar(tenantId: string, consultaId: string): Promise<FalhaComunicacaoOperacional> {
     const mensagemNaoEncontrada = 'Falha de Google Calendar nao encontrada.';
-    const { consulta, ordemEscrita } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const { consulta, seqEscrita } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const encontrada = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
         finalidade: 'escrita',
         mensagemNaoEncontrada
       });
       if (!encontrada) throw new NotFoundException(mensagemNaoEncontrada);
-      // R4-709-07: a ordem desta escrita é lida no início, antes de qualquer chamada ao Google.
-      return { consulta: encontrada, ordemEscrita: await lerOrdemEscritaGoogle(gerenciador) };
+      // R4-709-13: o número desta escrita é alocado sob o lock da consulta, antes de qualquer chamada ao Google.
+      return { consulta: encontrada, seqEscrita: await alocarSeqEscritaGoogle(gerenciador, tenantId, encontrada.id) };
     });
 
     const credenciais = consulta.profissionalId
@@ -1237,24 +1239,18 @@ export class ServicoOperacoes {
     const fichaAceitaNoEnvio = () => this.executorTenant.executar(tenantId, (gerenciador) =>
       fichaAceitaEfeitosExternos(gerenciador, tenantId, consulta.pacienteId)
     );
-    // R4-709-01: evento já vinculado e consulta aberta usam o mesmo PATCH condicional da Agenda: decisão única sob
-    // lock (ficha + conteúdo congelado desta escrita + marca em voo) antes do envio e If-Match no Google.
+    // R4-709-01/11/12: todo ramo é uma escrita (cancelamento, PATCH ou criação), inclusive consulta encerrada. O PATCH
+    // usa a mesma decisão única sob lock da Agenda antes do envio e If-Match no Google.
     const escrita =
-      consulta.status !== 'cancelada' && consulta.googleCalendarId && consulta.googleEventId
-        ? iniciarEscritaGoogle(
-            consulta,
-            { calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId },
-            (atual) => this.projecaoGoogleOperacional(atual),
-            ordemEscrita
-          )
-        : undefined;
-    const confirmarVigencia = escrita
+      consulta.status === 'cancelada'
+        ? iniciarCancelamentoGoogle(consulta, seqEscrita)
+        : iniciarEscritaGoogle(consulta, (atual: AgendaConsultaOrm) => this.projecaoGoogleOperacional(atual), seqEscrita);
+    const confirmarVigencia = consulta.status !== 'cancelada' && consulta.googleCalendarId && consulta.googleEventId
       ? () => this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita))
       : undefined;
     const google = await this.executarSincronizacaoGoogle(consulta, credenciais, fichaAceitaNoEnvio, confirmarVigencia);
 
     const { salvo, visivel } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
       const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
         finalidade: 'escrita',
         mensagemNaoEncontrada,
@@ -1262,22 +1258,10 @@ export class ServicoOperacoes {
       });
       if (!atual) return { salvo: undefined, visivel: await lerConsultaSemGravar(gerenciador, tenantId, consultaId, mensagemNaoEncontrada) };
 
-      // R4-709-02/07: resultado de escrita superada ou mais antiga que a do resumo gravado (sucesso ou falha) não
-      // substitui o resumo; a consulta volta como está, sem gravar.
-      const resumoAtual = (atual.notificacoes as { googleCalendar?: unknown } | undefined)?.googleCalendar;
-      if (escrita && !resultadoEscritaGoogleAplicavel(atual, google, escrita, resumoAtual)) {
-        return { salvo: atual, visivel: atual };
-      }
-      const resultado = escrita ? resumoGoogleOrdenado(google, escrita) : google;
-      if (resultado.sincronizado) {
-        atual.googleCalendarId = resultado.calendarId;
-        atual.googleEventId = resultado.eventId;
-        atual.googleEventHtmlLink = resultado.htmlLink ?? atual.googleEventHtmlLink;
-      }
-      atual.notificacoes = { ...(atual.notificacoes ?? {}), googleCalendar: resultado };
-      atual.payload = { ...(atual.payload ?? {}), googleCalendar: resultado };
-      const gravada = await repositorio.save(atual);
-      return { salvo: gravada, visivel: gravada };
+      // R4-709-02/07/10/11/13: vínculo e resumo só por SQL explícito, com a precedência da escrita (resultado
+      // superado ou mais antigo que o do resumo não substitui nada; a consulta volta como está).
+      await registrarResultadoGoogle(gerenciador, tenantId, atual, google, escrita);
+      return { salvo: atual, visivel: atual };
     });
 
     if (!salvo) {

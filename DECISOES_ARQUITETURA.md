@@ -220,8 +220,11 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
 - Idempotencia: evento Google usa ID deterministico por consulta; `409` so e
   recuperado se o evento apontar para a mesma consulta. Mensagem persistida e
   republicada pelo mesmo ID e solicitacao publica usa referencia deterministica.
-- Entrada Google: remarcacao/cancelamento exige o `googleEventId` persistido e
-  o sync token so avanca quando todos os eventos forem aplicados.
+- Entrada Google: o cancelamento importado aplica-se a consulta pelo
+  `googleEventId` persistido ou, para evento proprio ainda sem vinculo, pelo
+  `octaclinConsultaId` do evento (adotando o vinculo); a alteracao de horario de
+  um evento de consulta nao e importada (abaixo). O sync token so avanca quando
+  todos os eventos forem aplicados.
 - Horario do evento de consulta (decisao do proprietario, 2026-12-15;
   R4-691-43/R4-709): o OctaClin e a unica fonte do horario. A importacao aplica
   o cancelamento e adota o vinculo, mas nao importa alteracao de horario feita
@@ -229,9 +232,22 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   OctaClin no evento (remarcacao ou reprocessamento). Nao ha sobrescrita
   automatica, para nao disparar avisos de "evento alterado" ao paciente. Toda
   escrita (PATCH) num evento vinculado e condicional (`If-Match` + decisao sob o
-  lock ficha -> consulta), e o resumo `googleCalendar` so aceita o resultado de
-  uma escrita ainda vigente e nao mais antiga que a do resumo (ordem pelo
-  relogio do banco).
+  lock ficha -> consulta). Estado Google da consulta em colunas proprias
+  (migration `1720000001090`, fora de banda, antes do deploy): vinculo
+  (`google_calendar_id`, `google_event_id`, `google_event_html_link`), resumo
+  (`google_resumo`, `google_resumo_seq`) e contador `google_escrita_seq`. O ORM
+  nao as grava (`update: false`); so os escritores do Google as atualizam, por
+  SQL explicito, entao uma gravacao com retrato velho da consulta nao as apaga.
+  Toda operacao Google (criacao, remarcacao, cancelamento, reprocessamento da
+  Agenda e da Central) aloca um numero crescente por consulta sob o lock de
+  origem; o resultado so substitui o resumo se a escrita ainda e vigente (mesmo
+  vinculo e mesmo conteudo; consulta encerrada continua vigente, cancelada nao)
+  e o numero e estritamente maior que o do resumo. Escrita que partiu sem
+  vinculo adota o evento devolvido; se ja nao vale, grava falha reprocessavel
+  ("evento desatualizado"), sem rebaixar um sucesso mais novo. Leitores usam a
+  coluna quando ha numero gravado e o JSON legado (`notificacoes`/`payload`)
+  so antes disso. Rollback: reverter o codigo; o `down` da 1090 recusa apagar
+  colunas ja usadas.
 - Link publico: antes de existir contexto de tenant, uma funcao
   `SECURITY DEFINER` com `search_path` fixo resolve somente hash de token ativo,
   tenant, profissional e duracao. RLS e FORCE RLS da tabela permanecem ativos.

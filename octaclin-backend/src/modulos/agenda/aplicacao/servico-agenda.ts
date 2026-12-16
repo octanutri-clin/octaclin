@@ -60,13 +60,14 @@ import {
 } from './dtos';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import {
+  alocarSeqEscritaGoogle,
   decidirEscritaGoogle,
+  gravarVinculoGoogle,
   EscritaGoogle,
+  iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
-  lerOrdemEscritaGoogle,
-  resultadoEscritaGoogleAplicavel,
-  resumoGoogleOrdenado,
-  semOrdemEscritaGoogle
+  registrarResultadoGoogle,
+  resumoGoogleDaConsulta
 } from './escrita-google';
 import { ServicoFollowupsAgenda } from './servico-followups-agenda';
 import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from './servico-google-calendar';
@@ -141,7 +142,6 @@ const STATUS_CONSULTA_ATIVOS: StatusAgendaConsulta[] = ['agendada', 'reagendada'
 const MAX_OCORRENCIAS_RECORRENCIA = 52;
 export const STATUS_CONSULTA_TERMINAIS: StatusAgendaConsulta[] = [...STATUS_TERMINAIS_DO_AVISO];
 
-/** R4-709-04: as versões (etags) ficam na coordenação da escrita, não no resultado exibido da integração. */
 interface ContextoConsultaCriada {
   consulta: AgendaConsultaOrm;
   pacienteNome: string;
@@ -150,6 +150,8 @@ interface ContextoConsultaCriada {
   whatsappContato?: string;
   textoMensagem: string;
   reutilizada?: boolean;
+  /** R4-709-13: número da escrita no Google da criação, alocado na transação que cria a consulta. */
+  seqEscritaGoogle?: string;
 }
 
 interface JanelaConsulta {
@@ -456,10 +458,18 @@ export class ServicoAgenda {
           ? { email: { status: 'ignorado', motivo: 'consulta_encerrada' }, whatsapp: { status: 'ignorado', motivo: 'consulta_encerrada' } }
           : { email: enviadas.email, whatsapp: enviadas.whatsapp };
 
+    // R4-709-11: a criação é uma escrita como as outras (sem vínculo no início); o resultado passa pela mesma
+    // precedência e, se a consulta mudou durante o POST, o evento adotado vira falha reprocessável.
+    const escritaCriacao = iniciarEscritaGoogle(
+      contexto.consulta,
+      (atual) => this.conteudoEventoGoogle(atual),
+      contexto.seqEscritaGoogle as string
+    );
     const { consulta: consultaAtualizada, gravado } = await this.atualizarResultadoIntegracoes(
       tenantId, contexto.consulta.id, google, notificacoes,
       enviadas?.versao ?? versaoAvisoConsulta(contextoAtual?.consulta ?? contexto.consulta, 'agendamento'),
-      enviadas?.templates ?? {}
+      enviadas?.templates ?? {},
+      escritaCriacao
     );
     // Resultado descartado porque a ficha entrou em eliminação durante as notificações: o id do evento
     // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
@@ -785,14 +795,14 @@ export class ServicoAgenda {
       resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
     );
     // CV-02b lote 2: reprocessar dispara efeitos externos; ficha DELETED responde 404 e DELETION_PENDING, 409.
-    const { consulta, ordemEscrita } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const { consulta, seqEscrita } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
         finalidade: 'escrita',
         escopo: { profissionalId: profissionalIdDoUsuario }
       });
       if (!atual) throw new NotFoundException('Consulta nao encontrada.');
-      // R4-709-07: a ordem desta escrita é lida no início, antes de qualquer chamada ao Google.
-      return { consulta: atual, ordemEscrita: await lerOrdemEscritaGoogle(gerenciador) };
+      // R4-709-13: o número desta escrita é alocado sob o lock da consulta, antes de qualquer chamada ao Google.
+      return { consulta: atual, seqEscrita: await alocarSeqEscritaGoogle(gerenciador, tenantId, atual.id) };
     });
 
     const credenciais = consulta.profissionalId
@@ -803,14 +813,10 @@ export class ServicoAgenda {
     const podeDespachar = () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId);
     const estadoAntes = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
     if (estadoAntes !== 'aceita') return this.responderSemEfeito(consulta, estadoAntes);
-    const escritaReprocessamento = consulta.status !== 'cancelada' && consulta.googleCalendarId && consulta.googleEventId
-      ? iniciarEscritaGoogle(
-          consulta,
-          { calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId },
-          (atual) => this.conteudoEventoGoogle(atual),
-          ordemEscrita
-        )
-      : undefined;
+    // R4-709-11/12: todo ramo é uma escrita (cancelamento, PATCH ou criação), inclusive consulta encerrada.
+    const escritaReprocessamento = consulta.status === 'cancelada'
+      ? iniciarCancelamentoGoogle(consulta, seqEscrita)
+      : iniciarEscritaGoogle(consulta, (atual) => this.conteudoEventoGoogle(atual), seqEscrita);
     const google = consulta.status === 'cancelada'
       ? consulta.googleCalendarId && consulta.googleEventId
         ? await this.googleCalendar.cancelarEvento({
@@ -830,7 +836,7 @@ export class ServicoAgenda {
             credenciais,
             confirmarNoEnvio: podeDespachar,
             // R4-691-43: o reprocessamento leu a consulta antes; não reenvia conteúdo superado.
-            confirmarVigencia: this.decisaoEscritaGoogle(tenantId, consulta.id, escritaReprocessamento as EscritaGoogle)
+            confirmarVigencia: this.decisaoEscritaGoogle(tenantId, consulta.id, escritaReprocessamento)
           })
         : await this.googleCalendar.criarEvento({
             resumo: consulta.titulo,
@@ -950,9 +956,8 @@ export class ServicoAgenda {
       if (consulta.googleEventId) return consulta.googleEventId === googleEventId;
       // R4-691-17: consulta encerrada não ganha vínculo novo; o evento é inaplicável e a importação segue.
       if (STATUS_CONSULTA_TERMINAIS.includes(consulta.status)) return false;
-      consulta.googleEventId = googleEventId;
-      consulta.googleCalendarId = googleCalendarId;
-      await gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
+      // R4-709-10: o vínculo só é gravado por SQL explícito, sob este lock.
+      await gravarVinculoGoogle(gerenciador, tenantId, consulta, { calendarId: googleCalendarId, eventId: googleEventId });
       return true;
     });
   }
@@ -1005,12 +1010,12 @@ export class ServicoAgenda {
       });
       const salva = await this.salvarConsultaProtegidaContraSobreposicao(() => repositorio.save(atual));
       await this.followups.reconciliarConsultaNaTransacao(gerenciador, tenantId, salva);
-      // R4-709-07: a ordem da escrita no Google desta remarcação é a do commit.
-      return { consulta: salva, ordemEscrita: await lerOrdemEscritaGoogle(gerenciador) };
+      // R4-709-13: o número da escrita no Google desta remarcação é alocado sob o mesmo lock.
+      return { consulta: salva, seqEscrita: await alocarSeqEscritaGoogle(gerenciador, tenantId, salva.id) };
     });
 
     if (!remarcacao) return undefined;
-    const { consulta, ordemEscrita } = remarcacao;
+    const { consulta, seqEscrita } = remarcacao;
     // CV-02b lote 2 (opção C): a ficha é relida antes do efeito externo; se entrou em eliminação depois do
     // commit, o Google não recebe a remarcação.
     const credenciais = consulta.profissionalId
@@ -1018,15 +1023,10 @@ export class ServicoAgenda {
       : undefined;
     const estadoFicha = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
     if (estadoFicha !== 'aceita') return this.responderSemEfeito(consulta, estadoFicha);
-    const escrita = consulta.googleCalendarId && consulta.googleEventId
-      ? iniciarEscritaGoogle(
-          consulta,
-          { calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId },
-          (atual) => this.conteudoEventoGoogle(atual),
-          ordemEscrita
-        )
-      : undefined;
-    const google = escrita && consulta.googleCalendarId && consulta.googleEventId
+    // R4-709-11: remarcação sem evento também é escrita; se um evento for vinculado antes do registro, o registro
+    // relê o vínculo sob lock e o evento (com o horário anterior) vira falha reprocessável.
+    const escrita = iniciarEscritaGoogle(consulta, (atual) => this.conteudoEventoGoogle(atual), seqEscrita);
+    const google = consulta.googleCalendarId && consulta.googleEventId
       ? await this.googleCalendar.atualizarEvento({
           calendarId: consulta.googleCalendarId,
           eventId: consulta.googleEventId,
@@ -1216,6 +1216,8 @@ export class ServicoAgenda {
     propagarParaGoogle: boolean,
     permitirCancelamentoIdempotente = true
   ): Promise<ConsultaAgendaRespostaDto | undefined> {
+    // R4-709-13: o número da escrita do cancelamento no Google é alocado sob o lock que cancela.
+    let seqEscrita: string | undefined;
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
       // CV-02b lote 2: cancelar continua em DELETION_PENDING (decisão de 2026-12-11) e responde 404 em DELETED.
@@ -1229,7 +1231,10 @@ export class ServicoAgenda {
       });
       if (!atual) return undefined;
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
-      if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) return atual;
+      if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) {
+        if (propagarParaGoogle) seqEscrita = await alocarSeqEscritaGoogle(gerenciador, tenantId, atual.id);
+        return atual;
+      }
       // R4-691-17: cancelamento vindo do Google para consulta concluída ou com falta é inaplicável, sem falhar.
       if (origem === 'google' && STATUS_CONSULTA_TERMINAIS.includes(atual.status)) return atual;
       if (STATUS_CONSULTA_TERMINAIS.includes(atual.status)) {
@@ -1250,6 +1255,7 @@ export class ServicoAgenda {
       });
       atual.motivoCancelamentoCriptografado = motivo ? this.criptografia.criptografar(motivo) : undefined;
       const cancelada = await repositorio.save(atual);
+      if (propagarParaGoogle) seqEscrita = await alocarSeqEscritaGoogle(gerenciador, tenantId, cancelada.id);
       await this.followups.reconciliarConsultaNaTransacao(gerenciador, tenantId, cancelada);
       await registrarEventoWebhook(gerenciador, tenantId, {
         evento: 'consulta.cancelada',
@@ -1301,7 +1307,13 @@ export class ServicoAgenda {
       : { sincronizado: false as const, motivo: 'evento_google_ausente' };
 
     // R4-691-11: ficha eliminada durante a chamada ao Google → undefined (404 uniforme no chamador).
-    let consultaFinal = await this.aplicarResultadoGoogle(tenantId, consulta.id, google, 'cancelamento');
+    let consultaFinal = await this.aplicarResultadoGoogle(
+      tenantId,
+      consulta.id,
+      google,
+      'cancelamento',
+      iniciarCancelamentoGoogle(consulta, seqEscrita as string)
+    );
     if (!consultaFinal) return undefined;
 
     if (origem === 'profissional') {
@@ -1348,6 +1360,7 @@ export class ServicoAgenda {
       'automatica',
       () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId)
     );
+    // O resultado do Google já foi registrado pelo cancelamento; aqui só os avisos.
     const { consulta: gravada } = await this.persistirResultadoIntegracoes(tenantId, consulta.id, google, {}, {
       tipo: 'cancelamento',
       versao: versaoAvisoConsulta(consulta, 'cancelamento'),
@@ -1455,7 +1468,8 @@ export class ServicoAgenda {
         }
       });
 
-      return { consulta, pacienteNome, profissionalNome, emailContato, whatsappContato, textoMensagem };
+      const seqEscritaGoogle = await alocarSeqEscritaGoogle(gerenciador, tenantId, consulta.id);
+      return { consulta, pacienteNome, profissionalNome, emailContato, whatsappContato, textoMensagem, seqEscritaGoogle };
     });
   }
 
@@ -1524,7 +1538,8 @@ export class ServicoAgenda {
     google: ResultadoGoogleCalendar,
     notificacoes: ResultadoCanaisCriacao,
     versaoDoAviso: string,
-    templates: { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso } = {}
+    templates: { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso } = {},
+    escrita?: EscritaGoogle
   ): Promise<{ consulta: AgendaConsultaOrm; gravado: boolean }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
@@ -1542,11 +1557,8 @@ export class ServicoAgenda {
       });
       if (!fichaAceitaEscrita(ficha?.statusCicloVida)) return { consulta, gravado: false };
 
-      if (google.sincronizado) {
-        consulta.googleCalendarId = google.calendarId;
-        consulta.googleEventId = google.eventId;
-        consulta.googleEventHtmlLink = google.htmlLink;
-      }
+      // R4-709-10/11: vínculo e resumo do Google só por SQL explícito, com a precedência da escrita.
+      if (escrita) await registrarResultadoGoogle(gerenciador, tenantId, consulta, google, escrita);
       // R4-691-31: como no reprocessamento (R4-691-30), um aviso criado com template editado ou removido antes
       // desta gravação não entra como pendente (o worker o suprime); o canal fica como estava, reprocessável.
       const superados = await this.canaisComTemplateSuperado(gerenciador, tenantId, {
@@ -1558,7 +1570,7 @@ export class ServicoAgenda {
       const anteriores = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
       // R4-691-42: a criação atualiza só os próprios canais sobre o que está gravado sob este lock. Um
       // cancelamento concorrente (cancelamentoEmail/cancelamentoWhatsapp) continua registrado.
-      const mescladas: NotificacoesConsultaAgenda = { ...anteriores, googleCalendar: google };
+      const mescladas: NotificacoesConsultaAgenda = { ...anteriores };
       const versaoVale = versaoAvisoConsulta(consulta, 'agendamento') === versaoDoAviso;
       const falhas = await this.canaisComFalhaVigente(gerenciador, tenantId, { email: anteriores.email, whatsapp: anteriores.whatsapp }, notificacoes);
       for (const canal of ['email', 'whatsapp'] as const) {
@@ -1578,7 +1590,6 @@ export class ServicoAgenda {
         mescladas[canal] = resultado;
       }
       consulta.notificacoes = { ...mescladas };
-      consulta.payload = { ...consulta.payload, googleCalendar: google };
       return { consulta: await repositorio.save(consulta), gravado: true };
     });
   }
@@ -1593,29 +1604,18 @@ export class ServicoAgenda {
     consultaId: string,
     google: ResultadoGoogleCalendar,
     finalidade: FinalidadeEscritaConsulta,
-    escrita?: EscritaGoogle
+    escrita: EscritaGoogle
   ): Promise<AgendaConsultaOrm | undefined> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
       const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
         finalidade,
         ignorarFichaBloqueada: true
       });
       // R4-691-11: sem gravar. DELETION_PENDING devolve a consulta; DELETED ou ausente, undefined.
       if (!consulta) return lerConsultaSemGravar(gerenciador, tenantId, consultaId);
-
-      // R4-709-02/07: resultado de escrita superada ou mais antiga que a do resumo gravado não toca nada.
-      const resumoAtual = (consulta.notificacoes as NotificacoesConsultaAgenda | undefined)?.googleCalendar;
-      if (escrita && !resultadoEscritaGoogleAplicavel(consulta, google, escrita, resumoAtual)) return consulta;
-      const resumo = escrita ? resumoGoogleOrdenado(google, escrita) : google;
-      if (google.sincronizado) {
-        consulta.googleCalendarId = google.calendarId;
-        consulta.googleEventId = google.eventId;
-        consulta.googleEventHtmlLink = google.htmlLink ?? consulta.googleEventHtmlLink;
-      }
-      consulta.notificacoes = { ...(consulta.notificacoes ?? {}), googleCalendar: resumo };
-      consulta.payload = { ...consulta.payload, googleCalendar: resumo };
-      return repositorio.save(consulta);
+      // R4-709-02/07/10/13: vínculo e resumo só por SQL explícito e com a precedência da escrita.
+      await registrarResultadoGoogle(gerenciador, tenantId, consulta, google, escrita);
+      return consulta;
     });
   }
 
@@ -1678,32 +1678,18 @@ export class ServicoAgenda {
       });
       // R4-691-11: sem gravar, a consulta só volta se a ficha não foi eliminada (undefined → 404 no chamador).
       if (!consulta) return { consulta: await lerConsultaSemGravar(gerenciador, tenantId, consultaId), gravado: false };
-      // R4-709-02/07: resultado de escrita superada ou mais antiga que a do resumo gravado (sucesso ou falha) não
-      // substitui o resumo, inclusive quando ele ainda não existe.
-      const anteriorGoogle = (consulta.notificacoes as NotificacoesConsultaAgenda | undefined)?.googleCalendar;
-      const googleAplicavel = !escrita || resultadoEscritaGoogleAplicavel(consulta, google, escrita, anteriorGoogle);
-      google = !googleAplicavel
-        ? (anteriorGoogle as ResultadoGoogleCalendar)
-        : escrita
-          ? resumoGoogleOrdenado(google, escrita)
-          : google;
-      if (googleAplicavel && google.sincronizado) {
-        consulta.googleCalendarId = google.calendarId;
-        consulta.googleEventId = google.eventId;
-        consulta.googleEventHtmlLink = google.htmlLink ?? consulta.googleEventHtmlLink;
-      }
+      // R4-709-02/07/10/13: sem escrita (avisos do cancelamento), o Google já foi registrado por quem o chamou.
+      if (escrita) await registrarResultadoGoogle(gerenciador, tenantId, consulta, google, escrita);
       consulta.notificacoes = avisos
         ? {
             ...this.mesclarAvisosReprocessados(
               consulta,
-              google,
               avisos,
               await this.canaisComTemplateSuperado(gerenciador, tenantId, avisos),
               await this.canaisComFalhaVigente(gerenciador, tenantId, (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda, avisos.canais)
             )
           }
         : { ...notificacoes };
-      if (googleAplicavel) consulta.payload = { ...consulta.payload, googleCalendar: google };
       return { consulta: await repositorio.save(consulta), gravado: true };
     });
   }
@@ -1716,12 +1702,11 @@ export class ServicoAgenda {
    */
   private mesclarAvisosReprocessados(
     consulta: AgendaConsultaOrm,
-    google: ResultadoGoogleCalendar,
     avisos: ResultadoAvisosReprocessados,
     superados: ReadonlySet<CanalAvisoAgenda>,
     falhasVigentes: ReadonlySet<CanalAvisoAgenda> = new Set()
   ): NotificacoesConsultaAgenda {
-    const mescladas: NotificacoesConsultaAgenda = { ...((consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda), googleCalendar: google };
+    const mescladas: NotificacoesConsultaAgenda = { ...((consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda) };
     if (versaoAvisoConsulta(consulta, avisos.tipo) !== avisos.versao) return mescladas;
     for (const [canal, resultado] of Object.entries(avisos.canais) as Array<[CanalAvisoAgenda, ResultadoNotificacaoAgenda | null]>) {
       if (!resultado || superados.has(canal)) continue;
@@ -2475,15 +2460,15 @@ export class ServicoAgenda {
     pacienteNome?: string,
     profissionalNome?: string
   ): ConsultaAgendaRespostaDto {
-    // R4-709-09: a ordem da escrita no Google é metadado interno do resumo; não sai na resposta.
-    const payloadGravado = consulta.payload ?? {};
-    const payload = 'googleCalendar' in payloadGravado
-      ? { ...payloadGravado, googleCalendar: semOrdemEscritaGoogle(payloadGravado.googleCalendar) }
-      : payloadGravado;
-    const notificacoesGravadas = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
-    const notificacoes = notificacoesGravadas.googleCalendar
-      ? { ...notificacoesGravadas, googleCalendar: semOrdemEscritaGoogle(notificacoesGravadas.googleCalendar) }
-      : notificacoesGravadas;
+    // R4-709-09/10: o resumo do Google vem da coluna própria (ou do legado, sem metadados internos) e é projetado
+    // nos mesmos campos de antes (`notificacoes.googleCalendar` e `payload.googleCalendar`).
+    const resumoGoogle = resumoGoogleDaConsulta(consulta);
+    const { googleCalendar: _payloadGoogle, ...payloadSemGoogle } = (consulta.payload ?? {}) as Record<string, unknown>;
+    const payload: Record<string, unknown> = resumoGoogle ? { ...payloadSemGoogle, googleCalendar: resumoGoogle } : payloadSemGoogle;
+    const { googleCalendar: _notificacoesGoogle, ...notificacoesSemGoogle } = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
+    const notificacoes: NotificacoesConsultaAgenda = resumoGoogle
+      ? { ...notificacoesSemGoogle, googleCalendar: resumoGoogle }
+      : notificacoesSemGoogle;
     return {
       id: consulta.id,
       tenantId: consulta.tenantId,
