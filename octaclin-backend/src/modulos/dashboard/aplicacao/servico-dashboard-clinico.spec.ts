@@ -410,6 +410,35 @@ describe('ServicoDashboardClinico', () => {
     expect(resumo.alertas.map((item) => item.tipo)).toContain('formulario_pendente');
   });
 
+  it('CV-02b lote 3: ficha DELETED some do painel; DELETION_PENDING continua (leitura segue)', async () => {
+    const pacientes = registros.get(PacienteOrm) as PacienteOrm[];
+    pacientes.find((item) => item.id === 'paciente-risco')!.statusCicloVida = 'DELETED';
+    pacientes.find((item) => item.id === 'paciente-90')!.statusCicloVida = 'DELETION_PENDING';
+
+    const resumo = await servico.obterResumo('tenant-1', { periodo: 'hoje' }, profissionalUm);
+
+    expect(resumo.semRetorno.map((item) => item.pacienteId)).toEqual(['paciente-90', 'paciente-60']);
+    expect(resumo.atendimentos.map((item) => item.id)).not.toContain('hoje-1');
+    expect(JSON.stringify(resumo)).not.toContain('paciente-risco');
+  });
+
+  it('CV-02b lote 3: nao oculta alerta de conduta de ficha DELETED', async () => {
+    const profissionalUuid = '11111111-1111-4111-8111-111111111111';
+    const pacienteUuid = '22222222-2222-4222-8222-222222222222';
+    const condutaUuid = '33333333-3333-4333-8333-333333333333';
+    (registros.get(ProfissionalOrm) as ProfissionalOrm[]).push(profissional(profissionalUuid, 'usuario-conduta-eliminada'));
+    (registros.get(PacienteOrm) as PacienteOrm[]).push(paciente(pacienteUuid, profissionalUuid, 10, { statusCicloVida: 'DELETED' }));
+    (registros.get(CondutaTerapeuticaOrm) as CondutaTerapeuticaOrm[]).push(condutaTerapeutica(condutaUuid, pacienteUuid, profissionalUuid));
+    (registros.get(CondutaTerapeuticaVersaoOrm) as CondutaTerapeuticaVersaoOrm[]).push(
+      condutaVersaoPublicada('44444444-4444-4444-8444-444444444444', condutaUuid, '2026-07-01')
+    );
+
+    await expect(
+      servico.ocultarAlerta('tenant-1', `conduta_vencida:${profissionalUuid}:${condutaUuid}`, usuario('Professional', 'usuario-conduta-eliminada'))
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(salvarOcultacao).not.toHaveBeenCalled();
+  });
+
   it('nao promove score e situacao manuais quando falta apuracao da prioridade', async () => {
     const semCalculo = (registros.get(PacienteOrm) as PacienteOrm[]).find((item) => item.id === 'paciente-60')!;
     semCalculo.scoreRisco = '99';
