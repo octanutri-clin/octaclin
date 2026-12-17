@@ -408,8 +408,9 @@ export class ServicoComunicacoes {
       const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
 
       if (profissionalId) {
+        // CV-02b lote 3: ficha DELETED responde como inexistente; DELETION_PENDING segue legivel.
         const pacientes = await gerenciador.getRepository(PacienteOrm).find({
-          where: { tenantId, profissionalResponsavelId: profissionalId }
+          where: { tenantId, profissionalResponsavelId: profissionalId, statusCicloVida: Not('DELETED') }
         });
         const pacienteIds = pacientes.map((paciente) => paciente.id);
         if (!pacienteIds.length) return [];
@@ -427,8 +428,26 @@ export class ServicoComunicacoes {
         order: { criadoEm: 'DESC' },
         take: 200
       });
-      return mensagens.map((mensagem) => comPayloadCompleto(mensagem, this.criptografia));
+      const eliminados = await this.pacientesEliminados(gerenciador, tenantId, mensagens);
+      return mensagens
+        .filter((mensagem) => !mensagem.pacienteId || !eliminados.has(mensagem.pacienteId))
+        .map((mensagem) => comPayloadCompleto(mensagem, this.criptografia));
     });
+  }
+
+  /** CV-02b lote 3: mensagem de ficha DELETED sai da listagem geral, como a ficha. */
+  private async pacientesEliminados(
+    gerenciador: EntityManager,
+    tenantId: string,
+    mensagens: MensagemNotificacaoOrm[]
+  ): Promise<Set<string>> {
+    const ids = [...new Set(mensagens.map((mensagem) => mensagem.pacienteId).filter((id): id is string => Boolean(id)))];
+    if (!ids.length) return new Set();
+    const pacientes = await gerenciador.getRepository(PacienteOrm).find({
+      select: { id: true, statusCicloVida: true },
+      where: { tenantId, id: In(ids), statusCicloVida: 'DELETED' }
+    });
+    return new Set(pacientes.filter((paciente) => paciente.statusCicloVida === 'DELETED').map((paciente) => paciente.id));
   }
 
   async obterMensagem(tenantId: string, mensagemId: string): Promise<MensagemNotificacaoOrm> {
@@ -448,11 +467,13 @@ export class ServicoComunicacoes {
   ) {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorioPacientes = gerenciador.getRepository(PacienteOrm);
+      // CV-02b lote 3: associar contato grava na ficha e nas mensagens dela.
       const { paciente, profissionalId } = await this.obterPacienteNoEscopo(
         gerenciador,
         tenantId,
         dados.pacienteId,
-        usuario
+        usuario,
+        { exigirFichaAceitaEscrita: true }
       );
 
       const contatoNormalizado = this.normalizarTelefone(dados.contato);
@@ -510,7 +531,8 @@ export class ServicoComunicacoes {
       if (!texto) throw new BadRequestException('Nota interna nao pode ficar vazia.');
 
       if (dados.pacienteId) {
-        await this.obterPacienteNoEscopo(gerenciador, tenantId, dados.pacienteId, usuario);
+        // CV-02b lote 3: nota ligada a paciente e escrita na ficha.
+        await this.obterPacienteNoEscopo(gerenciador, tenantId, dados.pacienteId, usuario, { exigirFichaAceitaEscrita: true });
       }
 
       const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
@@ -542,7 +564,8 @@ export class ServicoComunicacoes {
     dados: DispararMensagemDto,
     usuario: UsuarioAutenticado
   ): Promise<MensagemNotificacaoOrm> {
-    return this.dispararMensagemNoEscopo(tenantId, dados, usuario);
+    // CV-02b lote 3: disparo manual da equipe segue a mesma regra do documento clinico.
+    return this.dispararMensagemNoEscopo(tenantId, dados, usuario, { exigirFichaAceitaEscrita: true });
   }
 
   /**
