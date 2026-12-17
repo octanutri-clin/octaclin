@@ -146,7 +146,7 @@ test('aviso de variáveis reservadas indica em qual campo cada uma está', async
   // WhatsApp: o assunto não conta e o parâmetro reservado aponta o campo de parâmetros.
   await page.locator('#template-canal').selectOption('whatsapp');
   await corpo.fill('Olá {{nome}}.');
-  const parametros = page.getByLabel('Parametros do corpo', { exact: true });
+  const parametros = page.locator('#template-parametros');
   await parametros.fill('nomePaciente, resultadoEnvio');
   await expect(aviso).toContainText('{{resultadoEnvio}} (Parâmetros do corpo)');
   await expect(aviso).not.toContainText('{{idExterno}}');
