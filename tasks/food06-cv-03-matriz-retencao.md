@@ -169,12 +169,12 @@ proprietário e não está versionado; o essencial está resumido nesta tabela.
 
 ### Diferenças entre a política v1 e o estado atual (fato observado em `origin/main`, 2026-12-17)
 
-Nenhuma das diferenças abaixo foi corrigida. Cada uma vira PR própria quando for priorizada.
+Nenhuma das diferenças abaixo foi corrigida nesta PR. Cada uma vira PR própria quando for priorizada. P1 e P2 já têm decisão do proprietário.
 
 | # | Política v1 | Hoje | Natureza |
 | --- | --- | --- | --- |
-| P1 | Base da guarda: Resolução CFN nº 594/2017 e Lei nº 13.787/2018 | `servico-pacientes.ts` grava `legalBasis = 'cfm_guarda_prontuario'` (CFM, não CFN) | Rótulo de base legal persistido. Trocar o valor exige migration de dado (R4) e decisão |
-| P2 | Backups até 30 dias | `RUNBOOK_BACKUP_RESTORE.md`: retenção **mínima** de 7 diários, 4 semanais e 3 mensais (cerca de 90 dias) | **Conflito direto.** Reduzir é mudança de produção e afeta o runbook de ransomware: precisa de decisão explícita antes de mexer |
+| P1 | Base da guarda: Resolução CFN nº 594/2017 e Lei nº 13.787/2018 | `servico-pacientes.ts` grava `legalBasis = 'cfm_guarda_prontuario'` (CFM, não CFN) | **Decidido (2026-12-17): seguir a política.** O rótulo passa a citar CFN 594/2017 e Lei 13.787/2018. PR própria R4: código, migration de dado para as fichas já gravadas e rollback |
+| P2 | Backups até 30 dias | `RUNBOOK_BACKUP_RESTORE.md` e `.github/backblaze-backup-lifecycle.json`: 7 diários, 4 semanais e 3 mensais (regra mensal expira em 93 dias); o workflow `backup-producao.yml` confere esses prazos | **Decidido (2026-12-17): 30 dias, como na política.** PR própria R4: lifecycle, verificação do workflow, teste e runbook. A aplicação no bucket e a retenção do PITR no provedor são feitas pelo proprietário, fora de banda |
 | P3 | O tombstone tem solicitação, datas, executor, fundamento, versão da política e resultado, com identificador pseudonimizado | `tombstones_exclusao_lgpd` tem só `tenant_id`, `tabela`, `registro_id` (UUID real), `motivo` e `excluido_em` | Faltam colunas (migration R4). Tensão: a reaplicação após restore precisa do `registro_id` real para apagar de novo. Pseudonimizá-lo quebra esse procedimento |
 | P4 | Auditoria append-only por 5 anos; logs de acesso por 6 meses | Append-only já existe (migration `1720000001038`). Não há expiração nem separação entre auditoria geral e log de acesso | Purga exige caminho privilegiado fora do runtime |
 | P5 | Prontuário elegível após 20 anos, eliminação autorizada pelo controlador, exportação prévia e legal hold | `DELETED` só pseudonimiza a ficha e apaga as conversas do portal; as famílias clínicas ficam (matriz acima). Não há legal hold nem exportação antes da eliminação | Fluxo novo (R4) |
