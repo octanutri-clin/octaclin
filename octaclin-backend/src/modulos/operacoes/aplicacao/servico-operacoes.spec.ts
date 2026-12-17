@@ -263,18 +263,23 @@ function criarServico(
         return [{ seq: linha.googleEscritaSeq }];
       }
       if (typeof sql === 'string' && sql.includes('SET google_calendar_id')) {
-        Object.assign(linha ?? {}, { googleCalendarId: parametros[2], googleEventId: parametros[3], googleEventHtmlLink: parametros[4] ?? undefined });
+        // Campos explícitos em vez de Object.assign com os parâmetros do SQL (Semgrep insecure-object-assign).
+        if (linha) {
+          linha.googleCalendarId = parametros[2];
+          linha.googleEventId = parametros[3];
+          linha.googleEventHtmlLink = parametros[4] ?? undefined;
+        }
         return [];
       }
       if (typeof sql === 'string' && sql.includes('SET google_resumo')) {
         const resumo = JSON.parse(parametros[2] as string);
         const espelho = { googleCalendar: resumo };
-        Object.assign(linha ?? {}, {
-          googleResumo: resumo,
-          googleResumoSeq: parametros[3],
-          notificacoes: { ...((linha?.notificacoes as object) ?? {}), ...espelho },
-          payload: { ...((linha?.payload as object) ?? {}), ...espelho }
-        });
+        if (linha) {
+          linha.googleResumo = resumo;
+          linha.googleResumoSeq = parametros[3];
+          linha.notificacoes = { ...((linha.notificacoes as object) ?? {}), ...espelho };
+          linha.payload = { ...((linha.payload as object) ?? {}), ...espelho };
+        }
         return [];
       }
       return [{ total: '0' }];

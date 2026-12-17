@@ -212,7 +212,10 @@ function criarServico(dados: Record<string, unknown> = {}) {
       }
       if (sql.includes('SET google_calendar_id')) {
         for (const linha of repositorios.consulta.linhas(id)) {
-          Object.assign(linha, { googleCalendarId: parametros[2], googleEventId: parametros[3], googleEventHtmlLink: parametros[4] ?? undefined });
+          // Campos explícitos em vez de Object.assign com os parâmetros do SQL (Semgrep insecure-object-assign).
+          linha.googleCalendarId = parametros[2] as typeof linha.googleCalendarId;
+          linha.googleEventId = parametros[3] as typeof linha.googleEventId;
+          linha.googleEventHtmlLink = (parametros[4] ?? undefined) as typeof linha.googleEventHtmlLink;
         }
         return [];
       }
@@ -221,12 +224,10 @@ function criarServico(dados: Record<string, unknown> = {}) {
           // R4-709-19: o SQL também espelha o resumo e o número no JSON legado.
           const resumo = JSON.parse(parametros[2] as string);
           const espelho = { googleCalendar: resumo };
-          Object.assign(linha, {
-            googleResumo: resumo,
-            googleResumoSeq: parametros[3],
-            notificacoes: { ...((linha.notificacoes as object) ?? {}), ...espelho },
-            payload: { ...((linha.payload as object) ?? {}), ...espelho }
-          });
+          linha.googleResumo = resumo;
+          linha.googleResumoSeq = parametros[3] as typeof linha.googleResumoSeq;
+          linha.notificacoes = { ...((linha.notificacoes as object) ?? {}), ...espelho } as typeof linha.notificacoes;
+          linha.payload = { ...((linha.payload as object) ?? {}), ...espelho } as typeof linha.payload;
         }
         return [];
       }

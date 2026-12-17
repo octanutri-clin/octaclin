@@ -44,7 +44,10 @@ function gerenciadorSobre(consulta: AgendaConsultaOrm) {
       return [{ seq: String(seq) }];
     }
     if (sql.includes('SET google_calendar_id')) {
-      Object.assign(consulta, { googleCalendarId: parametros[2], googleEventId: parametros[3], googleEventHtmlLink: parametros[4] ?? undefined });
+      // Campos explícitos em vez de Object.assign com os parâmetros do SQL (Semgrep insecure-object-assign).
+      consulta.googleCalendarId = parametros[2] as typeof consulta.googleCalendarId;
+      consulta.googleEventId = parametros[3] as typeof consulta.googleEventId;
+      consulta.googleEventHtmlLink = (parametros[4] ?? undefined) as typeof consulta.googleEventHtmlLink;
     } else if (sql.includes('SET google_resumo')) {
       const resumo = JSON.parse(parametros[2] as string);
       const espelho = { googleCalendar: resumo };
@@ -52,12 +55,10 @@ function gerenciadorSobre(consulta: AgendaConsultaOrm) {
         const { googleCalendarSeq: _v5, ...resto } = (json ?? {}) as Record<string, unknown>;
         return resto;
       };
-      Object.assign(consulta, {
-        googleResumo: resumo,
-        googleResumoSeq: parametros[3],
-        notificacoes: { ...semV5(consulta.notificacoes), ...espelho },
-        payload: { ...semV5(consulta.payload), ...espelho }
-      });
+      consulta.googleResumo = resumo;
+      consulta.googleResumoSeq = parametros[3] as typeof consulta.googleResumoSeq;
+      consulta.notificacoes = { ...semV5(consulta.notificacoes), ...espelho };
+      consulta.payload = { ...semV5(consulta.payload), ...espelho };
     }
     return [];
   });
