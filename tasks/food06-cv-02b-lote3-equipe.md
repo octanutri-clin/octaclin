@@ -22,8 +22,8 @@ Risco: R4 (PHI/PII, tenancy, carteira). Sem migration. Workers continuam na CV-0
 | --- | --- | --- | --- |
 | Compartilhamento de receitas | `servico-compartilhamento-receitas.ts` | `obterConsentimentoParaEnvio`, `listarEnviosProfissional` | `compartilhar` (409 em `DELETION_PENDING`); `retirar` (permitido em `DELETION_PENDING`, 404 em `DELETED`) |
 | Notificações internas | `servico-notificacoes.ts` | `listar`: paciente `DELETED` sem nome e sem `pacienteId` | marcar como lidas não é escrita na ficha |
-| Dashboard clínico | `servico-dashboard-clinico.ts` | ficha `DELETED` fora dos indicadores e listas | ocultar alerta de ficha `DELETED` é recusado (alerta indisponível) |
-| Comunicações manuais (HTTP da equipe) | `servico-comunicacoes.ts` | `listarMensagens`: Professional não vê ficha `DELETED`; a listagem geral tira as mensagens de ficha `DELETED` | `dispararMensagem`, `registrarNotaWhatsapp` (com paciente) e `associarContatoWhatsapp`: 409 em `DELETION_PENDING`, 404 em `DELETED`, ficha travada `FOR SHARE` |
+| Dashboard clínico | `servico-dashboard-clinico.ts` | ficha `DELETED` fora das listas e dos indicadores por paciente (os contadores agregados de consultas seguem como antes, ver R4-711-05) | ocultar alerta de ficha `DELETED` é recusado (alerta indisponível) |
+| Comunicações manuais (HTTP da equipe) | `servico-comunicacoes.ts` | `listarMensagens`: Professional não vê ficha `DELETED`; a listagem geral tira as mensagens de ficha `DELETED` | `dispararMensagem`, `registrarNotaWhatsapp` (com paciente) e `associarContatoWhatsapp`: 409 em `DELETION_PENDING`, 404 em `DELETED`, ficha travada `FOR SHARE` (`FOR UPDATE` ao associar contato). Chave repetida no disparo manual só devolve a mensagem da mesma ficha, não `DELETED` e na carteira. Associar contato não muda o dono de mensagem de outra ficha que não aceite escrita |
 
 ## Fora do lote 3
 
@@ -41,10 +41,26 @@ Risco: R4 (PHI/PII, tenancy, carteira). Sem migration. Workers continuam na CV-0
   descriptografado), `DELETION_PENDING` mantém; estado ausente não oculta.
 - **`servico-dashboard-clinico.spec.ts` (+2):** ficha `DELETED` fora do painel (sem retorno, atendimentos, alertas),
   `DELETION_PENDING` continua; alerta de conduta de ficha `DELETED` não pode ser ocultado.
-- **`servico-comunicacoes.spec.ts` (+11):** disparo manual em `DELETION_PENDING`, `DELETED` e estado ausente sem
+- **`servico-comunicacoes.spec.ts` (+11, mais 7 da revisão provisória):** disparo manual em `DELETION_PENDING`, `DELETED` e estado ausente sem
   gravar mensagem nem outbox; ficha ativa grava sob `FOR SHARE` filtrando `DELETED`; nota interna e associação de
   contato bloqueadas nos dois estados; nota sem paciente continua; listagens do Professional e geral. Os fixtures
   antigos ganharam `statusCicloVida: 'ACTIVE'`, porque a ficha sem estado agora falha fechada.
+
+## Revisão provisória v1 (mesmo modelo, não independente)
+
+Um subagente separado revisou `63323df3..cb6753a9` e reprovou por R4-711-01 e 02. Resultado das correções:
+
+| Achado | Severidade | Tratamento |
+| --- | --- | --- |
+| R4-711-01: associar contato (Collaborator/SuperAdmin) reatribuía mensagem de outra ficha `DELETED` ou `DELETION_PENDING` | P2 | Corrigido. As outras fichas são lidas `FOR SHARE` na mesma transação; só muda de dono a mensagem cuja ficha aceita escrita (allowlist, falha fechada) |
+| R4-711-02: chave repetida no disparo manual devolvia a mensagem (payload completo) de ficha `DELETED`, de outra ficha ou fora da carteira | P2 | Corrigido. A repetição exige o mesmo `pacienteId`, ficha não `DELETED` e carteira; `DELETION_PENDING` devolve a existente (leitura). Vale também no caminho do conflito de índice |
+| R4-711-03: `FOR SHARE` seguido de `UPDATE` da ficha ao associar contato podia dar deadlock | P3 | Corrigido. Esse fluxo trava `FOR UPDATE` |
+| R4-711-04: a listagem geral filtra `DELETED` depois do `take: 200` (página menor) | P3 | Limite declarado: sem vazamento. Filtrar no SQL fica para a PR de paginação, se ela vier |
+| R4-711-05: contadores agregados de consultas do painel incluem ficha `DELETED` | P3 | Limite declarado: só números, sem identificador, como já acontece com ficha arquivada ou inativa. O texto do escopo foi corrigido |
+| R4-711-06: `compartilhar` responde 400 (sem acesso ao portal) antes da prova de carteira | P3, anterior à PR | PR independente depois (decisão de 2026-12-12) |
+
+Contrato para a futura transição para `DELETION_PENDING` (hoje nenhum código leva a ficha a esse estado): ela deve
+travar a ficha `FOR UPDATE`, como `solicitarEliminacaoDadosLgpd` já faz, para serializar com os locks deste lote.
 
 ## Estado
 

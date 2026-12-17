@@ -1715,6 +1715,83 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
     });
   });
 
+  it('R4-711-01: associar contato nao reatribui mensagem de outra ficha DELETED, DELETION_PENDING ou sem estado', async () => {
+    const whatsapp = (id: string, pacienteId: string | null) => ({
+      id, tenantId: 'tenant-1', pacienteId, payload: { origem: 'whatsapp', remetente: '5511900000000' }
+    });
+    const { servico, repositorios } = criarServico({
+      ...contexto('ACTIVE'),
+      mensagens: [
+        whatsapp('mensagem-livre', null),
+        whatsapp('mensagem-eliminada', 'paciente-eliminado'),
+        whatsapp('mensagem-pendente', 'paciente-pendente'),
+        whatsapp('mensagem-sem-estado', 'paciente-sem-estado'),
+        whatsapp('mensagem-ativa', 'paciente-ativo')
+      ],
+      pacientes: [
+        { id: 'paciente-eliminado', tenantId: 'tenant-1', statusCicloVida: 'DELETED' },
+        { id: 'paciente-pendente', tenantId: 'tenant-1', statusCicloVida: 'DELETION_PENDING' },
+        { id: 'paciente-sem-estado', tenantId: 'tenant-1' },
+        { id: 'paciente-ativo', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' }
+      ]
+    });
+
+    const resultado = await servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador);
+
+    expect(resultado.mensagensAtualizadas).toBe(2);
+    expect((repositorios.mensagem.save as jest.Mock).mock.calls[0][0].map((mensagem: { id: string }) => mensagem.id))
+      .toEqual(['mensagem-livre', 'mensagem-ativa']);
+    expect(repositorios.paciente.find).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+  });
+
+  it('R4-711-03: associar contato trava a ficha de destino para atualizar (FOR UPDATE)', async () => {
+    const { servico, repositorios } = criarServico(contexto('ACTIVE'));
+    await servico.associarContatoWhatsapp('tenant-1', associacao, usuarioColaborador);
+    expect(repositorios.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
+  });
+
+  describe('R4-711-02: repeticao do disparo manual com a mesma chave', () => {
+    const repeticao = { ...dadosEnvio, chaveIdempotencia: 'chave-sintetica-1' };
+    const existente = { id: 'mensagem-existente', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'pendente', payload: {} };
+
+    it('ficha DELETED: 404 sem devolver a mensagem', async () => {
+      const { servico, repositorios } = criarServico({ ...contexto('DELETED'), mensagem: existente });
+      await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
+      expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    });
+
+    it('ficha DELETION_PENDING: devolve a existente (e leitura), sem gravar', async () => {
+      const { servico, repositorios } = criarServico({ ...contexto('DELETION_PENDING'), mensagem: existente });
+      await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador))
+        .resolves.toEqual(expect.objectContaining({ id: 'mensagem-existente' }));
+      expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    });
+
+    it('chave de outra ficha: 404', async () => {
+      const { servico } = criarServico({ ...contexto('ACTIVE'), mensagem: { ...existente, pacienteId: 'paciente-outro' } });
+      await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('Professional fora da carteira: 404', async () => {
+      const { servico } = criarServico({
+        ...contexto('ACTIVE'),
+        paciente: { ...contexto('ACTIVE').paciente, profissionalResponsavelId: 'profissional-2' },
+        profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
+        mensagem: existente
+      });
+      await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioProfissional)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('ficha ativa na carteira: devolve a existente filtrando DELETED, sem lock', async () => {
+      const { servico, repositorios } = criarServico({ ...contexto('ACTIVE'), mensagem: existente });
+      await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador))
+        .resolves.toEqual(expect.objectContaining({ id: 'mensagem-existente' }));
+      expect(repositorios.paciente.findOne).toHaveBeenCalledWith({
+        where: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: Not('DELETED') }
+      });
+    });
+  });
+
   it('listagem geral: mensagem de ficha DELETED some; de DELETION_PENDING e sem paciente continuam', async () => {
     const { servico } = criarServico({
       mensagens: [
