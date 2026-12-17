@@ -353,3 +353,14 @@ checklist e no status, apontar os scripts para o pacote certo e rodar
 gate citado no template de PR precisa de um passo no CI ou de `SKIPPED` com
 motivo. Controle: passo "Validar documentacao canonica" no job `governanca`.
 Status do controle: automated.
+
+## 2026-12-17 — PR R4 mergeada só com revisão provisória
+
+Problema: a #712 (R4-711-06, ordem das checagens em `compartilhar` receitas) foi mergeada com CI verde, mas sem a
+revisão independente do Codex, que estava sem tokens. A única revisão era provisória (subagente do mesmo modelo), e o
+corpo da PR já a declarava não independente. A mudança é pequena e tem teste negativo, mas é R4 (authz e revelação de
+existência de ficha de outra carteira). Causa: a PR saiu do Draft com CI verde, e nada distingue "CI verde" de "pronta
+para merge" quando a revisão cruzada está pendente. Correção: revisão independente pós-merge do intervalo
+`bb4e0a1b..0b2f5903` junto da próxima rodada do Codex; achado vira PR nova, sem reverter às cegas. Como evitar: PR R4
+com revisão independente pendente fica em Draft mesmo com CI verde, e a mensagem de "pronta" ao proprietário diz
+"aguardando revisão independente". Controle: manual (Draft e aviso no corpo da PR). Status do controle: manual.
