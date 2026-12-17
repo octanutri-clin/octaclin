@@ -940,7 +940,7 @@ export function PainelComunicacoes() {
             </div>
             {formularioTemplate.canal === 'whatsapp' ? (
               <div className="space-y-1.5 md:col-span-2">
-                <Rotulo htmlFor="template-parametros">Parametros do corpo</Rotulo>
+                <Rotulo htmlFor="template-parametros">Parâmetros do corpo</Rotulo>
                 <Campo
                   id="template-parametros"
                   value={formularioTemplate.parametros}
