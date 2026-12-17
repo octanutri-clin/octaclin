@@ -37,9 +37,10 @@ export class ServicoCompartilhamentoReceitas {
         where: { tenantId, id: dados.pacienteId, arquivadoEm: IsNull() }, lock: { mode: 'pessimistic_write' }
       });
       if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-      if (!paciente.usuarioId) throw new BadRequestException('O paciente precisa ter acesso ao portal antes de receber receitas.');
       const profissionalId = usuario.papel === 'Professional' ? await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario) : undefined;
       if (usuario.papel !== 'SuperAdmin' && paciente.profissionalResponsavelId !== profissionalId) throw new NotFoundException('Paciente nao encontrado.');
+      // R4-711-06: so depois da prova de carteira, para o 400 nao revelar ficha de outra carteira.
+      if (!paciente.usuarioId) throw new BadRequestException('O paciente precisa ter acesso ao portal antes de receber receitas.');
       const preferencia = await gerenciador.getRepository(PreferenciaCompartilhamentoReceitaOrm).findOne({ where: { tenantId, pacienteId: paciente.id }, lock: { mode: 'pessimistic_read' } });
       for (const canal of dados.canais.filter((item): item is (typeof CANAIS_EXTERNOS)[number] => CANAIS_EXTERNOS.includes(item as (typeof CANAIS_EXTERNOS)[number]))) {
         if (!this.consentido(preferencia, canal)) throw new ForbiddenException(`O paciente nao autorizou avisos por ${canal}.`);
