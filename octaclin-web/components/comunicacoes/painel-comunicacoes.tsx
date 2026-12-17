@@ -161,20 +161,35 @@ function chaveReservadaTemplate(chave: string): string | undefined {
   return CHAVES_RESERVADAS_TEMPLATE.find((reservada) => reservada === raiz);
 }
 
-function chavesReservadasNoTemplate(textos: string[], parametros: string): string[] {
-  const encontradas = new Set<string>();
-  for (const texto of textos) {
-    for (const [, chave] of texto.matchAll(PADRAO_VARIAVEL_TEMPLATE)) {
-      const reservada = chaveReservadaTemplate(chave);
-      if (reservada) encontradas.add(reservada);
-    }
+type CampoTemplate = 'Assunto' | 'Corpo' | 'Parâmetros do corpo';
+type ChaveReservadaEncontrada = { chave: string; campos: CampoTemplate[] };
+
+function chavesReservadasNoTemplate(
+  textos: Array<{ campo: CampoTemplate; texto: string }>,
+  parametros: string
+): ChaveReservadaEncontrada[] {
+  const encontradas = new Map<string, Set<CampoTemplate>>();
+  const registrar = (chave: string, campo: CampoTemplate) => {
+    const reservada = chaveReservadaTemplate(chave);
+    if (!reservada) return;
+    const campos = encontradas.get(reservada) ?? new Set<CampoTemplate>();
+    campos.add(campo);
+    encontradas.set(reservada, campos);
+  };
+  for (const { campo, texto } of textos) {
+    for (const [, chave] of texto.matchAll(PADRAO_VARIAVEL_TEMPLATE)) registrar(chave, campo);
   }
   // Parâmetros do WhatsApp são nomes de chave separados por vírgula, sem chaves duplas.
-  for (const parametro of parametros.split(',')) {
-    const reservada = chaveReservadaTemplate(parametro.trim());
-    if (reservada) encontradas.add(reservada);
-  }
-  return CHAVES_RESERVADAS_TEMPLATE.filter((chave) => encontradas.has(chave));
+  for (const parametro of parametros.split(',')) registrar(parametro.trim(), 'Parâmetros do corpo');
+  const ordemCampos: CampoTemplate[] = ['Assunto', 'Parâmetros do corpo', 'Corpo'];
+  return CHAVES_RESERVADAS_TEMPLATE.filter((chave) => encontradas.has(chave)).map((chave) => ({
+    chave,
+    campos: ordemCampos.filter((campo) => encontradas.get(chave)?.has(campo))
+  }));
+}
+
+function campoTemReservada(encontradas: ChaveReservadaEncontrada[], campo: CampoTemplate): boolean {
+  return encontradas.some((item) => item.campos.includes(campo));
 }
 
 function visualizarTextoTemplate(texto: string): string {
@@ -441,9 +456,14 @@ export function PainelComunicacoes() {
   const [formularioCanal, setFormularioCanal] = useState<FormularioCanal>(canalInicial);
   const [formularioTemplate, setFormularioTemplate] = useState<FormularioTemplate>(templateInicial);
   const chavesReservadasEditor = chavesReservadasNoTemplate(
-    [formularioTemplate.canal === 'email' ? formularioTemplate.assunto : '', formularioTemplate.corpo],
+    [
+      ...(formularioTemplate.canal === 'email' ? [{ campo: 'Assunto' as const, texto: formularioTemplate.assunto }] : []),
+      { campo: 'Corpo' as const, texto: formularioTemplate.corpo }
+    ],
     formularioTemplate.canal === 'whatsapp' ? formularioTemplate.parametros : ''
   );
+  const avisoReservadasDo = (campo: CampoTemplate) =>
+    campoTemReservada(chavesReservadasEditor, campo) ? 'template-aviso-reservadas' : undefined;
   const [templateSelecionadoId, setTemplateSelecionadoId] = useState('');
   const [editandoTemplateId, setEditandoTemplateId] = useState<string | null>(null);
   const [formularioMensagem, setFormularioMensagem] = useState<FormularioMensagem>(mensagemInicial);
@@ -936,6 +956,7 @@ export function PainelComunicacoes() {
                 id="template-assunto"
                 value={formularioTemplate.assunto}
                 onChange={(evento) => setFormularioTemplate((atual) => ({ ...atual, assunto: evento.target.value }))}
+                aria-describedby={avisoReservadasDo('Assunto')}
               />
             </div>
             {formularioTemplate.canal === 'whatsapp' ? (
@@ -946,6 +967,7 @@ export function PainelComunicacoes() {
                   value={formularioTemplate.parametros}
                   onChange={(evento) => setFormularioTemplate((atual) => ({ ...atual, parametros: evento.target.value }))}
                   placeholder="nomePaciente, dataConsulta, horaConsulta"
+                  aria-describedby={avisoReservadasDo('Parâmetros do corpo')}
                 />
               </div>
             ) : null}
@@ -955,12 +977,12 @@ export function PainelComunicacoes() {
                 id="template-corpo"
                 value={formularioTemplate.corpo}
                 onChange={(evento) => setFormularioTemplate((atual) => ({ ...atual, corpo: evento.target.value }))}
-                aria-describedby={chavesReservadasEditor.length ? 'template-aviso-reservadas' : undefined}
+                aria-describedby={avisoReservadasDo('Corpo')}
                 required
               />
               {chavesReservadasEditor.length ? (
                 <p id="template-aviso-reservadas" role="status" className="rounded-md border border-linha bg-fundo px-3 py-2 text-sm text-tinta">
-                  Estas variáveis ficam vazias na mensagem enviada: {chavesReservadasEditor.map((chave) => `{{${chave}}}`).join(', ')}. O
+                  Estas variáveis ficam vazias na mensagem enviada: {chavesReservadasEditor.map(({ chave, campos }) => `{{${chave}}} (${campos.join(', ')})`).join('; ')}. O
                   sistema usa esses nomes para registrar o envio. Para uma referência sua, use {'{{referencia}}'}.
                 </p>
               ) : null}

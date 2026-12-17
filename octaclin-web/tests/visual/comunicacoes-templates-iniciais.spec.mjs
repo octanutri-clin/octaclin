@@ -103,3 +103,53 @@ test('editor avisa que variáveis reservadas ao registro de envio saem vazias', 
   await page.getByLabel('Corpo', { exact: true }).fill('Olá {{nome}}, referência {{referencia}}.');
   await expect(aviso).toHaveCount(0);
 });
+
+test('aviso de variáveis reservadas indica em qual campo cada uma está', async ({ page }) => {
+  await page.context().addCookies([
+    { name: 'octaclin_access_token', value: 'fake', domain: 'localhost', path: '/' },
+    { name: 'octaclin_refresh_token', value: 'fake', domain: 'localhost', path: '/' },
+    { name: 'octaclin_papel', value: 'Professional', domain: 'localhost', path: '/' },
+    { name: 'octaclin_destino_inicial', value: encodeURIComponent('/comunicacoes'), domain: 'localhost', path: '/' }
+  ]);
+  await page.route('**/api/auth/session', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+    autenticado: true, apiUrl: 'http://backend.test', tenantSlug: 'clinica-sintetica', email: 'operador@example.test',
+    expiraEm: '2026-12-31T10:00:00.000Z', papel: 'Professional',
+    permissoes: ['comunicacoes.mensagens.ler', 'comunicacoes.canais.gerenciar', 'comunicacoes.templates.gerenciar'],
+    destinoInicial: '/comunicacoes'
+  }) }));
+  await page.route('**/api/comunicacoes/canais', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/api/comunicacoes/mensagens', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/api/comunicacoes/portal-paciente**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"itens":[],"pagina":0,"temMais":false}' }));
+  await page.route('**/api/pacientes?**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"itens":[],"total":0}' }));
+  await page.route('**/api/profissionais?**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"itens":[],"total":0}' }));
+  await page.route('**/api/comunicacoes/templates', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+
+  await page.goto('/comunicacoes');
+  await page.getByRole('tab', { name: 'Configurações' }).click();
+
+  const aviso = page.getByRole('status').filter({ hasText: 'ficam vazias' });
+  const assunto = page.getByLabel('Assunto', { exact: true });
+  const corpo = page.getByLabel('Corpo', { exact: true });
+
+  // E-mail: a variável só no assunto aponta o Assunto, e o Corpo não é descrito pelo aviso.
+  await assunto.fill('Pedido {{idExterno}}');
+  await corpo.fill('Olá {{nome}}.');
+  await expect(aviso).toContainText('{{idExterno}} (Assunto)');
+  await expect(assunto).toHaveAttribute('aria-describedby', /template-aviso-reservadas/);
+  await expect(corpo).not.toHaveAttribute('aria-describedby', /template-aviso-reservadas/);
+
+  // A mesma variável em dois campos lista os dois.
+  await corpo.fill('Olá {{nome}}, pedido {{idExterno}}.');
+  await expect(aviso).toContainText('{{idExterno}} (Assunto, Corpo)');
+  await expect(corpo).toHaveAttribute('aria-describedby', /template-aviso-reservadas/);
+
+  // WhatsApp: o assunto não conta e o parâmetro reservado aponta o campo de parâmetros.
+  await page.locator('#template-canal').selectOption('whatsapp');
+  await corpo.fill('Olá {{nome}}.');
+  const parametros = page.getByLabel('Parametros do corpo', { exact: true });
+  await parametros.fill('nomePaciente, resultadoEnvio');
+  await expect(aviso).toContainText('{{resultadoEnvio}} (Parâmetros do corpo)');
+  await expect(aviso).not.toContainText('{{idExterno}}');
+  await expect(parametros).toHaveAttribute('aria-describedby', /template-aviso-reservadas/);
+  await expect(assunto).not.toHaveAttribute('aria-describedby', /template-aviso-reservadas/);
+});
