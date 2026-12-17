@@ -7,6 +7,7 @@ import {
   validarFontesDeVersao,
   validarVersoes,
 } from './validar-versao-pnpm.mjs';
+import { LOCKFILES, validarLockfileDocumentoUnico, validarLockfilesDocumentoUnico } from './validar-versao-pnpm.mjs';
 
 test('a versao esperada e exata, nao apenas major', () => {
   assert.match(VERSAO_PNPM_ESPERADA, /^\d+\.\d+\.\d+$/);
@@ -79,4 +80,18 @@ test('exige que toda fonte obrigatoria declare a versao', () => {
 
 test('as fontes reais do repositorio concordam com a versao esperada', () => {
   assert.match(validarFontesDeVersao(), /Versao do pnpm consistente/);
+});
+
+test('rejeita lockfile com mais de um documento YAML (pnpm 12 sem pmOnFail: ignore)', () => {
+  const doisDocumentos = "---\nlockfileVersion: '9.0'\n\nimporters:\n  .:\n    packageManagerDependencies: {}\n---\nlockfileVersion: '9.0'\n";
+  assert.throws(() => validarLockfileDocumentoUnico('pnpm-lock.yaml', doisDocumentos), /mais de um documento/);
+});
+
+test('aceita lockfile de documento unico', () => {
+  assert.doesNotThrow(() => validarLockfileDocumentoUnico('pnpm-lock.yaml', "lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n"));
+});
+
+test('os quatro lockfiles reais tem um unico documento, legivel por Trivy e Dependabot', () => {
+  assert.equal(LOCKFILES.length, 4);
+  assert.doesNotThrow(() => validarLockfilesDocumentoUnico());
 });

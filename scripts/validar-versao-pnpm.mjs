@@ -127,6 +127,41 @@ export function validarFontesDeVersao({ raiz = RAIZ, esperada = VERSAO_PNPM_ESPE
   return `Versao do pnpm consistente em ${total} declaracoes: ${esperada}.`;
 }
 
+// Lockfile de documento unico. O pnpm 12, quando `packageManager` fixa o pnpm
+// 12 ou mais novo, grava no inicio do pnpm-lock.yaml um documento YAML extra
+// (`packageManagerDependencies`). Trivy le so o primeiro documento e gera SBOM
+// e varredura vazios sem erro (aquasecurity/trivy#10859), e o grafo de
+// dependencias do GitHub passa a ver 0 dependencias, fechando alertas do
+// Dependabot como corrigidos (pnpm/pnpm#13805, dependabot-core#15904). O
+// `pmOnFail: ignore` em cada pnpm-workspace.yaml mantem o documento unico;
+// este gate impede que ele volte sem sinal.
+export const LOCKFILES = [
+  'pnpm-lock.yaml',
+  join('octaclin-backend', 'pnpm-lock.yaml'),
+  join('octaclin-web', 'pnpm-lock.yaml'),
+  join('octaclin-mobile', 'pnpm-lock.yaml'),
+];
+
+export function validarLockfileDocumentoUnico(origem, conteudo) {
+  const documentos = conteudo
+    .split(/^---[ \t]*$/m)
+    .filter((documento) => documento.trim().length > 0);
+  if (documentos.length > 1) {
+    falhar(
+      `${origem} tem mais de um documento YAML (${documentos.length}); Trivy e o grafo de dependencias do GitHub ` +
+        'leriam so o primeiro. Mantenha pmOnFail: ignore no pnpm-workspace.yaml e regenere o lockfile.'
+    );
+  }
+}
+
+export function validarLockfilesDocumentoUnico({ raiz = RAIZ } = {}) {
+  for (const lockfile of LOCKFILES) {
+    validarLockfileDocumentoUnico(lockfile, readFileSync(join(raiz, lockfile), 'utf8'));
+  }
+  return `${LOCKFILES.length} lockfiles com documento YAML unico.`;
+}
+
 if (process.argv[1] && process.argv[1].endsWith('validar-versao-pnpm.mjs')) {
   console.log(validarFontesDeVersao());
+  console.log(validarLockfilesDocumentoUnico());
 }

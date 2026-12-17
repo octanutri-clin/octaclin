@@ -22,16 +22,30 @@ declarada precisa de prova de que o package manager em uso realmente a aplica.
 | O que garante que nao divergem | `pnpm test:versao-pnpm` |
 
 O `packageManager` traz o hash de integridade (`+sha512.<hex>`), no formato
-canônico gerado por `corepack use pnpm@<versao>`. O pnpm e o
-Corepack trocam automaticamente para a versao declarada e verificam o hash, o
-que impede que um binario adulterado ou uma versao arbitraria do package manager
-entre num build sensivel. `corepack enable` sozinho nao e suficiente: os
-Dockerfiles usam `corepack prepare pnpm@<versao> --activate`.
+canônico gerado por `corepack use pnpm@<versao>`. O Corepack troca
+automaticamente para a versao declarada e verifica o hash, o que impede que um
+binario adulterado ou uma versao arbitraria do package manager entre num build
+sensivel. `corepack enable` sozinho nao e suficiente: os Dockerfiles usam
+`corepack prepare pnpm@<versao> --activate`, e o CI instala a versao exata por
+`pnpm/action-setup`.
 
-A partir do pnpm 12, cada `pnpm-lock.yaml` comeca com um documento YAML proprio
-(`packageManagerDependencies`) que fixa o pnpm com a integridade de cada binario
-por plataforma. Esse bloco e gerado pelo pnpm na instalacao e muda junto com a
-versao: ao atualizar o pnpm, versione os quatro lockfiles regenerados.
+**Lockfile de documento unico (`pmOnFail: ignore`).** Com `packageManager`
+fixando o pnpm 12 ou mais novo, o pnpm grava no inicio de cada `pnpm-lock.yaml`
+um documento YAML extra (`packageManagerDependencies`). Ferramentas que leem so
+o primeiro documento ficam cegas sem erro:
+
+- o Trivy gera SBOM e varredura vazios (aquasecurity/trivy#10859) -- na PR do
+  pnpm 12 o gate `validar-sbom` reprovou exatamente isso;
+- o grafo de dependencias do GitHub passa a contar 0 dependencias e os alertas
+  do Dependabot fecham como corrigidos (pnpm/pnpm#13805,
+  dependabot/dependabot-core#15904, ainda aberto).
+
+Por isso os quatro `pnpm-workspace.yaml` declaram `pmOnFail: ignore`, que mantem
+o documento unico. O custo e que o proprio pnpm deixa de trocar ou recusar a
+versao: quem roda um pnpm global sem Corepack nao e corrigido localmente. A
+versao exata continua imposta pelo Corepack, pelo CI e pelos Dockerfiles, e
+`pnpm test:versao-pnpm` reprova lockfile com mais de um documento. Rever quando
+Trivy e Dependabot lerem o formato de dois documentos.
 
 ### Como atualizar o pnpm
 
@@ -43,6 +57,8 @@ versao: ao atualizar o pnpm, versione os quatro lockfiles regenerados.
 6. Conferir, com o pnpm novo, se cada chave de `pnpm-workspace.yaml` continua reconhecida:
    o pnpm avisa em `[WARN] ... not recognized by this version of pnpm and were ignored`.
    Chave ignorada e controle desligado.
+7. Conferir que os quatro lockfiles continuam com um unico documento YAML
+   (`pnpm test:versao-pnpm`) e que o SBOM do CI lista backend, web e mobile.
 
 ---
 

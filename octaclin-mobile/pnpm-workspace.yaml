@@ -103,3 +103,11 @@ strictStorePkgContentCheck: true
 patchedDependencies:
   '@expo/config@57.0.9': patches/@expo__config@57.0.9.patch
   braces@3.0.3: patches/braces@3.0.3.patch
+
+# pnpm 12: sem isto o pnpm grava no inicio do pnpm-lock.yaml um documento YAML
+# extra com a propria versao, e Trivy e o grafo de dependencias do GitHub
+# (Dependabot) passam a ler 0 dependencias. A versao exata continua imposta
+# pelo Corepack (hash no packageManager), pelo CI e pelos Dockerfiles; o gate
+# test:versao-pnpm exige lockfile de documento unico. Ver
+# docs/governance/POLITICA_SUPPLY_CHAIN_DEPENDENCIAS.md, secao 1.
+pmOnFail: ignore
