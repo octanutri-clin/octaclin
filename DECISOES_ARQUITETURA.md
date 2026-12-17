@@ -271,7 +271,7 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   pendente (com excluidos, todo item com id; com `updatedMin` antigo demais, o
   calendario inteiro com o mesmo teto), que prova o acesso e cobre o id
   independentemente do marcador, e a reconciliacao de rollback a preserva
-  (R4-709-53/54/56/59/60/61/62/63). Consulta
+  (R4-709-53/54/56/59/60/61/62/63/64). Consulta
   legada (numero zero) ganha numero novo na correcao da adocao.
   O resumo e copiado no JSON legado (`notificacoes`/`payload`, sem numero) so
   para o codigo anterior em rollback; leitores usam somente a coluna quando ha

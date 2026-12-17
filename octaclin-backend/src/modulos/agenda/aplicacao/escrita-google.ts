@@ -248,14 +248,15 @@ function inicioValido(pendencia: ResultadoGoogleCalendar): string | undefined {
 }
 
 /**
- * R4-709-54/62: `envioIncertoEm` é o último POST incerto (só a espera de 10 min); `envioIncertoDesde` é o início da
- * cobertura da conferência, o primeiro POST incerto ainda pendente. Um novo POST incerto sobre uma pendência mantém o
- * início válido dela; sem pendência, o início é agora. Início desconhecido (pendência sem início válido, ou
- * conferência que falhou sem POST) é omitido: a conferência então não prova a ausência.
+ * R4-709-54/62/64: `envioIncertoEm` é o último POST incerto (só a espera de 10 min); `envioIncertoDesde` é o início
+ * da cobertura da conferência, o primeiro POST incerto ainda pendente. Um novo POST incerto sobre uma pendência mantém
+ * o início válido dela; pendência sem início válido (gravada antes da v16) o omite, e a conferência então não prova a
+ * ausência. Sem pendência, o início é agora: todo POST incerto anterior já foi conferido (inclusive na corrida em que
+ * uma conferência falha depois que outra encerrou a pendência, R4-709-64), e a margem de 1 h cobre um POST em voo.
  */
-function falhaIncerta(origem: 'novo' | 'desconhecida' | ResultadoGoogleCalendar): ResultadoGoogleCalendar {
+function falhaIncerta(origem: 'novo' | ResultadoGoogleCalendar): ResultadoGoogleCalendar {
   const agora = new Date().toISOString();
-  const inicio = origem === 'novo' ? agora : origem === 'desconhecida' ? undefined : inicioValido(origem);
+  const inicio = origem === 'novo' ? agora : inicioValido(origem);
   return {
     sincronizado: false,
     motivo: 'falha_google_calendar',
@@ -352,10 +353,11 @@ export async function registrarResultadoGoogle(
   const novoEnvioIncerto = semVinculoNoInicio && !resultado.sincronizado && Boolean(resultado.envioIncerto);
   // R4-709-53/54: a pendência (com o momento do envio) fica até uma conferência válida.
   if (pendencia && !novoEnvioIncerto && !encerraPendenciaIncerta(pendencia, resultado)) return false;
-  // R4-709-49: conferência (cancelamento) que falhou depois de sair, sem pendência gravada: vira pendência.
+  // R4-709-49/64: conferência (cancelamento) que falhou depois de sair, sem pendência gravada (outra a encerrou com
+  // prova): vira pendência, com o início da cobertura no registro.
   const google =
     !resultado.sincronizado && resultado.envioIncerto && !semVinculoNoInicio && !vinculoDaConsulta(consulta)
-      ? falhaIncerta('desconhecida')
+      ? falhaIncerta('novo')
       : resultado;
   if (!google.sincronizado && google.motivo === 'remarcacao_superada') {
     return semVinculoNoInicio ? registrarCriacaoPendente(gerenciador, tenantId, consulta, seq, seqResumo) : false;

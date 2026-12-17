@@ -5,6 +5,7 @@ import {
   ERRO_EVENTO_GOOGLE_INCERTO,
   ERRO_EVENTO_GOOGLE_PENDENTE,
   envioGoogleIncerto,
+  envioIncertoDesdeDaConsulta,
   JANELA_CONFERENCIA_ENVIO_INCERTO_MS,
   escritaGoogleVigente,
   eventoGoogleExcluido,
@@ -691,10 +692,21 @@ describe('escrita-google (R4-709 v4)', () => {
       }
     });
 
-    it('R4-709-62: conferência que falha sem pendência gravada não inventa o início do envio', async () => {
+    it('R4-709-64: conferência que falha depois que outra encerrou a pendência registra o início agora e tem saída', async () => {
+      // Corrida: C1 provou a ausência e encerrou a pendência; C2 (número maior) falhou depois. Todo POST incerto
+      // anterior já foi conferido, então a cobertura pode começar no registro (a margem de 1 h cobre POST em voo).
       const consulta = consultaSintetica({ status: 'cancelada', googleResumo: { ...ausente }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>);
       expect(await registrarResultadoGoogle(gerenciadorSobre(consulta), 'tenant-1', consulta, perdida, iniciarCancelamentoGoogle(consulta, '4'))).toBe(true);
-      expect(consulta.googleResumo).toEqual(incertaDesde(minutos(0), null));
+      expect(consulta.googleResumo).toEqual(incertaDesde(minutos(0)));
+      expect(envioIncertoDesdeDaConsulta(consulta)).toBe(minutos(0));
+      jest.setSystemTime(agora + 11 * 60_000);
+      const naoEncontrado = {
+        sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true,
+        naoEncontradoEm: new Date(agora + 11 * 60_000).toISOString()
+      } as ResultadoGoogleCalendar;
+      expect(await registrarResultadoGoogle(gerenciadorSobre(consulta), 'tenant-1', consulta, naoEncontrado, iniciarCancelamentoGoogle(consulta, '5'))).toBe(true);
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: ausente, googleResumoSeq: '5' }));
+      expect(envioGoogleIncerto(consulta)).toBe(false);
     });
   });
 

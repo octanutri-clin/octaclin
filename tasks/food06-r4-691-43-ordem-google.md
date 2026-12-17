@@ -78,9 +78,12 @@ Histórico desta PR:
   marcador, a de tudo que mudou no calendário desde 1 h antes do envio incerto (R4-709-60), e todo item precisa ter
   id (R4-709-61). Reprovada (R4-709-62: um segundo POST incerto renovava o momento e tirava o primeiro da listagem;
   R4-709-63: 410 `updatedMinTooLongAgo` deixava a pendência inconclusiva para sempre).
-- Esta versão (v16), dentro da mesma decisão: a listagem começa no primeiro POST incerto ainda pendente
+- v16, dentro da mesma decisão: a listagem começa no primeiro POST incerto ainda pendente
   (`envioIncertoDesde`), e o último POST só conta a espera de 10 minutos (R4-709-62); com `updatedMin` antigo demais,
-  a conferência lista o calendário inteiro com o mesmo teto (R4-709-63).
+  a conferência lista o calendário inteiro com o mesmo teto (R4-709-63). Revisão provisória (subagente Claude, não
+  independente, com o Codex sem cota): aprovada com R4-709-64 (P3: conferência que falhava depois de outra encerrar a
+  pendência gravava pendência sem início, sem saída numa consulta cancelada).
+- Esta versão (v17): essa conferência registra o início no próprio registro (R4-709-64).
 
 ## Fato
 
@@ -243,8 +246,10 @@ v10 (R4-709-42..48):
   cobertura (`envioIncertoDesde` do resumo), o primeiro POST incerto ainda pendente: um POST incerto posterior (por
   exemplo, a recuperação de um 409 que falha com 503) renova só `envioIncertoEm`, que conta a janela de 10 minutos, e
   mantém o início válido da pendência; sem pendência, o início é o próprio envio. Pendência sem início válido
-  (gravada pela v12–v15) ou conferência que falhou sem POST registram a pendência sem início, e a conferência dela fica
-  inconclusiva até um sucesso ou exclusão confirmada. Se a primeira página com `updatedMin` recebe 410 com o motivo
+  (gravada pela v12–v15) renova sem início, e a conferência dela fica inconclusiva até um sucesso ou exclusão
+  confirmada. Na v17 (R4-709-64), a conferência que falha sem pendência gravada (só acontece quando outra conferência
+  a encerrou com prova, numa corrida) registra a pendência com o início no próprio registro: todo POST incerto anterior
+  já foi conferido e a margem de 1 h cobre um POST em voo; assim a próxima conferência ainda pode provar a ausência. Se a primeira página com `updatedMin` recebe 410 com o motivo
   `updatedMinTooLongAgo` (R4-709-63), a conferência lista o calendário inteiro (sem `updatedMin`, com excluídos, mesmo
   teto de 8 páginas, instante da primeira página dessa listagem); 410 de outro motivo, ilegível, numa página seguinte
   ou também na listagem completa é inconclusivo. Sem o id na listagem
@@ -423,6 +428,9 @@ remove. Não há mais `escritaGoogle` no payload.
   Sem mudança de SQL. Mutações v16 (M160–M171): 10 mortas por falha de teste; M169 (sem a recusa de listagem vazia no
   chamador) e M170 (410 aceito também na listagem completa) são equivalentes uma a uma, porque são guardas redundantes
   do mesmo caso, e juntas são mortas pelo teste da listagem completa que também devolve 410.
+- v17 (R4-709-64, revisão provisória não independente): `escrita-google.spec.ts` (conferência que falha depois que
+  outra encerrou a pendência registra o início agora; 404 conferido 11 minutos depois encerra a pendência). RED com o
+  código da v16: 1 falha (Jest). Sem mudança de SQL. Mutação M172 (sem início nesse caminho): morta.
 
 ## Limites
 
@@ -465,7 +473,8 @@ remove. Não há mais `escritaGoogle` no payload.
   evento dentro da janela e que o relógio do servidor não está adiantado mais de 1 h em relação ao Google. Calendário
   com mais de 2000 alterações nesse intervalo fica inconclusivo (a pendência continua visível). Com `updatedMin` antigo
   demais para o Google (R4-709-63), a listagem completa tem o mesmo teto: calendário com mais de 2000 eventos fica
-  inconclusivo. Esse caso, a pendência sem início (gravada antes da v16) e a conferência inconclusiva repetida não têm
+  inconclusivo. Esse caso, a pendência sem início (gravada antes da v16, sem saída automática numa consulta cancelada cujo evento
+  não existe) e a conferência inconclusiva repetida não têm
   ainda um encaminhamento próprio para conferência manual na interface: a pendência continua visível como falha
   reprocessável, e a orientação explícita fica para a PR do aviso de divergência (mudança de UX, depende de aprovação
   do proprietário). Não há conferência automática agendada: dentro da janela a pendência continua visível
