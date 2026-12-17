@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
-import { EntityManager, In, IsNull, Like } from 'typeorm';
+import { EntityManager, In, IsNull, Like, Not } from 'typeorm';
+import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { registrarAuditoriaNaTransacao } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -34,12 +35,14 @@ export class ServicoCompartilhamentoReceitas {
       // Ordem: chave da intenção, paciente, preferências, receitas por UUID, shares.
       await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`receita-share-request:${tenantId}:${dados.chaveIdempotencia}`]);
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: { tenantId, id: dados.pacienteId, arquivadoEm: IsNull() }, lock: { mode: 'pessimistic_write' }
+        where: { tenantId, id: dados.pacienteId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') }, lock: { mode: 'pessimistic_write' }
       });
       if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
       if (!paciente.usuarioId) throw new BadRequestException('O paciente precisa ter acesso ao portal antes de receber receitas.');
       const profissionalId = usuario.papel === 'Professional' ? await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario) : undefined;
       if (usuario.papel !== 'SuperAdmin' && paciente.profissionalResponsavelId !== profissionalId) throw new NotFoundException('Paciente nao encontrado.');
+      // CV-02b lote 3: compartilhar é escrita; depois da prova de carteira, ficha em DELETION_PENDING recebe 409.
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
       const preferencia = await gerenciador.getRepository(PreferenciaCompartilhamentoReceitaOrm).findOne({ where: { tenantId, pacienteId: paciente.id }, lock: { mode: 'pessimistic_read' } });
       for (const canal of dados.canais.filter((item): item is (typeof CANAIS_EXTERNOS)[number] => CANAIS_EXTERNOS.includes(item as (typeof CANAIS_EXTERNOS)[number]))) {
         if (!this.consentido(preferencia, canal)) throw new ForbiddenException(`O paciente nao autorizou avisos por ${canal}.`);
@@ -143,7 +146,7 @@ export class ServicoCompartilhamentoReceitas {
   async obterConsentimentoParaEnvio(tenantId: string, usuario: UsuarioAutenticado, pacienteId: string) {
     this.garantirProfissional(usuario);
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { tenantId, id: pacienteId, arquivadoEm: IsNull() } });
+      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { tenantId, id: pacienteId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') } });
       if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
       const profissionalId = usuario.papel === 'Professional' ? await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario) : undefined;
       if (usuario.papel !== 'SuperAdmin' && paciente.profissionalResponsavelId !== profissionalId) throw new NotFoundException('Paciente nao encontrado.');
@@ -159,7 +162,7 @@ export class ServicoCompartilhamentoReceitas {
   async listarEnviosProfissional(tenantId: string, usuario: UsuarioAutenticado, pacienteId: string) {
     this.garantirProfissional(usuario);
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { tenantId, id: pacienteId, arquivadoEm: IsNull() } });
+      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { tenantId, id: pacienteId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') } });
       if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
       const profissionalId = usuario.papel === 'Professional' ? await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario) : undefined;
       if (usuario.papel !== 'SuperAdmin' && paciente.profissionalResponsavelId !== profissionalId) throw new NotFoundException('Paciente nao encontrado.');
@@ -310,7 +313,10 @@ export class ServicoCompartilhamentoReceitas {
       // como no envio, e reler o recurso após revalidar a carteira.
       const referencia = await repo.findOne({ where: { tenantId, id: shareId, status: In(['ativo', 'agendado']) as never }, select: { id: true, pacienteId: true } });
       if (!referencia) throw new NotFoundException('Compartilhamento nao encontrado.');
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { tenantId, id: referencia.pacienteId }, lock: { mode: 'pessimistic_write' } });
+      // CV-02b lote 3 (decisão de 2026-12-17): retirar reduz o tratamento e continua em DELETION_PENDING; DELETED, 404.
+      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+        where: { tenantId, id: referencia.pacienteId, statusCicloVida: Not('DELETED') }, lock: { mode: 'pessimistic_write' }
+      });
       const profissionalId = usuario.papel === 'Professional' ? await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario) : undefined;
       if (!paciente || (usuario.papel !== 'SuperAdmin' && paciente.profissionalResponsavelId !== profissionalId)) throw new NotFoundException('Compartilhamento nao encontrado.');
       const share = await repo.findOne({ where: { tenantId, id: shareId, pacienteId: paciente.id, status: In(['ativo', 'agendado']) as never }, lock: { mode: 'pessimistic_write' } });
