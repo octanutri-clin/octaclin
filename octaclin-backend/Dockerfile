@@ -22,7 +22,7 @@ RUN apk add --no-cache --upgrade zlib=1.4-r0 'libssl3>=3.5.9-r1' 'libcrypto3>=3.
 
 FROM base AS deps
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.29.1 --activate
+RUN corepack enable && corepack prepare pnpm@12.29.0 --activate
 # Sem glob: o lockfile e obrigatorio. `pnpm-lock.yaml*` deixava o build seguir
 # sem lockfile quando o arquivo faltava. pnpm-workspace.yaml carrega overrides de
 # seguranca, allowBuilds e demais politicas de supply chain do PR 49.
@@ -31,7 +31,7 @@ RUN pnpm install --frozen-lockfile
 
 FROM base AS build
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.29.1 --activate
+RUN corepack enable && corepack prepare pnpm@12.29.0 --activate
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN pnpm build
@@ -40,7 +40,7 @@ RUN pnpm build
 # final so recebe artefatos: sem corepack, sem pnpm, sem instalacao no runtime.
 FROM base AS deps-prod
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.29.1 --activate
+RUN corepack enable && corepack prepare pnpm@12.29.0 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --prod --frozen-lockfile
 

@@ -14,7 +14,7 @@ const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 // Fonte de verdade da versao. Ao atualizar o pnpm, altere aqui e nas fontes
 // abaixo; o gate falha enquanto qualquer uma delas discordar.
-export const VERSAO_PNPM_ESPERADA = '11.29.1';
+export const VERSAO_PNPM_ESPERADA = '12.29.0';
 
 export const FONTES_OBRIGATORIAS = [
   'package.json',

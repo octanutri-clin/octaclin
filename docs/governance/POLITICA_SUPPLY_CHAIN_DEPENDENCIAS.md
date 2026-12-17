@@ -16,7 +16,7 @@ declarada precisa de prova de que o package manager em uso realmente a aplica.
 
 | Pergunta | Resposta |
 | --- | --- |
-| Qual pnpm usar | `pnpm@11.29.1`, versao exata |
+| Qual pnpm usar | `pnpm@12.29.0`, versao exata |
 | Quem define a versao | O campo `packageManager` de cada `package.json` |
 | Onde mais ela aparece | `PNPM_VERSION` em `.github/workflows/ci.yml` e `corepack prepare` nos Dockerfiles |
 | O que garante que nao divergem | `pnpm test:versao-pnpm` |
@@ -27,6 +27,11 @@ Corepack trocam automaticamente para a versao declarada e verificam o hash, o
 que impede que um binario adulterado ou uma versao arbitraria do package manager
 entre num build sensivel. `corepack enable` sozinho nao e suficiente: os
 Dockerfiles usam `corepack prepare pnpm@<versao> --activate`.
+
+A partir do pnpm 12, cada `pnpm-lock.yaml` comeca com um documento YAML proprio
+(`packageManagerDependencies`) que fixa o pnpm com a integridade de cada binario
+por plataforma. Esse bloco e gerado pelo pnpm na instalacao e muda junto com a
+versao: ao atualizar o pnpm, versione os quatro lockfiles regenerados.
 
 ### Como atualizar o pnpm
 
