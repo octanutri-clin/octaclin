@@ -8,6 +8,9 @@ packages:
 # bloco. O conjunto anterior deste arquivo cobria apenas postcss e sharp,
 # enquanto o lockfile era governado pelo conjunto completo do package.json.
 overrides:
+  # GHSA-rfgr-cjwv-66j6 (moderate, 2026-11-02): semver corrigido em 7.8.6 e 6.3.2.
+  'semver@>=7.0.0 <7.8.6': 7.8.6
+  'semver@>=6.0.0 <6.3.2': 6.3.2
   brace-expansion@1: 1.1.21
   brace-expansion@5: 5.0.12
   # Seguranca (2026-12-01), cadeia eslint-config-next (so lint): minimatch
@@ -62,7 +65,6 @@ trustPolicy: no-downgrade
 # Excecoes datadas e com owner no ledger de supply chain.
 trustPolicyExclude:
   - eslint-import-resolver-typescript@3.10.1
-  - semver@6.3.1
 
 blockExoticSubdeps: true
 
