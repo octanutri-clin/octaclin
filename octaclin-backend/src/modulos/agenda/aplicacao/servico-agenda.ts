@@ -63,7 +63,7 @@ import {
   alocarSeqEscritaGoogle,
   decidirEscritaGoogle,
   envioGoogleIncerto,
-  envioIncertoEmDaConsulta,
+  envioIncertoDesdeDaConsulta,
   eventoGoogleExcluido,
   gravarVinculoGoogle,
   EscritaGoogle,
@@ -872,7 +872,7 @@ export class ServicoAgenda {
           // R4-709-49: um POST sem resposta pode ter criado o evento: confere o id da consulta e apaga o ativo.
           ? await this.googleCalendar.cancelarEventoDaConsultaSemVinculo({
               consultaId: consulta.id,
-              envioIncertoEm: envioIncertoEmDaConsulta(consulta),
+              envioIncertoDesde: envioIncertoDesdeDaConsulta(consulta),
               credenciais,
               decidirAvisoNoEnvio: async () => ((await podeDespachar()) ? 'notificar' : 'abortar')
             })
@@ -1378,7 +1378,7 @@ export class ServicoAgenda {
         // R4-709-49: um POST anterior sem resposta pode ter criado o evento: confere o id da consulta e apaga o ativo.
         ? await this.googleCalendar.cancelarEventoDaConsultaSemVinculo({
             consultaId: consulta.id,
-            envioIncertoEm: envioIncertoEmDaConsulta(consulta),
+            envioIncertoDesde: envioIncertoDesdeDaConsulta(consulta),
             credenciais,
             decidirAvisoNoEnvio
           })

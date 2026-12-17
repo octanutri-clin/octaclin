@@ -108,6 +108,11 @@ export type ResultadoGoogleCalendar =
       naoEncontradoEm?: string;
       /** R4-709-54: momento (relógio do servidor) do último POST cuja resposta se perdeu; gravado no resumo da pendência. */
       envioIncertoEm?: string;
+      /**
+       * R4-709-62: início (relógio do servidor) do primeiro POST incerto ainda pendente; mantido nas renovações. Limita a
+       * listagem da conferência. Ausente quando desconhecido (a conferência então não prova a ausência).
+       */
+      envioIncertoDesde?: string;
     };
 
 export interface EventoGoogleAlterado {
@@ -177,12 +182,25 @@ function textoEnv(valor: unknown): string | undefined {
   return typeof valor === 'string' && valor.trim() ? valor.trim() : undefined;
 }
 
-/** R4-709-05: corpo que não é JSON não chega à mensagem de erro (o SyntaxError carrega uma amostra dele). */
 /** R4-709-60: a listagem que prova a ausência começa 1 h antes do envio incerto (relógios e envio em andamento). */
 const MARGEM_LISTAGEM_ENVIO_INCERTO_MS = 60 * 60 * 1000;
 /** R4-709-60: teto de páginas (250 eventos cada) da listagem; acima disso a conferência é inconclusiva. */
 const MAX_PAGINAS_LISTAGEM_ENVIO_INCERTO = 8;
 
+/**
+ * R4-709-63: 410 da listagem com `updatedMin` antigo demais. Só o motivo documentado pelo Google (`updatedMinTooLongAgo`
+ * em `error.errors[].reason`) autoriza repetir a listagem sem `updatedMin`; corpo ilegível ou outro motivo, não.
+ */
+async function updatedMinAntigoDemais(resposta: Response): Promise<boolean> {
+  const corpo = (await lerJsonSemConteudoRemoto(resposta)) as { error?: { errors?: unknown } | null } | undefined;
+  const erros = corpo && typeof corpo === 'object' ? corpo.error?.errors : undefined;
+  return (
+    Array.isArray(erros) &&
+    erros.some((erro) => Boolean(erro) && typeof erro === 'object' && (erro as { reason?: unknown }).reason === 'updatedMinTooLongAgo')
+  );
+}
+
+/** R4-709-05: corpo que não é JSON não chega à mensagem de erro (o SyntaxError carrega uma amostra dele). */
 async function lerJsonSemConteudoRemoto(resposta: Response): Promise<unknown> {
   try {
     return await resposta.json();
@@ -275,8 +293,11 @@ export class ServicoGoogleCalendar {
    */
   async cancelarEventoDaConsultaSemVinculo(entrada: {
     consultaId: string;
-    /** R4-709-60: momento (relógio do servidor) do último POST incerto; limita a listagem que prova a ausência. */
-    envioIncertoEm?: string;
+    /**
+     * R4-709-60/62: início (relógio do servidor) do primeiro POST incerto ainda pendente; limita a listagem que prova a
+     * ausência. Não é o último envio: um POST incerto posterior não pode tirar o primeiro da cobertura.
+     */
+    envioIncertoDesde?: string;
     credenciais?: CredenciaisGoogleCalendar;
     decidirAvisoNoEnvio?: CancelarEventoGoogleEntrada['decidirAvisoNoEnvio'];
   }): Promise<ResultadoGoogleCalendar> {
@@ -300,14 +321,18 @@ export class ServicoGoogleCalendar {
         // antes do envio incerto (updatedMin, com excluídos). Um evento criado depois desse instante tem `updated`
         // posterior a ele. Sem o momento do envio, listagem não-ok, ilegível, com item sem id, ou maior que o teto de
         // páginas, a conferência é inconclusiva.
-        const desde = Date.parse(String(entrada.envioIncertoEm ?? ''));
+        const desde = Date.parse(String(entrada.envioIncertoDesde ?? ''));
         if (!Number.isFinite(desde)) throw new InternalServerErrorException('Momento do envio ausente ao conferir evento Google Calendar.');
-        const listado = await this.listarAlteradosDesde(
-          configuracao.calendarId,
-          accessToken,
-          new Date(desde - MARGEM_LISTAGEM_ENVIO_INCERTO_MS).toISOString(),
-          eventId
-        );
+        // R4-709-63: updatedMin antigo demais para o Google (410 updatedMinTooLongAgo na primeira página) → a mesma
+        // observação sobre o calendário inteiro (com excluídos), no mesmo teto de páginas.
+        const listado =
+          (await this.listarAlteradosDesde(
+            configuracao.calendarId,
+            accessToken,
+            new Date(desde - MARGEM_LISTAGEM_ENVIO_INCERTO_MS).toISOString(),
+            eventId
+          )) ?? (await this.listarAlteradosDesde(configuracao.calendarId, accessToken, undefined, eventId));
+        if (!listado) throw new InternalServerErrorException('Listagem inconclusiva ao conferir evento Google Calendar.');
         if (!listado.evento) return { ...nadaAApagar, eventoNaoEncontrado: true, naoEncontradoEm: listado.observadoEm };
         evento = listado.evento;
       } else {
@@ -344,23 +369,29 @@ export class ServicoGoogleCalendar {
    * R4-709-60/61: lista, página a página, os eventos do calendário alterados desde `updatedMin` (com excluídos) e
    * procura o id. Toda página precisa ser legível, com `items` em lista e cada item com id; `observadoEm` é o instante
    * da primeira página (o mais conservador para a janela do registrador). Lança erro quando a listagem é inconclusiva.
+   * R4-709-63: sem `updatedMin`, lista o calendário inteiro. Devolve `undefined` só quando a primeira página com
+   * `updatedMin` recebe 410 com o motivo `updatedMinTooLongAgo` (o chamador repete sem `updatedMin`); qualquer outro
+   * 410, corpo ilegível, ou 410 numa página seguinte ou na listagem completa é inconclusivo.
    */
   private async listarAlteradosDesde(
     calendarId: string,
     accessToken: string,
-    updatedMin: string,
+    updatedMin: string | undefined,
     eventId: string
-  ): Promise<{ evento?: EventoGoogleBruto; observadoEm: string }> {
+  ): Promise<{ evento?: EventoGoogleBruto; observadoEm: string } | undefined> {
     let observadoEm: string | undefined;
     let pageToken: string | undefined;
     for (let pagina = 0; pagina < MAX_PAGINAS_LISTAGEM_ENVIO_INCERTO; pagina += 1) {
-      const parametros = new URLSearchParams({ updatedMin, showDeleted: 'true', maxResults: '250' });
+      const parametros = new URLSearchParams(updatedMin ? { updatedMin } : {});
+      parametros.set('showDeleted', 'true');
+      parametros.set('maxResults', '250');
       if (pageToken) parametros.set('pageToken', pageToken);
       const resposta = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?${parametros.toString()}`,
         { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
       );
       observadoEm ??= new Date(Date.now()).toISOString();
+      if (resposta.status === 410 && updatedMin && pagina === 0 && (await updatedMinAntigoDemais(resposta))) return undefined;
       if (!resposta.ok) throw new InternalServerErrorException(`Calendario nao confirmado ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
       const corpo = (await lerJsonSemConteudoRemoto(resposta)) as RespostaListaEventosGoogle | undefined;
       const itens = corpo && typeof corpo === 'object' && Array.isArray(corpo.items) ? (corpo.items as unknown[]) : undefined;

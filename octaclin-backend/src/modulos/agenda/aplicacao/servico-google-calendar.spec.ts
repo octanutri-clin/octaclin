@@ -297,7 +297,7 @@ describe('ServicoGoogleCalendar', () => {
     const lista = (corpo: unknown) => ({ ok: true, status: 200, json: jest.fn(async () => corpo) });
     const outro = { id: 'octaclinoutroid', status: 'confirmed' };
     const conferir = (extra: Record<string, unknown> = {}) =>
-      new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', envioIncertoEm: desde, ...extra });
+      new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', envioIncertoDesde: desde, ...extra });
 
     it('R4-709-54/58/60: 404 e listagem completa desde o envio sem o id → "ausente" conferido, com o instante da listagem', async () => {
       configurar();
@@ -442,13 +442,106 @@ describe('ServicoGoogleCalendar', () => {
 
     it.each([
       ['sem o momento do envio', {}],
-      ['com o momento do envio inválido', { envioIncertoEm: 'ontem' }]
+      ['com o momento do envio inválido', { envioIncertoDesde: 'ontem' }],
+      ['só com o último envio (sem o início da cobertura)', { envioIncertoEm: desde }]
     ])('R4-709-60: 404 %s → inconclusivo sem listar, sem DELETE', async (_caso, extra) => {
       configurar();
       (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 });
       const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', ...extra });
       expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
       expect((fetch as jest.Mock).mock.calls).toHaveLength(2);
+    });
+
+    // R4-709-63: updatedMin antigo demais (o Google responde 410 updatedMinTooLongAgo) → listagem completa do mesmo
+    // calendário, com excluídos, com o mesmo teto de páginas. Qualquer outro 410 é inconclusivo.
+    const urlCompleta = (calendario = 'primary') => `/calendars/${calendario}/events?showDeleted=true&maxResults=250`;
+    const updatedMinAntigo = {
+      ok: false,
+      status: 410,
+      json: jest.fn(async () => ({ error: { code: 410, errors: [{ domain: 'calendar', reason: 'updatedMinTooLongAgo', location: 'updatedMin' }] } }))
+    };
+
+    it('R4-709-63: updatedMin antigo demais (410 updatedMinTooLongAgo) → listagem completa do calendário; sem o id → ausente', async () => {
+      configurar();
+      const instante = '2026-12-16T12:15:00.000Z';
+      const agoraReal = Date.now;
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante) - 3_000; return updatedMinAntigo; })
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante); return lista({ items: [outro] }); });
+      try {
+        const resultado = await conferir();
+        expect(resultado).toEqual(expect.objectContaining({ eventoNaoEncontrado: true, naoEncontradoEm: instante }));
+      } finally {
+        Date.now = agoraReal;
+      }
+      const url = (fetch as jest.Mock).mock.calls[3][0] as string;
+      expect(url).toContain(urlCompleta());
+      expect(url).not.toContain('updatedMin');
+    });
+
+    it('R4-709-63: na listagem completa, o id ativo da consulta → DELETE', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(updatedMinAntigo)
+        .mockResolvedValueOnce(lista({ items: [outro], nextPageToken: 'pagina-2' }))
+        .mockResolvedValueOnce(lista({ items: [ativo] }))
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 204 });
+      const resultado = await conferir({ decidirAvisoNoEnvio: async () => 'notificar' });
+      expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId });
+      expect((fetch as jest.Mock).mock.calls[4][0]).toContain(`${urlCompleta()}&pageToken=pagina-2`);
+      expect(metodos()[6]).toBe('DELETE');
+    });
+
+    it.each([
+      ['410 de outro motivo', { ok: false, status: 410, json: jest.fn(async () => ({ error: { code: 410, errors: [{ reason: 'fullSyncRequired' }] } })) }],
+      ['410 ilegível', { ok: false, status: 410, json: jest.fn(async () => { throw new SyntaxError('x'); }) }],
+      ['410 sem corpo', { ok: false, status: 410 }]
+    ])('R4-709-63: %s na listagem → inconclusivo, sem listagem completa', async (_caso, resposta) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(resposta);
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(3);
+    });
+
+    it('R4-709-63: 410 updatedMinTooLongAgo numa página seguinte → inconclusivo, sem recomeçar', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [outro], nextPageToken: 'pagina-2' }))
+        .mockResolvedValueOnce(updatedMinAntigo)
+        .mockResolvedValueOnce(lista({ items: [] }));
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(4);
+    });
+
+    it('R4-709-63: listagem completa maior que o teto, ou que também devolve 410 → inconclusivo', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(updatedMinAntigo);
+      for (let i = 0; i < 8; i += 1) (fetch as jest.Mock).mockResolvedValueOnce(lista({ items: [outro], nextPageToken: `p${i + 2}` }));
+      const longa = await conferir();
+      expect(longa).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect(longa).not.toHaveProperty('eventoNaoEncontrado');
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(11);
+      (fetch as jest.Mock).mockReset();
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(updatedMinAntigo)
+        .mockResolvedValueOnce(updatedMinAntigo)
+        .mockResolvedValueOnce(lista({ items: [] }));
+      const repetida = await conferir();
+      expect(repetida).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(4);
     });
 
     it.each([

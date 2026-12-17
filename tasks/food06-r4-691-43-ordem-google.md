@@ -74,9 +74,13 @@ Histórico desta PR:
 - v14, dentro da mesma decisão: depois do 404, a decisão usa uma observação nova do próprio evento, a
   listagem do mesmo calendário filtrada pelo marcador da consulta, com excluídos e completa (R4-709-59). Reprovada
   (R4-709-60: o filtro depende do valor atual do marcador; R4-709-61: item sem id aceito).
-- Esta versão (v15), dentro da mesma decisão: a ausência só vale numa listagem que cubra o id independentemente do
+- v15, dentro da mesma decisão: a ausência só vale numa listagem que cubra o id independentemente do
   marcador, a de tudo que mudou no calendário desde 1 h antes do envio incerto (R4-709-60), e todo item precisa ter
-  id (R4-709-61).
+  id (R4-709-61). Reprovada (R4-709-62: um segundo POST incerto renovava o momento e tirava o primeiro da listagem;
+  R4-709-63: 410 `updatedMinTooLongAgo` deixava a pendência inconclusiva para sempre).
+- Esta versão (v16), dentro da mesma decisão: a listagem começa no primeiro POST incerto ainda pendente
+  (`envioIncertoDesde`), e o último POST só conta a espera de 10 minutos (R4-709-62); com `updatedMin` antigo demais,
+  a conferência lista o calendário inteiro com o mesmo teto (R4-709-63).
 
 ## Fato
 
@@ -235,7 +239,15 @@ v10 (R4-709-42..48):
   removida ou trocada por fora sem excluir o evento. A listagem passa a ser a de tudo que mudou no mesmo calendário
   desde 1 h antes do envio incerto (`updatedMin`, `showDeleted=true`, `maxResults=250`, seguindo `pageToken` até 8
   páginas): um evento criado depois desse instante tem `updated` posterior, com ou sem marcador. A conferência recebe o
-  momento do envio (`envioIncertoEm` do resumo); sem ele, ou inválido, é inconclusiva sem listar. Sem o id na listagem
+  momento do envio; sem ele, ou inválido, é inconclusiva sem listar. Na v16 (R4-709-62) esse momento é o início da
+  cobertura (`envioIncertoDesde` do resumo), o primeiro POST incerto ainda pendente: um POST incerto posterior (por
+  exemplo, a recuperação de um 409 que falha com 503) renova só `envioIncertoEm`, que conta a janela de 10 minutos, e
+  mantém o início válido da pendência; sem pendência, o início é o próprio envio. Pendência sem início válido
+  (gravada pela v12–v15) ou conferência que falhou sem POST registram a pendência sem início, e a conferência dela fica
+  inconclusiva até um sucesso ou exclusão confirmada. Se a primeira página com `updatedMin` recebe 410 com o motivo
+  `updatedMinTooLongAgo` (R4-709-63), a conferência lista o calendário inteiro (sem `updatedMin`, com excluídos, mesmo
+  teto de 8 páginas, instante da primeira página dessa listagem); 410 de outro motivo, ilegível, numa página seguinte
+  ou também na listagem completa é inconclusivo. Sem o id na listagem
   completa → ausente, com o instante da primeira página; com ele excluído → nada a apagar; com ele ativo sem marcador
   ou com marcador de outra consulta → falha sem DELETE que preserva a pendência; ativo da consulta → as mesmas guardas
   de ficha antes do DELETE. Página que não seja sucesso, corpo ilegível, `items` ausente ou fora de lista, item sem id
@@ -400,6 +412,17 @@ remove. Não há mais `escritaGoogle` no payload.
   falhas (Jest). Sem mudança de SQL. Mutações v15 (M140–M153): 13 mortas por falha de teste (M145 depois do teste do
   token vazio seguido de página válida); M142 (sem conferir o momento do envio) é equivalente, porque a data inválida
   lança erro antes de listar e a conferência fica inconclusiva do mesmo modo.
+- v16 (R4-709-62/63): `escrita-google.spec.ts` (novo envio incerto grava início e momento iguais; renovação mantém o
+  início de 120 min e troca só o momento; pendência sem início ou com início inválido renova sem início; conferência
+  que falha sem pendência não inventa o início), `servico-agenda.spec.ts` (dois POSTs incertos: o cancelamento confere
+  com o início do primeiro), `servico-operacoes.spec.ts` (a Central passa o início), `servico-google-calendar.spec.ts`
+  (410 `updatedMinTooLongAgo` → listagem completa sem `updatedMin`, ausente com o instante dela; id ativo na listagem
+  completa → DELETE; 410 de outro motivo, ilegível ou sem corpo → inconclusivo sem listagem completa; 410 numa página
+  seguinte → inconclusivo; listagem completa acima do teto ou que também devolve 410 → inconclusivo; só com o último
+  envio → inconclusivo sem listar). RED com o código da v15 (com os campos renomeados para compilar): 16 falhas (Jest).
+  Sem mudança de SQL. Mutações v16 (M160–M171): 10 mortas por falha de teste; M169 (sem a recusa de listagem vazia no
+  chamador) e M170 (410 aceito também na listagem completa) são equivalentes uma a uma, porque são guardas redundantes
+  do mesmo caso, e juntas são mortas pelo teste da listagem completa que também devolve 410.
 
 ## Limites
 
@@ -440,7 +463,12 @@ remove. Não há mais `escritaGoogle` no payload.
   envio local desiste em 15 s). A listagem (R4-709-58/59/60) só acontece depois de um 404 de conferência e lê até 8
   páginas de 250 eventos alterados desde 1 h antes do envio. Supõe que o `updated` do Google reflete a criação do
   evento dentro da janela e que o relógio do servidor não está adiantado mais de 1 h em relação ao Google. Calendário
-  com mais de 2000 alterações nesse intervalo fica inconclusivo (a pendência continua visível). Não há conferência automática agendada: dentro da janela a pendência continua visível
+  com mais de 2000 alterações nesse intervalo fica inconclusivo (a pendência continua visível). Com `updatedMin` antigo
+  demais para o Google (R4-709-63), a listagem completa tem o mesmo teto: calendário com mais de 2000 eventos fica
+  inconclusivo. Esse caso, a pendência sem início (gravada antes da v16) e a conferência inconclusiva repetida não têm
+  ainda um encaminhamento próprio para conferência manual na interface: a pendência continua visível como falha
+  reprocessável, e a orientação explícita fica para a PR do aviso de divergência (mudança de UX, depende de aprovação
+  do proprietário). Não há conferência automática agendada: dentro da janela a pendência continua visível
   na Agenda e na Central, e a próxima tentativa confere de novo.
 - O suporte a `If-Match`/412 em `events.patch` foi conferido na documentação do Google Calendar (guias "Get
   specific versions of resources", "Errors: 412" e "Performance: patch"); não há prova contra o Google real neste

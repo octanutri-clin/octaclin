@@ -242,12 +242,26 @@ const FALHA_DESATUALIZADO: ResultadoGoogleCalendar = {
  */
 export const JANELA_CONFERENCIA_ENVIO_INCERTO_MS = 10 * 60_000;
 
-function falhaIncerta(): ResultadoGoogleCalendar {
+function inicioValido(pendencia: ResultadoGoogleCalendar): string | undefined {
+  const inicio = (pendencia as { envioIncertoDesde?: unknown }).envioIncertoDesde;
+  return typeof inicio === 'string' && Number.isFinite(Date.parse(inicio)) ? inicio : undefined;
+}
+
+/**
+ * R4-709-54/62: `envioIncertoEm` é o último POST incerto (só a espera de 10 min); `envioIncertoDesde` é o início da
+ * cobertura da conferência, o primeiro POST incerto ainda pendente. Um novo POST incerto sobre uma pendência mantém o
+ * início válido dela; sem pendência, o início é agora. Início desconhecido (pendência sem início válido, ou
+ * conferência que falhou sem POST) é omitido: a conferência então não prova a ausência.
+ */
+function falhaIncerta(origem: 'novo' | 'desconhecida' | ResultadoGoogleCalendar): ResultadoGoogleCalendar {
+  const agora = new Date().toISOString();
+  const inicio = origem === 'novo' ? agora : origem === 'desconhecida' ? undefined : inicioValido(origem);
   return {
     sincronizado: false,
     motivo: 'falha_google_calendar',
     erro: ERRO_EVENTO_GOOGLE_INCERTO,
-    envioIncertoEm: new Date().toISOString()
+    envioIncertoEm: agora,
+    ...(inicio ? { envioIncertoDesde: inicio } : {})
   };
 }
 
@@ -341,7 +355,7 @@ export async function registrarResultadoGoogle(
   // R4-709-49: conferência (cancelamento) que falhou depois de sair, sem pendência gravada: vira pendência.
   const google =
     !resultado.sincronizado && resultado.envioIncerto && !semVinculoNoInicio && !vinculoDaConsulta(consulta)
-      ? falhaIncerta()
+      ? falhaIncerta('desconhecida')
       : resultado;
   if (!google.sincronizado && google.motivo === 'remarcacao_superada') {
     return semVinculoNoInicio ? registrarCriacaoPendente(gerenciador, tenantId, consulta, seq, seqResumo) : false;
@@ -354,7 +368,9 @@ export async function registrarResultadoGoogle(
   if (semVinculoNoInicio && !google.sincronizado && google.envioIncerto) {
     // R4-709-49: o POST saiu e a resposta se perdeu; o evento de id determinístico pode existir, qualquer que seja o
     // horário ou a situação atual (inclusive cancelada). A pendência reprocessável vai para o maior número conhecido.
-    await gravarResumo(gerenciador, tenantId, consulta, falhaIncerta(), seq > seqResumo ? seq : seqResumo);
+    // R4-709-62: renovação mantém o início da cobertura da pendência existente.
+    const renovada = falhaIncerta(pendencia ?? 'novo');
+    await gravarResumo(gerenciador, tenantId, consulta, renovada, seq > seqResumo ? seq : seqResumo);
     return true;
   }
   if (
@@ -450,11 +466,14 @@ export function eventoGoogleExcluido(consulta: AgendaConsultaOrm): boolean {
 }
 
 /** R4-709-49: consulta sem vínculo com a pendência de um POST cuja resposta se perdeu. */
-/** R4-709-60: momento do último POST incerto da consulta, para a conferência limitar a listagem do calendário. */
-export function envioIncertoEmDaConsulta(consulta: AgendaConsultaOrm): string | undefined {
+/**
+ * R4-709-60/62: início do primeiro POST incerto ainda pendente, para a conferência limitar a listagem do calendário.
+ * Não é o último envio: um POST incerto posterior não pode tirar o primeiro da cobertura.
+ */
+export function envioIncertoDesdeDaConsulta(consulta: AgendaConsultaOrm): string | undefined {
   if (!envioGoogleIncerto(consulta)) return undefined;
-  const momento = (resumoGoogleDaConsulta(consulta) as { envioIncertoEm?: unknown } | undefined)?.envioIncertoEm;
-  return typeof momento === 'string' ? momento : undefined;
+  const inicio = (resumoGoogleDaConsulta(consulta) as { envioIncertoDesde?: unknown } | undefined)?.envioIncertoDesde;
+  return typeof inicio === 'string' ? inicio : undefined;
 }
 
 export function envioGoogleIncerto(consulta: AgendaConsultaOrm): boolean {

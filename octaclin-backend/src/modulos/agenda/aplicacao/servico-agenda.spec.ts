@@ -1442,7 +1442,13 @@ describe('ServicoAgenda', () => {
         });
 
         describe('R4-709-49: POST enviado com resposta perdida e consulta cancelada no meio', () => {
-          const incerta = { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: expect.any(String) };
+          const incerta = {
+            sincronizado: false,
+            motivo: 'falha_google_calendar',
+            erro: ERRO_EVENTO_GOOGLE_INCERTO,
+            envioIncertoEm: expect.any(String),
+            envioIncertoDesde: expect.any(String)
+          };
           const respostaPerdida = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true };
 
           it('a consulta cancelada fica com pendência reprocessável (não "ausente")', async () => {
@@ -1469,7 +1475,7 @@ describe('ServicoAgenda', () => {
             montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(sucesso('a'));
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledWith(
-              expect.objectContaining({ consultaId: 'consulta-1', envioIncertoEm: expect.any(String) })
+              expect.objectContaining({ consultaId: 'consulta-1', envioIncertoDesde: expect.any(String) })
             );
             expect(montado.googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
             expect(estadoBanco(montado)).toEqual(expect.objectContaining({ status: 'cancelada', googleEventId: 'event-1' }));
@@ -1513,14 +1519,32 @@ describe('ServicoAgenda', () => {
             expect(montado.googleCalendar.criarEvento).toHaveBeenCalledTimes(2);
             expect(resumo(montado)).toEqual(incerta);
             montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(sucesso('a'));
-            const momentoDoEnvio = (resumo(montado) as { envioIncertoEm?: string }).envioIncertoEm;
+            const momentoDoEnvio = (resumo(montado) as { envioIncertoDesde?: string }).envioIncertoDesde;
             await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
             expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledTimes(1);
             // R4-709-60: a conferência recebe o momento do envio incerto para limitar a listagem do calendário.
             expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledWith(
-              expect.objectContaining({ consultaId: 'consulta-1', envioIncertoEm: momentoDoEnvio })
+              expect.objectContaining({ consultaId: 'consulta-1', envioIncertoDesde: momentoDoEnvio })
             );
             expect(estadoBanco(montado)).toEqual(expect.objectContaining({ status: 'cancelada', googleEventId: 'event-1' }));
+          });
+
+          it('R4-709-62: segundo POST incerto (409 sem recuperação) não tira o primeiro envio da cobertura da conferência', async () => {
+            const montado = cenario('ACTIVE');
+            semVinculo(montado);
+            const primeiro = '2026-07-01T08:00:00.000Z';
+            montado.googleCalendar.criarEvento.mockResolvedValueOnce(respostaPerdida).mockResolvedValueOnce(respostaPerdida);
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            Object.assign(estadoBanco(montado).googleResumo, { envioIncertoEm: primeiro, envioIncertoDesde: primeiro });
+            await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+            expect(montado.googleCalendar.criarEvento).toHaveBeenCalledTimes(2);
+            expect(resumo(montado)).toEqual(expect.objectContaining({ envioIncertoDesde: primeiro }));
+            expect((resumo(montado) as { envioIncertoEm?: string }).envioIncertoEm).not.toBe(primeiro);
+            montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(sucesso('a'));
+            await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
+            expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledWith(
+              expect.objectContaining({ consultaId: 'consulta-1', envioIncertoDesde: primeiro })
+            );
           });
 
           it('R4-709-54: 404 logo depois do envio incerto mantém a pendência e a próxima tentativa confere de novo', async () => {

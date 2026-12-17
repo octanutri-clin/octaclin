@@ -530,7 +530,7 @@ describe('escrita-google (R4-709 v4)', () => {
       const consulta = cancelada();
       const gerenciador = gerenciadorSobre(consulta);
       expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'))).toBe(true);
-      expect(consulta).toEqual(expect.objectContaining({ googleResumo: { ...incerta, envioIncertoEm: expect.any(String) }, googleResumoSeq: '3' }));
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: { ...incerta, envioIncertoEm: expect.any(String), envioIncertoDesde: expect.any(String) }, googleResumoSeq: '3' }));
       expect(Object.keys(JSON.parse(String((gerenciador.query.mock.calls[0] as unknown[][])[1][2])))).not.toContain('envioIncerto');
       expect(envioGoogleIncerto(consulta)).toBe(true);
     });
@@ -539,7 +539,7 @@ describe('escrita-google (R4-709 v4)', () => {
       const consulta = remarcar(consultaSintetica({ googleResumo: { ...ausente }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>), '18');
       const gerenciador = gerenciadorSobre(consulta);
       expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'))).toBe(true);
-      expect(consulta).toEqual(expect.objectContaining({ googleResumo: { ...incerta, envioIncertoEm: expect.any(String) }, googleResumoSeq: '3' }));
+      expect(consulta).toEqual(expect.objectContaining({ googleResumo: { ...incerta, envioIncertoEm: expect.any(String), envioIncertoDesde: expect.any(String) }, googleResumoSeq: '3' }));
     });
 
     it('"ausente" local (sem chamada ao Google) não apaga a pendência; "ausente" conferido no Google apaga', async () => {
@@ -579,7 +579,13 @@ describe('escrita-google (R4-709 v4)', () => {
   describe('R4-709-53/54 (v12): a pendência de envio incerto só termina com conferência válida', () => {
     const agora = Date.parse('2026-12-16T12:00:00.000Z');
     const minutos = (n: number) => new Date(agora - n * 60_000).toISOString();
-    const incertaDesde = (iso: string) => ({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: iso });
+    const incertaDesde = (iso: string, inicio: string | null = iso) => ({
+      sincronizado: false,
+      motivo: 'falha_google_calendar',
+      erro: ERRO_EVENTO_GOOGLE_INCERTO,
+      envioIncertoEm: iso,
+      ...(inicio === null ? {} : { envioIncertoDesde: inicio })
+    });
     const perdida = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true } as ResultadoGoogleCalendar;
     const comPendencia = (extra: Partial<AgendaConsultaOrm> = {}, desde = minutos(30)) =>
       consultaSintetica({ googleResumo: incertaDesde(desde), googleResumoSeq: '3', googleEscritaSeq: '3', ...extra } as Partial<AgendaConsultaOrm>);
@@ -668,7 +674,27 @@ describe('escrita-google (R4-709 v4)', () => {
       expect(vinculada.googleEventId).toBe('event-1');
       const renovada = comPendencia();
       expect(await registrarResultadoGoogle(gerenciadorSobre(renovada), 'tenant-1', renovada, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '4'))).toBe(true);
-      expect(renovada.googleResumo).toEqual(incertaDesde(minutos(0)));
+      expect(renovada.googleResumo).toEqual(incertaDesde(minutos(0), minutos(30)));
+    });
+
+    it('R4-709-62: novo envio incerto renova só o momento da espera; o início da cobertura fica no primeiro envio pendente', async () => {
+      const antiga = comPendencia({}, minutos(120));
+      expect(await registrarResultadoGoogle(gerenciadorSobre(antiga), 'tenant-1', antiga, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '4'))).toBe(true);
+      expect(antiga.googleResumo).toEqual(incertaDesde(minutos(0), minutos(120)));
+      for (const resumo of [
+        { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: minutos(30) },
+        { ...incertaDesde(minutos(30)), envioIncertoDesde: 'ontem' }
+      ]) {
+        const semInicio = consultaSintetica({ googleResumo: resumo, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>);
+        expect(await registrarResultadoGoogle(gerenciadorSobre(semInicio), 'tenant-1', semInicio, perdida, iniciarEscritaGoogle(consultaSintetica(), projetar, '4'))).toBe(true);
+        expect(semInicio.googleResumo).toEqual(incertaDesde(minutos(0), null));
+      }
+    });
+
+    it('R4-709-62: conferência que falha sem pendência gravada não inventa o início do envio', async () => {
+      const consulta = consultaSintetica({ status: 'cancelada', googleResumo: { ...ausente }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>);
+      expect(await registrarResultadoGoogle(gerenciadorSobre(consulta), 'tenant-1', consulta, perdida, iniciarCancelamentoGoogle(consulta, '4'))).toBe(true);
+      expect(consulta.googleResumo).toEqual(incertaDesde(minutos(0), null));
     });
   });
 

@@ -928,7 +928,7 @@ describe('ServicoOperacoes', () => {
         return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true };
       }) as never);
       const falha = await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
-      expect((montado.consultas[0] as Record<string, unknown>).googleResumo).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: expect.any(String) });
+      expect((montado.consultas[0] as Record<string, unknown>).googleResumo).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: expect.any(String), envioIncertoDesde: expect.any(String) });
       expect(falha).toEqual(expect.objectContaining({ id: 'google_calendar:consulta-google-1', reprocessavel: true }));
     });
 
@@ -936,14 +936,14 @@ describe('ServicoOperacoes', () => {
       const montado = criarServico();
       Object.assign(montado.consultas[0], {
         status: 'cancelada',
-        googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: '2026-12-16T12:00:00.000Z' },
+        googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: '2026-12-16T12:00:00.000Z', envioIncertoDesde: '2026-12-16T09:00:00.000Z' },
         googleResumoSeq: '1',
         googleEscritaSeq: '1'
       });
       const evento = `octaclin-sintetico`;
       montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce({ sincronizado: true, calendarId: 'primary', eventId: evento });
       await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
-      expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledWith(expect.objectContaining({ consultaId: 'consulta-google-1', envioIncertoEm: '2026-12-16T12:00:00.000Z' }));
+      expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledWith(expect.objectContaining({ consultaId: 'consulta-google-1', envioIncertoDesde: '2026-12-16T09:00:00.000Z' }));
       expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
       expect(montado.consultas[0]).toEqual(expect.objectContaining({ googleEventId: evento, googleResumo: expect.objectContaining({ sincronizado: true }) }));
     });
