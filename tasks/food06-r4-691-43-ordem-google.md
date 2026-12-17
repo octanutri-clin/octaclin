@@ -68,8 +68,11 @@ Histórico desta PR:
   termina com conferência válida (R4-709-53), 404 logo depois do envio não a encerra (R4-709-54) e a reconciliação de
   rollback a preserva (R4-709-56). R4-709-55 (P2, troca de conta) fica como limite, adiado com o R4-709-40.
   Reprovada (R4-709-57/58).
-- Esta versão (v13), dentro da mesma decisão (continuação do R4-709-54): a janela usa o instante em que o 404 foi
+- v13, dentro da mesma decisão (continuação do R4-709-54): a janela usa o instante em que o 404 foi
   recebido (R4-709-57) e o 404 só conta com o acesso ao mesmo calendário confirmado na mesma tentativa (R4-709-58).
+  Reprovada (R4-709-59: o acesso pode voltar entre o GET 404 e a listagem genérica).
+- Esta versão (v14), dentro da mesma decisão: depois do 404, a decisão usa uma observação nova do próprio evento, a
+  listagem do mesmo calendário filtrada pelo marcador da consulta, com excluídos e completa (R4-709-59).
 
 ## Fato
 
@@ -220,10 +223,14 @@ v10 (R4-709-42..48):
   (`envioIncertoEm`, no resumo) e só termina com resultado que prove algo sobre o evento de id determinístico:
   sucesso (vínculo), exclusão confirmada, evento cancelado ou 410 na conferência, ou 404 na conferência passados 10
   minutos do envio (antes disso o POST pode ainda estar terminando no Google; o envio local desiste em 15 s). A
-  janela compara o instante em que o 404 foi recebido pelo adaptador, não o da gravação (R4-709-57, v13); sem esse
-  instante o 404 não encerra. Como o Google também responde 404 a calendário inacessível, depois do 404 do evento o
-  adaptador lista o mesmo calendário (`events?maxResults=1`) com as mesmas credenciais; qualquer resposta que não seja
-  sucesso, ou falha de rede, torna a conferência inconclusiva e a pendência fica (R4-709-58, v13). Falhas da
+  janela compara o instante da observação feita pelo adaptador, não o da gravação (R4-709-57, v13); sem esse
+  instante a ausência não encerra. Como o Google também responde 404 a calendário inacessível, e o acesso pode voltar
+  entre duas chamadas, depois do 404 do evento o adaptador lista o mesmo calendário com as mesmas credenciais, filtrado
+  pelo marcador da consulta (`privateExtendedProperty=octaclinConsultaId=…`, `showDeleted=true`, `maxResults=250`).
+  Essa chamada única prova o acesso e mostra o evento no mesmo instante (R4-709-58/59, v14): sem o id determinístico na
+  lista completa → ausente, com o instante da listagem; com ele excluído → nada a apagar; com ele ativo → as mesmas
+  guardas de marcador e ficha antes do DELETE. Resposta que não seja sucesso, corpo ilegível ou sem `items` em lista,
+  lista incompleta (`nextPageToken`) ou falha de rede tornam a conferência inconclusiva e a pendência fica. Falhas da
   tentativa atual (OAuth, configuração, Google indisponível), POST superado, "ausente" local e conferência inconclusiva
   (corpo ilegível, vazio ou de outro id; evento de outra consulta) a preservam com o momento original. Novo POST
   incerto renova o momento.
@@ -368,6 +375,13 @@ remove. Não há mais `escritaGoogle` no payload.
   sem instante preserva; fora da janela encerra) e `servico-google-calendar.spec.ts` (404 com calendário acessível →
   "ausente" conferido com o instante do 404, sem DELETE; confirmação de acesso com 404, 403, 500 ou falha de rede →
   inconclusivo, sem DELETE). RED com o código da v12: 7 falhas (Jest). Sem mudança de SQL. Mutações v13 (M126–M131): todas mortas por falha de teste (M131 depois do teste do calendário compartilhado).
+- v14 (R4-709-59): `servico-google-calendar.spec.ts` (acesso volta entre o GET 404 e a listagem, que traz o evento
+  ativo → DELETE; o mesmo com a ficha indisponível → sem DELETE e incerto; listagem com o evento excluído → nada a
+  apagar; com o id e marcador de outra consulta → falha sem DELETE; só com outro id → ausente; sem o evento →
+  ausente com o instante da listagem; listagem incompleta, ilegível, sem `items` ou com `items` que não é lista,
+  não-ok (inclusive 403 com corpo de lista vazia) ou falha de rede → inconclusivo; calendário compartilhado lido no
+  mesmo id). RED com o código da v13: 10 falhas (Jest). Sem mudança de SQL. Mutações v14 (M132–M139): todas mortas por
+  falha de teste (M137 depois do caso 403 com corpo de lista).
 
 ## Limites
 
@@ -405,8 +419,8 @@ remove. Não há mais `escritaGoogle` no payload.
   conferência lê o `primary` da conta nova; o 404 dela (passada a janela) encerra a pendência, e o evento pode ficar
   ativo na conta original. Resolver exige a mesma identidade estável da conexão do R4-709-40.
 - Janela do 404 (R4-709-54): supõe que o Google conclui ou descarta um POST em até 10 minutos depois do envio (o
-  envio local desiste em 15 s). A confirmação de acesso (R4-709-58) é uma leitura a mais, só depois de um 404 de
-  conferência. Não há conferência automática agendada: dentro da janela a pendência continua visível
+  envio local desiste em 15 s). A listagem filtrada (R4-709-58/59) é uma leitura a mais, só depois de um 404 de
+  conferência, e supõe que o filtro por propriedade privada do Google reflete o evento dentro da mesma janela. Não há conferência automática agendada: dentro da janela a pendência continua visível
   na Agenda e na Central, e a próxima tentativa confere de novo.
 - O suporte a `If-Match`/412 em `events.patch` foi conferido na documentação do Google Calendar (guias "Get
   specific versions of resources", "Errors: 412" e "Performance: patch"); não há prova contra o Google real neste

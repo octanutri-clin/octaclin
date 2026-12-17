@@ -285,24 +285,38 @@ export class ServicoGoogleCalendar {
       const nadaAApagar = { sincronizado: false as const, motivo: 'evento_google_ausente', conferidoNoGoogle: true as const };
       // R4-709-54: 404 pode anteceder o fim do POST incerto no Google (o registrador decide pela janela); 410 e o
       // evento cancelado mostram que ele existiu.
+      let evento: EventoGoogleBruto | undefined;
       if (resposta.status === 404) {
-        // R4-709-57: a janela vale para o instante em que o 404 foi recebido, não para a gravação.
-        const naoEncontradoEm = new Date(Date.now()).toISOString();
-        // R4-709-58: o Google também responde 404 a calendário inacessível; o 404 do evento só conta com o acesso ao
-        // mesmo calendário confirmado na mesma tentativa. Sem confirmação, a conferência é inconclusiva.
-        const acesso = await fetch(
-          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(configuracao.calendarId)}/events?maxResults=1`,
+        // R4-709-58/59: o Google também responde 404 a calendário inacessível, e o acesso pode voltar entre duas
+        // chamadas. A decisão usa uma observação nova do próprio evento: a listagem do mesmo calendário filtrada pelo
+        // marcador da consulta (com excluídos), que prova o acesso e mostra o evento no mesmo instante. Listagem
+        // não-ok, ilegível ou incompleta é inconclusiva.
+        const filtro = new URLSearchParams({
+          privateExtendedProperty: `octaclinConsultaId=${entrada.consultaId}`,
+          showDeleted: 'true',
+          maxResults: '250'
+        });
+        const listagem = await fetch(
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(configuracao.calendarId)}/events?${filtro.toString()}`,
           { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
         );
-        if (!acesso.ok) throw new InternalServerErrorException(`Calendario nao confirmado ao conferir evento Google Calendar: HTTP ${acesso.status}.`);
-        return { ...nadaAApagar, eventoNaoEncontrado: true, naoEncontradoEm };
-      }
-      if (resposta.status === 410) return nadaAApagar;
-      if (!resposta.ok) throw new InternalServerErrorException(`Falha ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
-      const evento = (await lerJsonSemConteudoRemoto(resposta)) as EventoGoogleBruto | undefined;
-      // R4-709-53: corpo ilegível, vazio ou de outro id não prova nada sobre o evento: conferência inconclusiva.
-      if (!evento || typeof evento !== 'object' || evento.id !== eventId) {
-        throw new InternalServerErrorException('Resposta ilegivel ao conferir evento Google Calendar.');
+        // R4-709-57: a janela vale para o instante da observação, não para a gravação.
+        const naoEncontradoEm = new Date(Date.now()).toISOString();
+        if (!listagem.ok) throw new InternalServerErrorException(`Calendario nao confirmado ao conferir evento Google Calendar: HTTP ${listagem.status}.`);
+        const corpo = (await lerJsonSemConteudoRemoto(listagem)) as RespostaListaEventosGoogle | undefined;
+        if (!corpo || typeof corpo !== 'object' || !Array.isArray(corpo.items) || corpo.nextPageToken) {
+          throw new InternalServerErrorException('Listagem inconclusiva ao conferir evento Google Calendar.');
+        }
+        evento = corpo.items.find((item) => item && typeof item === 'object' && item.id === eventId);
+        if (!evento) return { ...nadaAApagar, eventoNaoEncontrado: true, naoEncontradoEm };
+      } else {
+        if (resposta.status === 410) return nadaAApagar;
+        if (!resposta.ok) throw new InternalServerErrorException(`Falha ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
+        evento = (await lerJsonSemConteudoRemoto(resposta)) as EventoGoogleBruto | undefined;
+        // R4-709-53: corpo ilegível, vazio ou de outro id não prova nada sobre o evento: conferência inconclusiva.
+        if (!evento || typeof evento !== 'object' || evento.id !== eventId) {
+          throw new InternalServerErrorException('Resposta ilegivel ao conferir evento Google Calendar.');
+        }
       }
       if (evento.status === 'cancelled') return nadaAApagar;
       if (evento?.extendedProperties?.private?.octaclinConsultaId !== entrada.consultaId) {
