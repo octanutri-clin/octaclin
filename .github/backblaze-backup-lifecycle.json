@@ -36,7 +36,7 @@
       "ID": "octaclin-monthly",
       "Filter": { "Prefix": "monthly/" },
       "Status": "Enabled",
-      "Expiration": { "Days": 93 },
+      "Expiration": { "Days": 30 },
       "NoncurrentVersionExpiration": { "NoncurrentDays": 1 }
     },
     {

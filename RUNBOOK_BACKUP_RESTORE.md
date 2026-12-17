@@ -6,7 +6,7 @@ Este runbook define como gerar backup PostgreSQL/Neon e validar restore em banco
 
 - Backup logico: `pg_dump` em formato custom (`--format=custom`) com `--no-owner` e `--no-acl`.
 - Periodicidade minima para producao: diario automatizado, antes de migrations sensiveis e antes de alteracoes de billing/LGPD.
-- Retencao minima inicial: 7 backups diarios, 4 semanais e 3 mensais.
+- Retencao: ate 30 dias, pela politica de retencao v1 (`docs/governance/POLITICA_RETENCAO_DADOS.md`). Sao 7 backups diarios (8 dias) e 4 semanais (29 dias); nao ha copia mensal.
 - Restore testado: pelo menos semanal em banco dedicado, e sempre antes do go-live.
 - Separacao obrigatoria: `RESTORE_DATABASE_URL` nunca pode apontar para o mesmo banco de `DATABASE_URL`.
 - Local de arquivo: `backups/`, ignorado pelo Git.
@@ -61,8 +61,23 @@ aws s3api put-bucket-lifecycle-configuration `
 ```
 
 Nao altere as mesmas regras pelo console B2 depois de passar a administra-las
-pela API S3. A politica conserva 7 copias diarias completas, 4 semanais e 3
-mensais, com um dia adicional antes da expiracao.
+pela API S3. A politica conserva 7 copias diarias completas e 4 semanais, com um
+dia adicional antes da expiracao. Nenhuma copia passa de 30 dias. A regra
+`monthly/` (30 dias) existe so para expirar as copias mensais gravadas antes da
+politica v1; o workflow nao grava mais nesse prefixo. Object Lock com retencao
+padrao acima de 30 dias reprova o backup, porque impediria a expiracao.
+
+Mudanca para 30 dias (CV-03, decisao P2): depois do merge, o workflow passa a
+exigir a regra `monthly/` com 30 dias. Ate a nova politica ser aplicada, a
+verificacao de retencao falha fechada. Logo apos o merge, um operador
+autorizado dispara `workflow_dispatch` com `configurar_retencao=true` (e
+`restore_test=false`) e confere a rodada. As copias mensais com mais de 30 dias
+expiram pelo lifecycle do B2 depois da aplicacao.
+
+A retencao de historico (PITR) do PostgreSQL no provedor tambem segue o limite
+de 30 dias. Ela e configurada no painel do provedor, fora do repositorio; o
+valor aplicado deve ser registrado com evidencia do provedor, sem copiar
+identificadores ou connection strings.
 
 ### Secrets e variables do GitHub
 

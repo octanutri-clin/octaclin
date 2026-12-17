@@ -74,10 +74,17 @@ jobs:
               any(.Rules[]; .ID == $id and .Status == "Enabled" and .Filter.Prefix == $prefixo and .Expiration.Days == $dias);
             regra("octaclin-daily"; "daily/"; 8) and
             regra("octaclin-weekly"; "weekly/"; 29) and
-            regra("octaclin-monthly"; "monthly/"; 93)
+            regra("octaclin-monthly"; "monthly/"; 30)
           ' >/dev/null
           IMUTABILIDADE="nao_comprovada"
           if OBJECT_LOCK="$(aws s3api get-object-lock-configuration --bucket "$B2_BACKUP_BUCKET" --endpoint-url "$B2_BACKUP_ENDPOINT" --output json 2>/dev/null)"; then
+            if printf '%s' "$OBJECT_LOCK" | jq -e '
+              .ObjectLockEnabled == "Enabled" and
+              ((.Rule.DefaultRetention.Days // 0) > 30 or ((.Rule.DefaultRetention.Years // 0) > 0))
+            ' >/dev/null; then
+              echo "Object Lock com retencao padrao acima de 30 dias contraria a politica de retencao." >&2
+              exit 1
+            fi
             if printf '%s' "$OBJECT_LOCK" | jq -e '
               .ObjectLockEnabled == "Enabled" and
               .Rule.DefaultRetention.Mode == "COMPLIANCE" and

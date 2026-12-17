@@ -171,6 +171,9 @@ export function validarConfiguracaoRestore(env = process.env) {
   return { ok: erros.length === 0, erros };
 }
 
+// Politica de retencao v1 (docs/governance/POLITICA_RETENCAO_DADOS.md): nenhum backup passa de 30 dias.
+export const RETENCAO_MAXIMA_BACKUP_DIAS = 30;
+
 export function calcularDestinosBackup(nomeArquivo, agora = new Date(), timezone = 'America/Sao_Paulo') {
   if (!/^octaclin-postgres-\d{8}T\d{6}Z\.dump$/.test(nomeArquivo)) {
     throw new Error('Nome de backup fora do contrato esperado.');
@@ -178,8 +181,7 @@ export function calcularDestinosBackup(nomeArquivo, agora = new Date(), timezone
   const { year, month, day, weekday } = partesData(agora, timezone);
   const destinos = [`daily/${year}/${month}/${nomeArquivo}`];
   if (weekday === 'Sun') destinos.push(`weekly/${year}/${nomeArquivo}`);
-  if (day === '01') destinos.push(`monthly/${year}/${nomeArquivo}`);
-  return { destinos, dataLocal: `${year}-${month}-${day}`, semanal: weekday === 'Sun', mensal: day === '01' };
+  return { destinos, dataLocal: `${year}-${month}-${day}`, semanal: weekday === 'Sun' };
 }
 
 function executarCli() {

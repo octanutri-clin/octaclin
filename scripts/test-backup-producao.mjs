@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   OBJETIVOS_RECUPERACAO,
+  RETENCAO_MAXIMA_BACKUP_DIAS,
   avaliarMedicaoRecuperacao,
   calcularDestinosBackup,
   validarManifestosRestore,
@@ -174,8 +175,8 @@ assert.deepEqual(
   [
     "daily/2026/11/octaclin-postgres-20261101T031700Z.dump",
     "weekly/2026/octaclin-postgres-20261101T031700Z.dump",
-    "monthly/2026/octaclin-postgres-20261101T031700Z.dump",
   ],
+  "Politica de retencao v1: sem copia mensal; nenhum backup passa de 30 dias.",
 );
 assert.throws(
   () => calcularDestinosBackup("../producao.dump"),
@@ -288,5 +289,39 @@ for (const prefixo of ["daily", "weekly", "monthly"]) {
     ),
   );
 }
+
+// Politica de retencao v1 (CV-03, decisao P2): backups por ate 30 dias.
+assert.equal(RETENCAO_MAXIMA_BACKUP_DIAS, 30);
+for (const regra of lifecycle.Rules) {
+  if (regra.Expiration?.Days !== undefined) {
+    assert(
+      regra.Expiration.Days <= RETENCAO_MAXIMA_BACKUP_DIAS,
+      `Regra ${regra.ID} expira em ${regra.Expiration.Days} dias; o limite e ${RETENCAO_MAXIMA_BACKUP_DIAS}.`,
+    );
+  }
+}
+const regraPorId = (id) => lifecycle.Rules.find((regra) => regra.ID === id);
+assert.equal(regraPorId("octaclin-daily")?.Expiration?.Days, 8);
+assert.equal(regraPorId("octaclin-weekly")?.Expiration?.Days, 29);
+assert.equal(
+  regraPorId("octaclin-monthly")?.Expiration?.Days,
+  RETENCAO_MAXIMA_BACKUP_DIAS,
+  "A regra monthly/ continua para expirar as copias mensais antigas.",
+);
+assert.match(workflow, /regra\("octaclin-monthly"; "monthly\/"; 30\)/);
+assert.doesNotMatch(workflow, /; 93\)/);
+assert.match(
+  workflow,
+  /\(\.Rule\.DefaultRetention\.Days \/\/ 0\) > 30 or \(\(\.Rule\.DefaultRetention\.Years \/\/ 0\) > 0\)/,
+  "Object Lock acima de 30 dias deve reprovar o backup.",
+);
+assert.match(runbookRansomware, /30 dias para `monthly\/`/);
+assert.doesNotMatch(runbookRansomware, /93 dias/);
+const runbookBackup = readFileSync(
+  new URL("../RUNBOOK_BACKUP_RESTORE.md", import.meta.url),
+  "utf8",
+);
+assert.doesNotMatch(runbookBackup, /3 mensais/);
+assert.match(runbookBackup, /ate 30 dias/i);
 
 console.log("Contrato de backup de producao validado.");

@@ -19,8 +19,11 @@ exercicio posterior que inclua essas dependencias.
 
 O backup automatico roda diariamente e o restore de prova roda aos domingos ou
 quando `restore_test=true` e um operador autorizado dispara o workflow. A
-retencao esperada e 8 dias para `daily/`, 29 dias para `weekly/` e 93 dias para
-`monthly/`. Os objetos e os arquivos de checksum usam cifragem AES-256 no B2.
+retencao esperada e 8 dias para `daily/`, 29 dias para `weekly/` e
+30 dias para `monthly/`. Pela politica de retencao v1 (`docs/governance/POLITICA_RETENCAO_DADOS.md`),
+nenhum backup passa de 30 dias; o workflow nao grava mais copias mensais, e a regra
+`monthly/` existe apenas para expirar as copias antigas. Comprometimento descoberto
+depois de 29 dias nao tem ponto de restauracao anterior a ele. Os objetos e os arquivos de checksum usam cifragem AES-256 no B2.
 
 ## Estado da imutabilidade
 
