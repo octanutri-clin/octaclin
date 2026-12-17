@@ -1,3 +1,4 @@
+import { ServicoSenhas } from '../seguranca/servico-senhas';
 import { AcompanhamentoTarefaOrm } from '../../modulos/pacientes/infraestrutura/acompanhamento-tarefa.orm';
 import { CondutaTerapeuticaOrm } from '../../modulos/pacientes/infraestrutura/conduta-terapeutica.orm';
 import { CondutaTerapeuticaVersaoOrm } from '../../modulos/pacientes/infraestrutura/conduta-terapeutica-versao.orm';
@@ -4536,6 +4537,37 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect((await cliente.query('select id from pacientes where id = any($1::uuid[])',[[id,vizinho]])).rows).toHaveLength(0);
     await comoTenant(tenantA);
     expect(await ler(vizinho)).toEqual(vizinhoAntes);
+  },60000);
+
+  it('eliminacao LGPD desativa a conta Patient e apaga e-mail e senha, sem tocar conta da equipe', async () => {
+    if (!executorTenant || !cliente) throw new Error('Banco descartavel indisponivel.');
+    await comoTenant(tenantA);
+    const conta = async (role: string) => (await cliente!.query<{ id: string }>(
+      `insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role)
+       values ($1, $2, $3, 'pbkdf2$1$00$00', $4) returning id`,
+      [tenantA, `conta-elim-${role}-${randomUUID()}`, Buffer.from(`email-sintetico-${role}`), role])).rows[0].id;
+    const ficha = async (usuarioId: string) => (await cliente!.query<{ id: string }>(
+      `insert into pacientes(tenant_id,profissional_responsavel_id,usuario_id,nome_criptografado) values ($1,$2,$3,$4) returning id`,
+      [tenantA, profissionalIdTenantA, usuarioId, Buffer.from('conta-elim-nome-sintetico')])).rows[0].id;
+    const ler = async (id: string) => (await cliente!.query(
+      'select ativo, email_hash, email_criptografado, senha_hash from usuarios where id=$1', [id])).rows[0];
+    const u: UsuarioAutenticado = { tenantId: tenantA,usuarioId: usuarioIdTenantA,papel: 'Professional',permissoes: ['pacientes.ler','pacientes.gerenciar'],emailHash: 'sintetico' };
+    const servico = new ServicoPacientes(executorTenant,new CriptografiaDadosSensiveis(),{} as ServicoPortalCliente);
+
+    const contaPaciente = await conta('Patient');
+    const antes = await ler(contaPaciente);
+    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA, await ficha(contaPaciente), u)).resolves.toMatchObject({ status: 'DELETED' });
+    const depois = await ler(contaPaciente);
+    expect(depois.ativo).toBe(false);
+    expect(depois.email_hash).toMatch(/^eliminado:/);
+    expect(Buffer.from(depois.email_criptografado).equals(Buffer.from(antes.email_criptografado))).toBe(false);
+    expect(new ServicoSenhas().verificar('qualquer-senha', depois.senha_hash)).toBe(false);
+
+    // Ficha ligada por engano a uma conta da equipe: a eliminação segue, mas a conta não é alterada.
+    const contaEquipe = await conta('Collaborator');
+    const equipeAntes = await ler(contaEquipe);
+    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA, await ficha(contaEquipe), u)).resolves.toMatchObject({ status: 'DELETED' });
+    expect(await ler(contaEquipe)).toEqual(equipeAntes);
   },60000);
 
   it('Fase 314 preserva snapshot, concorrencia, RLS e recusa DELETE fisico', async () => {
