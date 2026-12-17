@@ -60,6 +60,7 @@ recomendação jurídica.
 | `condutas_terapeuticas` (e versões), `planos_alimentares` (e versões), `registros_analises_factuais` | mantém | Estes registros fazem parte do prontuário para efeito de guarda? Se sim, deveriam entrar em `obterDataUltimoRegistroClinico`. Hoje um plano recente não impede a eliminação |
 | `restricoes_pacientes`, `restricoes_pacientes_revisoes`, `avaliacoes_restricoes_pacientes`, `avaliacoes_restricoes_revisoes`, `solicitacoes_restricoes_pacientes`, `reconfirmacoes_restricoes` | mantém | Idem. Há matriz própria em `docs/governance/MATRIZ_TRATAMENTO_LGPD_RESTRICOES.md`: alinhar as duas |
 | `gestacoes_pacientes`, `referencias_gestacao`, `consentimentos_gestacao` | mantém | Idem, com dado sensível de gestação |
+| `consentimentos_evolucao_fotografica` | mantém | Prova do consentimento para as fotos clínicas. Segue a guarda das `evolucoes_fotograficas` (prontuário) ou tem prazo próprio? Incluída em 2026-12-17 pelo gate da D15 |
 | `pacientes_perfis` (perfil cadastral) | mantém | Cadastro ou prontuário? Sem guarda própria, é candidato natural a apagar junto com a ficha |
 | `respostas_checkin`, `envios_questionario`, `agendamentos_questionario` | mantém | Respostas de questionário clínico são prontuário? |
 | `prioridades_acompanhamento_paciente`, `prioridades_acompanhamento_historico`, `acompanhamento_tarefas` | mantém | Dado derivado e operacional: manter tem finalidade depois do `DELETED`? |
@@ -139,10 +140,12 @@ recomendação jurídica.
 
 ## Como este inventário foi feito
 
-- As tabelas com `paciente_id` vêm dos arquivos `*.orm.ts` do backend que declaram `pacienteId` (53 entidades em
+- As tabelas com `paciente_id` vêm dos arquivos `*.orm.ts` do backend que declaram a coluna (53 entidades em
   `origin/main` na data acima), mais tabelas e locais sem a coluna (`outbox_eventos`, `user_action_logs`, storage,
   Google, provedores).
 - A coluna "Hoje" foi lida em `solicitarEliminacaoDadosLgpd` e na migration `1720000001058-CriarRespostaPortalPaciente`
   (cascata das mensagens do portal).
-- Uma tabela nova com `paciente_id` precisa entrar nesta matriz. Isso ainda não é verificado por gate. Um gate desse
-  tipo seria um controle proporcional para depois.
+- Uma tabela nova com `paciente_id` precisa entrar nesta matriz. O gate `pnpm test:matriz-retencao`
+  (`scripts/validar-matriz-retencao.mjs`, decisão D15) reprova o CI quando uma entidade TypeORM com a coluna
+  `paciente_id` não está citada aqui entre crases. Na primeira execução ele achou `consentimentos_evolucao_fotografica`,
+  que faltava. Limite: tabela criada só por migration, sem entidade, não é vista.
