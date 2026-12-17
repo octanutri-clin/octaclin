@@ -1469,7 +1469,7 @@ describe('ServicoAgenda', () => {
             montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(sucesso('a'));
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledWith(
-              expect.objectContaining({ consultaId: 'consulta-1' })
+              expect.objectContaining({ consultaId: 'consulta-1', envioIncertoEm: expect.any(String) })
             );
             expect(montado.googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
             expect(estadoBanco(montado)).toEqual(expect.objectContaining({ status: 'cancelada', googleEventId: 'event-1' }));
@@ -1513,8 +1513,13 @@ describe('ServicoAgenda', () => {
             expect(montado.googleCalendar.criarEvento).toHaveBeenCalledTimes(2);
             expect(resumo(montado)).toEqual(incerta);
             montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(sucesso('a'));
+            const momentoDoEnvio = (resumo(montado) as { envioIncertoEm?: string }).envioIncertoEm;
             await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
             expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledTimes(1);
+            // R4-709-60: a conferência recebe o momento do envio incerto para limitar a listagem do calendário.
+            expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledWith(
+              expect.objectContaining({ consultaId: 'consulta-1', envioIncertoEm: momentoDoEnvio })
+            );
             expect(estadoBanco(montado)).toEqual(expect.objectContaining({ status: 'cancelada', googleEventId: 'event-1' }));
           });
 

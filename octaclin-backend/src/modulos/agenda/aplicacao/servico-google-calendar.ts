@@ -178,6 +178,11 @@ function textoEnv(valor: unknown): string | undefined {
 }
 
 /** R4-709-05: corpo que não é JSON não chega à mensagem de erro (o SyntaxError carrega uma amostra dele). */
+/** R4-709-60: a listagem que prova a ausência começa 1 h antes do envio incerto (relógios e envio em andamento). */
+const MARGEM_LISTAGEM_ENVIO_INCERTO_MS = 60 * 60 * 1000;
+/** R4-709-60: teto de páginas (250 eventos cada) da listagem; acima disso a conferência é inconclusiva. */
+const MAX_PAGINAS_LISTAGEM_ENVIO_INCERTO = 8;
+
 async function lerJsonSemConteudoRemoto(resposta: Response): Promise<unknown> {
   try {
     return await resposta.json();
@@ -270,6 +275,8 @@ export class ServicoGoogleCalendar {
    */
   async cancelarEventoDaConsultaSemVinculo(entrada: {
     consultaId: string;
+    /** R4-709-60: momento (relógio do servidor) do último POST incerto; limita a listagem que prova a ausência. */
+    envioIncertoEm?: string;
     credenciais?: CredenciaisGoogleCalendar;
     decidirAvisoNoEnvio?: CancelarEventoGoogleEntrada['decidirAvisoNoEnvio'];
   }): Promise<ResultadoGoogleCalendar> {
@@ -287,28 +294,22 @@ export class ServicoGoogleCalendar {
       // evento cancelado mostram que ele existiu.
       let evento: EventoGoogleBruto | undefined;
       if (resposta.status === 404) {
-        // R4-709-58/59: o Google também responde 404 a calendário inacessível, e o acesso pode voltar entre duas
-        // chamadas. A decisão usa uma observação nova do próprio evento: a listagem do mesmo calendário filtrada pelo
-        // marcador da consulta (com excluídos), que prova o acesso e mostra o evento no mesmo instante. Listagem
-        // não-ok, ilegível ou incompleta é inconclusiva.
-        const filtro = new URLSearchParams({
-          privateExtendedProperty: `octaclinConsultaId=${entrada.consultaId}`,
-          showDeleted: 'true',
-          maxResults: '250'
-        });
-        const listagem = await fetch(
-          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(configuracao.calendarId)}/events?${filtro.toString()}`,
-          { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
+        // R4-709-58/59/60: o Google também responde 404 a calendário inacessível, o acesso pode voltar entre duas
+        // chamadas e o marcador pode ter sido removido ou trocado por fora. A ausência só vale numa observação nova que
+        // cubra o id independentemente do marcador: a listagem completa do mesmo calendário de tudo que mudou desde
+        // antes do envio incerto (updatedMin, com excluídos). Um evento criado depois desse instante tem `updated`
+        // posterior a ele. Sem o momento do envio, listagem não-ok, ilegível, com item sem id, ou maior que o teto de
+        // páginas, a conferência é inconclusiva.
+        const desde = Date.parse(String(entrada.envioIncertoEm ?? ''));
+        if (!Number.isFinite(desde)) throw new InternalServerErrorException('Momento do envio ausente ao conferir evento Google Calendar.');
+        const listado = await this.listarAlteradosDesde(
+          configuracao.calendarId,
+          accessToken,
+          new Date(desde - MARGEM_LISTAGEM_ENVIO_INCERTO_MS).toISOString(),
+          eventId
         );
-        // R4-709-57: a janela vale para o instante da observação, não para a gravação.
-        const naoEncontradoEm = new Date(Date.now()).toISOString();
-        if (!listagem.ok) throw new InternalServerErrorException(`Calendario nao confirmado ao conferir evento Google Calendar: HTTP ${listagem.status}.`);
-        const corpo = (await lerJsonSemConteudoRemoto(listagem)) as RespostaListaEventosGoogle | undefined;
-        if (!corpo || typeof corpo !== 'object' || !Array.isArray(corpo.items) || corpo.nextPageToken) {
-          throw new InternalServerErrorException('Listagem inconclusiva ao conferir evento Google Calendar.');
-        }
-        evento = corpo.items.find((item) => item && typeof item === 'object' && item.id === eventId);
-        if (!evento) return { ...nadaAApagar, eventoNaoEncontrado: true, naoEncontradoEm };
+        if (!listado.evento) return { ...nadaAApagar, eventoNaoEncontrado: true, naoEncontradoEm: listado.observadoEm };
+        evento = listado.evento;
       } else {
         if (resposta.status === 410) return nadaAApagar;
         if (!resposta.ok) throw new InternalServerErrorException(`Falha ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
@@ -337,6 +338,46 @@ export class ServicoGoogleCalendar {
         envioIncerto: true
       };
     }
+  }
+
+  /**
+   * R4-709-60/61: lista, página a página, os eventos do calendário alterados desde `updatedMin` (com excluídos) e
+   * procura o id. Toda página precisa ser legível, com `items` em lista e cada item com id; `observadoEm` é o instante
+   * da primeira página (o mais conservador para a janela do registrador). Lança erro quando a listagem é inconclusiva.
+   */
+  private async listarAlteradosDesde(
+    calendarId: string,
+    accessToken: string,
+    updatedMin: string,
+    eventId: string
+  ): Promise<{ evento?: EventoGoogleBruto; observadoEm: string }> {
+    let observadoEm: string | undefined;
+    let pageToken: string | undefined;
+    for (let pagina = 0; pagina < MAX_PAGINAS_LISTAGEM_ENVIO_INCERTO; pagina += 1) {
+      const parametros = new URLSearchParams({ updatedMin, showDeleted: 'true', maxResults: '250' });
+      if (pageToken) parametros.set('pageToken', pageToken);
+      const resposta = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?${parametros.toString()}`,
+        { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      observadoEm ??= new Date(Date.now()).toISOString();
+      if (!resposta.ok) throw new InternalServerErrorException(`Calendario nao confirmado ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
+      const corpo = (await lerJsonSemConteudoRemoto(resposta)) as RespostaListaEventosGoogle | undefined;
+      const itens = corpo && typeof corpo === 'object' && Array.isArray(corpo.items) ? (corpo.items as unknown[]) : undefined;
+      const proxima = corpo?.nextPageToken;
+      if (
+        !itens ||
+        !itens.every((item) => Boolean(item) && typeof item === 'object' && typeof (item as EventoGoogleBruto).id === 'string' && (item as EventoGoogleBruto).id !== '') ||
+        (proxima !== undefined && (typeof proxima !== 'string' || proxima === ''))
+      ) {
+        throw new InternalServerErrorException('Listagem inconclusiva ao conferir evento Google Calendar.');
+      }
+      const evento = (itens as EventoGoogleBruto[]).find((item) => item.id === eventId);
+      if (evento) return { evento, observadoEm };
+      if (proxima === undefined) return { observadoEm };
+      pageToken = proxima;
+    }
+    throw new InternalServerErrorException('Listagem longa demais ao conferir evento Google Calendar.');
   }
 
   async atualizarEvento(entrada: AtualizarEventoGoogleEntrada): Promise<ResultadoGoogleCalendar> {

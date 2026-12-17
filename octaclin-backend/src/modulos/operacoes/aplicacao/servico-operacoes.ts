@@ -24,6 +24,7 @@ import {
   EscritaGoogle,
   ERRO_EVENTO_GOOGLE_CANCELADO,
   envioGoogleIncerto,
+  envioIncertoEmDaConsulta,
   eventoGoogleExcluido,
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
@@ -1384,6 +1385,7 @@ export class ServicoOperacoes {
         if (envioGoogleIncerto(consulta)) {
           return this.googleCalendar.cancelarEventoDaConsultaSemVinculo({
             consultaId: consulta.id,
+            envioIncertoEm: envioIncertoEmDaConsulta(consulta),
             credenciais,
             decidirAvisoNoEnvio: async () => ((await confirmarNoEnvio()) ? 'notificar' : 'abortar')
           });

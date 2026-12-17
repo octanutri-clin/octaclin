@@ -63,6 +63,7 @@ import {
   alocarSeqEscritaGoogle,
   decidirEscritaGoogle,
   envioGoogleIncerto,
+  envioIncertoEmDaConsulta,
   eventoGoogleExcluido,
   gravarVinculoGoogle,
   EscritaGoogle,
@@ -871,6 +872,7 @@ export class ServicoAgenda {
           // R4-709-49: um POST sem resposta pode ter criado o evento: confere o id da consulta e apaga o ativo.
           ? await this.googleCalendar.cancelarEventoDaConsultaSemVinculo({
               consultaId: consulta.id,
+              envioIncertoEm: envioIncertoEmDaConsulta(consulta),
               credenciais,
               decidirAvisoNoEnvio: async () => ((await podeDespachar()) ? 'notificar' : 'abortar')
             })
@@ -1374,7 +1376,12 @@ export class ServicoAgenda {
         })
       : envioGoogleIncerto(consulta)
         // R4-709-49: um POST anterior sem resposta pode ter criado o evento: confere o id da consulta e apaga o ativo.
-        ? await this.googleCalendar.cancelarEventoDaConsultaSemVinculo({ consultaId: consulta.id, credenciais, decidirAvisoNoEnvio })
+        ? await this.googleCalendar.cancelarEventoDaConsultaSemVinculo({
+            consultaId: consulta.id,
+            envioIncertoEm: envioIncertoEmDaConsulta(consulta),
+            credenciais,
+            decidirAvisoNoEnvio
+          })
         : { sincronizado: false as const, motivo: 'evento_google_ausente' };
 
     // R4-691-11: ficha eliminada durante a chamada ao Google → undefined (404 uniforme no chamador).

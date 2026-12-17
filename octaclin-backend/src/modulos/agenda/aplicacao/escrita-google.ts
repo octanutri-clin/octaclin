@@ -450,6 +450,13 @@ export function eventoGoogleExcluido(consulta: AgendaConsultaOrm): boolean {
 }
 
 /** R4-709-49: consulta sem vínculo com a pendência de um POST cuja resposta se perdeu. */
+/** R4-709-60: momento do último POST incerto da consulta, para a conferência limitar a listagem do calendário. */
+export function envioIncertoEmDaConsulta(consulta: AgendaConsultaOrm): string | undefined {
+  if (!envioGoogleIncerto(consulta)) return undefined;
+  const momento = (resumoGoogleDaConsulta(consulta) as { envioIncertoEm?: unknown } | undefined)?.envioIncertoEm;
+  return typeof momento === 'string' ? momento : undefined;
+}
+
 export function envioGoogleIncerto(consulta: AgendaConsultaOrm): boolean {
   if (vinculoDaConsulta(consulta)) return false;
   const atual = resumoGoogleDaConsulta(consulta);

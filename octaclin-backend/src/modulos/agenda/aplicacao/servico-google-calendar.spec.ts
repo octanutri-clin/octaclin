@@ -288,28 +288,91 @@ describe('ServicoGoogleCalendar', () => {
       expect(urlDelete).toContain(`/calendars/primary/events/${eventId}?sendUpdates=all`);
     });
 
-    const urlFiltrada = (calendario = 'primary') =>
-      `/calendars/${calendario}/events?privateExtendedProperty=octaclinConsultaId%3Dconsulta-1&showDeleted=true&maxResults=250`;
+    // R4-709-60: a ausência é vista na listagem de tudo que mudou no calendário desde antes do envio incerto
+    // (updatedMin, com excluídos), que cobre o id independentemente do marcador.
+    const desde = '2026-12-16T12:00:00.000Z';
+    const updatedMin = encodeURIComponent('2026-12-16T11:00:00.000Z');
+    const urlListagem = (calendario = 'primary') =>
+      `/calendars/${calendario}/events?updatedMin=${updatedMin}&showDeleted=true&maxResults=250`;
     const lista = (corpo: unknown) => ({ ok: true, status: 200, json: jest.fn(async () => corpo) });
+    const outro = { id: 'octaclinoutroid', status: 'confirmed' };
+    const conferir = (extra: Record<string, unknown> = {}) =>
+      new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', envioIncertoEm: desde, ...extra });
 
-    it('R4-709-54/58/59: 404 e listagem filtrada pelo marcador sem o evento → "ausente" conferido, com o instante da listagem', async () => {
+    it('R4-709-54/58/60: 404 e listagem completa desde o envio sem o id → "ausente" conferido, com o instante da listagem', async () => {
       configurar();
-      const instante = '2026-12-16T12:09:55.000Z';
+      const instante = '2026-12-16T12:15:00.000Z';
       const agoraReal = Date.now;
       (fetch as jest.Mock)
         .mockResolvedValueOnce(token)
         .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante) - 6_000; return { ok: false, status: 404 }; })
-        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante); return lista({ items: [] }); });
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante); return lista({ items: [outro] }); });
       try {
-        const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+        const resultado = await conferir();
         expect(resultado).toEqual({
           sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true, naoEncontradoEm: instante
         });
       } finally {
         Date.now = agoraReal;
       }
-      expect((fetch as jest.Mock).mock.calls[2][0]).toContain(urlFiltrada());
+      expect((fetch as jest.Mock).mock.calls[2][0]).toContain(urlListagem());
+      expect((fetch as jest.Mock).mock.calls[2][0]).not.toContain('privateExtendedProperty');
       expect(metodos()).toEqual(['POST', 'GET', 'GET']);
+    });
+
+    it('R4-709-60: listagem em várias páginas sem o id → ausente com o instante da primeira página; páginas seguem o token', async () => {
+      configurar();
+      const instante = '2026-12-16T12:15:00.000Z';
+      const agoraReal = Date.now;
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante); return lista({ items: [outro], nextPageToken: 'pagina-2' }); })
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante) + 5_000; return lista({ items: [] }); });
+      try {
+        const resultado = await conferir();
+        expect(resultado).toEqual(expect.objectContaining({ eventoNaoEncontrado: true, naoEncontradoEm: instante }));
+      } finally {
+        Date.now = agoraReal;
+      }
+      expect((fetch as jest.Mock).mock.calls[3][0]).toContain(`${urlListagem()}&pageToken=pagina-2`);
+    });
+
+    it('R4-709-60: o id aparece numa página seguinte, ativo e da consulta → DELETE', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [outro], nextPageToken: 'pagina-2' }))
+        .mockResolvedValueOnce(lista({ items: [ativo] }))
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 204 });
+      const resultado = await conferir({ decidirAvisoNoEnvio: async () => 'notificar' });
+      expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId });
+      expect(metodos()[5]).toBe('DELETE');
+    });
+
+    it('R4-709-60: listagem com mais páginas que o teto → inconclusivo, sem DELETE', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 });
+      for (let i = 0; i < 8; i += 1) (fetch as jest.Mock).mockResolvedValueOnce(lista({ items: [outro], nextPageToken: `p${i + 2}` }));
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(10);
+    });
+
+    it.each([
+      ['sem marcador', { id: eventId, status: 'confirmed' }],
+      ['com marcador de outra consulta', { ...ativo, extendedProperties: { private: { octaclinConsultaId: 'outra' } } }]
+    ])('R4-709-60: listagem traz o id ativo %s → falha que preserva a pendência, sem DELETE', async (_caso, item) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(lista({ items: [item] }));
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+      expect(resultado).not.toHaveProperty('conferidoNoGoogle');
+      expect(metodos()).not.toContain('DELETE');
     });
 
     it('R4-709-59: acesso volta entre o GET 404 e a listagem, que traz o evento ativo da consulta → DELETE', async () => {
@@ -320,7 +383,7 @@ describe('ServicoGoogleCalendar', () => {
         .mockResolvedValueOnce(lista({ items: [ativo] }))
         .mockResolvedValueOnce(token)
         .mockResolvedValueOnce({ ok: true, status: 204 });
-      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', decidirAvisoNoEnvio: async () => 'notificar' });
+      const resultado = await conferir({ decidirAvisoNoEnvio: async () => 'notificar' });
       expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId });
       expect(metodos()[4]).toBe('DELETE');
       expect((fetch as jest.Mock).mock.calls[4][0]).toContain(`/calendars/primary/events/${eventId}?sendUpdates=all`);
@@ -333,57 +396,59 @@ describe('ServicoGoogleCalendar', () => {
         .mockResolvedValueOnce({ ok: false, status: 404 })
         .mockResolvedValueOnce(lista({ items: [ativo] }))
         .mockResolvedValueOnce(token);
-      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', decidirAvisoNoEnvio: async () => 'abortar' });
+      const resultado = await conferir({ decidirAvisoNoEnvio: async () => 'abortar' });
       expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'ficha_indisponivel', envioIncerto: true }));
       expect(metodos()).not.toContain('DELETE');
     });
 
-    it('R4-709-59: listagem traz o evento já excluído → nada a apagar, sem marca de 404', async () => {
+    it('R4-709-59: listagem traz o evento já excluído (só o id) → nada a apagar, sem marca de 404', async () => {
       configurar();
       (fetch as jest.Mock)
         .mockResolvedValueOnce(token)
         .mockResolvedValueOnce({ ok: false, status: 404 })
-        .mockResolvedValueOnce(lista({ items: [{ ...ativo, status: 'cancelled' }] }));
-      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+        .mockResolvedValueOnce(lista({ items: [{ id: eventId, status: 'cancelled' }] }));
+      const resultado = await conferir();
       expect(resultado).toEqual({ sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true });
       expect(metodos()).not.toContain('DELETE');
     });
 
-    it('R4-709-59: listagem traz o id da consulta com marcador de outra → falha sem DELETE', async () => {
-      configurar();
-      (fetch as jest.Mock)
-        .mockResolvedValueOnce(token)
-        .mockResolvedValueOnce({ ok: false, status: 404 })
-        .mockResolvedValueOnce(lista({ items: [{ ...ativo, extendedProperties: { private: { octaclinConsultaId: 'outra' } } }] }));
-      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
-      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
-      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
-      expect(metodos()).not.toContain('DELETE');
-    });
-
-    it('R4-709-59: listagem só com evento de outro id → "ausente" conferido, sem DELETE', async () => {
-      configurar();
-      (fetch as jest.Mock)
-        .mockResolvedValueOnce(token)
-        .mockResolvedValueOnce({ ok: false, status: 404 })
-        .mockResolvedValueOnce(lista({ items: [{ ...ativo, id: 'octaclinoutroid' }] }));
-      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
-      expect(resultado).toEqual(expect.objectContaining({ motivo: 'evento_google_ausente', eventoNaoEncontrado: true }));
-      expect(metodos()).not.toContain('DELETE');
-    });
-
     it.each([
-      ['incompleta (nextPageToken)', lista({ items: [], nextPageToken: 'pagina-2' })],
       ['ilegível', { ok: true, status: 200, json: jest.fn(async () => { throw new SyntaxError('Unexpected end of JSON input'); }) }],
       ['sem items', lista({})],
-      ['com items que não é lista', lista({ items: 'x' })]
-    ])('R4-709-59: listagem %s → inconclusivo, sem DELETE', async (_caso, resposta) => {
+      ['com items que não é lista', lista({ items: 'x' })],
+      ['com item sem id (R4-709-61)', lista({ items: [outro, { status: 'confirmed', extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } } }] })],
+      ['com item de id vazio (R4-709-61)', lista({ items: [{ id: '', status: 'confirmed' }] })],
+      ['com item que não é objeto (R4-709-61)', lista({ items: [outro, null] })]
+    ])('R4-709-59/61: listagem %s → inconclusivo, sem DELETE', async (_caso, resposta) => {
       configurar();
       (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(resposta);
-      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+      const resultado = await conferir();
       expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
       expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
       expect(metodos()).not.toContain('DELETE');
+    });
+
+    it('R4-709-60: token de página vazio → inconclusivo, mesmo com a releitura seguinte vazia', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [], nextPageToken: '' }))
+        .mockResolvedValueOnce(lista({ items: [] }));
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+    });
+
+    it.each([
+      ['sem o momento do envio', {}],
+      ['com o momento do envio inválido', { envioIncertoEm: 'ontem' }]
+    ])('R4-709-60: 404 %s → inconclusivo sem listar, sem DELETE', async (_caso, extra) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 });
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', ...extra });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(2);
     });
 
     it.each([
@@ -391,33 +456,45 @@ describe('ServicoGoogleCalendar', () => {
       ['403', { ok: false, status: 403 }],
       ['500', { ok: false, status: 500 }],
       ['403 com corpo de lista vazia', { ok: false, status: 403, json: jest.fn(async () => ({ items: [] })) }]
-    ])('R4-709-58: 404 do evento com a listagem filtrada em %s → inconclusivo, sem DELETE', async (_caso, acesso) => {
+    ])('R4-709-58: 404 do evento com a listagem em %s → inconclusivo, sem DELETE', async (_caso, acesso) => {
       configurar();
       (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(acesso);
-      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+      const resultado = await conferir();
       expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
       expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
       expect(metodos()).not.toContain('DELETE');
     });
 
-    it('R4-709-58: com calendário compartilhado, a listagem filtrada lê o mesmo calendário do evento', async () => {
+    it('R4-709-58: segunda página não-ok → inconclusivo', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [outro], nextPageToken: 'pagina-2' }))
+        .mockResolvedValueOnce({ ok: false, status: 403 });
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+    });
+
+    it('R4-709-58: com calendário compartilhado, a listagem lê o mesmo calendário do evento', async () => {
       const credenciais = { clientId: 'client-id', clientSecret: 'client-secret', refreshToken: 'refresh-token', calendarId: 'agenda-sintetica@group.calendar.google.com' };
       process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
       (fetch as jest.Mock)
         .mockResolvedValueOnce(token)
         .mockResolvedValueOnce({ ok: false, status: 404 })
         .mockResolvedValueOnce(lista({ items: [] }));
-      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', credenciais });
+      const resultado = await conferir({ credenciais });
       expect(resultado).toEqual(expect.objectContaining({ eventoNaoEncontrado: true }));
       const calendario = encodeURIComponent(credenciais.calendarId);
       expect((fetch as jest.Mock).mock.calls[1][0]).toContain(`/calendars/${calendario}/events/${eventId}`);
-      expect((fetch as jest.Mock).mock.calls[2][0]).toContain(urlFiltrada(calendario));
+      expect((fetch as jest.Mock).mock.calls[2][0]).toContain(urlListagem(calendario));
     });
 
-    it('R4-709-58: listagem filtrada que falha na rede → inconclusivo', async () => {
+    it('R4-709-58: listagem que falha na rede → inconclusivo', async () => {
       configurar();
       (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockRejectedValueOnce(new Error('rede'));
-      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+      const resultado = await conferir();
       expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
     });
 

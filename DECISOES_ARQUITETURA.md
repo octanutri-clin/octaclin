@@ -266,10 +266,10 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   ausente" local nao apaga; na consulta cancelada, a nova tentativa le o evento
   de id deterministico e apaga o ativo da consulta (R4-709-49); a pendencia so
   termina com conferencia valida, 404 so passados 10 minutos do envio (contados
-  ate a observacao), com a ausencia vista numa listagem do mesmo calendario
-  filtrada pelo marcador da consulta, completa e com excluidos, que prova o
-  acesso no mesmo instante, e a reconciliacao de rollback a preserva
-  (R4-709-53/54/56/59). Consulta
+  ate a observacao), com a ausencia vista numa listagem completa do mesmo
+  calendario de tudo que mudou desde 1 h antes do envio incerto (com excluidos,
+  todo item com id), que prova o acesso e cobre o id independentemente do
+  marcador, e a reconciliacao de rollback a preserva (R4-709-53/54/56/59/60/61). Consulta
   legada (numero zero) ganha numero novo na correcao da adocao.
   O resumo e copiado no JSON legado (`notificacoes`/`payload`, sem numero) so
   para o codigo anterior em rollback; leitores usam somente a coluna quando ha

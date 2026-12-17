@@ -71,8 +71,12 @@ Histórico desta PR:
 - v13, dentro da mesma decisão (continuação do R4-709-54): a janela usa o instante em que o 404 foi
   recebido (R4-709-57) e o 404 só conta com o acesso ao mesmo calendário confirmado na mesma tentativa (R4-709-58).
   Reprovada (R4-709-59: o acesso pode voltar entre o GET 404 e a listagem genérica).
-- Esta versão (v14), dentro da mesma decisão: depois do 404, a decisão usa uma observação nova do próprio evento, a
-  listagem do mesmo calendário filtrada pelo marcador da consulta, com excluídos e completa (R4-709-59).
+- v14, dentro da mesma decisão: depois do 404, a decisão usa uma observação nova do próprio evento, a
+  listagem do mesmo calendário filtrada pelo marcador da consulta, com excluídos e completa (R4-709-59). Reprovada
+  (R4-709-60: o filtro depende do valor atual do marcador; R4-709-61: item sem id aceito).
+- Esta versão (v15), dentro da mesma decisão: a ausência só vale numa listagem que cubra o id independentemente do
+  marcador, a de tudo que mudou no calendário desde 1 h antes do envio incerto (R4-709-60), e todo item precisa ter
+  id (R4-709-61).
 
 ## Fato
 
@@ -227,10 +231,15 @@ v10 (R4-709-42..48):
   instante a ausência não encerra. Como o Google também responde 404 a calendário inacessível, e o acesso pode voltar
   entre duas chamadas, depois do 404 do evento o adaptador lista o mesmo calendário com as mesmas credenciais, filtrado
   pelo marcador da consulta (`privateExtendedProperty=octaclinConsultaId=…`, `showDeleted=true`, `maxResults=250`).
-  Essa chamada única prova o acesso e mostra o evento no mesmo instante (R4-709-58/59, v14): sem o id determinístico na
-  lista completa → ausente, com o instante da listagem; com ele excluído → nada a apagar; com ele ativo → as mesmas
-  guardas de marcador e ficha antes do DELETE. Resposta que não seja sucesso, corpo ilegível ou sem `items` em lista,
-  lista incompleta (`nextPageToken`) ou falha de rede tornam a conferência inconclusiva e a pendência fica. Falhas da
+  Na v15 (R4-709-60/61) o filtro pelo marcador saiu, porque ele depende do valor atual da propriedade, que pode ser
+  removida ou trocada por fora sem excluir o evento. A listagem passa a ser a de tudo que mudou no mesmo calendário
+  desde 1 h antes do envio incerto (`updatedMin`, `showDeleted=true`, `maxResults=250`, seguindo `pageToken` até 8
+  páginas): um evento criado depois desse instante tem `updated` posterior, com ou sem marcador. A conferência recebe o
+  momento do envio (`envioIncertoEm` do resumo); sem ele, ou inválido, é inconclusiva sem listar. Sem o id na listagem
+  completa → ausente, com o instante da primeira página; com ele excluído → nada a apagar; com ele ativo sem marcador
+  ou com marcador de outra consulta → falha sem DELETE que preserva a pendência; ativo da consulta → as mesmas guardas
+  de ficha antes do DELETE. Página que não seja sucesso, corpo ilegível, `items` ausente ou fora de lista, item sem id
+  (ou não objeto), token de página vazio, mais de 8 páginas ou falha de rede tornam a conferência inconclusiva. Falhas da
   tentativa atual (OAuth, configuração, Google indisponível), POST superado, "ausente" local e conferência inconclusiva
   (corpo ilegível, vazio ou de outro id; evento de outra consulta) a preservam com o momento original. Novo POST
   incerto renova o momento.
@@ -382,6 +391,15 @@ remove. Não há mais `escritaGoogle` no payload.
   não-ok (inclusive 403 com corpo de lista vazia) ou falha de rede → inconclusivo; calendário compartilhado lido no
   mesmo id). RED com o código da v13: 10 falhas (Jest). Sem mudança de SQL. Mutações v14 (M132–M139): todas mortas por
   falha de teste (M137 depois do caso 403 com corpo de lista).
+- v15 (R4-709-60/61): `servico-google-calendar.spec.ts` (listagem desde o envio sem o id → ausente com o instante da
+  primeira página, URL sem filtro de marcador; várias páginas seguindo o token; id numa página seguinte → DELETE; teto
+  de 8 páginas → inconclusivo; id ativo sem marcador ou com o de outra consulta → falha sem DELETE e sem
+  `conferidoNoGoogle`; item sem id, de id vazio ou que não é objeto e token vazio → inconclusivo; sem momento do envio
+  ou inválido → inconclusivo sem listar; segunda página não-ok → inconclusivo), `servico-agenda.spec.ts` e
+  `servico-operacoes.spec.ts` (Agenda, cancelamento e Central passam o momento do envio). RED com o código da v14: 14
+  falhas (Jest). Sem mudança de SQL. Mutações v15 (M140–M153): 13 mortas por falha de teste (M145 depois do teste do
+  token vazio seguido de página válida); M142 (sem conferir o momento do envio) é equivalente, porque a data inválida
+  lança erro antes de listar e a conferência fica inconclusiva do mesmo modo.
 
 ## Limites
 
@@ -419,8 +437,10 @@ remove. Não há mais `escritaGoogle` no payload.
   conferência lê o `primary` da conta nova; o 404 dela (passada a janela) encerra a pendência, e o evento pode ficar
   ativo na conta original. Resolver exige a mesma identidade estável da conexão do R4-709-40.
 - Janela do 404 (R4-709-54): supõe que o Google conclui ou descarta um POST em até 10 minutos depois do envio (o
-  envio local desiste em 15 s). A listagem filtrada (R4-709-58/59) é uma leitura a mais, só depois de um 404 de
-  conferência, e supõe que o filtro por propriedade privada do Google reflete o evento dentro da mesma janela. Não há conferência automática agendada: dentro da janela a pendência continua visível
+  envio local desiste em 15 s). A listagem (R4-709-58/59/60) só acontece depois de um 404 de conferência e lê até 8
+  páginas de 250 eventos alterados desde 1 h antes do envio. Supõe que o `updated` do Google reflete a criação do
+  evento dentro da janela e que o relógio do servidor não está adiantado mais de 1 h em relação ao Google. Calendário
+  com mais de 2000 alterações nesse intervalo fica inconclusivo (a pendência continua visível). Não há conferência automática agendada: dentro da janela a pendência continua visível
   na Agenda e na Central, e a próxima tentativa confere de novo.
 - O suporte a `If-Match`/412 em `events.patch` foi conferido na documentação do Google Calendar (guias "Get
   specific versions of resources", "Errors: 412" e "Performance: patch"); não há prova contra o Google real neste
