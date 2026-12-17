@@ -16,7 +16,7 @@ declarada precisa de prova de que o package manager em uso realmente a aplica.
 
 | Pergunta | Resposta |
 | --- | --- |
-| Qual pnpm usar | `pnpm@11.25.0`, versao exata |
+| Qual pnpm usar | `pnpm@11.29.1`, versao exata |
 | Quem define a versao | O campo `packageManager` de cada `package.json` |
 | Onde mais ela aparece | `PNPM_VERSION` em `.github/workflows/ci.yml` e `corepack prepare` nos Dockerfiles |
 | O que garante que nao divergem | `pnpm test:versao-pnpm` |
