@@ -160,6 +160,18 @@ describe('FOOD07 — envio personalizado e identidade semântica', () => {
     await expect(f.service.compartilhar(T, usuario, d as never)).rejects.toMatchObject({ status: 404 });
     await expect(f.service.compartilhar(D, { ...usuario, tenantId: D }, d as never)).rejects.toMatchObject({ status: 404 });
   });
+  it('R4-711-06: paciente de outra carteira sem acesso ao portal dá 404, não revela a ficha com 400', async () => {
+    const f = fixture(), d = await f.pedido();
+    Object.assign(f.repos.get(PacienteOrm)!.rows[0], { profissionalResponsavelId: D, usuarioId: null });
+    await expect(f.service.compartilhar(T, usuario, d as never)).rejects.toMatchObject({ status: 404 });
+    expect(f.repos.get(CompartilhamentoReceitaNutricionalOrm)!.rows).toHaveLength(0);
+  });
+  it('R4-711-06: na própria carteira, sem acesso ao portal continua 400', async () => {
+    const f = fixture(), d = await f.pedido();
+    f.repos.get(PacienteOrm)!.rows[0].usuarioId = null;
+    await expect(f.service.compartilhar(T, usuario, d as never)).rejects.toMatchObject({ status: 400 });
+    expect(f.repos.get(CompartilhamentoReceitaNutricionalOrm)!.rows).toHaveLength(0);
+  });
   it('trocar todos os IDs com a mesma chave não cria um novo lote', async () => {
     const f = fixture(), d = await f.pedido(); await f.service.compartilhar(T, usuario, d as never);
     f.repos.get(ReceitaNutricionalOrm)!.rows.push({ ...f.receita, id: D });
