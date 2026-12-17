@@ -22,10 +22,32 @@ Risco: R4 (PHI/PII, tenancy, carteira). Sem migration. Workers continuam na CV-0
 | --- | --- | --- | --- |
 | Compartilhamento de receitas | `servico-compartilhamento-receitas.ts` | `obterConsentimentoParaEnvio`, `listarEnviosProfissional` | `compartilhar` (409 em `DELETION_PENDING`); `retirar` (permitido em `DELETION_PENDING`, 404 em `DELETED`) |
 | Notificações internas | `servico-notificacoes.ts` | `listar`: paciente `DELETED` sem nome e sem `pacienteId` | marcar como lidas não é escrita na ficha |
-| Dashboard clínico | `servico-dashboard-clinico.ts` | ficha `DELETED` fora dos indicadores e listas | só leitura |
-| Comunicações manuais | `servico-comunicacoes.ts` | a mapear | a mapear |
+| Dashboard clínico | `servico-dashboard-clinico.ts` | ficha `DELETED` fora dos indicadores e listas | ocultar alerta de ficha `DELETED` é recusado (alerta indisponível) |
+| Comunicações manuais (HTTP da equipe) | `servico-comunicacoes.ts` | `listarMensagens`: Professional não vê ficha `DELETED`; a listagem geral tira as mensagens de ficha `DELETED` | `dispararMensagem`, `registrarNotaWhatsapp` (com paciente) e `associarContatoWhatsapp`: 409 em `DELETION_PENDING`, 404 em `DELETED`, ficha travada `FOR SHARE` |
+
+## Fora do lote 3
+
+- Envios automáticos e de sistema (`dispararMensagemSistema`, `enfileirarMensagemAutomacao`, avisos de plano,
+  materiais e acompanhamento) e o registro de notificação disparado por evento: workers, ficam na CV-04.
+- Portal do paciente: lote 4.
+- `obterMensagem` só é chamado pelo controlador logo depois do disparo, que já passou pela ficha.
+
+## Testes
+
+- **`servico-compartilhamento-receitas-food07.spec.ts` (+4):** `compartilhar` em `DELETION_PENDING` dá 409 sem
+  gravar; estado ausente ou desconhecido dá 409 (fail closed); `DELETED` dá 404 nos quatro métodos; em
+  `DELETION_PENDING`, leitura e `retirar` continuam.
+- **`servico-notificacoes.spec.ts` (+2):** ficha `DELETED` fica na lista sem nome e sem `pacienteId` (o nome nem é
+  descriptografado), `DELETION_PENDING` mantém; estado ausente não oculta.
+- **`servico-dashboard-clinico.spec.ts` (+2):** ficha `DELETED` fora do painel (sem retorno, atendimentos, alertas),
+  `DELETION_PENDING` continua; alerta de conduta de ficha `DELETED` não pode ser ocultado.
+- **`servico-comunicacoes.spec.ts` (+11):** disparo manual em `DELETION_PENDING`, `DELETED` e estado ausente sem
+  gravar mensagem nem outbox; ficha ativa grava sob `FOR SHARE` filtrando `DELETED`; nota interna e associação de
+  contato bloqueadas nos dois estados; nota sem paciente continua; listagens do Professional e geral. Os fixtures
+  antigos ganharam `statusCicloVida: 'ACTIVE'`, porque a ficha sem estado agora falha fechada.
 
 ## Estado
 
-Em andamento. Fato observado em `origin/main` (`63323df3`): `compartilhar`, `obterConsentimentoParaEnvio`,
-`listarEnviosProfissional` e `retirar` filtram só `arquivadoEm` (ou nada), sem o ciclo de vida da ficha.
+Implementado na branch `claude/cv-02b-lote3`, sem migration. Fato observado em `origin/main` (`63323df3`) antes da
+mudança: os quatro serviços filtravam só `arquivadoEm` (ou nada), sem o ciclo de vida da ficha. Próximo passo:
+revisão independente (Codex) e CI.
