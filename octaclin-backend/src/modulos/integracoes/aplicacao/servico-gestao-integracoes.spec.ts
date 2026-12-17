@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { ServicoGestaoIntegracoes } from './servico-gestao-integracoes';
 import { WebhookAssinaturaOrm } from '../infraestrutura/webhook-assinatura.orm';
 import { WebhookEntregaOrm } from '../infraestrutura/webhook-entrega.orm';
@@ -131,5 +132,37 @@ describe('ServicoGestaoIntegracoes', () => {
     }, { usuarioId: 'profissional-1' })).rejects.toThrow('Eventos solicitados não estão disponíveis para esta integração.');
 
     expect(validarDestinoWebhook).not.toHaveBeenCalled();
+  });
+
+  describe('CV-04: entrega descartada por ficha em eliminação', () => {
+    it('lista com o motivo do descarte, sem dados da ficha', async () => {
+      const entrega = { id: 'entrega-1', assinaturaId: 'webhook-1', evento: 'paciente.criado', status: 'falhou', tentativas: 0,
+        ultimoErro: 'Descartada: interno', payload: { evento: 'paciente.criado', descartada: true }, criadoEm: new Date() };
+      const repositorioWebhooks = { find: jest.fn(async () => [{ id: 'webhook-1', eventos: ['paciente.criado'], profissionalUsuarioId: 'profissional-1' }]) };
+      const repositorioEntregas = { find: jest.fn(async () => [entrega]) };
+      const gerenciador = { getRepository: (entidade: unknown) => entidade === WebhookAssinaturaOrm ? repositorioWebhooks : repositorioEntregas };
+      const executor = { executar: jest.fn(async (_t: string, op: (m: unknown) => Promise<unknown>) => op(gerenciador)) };
+      const concessao = { obterConcessaoNoGerenciador: jest.fn(async () => ({ eventosWebhook: ['paciente.criado'], escoposApi: [] })) };
+      const servico = new ServicoGestaoIntegracoes(executor as never, {} as never, { registrar: jest.fn() } as never, concessao as never);
+
+      await expect(servico.listarEntregas('tenant-1', { usuarioId: 'profissional-1' })).resolves.toEqual([expect.objectContaining({
+        id: 'entrega-1', ultimoErro: 'Entrega descartada: a ficha do paciente está em eliminação ou foi eliminada.'
+      })]);
+    });
+
+    it('não permite reprocessar entrega descartada', async () => {
+      const entrega = { id: 'entrega-1', assinaturaId: 'webhook-1', evento: 'paciente.criado', status: 'falhou', tentativas: 0,
+        payload: { evento: 'paciente.criado', descartada: true }, criadoEm: new Date() };
+      const repositorioEntregas = { findOne: jest.fn(async () => entrega), save: jest.fn() };
+      const repositorioWebhooks = { findOne: jest.fn(async () => ({ id: 'webhook-1', eventos: ['paciente.criado'] })) };
+      const gerenciador = { getRepository: (entidade: unknown) => entidade === WebhookAssinaturaOrm ? repositorioWebhooks : repositorioEntregas };
+      const executor = { executar: jest.fn(async (_t: string, op: (m: unknown) => Promise<unknown>) => op(gerenciador)) };
+      const auditoria = { registrar: jest.fn() };
+      const servico = new ServicoGestaoIntegracoes(executor as never, {} as never, auditoria as never, {} as never);
+
+      await expect(servico.reprocessarEntrega('tenant-1', 'usuario-1', 'entrega-1')).rejects.toBeInstanceOf(ConflictException);
+      expect(repositorioEntregas.save).not.toHaveBeenCalled();
+      expect(auditoria.registrar).not.toHaveBeenCalled();
+    });
   });
 });

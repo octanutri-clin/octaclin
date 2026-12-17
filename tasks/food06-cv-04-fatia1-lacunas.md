@@ -1,0 +1,98 @@
+# CV-04 fatia 1: lacunas P2 de efeitos externos para ficha em eliminação
+
+Risco: **R4** (PHI/PII saindo para destinos externos, workers e ciclo de vida). Não há migration.
+
+O plano da CV-04 está em `tasks/food06-cv-04-entregas-assincronas.md`, na PR #715. Esta é a primeira fatia: as três
+lacunas confirmadas por leitura de código.
+
+## Decisões do proprietário (2026-12-17)
+
+1. Evento de webhook de ficha eliminada é **registrado como descartado, sem dado da ficha** (recomendação aceita).
+2. WhatsApp recebido que só casaria com ficha eliminada **fica sem paciente**, na caixa geral (recomendação aceita).
+
+A regra de base é a da CV-02 (2026-12-10). Só aceitam efeito os estados da allowlist `fichaAceitaEscrita`: `ACTIVE`,
+`ARCHIVED` e `RETENTION_HELD`. `DELETION_PENDING`, `DELETED` e ficha ausente falham fechado.
+
+## O que muda
+
+### 1. Webhooks de integração
+
+Arquivos: `integracoes/aplicacao/escopo-webhook-profissional.ts`, `registrar-evento-webhook.ts`,
+`processador-webhooks.ts` e `servico-gestao-integracoes.ts`.
+
+- **Nova função `decidirEntregaWebhook`.** Devolve `permitida`, `negada` ou `ficha_indisponivel`. `podeEntregarWebhook`
+  continua existindo e devolve `true` só para `permitida`.
+- **Assinatura da clínica** (sem profissional). Antes, entregava qualquer evento sem olhar a ficha. Agora relê a ficha
+  do `pacienteId` do evento. Evento sem paciente continua permitido.
+- **Assinatura do profissional.** A autorização vem primeiro:
+  - usuário, concessão, profissional e carteira; o que falhar aqui é `negada`, sem revelar o estado da ficha de outra
+    carteira;
+  - depois, o ciclo de vida da ficha.
+- **Ao enfileirar.** Para `ficha_indisponivel`, a entrega é gravada com:
+  - `status = 'falhou'`;
+  - `ultimo_erro = 'Descartada: ...'`;
+  - um payload só com o envelope (`versao`, `evento`, `ocorridoEm`, `descartada: true`), sem `dados`.
+- **No envio** (processador). A mesma decisão é relida. Se der `ficha_indisponivel`, a entrega é descartada como
+  acima, o payload perde os `dados`, e nada sai por HTTP.
+- **Histórico do profissional.** Mostra "Entrega descartada: a ficha do paciente está em eliminação ou foi eliminada."
+- **Reprocessar entrega descartada** responde 409. Ela não tem mais dados para reenviar.
+
+### 2. Aviso de receita compartilhada
+
+Arquivo: `planos-alimentares/aplicacao/processador-compartilhamento-receitas.ts`.
+
+- Logo depois de validar o compartilhamento, e antes de ativá-lo, o worker relê a ficha.
+- Se ela não aceita escrita, a entrega fica `suprimido` com `erro_codigo = 'ficha_indisponivel'`, em qualquer canal
+  (portal, push, e-mail, WhatsApp). O compartilhamento agendado não é ativado.
+- A ficha é lida sem lock. Em `compartilhar`, a ordem dos locks é ficha antes de compartilhamento, e o worker já segura
+  a entrega e o compartilhamento. Travar a ficha aqui inverteria essa ordem.
+
+### 3. WhatsApp recebido
+
+Arquivo: `comunicacoes/aplicacao/servico-webhook-whatsapp.ts`.
+
+- **Associação por contato.** Ignora ficha que não aceita escrita.
+- **Associação por envio anterior.** Relê a ficha em `FOR SHARE`, serializada com o `FOR UPDATE` da eliminação. Se a
+  ficha não aceita escrita, a mensagem é gravada sem `pacienteId`, e a notificação ao console também vai sem paciente.
+- **Confirmação de consulta por resposta** ("Confirmo"). Só acontece se a ficha do envio anterior aceitar escrita.
+
+## Testes
+
+- **Unidade:** 25 casos novos.
+  - escopo de webhook: 8;
+  - processador de webhooks: 2;
+  - registrar evento: 1;
+  - gestão de integrações: 2;
+  - worker de receitas: 8 (spec nova);
+  - WhatsApp recebido: 4.
+- **Fixtures:** os antigos ganharam `statusCicloVida: 'ACTIVE'` e asserções de `status = 'pendente'`. Isso evita que
+  um descarte passe por entrega.
+- **Mutações:** 7 de 7 mortas.
+  - sem ciclo de vida na assinatura da clínica;
+  - sem ciclo de vida na do profissional;
+  - sem limpar o payload;
+  - sem a trava do reprocessamento;
+  - sem a checagem no worker de receitas;
+  - sem a releitura no WhatsApp;
+  - confirmação com envio anterior não aceito.
+
+## Revisão de experiência (fallback sequencial, não independente)
+
+- **Nutricionista.** O histórico de integrações passa a dizer por que a entrega não saiu, em linguagem simples e sem
+  dado da ficha. O botão de reprocessar responde 409 com o mesmo motivo. Sem fricção nova relevante.
+- **P3, backlog:** esconder o botão de reprocessar para entregas descartadas. É mudança de interface web e fica fora
+  desta PR.
+- **Paciente.** Nenhum aviso de receita, nenhuma mensagem e nenhum webhook com os dados dele sai depois do pedido de
+  eliminação. Não há tela nova.
+
+## Limites declarados
+
+- **Janela residual (CV-02a, opção C).** Entre a última releitura e a chamada externa (HTTP do webhook, push, e-mail)
+  ainda existe uma janela. Ela vai até a fatia de envio durável da CV-04.
+- **Entregas antigas.** Entregas `falhou` gravadas antes desta PR para fichas hoje eliminadas mantêm o payload. Se forem
+  reprocessadas, a decisão no envio as descarta e limpa o payload. Não há limpeza retroativa em lote: isso fica para a
+  CV-03.
+- **Contato duplicado.** Quando duas fichas têm o mesmo telefone e uma delas está em eliminação, a associação vai para a
+  ficha ativa. Esse caso não tem teste de tela; a proteção final é a releitura em `FOR SHARE`.
+- **Fora desta fatia:** workers de criação (fatia 2), Google (fatia 3), envio durável (fatia 4) e storage (fatia 5).
+- **Revisão independente:** pendente (Codex). A PR fica em Draft até o parecer.

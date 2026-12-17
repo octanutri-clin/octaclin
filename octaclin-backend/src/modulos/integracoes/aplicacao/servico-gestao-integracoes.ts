@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { EntityManager, In, IsNull } from 'typeorm';
 import { ServicoAuditoria } from '../../../infraestrutura/auditoria/servico-auditoria';
@@ -234,7 +234,9 @@ export class ServicoGestaoIntegracoes {
         status: entrega.status,
         tentativas: entrega.tentativas,
         ultimoStatusHttp: entrega.ultimoStatusHttp,
-        ultimoErro: entrega.ultimoErro ? 'A entrega falhou. Consulte o endpoint de destino e tente novamente.' : undefined,
+        ultimoErro: entrega.payload?.['descartada'] === true
+          ? 'Entrega descartada: a ficha do paciente está em eliminação ou foi eliminada.'
+          : entrega.ultimoErro ? 'A entrega falhou. Consulte o endpoint de destino e tente novamente.' : undefined,
         criadoEm: entrega.criadoEm
       }));
     });
@@ -246,6 +248,10 @@ export class ServicoGestaoIntegracoes {
         where: { id: entregaId, tenantId, status: 'falhou' }
       });
       if (!entrega) throw new NotFoundException('Entrega de webhook com falha nao encontrada.');
+      // CV-04 fatia 1: entrega descartada por ficha em eliminação não tem dados para reenviar.
+      if (entrega.payload?.['descartada'] === true) {
+        throw new ConflictException('Entrega descartada: a ficha do paciente está em eliminação ou foi eliminada.');
+      }
       const webhook = await gerenciador.getRepository(WebhookAssinaturaOrm).findOne({ where: { id: entrega.assinaturaId, tenantId } });
       if (!webhook) throw new NotFoundException('Webhook da entrega não encontrado.');
       this.exigirTitular(webhook.profissionalUsuarioId, profissional);

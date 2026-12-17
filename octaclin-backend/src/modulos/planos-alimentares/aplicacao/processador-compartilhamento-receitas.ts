@@ -6,6 +6,7 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
+import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao, canalAutorizado, dentroHorarioPermitido } from '../../comunicacoes/dominio/preferencias-comunicacao';
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
@@ -51,6 +52,16 @@ export class ProcessadorCompartilhamentoReceitas {
       const share = await em.getRepository(CompartilhamentoReceitaNutricionalOrm).findOne({ where: { tenantId, id: entrega.compartilhamentoId }, lock: { mode: 'pessimistic_write' } });
       if (!share || !['agendado', 'ativo'].includes(share.status)) {
         entrega.status = 'cancelado';
+        await entregas.save(entrega);
+        return undefined;
+      }
+      // CV-04 fatia 1: ficha em eliminação, eliminada ou ausente não recebe aviso nem tem o compartilhamento
+      // ativado, em nenhum canal. Sem lock na ficha (ordem de locks de `compartilhar` é ficha antes de share);
+      // a janela entre esta leitura e o envio é a residual aceita na CV-02a (opção C).
+      const ficha = await em.getRepository(PacienteOrm).findOne({ select: { id: true, statusCicloVida: true }, where: { tenantId, id: share.pacienteId } });
+      if (!fichaAceitaEscrita(ficha?.statusCicloVida)) {
+        entrega.status = 'suprimido';
+        entrega.erroCodigo = 'ficha_indisponivel';
         await entregas.save(entrega);
         return undefined;
       }

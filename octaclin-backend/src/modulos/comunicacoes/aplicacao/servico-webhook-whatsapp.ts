@@ -9,6 +9,7 @@ import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { aplicarConteudoMensagem } from './cripto-conteudo-mensagem';
+import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 
 export interface StatusWebhookWhatsapp {
   id?: string;
@@ -212,9 +213,16 @@ export class ServicoWebhookWhatsapp {
     if (existente) return false;
 
     const envioAnterior = await this.encontrarEnvioAnteriorWhatsapp(repositorioMensagens, tenantId, entrada.mensagem.from);
-    const pacienteId =
+    const candidato =
       (await this.encontrarPacientePorContato(repositorioPacientes, tenantId, entrada.mensagem.from)) ??
       envioAnterior?.pacienteId;
+    // CV-04 fatia 1 (decisão do proprietário, 2026-12-17): mensagem que só casaria com ficha em eliminação ou
+    // eliminada fica sem paciente. A ficha é relida em FOR SHARE, serializada com a eliminação (FOR UPDATE).
+    const pacienteId = candidato && (await this.fichaAceitaMensagem(repositorioPacientes, tenantId, candidato)) ? candidato : undefined;
+    const envioAnteriorAceito = envioAnterior?.pacienteId && (envioAnterior.pacienteId === pacienteId
+      || (await this.fichaAceitaMensagem(repositorioPacientes, tenantId, envioAnterior.pacienteId)))
+      ? envioAnterior
+      : undefined;
     const criadaEm = this.converterTimestampMeta(entrada.mensagem.timestamp) ?? new Date();
 
     const recebida = repositorioMensagens.create({
@@ -246,7 +254,7 @@ export class ServicoWebhookWhatsapp {
       recursoId: recebida.id,
       pacienteId
     });
-    await this.registrarConfirmacaoConsulta(repositorioConsultas, tenantId, entrada, envioAnterior, criadaEm);
+    await this.registrarConfirmacaoConsulta(repositorioConsultas, tenantId, entrada, envioAnteriorAceito, criadaEm);
 
     return true;
   }
@@ -261,7 +269,7 @@ export class ServicoWebhookWhatsapp {
 
     const pacientes = await repositorioPacientes.find({ where: { tenantId } });
     const paciente = pacientes.find((item) => {
-      if (!item.contatoCriptografado) return false;
+      if (!item.contatoCriptografado || !fichaAceitaEscrita(item.statusCicloVida)) return false;
 
       try {
         return this.normalizarTelefone(this.criptografia.descriptografar(item.contatoCriptografado)) === remetenteNormalizado;
@@ -271,6 +279,15 @@ export class ServicoWebhookWhatsapp {
     });
 
     return paciente?.id;
+  }
+
+  private async fichaAceitaMensagem(repositorioPacientes: Repository<PacienteOrm>, tenantId: string, pacienteId: string): Promise<boolean> {
+    const ficha = await repositorioPacientes.findOne({
+      select: { id: true, statusCicloVida: true },
+      where: { id: pacienteId, tenantId },
+      lock: { mode: 'pessimistic_read' }
+    });
+    return fichaAceitaEscrita(ficha?.statusCicloVida);
   }
 
   private async encontrarPacientePorEnvioAnterior(

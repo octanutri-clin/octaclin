@@ -14,6 +14,7 @@ describe('ServicoWebhookWhatsapp', () => {
       contatoPaciente?: string;
       mensagensRecentes?: Array<{ pacienteId?: string; payload: Record<string, unknown> }>;
       consulta?: Record<string, unknown>;
+      statusFicha?: string;
     }
   ) {
     const entidadeMensagem:
@@ -69,10 +70,11 @@ describe('ServicoWebhookWhatsapp', () => {
         {
           id: 'paciente-1',
           tenantId: 'tenant-1',
-          contatoCriptografado: Buffer.from(opcoes?.contatoPaciente ?? '5511999999999')
+          contatoCriptografado: Buffer.from(opcoes?.contatoPaciente ?? '5511999999999'),
+          statusCicloVida: opcoes?.statusFicha ?? 'ACTIVE'
         }
       ]),
-      findOne: jest.fn(async () => ({ profissionalResponsavelId: 'profissional-ana' }))
+      findOne: jest.fn(async () => ({ id: 'paciente-1', profissionalResponsavelId: 'profissional-ana', statusCicloVida: opcoes?.statusFicha ?? 'ACTIVE' }))
     };
     const repositorioConsultas = {
       findOne: jest.fn(async () => opcoes?.consulta ?? null),
@@ -394,6 +396,41 @@ describe('ServicoWebhookWhatsapp', () => {
     });
     await servico.registrarMensagensRecebidas([{ phoneNumberId: 'phone-1', mensagem: { id: 'wamid-in-antigo', from: '5511999999999', timestamp: '1780000002', type: 'text', text: { body: 'Confirmo' } } }]);
     expect(repositorioConsultas.save).not.toHaveBeenCalled();
+  });
+
+  // CV-04 fatia 1 (decisão do proprietário, 2026-12-17): mensagem recebida que só casaria com ficha em
+  // eliminação ou eliminada fica sem paciente (caixa geral) e não confirma consulta.
+  describe('CV-04: ficha que não aceita escrita', () => {
+    const recebida = (id: string, texto = 'Oi.') => [{ phoneNumberId: 'phone-1', mensagem: { id, from: '5511999999999', timestamp: '1780000003', type: 'text', text: { body: texto } } }];
+
+    it.each(['DELETION_PENDING', 'DELETED'])('contato que casa com ficha %s: mensagem fica sem paciente', async (statusFicha) => {
+      const { servico, repositorioMensagens, notificacoesGravadas } = criarServico(undefined, { statusFicha });
+      await expect(servico.registrarMensagensRecebidas(recebida(`wamid-cv04-${statusFicha}`))).resolves.toEqual({ criadas: 1, ignoradas: 0 });
+      expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: undefined, status: 'recebido' }));
+      expect(notificacoesGravadas.every((linha) => !linha.pacienteId)).toBe(true);
+    });
+
+    it('envio anterior de ficha DELETED: mensagem fica sem paciente e a consulta não é confirmada', async () => {
+      const { servico, repositorioMensagens, repositorioConsultas } = criarServico(undefined, {
+        contatoPaciente: '5511888888888',
+        statusFicha: 'DELETED',
+        consulta: { id: 'consulta-1', tenantId: 'tenant-1', status: 'agendada', inicioEm: new Date('2030-01-01T12:00:00Z'), notificacoes: {}, payload: {} },
+        mensagensRecentes: [{ pacienteId: 'paciente-1', payload: { destino: '5511999999999', consultaId: 'consulta-1', evento: 'agenda.consulta.lembrete' } }]
+      });
+      await servico.registrarMensagensRecebidas(recebida('wamid-cv04-envio', 'Confirmo'));
+      expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: undefined }));
+      expect(repositorioConsultas.save).not.toHaveBeenCalled();
+    });
+
+    it('a ficha associada é relida com lock compartilhado antes de gravar', async () => {
+      const { servico, repositorioPacientes, repositorioMensagens } = criarServico();
+      await servico.registrarMensagensRecebidas(recebida('wamid-cv04-lock'));
+      expect(repositorioPacientes.findOne).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: 'paciente-1', tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_read' }
+      }));
+      expect(repositorioPacientes.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioMensagens.save.mock.invocationCallOrder[0]);
+      expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: 'paciente-1' }));
+    });
   });
 
   it('avisa o console sobre a mensagem recebida sem copiar o texto do paciente', async () => {
