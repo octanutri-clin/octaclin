@@ -2649,6 +2649,46 @@ test.describe('agenda de producao', () => {
     await assertSemOverflowHorizontal(page);
   });
 
+  test('R4-709-29: evento excluído no Google aparece sem oferecer nova tentativa inútil', async ({ page }) => {
+    await prepararDashboardMockado(page);
+    const base = {
+      tenantId: 'tenant-1',
+      profissionalId: 'profissional-1',
+      profissionalNome: 'Dra. Carla',
+      titulo: 'Consulta',
+      inicioEm: '2026-07-22T13:00:00.000Z',
+      fimEm: '2026-07-22T14:00:00.000Z',
+      timezone: 'America/Sao_Paulo',
+      status: 'concluida',
+      payload: {},
+      criadoEm: '2026-07-20T10:00:00.000Z',
+      atualizadoEm: '2026-07-20T10:00:00.000Z'
+    };
+    await page.route('**/api/agenda/consultas', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          { ...base, id: 'consulta-excluida', pacienteId: 'paciente-1', pacienteNome: 'Paciente Evento Excluido', notificacoes: { googleCalendar: { sincronizado: false, motivo: 'evento_google_cancelado' } } },
+          { ...base, id: 'consulta-falha', pacienteId: 'paciente-2', pacienteNome: 'Paciente Falha Google', notificacoes: { googleCalendar: { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Falha sintetica' } } }
+        ])
+      });
+    });
+    await page.goto('/agenda');
+    const excluida = page.locator('article').filter({ hasText: 'Paciente Evento Excluido' });
+    await expect(excluida.getByText('Google Calendar: Evento excluído no Google (não é recriado)')).toBeVisible();
+    await expect(excluida.getByRole('button', { name: 'Tentar integrações novamente' })).toHaveCount(0);
+    await expect(excluida).not.toContainText('evento_google_cancelado');
+    // Falha reprocessável continua oferecendo a nova tentativa.
+    const falha = page.locator('article').filter({ hasText: 'Paciente Falha Google' });
+    await expect(falha.getByRole('button', { name: 'Tentar integrações novamente' })).toBeVisible();
+    await assertSemOverflowHorizontal(page);
+  });
+
   test('filtra consultas nao confirmadas nas proximas 48 horas', async ({ page }) => {
     await prepararDashboardMockado(page);
     const agora = Date.now();
