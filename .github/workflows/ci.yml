@@ -98,6 +98,10 @@ jobs:
       # matriz desatualizada ou um secret novo chegavam ao main sem sinal.
       - run: pnpm test:a11y:matriz
       - run: pnpm test:confiabilidade
+      # Contrato do backup de producao (workflow, lifecycle B2 e runbooks).
+      # So existia como comando local; a retencao maxima de 30 dias da
+      # politica v1 (CV-03) depende dele para nao regredir.
+      - run: pnpm test:backup-producao
       # Gate do PR 52: as chaves de `metadados` que os call sites de
       # auditoria realmente escrevem precisam estar cobertas por regra do
       # redator ou declaradas como seguras com justificativa. Sem ele, um

@@ -6,7 +6,7 @@ Este runbook define como gerar backup PostgreSQL/Neon e validar restore em banco
 
 - Backup logico: `pg_dump` em formato custom (`--format=custom`) com `--no-owner` e `--no-acl`.
 - Periodicidade minima para producao: diario automatizado, antes de migrations sensiveis e antes de alteracoes de billing/LGPD.
-- Retencao minima inicial: 7 backups diarios, 4 semanais e 3 mensais.
+- Retencao: ate 30 dias, pela politica de retencao v1 (`docs/governance/POLITICA_RETENCAO_DADOS.md`). Sao 7 backups diarios (8 dias) e 4 semanais (27 dias); nao ha copia mensal. Contado da gravacao ate a exclusao da versao, nenhuma copia fica recuperavel alem de 30 dias.
 - Restore testado: pelo menos semanal em banco dedicado, e sempre antes do go-live.
 - Separacao obrigatoria: `RESTORE_DATABASE_URL` nunca pode apontar para o mesmo banco de `DATABASE_URL`.
 - Local de arquivo: `backups/`, ignorado pelo Git.
@@ -25,8 +25,11 @@ validada e a variable `OCTACLIN_BACKUP_AUTOMATICO_HABILITADO` receber `true`.
    `neondb_owner` somente durante o teste de restore.
 3. Bucket Backblaze B2 privado e exclusivo para backups, diferente do bucket
    de anexos clinicos.
-4. Application Key B2 limitada ao bucket de backup, com leitura, escrita,
-   listagem e leitura da configuracao de lifecycle.
+4. Application Key B2 operacional limitada ao bucket de backup, com leitura,
+   escrita e listagem de arquivos, leitura das configuracoes do bucket
+   (`readBuckets`, inclui lifecycle) e leitura de retencao (`readBucketRetentions`,
+   para o Object Lock). Ela nunca recebe `writeBuckets`: o workflow nao grava
+   lifecycle.
 5. GitHub Environment privado `production-backup`.
 
 Depois de criar a role pelo Neon, execute como owner, substituindo apenas o
@@ -50,19 +53,53 @@ autoriza escrita. Nao use `neondb_owner` na URL cotidiana do backup.
 
 ### Retencao B2
 
-Aplique `.github/backblaze-backup-lifecycle.json` uma vez, com uma credencial
-administrativa controlada. O workflow operacional apenas verifica a politica:
+Teto: nenhuma versao de backup recuperavel alem de 30 dias, contados da
+gravacao. O B2 aplica o lifecycle uma vez por dia, e cada prazo pode atrasar
+ate uma rodada. Por isso cada regra respeita
+`Expiration.Days + NoncurrentDays + 2 <= 30`: `daily/` 8 + 1 + 2 = 11 dias;
+`weekly/` 27 + 1 + 2 = 30 dias; `monthly/` 27 + 1 + 2 = 30 dias. A regra
+`monthly/` existe so para expirar as copias mensais gravadas antes da politica
+v1; o workflow nao grava mais nesse prefixo.
 
-```powershell
-aws s3api put-bucket-lifecycle-configuration `
-  --bucket '<bucket-privado>' `
-  --endpoint-url 'https://s3.<regiao>.backblazeb2.com' `
-  --lifecycle-configuration file://.github/backblaze-backup-lifecycle.json
+`scripts/backup-retencao-b2.sh` concentra a verificacao:
+
+- `verificar` (workflow, so leitura): ACL privada; Object Lock dentro do teto
+  (prazo padrao + 1 dia <= 30, sem anos); lifecycle efetivo com cada regra
+  versionada, inclusive `NoncurrentDays`. Erro ou resposta invalida ao ler o
+  Object Lock falha o backup, porque o teto nao foi comprovado; so o erro
+  `ObjectLockConfigurationNotFoundError` (bucket sem Object Lock) e aceito.
+- `aplicar` (via administrativa, unico caminho autorizado para gravar):
+  preflight completo, gravacao do JSON versionado e conferencia da regra
+  efetiva. Se o preflight falhar, nada e gravado.
+
+Aplicacao, por operador autorizado e fora do workflow, com uma Application Key
+administrativa temporaria (`readBuckets`, `writeBuckets`,
+`readBucketRetentions`) restrita ao bucket de backup, revogada ao final:
+
+```bash
+export B2_BACKUP_BUCKET='<bucket-privado>'
+export B2_BACKUP_ENDPOINT='https://s3.<regiao>.backblazeb2.com'
+bash scripts/backup-retencao-b2.sh aplicar
 ```
 
 Nao altere as mesmas regras pelo console B2 depois de passar a administra-las
-pela API S3. A politica conserva 7 copias diarias completas, 4 semanais e 3
-mensais, com um dia adicional antes da expiracao.
+pela API S3. Registre separadamente, sem identificadores:
+
+1. resultado da mutacao (`Lifecycle gravado.` e `Lifecycle efetivo conferido.`);
+2. resultado da rodada de backup seguinte (`workflow_dispatch` com
+   `restore_test=false`), que repete `verificar` com a chave operacional.
+
+Mudanca para 30 dias (CV-03, decisao P2): depois do merge, a verificacao exige
+as regras de 27 dias e falha fechada ate a aplicacao. Ordem pos-merge:
+confirmar que a chave operacional tem `readBucketRetentions`; executar
+`aplicar` pela via administrativa; disparar a rodada de backup e registrar os
+dois resultados. As copias com mais de 30 dias expiram nas rodadas diarias
+seguintes do B2.
+
+A retencao de historico (PITR) do PostgreSQL no provedor tambem segue o limite
+de 30 dias. Ela e configurada no painel do provedor, fora do repositorio; o
+valor aplicado deve ser registrado com evidencia do provedor, sem copiar
+identificadores ou connection strings.
 
 ### Secrets e variables do GitHub
 
@@ -81,9 +118,8 @@ Variables no mesmo Environment:
 - `B2_BACKUP_BUCKET`
 - `OCTACLIN_BACKUP_AUTOMATICO_HABILITADO=false`
 
-Execute primeiro `workflow_dispatch` com `restore_test=true` e
-`configurar_retencao=true`. Esta ultima opcao e um bootstrap explicito e deve
-voltar a `false` nas rodadas seguintes. Confirme o resumo, o objeto remoto e o
+Aplique a retencao pela via administrativa (secao Retencao B2) e execute
+primeiro `workflow_dispatch` com `restore_test=true`. Confirme o resumo, o objeto remoto e o
 restore antes de mudar a ultima variable para `true`. A primeira rodada do cron
 tambem deve ser acompanhada.
 
