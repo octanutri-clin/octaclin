@@ -147,6 +147,7 @@ function condutaVersaoPublicada(
 describe('ServicoDashboardClinico', () => {
   let servico: ServicoDashboardClinico;
   let registros: Map<Function, RegistroTeste[]>;
+  let buscarPaciente: jest.Mock;
   let salvarOcultacao: jest.Mock;
   let executarExecutor: jest.Mock;
 
@@ -313,6 +314,13 @@ describe('ServicoDashboardClinico', () => {
       ]
     ]);
 
+    const buscarRegistro = (dados: RegistroTeste[], where: Record<string, unknown>) =>
+      dados.find((registro) =>
+        Object.entries(where).every(([chave, valor]) => (registro as unknown as Record<string, unknown>)[chave] === valor)
+      );
+    buscarPaciente = jest.fn(async (opcoes: { where: Record<string, unknown> }) =>
+      buscarRegistro(registros.get(PacienteOrm) ?? [], opcoes.where)
+    );
     const gerenciador = {
       query: jest.fn(async (_sql: string, parametros: [string, string[]]) =>
         parametros[1].includes('paciente-risco')
@@ -327,11 +335,8 @@ describe('ServicoDashboardClinico', () => {
         const dados = registros.get(entidade) ?? [];
         return {
           find: jest.fn(async () => [...dados]),
-          findOne: jest.fn(async (opcoes: { where: Record<string, unknown> }) =>
-            dados.find((registro) =>
-              Object.entries(opcoes.where).every(([chave, valor]) => (registro as unknown as Record<string, unknown>)[chave] === valor)
-            )
-          ),
+          findOne: entidade === PacienteOrm ? buscarPaciente : jest.fn(async (opcoes: { where: Record<string, unknown> }) =>
+            buscarRegistro(dados, opcoes.where)),
           create: jest.fn((valor: DashboardAlertaOcultoOrm) => valor),
           save: salvarOcultacao
         };
@@ -491,7 +496,7 @@ describe('ServicoDashboardClinico', () => {
     expect(executarExecutor).not.toHaveBeenCalled();
   });
 
-  it('persiste ocultacao individual somente no proprio contexto profissional', async () => {
+  it.each(['ACTIVE', 'DELETION_PENDING'] as const)('trava ficha %s antes de persistir a ocultacao individual', async statusCicloVida => {
     const profissionalUuid = '11111111-1111-4111-8111-111111111111';
     const outroProfissionalUuid = '22222222-2222-4222-8222-222222222222';
     const pacienteUuid = '33333333-3333-4333-8333-333333333333';
@@ -500,7 +505,7 @@ describe('ServicoDashboardClinico', () => {
       profissional(profissionalUuid, 'usuario-uuid'),
       profissional(outroProfissionalUuid, 'usuario-outro-uuid')
     );
-    (registros.get(PacienteOrm) as PacienteOrm[]).push(paciente(pacienteUuid, profissionalUuid, 10));
+    (registros.get(PacienteOrm) as PacienteOrm[]).push(paciente(pacienteUuid, profissionalUuid, 10, { statusCicloVida }));
     (registros.get(AcompanhamentoTarefaOrm) as AcompanhamentoTarefaOrm[]).push({
       id: tarefaUuid,
       tenantId: 'tenant-1',
@@ -526,6 +531,11 @@ describe('ServicoDashboardClinico', () => {
       alertaId: `tarefa_vencida:${profissionalUuid}:${tarefaUuid}`,
       ocultoAteEm: new Date('2026-07-28T15:00:00.000Z')
     });
+    expect(buscarPaciente).toHaveBeenCalledWith({
+      where: { id: pacienteUuid, tenantId: 'tenant-1', profissionalResponsavelId: profissionalUuid },
+      lock: { mode: 'pessimistic_read' }
+    });
+    expect(buscarPaciente.mock.invocationCallOrder[0]).toBeLessThan(salvarOcultacao.mock.invocationCallOrder[0]);
     expect(salvarOcultacao).toHaveBeenCalledWith(
       expect.objectContaining({
         tenantId: 'tenant-1',
@@ -541,6 +551,20 @@ describe('ServicoDashboardClinico', () => {
         usuarioUuid
       )
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('oculta solicitacao pendente sem consultar ficha', async () => {
+    const profissionalUuid = '11111111-1111-4111-8111-111111111111';
+    const solicitacaoUuid = '22222222-2222-4222-8222-222222222222';
+    const solicitacoes = registros.get(AgendaSolicitacaoOrm) as AgendaSolicitacaoOrm[];
+    solicitacoes.push({ ...solicitacoes[0], id: solicitacaoUuid, profissionalId: profissionalUuid });
+    (registros.get(ProfissionalOrm) as ProfissionalOrm[]).push(profissional(profissionalUuid, 'usuario-uuid'));
+    const alertaId = `solicitacao_pendente:${profissionalUuid}:${solicitacaoUuid}`;
+
+    await expect(servico.ocultarAlerta('tenant-1', alertaId, usuario('Professional', 'usuario-uuid')))
+      .resolves.toMatchObject({ alertaId });
+    expect(buscarPaciente).not.toHaveBeenCalled();
+    expect(salvarOcultacao).toHaveBeenCalledWith(expect.objectContaining({ usuarioId: 'usuario-uuid', alertaId }));
   });
 
   it('recusa ID arbitrario e recurso que deixou de gerar alerta antes de persistir', async () => {

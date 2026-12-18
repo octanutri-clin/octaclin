@@ -1124,7 +1124,9 @@ export class ServicoDashboardClinico {
     pacienteId: string
   ): Promise<boolean> {
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: { id: pacienteId, tenantId, profissionalResponsavelId: profissionalId }
+      where: { id: pacienteId, tenantId, profissionalResponsavelId: profissionalId },
+      // A ocultação precisa ser gravada antes que a ficha possa mudar de estado ou de carteira.
+      lock: { mode: 'pessimistic_read' }
     });
     return (
       !!paciente &&
