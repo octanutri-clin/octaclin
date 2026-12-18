@@ -48,7 +48,6 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
     };
 
     const servicoAgenda = {
-      remarcarConsultaComoSistema: jest.fn(async () => undefined),
       cancelarConsultaComoSistema: jest.fn(async () => undefined),
       adotarEventoGoogleComoSistema: jest.fn(async (..._args: unknown[]) => true)
     };
@@ -72,8 +71,31 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
     return { fonteDados, servicoConexao, googleCalendar, servicoAgenda, executorTenant, canalRegistro };
   }
 
-  it('aplica evento com octaclinConsultaId via remarcarConsultaComoSistema', async () => {
+  // R4-691-43 / R4-709 (decisão do proprietário, 2026-12-15): no evento de uma consulta, o OctaClin é a fonte do
+  // horário. O dublê de ServicoAgenda só tem adotar e cancelar; qualquer outra chamada falharia o evento e prenderia
+  // o token, então "token avança" prova que nenhum horário foi importado.
+  it('evento de consulta com horário alterado no Google não é importado; o cancelamento continua aplicado', async () => {
     const deps = construirDependencias();
+    const salvos: any[] = [];
+    deps.executorTenant.executar = jest.fn((_tenantId: string, callback: (gerenciador: any) => any) =>
+      callback({
+        getRepository: (entidade: unknown) => {
+          if (entidade === GoogleCanalWatchOrm) return { findOne: jest.fn(async () => deps.canalRegistro) };
+          if (entidade === AgendaConsultaOrm) {
+            return { findOne: jest.fn(async () => ({ id: 'consulta-1', googleEventId: 'evt-consulta', status: 'agendada' })) };
+          }
+          return {
+            findOne: jest.fn(async () => ({ tenantId: 'tenant-1', profissionalId: 'prof-1', ultimoSyncToken: 'sync-antigo' })),
+            create: jest.fn((dados: any) => dados),
+            save: jest.fn(async (dados: any) => {
+              salvos.push(dados);
+              return dados;
+            }),
+            delete: jest.fn(async () => undefined)
+          };
+        }
+      })
+    );
     const servico = new ServicoSincronizacaoGoogleCalendar(
       deps.fonteDados as any,
       deps.executorTenant as any,
@@ -84,13 +106,13 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
 
     await servico.processarNotificacao('canal-1', 'tenant-1');
 
-    expect(deps.servicoAgenda.remarcarConsultaComoSistema).toHaveBeenCalledWith(
-      'tenant-1',
-      'consulta-1',
-      { inicioEm: '2026-08-01T10:00:00.000Z', fimEm: '2026-08-01T10:50:00.000Z' },
-      'prof-1',
-      'evt-consulta'
+    expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledTimes(1);
+    expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
+      'tenant-1', 'consulta-2', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', 'evt-cancelado'
     );
+    expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).not.toHaveBeenCalled();
+    expect(salvos.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
+    expect(salvos.some((dados: any) => 'inicioEm' in dados && dados.inicioEm instanceof Date && !('ultimoSyncToken' in dados))).toBe(false);
   });
 
   describe('R4-691-13: evento gerenciado sem vínculo local', () => {
@@ -127,25 +149,21 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       const { deps, servico, chamadasSave } = montar({ id: 'consulta-1', googleEventId: null });
       await servico.reconciliar('tenant-1', 'prof-1');
       expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).not.toHaveBeenCalled();
-      expect(deps.servicoAgenda.remarcarConsultaComoSistema).not.toHaveBeenCalled();
       expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
     });
 
-    it('R4-691-14: alteração do próprio evento antes do vínculo é adotada e aplicada na mesma rodada', async () => {
+    it('R4-691-14: próprio evento antes do vínculo é adotado (vínculo), sem importar o horário do Google', async () => {
       const idProprio = identificadorEventoGoogleDaConsulta('consulta-1');
       const { deps, servico, chamadasSave } = montar({ id: 'consulta-1', googleEventId: null });
       deps.googleCalendar.listarEventosAlterados = jest.fn(async () => ({
         eventos: [
-          { id: idProprio, status: 'confirmed', octaclinConsultaId: 'consulta-1', inicioEm: new Date('2026-08-01T14:00:00Z'), fimEm: new Date('2026-08-01T14:50:00Z') }
+          { id: idProprio, status: 'confirmed', octaclinConsultaId: 'consulta-1', inicioEm: new Date('2026-08-01T14:00:00Z'), fimEm: new Date('2026-08-01T14:50:00Z'), htmlLink: 'https://calendar.google/proprio' }
         ],
         proximoSyncToken: 'novo-sync-token'
       })) as never;
       await servico.reconciliar('tenant-1', 'prof-1');
       expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).toHaveBeenCalledWith(
-        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'escrita'
-      );
-      expect(deps.servicoAgenda.remarcarConsultaComoSistema).toHaveBeenCalledWith(
-        'tenant-1', 'consulta-1', { inicioEm: '2026-08-01T14:00:00.000Z', fimEm: '2026-08-01T14:50:00.000Z' }, 'prof-1', idProprio
+        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'escrita', 'https://calendar.google/proprio'
       );
       expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
     });
@@ -159,7 +177,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       })) as never;
       await servico.reconciliar('tenant-1', 'prof-1');
       expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).toHaveBeenCalledWith(
-        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento'
+        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento', undefined
       );
       expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalled();
     });
@@ -175,25 +193,37 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
         proximoSyncToken: 'novo-sync-token'
       })) as never;
       await servico.reconciliar('tenant-1', 'prof-1');
-      expect(deps.servicoAgenda.remarcarConsultaComoSistema).not.toHaveBeenCalled();
+      expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).toHaveBeenCalled();
       expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
     });
 
-    it('consulta vinculada ao evento continua sendo aplicada (controle)', async () => {
-      const { deps, servico } = montar({ id: 'consulta-1', googleEventId: 'evt-consulta' });
+    it('consulta vinculada ao evento: o horário do Google não é importado e o token avança', async () => {
+      const { deps, servico, chamadasSave } = montar({ id: 'consulta-1', googleEventId: 'evt-consulta' });
       await servico.reconciliar('tenant-1', 'prof-1');
-      expect(deps.servicoAgenda.remarcarConsultaComoSistema).toHaveBeenCalled();
+      expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).not.toHaveBeenCalled();
+      expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
     });
 
-    it('consulta fora do escopo do profissional segue para a rejeição existente (controle)', async () => {
+    it('consulta fora do escopo do profissional: alteração de horário ignorada, sem adotar nem gravar a consulta', async () => {
       const { deps, servico, chamadasSave } = montar(null);
-      deps.servicoAgenda.remarcarConsultaComoSistema = jest.fn(async () => {
+      await servico.reconciliar('tenant-1', 'prof-1');
+      expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).not.toHaveBeenCalled();
+      expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
+    });
+
+    it('cancelamento de consulta fora do escopo segue para a rejeição existente (controle)', async () => {
+      const { deps, servico, chamadasSave } = montar(null);
+      deps.googleCalendar.listarEventosAlterados = jest.fn(async () => ({
+        eventos: [{ id: 'evt-consulta', status: 'cancelled', octaclinConsultaId: 'consulta-1' }],
+        proximoSyncToken: 'novo-sync-token'
+      })) as never;
+      deps.servicoAgenda.cancelarConsultaComoSistema = jest.fn(async () => {
         throw new Error('Consulta nao encontrada.');
       });
       const loggerWarnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       const loggerErrorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       await servico.reconciliar('tenant-1', 'prof-1');
-      expect(deps.servicoAgenda.remarcarConsultaComoSistema).toHaveBeenCalled();
+      expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalled();
       expect(chamadasSave.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(false);
       loggerWarnSpy.mockRestore();
       loggerErrorSpy.mockRestore();
@@ -303,7 +333,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       );
       await servico.reconciliar('tenant-1', 'prof-1');
       expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).toHaveBeenCalledWith(
-        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento'
+        'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento', undefined
       );
       expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
         'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', idProprio
@@ -359,7 +389,6 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       await servico.reconciliar('tenant-1', 'prof-1');
       await servico.reconciliar('tenant-1', 'prof-1');
       expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).not.toHaveBeenCalled();
-      expect(deps.servicoAgenda.remarcarConsultaComoSistema).not.toHaveBeenCalled();
       expect(tokenAvancou()).toBe(true);
     });
 
@@ -370,7 +399,6 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
           inicioEm: new Date('2026-08-01T14:00:00Z'), fimEm: new Date('2026-08-01T14:50:00Z') }]
       );
       await servico.reconciliar('tenant-1', 'prof-1');
-      expect(deps.servicoAgenda.remarcarConsultaComoSistema).not.toHaveBeenCalled();
       expect(tokenAvancou()).toBe(true);
     });
   });
@@ -495,13 +523,6 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
 
     expect(loggerWarnSpy).toHaveBeenCalledWith(expect.stringContaining('evt-externo-falho'));
 
-    expect(deps.servicoAgenda.remarcarConsultaComoSistema).toHaveBeenCalledWith(
-      'tenant-1',
-      'consulta-1',
-      { inicioEm: '2026-08-01T10:00:00.000Z', fimEm: '2026-08-01T10:50:00.000Z' },
-      'prof-1',
-      'evt-consulta'
-    );
     expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
       'tenant-1',
       'consulta-2',
@@ -559,7 +580,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
 
   it('nao avanca o syncToken armazenado quando algum evento do lote falhou ao ser aplicado', async () => {
     const deps = construirDependencias();
-    deps.servicoAgenda.remarcarConsultaComoSistema = jest.fn(async () => {
+    deps.servicoAgenda.cancelarConsultaComoSistema = jest.fn(async () => {
       throw new Error('falha simulada ao aplicar evento');
     });
 
@@ -652,7 +673,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
 
   it('preserva o syncToken apos falhas consecutivas para nao perder alteracoes do Google', async () => {
     const deps = construirDependencias();
-    deps.servicoAgenda.remarcarConsultaComoSistema = jest.fn(async () => {
+    deps.servicoAgenda.cancelarConsultaComoSistema = jest.fn(async () => {
       throw new Error('falha simulada ao aplicar evento');
     });
 
