@@ -19,11 +19,12 @@ exercicio posterior que inclua essas dependencias.
 
 O backup automatico roda diariamente e o restore de prova roda aos domingos ou
 quando `restore_test=true` e um operador autorizado dispara o workflow. A
-retencao esperada e 8 dias para `daily/`, 29 dias para `weekly/` e
-30 dias para `monthly/`. Pela politica de retencao v1 (`docs/governance/POLITICA_RETENCAO_DADOS.md`),
+retencao esperada e 8 dias para `daily/`, 27 dias para `weekly/` e
+27 dias para `monthly/`, mais 1 dia para a versao nao corrente e ate 2 rodadas
+diarias do B2 (teto de 30 dias desde a gravacao). Pela politica de retencao v1 (`docs/governance/POLITICA_RETENCAO_DADOS.md`),
 nenhum backup passa de 30 dias; o workflow nao grava mais copias mensais, e a regra
 `monthly/` existe apenas para expirar as copias antigas. Comprometimento descoberto
-depois de 29 dias nao tem ponto de restauracao anterior a ele. Os objetos e os arquivos de checksum usam cifragem AES-256 no B2.
+depois de 27 dias nao tem ponto de restauracao anterior a ele. Os objetos e os arquivos de checksum usam cifragem AES-256 no B2.
 
 ## Estado da imutabilidade
 
@@ -31,10 +32,17 @@ depois de 29 dias nao tem ponto de restauracao anterior a ele. Os objetos e os a
 no bucket atual.** Versionamento, lifecycle e cifragem nao sao WORM e nao devem
 ser descritos como imutabilidade contra ransomware.
 
-O workflow consulta `get-object-lock-configuration`. Somente registra
-`object_lock_compliance` quando o bucket informa Object Lock habilitado, modo
-`COMPLIANCE` e prazo padrao positivo. Falha de permissao, configuracao ausente,
-modo `GOVERNANCE` ou Object Lock sem retencao resultam em `nao_comprovada`.
+O workflow consulta `get-object-lock-configuration` (via
+`scripts/backup-retencao-b2.sh verificar`) e separa duas provas:
+
+- **Teto de retencao, sempre obrigatorio:** prazo padrao + 1 dia <= 30, sem
+  anos. Erro de permissao, erro de consulta ou resposta invalida falham o
+  backup. So a configuracao ausente (`ObjectLockConfigurationNotFoundError`)
+  e aceita como bucket sem Object Lock.
+- **Imutabilidade, obrigatoria so por variavel:** `object_lock_compliance`
+  exige Object Lock habilitado, modo `COMPLIANCE` e prazo padrao positivo.
+  Configuracao ausente, modo `GOVERNANCE` ou lock sem retencao resultam em
+  `nao_comprovada`.
 
 `OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA` deve permanecer `false` enquanto a
 configuracao real nao for confirmada. Ativar Object Lock no Backblaze e uma
@@ -90,8 +98,9 @@ Antes de disparar `Backup producao` manualmente com `restore_test=true`:
    e nome exato do banco dedicado de destino.
 2. Confirmar que o destino pode ser limpo e que nao atende aplicacao ou pessoa.
 3. Registrar responsavel e janela fora do Git, sem secrets.
-4. Manter `configurar_retencao=false`, salvo se a alteracao de lifecycle tiver
-   sido revisada e autorizada separadamente.
+4. O workflow nao grava lifecycle. Alteracao de retencao segue apenas a via
+   administrativa de `RUNBOOK_BACKUP_RESTORE.md`, revisada e autorizada
+   separadamente.
 5. Executar o workflow e guardar apenas URL, commit, conclusao, duracoes e
    estado sanitizado da imutabilidade.
 
