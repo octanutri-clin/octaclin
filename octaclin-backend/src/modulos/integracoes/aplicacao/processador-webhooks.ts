@@ -10,7 +10,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { validarDestinoWebhook } from './seguranca-destino-webhook';
 import { WebhookAssinaturaOrm } from '../infraestrutura/webhook-assinatura.orm';
 import { WebhookEntregaOrm } from '../infraestrutura/webhook-entrega.orm';
-import { podeEntregarWebhook } from './escopo-webhook-profissional';
+import { decidirEntregaWebhook, MOTIVO_DESCARTE_FICHA_INDISPONIVEL, payloadSemDadosDaFicha } from './escopo-webhook-profissional';
 
 const MAXIMO_TENTATIVAS = 6;
 const ATRASOS_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3_600_000, 8 * 3_600_000, 24 * 3_600_000];
@@ -115,9 +115,17 @@ export class ProcessadorWebhooks {
         await repositorio.save(entrega);
         return null;
       }
-      if (!await podeEntregarWebhook(
-        gerenciador, tenantId, assinatura, entrega.evento, entrega.payload['dados']
-      )) {
+      const decisao = await decidirEntregaWebhook(gerenciador, tenantId, assinatura, entrega.evento, entrega.payload['dados']);
+      if (decisao === 'ficha_indisponivel') {
+        // CV-04 fatia 1: descartada e registrada, sem os dados da ficha. A janela entre esta leitura e o envio
+        // HTTP é a residual aceita na CV-02a (opção C).
+        entrega.status = 'falhou';
+        entrega.ultimoErro = MOTIVO_DESCARTE_FICHA_INDISPONIVEL;
+        entrega.payload = payloadSemDadosDaFicha(entrega.payload);
+        await repositorio.save(entrega);
+        return null;
+      }
+      if (decisao !== 'permitida') {
         entrega.status = 'falhou';
         entrega.ultimoErro = 'A entrega perdeu autorização ou o paciente saiu da carteira.';
         await repositorio.save(entrega);
