@@ -1750,6 +1750,61 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
     expect(repositorios.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
   });
 
+  it('R4-711-08: associar contato trava destino e demais fichas na ordem crescente de id (sem ordem inversa entre operacoes)', async () => {
+    const whatsapp = (id: string, pacienteId: string | null) => ({
+      id, tenantId: 'tenant-1', pacienteId, payload: { origem: 'whatsapp', remetente: '5511900000000' }
+    });
+    const { servico, repositorios } = criarServico({
+      ...contexto('ACTIVE'),
+      mensagens: [whatsapp('mensagem-depois', 'paciente-2'), whatsapp('mensagem-antes', 'paciente-0')],
+      pacientes: [
+        { id: 'paciente-0', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' },
+        { id: 'paciente-2', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' }
+      ]
+    });
+
+    const resultado = await servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador);
+
+    type Chamada = { where: { id: unknown }; lock?: { mode: string } };
+    const travas = [
+      ...(repositorios.paciente.findOne as jest.Mock).mock.calls.map((args, i) => ({ args: args[0] as Chamada, ordem: (repositorios.paciente.findOne as jest.Mock).mock.invocationCallOrder[i] })),
+      ...(repositorios.paciente.find as jest.Mock).mock.calls.map((args, i) => ({ args: args[0] as Chamada, ordem: (repositorios.paciente.find as jest.Mock).mock.invocationCallOrder[i] }))
+    ].filter(({ args }) => args?.lock)
+      .sort((a, b) => a.ordem - b.ordem)
+      .map(({ args }) => {
+        const id = args.where.id as { value?: unknown } | string;
+        return [typeof id === 'string' ? id : (id.value as string[]).join(','), args.lock?.mode];
+      });
+    expect(travas).toEqual([
+      ['paciente-0', 'pessimistic_read'],
+      ['paciente-1', 'pessimistic_write'],
+      ['paciente-2', 'pessimistic_read']
+    ]);
+    expect(resultado.mensagensAtualizadas).toBe(2);
+  });
+
+  it('R4-711-08: mensagem de ficha que surgiu depois das travas nao muda de dono', async () => {
+    const whatsapp = (id: string, pacienteId: string | null) => ({
+      id, tenantId: 'tenant-1', pacienteId, payload: { origem: 'whatsapp', remetente: '5511900000000' }
+    });
+    const mensagens = [whatsapp('mensagem-livre', null)];
+    const { servico, repositorios } = criarServico({
+      ...contexto('ACTIVE'),
+      mensagens,
+      pacientes: [{ id: 'paciente-novo', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' }]
+    });
+    // Leitura antes das travas: só a mensagem livre. Releitura sob as travas: outra operação ligou uma mensagem
+    // nova à ficha `paciente-novo`, que esta transação não travou.
+    (repositorios.mensagem.find as jest.Mock)
+      .mockResolvedValueOnce(mensagens)
+      .mockResolvedValueOnce([...mensagens, whatsapp('mensagem-nova', 'paciente-novo')]);
+
+    const resultado = await servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador);
+
+    expect(resultado.mensagensAtualizadas).toBe(1);
+    expect((repositorios.mensagem.save as jest.Mock).mock.calls[0][0].map((mensagem: { id: string }) => mensagem.id)).toEqual(['mensagem-livre']);
+  });
+
   describe('R4-711-02: repeticao do disparo manual com a mesma chave', () => {
     const repeticao = { ...dadosEnvio, chaveIdempotencia: 'chave-sintetica-1' };
     const existente = { id: 'mensagem-existente', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'pendente', payload: {} };

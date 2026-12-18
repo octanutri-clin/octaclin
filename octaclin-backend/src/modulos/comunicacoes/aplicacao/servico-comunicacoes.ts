@@ -475,42 +475,54 @@ export class ServicoComunicacoes {
   ) {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorioPacientes = gerenciador.getRepository(PacienteOrm);
-      // CV-02b lote 3: associar contato grava na ficha e nas mensagens dela.
-      const { paciente, profissionalId } = await this.obterPacienteNoEscopo(
-        gerenciador,
-        tenantId,
-        dados.pacienteId,
-        usuario,
-        { exigirFichaAceitaEscrita: true, travarParaAtualizar: true }
-      );
-
       const contatoNormalizado = this.normalizarTelefone(dados.contato);
       if (!contatoNormalizado) throw new BadRequestException('Contato WhatsApp invalido.');
 
+      // R4-711-08: primeiro o escopo (sem trava) e as fichas envolvidas; depois as travas na ordem crescente de id,
+      // a mesma em qualquer operacao, para que duas associacoes ao mesmo contato nao travem em ordem inversa.
+      const escopo = await this.obterPacienteNoEscopo(gerenciador, tenantId, dados.pacienteId, usuario);
       const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
-      const mensagens = await repositorioMensagens.find({
+      const lerCandidatas = async () => (await repositorioMensagens.find({
         where: { tenantId },
         order: { criadoEm: 'DESC' },
         take: 200
-      });
-      const candidatas = mensagens.filter(
+      })).filter(
         (mensagem) =>
           this.mensagemPertenceAoContatoWhatsapp(mensagem, contatoNormalizado) &&
-          (!profissionalId || !mensagem.pacienteId || mensagem.pacienteId === paciente.id)
+          (!escopo.profissionalId || !mensagem.pacienteId || mensagem.pacienteId === escopo.paciente.id)
       );
-      // R4-711-01: mensagem ligada a outra ficha so muda de dono se aquela ficha aceitar escrita
-      // (lida FOR SHARE na mesma transacao). DELETED, DELETION_PENDING ou ficha sumida ficam como estao.
-      const outrasFichas = [...new Set(candidatas
+      const outrasFichas = [...new Set((await lerCandidatas())
         .map((mensagem) => mensagem.pacienteId)
-        .filter((id): id is string => Boolean(id) && id !== paciente.id))];
-      const outrasAceitas = outrasFichas.length
-        ? new Set((await repositorioPacientes.find({
+        .filter((id): id is string => Boolean(id) && id !== escopo.paciente.id))];
+
+      // CV-02b lote 3: associar contato grava na ficha (FOR UPDATE) e nas mensagens dela.
+      // R4-711-01: mensagem ligada a outra ficha so muda de dono se aquela ficha aceitar escrita (FOR SHARE na mesma
+      // transacao). DELETED, DELETION_PENDING ou ficha sumida ficam como estao.
+      let destino: Awaited<ReturnType<typeof this.obterPacienteNoEscopo>> | undefined;
+      const outrasAceitas = new Set<string>();
+      for (const id of [escopo.paciente.id, ...outrasFichas].sort()) {
+        if (id === escopo.paciente.id) {
+          destino = await this.obterPacienteNoEscopo(
+            gerenciador,
+            tenantId,
+            dados.pacienteId,
+            usuario,
+            { exigirFichaAceitaEscrita: true, travarParaAtualizar: true }
+          );
+          continue;
+        }
+        const [outra] = (await repositorioPacientes.find({
           select: { id: true, statusCicloVida: true },
-          where: { tenantId, id: In(outrasFichas) },
+          where: { tenantId, id: In([id]) },
           lock: { mode: 'pessimistic_read' }
-        })).filter((outra) => outrasFichas.includes(outra.id) && fichaAceitaEscrita(outra.statusCicloVida)).map((outra) => outra.id))
-        : new Set<string>();
-      const mensagensAssociadas = candidatas.filter(
+        })).filter((ficha) => ficha.id === id);
+        if (outra && fichaAceitaEscrita(outra.statusCicloVida)) outrasAceitas.add(id);
+      }
+      if (!destino) throw new NotFoundException('Paciente nao encontrado.');
+      const { paciente } = destino;
+
+      // Releitura sob as travas: mensagem ligada a uma ficha que esta transacao nao travou fica com o dono atual.
+      const mensagensAssociadas = (await lerCandidatas()).filter(
         (mensagem) => !mensagem.pacienteId || mensagem.pacienteId === paciente.id || outrasAceitas.has(mensagem.pacienteId)
       );
 
