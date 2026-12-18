@@ -248,14 +248,15 @@ export class ServicoGestaoIntegracoes {
         where: { id: entregaId, tenantId, status: 'falhou' }
       });
       if (!entrega) throw new NotFoundException('Entrega de webhook com falha nao encontrada.');
-      // CV-04 fatia 1: entrega descartada por ficha em eliminação não tem dados para reenviar.
-      if (entrega.payload?.['descartada'] === true) {
-        throw new ConflictException('Entrega descartada: a ficha do paciente está em eliminação ou foi eliminada.');
-      }
       const webhook = await gerenciador.getRepository(WebhookAssinaturaOrm).findOne({ where: { id: entrega.assinaturaId, tenantId } });
       if (!webhook) throw new NotFoundException('Webhook da entrega não encontrado.');
       this.exigirTitular(webhook.profissionalUsuarioId, profissional);
       await this.validarEventosNoGerenciador(gerenciador, tenantId, profissional, webhook.eventos);
+      // CV-04 fatia 1: entrega descartada por ficha em eliminação não tem dados para reenviar. R4-718-03: o conflito
+      // específico só aparece depois de provar titularidade e concessão, para não revelar o estado da ficha fora do escopo.
+      if (entrega.payload?.['descartada'] === true) {
+        throw new ConflictException('Entrega descartada: a ficha do paciente está em eliminação ou foi eliminada.');
+      }
       entrega.status = 'pendente';
       entrega.tentativas = 0;
       entrega.proximaTentativaEm = new Date();

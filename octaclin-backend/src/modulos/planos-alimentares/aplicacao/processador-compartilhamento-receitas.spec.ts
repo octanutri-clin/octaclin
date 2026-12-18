@@ -59,4 +59,36 @@ describe('ProcessadorCompartilhamentoReceitas — ciclo de vida da ficha (CV-04)
     expect(entrega.status).toBe('enviado');
     expect(pacientes.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { tenantId: 'tenant-1', id: 'paciente-1' } }));
   });
+
+  // R4-718-01: a ficha é travada (FOR SHARE) antes de entrega e compartilhamento, na mesma ordem de `compartilhar`
+  // (ficha antes de share), para que a transição de ciclo de vida não aconteça durante a espera do advisory lock.
+  it('R4-718-01: trava a ficha antes de travar entrega e compartilhamento', async () => {
+    const { processar, entregas, shares, pacientes } = montar({ canal: 'portal', statusFicha: 'ACTIVE', statusShare: 'agendado' });
+    const ordem: string[] = [];
+    const registrar = (nome: string, repo: { findOne: jest.Mock }) => {
+      const original = repo.findOne.getMockImplementation()!;
+      repo.findOne.mockImplementation(async (opcoes: { lock?: { mode: string } }) => { ordem.push(`${nome}:${opcoes?.lock?.mode ?? 'sem-lock'}`); return original(opcoes); });
+    };
+    registrar('entrega', entregas); registrar('share', shares); registrar('ficha', pacientes);
+    await processar();
+    const ficha = ordem.indexOf('ficha:pessimistic_read');
+    expect(ficha).toBeGreaterThanOrEqual(0);
+    expect(ficha).toBeLessThan(ordem.indexOf('entrega:pessimistic_write'));
+    expect(ficha).toBeLessThan(ordem.indexOf('share:pessimistic_write'));
+  });
+
+  it('R4-718-01: compartilhamento cuja ficha mudou entre a leitura prévia e o lock não é ativado nem enviado', async () => {
+    const { processar, entrega, shares } = montar({ canal: 'portal', statusFicha: 'ACTIVE', statusShare: 'agendado' });
+    const original = shares.findOne.getMockImplementation()!;
+    let chamadas = 0;
+    shares.findOne.mockImplementation(async () => {
+      const s = await original();
+      chamadas += 1;
+      return chamadas === 1 ? s : { ...s, pacienteId: 'paciente-2' };
+    });
+    await processar();
+    expect(shares.update).not.toHaveBeenCalled();
+    expect(shares.save).not.toHaveBeenCalled();
+    expect(entrega.status).toBe('pendente');
+  });
 });

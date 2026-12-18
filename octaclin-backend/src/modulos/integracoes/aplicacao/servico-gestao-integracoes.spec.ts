@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ServicoGestaoIntegracoes } from './servico-gestao-integracoes';
 import { WebhookAssinaturaOrm } from '../infraestrutura/webhook-assinatura.orm';
 import { WebhookEntregaOrm } from '../infraestrutura/webhook-entrega.orm';
@@ -163,6 +163,26 @@ describe('ServicoGestaoIntegracoes', () => {
       await expect(servico.reprocessarEntrega('tenant-1', 'usuario-1', 'entrega-1')).rejects.toBeInstanceOf(ConflictException);
       expect(repositorioEntregas.save).not.toHaveBeenCalled();
       expect(auditoria.registrar).not.toHaveBeenCalled();
+    });
+
+    // R4-718-03: o conflito específico de descarte só aparece depois de provar titularidade e concessão; fora do
+    // escopo, a resposta é a mesma de entrega inexistente (sem oráculo sobre o estado da ficha).
+    it.each([
+      ['de outro profissional', { id: 'webhook-1', eventos: ['paciente.criado'], profissionalUsuarioId: 'profissional-2' }, ['paciente.criado']],
+      ['sem concessão do evento', { id: 'webhook-1', eventos: ['paciente.criado'], profissionalUsuarioId: 'profissional-1' }, []]
+    ])('R4-718-03: entrega descartada %s responde como não encontrada, não como conflito', async (_caso, webhook, eventosConcedidos) => {
+      const entrega = { id: 'entrega-1', assinaturaId: 'webhook-1', evento: 'paciente.criado', status: 'falhou', tentativas: 0,
+        payload: { evento: 'paciente.criado', descartada: true }, criadoEm: new Date() };
+      const repositorioEntregas = { findOne: jest.fn(async () => entrega), save: jest.fn() };
+      const repositorioWebhooks = { findOne: jest.fn(async () => webhook) };
+      const gerenciador = { getRepository: (entidade: unknown) => entidade === WebhookAssinaturaOrm ? repositorioWebhooks : repositorioEntregas };
+      const executor = { executar: jest.fn(async (_t: string, op: (m: unknown) => Promise<unknown>) => op(gerenciador)) };
+      const concessao = { obterConcessaoNoGerenciador: jest.fn(async () => ({ eventosWebhook: eventosConcedidos, escoposApi: [] })) };
+      const servico = new ServicoGestaoIntegracoes(executor as never, {} as never, { registrar: jest.fn() } as never, concessao as never);
+
+      await expect(servico.reprocessarEntrega('tenant-1', 'profissional-1', 'entrega-1', { usuarioId: 'profissional-1' } as never))
+        .rejects.toBeInstanceOf(NotFoundException);
+      expect(repositorioEntregas.save).not.toHaveBeenCalled();
     });
   });
 });

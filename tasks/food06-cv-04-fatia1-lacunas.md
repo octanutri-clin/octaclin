@@ -44,8 +44,12 @@ Arquivo: `planos-alimentares/aplicacao/processador-compartilhamento-receitas.ts`
 - Logo depois de validar o compartilhamento, e antes de ativá-lo, o worker relê a ficha.
 - Se ela não aceita escrita, a entrega fica `suprimido` com `erro_codigo = 'ficha_indisponivel'`, em qualquer canal
   (portal, push, e-mail, WhatsApp). O compartilhamento agendado não é ativado.
-- A ficha é lida sem lock. Em `compartilhar`, a ordem dos locks é ficha antes de compartilhamento, e o worker já segura
-  a entrega e o compartilhamento. Travar a ficha aqui inverteria essa ordem.
+- A ficha é travada em `FOR SHARE` antes da entrega e do compartilhamento (R4-718-01). É a mesma ordem de
+  `compartilhar` e da transição de ciclo de vida: ficha antes de compartilhamento. O worker primeiro lê, sem lock, a
+  entrega e o compartilhamento para saber qual ficha travar. Depois trava entrega e compartilhamento e confere que a
+  ficha travada é a do compartilhamento travado. Se divergir, nada é escrito e a entrega fica pendente.
+- Com a ficha travada até o commit, ela não entra em eliminação enquanto o worker espera o advisory lock, ativa o
+  compartilhamento ou marca o aviso do portal como enviado.
 
 ### 3. WhatsApp recebido
 
@@ -62,8 +66,8 @@ Arquivo: `comunicacoes/aplicacao/servico-webhook-whatsapp.ts`.
   - escopo de webhook: 8;
   - processador de webhooks: 2;
   - registrar evento: 1;
-  - gestão de integrações: 2;
-  - worker de receitas: 8 (spec nova);
+  - gestão de integrações: 2 (+2 na v2);
+  - worker de receitas: 8 (spec nova; +2 na v2);
   - WhatsApp recebido: 4.
 - **Fixtures:** os antigos ganharam `statusCicloVida: 'ACTIVE'` e asserções de `status = 'pendente'`. Isso evita que
   um descarte passe por entrega.
@@ -75,6 +79,18 @@ Arquivo: `comunicacoes/aplicacao/servico-webhook-whatsapp.ts`.
   - sem a checagem no worker de receitas;
   - sem a releitura no WhatsApp;
   - confirmação com envio anterior não aceito.
+
+## Revisão independente v1 (Codex, REPROVADA) e correções v2
+
+- **R4-718-01 (P2).** O worker lia a ficha sem lock e podia ativar um compartilhamento agendado depois de a ficha entrar
+  em eliminação durante a espera do advisory lock. Corrigido como descrito na seção 2. Testes: ordem dos locks (ficha
+  antes de entrega e compartilhamento) e revalidação do paciente do compartilhamento. RED 2 falhas, depois GREEN.
+  Mutações: 2 de 2 mortas (sem o lock da ficha; sem a revalidação).
+- **R4-718-02 (P2).** A fixture da integração `1720000001080` criava `status_ciclo_vida` anulável. Agora é
+  `not null default 'ACTIVE'`, igual ao schema real. PostgreSQL 16 local descartável: 1 falha antes, 19 de 19 depois.
+- **R4-718-03 (P3).** O reprocessamento devolvia o conflito de descarte antes de provar titularidade e concessão.
+  Agora valida o webhook, o titular e a concessão primeiro; fora do escopo a resposta é 404, sem revelar o estado da
+  ficha. Testes: outro profissional e evento sem concessão. RED 2 falhas, depois GREEN.
 
 ## Revisão de experiência (fallback sequencial, não independente)
 
