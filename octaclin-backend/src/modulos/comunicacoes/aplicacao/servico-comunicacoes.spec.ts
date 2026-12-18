@@ -67,7 +67,7 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
       if (nome === 'envio') return dados.envio ? [dados.envio] : [];
       return [];
     }),
-    findOne: jest.fn(async (consulta: { where: Record<string, unknown> }) => {
+    findOne: jest.fn(async (consulta: { where: Record<string, unknown>; lock?: { mode: string } }) => {
       if (nome === 'canal') return dados.canal ?? (dados.canais as Record<string, unknown>[] | undefined)?.find((item) => item.id === consulta.where.id) ?? null;
       if (nome === 'template') return dados.template ?? (dados.templates as Record<string, unknown>[] | undefined)?.find((item) => item.id === consulta.where.id) ?? null;
       if (nome === 'plano') return dados.plano ?? null;
@@ -91,6 +91,13 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
       }
       if (nome === 'profissional') return dados.profissional ?? null;
       if (nome === 'mensagem' && consulta.where.criadoEm) return dados.mensagemRecente ?? null;
+      if (nome === 'mensagem' && consulta.lock?.mode === 'pessimistic_write' && 'pacienteId' in consulta.where) {
+        const mensagens = dados.mensagens as Array<{ id: string; tenantId: string; pacienteId?: string | null }> | undefined;
+        const { id, tenantId, pacienteId } = consulta.where;
+        return mensagens?.find((item) => item.id === id && item.tenantId === tenantId &&
+          (pacienteId instanceof FindOperator && pacienteId.type === 'isNull' ? item.pacienteId == null : item.pacienteId === pacienteId)
+        ) ?? null;
+      }
       return consulta.where.id || consulta.where.chaveIdempotencia ? dados.mensagem ?? null : null;
     })
   };
@@ -1835,8 +1842,8 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
     const { servico, repositorios } = criarServico({
       ...contexto('ACTIVE'),
       mensagens: [
-        { id: 'mensagem-2', pacienteId: 'paciente-1', payload: { origem: 'whatsapp', remetente: associacao.contato } },
-        { id: 'mensagem-1', pacienteId: null, payload: { origem: 'whatsapp', remetente: associacao.contato } }
+        { id: 'mensagem-2', tenantId: 'tenant-1', pacienteId: 'paciente-1', payload: { origem: 'whatsapp', remetente: associacao.contato } },
+        { id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: null, payload: { origem: 'whatsapp', remetente: associacao.contato } }
       ]
     });
     const atualizacao = repositorios.mensagem.atualizacao;
@@ -1851,7 +1858,25 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
       [{ id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: IsNull() }],
       [{ id: 'mensagem-2', tenantId: 'tenant-1', pacienteId: 'paciente-1' }]
     ]);
+    expect(repositorios.mensagem.findOne.mock.calls).toEqual(atualizacao.where.mock.calls.map(([where]) => [{
+      where, select: { id: true, canalId: true, payload: true }, lock: { mode: 'pessimistic_write' }
+    }]));
     expect(atualizacao.set).toHaveBeenCalledWith({ pacienteId: 'paciente-1', payload: expect.any(Function) });
+  });
+
+  it('R4-711-15: deixa a mensagem sem vínculo quando o contato deixa de corresponder sob a trava', async () => {
+    const mensagem = {
+      id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: null,
+      payload: { origem: 'whatsapp', ultimoStatusMeta: { recipientId: associacao.contato } }
+    };
+    const { servico, repositorios } = criarServico({ ...contexto('ACTIVE'), mensagens: [mensagem] });
+    repositorios.mensagem.findOne.mockResolvedValueOnce({
+      ...mensagem, payload: { origem: 'whatsapp', ultimoStatusMeta: { status: 'delivered' } }
+    });
+
+    await expect(servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador))
+      .resolves.toMatchObject({ mensagensAtualizadas: 0 });
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
   });
 
   describe('R4-711-02: repeticao do disparo manual com a mesma chave', () => {

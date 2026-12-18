@@ -363,6 +363,7 @@ describe('ServicoDashboardClinico', () => {
       profissionalUm
     );
 
+    expect(executarExecutor).toHaveBeenCalledWith('tenant-1', expect.any(Function), 'REPEATABLE READ');
     expect(resumo.contexto.profissionalId).toBe('profissional-1');
     expect(resumo.atendimentos.map((item) => item.id)).toEqual(['hoje-1']);
     expect(resumo.semRetorno.every((item) => item.profissionalId === 'profissional-1')).toBe(true);

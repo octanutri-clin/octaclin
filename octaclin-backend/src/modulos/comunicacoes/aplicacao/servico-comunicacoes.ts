@@ -589,16 +589,24 @@ export class ServicoComunicacoes {
         contatoAssociadoEm: new Date().toISOString()
       });
       let mensagensAtualizadas = 0;
-      // R4-711-09: após os locks das fichas, grave as mensagens na mesma ordem em todas as associações.
-      // Compare com o vínculo relido e aplique os metadados ao payload atual do banco.
+      // Após os locks das fichas, trave as mensagens na mesma ordem em todas as associações.
       for (const mensagem of mensagensAssociadas.sort((a, b) => a.id.localeCompare(b.id))) {
+        const vinculoRelido = { tenantId, id: mensagem.id, pacienteId: mensagem.pacienteId ?? IsNull() };
+        // R4-711-09/15: confira o vínculo e o contato atuais, inclusive quando o webhook atualiza o destinatário.
+        const atual = await repositorioMensagens.findOne({
+          select: { id: true, canalId: true, payload: true },
+          where: vinculoRelido,
+          lock: { mode: 'pessimistic_write' }
+        });
+        if (!atual || !this.mensagemPertenceAoContatoWhatsapp(atual, contatoNormalizado)) continue;
+
         const { affected } = await repositorioMensagens.createQueryBuilder()
           .update()
           .set({
             pacienteId: paciente.id,
             payload: () => '"payload" || CAST(:metadadosAssociacao AS jsonb)'
           })
-          .where({ tenantId, id: mensagem.id, pacienteId: mensagem.pacienteId ?? IsNull() })
+          .where(vinculoRelido)
           .setParameter('metadadosAssociacao', metadadosAssociacao)
           .execute();
         mensagensAtualizadas += affected ?? 0;

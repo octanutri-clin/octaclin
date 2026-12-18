@@ -144,7 +144,7 @@ export class ServicoDashboardClinico {
       );
 
       return this.montarResumo(tenantId, periodo, intervalo, contexto, dados, usuario.usuarioId);
-    });
+    }, 'REPEATABLE READ');
   }
 
   async ocultarAlerta(

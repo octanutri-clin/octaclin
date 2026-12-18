@@ -168,6 +168,31 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     }]);
   }, 15000);
 
+  it('só associa mensagens que ainda correspondem ao contato depois de uma atualização de entrega', async () => {
+    const contato = '00000000005';
+    const soRecipientId = await inserirMensagem(tenantId, contato);
+    const comRemetente = await inserirMensagem(tenantId, contato);
+    await owner.query('update mensagens_notificacao set payload = $1 where id = $2',
+      [{ origem: 'whatsapp', ultimoStatusMeta: { recipientId: contato } }, soRecipientId]);
+    const atualizarEntrega = async () => {
+      await owner.query(`update mensagens_notificacao
+        set payload = jsonb_set(payload, '{ultimoStatusMeta}', '{"status":"delivered"}')
+        where id = any($1::uuid[])`, [[soRecipientId, comRemetente]]);
+    };
+
+    await expect(servico(atualizarEntrega).associarContatoWhatsapp(tenantId, { pacienteId: pacienteA, contato }, usuario))
+      .resolves.toMatchObject({ mensagensAtualizadas: 1 });
+    const { rows } = await owner.query('select id, paciente_id, payload from mensagens_notificacao where id = any($1::uuid[])',
+      [[soRecipientId, comRemetente]]);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      { id: soRecipientId, paciente_id: null, payload: { origem: 'whatsapp', ultimoStatusMeta: { status: 'delivered' } } },
+      { id: comRemetente, paciente_id: pacienteA, payload: expect.objectContaining({
+        remetente: contato, ultimoStatusMeta: { status: 'delivered' }, contatoAssociadoManualmente: true
+      }) }
+    ]));
+  }, 15000);
+
   it('repetição de disparo em ficha DELETION_PENDING responde e audita mesmo com a fila indisponível', async () => {
     const pacienteId = await inserirFicha(randomUUID(), 'DELETION_PENDING');
     const chaveIdempotencia = randomUUID();
