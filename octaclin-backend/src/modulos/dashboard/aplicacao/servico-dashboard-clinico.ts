@@ -1112,6 +1112,16 @@ export class ServicoDashboardClinico {
         ));
     }
 
+    if (alertaAtual && pacienteId && partes.tipo === 'comunicacao_alerta') {
+      // Uma associação de WhatsApp pode trocar o vínculo. Trave a mensagem depois da ficha, na mesma ordem.
+      const mensagem = await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({
+        select: { id: true },
+        where: { id: partes.recursoId, tenantId, pacienteId, status: In([...STATUS_COMUNICACAO_ALERTA]) },
+        lock: { mode: 'pessimistic_read' }
+      });
+      alertaAtual = !!mensagem;
+    }
+
     if (!alertaAtual) {
       throw new BadRequestException('Alerta indisponivel para ocultacao.');
     }

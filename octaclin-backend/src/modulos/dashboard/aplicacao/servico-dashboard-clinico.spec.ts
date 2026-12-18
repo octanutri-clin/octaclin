@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { EntityManager } from 'typeorm';
+import { EntityManager, FindOperator, In } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
@@ -148,6 +148,7 @@ describe('ServicoDashboardClinico', () => {
   let servico: ServicoDashboardClinico;
   let registros: Map<Function, RegistroTeste[]>;
   let buscarPaciente: jest.Mock;
+  let buscarMensagem: jest.Mock;
   let salvarOcultacao: jest.Mock;
   let executarExecutor: jest.Mock;
 
@@ -314,13 +315,14 @@ describe('ServicoDashboardClinico', () => {
       ]
     ]);
 
-    const buscarRegistro = (dados: RegistroTeste[], where: Record<string, unknown>) =>
-      dados.find((registro) =>
-        Object.entries(where).every(([chave, valor]) => (registro as unknown as Record<string, unknown>)[chave] === valor)
-      );
-    buscarPaciente = jest.fn(async (opcoes: { where: Record<string, unknown> }) =>
-      buscarRegistro(registros.get(PacienteOrm) ?? [], opcoes.where)
-    );
+    const criarBusca = (entidade: Function) => jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+      registros.get(entidade)?.find((registro) => Object.entries(where).every(([chave, valor]) => {
+        const campo = (registro as unknown as Record<string, unknown>)[chave];
+        return valor instanceof FindOperator && valor.type === 'in' ? valor.value.includes(campo) : campo === valor;
+      })));
+    buscarPaciente = criarBusca(PacienteOrm);
+    buscarMensagem = criarBusca(MensagemNotificacaoOrm);
+    const buscas = new Map<Function, jest.Mock>([[PacienteOrm, buscarPaciente], [MensagemNotificacaoOrm, buscarMensagem]]);
     const gerenciador = {
       query: jest.fn(async (_sql: string, parametros: [string, string[]]) =>
         parametros[1].includes('paciente-risco')
@@ -335,8 +337,7 @@ describe('ServicoDashboardClinico', () => {
         const dados = registros.get(entidade) ?? [];
         return {
           find: jest.fn(async () => [...dados]),
-          findOne: entidade === PacienteOrm ? buscarPaciente : jest.fn(async (opcoes: { where: Record<string, unknown> }) =>
-            buscarRegistro(dados, opcoes.where)),
+          findOne: buscas.get(entidade) ?? criarBusca(entidade),
           create: jest.fn((valor: DashboardAlertaOcultoOrm) => valor),
           save: salvarOcultacao
         };
@@ -565,6 +566,52 @@ describe('ServicoDashboardClinico', () => {
       .resolves.toMatchObject({ alertaId });
     expect(buscarPaciente).not.toHaveBeenCalled();
     expect(salvarOcultacao).toHaveBeenCalledWith(expect.objectContaining({ usuarioId: 'usuario-uuid', alertaId }));
+  });
+
+  describe('R4-711-19: ocultacao de alerta de comunicacao', () => {
+    const profissionalUuid = '11111111-1111-4111-8111-111111111111';
+    const mensagemUuid = '22222222-2222-4222-8222-222222222222';
+    const pacienteId = 'paciente-em-alerta';
+    const alertaId = `comunicacao_alerta:${profissionalUuid}:${mensagemUuid}`;
+    const usuarioUuid = usuario('Professional', 'usuario-uuid');
+    let mensagem: MensagemNotificacaoOrm;
+    let ficha: PacienteOrm;
+
+    beforeEach(() => {
+      ficha = paciente(pacienteId, profissionalUuid, 10);
+      mensagem = { id: mensagemUuid, tenantId: 'tenant-1', pacienteId, status: 'recebido', payload: {}, criadoEm: diasAntes(1) };
+      registros.get(ProfissionalOrm)!.push(profissional(profissionalUuid, usuarioUuid.usuarioId));
+      registros.get(PacienteOrm)!.push(ficha);
+      registros.get(MensagemNotificacaoOrm)!.push(mensagem);
+    });
+
+    it('trava a mensagem no mesmo vinculo e ainda em alerta depois de travar a ficha', async () => {
+      await expect(servico.ocultarAlerta('tenant-1', alertaId, usuarioUuid)).resolves.toMatchObject({ alertaId });
+
+      expect(buscarMensagem).toHaveBeenLastCalledWith({
+        select: { id: true },
+        where: { id: mensagemUuid, tenantId: 'tenant-1', pacienteId, status: In(['pendente', 'falhou', 'recebido']) },
+        lock: { mode: 'pessimistic_read' }
+      });
+      const [leitura, releitura] = buscarMensagem.mock.invocationCallOrder;
+      expect(leitura).toBeLessThan(buscarPaciente.mock.invocationCallOrder[0]);
+      expect(buscarPaciente.mock.invocationCallOrder[0]).toBeLessThan(releitura);
+      expect(releitura).toBeLessThan(salvarOcultacao.mock.invocationCallOrder[0]);
+    });
+
+    it.each([
+      ['a associação vincula a mensagem a outra ficha', { pacienteId: 'paciente-outro' }],
+      ['a mensagem deixa de gerar alerta', { status: 'enviado' }]
+    ] as const)('recusa a ocultacao se %s durante a validacao', async (_cenario, mudanca) => {
+      buscarPaciente.mockImplementationOnce(async () => {
+        Object.assign(mensagem, mudanca);
+        return ficha;
+      });
+
+      await expect(servico.ocultarAlerta('tenant-1', alertaId, usuarioUuid))
+        .rejects.toMatchObject({ status: 400, message: 'Alerta indisponivel para ocultacao.' });
+      expect(salvarOcultacao).not.toHaveBeenCalled();
+    });
   });
 
   it('recusa ID arbitrario e recurso que deixou de gerar alerta antes de persistir', async () => {
