@@ -33,6 +33,10 @@ Tudo acontece na mesma transação, depois da ficha travada `FOR UPDATE`.
 
 - **Só contas de paciente.** As duas atualizações filtram `role = 'Patient'`. Uma ficha ligada por engano a uma conta
   da equipe é eliminada, mas a conta da equipe não muda.
+- **Acesso da conta só cai com a conta confirmada (R4-717-01).** Tokens, sessões e representações que a conta exerce
+  só são revogados quando a atualização atingiu exatamente uma conta `Patient` do tenant (`affected` na retenção,
+  contagem do `update` no `DELETED`). Com conta da equipe, nada da conta é revogado. As representações de quem
+  representa o paciente são vínculo da ficha e continuam revogadas nos dois ramos.
 - **Marcador de e-mail.** Usa `randomUUID()` para respeitar `unique (tenant_id, email_hash)`. O e-mail original fica
   livre para um novo cadastro.
 - **Login.** Continua barrado por `ativo: true` na busca e pelo formato `pbkdf2$...` exigido por
@@ -46,15 +50,19 @@ Tudo acontece na mesma transação, depois da ficha travada `FOR UPDATE`.
   - `RETENTION_HELD`: desativa sem apagar o e-mail, revoga representações nos dois sentidos, ficha preservada.
   - Sem conta: nada muda.
   - Ficha já `DELETED`: 409 sem tocar a conta.
-- **Mutações:** 4 de 4 mortas.
+  - R4-717-01, nos dois ramos: conta que não é `Patient` (atualização com 0 linhas) não tem tokens, sessões nem
+    representações revogados; quem representa o paciente perde o acesso. RED antes da correção (2 falhas).
+- **Mutações:** 4 de 4 mortas na v1; na v2, mais 2 de 2 (guarda trocada por `true` em cada ramo).
   - sem o filtro `role` no SQL;
   - marcador fixo;
   - sem o filtro `role` na retenção;
   - sem revogar tokens e sessões.
 - **PostgreSQL** (`rls-isolamento-tenant.integracao.spec.ts`):
   - conta `Patient` relida no banco depois do `DELETED`;
-  - conta `Collaborator` ligada à ficha não muda.
-  - Roda no CI; localmente fica SKIPPED, porque não há Docker.
+  - conta `Collaborator` ligada à ficha não muda;
+  - R4-717-01: sessão e refresh token da conta `Patient` ficam revogados; os da conta `Collaborator` continuam abertos.
+  - Roda no CI. Localmente fica SKIPPED: não há Docker, e o PostgreSQL local não tem as extensões `vector` e
+    `timescaledb` que a suíte exige.
 
 ## Rollback e limite de não reversão
 
@@ -71,4 +79,5 @@ Tudo acontece na mesma transação, depois da ficha travada `FOR UPDATE`.
 - **Fora desta PR:** Google, workers, webhooks, storage e consultas futuras (CV-04). Também ficam de fora o payload das
   consultas e as demais famílias de dados (CV-03).
 - **Auditoria:** nenhum evento novo de auditoria é gravado por esta mudança; o tombstone da ficha continua igual.
-- **Revisão independente:** pendente (Codex). Até lá, a PR fica em Draft.
+- **Revisão independente:** o Codex reprovou a v1 (`7aef7f43`) com R4-717-01 (P2), corrigido na v2. Reconferência
+  pendente; até lá, a PR fica em Draft.

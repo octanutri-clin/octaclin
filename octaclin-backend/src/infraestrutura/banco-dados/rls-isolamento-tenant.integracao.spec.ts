@@ -4539,7 +4539,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect(await ler(vizinho)).toEqual(vizinhoAntes);
   },60000);
 
-  it('eliminacao LGPD desativa a conta Patient e apaga e-mail e senha, sem tocar conta da equipe', async () => {
+  it('eliminacao LGPD desativa a conta Patient e apaga e-mail e senha, sem tocar conta nem acesso da equipe (R4-717-01)', async () => {
     if (!executorTenant || !cliente) throw new Error('Banco descartavel indisponivel.');
     await comoTenant(tenantA);
     const conta = async (role: string) => (await cliente!.query<{ id: string }>(
@@ -4554,7 +4554,19 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const u: UsuarioAutenticado = { tenantId: tenantA,usuarioId: usuarioIdTenantA,papel: 'Professional',permissoes: ['pacientes.ler','pacientes.gerenciar'],emailHash: 'sintetico' };
     const servico = new ServicoPacientes(executorTenant,new CriptografiaDadosSensiveis(),{} as ServicoPortalCliente);
 
+    // R4-717-01: sessões e refresh tokens abertos da conta, para conferir quem perde o acesso.
+    const acessos = async (usuarioId: string) => {
+      await cliente!.query("insert into sessoes_usuario(tenant_id,usuario_id,expira_em) values($1,$2,now()+interval '1 hour')", [tenantA, usuarioId]);
+      await cliente!.query(
+        "insert into refresh_tokens (tenant_id, usuario_id, token_hash, familia_token, expira_em) values ($1, $2, $3, $4, now() + interval '30 days')",
+        [tenantA, usuarioId, `conta-elim-${randomUUID()}`, randomUUID()]);
+    };
+    const abertos = async (usuarioId: string) => (await cliente!.query<{ sessoes: string; tokens: string }>(
+      `select (select count(*) from sessoes_usuario where usuario_id = $1 and revogado_em is null) as sessoes,
+              (select count(*) from refresh_tokens where usuario_id = $1 and revogado_em is null) as tokens`, [usuarioId])).rows[0];
+
     const contaPaciente = await conta('Patient');
+    await acessos(contaPaciente);
     const antes = await ler(contaPaciente);
     await expect(servico.solicitarEliminacaoDadosLgpd(tenantA, await ficha(contaPaciente), u)).resolves.toMatchObject({ status: 'DELETED' });
     const depois = await ler(contaPaciente);
@@ -4562,12 +4574,15 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect(depois.email_hash).toMatch(/^eliminado:/);
     expect(Buffer.from(depois.email_criptografado).equals(Buffer.from(antes.email_criptografado))).toBe(false);
     expect(new ServicoSenhas().verificar('qualquer-senha', depois.senha_hash)).toBe(false);
+    expect(await abertos(contaPaciente)).toEqual({ sessoes: '0', tokens: '0' });
 
-    // Ficha ligada por engano a uma conta da equipe: a eliminação segue, mas a conta não é alterada.
+    // Ficha ligada por engano a uma conta da equipe: a eliminação segue, mas a conta não é alterada e mantém o acesso.
     const contaEquipe = await conta('Collaborator');
+    await acessos(contaEquipe);
     const equipeAntes = await ler(contaEquipe);
     await expect(servico.solicitarEliminacaoDadosLgpd(tenantA, await ficha(contaEquipe), u)).resolves.toMatchObject({ status: 'DELETED' });
     expect(await ler(contaEquipe)).toEqual(equipeAntes);
+    expect(await abertos(contaEquipe)).toEqual({ sessoes: '1', tokens: '1' });
   },60000);
 
   it('Fase 314 preserva snapshot, concorrencia, RLS e recusa DELETE fisico', async () => {

@@ -3654,6 +3654,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
   function montarServicoLgpd(opcoes: {
     paciente: Record<string, unknown> | null;
     ultimoRegistroClinico?: string;
+    contaAtualizada?: number;
   }) {
     const paciente = opcoes.paciente ? { ...opcoes.paciente } : null;
     const repositorioPaciente = {
@@ -3673,11 +3674,14 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
       create: jest.fn((dados: Record<string, unknown>) => dados),
       save: jest.fn(async (dados: Record<string, unknown>) => dados)
     };
-    const repositorioUsuario = { update: jest.fn(async () => undefined) };
+    // R4-717-01: por padrão a conta vinculada é Patient e a atualização atinge 1 linha.
+    const contasAtualizadas = opcoes.contaAtualizada ?? 1;
+    const repositorioUsuario = { update: jest.fn(async () => ({ affected: contasAtualizadas })) };
     const repositorioRefreshToken = { update: jest.fn(async () => undefined) };
     const repositorioSessao = { update: jest.fn(async () => undefined) };
     const query = jest.fn(async (sql: string) => sql.includes('as ultimo') ? [{ ultimo: opcoes.ultimoRegistroClinico ?? 'epoch' }]
-      : /^\s*update pacientes\s/i.test(sql) ? [[], 1] : /^\s*update\s/i.test(sql) ? [[], 0] : []);
+      : /^\s*update pacientes\s/i.test(sql) ? [[], 1] : /^\s*update usuarios\s/i.test(sql) ? [[], contasAtualizadas]
+        : /^\s*update\s/i.test(sql) ? [[], 0] : []);
 
     const gerenciador = {
       query,
@@ -3907,6 +3911,29 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
         expect(repositorioUsuario.update).not.toHaveBeenCalled();
         expect(repositorioRefreshToken.update).not.toHaveBeenCalled();
         expect(repositorioSessao.update).not.toHaveBeenCalled();
+      });
+
+    it.each([['DELETED', undefined], ['RETENTION_HELD', new Date().toISOString()]])(
+      'R4-717-01: %s com ficha ligada a conta que não é Patient não revoga tokens, sessões nem representações da conta',
+      async (status, ultimoRegistroClinico) => {
+        const { servico, repositorioRefreshToken, repositorioSessao } = montarServicoLgpd({
+          paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', usuarioId: 'usuario-equipe-1' },
+          ultimoRegistroClinico,
+          contaAtualizada: 0
+        });
+        const representacoes = jest.spyOn(vinculosRepresentacao, 'revogarVinculosPorAlteracaoAcesso');
+        const representantes = jest.spyOn(vinculosRepresentacao, 'revogarVinculosDoPaciente');
+        try {
+          await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador)).resolves.toMatchObject({ status });
+          expect(repositorioRefreshToken.update).not.toHaveBeenCalled();
+          expect(repositorioSessao.update).not.toHaveBeenCalled();
+          expect(representacoes).not.toHaveBeenCalled();
+          // Quem representa o paciente continua perdendo o acesso: é vínculo da ficha, não da conta.
+          expect(representantes).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'paciente-1', usuarioColaborador.usuarioId, 'eliminacao');
+        } finally {
+          representacoes.mockRestore();
+          representantes.mockRestore();
+        }
       });
 
     it('ficha já DELETED não chega a tocar a conta', async () => {

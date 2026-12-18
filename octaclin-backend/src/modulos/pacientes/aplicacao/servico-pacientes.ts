@@ -528,9 +528,16 @@ export class ServicoPacientes {
         if (paciente.usuarioId) {
           // Decisão do proprietário (2026-12-17): o titular pediu para sair; a guarda é só obrigação legal. A conta
           // fica desativada, sem apagar e-mail, e quem representa o paciente perde o acesso junto.
-          await gerenciador.getRepository(UsuarioOrm).update({ id: paciente.usuarioId, tenantId, role: 'Patient' }, { ativo: false });
+          const desativada = await gerenciador.getRepository(UsuarioOrm).update(
+            { id: paciente.usuarioId, tenantId, role: 'Patient' },
+            { ativo: false }
+          );
           await revogarVinculosDoPaciente(gerenciador, tenantId, pacienteId, usuario.usuarioId, 'eliminacao');
-          await this.encerrarAcessoDaConta(gerenciador, tenantId, paciente.usuarioId, usuario.usuarioId, agora);
+          // R4-717-01: só encerra o acesso da conta quando a atualização confirmou uma conta Patient deste tenant.
+          // Ficha ligada por engano a conta da equipe não derruba sessões, tokens nem representações dela.
+          if (desativada.affected === 1) {
+            await this.encerrarAcessoDaConta(gerenciador, tenantId, paciente.usuarioId, usuario.usuarioId, agora);
+          }
         }
         return { status: 'RETENTION_HELD', retentionUntil, retentionReason: paciente.retentionReason };
       }
@@ -570,13 +577,16 @@ export class ServicoPacientes {
       if (paciente.usuarioId) {
         // Decisão do proprietário (2026-12-17): no DELETED a conta do portal é desativada e perde e-mail e senha,
         // mesmo que represente outros pacientes. Só conta de paciente: nunca desativa conta da equipe.
-        await gerenciador.query(
+        const [, contasEliminadas] = await gerenciador.query<[unknown[], number]>(
           `update usuarios set ativo = false, email_hash = $3, email_criptografado = $4, senha_hash = $5
            where tenant_id = $1 and id = $2 and role = 'Patient'`,
           [tenantId, paciente.usuarioId, `eliminado:${randomUUID()}`,
             this.criptografia.criptografar('[conta eliminada por solicitacao LGPD]'), SENHA_CONTA_ELIMINADA]
         );
-        await this.encerrarAcessoDaConta(gerenciador, tenantId, paciente.usuarioId, usuario.usuarioId, agora);
+        // R4-717-01: idem ao ramo de retenção; as representações do paciente já foram revogadas acima.
+        if (contasEliminadas === 1) {
+          await this.encerrarAcessoDaConta(gerenciador, tenantId, paciente.usuarioId, usuario.usuarioId, agora);
+        }
       }
 
       const repositorioTombstone = gerenciador.getRepository(TombstoneExclusaoLgpdOrm);
