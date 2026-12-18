@@ -97,6 +97,11 @@ export type ResultadoGoogleCalendar =
        * evento de id determinístico da consulta pode existir no Google.
        */
       envioIncerto?: true;
+      /**
+       * R4-709-65: marca interna (nunca gravada) do instante (relógio do servidor) em que o POST incerto saiu. O
+       * registrador usa o menor entre ele e o início da pendência, porque os resultados podem chegar fora de ordem.
+       */
+      envioIniciadoEm?: string;
       /** R4-709-49: marca interna (nunca gravada) do "ausente" confirmado por leitura no Google, não por escrita local. */
       conferidoNoGoogle?: true;
       /**
@@ -251,6 +256,7 @@ export class ServicoGoogleCalendar {
     if (!configuracao) return { sincronizado: false, motivo: 'configuracao_ausente' };
 
     let enviado = false;
+    let enviadoEm = '';
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
       const bloqueio = await this.conferirAntesDoEnvio(entrada);
@@ -258,6 +264,8 @@ export class ServicoGoogleCalendar {
       const eventId = this.identificadorEvento(entrada.consultaId);
       // R4-709-49: daqui em diante uma falha não prova que o evento deixou de ser criado.
       enviado = true;
+      // R4-709-65: instante em que o POST sai; o resultado pode ser gravado muito depois.
+      enviadoEm = new Date().toISOString();
       const resposta = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(configuracao.calendarId)}/events?sendUpdates=all`,
         {
@@ -280,7 +288,7 @@ export class ServicoGoogleCalendar {
         sincronizado: false,
         motivo: 'falha_google_calendar',
         erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao sincronizar Google Calendar.',
-        ...(enviado ? { envioIncerto: true as const } : {})
+        ...(enviado ? { envioIncerto: true as const, envioIniciadoEm: enviadoEm } : {})
       };
     }
   }

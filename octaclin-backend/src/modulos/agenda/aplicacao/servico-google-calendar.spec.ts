@@ -259,10 +259,28 @@ describe('ServicoGoogleCalendar', () => {
       expect(await new ServicoGoogleCalendar().criarEvento(entrada)).toEqual(expect.objectContaining({ envioIncerto: true }));
     });
 
+    it('R4-709-65: falha incerta carrega o instante em que o POST saiu (relógio do servidor), não o da resposta', async () => {
+      configurar();
+      jest.useFakeTimers({ now: Date.parse('2026-12-18T10:00:00.000Z'), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+      try {
+        (fetch as jest.Mock).mockResolvedValueOnce(token).mockImplementationOnce(async () => {
+          jest.setSystemTime(Date.parse('2026-12-18T12:00:00.000Z'));
+          throw new Error('conexao interrompida');
+        });
+        expect(await new ServicoGoogleCalendar().criarEvento(entrada)).toEqual(
+          expect.objectContaining({ envioIncerto: true, envioIniciadoEm: '2026-12-18T10:00:00.000Z' })
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('controle — falha antes do envio (OAuth) não é incerta', async () => {
       configurar();
       (fetch as jest.Mock).mockRejectedValueOnce(new Error('oauth indisponivel'));
-      expect(await new ServicoGoogleCalendar().criarEvento(entrada)).not.toHaveProperty('envioIncerto');
+      const resultado = await new ServicoGoogleCalendar().criarEvento(entrada);
+      expect(resultado).not.toHaveProperty('envioIncerto');
+      expect(resultado).not.toHaveProperty('envioIniciadoEm');
     });
 
     it('controle — POST superado pela decisão não é incerto', async () => {

@@ -242,9 +242,12 @@ const FALHA_DESATUALIZADO: ResultadoGoogleCalendar = {
  */
 export const JANELA_CONFERENCIA_ENVIO_INCERTO_MS = 10 * 60_000;
 
+function instanteValido(valor: unknown): string | undefined {
+  return typeof valor === 'string' && Number.isFinite(Date.parse(valor)) ? valor : undefined;
+}
+
 function inicioValido(pendencia: ResultadoGoogleCalendar): string | undefined {
-  const inicio = (pendencia as { envioIncertoDesde?: unknown }).envioIncertoDesde;
-  return typeof inicio === 'string' && Number.isFinite(Date.parse(inicio)) ? inicio : undefined;
+  return instanteValido((pendencia as { envioIncertoDesde?: unknown }).envioIncertoDesde);
 }
 
 /**
@@ -253,10 +256,16 @@ function inicioValido(pendencia: ResultadoGoogleCalendar): string | undefined {
  * o início válido dela; pendência sem início válido (gravada antes da v16) o omite, e a conferência então não prova a
  * ausência. Sem pendência, o início é agora: todo POST incerto anterior já foi conferido (inclusive na corrida em que
  * uma conferência falha depois que outra encerrou a pendência, R4-709-64), e a margem de 1 h cobre um POST em voo.
+ * R4-709-65: quando o resultado traz o instante em que o próprio POST saiu, o início é o menor entre esse instante e o
+ * anterior (resultado atrasado de um POST mais antigo que o da pendência gravada).
  */
-function falhaIncerta(origem: 'novo' | ResultadoGoogleCalendar): ResultadoGoogleCalendar {
+function falhaIncerta(origem: 'novo' | ResultadoGoogleCalendar, envioIniciadoEm?: unknown): ResultadoGoogleCalendar {
   const agora = new Date().toISOString();
-  const inicio = origem === 'novo' ? agora : inicioValido(origem);
+  // R4-709-65: os resultados podem chegar fora de ordem. O início é o menor entre o da pendência e o instante em que
+  // o POST deste resultado saiu; pendência sem início válido continua sem início.
+  const envio = instanteValido(envioIniciadoEm);
+  const base = origem === 'novo' ? agora : inicioValido(origem);
+  const inicio = base && envio && Date.parse(envio) < Date.parse(base) ? envio : base;
   return {
     sincronizado: false,
     motivo: 'falha_google_calendar',
@@ -371,7 +380,8 @@ export async function registrarResultadoGoogle(
     // R4-709-49: o POST saiu e a resposta se perdeu; o evento de id determinístico pode existir, qualquer que seja o
     // horário ou a situação atual (inclusive cancelada). A pendência reprocessável vai para o maior número conhecido.
     // R4-709-62: renovação mantém o início da cobertura da pendência existente.
-    const renovada = falhaIncerta(pendencia ?? 'novo');
+    // R4-709-65: inclui o instante em que o POST deste resultado saiu, que pode ser anterior ao início gravado.
+    const renovada = falhaIncerta(pendencia ?? 'novo', (google as { envioIniciadoEm?: unknown }).envioIniciadoEm);
     await gravarResumo(gerenciador, tenantId, consulta, renovada, seq > seqResumo ? seq : seqResumo);
     return true;
   }
@@ -449,6 +459,7 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
     criadoAgora: _criado,
     conteudoDivergente: _divergente,
     envioIncerto: _incerto,
+    envioIniciadoEm: _envioIniciadoEm,
     conferidoNoGoogle: _conferido,
     eventoNaoEncontrado: _naoEncontrado,
     naoEncontradoEm: _naoEncontradoEm,

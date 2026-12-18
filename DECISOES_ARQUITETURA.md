@@ -268,10 +268,11 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   termina com conferencia valida, 404 so passados 10 minutos do envio (contados
   ate a observacao), com a ausencia vista numa listagem completa do mesmo
   calendario de tudo que mudou desde 1 h antes do primeiro envio incerto ainda
-  pendente (com excluidos, todo item com id; com `updatedMin` antigo demais, o
+  pendente (o instante em que cada POST saiu; o menor vale mesmo com resultados
+  gravados fora de ordem; com excluidos, todo item com id; com `updatedMin` antigo demais, o
   calendario inteiro com o mesmo teto), que prova o acesso e cobre o id
   independentemente do marcador, e a reconciliacao de rollback a preserva
-  (R4-709-53/54/56/59/60/61/62/63/64). Consulta
+  (R4-709-53/54/56/59/60/61/62/63/64/65). Consulta
   legada (numero zero) ganha numero novo na correcao da adocao.
   O resumo e copiado no JSON legado (`notificacoes`/`payload`, sem numero) so
   para o codigo anterior em rollback; leitores usam somente a coluna quando ha

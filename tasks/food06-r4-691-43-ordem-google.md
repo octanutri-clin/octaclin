@@ -83,7 +83,11 @@ Histórico desta PR:
   a conferência lista o calendário inteiro com o mesmo teto (R4-709-63). Revisão provisória (subagente Claude, não
   independente, com o Codex sem cota): aprovada com R4-709-64 (P3: conferência que falhava depois de outra encerrar a
   pendência gravava pendência sem início, sem saída numa consulta cancelada).
-- Esta versão (v17): essa conferência registra o início no próprio registro (R4-709-64).
+- v17: essa conferência registra o início no próprio registro (R4-709-64). Reprovada pelo Codex em `474daad2`
+  (R4-709-65, P2: com os resultados gravados fora de ordem, o resultado atrasado de um POST mais antigo conservava o
+  início do POST mais novo, e a listagem deixava de cobrir o primeiro evento).
+- Esta versão (v18): o adaptador carrega o instante em que o POST saiu, e o registro sob lock conserva o menor início
+  entre a pendência e esse instante (R4-709-65).
 
 ## Fato
 
@@ -249,7 +253,10 @@ v10 (R4-709-42..48):
   (gravada pela v12–v15) renova sem início, e a conferência dela fica inconclusiva até um sucesso ou exclusão
   confirmada. Na v17 (R4-709-64), a conferência que falha sem pendência gravada (só acontece quando outra conferência
   a encerrou com prova, numa corrida) registra a pendência com o início no próprio registro: todo POST incerto anterior
-  já foi conferido e a margem de 1 h cobre um POST em voo; assim a próxima conferência ainda pode provar a ausência. Se a primeira página com `updatedMin` recebe 410 com o motivo
+  já foi conferido e a margem de 1 h cobre um POST em voo; assim a próxima conferência ainda pode provar a ausência. Na v18 (R4-709-65), o resultado incerto do POST carrega o
+  instante em que ele saiu (`envioIniciadoEm`, marca interna nunca gravada). Sem pendência, esse instante é o início;
+  com pendência de início válido, o início é o menor dos dois, porque os resultados podem chegar fora de ordem. Instante
+  ausente ou inválido cai no comportamento anterior. Se a primeira página com `updatedMin` recebe 410 com o motivo
   `updatedMinTooLongAgo` (R4-709-63), a conferência lista o calendário inteiro (sem `updatedMin`, com excluídos, mesmo
   teto de 8 páginas, instante da primeira página dessa listagem); 410 de outro motivo, ilegível, numa página seguinte
   ou também na listagem completa é inconclusivo. Sem o id na listagem
@@ -431,6 +438,11 @@ remove. Não há mais `escritaGoogle` no payload.
 - v17 (R4-709-64, revisão provisória não independente): `escrita-google.spec.ts` (conferência que falha depois que
   outra encerrou a pendência registra o início agora; 404 conferido 11 minutos depois encerra a pendência). RED com o
   código da v16: 1 falha (Jest). Sem mudança de SQL. Mutação M172 (sem início nesse caminho): morta.
+- v18 (R4-709-65): `servico-google-calendar.spec.ts` (a falha incerta traz o instante da saída do POST, não o da
+  resposta; falha antes do envio não traz) e `escrita-google.spec.ts` (resultado atrasado de POST mais antigo baixa o
+  início da pendência; POST mais novo não o move; sem pendência, o início é a saída do POST; instante inválido cai no
+  registro; pendência legada sem início continua sem início; a marca não é gravada). RED com o código da v17: 3 falhas
+  (Jest). Sem mudança de SQL. Mutação M173 (`<` trocado por `>` na escolha do menor início): morta (2 falhas).
 
 ## Limites
 

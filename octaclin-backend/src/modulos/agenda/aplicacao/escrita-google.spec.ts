@@ -693,6 +693,37 @@ describe('escrita-google (R4-709 v4)', () => {
       }
     });
 
+    it('R4-709-65: resultado incerto que chega depois conserva o menor início entre a pendência e o POST dele', async () => {
+      // POST A saiu há 3 h e a gravação dele atrasou; o POST B (há 1 h) registrou a pendência primeiro.
+      const atrasadoA = { ...perdida, envioIniciadoEm: minutos(180) } as ResultadoGoogleCalendar;
+      const deB = comPendencia({}, minutos(60));
+      const gerenciador = gerenciadorSobre(deB);
+      expect(await registrarResultadoGoogle(gerenciador, 'tenant-1', deB, atrasadoA, iniciarEscritaGoogle(consultaSintetica(), projetar, '2'))).toBe(true);
+      expect(deB.googleResumo).toEqual(incertaDesde(minutos(0), minutos(180)));
+      expect(envioIncertoDesdeDaConsulta(deB)).toBe(minutos(180));
+      expect(JSON.stringify(gerenciador.query.mock.calls)).not.toContain('envioIniciadoEm');
+      // Controle: POST mais novo que o início da pendência não o move.
+      const novo = comPendencia({}, minutos(60));
+      await registrarResultadoGoogle(gerenciadorSobre(novo), 'tenant-1', novo, { ...perdida, envioIniciadoEm: minutos(5) } as ResultadoGoogleCalendar, iniciarEscritaGoogle(consultaSintetica(), projetar, '4'));
+      expect(novo.googleResumo).toEqual(incertaDesde(minutos(0), minutos(60)));
+    });
+
+    it('R4-709-65: sem pendência, o início é o instante em que o POST saiu; instante inválido cai no registro', async () => {
+      const semPendencia = () => consultaSintetica({ googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>);
+      const atrasada = semPendencia();
+      await registrarResultadoGoogle(gerenciadorSobre(atrasada), 'tenant-1', atrasada, { ...perdida, envioIniciadoEm: minutos(180) } as ResultadoGoogleCalendar, iniciarEscritaGoogle(consultaSintetica(), projetar, '4'));
+      expect(atrasada.googleResumo).toEqual(incertaDesde(minutos(0), minutos(180)));
+      for (const invalido of ['ontem', 42, undefined]) {
+        const consulta = semPendencia();
+        await registrarResultadoGoogle(gerenciadorSobre(consulta), 'tenant-1', consulta, { ...perdida, envioIniciadoEm: invalido } as unknown as ResultadoGoogleCalendar, iniciarEscritaGoogle(consultaSintetica(), projetar, '4'));
+        expect([invalido, consulta.googleResumo]).toEqual([invalido, incertaDesde(minutos(0))]);
+      }
+      // Pendência legada sem início continua sem início: um POST anterior de instante desconhecido segue pendente.
+      const legada = consultaSintetica({ googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: minutos(30) }, googleResumoSeq: '3', googleEscritaSeq: '3' } as Partial<AgendaConsultaOrm>);
+      await registrarResultadoGoogle(gerenciadorSobre(legada), 'tenant-1', legada, { ...perdida, envioIniciadoEm: minutos(180) } as ResultadoGoogleCalendar, iniciarEscritaGoogle(consultaSintetica(), projetar, '4'));
+      expect(legada.googleResumo).toEqual(incertaDesde(minutos(0), null));
+    });
+
     it('R4-709-64: conferência que falha depois que outra encerrou a pendência registra o início agora e tem saída', async () => {
       // Corrida: C1 provou a ausência e encerrou a pendência; C2 (número maior) falhou depois. Todo POST incerto
       // anterior já foi conferido, então a cobertura pode começar no registro (a margem de 1 h cobre POST em voo).
