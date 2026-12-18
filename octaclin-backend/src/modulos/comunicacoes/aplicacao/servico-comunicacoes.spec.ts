@@ -1905,7 +1905,8 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
     });
 
     it('chave de outra ficha: 404', async () => {
-      const { servico } = criarServico({ ...contexto('ACTIVE'), mensagem: { ...existente, pacienteId: 'paciente-outro' } });
+      const { servico, repositorios } = criarServico({ ...contexto('ACTIVE'), mensagem: { ...existente, pacienteId: 'paciente-outro' } });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(null);
       await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
     });
 

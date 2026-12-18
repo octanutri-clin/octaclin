@@ -887,7 +887,7 @@ export class ServicoComunicacoes {
     opcoes: OpcoesEscopoFicha
   ): Promise<MensagemNotificacaoOrm> {
     if (!opcoes.repeticaoNoEscopo) return existente;
-    if (!usuario || existente.pacienteId !== dados.pacienteId) throw new NotFoundException('Paciente nao encontrado.');
+    if (!usuario) throw new NotFoundException('Paciente nao encontrado.');
     return this.executorTenant.executar(tenantId, async (gerenciador) =>
       (await this.lerMensagemDaFicha(gerenciador, tenantId, existente.id, dados.pacienteId, usuario)).mensagem);
   }

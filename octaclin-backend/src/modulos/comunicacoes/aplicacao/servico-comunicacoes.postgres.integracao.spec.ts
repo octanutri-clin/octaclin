@@ -4,11 +4,14 @@ import { Client } from 'pg';
 import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
 import { DataSource, EntityManager } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
+import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
+import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
 import { ControladorComunicacoes } from '../apresentacao/controlador-comunicacoes';
 import * as configuracaoRedis from './configuracao-redis';
 import { ServicoComunicacoes } from './servico-comunicacoes';
@@ -53,7 +56,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
         unique(tenant_id, id)
       );
       create table mensagens_notificacao (
-        id uuid primary key, tenant_id uuid not null, paciente_id uuid, canal_id uuid, template_id uuid,
+        id uuid primary key default gen_random_uuid(), tenant_id uuid not null, paciente_id uuid, canal_id uuid, template_id uuid,
         status varchar(40) not null default 'pendente', categoria varchar(20) not null default 'administrativo',
         payload jsonb not null default '{}', conteudo_criptografado bytea, erro text, chave_idempotencia varchar(200),
         aviso_consulta_id uuid, chave_aviso_logico varchar(64), reenvio_explicito boolean not null default false,
@@ -61,11 +64,28 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
         status_entrega_atualizado_em timestamptz, criado_em timestamptz not null default now(),
         foreign key(tenant_id, paciente_id) references pacientes(tenant_id, id)
       );
+      create unique index uq_mensagens_notificacao_tenant_chave_idempotencia
+        on mensagens_notificacao (tenant_id, chave_idempotencia) where chave_idempotencia is not null;
+      create table canais_notificacao (
+        id uuid primary key, tenant_id uuid not null, tipo varchar(40) not null, nome varchar(120) not null,
+        configuracao jsonb not null default '{}', ativo boolean not null default true
+      );
+      create table templates_mensagem (
+        id uuid primary key, tenant_id uuid not null, canal varchar(40) not null, codigo_externo varchar(160),
+        nome varchar(160) not null, conteudo jsonb not null default '{}', aprovado boolean not null default false
+      );
+      create table outbox_eventos (
+        id uuid primary key default gen_random_uuid(), tenant_id uuid not null, tipo varchar(120) not null,
+        payload jsonb not null, status varchar(40) not null default 'pendente', tentativas integer not null default 0,
+        erro text, processado_em timestamptz, reivindicado_em timestamptz, criado_em timestamptz not null default now()
+      );
       create role comunicacoes_runtime login password 'runtime-synthetic' nosuperuser nobypassrls;
-      grant select on profissionais to comunicacoes_runtime;
+      grant select on profissionais, canais_notificacao, templates_mensagem to comunicacoes_runtime;
       grant select, update on pacientes, mensagens_notificacao to comunicacoes_runtime;
+      grant select, insert on outbox_eventos to comunicacoes_runtime;
+      grant insert on mensagens_notificacao to comunicacoes_runtime;
     `);
-    for (const tabela of ['profissionais', 'pacientes', 'mensagens_notificacao']) {
+    for (const tabela of ['profissionais', 'pacientes', 'mensagens_notificacao', 'canais_notificacao', 'templates_mensagem', 'outbox_eventos']) {
       await owner.query(`alter table ${tabela} enable row level security;
         alter table ${tabela} force row level security;
         create policy tenant_ficha on ${tabela} using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);`);
@@ -75,7 +95,8 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       [pacienteA, pacienteB, tenantId, randomUUID(), criptografia.criptografar('Ficha sintética')]);
     fonte = new DataSource({
       type: 'postgres', ...conexao, username: 'comunicacoes_runtime', password: 'runtime-synthetic',
-      entities: [PacienteOrm, MensagemNotificacaoOrm, ProfissionalOrm], synchronize: false, logging: false,
+      entities: [PacienteOrm, MensagemNotificacaoOrm, ProfissionalOrm, CanalNotificacaoOrm, TemplateMensagemOrm, OutboxEventoOrm],
+      synchronize: false, logging: false,
       extra: { max: 2, statement_timeout: 5000 }
     });
     await fonte.initialize();
@@ -95,8 +116,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     return id;
   }
 
-  async function inserirFicha(profissionalId: string, estado = 'ACTIVE') {
-    const id = randomUUID();
+  async function inserirFicha(profissionalId: string, estado = 'ACTIVE', id = randomUUID()) {
     await owner.query(`insert into pacientes(id, tenant_id, profissional_responsavel_id, nome_criptografado, status_ciclo_vida)
       values ($1,$2,$3,$4,$5)`, [id, tenantId, profissionalId, criptografia.criptografar('Ficha sintética'), estado]);
     return id;
@@ -216,6 +236,35 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect(fila.getJob).not.toHaveBeenCalled();
     expect(fila.add).not.toHaveBeenCalled();
     expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ recursoId: id }));
+  }, 15000);
+
+  it('R4-711-18: repete o disparo com UUID em maiúsculas e recusa UUID de outra ficha', async () => {
+    const pacienteId = await inserirFicha(randomUUID(), 'ACTIVE', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+    const outraFicha = await inserirFicha(randomUUID(), 'ACTIVE', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    const chaveIdempotencia = randomUUID();
+    const canalId = randomUUID();
+    const templateId = randomUUID();
+    await owner.query("insert into canais_notificacao (id, tenant_id, tipo, nome) values ($1, $2, 'push', 'Canal sintetico')", [canalId, tenantId]);
+    await owner.query("insert into templates_mensagem (id, tenant_id, canal, nome) values ($1, $2, 'push', 'Modelo sintetico')", [templateId, tenantId]);
+    const redis = jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(false);
+    const auditoria = { registrar: jest.fn(async () => undefined) };
+    const controlador = new ControladorComunicacoes(servico(), auditoria as never);
+    const dados = { pacienteId: pacienteId.toUpperCase(), chaveIdempotencia, canalId, templateId, payload: {} };
+    const requisicao = { headers: {} } as never;
+    try {
+      const primeira = await controlador.dispararMensagem(usuario, requisicao, dados);
+      expect(primeira).toMatchObject({ pacienteId, status: 'pendente' });
+      await expect(controlador.dispararMensagem(usuario, requisicao, dados))
+        .resolves.toMatchObject({ id: primeira.id, pacienteId, status: 'pendente' });
+      await expect(controlador.dispararMensagem(usuario, requisicao, { ...dados, pacienteId: outraFicha.toUpperCase() }))
+        .rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+      expect(auditoria.registrar).toHaveBeenCalledTimes(2);
+      expect(auditoria.registrar).toHaveBeenLastCalledWith(expect.objectContaining({ recursoId: primeira.id }));
+      const outbox = await owner.query("select tipo from outbox_eventos where payload->>'mensagemId' = $1", [primeira.id]);
+      expect(outbox.rows).toEqual([{ tipo: 'notificacao.enviar' }]);
+    } finally {
+      redis.mockRestore();
+    }
   }, 15000);
 
   it.each([false, true])('retorna a mensagem com Redis habilitado=%s enquanto outra transação mantém a linha travada', async redisAtivo => {
