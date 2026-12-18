@@ -478,20 +478,48 @@ export class ServicoComunicacoes {
   private async lerMensagemDaFicha(
     gerenciador: EntityManager, tenantId: string, mensagemId: string, pacienteId: string,
     usuario: UsuarioAutenticado, travarMensagem = false
-  ): Promise<MensagemNotificacaoOrm> {
+  ) {
     const consulta = this.consultaMensagensDaEquipe(gerenciador, tenantId, usuario)
+      .addSelect('paciente.statusCicloVida', 'estado_ficha')
       .andWhere('mensagem.id = :mensagemId AND mensagem.pacienteId = :pacienteId', { mensagemId, pacienteId });
     if (travarMensagem) consulta.setLock('pessimistic_read', undefined, ['mensagem']);
-    const mensagem = await consulta.getOne();
+    const { entities: [mensagem], raw: [ficha] } =
+      await consulta.getRawAndEntities<{ estado_ficha: PacienteOrm['statusCicloVida'] }>();
     if (!mensagem) throw new NotFoundException('Paciente nao encontrado.');
-    return mensagem;
+    return { mensagem, estadoFicha: ficha?.estado_ficha };
   }
 
   /** R4-711-10/11: no HTTP, só uma ficha ainda apta pode recuperar a publicação de uma mensagem sua. */
   async concluirDisparoManual(
     tenantId: string, mensagemId: string, pacienteId: string, usuario: UsuarioAutenticado
   ): Promise<MensagemNotificacaoOrm> {
-    const somenteLeitura = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const ler = (gerenciador: EntityManager) => this.lerMensagemDaFicha(gerenciador, tenantId, mensagemId, pacienteId, usuario);
+    const { mensagem, estadoFicha } = await this.executorTenant.executar(tenantId, ler);
+    if (!fichaAceitaEscrita(estadoFicha) || !redisConfigurado()) {
+      return comPayloadCompleto(mensagem, this.criptografia);
+    }
+
+    // R4-711-16: sondagem sem locks. A recuperação só trava as linhas se o job estiver ausente ou incerto.
+    const prazo = this.prazoRecuperacaoFilaMs ?? PRAZO_RECUPERACAO_FILA_MS;
+    const inicioSondagem = performance.now();
+    const { estado } = await comPrazo(
+      (conferirPrazo) => this.lerJobNotificacao(`mensagem-${mensagemId}`, conferirPrazo),
+      prazo,
+      MENSAGEM_FILA_SEM_RESPOSTA
+    );
+    const prazoRestante = prazo - (performance.now() - inicioSondagem);
+    const somenteLeitura = estado === 'unknown'
+      ? await this.recuperarPublicacaoManual(tenantId, mensagemId, pacienteId, usuario, prazoRestante)
+      : undefined;
+    // Depois de consultar a fila, releia o estado persistido com a mesma prova de acesso.
+    const resposta = somenteLeitura ?? (await this.executorTenant.executar(tenantId, ler)).mensagem;
+    return comPayloadCompleto(resposta, this.criptografia);
+  }
+
+  private async recuperarPublicacaoManual(
+    tenantId: string, mensagemId: string, pacienteId: string, usuario: UsuarioAutenticado, prazo: number
+  ): Promise<MensagemNotificacaoOrm | undefined> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
       // Trave a ficha antes da mensagem, na mesma ordem da associação de WhatsApp.
       const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
         select: { id: true, statusCicloVida: true },
@@ -500,20 +528,17 @@ export class ServicoComunicacoes {
       });
       if (!ficha) throw new NotFoundException('Paciente nao encontrado.');
       const podePublicar = fichaAceitaEscrita(ficha.statusCicloVida);
-      const mensagem = await this.lerMensagemDaFicha(gerenciador, tenantId, mensagemId, pacienteId, usuario, podePublicar);
+      const { mensagem } = await this.lerMensagemDaFicha(gerenciador, tenantId, mensagemId, pacienteId, usuario, podePublicar);
       if (!podePublicar) return mensagem;
 
+      if (prazo <= 0) throw new Error(MENSAGEM_FILA_SEM_RESPOSTA);
       await comPrazo(
         (conferirPrazo) => this.enfileirarNotificacao(tenantId, mensagemId, false, conferirPrazo),
-        this.prazoRecuperacaoFilaMs ?? PRAZO_RECUPERACAO_FILA_MS,
+        prazo,
         MENSAGEM_FILA_SEM_RESPOSTA
       );
       return undefined;
     });
-    // A fila pode alterar o estado persistido. Releia com os mesmos predicados de acesso da primeira prova.
-    const resposta = somenteLeitura ?? await this.executorTenant.executar(tenantId, (gerenciador) =>
-      this.lerMensagemDaFicha(gerenciador, tenantId, mensagemId, pacienteId, usuario));
-    return comPayloadCompleto(resposta, this.criptografia);
   }
 
   async associarContatoWhatsapp(
@@ -863,8 +888,8 @@ export class ServicoComunicacoes {
   ): Promise<MensagemNotificacaoOrm> {
     if (!opcoes.repeticaoNoEscopo) return existente;
     if (!usuario || existente.pacienteId !== dados.pacienteId) throw new NotFoundException('Paciente nao encontrado.');
-    return this.executorTenant.executar(tenantId, (gerenciador) =>
-      this.lerMensagemDaFicha(gerenciador, tenantId, existente.id, dados.pacienteId, usuario));
+    return this.executorTenant.executar(tenantId, async (gerenciador) =>
+      (await this.lerMensagemDaFicha(gerenciador, tenantId, existente.id, dados.pacienteId, usuario)).mensagem);
   }
 
   private async buscarMensagemPorChaveIdempotencia(
@@ -1421,6 +1446,14 @@ export class ServicoComunicacoes {
     });
   }
 
+  private async lerJobNotificacao(jobId: string, conferirPrazo: () => void) {
+    const job = await this.filaNotificacoes.getJob(jobId);
+    conferirPrazo();
+    const estado = job ? await job.getState() : 'unknown';
+    conferirPrazo();
+    return { job, estado };
+  }
+
   /**
    * R4-691-34: só retorna quando um estado conhecido prova que o job está na fila (ou foi retomado por outra
    * chamada). A ausência no meio da operação volta ao `add`; se a corrida persistir, lança erro em vez de
@@ -1435,10 +1468,7 @@ export class ServicoComunicacoes {
     let adicionado = false;
     let ultimoErro: unknown;
     for (let volta = 0; volta <= LIMITE_VOLTAS_PUBLICACAO; volta++) {
-      const job = await this.filaNotificacoes.getJob(jobId);
-      conferirPrazo();
-      const estado = job ? await job.getState() : 'unknown';
-      conferirPrazo();
+      const { job, estado } = await this.lerJobNotificacao(jobId, conferirPrazo);
 
       if (estado === 'unknown') {
         if (volta === LIMITE_VOLTAS_PUBLICACAO) break;

@@ -218,6 +218,26 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ recursoId: id }));
   }, 15000);
 
+  it.each([false, true])('retorna a mensagem com Redis habilitado=%s enquanto outra transação mantém a linha travada', async redisAtivo => {
+    const pacienteId = await inserirFicha(randomUUID());
+    const mensagemId = await inserirMensagem(tenantId, '00000000006', pacienteId);
+    const fila = { getJob: jest.fn(async () => ({ getState: async () => 'active' })), add: jest.fn() };
+    const redis = jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(redisAtivo);
+    const comunicacoes = new ServicoComunicacoes(executor, fila as never, criptografia);
+    await owner.query('begin');
+    try {
+      await owner.query('select id from pacientes where id = $1 for update', [pacienteId]);
+      await owner.query('select id from mensagens_notificacao where id = $1 for update', [mensagemId]);
+      await expect(comunicacoes.concluirDisparoManual(tenantId, mensagemId, pacienteId, usuario))
+        .resolves.toMatchObject({ id: mensagemId, pacienteId, status: 'pendente' });
+    } finally {
+      await owner.query('rollback');
+      redis.mockRestore();
+    }
+    expect(fila.getJob).toHaveBeenCalledTimes(redisAtivo ? 1 : 0);
+    expect(fila.add).not.toHaveBeenCalled();
+  }, 15000);
+
   it('restringe a leitura do disparo e a listagem à carteira atual e às fichas legíveis', async () => {
     const titular: UsuarioAutenticado = { ...usuario, papel: 'Professional', usuarioId: randomUUID() };
     const profissional = randomUUID();
@@ -233,7 +253,11 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     await inserirMensagem(tenantId, contato, eliminada);
     await inserirMensagem(tenantId, contato);
     await inserirMensagem(outroTenantId, contato);
-    const fila = { getJob: jest.fn().mockResolvedValueOnce(undefined).mockResolvedValue({ getState: async () => 'waiting' }), add: jest.fn() };
+    const fila = {
+      getJob: jest.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+        .mockResolvedValue({ getState: async () => 'waiting' }),
+      add: jest.fn()
+    };
     const comunicacoes = new ServicoComunicacoes(executor, fila as never, criptografia);
     const listarIds = async () => (await comunicacoes.listarMensagens(tenantId, titular)).map(mensagem => mensagem.id);
     expect(await listarIds()).toEqual([idPendente, idAtiva]);

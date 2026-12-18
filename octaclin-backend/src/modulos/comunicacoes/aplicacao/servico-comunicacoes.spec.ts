@@ -41,15 +41,22 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
     where: jest.fn().mockReturnThis(),
     execute: jest.fn<Promise<{ affected: number }>, []>().mockResolvedValue({ affected: 1 })
   };
+  const lerEntidade = jest.fn(async () => dados.mensagem ?? null);
   const consulta = {
     innerJoin: jest.fn().mockReturnThis(),
+    addSelect: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     limit: jest.fn().mockReturnThis(),
     setLock: jest.fn().mockReturnThis(),
     getMany: jest.fn(async () => []),
-    getOne: jest.fn(async () => dados.mensagem ?? null)
+    lerEntidade,
+    getRawAndEntities: jest.fn(async () => {
+      const mensagem = await lerEntidade();
+      const ficha = dados.paciente as { statusCicloVida?: string } | undefined;
+      return mensagem ? { entities: [mensagem], raw: [{ estado_ficha: ficha?.statusCicloVida }] } : { entities: [], raw: [] };
+    })
   };
   return {
     atualizacao,
@@ -1243,7 +1250,7 @@ describe('ServicoComunicacoes', () => {
       repositorios.mensagem.findOne
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(mensagemVencedora);
-      repositorios.mensagem.consulta.getOne.mockResolvedValueOnce(mensagemVencedora);
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagemVencedora);
       repositorios.mensagem.save.mockImplementationOnce(async () => {
         throw new QueryFailedError('insert into mensagens_notificacao', [], erroPostgres);
       });
@@ -1885,7 +1892,7 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
 
     it('ficha DELETED: 404 sem devolver a mensagem', async () => {
       const { servico, repositorios } = criarServico({ ...contexto('DELETED'), mensagem: existente });
-      repositorios.mensagem.consulta.getOne.mockResolvedValueOnce(null);
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(null);
       await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
       expect(repositorios.mensagem.save).not.toHaveBeenCalled();
     });
@@ -1909,7 +1916,7 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
         profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
         mensagem: existente
       });
-      repositorios.mensagem.consulta.getOne.mockResolvedValueOnce(null);
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(null);
       await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioProfissional)).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -1932,16 +1939,64 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
       servico.concluirDisparoManual('tenant-1', mensagem.id, mensagem.pacienteId, usuarioColaborador);
     afterEach(() => jest.restoreAllMocks());
 
+    it.each([false, true])('responde sem travar quando Redis está habilitado=%s e não há recuperação', async redisAtivo => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(redisAtivo);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      fila.getJob.mockResolvedValue({ getState: async () => 'active' });
+
+      await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id });
+      expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+      expect(fila.getJob).toHaveBeenCalledTimes(redisAtivo ? 1 : 0);
+      expect(fila.add).not.toHaveBeenCalled();
+    });
+
+    it('confere o escopo depois da sondagem de um job existente, sem locks nem publicação', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      fila.getJob.mockResolvedValue({ getState: async () => 'active' });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(null);
+
+      await expect(concluir(servico)).rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+      expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+      expect(fila.add).not.toHaveBeenCalled();
+    });
+
+    it('encerra a sondagem atrasada sem travar linhas ou publicar quando o Redis responde', async () => {
+      jest.useFakeTimers();
+      try {
+        jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+        const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+        let liberarJob: (job: unknown) => void = () => undefined;
+        fila.getJob.mockImplementation(() => new Promise(resolver => { liberarJob = resolver; }));
+
+        const conferido = expect(concluir(servico)).rejects.toThrow('Fila indisponível; reprocesse para tentar de novo.');
+        await jest.advanceTimersByTimeAsync(PRAZO_RECUPERACAO_FILA_MS);
+        await conferido;
+        liberarJob(undefined);
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(fila.getJob).toHaveBeenCalledTimes(1);
+        expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+        expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+        expect(fila.add).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('relê sob o mesmo escopo depois de recuperar um job ausente', async () => {
       jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
       const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
       const { consulta } = repositorios.mensagem;
-      consulta.getOne.mockResolvedValueOnce(mensagem).mockResolvedValueOnce({ ...mensagem, status: 'enviado' });
+      consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(mensagem)
+        .mockResolvedValueOnce({ ...mensagem, status: 'enviado' });
 
       await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id, status: 'enviado' });
       expect(fila.add).toHaveBeenCalledWith('enviar', { tenantId: 'tenant-1', mensagemId: mensagem.id },
         expect.objectContaining({ jobId: 'mensagem-mensagem-1' }));
-      expect(consulta.andWhere).toHaveBeenCalledTimes(2);
+      expect(consulta.andWhere).toHaveBeenCalledTimes(3);
       expect(consulta.andWhere).toHaveBeenLastCalledWith(
         'mensagem.id = :mensagemId AND mensagem.pacienteId = :pacienteId',
         { mensagemId: mensagem.id, pacienteId: mensagem.pacienteId }
@@ -1954,7 +2009,8 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
     it('retorna 404 uniforme se a mensagem sair do escopo depois da publicação', async () => {
       jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
       const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
-      repositorios.mensagem.consulta.getOne.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(null);
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(mensagem)
+        .mockResolvedValueOnce(null);
 
       await expect(concluir(servico)).rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
       expect(fila.add).toHaveBeenCalledTimes(1);
@@ -1967,6 +2023,18 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
 
       await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id, status: 'pendente' });
       expect(fila.getJob).not.toHaveBeenCalled();
+      expect(fila.add).not.toHaveBeenCalled();
+      expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+    });
+
+    it('revalida a ficha antes da recuperação se o estado mudar durante a sondagem', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      repositorios.paciente.findOne.mockResolvedValueOnce(contexto('DELETION_PENDING').paciente);
+
+      await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id, status: 'pendente' });
+      expect(fila.getJob).toHaveBeenCalledTimes(1);
       expect(fila.add).not.toHaveBeenCalled();
       expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
     });
