@@ -591,7 +591,7 @@ describe('ServicoDashboardClinico', () => {
       expect(buscarMensagem).toHaveBeenLastCalledWith({
         select: { id: true },
         where: { id: mensagemUuid, tenantId: 'tenant-1', pacienteId, status: In(['pendente', 'falhou', 'recebido']) },
-        lock: { mode: 'pessimistic_read' }
+        lock: { mode: 'pessimistic_read', onLocked: 'skip_locked' }
       });
       const [leitura, releitura] = buscarMensagem.mock.invocationCallOrder;
       expect(leitura).toBeLessThan(buscarPaciente.mock.invocationCallOrder[0]);
@@ -610,6 +610,15 @@ describe('ServicoDashboardClinico', () => {
 
       await expect(servico.ocultarAlerta('tenant-1', alertaId, usuarioUuid))
         .rejects.toMatchObject({ status: 400, message: 'Alerta indisponivel para ocultacao.' });
+      expect(salvarOcultacao).not.toHaveBeenCalled();
+    });
+
+    it('R4-711-20: recusa a ocultacao quando a releitura pula uma mensagem travada', async () => {
+      buscarMensagem.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(null);
+
+      await expect(servico.ocultarAlerta('tenant-1', alertaId, usuarioUuid))
+        .rejects.toMatchObject({ status: 400, message: 'Alerta indisponivel para ocultacao.' });
+      expect(buscarMensagem).toHaveBeenCalledTimes(2);
       expect(salvarOcultacao).not.toHaveBeenCalled();
     });
   });
