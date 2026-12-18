@@ -120,6 +120,10 @@ describe('ServicoGoogleCalendar', () => {
         json: jest.fn(async () => ({
           id: eventId,
           htmlLink: 'https://calendar.google/evento-idempotente',
+          summary: 'Consulta OctaClin - Ana',
+          description: 'Consulta agendada pelo OctaClin.',
+          start: { dateTime: '2026-07-22T09:00:00-03:00' },
+          end: { dateTime: '2026-07-22T10:00:00-03:00' },
           extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
         }))
       });
@@ -147,6 +151,590 @@ describe('ServicoGoogleCalendar', () => {
       calendarId: 'primary',
       eventId,
       htmlLink: 'https://calendar.google/evento-idempotente'
+    });
+  });
+
+  it.each([
+    ['horário diferente do pedido', { start: { dateTime: '2026-07-22T12:00:00.000Z' }, end: { dateTime: '2026-07-22T13:00:00.000Z' } }],
+    ['sem horário legível', {}],
+    ['fim diferente do pedido', { start: { dateTime: '2026-07-22T15:00:00.000Z' }, end: { dateTime: '2026-07-22T15:50:00.000Z' } }]
+  ])('R4-709-15: 409 com evento recuperado de %s devolve o vínculo marcado como divergente', async (_caso, horario) => {
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+    process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+    process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+    const eventId = `octaclin${createHash('sha256').update('consulta-1').digest('hex')}`;
+    (fetch as jest.Mock)
+      .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+      .mockResolvedValueOnce({ ok: false, status: 409 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn(async () => ({
+          id: eventId,
+          htmlLink: 'https://calendar.google/evento-idempotente',
+          ...horario,
+          extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
+        }))
+      });
+    const resultado = await new ServicoGoogleCalendar().criarEvento({
+      resumo: 'Consulta OctaClin - Ana',
+      descricao: 'Consulta agendada pelo OctaClin.',
+      inicioEm: new Date('2026-07-22T15:00:00.000Z'),
+      fimEm: new Date('2026-07-22T16:00:00.000Z'),
+      timezone: 'America/Sao_Paulo',
+      consultaId: 'consulta-1'
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(resultado).toEqual({
+      sincronizado: true,
+      calendarId: 'primary',
+      eventId,
+      htmlLink: 'https://calendar.google/evento-idempotente',
+      conteudoDivergente: true
+    });
+  });
+
+  it('R4-709-24: 409 com o evento recuperado cancelado no Google não vira sucesso nem vínculo, mesmo com o intervalo pedido', async () => {
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+    process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+    process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+    const eventId = `octaclin${createHash('sha256').update('consulta-1').digest('hex')}`;
+    (fetch as jest.Mock)
+      .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+      .mockResolvedValueOnce({ ok: false, status: 409 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: jest.fn(async () => ({
+          id: eventId,
+          status: 'cancelled',
+          htmlLink: 'https://calendar.google/evento-cancelado',
+          start: { dateTime: '2026-07-22T15:00:00.000Z' },
+          end: { dateTime: '2026-07-22T16:00:00.000Z' },
+          extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
+        }))
+      });
+    const resultado = await new ServicoGoogleCalendar().criarEvento({
+      resumo: 'Consulta OctaClin - Ana',
+      descricao: 'Consulta agendada pelo OctaClin.',
+      inicioEm: new Date('2026-07-22T15:00:00.000Z'),
+      fimEm: new Date('2026-07-22T16:00:00.000Z'),
+      timezone: 'America/Sao_Paulo',
+      consultaId: 'consulta-1'
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    // R4-709-29: resultado próprio e não reprocessável (repetir o POST com o mesmo id só repete o 409).
+    expect(resultado).toEqual({ sincronizado: false, motivo: 'evento_google_cancelado' });
+    expect(JSON.stringify(resultado)).not.toContain('evento-cancelado');
+  });
+
+  describe('R4-709-49 (v11): envio incerto e conferência do evento da consulta cancelada sem vínculo', () => {
+    const eventId = `octaclin${createHash('sha256').update('consulta-1').digest('hex')}`;
+    const entrada = {
+      resumo: 'Consulta sintetica', descricao: 'Instrucoes sinteticas', local: 'Sala sintetica',
+      inicioEm: new Date('2026-07-22T15:00:00.000Z'), fimEm: new Date('2026-07-22T16:00:00.000Z'),
+      timezone: 'America/Sao_Paulo', emailConvidado: 'sintetico@example.test', consultaId: 'consulta-1'
+    };
+    const token = { ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) };
+    function configurar() {
+      process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+      process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+      process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+      process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+    }
+    const ativo = { id: eventId, status: 'confirmed', htmlLink: 'https://calendar.google/sintetico', extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } } };
+    const metodos = () => (fetch as jest.Mock).mock.calls.map(([, opcoes]) => (opcoes as { method?: string } | undefined)?.method ?? 'GET');
+
+    it('resposta do POST perdida (rede) → falha com envio incerto', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockRejectedValueOnce(new Error('conexao interrompida'));
+      expect(await new ServicoGoogleCalendar().criarEvento(entrada)).toEqual(
+        expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true })
+      );
+    });
+
+    it('POST com erro 5xx → falha com envio incerto', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 503, json: jest.fn(async () => ({})) });
+      expect(await new ServicoGoogleCalendar().criarEvento(entrada)).toEqual(expect.objectContaining({ envioIncerto: true }));
+    });
+
+    it('R4-709-65: falha incerta carrega o instante em que o POST saiu (relógio do servidor), não o da resposta', async () => {
+      configurar();
+      jest.useFakeTimers({ now: Date.parse('2026-12-18T10:00:00.000Z'), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+      try {
+        (fetch as jest.Mock).mockResolvedValueOnce(token).mockImplementationOnce(async () => {
+          jest.setSystemTime(Date.parse('2026-12-18T12:00:00.000Z'));
+          throw new Error('conexao interrompida');
+        });
+        expect(await new ServicoGoogleCalendar().criarEvento(entrada)).toEqual(
+          expect.objectContaining({ envioIncerto: true, envioIniciadoEm: '2026-12-18T10:00:00.000Z' })
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('controle — falha antes do envio (OAuth) não é incerta', async () => {
+      configurar();
+      (fetch as jest.Mock).mockRejectedValueOnce(new Error('oauth indisponivel'));
+      const resultado = await new ServicoGoogleCalendar().criarEvento(entrada);
+      expect(resultado).not.toHaveProperty('envioIncerto');
+      expect(resultado).not.toHaveProperty('envioIniciadoEm');
+    });
+
+    it('controle — POST superado pela decisão não é incerto', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token);
+      const resultado = await new ServicoGoogleCalendar().criarEvento({ ...entrada, confirmarVigencia: async () => 'superada' as const });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
+    });
+
+    it('conferência: evento ativo da consulta → DELETE do id determinístico e resultado sincronizado', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ativo) })
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 204 });
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', decidirAvisoNoEnvio: async () => 'notificar' });
+      expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId });
+      expect(metodos()[1]).toBe('GET');
+      expect((fetch as jest.Mock).mock.calls[1][0]).toContain(`/calendars/primary/events/${eventId}`);
+      expect(metodos()[3]).toBe('DELETE');
+      const urlDelete = (fetch as jest.Mock).mock.calls[3][0] as string;
+      expect(urlDelete).toContain(`/calendars/primary/events/${eventId}?sendUpdates=all`);
+    });
+
+    // R4-709-60: a ausência é vista na listagem de tudo que mudou no calendário desde antes do envio incerto
+    // (updatedMin, com excluídos), que cobre o id independentemente do marcador.
+    const desde = '2026-12-16T12:00:00.000Z';
+    const updatedMin = encodeURIComponent('2026-12-16T11:00:00.000Z');
+    const urlListagem = (calendario = 'primary') =>
+      `/calendars/${calendario}/events?updatedMin=${updatedMin}&showDeleted=true&maxResults=250`;
+    const lista = (corpo: unknown) => ({ ok: true, status: 200, json: jest.fn(async () => corpo) });
+    const outro = { id: 'octaclinoutroid', status: 'confirmed' };
+    const conferir = (extra: Record<string, unknown> = {}) =>
+      new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', envioIncertoDesde: desde, ...extra });
+
+    it('R4-709-54/58/60: 404 e listagem completa desde o envio sem o id → "ausente" conferido, com o instante da listagem', async () => {
+      configurar();
+      const instante = '2026-12-16T12:15:00.000Z';
+      const agoraReal = Date.now;
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante) - 6_000; return { ok: false, status: 404 }; })
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante); return lista({ items: [outro] }); });
+      try {
+        const resultado = await conferir();
+        expect(resultado).toEqual({
+          sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true, naoEncontradoEm: instante
+        });
+      } finally {
+        Date.now = agoraReal;
+      }
+      expect((fetch as jest.Mock).mock.calls[2][0]).toContain(urlListagem());
+      expect((fetch as jest.Mock).mock.calls[2][0]).not.toContain('privateExtendedProperty');
+      expect(metodos()).toEqual(['POST', 'GET', 'GET']);
+    });
+
+    it('R4-709-60: listagem em várias páginas sem o id → ausente com o instante da primeira página; páginas seguem o token', async () => {
+      configurar();
+      const instante = '2026-12-16T12:15:00.000Z';
+      const agoraReal = Date.now;
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante); return lista({ items: [outro], nextPageToken: 'pagina-2' }); })
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante) + 5_000; return lista({ items: [] }); });
+      try {
+        const resultado = await conferir();
+        expect(resultado).toEqual(expect.objectContaining({ eventoNaoEncontrado: true, naoEncontradoEm: instante }));
+      } finally {
+        Date.now = agoraReal;
+      }
+      expect((fetch as jest.Mock).mock.calls[3][0]).toContain(`${urlListagem()}&pageToken=pagina-2`);
+    });
+
+    it('R4-709-60: o id aparece numa página seguinte, ativo e da consulta → DELETE', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [outro], nextPageToken: 'pagina-2' }))
+        .mockResolvedValueOnce(lista({ items: [ativo] }))
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 204 });
+      const resultado = await conferir({ decidirAvisoNoEnvio: async () => 'notificar' });
+      expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId });
+      expect(metodos()[5]).toBe('DELETE');
+    });
+
+    it('R4-709-60: listagem com mais páginas que o teto → inconclusivo, sem DELETE', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 });
+      for (let i = 0; i < 8; i += 1) (fetch as jest.Mock).mockResolvedValueOnce(lista({ items: [outro], nextPageToken: `p${i + 2}` }));
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(10);
+    });
+
+    it.each([
+      ['sem marcador', { id: eventId, status: 'confirmed' }],
+      ['com marcador de outra consulta', { ...ativo, extendedProperties: { private: { octaclinConsultaId: 'outra' } } }]
+    ])('R4-709-60: listagem traz o id ativo %s → falha que preserva a pendência, sem DELETE', async (_caso, item) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(lista({ items: [item] }));
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+      expect(resultado).not.toHaveProperty('conferidoNoGoogle');
+      expect(metodos()).not.toContain('DELETE');
+    });
+
+    it('R4-709-59: acesso volta entre o GET 404 e a listagem, que traz o evento ativo da consulta → DELETE', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [ativo] }))
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 204 });
+      const resultado = await conferir({ decidirAvisoNoEnvio: async () => 'notificar' });
+      expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId });
+      expect(metodos()[4]).toBe('DELETE');
+      expect((fetch as jest.Mock).mock.calls[4][0]).toContain(`/calendars/primary/events/${eventId}?sendUpdates=all`);
+    });
+
+    it('R4-709-59: listagem traz o evento ativo, mas a ficha está indisponível no envio → sem DELETE, continua incerta', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [ativo] }))
+        .mockResolvedValueOnce(token);
+      const resultado = await conferir({ decidirAvisoNoEnvio: async () => 'abortar' });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'ficha_indisponivel', envioIncerto: true }));
+      expect(metodos()).not.toContain('DELETE');
+    });
+
+    it('R4-709-59: listagem traz o evento já excluído (só o id) → nada a apagar, sem marca de 404', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [{ id: eventId, status: 'cancelled' }] }));
+      const resultado = await conferir();
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true });
+      expect(metodos()).not.toContain('DELETE');
+    });
+
+    it.each([
+      ['ilegível', { ok: true, status: 200, json: jest.fn(async () => { throw new SyntaxError('Unexpected end of JSON input'); }) }],
+      ['sem items', lista({})],
+      ['com items que não é lista', lista({ items: 'x' })],
+      ['com item sem id (R4-709-61)', lista({ items: [outro, { status: 'confirmed', extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } } }] })],
+      ['com item de id vazio (R4-709-61)', lista({ items: [{ id: '', status: 'confirmed' }] })],
+      ['com item que não é objeto (R4-709-61)', lista({ items: [outro, null] })]
+    ])('R4-709-59/61: listagem %s → inconclusivo, sem DELETE', async (_caso, resposta) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(resposta);
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+      expect(metodos()).not.toContain('DELETE');
+    });
+
+    it('R4-709-60: token de página vazio → inconclusivo, mesmo com a releitura seguinte vazia', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [], nextPageToken: '' }))
+        .mockResolvedValueOnce(lista({ items: [] }));
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+    });
+
+    it.each([
+      ['sem o momento do envio', {}],
+      ['com o momento do envio inválido', { envioIncertoDesde: 'ontem' }],
+      ['só com o último envio (sem o início da cobertura)', { envioIncertoEm: desde }]
+    ])('R4-709-60: 404 %s → inconclusivo sem listar, sem DELETE', async (_caso, extra) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 });
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', ...extra });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(2);
+    });
+
+    // R4-709-63: updatedMin antigo demais (o Google responde 410 updatedMinTooLongAgo) → listagem completa do mesmo
+    // calendário, com excluídos, com o mesmo teto de páginas. Qualquer outro 410 é inconclusivo.
+    const urlCompleta = (calendario = 'primary') => `/calendars/${calendario}/events?showDeleted=true&maxResults=250`;
+    const updatedMinAntigo = {
+      ok: false,
+      status: 410,
+      json: jest.fn(async () => ({ error: { code: 410, errors: [{ domain: 'calendar', reason: 'updatedMinTooLongAgo', location: 'updatedMin' }] } }))
+    };
+
+    it('R4-709-63: updatedMin antigo demais (410 updatedMinTooLongAgo) → listagem completa do calendário; sem o id → ausente', async () => {
+      configurar();
+      const instante = '2026-12-16T12:15:00.000Z';
+      const agoraReal = Date.now;
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante) - 3_000; return updatedMinAntigo; })
+        .mockImplementationOnce(async () => { Date.now = () => Date.parse(instante); return lista({ items: [outro] }); });
+      try {
+        const resultado = await conferir();
+        expect(resultado).toEqual(expect.objectContaining({ eventoNaoEncontrado: true, naoEncontradoEm: instante }));
+      } finally {
+        Date.now = agoraReal;
+      }
+      const url = (fetch as jest.Mock).mock.calls[3][0] as string;
+      expect(url).toContain(urlCompleta());
+      expect(url).not.toContain('updatedMin');
+    });
+
+    it('R4-709-63: na listagem completa, o id ativo da consulta → DELETE', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(updatedMinAntigo)
+        .mockResolvedValueOnce(lista({ items: [outro], nextPageToken: 'pagina-2' }))
+        .mockResolvedValueOnce(lista({ items: [ativo] }))
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 204 });
+      const resultado = await conferir({ decidirAvisoNoEnvio: async () => 'notificar' });
+      expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId });
+      expect((fetch as jest.Mock).mock.calls[4][0]).toContain(`${urlCompleta()}&pageToken=pagina-2`);
+      expect(metodos()[6]).toBe('DELETE');
+    });
+
+    it.each([
+      ['410 de outro motivo', { ok: false, status: 410, json: jest.fn(async () => ({ error: { code: 410, errors: [{ reason: 'fullSyncRequired' }] } })) }],
+      ['410 ilegível', { ok: false, status: 410, json: jest.fn(async () => { throw new SyntaxError('x'); }) }],
+      ['410 sem corpo', { ok: false, status: 410 }]
+    ])('R4-709-63: %s na listagem → inconclusivo, sem listagem completa', async (_caso, resposta) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(resposta);
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(3);
+    });
+
+    it('R4-709-63: 410 updatedMinTooLongAgo numa página seguinte → inconclusivo, sem recomeçar', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [outro], nextPageToken: 'pagina-2' }))
+        .mockResolvedValueOnce(updatedMinAntigo)
+        .mockResolvedValueOnce(lista({ items: [] }));
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(4);
+    });
+
+    it('R4-709-63: listagem completa maior que o teto, ou que também devolve 410 → inconclusivo', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(updatedMinAntigo);
+      for (let i = 0; i < 8; i += 1) (fetch as jest.Mock).mockResolvedValueOnce(lista({ items: [outro], nextPageToken: `p${i + 2}` }));
+      const longa = await conferir();
+      expect(longa).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect(longa).not.toHaveProperty('eventoNaoEncontrado');
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(11);
+      (fetch as jest.Mock).mockReset();
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(updatedMinAntigo)
+        .mockResolvedValueOnce(updatedMinAntigo)
+        .mockResolvedValueOnce(lista({ items: [] }));
+      const repetida = await conferir();
+      expect(repetida).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect((fetch as jest.Mock).mock.calls).toHaveLength(4);
+    });
+
+    it.each([
+      ['404 (calendário inacessível)', { ok: false, status: 404 }],
+      ['403', { ok: false, status: 403 }],
+      ['500', { ok: false, status: 500 }],
+      ['403 com corpo de lista vazia', { ok: false, status: 403, json: jest.fn(async () => ({ items: [] })) }]
+    ])('R4-709-58: 404 do evento com a listagem em %s → inconclusivo, sem DELETE', async (_caso, acesso) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockResolvedValueOnce(acesso);
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+      expect(metodos()).not.toContain('DELETE');
+    });
+
+    it('R4-709-58: segunda página não-ok → inconclusivo', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [outro], nextPageToken: 'pagina-2' }))
+        .mockResolvedValueOnce({ ok: false, status: 403 });
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect(resultado).not.toHaveProperty('eventoNaoEncontrado');
+    });
+
+    it('R4-709-58: com calendário compartilhado, a listagem lê o mesmo calendário do evento', async () => {
+      const credenciais = { clientId: 'client-id', clientSecret: 'client-secret', refreshToken: 'refresh-token', calendarId: 'agenda-sintetica@group.calendar.google.com' };
+      process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [] }));
+      const resultado = await conferir({ credenciais });
+      expect(resultado).toEqual(expect.objectContaining({ eventoNaoEncontrado: true }));
+      const calendario = encodeURIComponent(credenciais.calendarId);
+      expect((fetch as jest.Mock).mock.calls[1][0]).toContain(`/calendars/${calendario}/events/${eventId}`);
+      expect((fetch as jest.Mock).mock.calls[2][0]).toContain(urlListagem(calendario));
+    });
+
+    it('R4-709-58: listagem que falha na rede → inconclusivo', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 }).mockRejectedValueOnce(new Error('rede'));
+      const resultado = await conferir();
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+    });
+
+    it.each([
+      ['corpo truncado', { ok: true, status: 200, json: jest.fn(async () => { throw new SyntaxError('Unexpected end of JSON input'); }) }],
+      ['corpo vazio', { ok: true, status: 200, json: jest.fn(async () => undefined) }],
+      ['corpo sem o id do evento', { ok: true, status: 200, json: jest.fn(async () => ({ status: 'confirmed' })) }]
+    ])('R4-709-53: conferência com %s é inconclusiva (continua incerta), sem DELETE', async (_caso, resposta) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce(resposta);
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect(metodos()).not.toContain('DELETE');
+    });
+
+    it.each([
+      ['410', { ok: false, status: 410 }],
+      ['cancelado', { ok: true, status: 200, json: jest.fn(async () => ({ ...ativo, status: 'cancelled' })) }]
+    ])('conferência: %s → nenhum evento a apagar ("ausente" conferido), sem DELETE', async (_caso, resposta) => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce(resposta);
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true });
+      expect(metodos()).not.toContain('DELETE');
+    });
+
+    it('conferência: evento de outra consulta → falha sem DELETE', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({
+        ok: true, status: 200, json: jest.fn(async () => ({ ...ativo, extendedProperties: { private: { octaclinConsultaId: 'outra' } } }))
+      });
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
+      expect(resultado).not.toHaveProperty('envioIncerto');
+      expect(metodos()).not.toContain('DELETE');
+    });
+
+    it('conferência: leitura com 5xx → falha que continua incerta, sem DELETE', async () => {
+      configurar();
+      (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 500 });
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+      expect(metodos()).not.toContain('DELETE');
+    });
+
+    it('conferência: DELETE que falha → falha que continua incerta', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ativo) })
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 500 });
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+    });
+
+    it('conferência: ficha indisponível no envio → sem DELETE', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ativo) })
+        .mockResolvedValueOnce(token);
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', decidirAvisoNoEnvio: async () => 'abortar' });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'ficha_indisponivel', envioIncerto: true }));
+      expect(metodos()).not.toContain('DELETE');
+    });
+  });
+
+  describe('R4-709-45/46 (v10): recuperação 409 confere o conteúdo e reconhece exclusão sem marcador', () => {
+    const eventId = `octaclin${createHash('sha256').update('consulta-1').digest('hex')}`;
+    const entrada = {
+      resumo: 'Consulta sintetica', descricao: 'Instrucoes sinteticas', local: 'Sala sintetica',
+      inicioEm: new Date('2026-07-22T15:00:00.000Z'), fimEm: new Date('2026-07-22T16:00:00.000Z'),
+      timezone: 'America/Sao_Paulo', emailConvidado: 'sintetico@example.test', consultaId: 'consulta-1'
+    };
+    const eventoIgual = {
+      id: eventId, htmlLink: 'https://calendar.google/sintetico', summary: 'Consulta sintetica',
+      description: 'Instrucoes sinteticas', location: 'Sala sintetica', attendees: [{ email: 'Sintetico@example.test' }],
+      start: { dateTime: '2026-07-22T15:00:00.000Z' }, end: { dateTime: '2026-07-22T16:00:00.000Z' },
+      extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
+    };
+    function recuperar(evento: Record<string, unknown>) {
+      process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+      process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+      process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+      process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+        .mockResolvedValueOnce({ ok: false, status: 409 })
+        .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => evento) });
+      return new ServicoGoogleCalendar().criarEvento(entrada);
+    }
+
+    it('controle: mesmo conteúdo (horário, título, local, instruções e convidado) não é divergente', async () => {
+      expect(await recuperar(eventoIgual)).toEqual({
+        sincronizado: true, calendarId: 'primary', eventId, htmlLink: 'https://calendar.google/sintetico'
+      });
+    });
+
+    it.each([
+      ['local diferente', { location: 'Outra sala sintetica' }],
+      ['sem local', { location: undefined }],
+      ['instruções diferentes', { description: 'Link antigo sintetico' }],
+      ['sem o convidado', { attendees: [] }]
+    ])('R4-709-45: %s → vínculo marcado como divergente', async (_caso, diferenca) => {
+      expect(await recuperar({ ...eventoIgual, ...diferenca })).toEqual(expect.objectContaining({ sincronizado: true, conteudoDivergente: true }));
+    });
+
+    it('R4-709-45: título formatado de outro modo (criação × reprocessamento) não é divergência', async () => {
+      expect(await recuperar({ ...eventoIgual, summary: 'Consulta OctaClin - sintetico' })).not.toHaveProperty('conteudoDivergente');
+    });
+
+    it('R4-709-46: exclusão devolvida só com id e status (sem marcador) é reconhecida como exclusão', async () => {
+      expect(await recuperar({ id: eventId, status: 'cancelled' })).toEqual({ sincronizado: false, motivo: 'evento_google_cancelado' });
+    });
+
+    it('R4-709-46: exclusão com marcador de outra consulta continua falha de titularidade', async () => {
+      const resultado = await recuperar({ id: eventId, status: 'cancelled', extendedProperties: { private: { octaclinConsultaId: 'outra' } } });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
+    });
+
+    it('R4-709-46: exclusão sem marcador com id diferente do determinístico continua falha', async () => {
+      const resultado = await recuperar({ id: 'outro-id', status: 'cancelled' });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
+    });
+
+    it('controle: evento ativo sem marcador continua falha de titularidade', async () => {
+      const { extendedProperties: _m, ...semMarcador } = eventoIgual;
+      expect(await recuperar(semMarcador)).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
     });
   });
 
@@ -398,6 +986,68 @@ describe('ServicoGoogleCalendar', () => {
     });
   });
 
+  describe('R4-709-38: o POST decide a vigência sob lock depois do token OAuth', () => {
+    const entrada = {
+      resumo: 'Consulta sintetica', descricao: 'Sintetico', inicioEm: new Date('2026-07-22T12:00:00.000Z'),
+      fimEm: new Date('2026-07-22T13:00:00.000Z'), timezone: 'America/Sao_Paulo', emailConvidado: 'sintetico@example.test',
+      consultaId: 'consulta-1'
+    };
+    function configurar() {
+      process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+      process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+      process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+      process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+        .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ({ id: 'google-event-1' })) });
+    }
+
+    it.each([
+      ['superada', { sincronizado: false, motivo: 'remarcacao_superada' }],
+      ['ficha_indisponivel', { sincronizado: false, motivo: 'ficha_indisponivel' }]
+    ] as const)('decisão "%s" depois do OAuth: nenhum POST', async (decisao, esperado) => {
+      configurar();
+      const momentos: number[] = [];
+      const confirmarNoEnvio = jest.fn(async () => true);
+      const resultado = await new ServicoGoogleCalendar().criarEvento({
+        ...entrada,
+        confirmarNoEnvio,
+        confirmarVigencia: async () => {
+          momentos.push((fetch as jest.Mock).mock.calls.length);
+          return decisao;
+        }
+      });
+      expect(momentos).toEqual([1]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(confirmarNoEnvio).toHaveBeenCalledTimes(1);
+      expect(resultado).toEqual(esperado);
+    });
+
+    it('R4-709-48: estado que muda durante a releitura da ficha é visto pela decisão (nenhum POST)', async () => {
+      configurar();
+      let excluidoPorOutraTentativa = false;
+      const resultado = await new ServicoGoogleCalendar().criarEvento({
+        ...entrada,
+        confirmarNoEnvio: async () => { excluidoPorOutraTentativa = true; return true; },
+        confirmarVigencia: async () => (excluidoPorOutraTentativa ? 'superada' : 'vigente')
+      });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('R4-709-48: com decisão, ela é a última espera antes do POST (ficha relida antes)', async () => {
+      configurar();
+      const ordem: string[] = [];
+      await new ServicoGoogleCalendar().criarEvento({
+        ...entrada,
+        confirmarVigencia: async () => { ordem.push(`vigencia@${(fetch as jest.Mock).mock.calls.length}`); return 'vigente'; },
+        confirmarNoEnvio: async () => { ordem.push(`ficha@${(fetch as jest.Mock).mock.calls.length}`); return true; }
+      });
+      expect(ordem).toEqual(['ficha@1', 'vigencia@1']);
+      expect(fetch).toHaveBeenNthCalledWith(2, expect.any(String), expect.objectContaining({ method: 'POST' }));
+    });
+  });
+
   it('inclui extendedProperties.private.octaclinConsultaId ao criar evento', async () => {
     process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
     process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
@@ -480,6 +1130,7 @@ describe('ServicoGoogleCalendar', () => {
               status: 'confirmed',
               start: { dateTime: '2026-08-01T10:00:00Z' },
               end: { dateTime: '2026-08-01T10:50:00Z' },
+              htmlLink: 'https://calendar.google/evento-a',
               extendedProperties: { private: { octaclinConsultaId: 'consulta-abc' } }
             },
             { id: 'evento-b', status: 'cancelled' }
@@ -505,7 +1156,8 @@ describe('ServicoGoogleCalendar', () => {
         status: 'confirmed',
         octaclinConsultaId: 'consulta-abc',
         inicioEm: new Date('2026-08-01T10:00:00Z'),
-        fimEm: new Date('2026-08-01T10:50:00Z')
+        fimEm: new Date('2026-08-01T10:50:00Z'),
+        htmlLink: 'https://calendar.google/evento-a'
       },
       { id: 'evento-b', status: 'cancelled', octaclinConsultaId: undefined, inicioEm: undefined, fimEm: undefined }
     ]);
@@ -622,5 +1274,148 @@ describe('ServicoGoogleCalendar', () => {
 
     expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 503') });
     expect('erro' in resultado ? resultado.erro : '').not.toContain('segredo-sintetico-do-provider');
+  });
+
+  describe('R4-691-43 / R4-709: PATCH condicional à versão do evento e à vigência do estado local', () => {
+    const entrada = {
+      calendarId: 'primary', eventId: 'event-1', consultaId: 'consulta-1', resumo: 'Consulta sintetica',
+      descricao: 'Sintetico', inicioEm: new Date('2026-07-22T16:00:00.000Z'), fimEm: new Date('2026-07-22T17:00:00.000Z'),
+      timezone: 'America/Sao_Paulo', credenciais: { clientId: 'c', clientSecret: 's', refreshToken: 'r', calendarId: 'primary' }
+    };
+    type Requisicao = { metodo: string; url: string; ifMatch?: string; corpo?: Record<string, unknown> };
+    type RespostaFalsa = number | { status: number; texto: string };
+
+    // O SyntaxError do Response nativo nasce em outro realm (falha no instanceof Error do jest); o JSON.parse do
+    // teste produz o erro real, com a amostra do corpo na mensagem.
+    function respostaTexto({ status, texto }: { status: number; texto: string }): Response {
+      const resposta = new Response(texto, { status });
+      Object.defineProperty(resposta, 'json', { value: async () => JSON.parse(texto) });
+      return resposta;
+    }
+
+    function googleFalso(respostasPatch: RespostaFalsa[], respostaGet?: { status: number; texto: string }) {
+      const requisicoes: Requisicao[] = [];
+      let versao = 0;
+      global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+        const metodo = init?.method ?? 'GET';
+        const cabecalhos = (init?.headers ?? {}) as Record<string, string>;
+        requisicoes.push({
+          metodo, url: String(url), ifMatch: cabecalhos['If-Match'],
+          corpo: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+        });
+        if (String(url).includes('/token')) return new Response(JSON.stringify({ access_token: 'token-1' }), { status: 200 });
+        if (metodo === 'GET') {
+          if (respostaGet) return respostaTexto(respostaGet);
+          versao += 1;
+          return new Response(JSON.stringify({ id: 'event-1', etag: `"v${versao}"` }), { status: 200 });
+        }
+        const resposta = respostasPatch.shift() ?? 200;
+        if (typeof resposta === 'object') return respostaTexto(resposta);
+        return new Response(
+          JSON.stringify(resposta === 200 ? { id: 'event-1', etag: `"escrito-v${versao}"` } : { error: { message: 'x' } }),
+          { status: resposta }
+        );
+      }) as unknown as typeof fetch;
+      return requisicoes;
+    }
+
+    it('R4-709-48: lê a versão, confere a ficha, decide a vigência por último e envia o PATCH com If-Match', async () => {
+      const requisicoes = googleFalso([200]);
+      const ordem: string[] = [];
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({
+        ...entrada,
+        confirmarNoEnvio: async () => { ordem.push(`ficha@${requisicoes.length}`); return true; },
+        confirmarVigencia: async () => { ordem.push(`vigencia@${requisicoes.length}`); return 'vigente'; }
+      });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH']);
+      expect(ordem).toEqual(['ficha@2', 'vigencia@2']);
+      expect(requisicoes[2].ifMatch).toBe('"v1"');
+      expect(resultado).toEqual({
+        sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined
+      });
+    });
+
+    it('R4-709-03/48: ficha que deixa de aceitar escrita durante a releitura é vista pela decisão (sem PATCH)', async () => {
+      const requisicoes = googleFalso([200]);
+      let fichaAceita = true;
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({
+        ...entrada,
+        confirmarNoEnvio: async () => { const aceita = fichaAceita; fichaAceita = false; return aceita; },
+        confirmarVigencia: async () => (fichaAceita ? 'vigente' : 'ficha_indisponivel')
+      });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET']);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+    });
+
+    it('R4-709-03: depois de um 412, a ficha é reconferida antes do novo PATCH', async () => {
+      const requisicoes = googleFalso([412, 200]);
+      const fichas = [true, false];
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({
+        ...entrada,
+        confirmarNoEnvio: async () => fichas.shift() as boolean,
+        confirmarVigencia: async () => 'vigente'
+      });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET']);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+    });
+
+    it('decisão sob lock com ficha indisponível não chega ao PATCH', async () => {
+      const requisicoes = googleFalso([]);
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'ficha_indisponivel' });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET']);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+    });
+
+    it('412: relê a versão, decide de novo e repete com a versão nova', async () => {
+      const requisicoes = googleFalso([412, 200]);
+      const confirmarVigencia = jest.fn(async () => 'vigente' as const);
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET', 'PATCH']);
+      expect(requisicoes.filter((r) => r.metodo === 'PATCH').map((r) => r.ifMatch)).toEqual(['"v1"', '"v2"']);
+      expect(confirmarVigencia).toHaveBeenCalledTimes(2);
+      expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined });
+    });
+
+    it('412 depois de uma remarcação local mais nova: não repete e não escreve o horário velho', async () => {
+      const requisicoes = googleFalso([412]);
+      const confirmarVigencia = jest.fn().mockResolvedValueOnce('vigente').mockResolvedValueOnce('superada');
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET']);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
+    });
+
+    it('estado local já superado antes do primeiro PATCH: nada é escrito', async () => {
+      const requisicoes = googleFalso([]);
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'superada' });
+      expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET']);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
+    });
+
+    it('412 persistente: desiste depois de 3 tentativas com falha sanitizada', async () => {
+      const requisicoes = googleFalso([412, 412, 412, 412]);
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
+      expect(requisicoes.filter((r) => r.metodo === 'PATCH')).toHaveLength(3);
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 412') });
+    });
+
+    it('R4-709-05: GET de versão com corpo não JSON vira mensagem fixa, sem conteúdo remoto', async () => {
+      googleFalso([], { status: 502, texto: '<html>CANARIO_REMOTO_GET</html>' });
+      const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 502') });
+      expect(JSON.stringify(resultado)).not.toContain('CANARIO_REMOTO_GET');
+    });
+
+    it('R4-709-05: GET 200 sem JSON válido e 412 final sem JSON viram mensagem fixa', async () => {
+      googleFalso([], { status: 200, texto: 'CANARIO_REMOTO_200' });
+      const semJson = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
+      expect(JSON.stringify(semJson)).not.toContain('CANARIO_REMOTO_200');
+      expect(semJson).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar' }));
+
+      const texto = { status: 412, texto: 'CANARIO_REMOTO_412' };
+      googleFalso([texto, texto, texto]);
+      const final = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
+      expect(final).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 412') });
+      expect(JSON.stringify(final)).not.toContain('CANARIO_REMOTO_412');
+    });
   });
 });

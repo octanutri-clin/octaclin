@@ -167,9 +167,13 @@ function statusNotificacao(notificacoes: NotificacoesConsultaAgenda, canal: 'ema
   return 'Pendente';
 }
 
+const MOTIVO_EVENTO_GOOGLE_CANCELADO = 'evento_google_cancelado';
+
 function statusGoogle(consulta: ConsultaAgendaApi, conectado?: boolean) {
   const google = consulta.notificacoes?.googleCalendar;
   if (google?.motivo === 'falha_google_calendar') return `Falha: ${google.erro ?? 'sincronização pendente'}`;
+  // R4-709-29: o evento da consulta já está cancelado no Google; o OctaClin não o recria.
+  if (google?.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO) return 'Evento excluído no Google (não é recriado)';
   if (consulta.googleEventId) return 'Sincronizado';
   if (!conectado) return 'Nao conectado (opcional)';
   if (google?.motivo === 'configuracao_ausente') return 'Configurar Google';
@@ -187,7 +191,8 @@ function integracoesPrecisamAtencao(consulta: ConsultaAgendaApi, googleConectado
       item?.status === 'falhou' ||
       (item?.status === 'ignorado' && ['canal_ausente', 'template_ausente'].includes(item.motivo ?? ''))
   );
-  const googleRecuperavel = Boolean(googleConectado && !consulta.googleEventId) ||
+  const googleCancelado = notificacoes.googleCalendar?.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO;
+  const googleRecuperavel = Boolean(googleConectado && !consulta.googleEventId && !googleCancelado) ||
     notificacoes.googleCalendar?.motivo === 'falha_google_calendar';
   return notificacaoRecuperavel || googleRecuperavel;
 }
