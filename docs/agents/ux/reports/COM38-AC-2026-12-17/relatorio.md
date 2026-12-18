@@ -123,3 +123,20 @@ Não executado:
 | --- | --- | --- | --- | --- | --- |
 | COM38 (escopo) | ACEITA: "aviso no editor em PR separada" | 2026-12-15 | tarefa 38 | Playwright, etapa C | — |
 | NUX-COM38-01/02 | PENDENTE: dentro do escopo aceito | 2026-12-17 | esta PR | Playwright | — |
+
+## Adendo pós-merge (2026-12-18): R4-716-01, acessibilidade de Assunto e Parâmetros
+
+- **Origem.** Revisão Codex pós-merge da #716 (P3, sem bloqueador). Só **Corpo** era associado ao aviso. Assunto e
+  Parâmetros podem acioná-lo, mas não tinham `aria-describedby`.
+- **Mudança.**
+  - Assunto (e-mail) e Parâmetros (WhatsApp) passam a apontar para o aviso quando o próprio campo contém variável
+    reservada.
+  - Corpo mantém a associação de antes.
+  - A região `role="status"` fica sempre montada e o texto entra nela, para o anúncio acontecer quando o aviso aparece.
+- **Nutricionista (simulação sequencial, não independente).** Nada muda na tela. Quem usa leitor de tela ouve o aviso
+  também ao voltar a Assunto ou Parâmetros. Sem fricção nova.
+- **Paciente.** N/A: o editor de templates é tela da clínica, e o texto enviado ao paciente não muda.
+- **Evidência.** Playwright local (Chromium, rotas e dados sintéticos), desktop e mobile.
+  - RED: 4 falhas antes da correção.
+  - GREEN: 6 de 6 depois.
+- **Limite.** Não houve teste manual com leitor de tela; a prova verifica o DOM.

@@ -88,6 +88,9 @@ test('editor avisa que variáveis reservadas ao registro de envio saem vazias', 
   await expect(aviso).toContainText('{{resultadoEnvio}}');
   await expect(aviso).toContainText('{{referencia}}');
   await expect(page.getByLabel('Corpo', { exact: true })).toHaveAttribute('aria-describedby', /template-aviso-reservadas/);
+  // R4-716-01: o campo que pode acionar o aviso também fica associado a ele, inclusive ao voltar o foco.
+  await page.getByLabel('Assunto', { exact: true }).focus();
+  await expect(page.getByLabel('Assunto', { exact: true })).toHaveAttribute('aria-describedby', /template-aviso-reservadas/);
   const previa = page.getByRole('region', { name: 'Prévia do template' });
   await expect(previa).toContainText('Pedido');
   await expect(previa).not.toContainText('valor de exemplo');
@@ -102,4 +105,43 @@ test('editor avisa que variáveis reservadas ao registro de envio saem vazias', 
 
   await page.getByLabel('Corpo', { exact: true }).fill('Olá {{nome}}, referência {{referencia}}.');
   await expect(aviso).toHaveCount(0);
+  await expect(page.getByLabel('Assunto', { exact: true })).not.toHaveAttribute('aria-describedby', /template-aviso-reservadas/);
+  // A região de status continua montada para anunciar o próximo aviso.
+  await expect(page.locator('#template-aviso-reservadas-regiao')).toHaveAttribute('role', 'status');
+});
+
+// R4-716-01: em WhatsApp, os Parâmetros também podem acionar o aviso e ficam associados a ele. Dados sintéticos.
+test('parâmetros do WhatsApp com variável reservada ficam associados ao aviso', async ({ page }) => {
+  await page.context().addCookies([
+    { name: 'octaclin_access_token', value: 'fake', domain: 'localhost', path: '/' },
+    { name: 'octaclin_refresh_token', value: 'fake', domain: 'localhost', path: '/' },
+    { name: 'octaclin_papel', value: 'Professional', domain: 'localhost', path: '/' },
+    { name: 'octaclin_destino_inicial', value: encodeURIComponent('/comunicacoes'), domain: 'localhost', path: '/' }
+  ]);
+  await page.route('**/api/auth/session', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+    autenticado: true, apiUrl: 'http://backend.test', tenantSlug: 'clinica-sintetica', email: 'operador@example.test',
+    expiraEm: '2026-12-31T10:00:00.000Z', papel: 'Professional',
+    permissoes: ['comunicacoes.mensagens.ler', 'comunicacoes.canais.gerenciar', 'comunicacoes.templates.gerenciar'],
+    destinoInicial: '/comunicacoes'
+  }) }));
+  await page.route('**/api/comunicacoes/canais', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/api/comunicacoes/mensagens', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/api/comunicacoes/portal-paciente**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"itens":[],"pagina":0,"temMais":false}' }));
+  await page.route('**/api/pacientes?**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"itens":[],"total":0}' }));
+  await page.route('**/api/profissionais?**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"itens":[],"total":0}' }));
+  const templates = [{ id: 'template-2', canal: 'whatsapp', codigoExterno: 'modelo_sintetico_wa', nome: 'Lembrete sintético',
+    conteudo: { corpo: 'Olá {{1}}.', idioma: 'pt_BR', parametros: ['nomePaciente'] }, aprovado: false }];
+  await page.route('**/api/comunicacoes/templates', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(templates) }));
+
+  await page.goto('/comunicacoes');
+  await page.getByRole('tab', { name: 'Configurações' }).click();
+  await page.getByLabel('Template para editar').selectOption('template-2');
+  await page.getByRole('button', { name: 'Editar template' }).click();
+
+  const parametros = page.getByLabel('Parametros do corpo', { exact: true });
+  await expect(parametros).not.toHaveAttribute('aria-describedby', /template-aviso-reservadas/);
+  await parametros.fill('nomePaciente, idExterno');
+  await expect(page.getByRole('status').filter({ hasText: 'ficam vazias' })).toContainText('{{idExterno}}');
+  await parametros.focus();
+  await expect(parametros).toHaveAttribute('aria-describedby', /template-aviso-reservadas/);
 });
