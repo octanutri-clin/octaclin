@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { QueryFailedError, FindOperator, Not } from 'typeorm';
+import { QueryFailedError, FindOperator, IsNull, Not } from 'typeorm';
 import { PRAZO_RECUPERACAO_FILA_MS, ServicoComunicacoes } from './servico-comunicacoes';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
@@ -33,7 +33,16 @@ const usuarioProfissional: UsuarioAutenticado = {
 };
 
 function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
+  const atualizacao = {
+    update: jest.fn().mockReturnThis(),
+    set: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    execute: jest.fn<Promise<{ affected: number }>, []>().mockResolvedValue({ affected: 1 })
+  };
   return {
+    atualizacao,
+    createQueryBuilder: jest.fn(() => atualizacao),
     create: jest.fn((entrada: Record<string, unknown>) => entrada),
     save: jest.fn(async (entrada: Record<string, unknown>) => ({ id: `${nome}-1`, ...entrada })),
     update: jest.fn(async () => ({ affected: 1 })),
@@ -1281,9 +1290,9 @@ describe('ServicoComunicacoes', () => {
       mensagensAtualizadas: 2,
       contatoPacienteAtualizado: true
     });
-    expect(repositorios.mensagem.save).toHaveBeenCalledWith([
-      expect.objectContaining({ id: 'mensagem-1', pacienteId: 'paciente-1' }),
-      expect.objectContaining({ id: 'mensagem-2', pacienteId: 'paciente-1' })
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: IsNull() }],
+      [{ id: 'mensagem-2', tenantId: 'tenant-1', pacienteId: IsNull() }]
     ]);
     expect(repositorios.paciente.save).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'paciente-1', contatoCriptografado: Buffer.from('cripto:5511992362080') })
@@ -1307,7 +1316,7 @@ describe('ServicoComunicacoes', () => {
     }, usuarioColaborador);
 
     expect(resultado.mensagensAtualizadas).toBe(0);
-    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
   });
 
   it('deve negar associacao WhatsApp a paciente de outro profissional do mesmo tenant', async () => {
@@ -1324,7 +1333,7 @@ describe('ServicoComunicacoes', () => {
       }, usuarioProfissional)
     ).rejects.toBeInstanceOf(NotFoundException);
 
-    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
     expect(repositorios.paciente.save).not.toHaveBeenCalled();
   });
 
@@ -1357,8 +1366,8 @@ describe('ServicoComunicacoes', () => {
     }, usuarioProfissional);
 
     expect(resultado.mensagensAtualizadas).toBe(1);
-    expect(repositorios.mensagem.save).toHaveBeenCalledWith([
-      expect.objectContaining({ id: 'mensagem-livre', pacienteId: 'paciente-1' })
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-livre', tenantId: 'tenant-1', pacienteId: IsNull() }]
     ]);
     expect(mensagemDeOutroPaciente.pacienteId).toBe('paciente-2');
   });
@@ -1700,7 +1709,7 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
       mensagens: [{ id: 'mensagem-1', tenantId: 'tenant-1', payload: { origem: 'whatsapp', remetente: '5511900000000' } }]
     });
     await expect(servico.associarContatoWhatsapp('tenant-1', associacao, usuarioColaborador)).rejects.toBeInstanceOf(erro);
-    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
     expect(repositorios.paciente.save).not.toHaveBeenCalled();
   });
 
@@ -1739,8 +1748,10 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
     const resultado = await servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador);
 
     expect(resultado.mensagensAtualizadas).toBe(2);
-    expect((repositorios.mensagem.save as jest.Mock).mock.calls[0][0].map((mensagem: { id: string }) => mensagem.id))
-      .toEqual(['mensagem-livre', 'mensagem-ativa']);
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-ativa', tenantId: 'tenant-1', pacienteId: 'paciente-ativo' }],
+      [{ id: 'mensagem-livre', tenantId: 'tenant-1', pacienteId: IsNull() }]
+    ]);
     expect(repositorios.paciente.find).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
   });
 
@@ -1802,7 +1813,32 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
     const resultado = await servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador);
 
     expect(resultado.mensagensAtualizadas).toBe(1);
-    expect((repositorios.mensagem.save as jest.Mock).mock.calls[0][0].map((mensagem: { id: string }) => mensagem.id)).toEqual(['mensagem-livre']);
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-livre', tenantId: 'tenant-1', pacienteId: IsNull() }]
+    ]);
+  });
+
+  it('R4-711-09: conta so as mensagens que o banco atualiza', async () => {
+    const { servico, repositorios } = criarServico({
+      ...contexto('ACTIVE'),
+      mensagens: [
+        { id: 'mensagem-2', pacienteId: 'paciente-1', payload: { origem: 'whatsapp', remetente: associacao.contato } },
+        { id: 'mensagem-1', pacienteId: null, payload: { origem: 'whatsapp', remetente: associacao.contato } }
+      ]
+    });
+    const atualizacao = repositorios.mensagem.atualizacao;
+    atualizacao.execute.mockResolvedValueOnce({ affected: 0 }).mockResolvedValueOnce({ affected: 1 });
+
+    const resultado = await servico.associarContatoWhatsapp('tenant-1', {
+      ...associacao, atualizarContatoPaciente: false
+    }, usuarioColaborador);
+
+    expect(resultado.mensagensAtualizadas).toBe(1);
+    expect(atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: IsNull() }],
+      [{ id: 'mensagem-2', tenantId: 'tenant-1', pacienteId: 'paciente-1' }]
+    ]);
+    expect(atualizacao.set).toHaveBeenCalledWith({ pacienteId: 'paciente-1', payload: expect.any(Function) });
   });
 
   describe('R4-711-02: repeticao do disparo manual com a mesma chave', () => {

@@ -526,15 +526,6 @@ export class ServicoComunicacoes {
         (mensagem) => !mensagem.pacienteId || mensagem.pacienteId === paciente.id || outrasAceitas.has(mensagem.pacienteId)
       );
 
-      for (const mensagem of mensagensAssociadas) {
-        mensagem.pacienteId = paciente.id;
-        mensagem.payload = {
-          ...mensagem.payload,
-          contatoAssociadoManualmente: true,
-          contatoAssociadoEm: new Date().toISOString()
-        };
-      }
-
       const contatoPacienteAtualizado = Boolean(dados.atualizarContatoPaciente && !paciente.contatoCriptografado);
       if (contatoPacienteAtualizado) {
         paciente.contatoCriptografado = this.criptografia.criptografar(dados.contato);
@@ -545,12 +536,30 @@ export class ServicoComunicacoes {
         await repositorioPacientes.save(paciente);
       }
 
-      if (mensagensAssociadas.length) await repositorioMensagens.save(mensagensAssociadas);
+      const metadadosAssociacao = JSON.stringify({
+        contatoAssociadoManualmente: true,
+        contatoAssociadoEm: new Date().toISOString()
+      });
+      let mensagensAtualizadas = 0;
+      // R4-711-09: após os locks das fichas, grave as mensagens na mesma ordem em todas as associações.
+      // Compare com o vínculo relido e aplique os metadados ao payload atual do banco.
+      for (const mensagem of mensagensAssociadas.sort((a, b) => a.id.localeCompare(b.id))) {
+        const { affected } = await repositorioMensagens.createQueryBuilder()
+          .update()
+          .set({
+            pacienteId: paciente.id,
+            payload: () => '"payload" || CAST(:metadadosAssociacao AS jsonb)'
+          })
+          .where({ tenantId, id: mensagem.id, pacienteId: mensagem.pacienteId ?? IsNull() })
+          .setParameter('metadadosAssociacao', metadadosAssociacao)
+          .execute();
+        mensagensAtualizadas += affected ?? 0;
+      }
 
       return {
         pacienteId: paciente.id,
         contato: dados.contato,
-        mensagensAtualizadas: mensagensAssociadas.length,
+        mensagensAtualizadas,
         contatoPacienteAtualizado
       };
     });
