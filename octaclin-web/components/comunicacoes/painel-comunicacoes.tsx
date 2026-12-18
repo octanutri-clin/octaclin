@@ -444,6 +444,15 @@ export function PainelComunicacoes() {
     [formularioTemplate.canal === 'email' ? formularioTemplate.assunto : '', formularioTemplate.corpo],
     formularioTemplate.canal === 'whatsapp' ? formularioTemplate.parametros : ''
   );
+  // R4-716-01: cada campo que contém variável reservada fica associado ao aviso (aria-describedby).
+  const avisoReservadasAssunto =
+    formularioTemplate.canal === 'email' && chavesReservadasNoTemplate([formularioTemplate.assunto], '').length
+      ? 'template-aviso-reservadas'
+      : undefined;
+  const avisoReservadasParametros =
+    formularioTemplate.canal === 'whatsapp' && chavesReservadasNoTemplate([], formularioTemplate.parametros).length
+      ? 'template-aviso-reservadas'
+      : undefined;
   const [templateSelecionadoId, setTemplateSelecionadoId] = useState('');
   const [editandoTemplateId, setEditandoTemplateId] = useState<string | null>(null);
   const [formularioMensagem, setFormularioMensagem] = useState<FormularioMensagem>(mensagemInicial);
@@ -936,6 +945,7 @@ export function PainelComunicacoes() {
                 id="template-assunto"
                 value={formularioTemplate.assunto}
                 onChange={(evento) => setFormularioTemplate((atual) => ({ ...atual, assunto: evento.target.value }))}
+                aria-describedby={avisoReservadasAssunto}
               />
             </div>
             {formularioTemplate.canal === 'whatsapp' ? (
@@ -946,6 +956,7 @@ export function PainelComunicacoes() {
                   value={formularioTemplate.parametros}
                   onChange={(evento) => setFormularioTemplate((atual) => ({ ...atual, parametros: evento.target.value }))}
                   placeholder="nomePaciente, dataConsulta, horaConsulta"
+                  aria-describedby={avisoReservadasParametros}
                 />
               </div>
             ) : null}
@@ -958,12 +969,15 @@ export function PainelComunicacoes() {
                 aria-describedby={chavesReservadasEditor.length ? 'template-aviso-reservadas' : undefined}
                 required
               />
-              {chavesReservadasEditor.length ? (
-                <p id="template-aviso-reservadas" role="status" className="rounded-md border border-linha bg-fundo px-3 py-2 text-sm text-tinta">
-                  Estas variáveis ficam vazias na mensagem enviada: {chavesReservadasEditor.map((chave) => `{{${chave}}}`).join(', ')}. O
-                  sistema usa esses nomes para registrar o envio. Para uma referência sua, use {'{{referencia}}'}.
-                </p>
-              ) : null}
+              {/* A região de status fica montada para anunciar quando o aviso aparece ou muda. */}
+              <div id="template-aviso-reservadas-regiao" role="status">
+                {chavesReservadasEditor.length ? (
+                  <p id="template-aviso-reservadas" className="rounded-md border border-linha bg-fundo px-3 py-2 text-sm text-tinta">
+                    Estas variáveis ficam vazias na mensagem enviada: {chavesReservadasEditor.map((chave) => `{{${chave}}}`).join(', ')}. O
+                    sistema usa esses nomes para registrar o envio. Para uma referência sua, use {'{{referencia}}'}.
+                  </p>
+                ) : null}
+              </div>
             </div>
             <div role="region" aria-label="Prévia do template" className="space-y-1 rounded-md border border-linha bg-fundo p-3 text-sm md:col-span-2">
               <p className="font-semibold">Prévia com dados fictícios</p>
