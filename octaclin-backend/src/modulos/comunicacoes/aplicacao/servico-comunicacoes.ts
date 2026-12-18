@@ -8,6 +8,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
+import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../../agenda/dominio/reagendamento-apos-falta';
@@ -413,21 +414,12 @@ export class ServicoComunicacoes {
 
   async listarMensagens(tenantId: string, usuario: UsuarioAutenticado): Promise<MensagemNotificacaoOrm[]> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-
-      if (profissionalId) {
-        // CV-02b lote 3: ficha DELETED responde como inexistente; DELETION_PENDING segue legivel.
-        const pacientes = await gerenciador.getRepository(PacienteOrm).find({
-          where: { tenantId, profissionalResponsavelId: profissionalId, statusCicloVida: Not('DELETED') }
-        });
-        const pacienteIds = pacientes.map((paciente) => paciente.id);
-        if (!pacienteIds.length) return [];
-
-        const mensagens = await gerenciador.getRepository(MensagemNotificacaoOrm).find({
-          where: { tenantId, pacienteId: In(pacienteIds) },
-          order: { criadoEm: 'DESC' },
-          take: 200
-        });
+      if (usuario.papel === 'Professional') {
+        // R4-711-12: vínculo, carteira e estado precisam ser lidos com as mensagens na mesma consulta.
+        const mensagens = await this.consultaMensagensDaEquipe(gerenciador, tenantId, usuario)
+          .orderBy('mensagem.criadoEm', 'DESC')
+          .limit(200)
+          .getMany();
         return mensagens.map((mensagem) => comPayloadCompleto(mensagem, this.criptografia));
       }
 
@@ -466,6 +458,62 @@ export class ServicoComunicacoes {
       if (!mensagem) throw new NotFoundException('Mensagem de notificacao nao encontrada.');
       return comPayloadCompleto(mensagem, this.criptografia);
     });
+  }
+
+  private consultaMensagensDaEquipe(gerenciador: EntityManager, tenantId: string, usuario: UsuarioAutenticado) {
+    const consulta = gerenciador.getRepository(MensagemNotificacaoOrm).createQueryBuilder('mensagem')
+      .innerJoin(PacienteOrm, 'paciente',
+        'paciente.id = mensagem.pacienteId AND paciente.tenantId = mensagem.tenantId AND paciente.statusCicloVida <> :eliminado',
+        { eliminado: 'DELETED' })
+      .where('mensagem.tenantId = :tenantId', { tenantId });
+    if (usuario.papel === 'Professional') {
+      consulta.innerJoin(ProfissionalOrm, 'profissional',
+        'profissional.id = paciente.profissionalResponsavelId AND profissional.tenantId = paciente.tenantId ' +
+        'AND profissional.usuarioId = :usuarioId AND profissional.arquivadoEm IS NULL',
+        { usuarioId: usuario.usuarioId });
+    }
+    return consulta;
+  }
+
+  private async lerMensagemDaFicha(
+    gerenciador: EntityManager, tenantId: string, mensagemId: string, pacienteId: string,
+    usuario: UsuarioAutenticado, travarMensagem = false
+  ): Promise<MensagemNotificacaoOrm> {
+    const consulta = this.consultaMensagensDaEquipe(gerenciador, tenantId, usuario)
+      .andWhere('mensagem.id = :mensagemId AND mensagem.pacienteId = :pacienteId', { mensagemId, pacienteId });
+    if (travarMensagem) consulta.setLock('pessimistic_read', undefined, ['mensagem']);
+    const mensagem = await consulta.getOne();
+    if (!mensagem) throw new NotFoundException('Paciente nao encontrado.');
+    return mensagem;
+  }
+
+  /** R4-711-10/11: no HTTP, só uma ficha ainda apta pode recuperar a publicação de uma mensagem sua. */
+  async concluirDisparoManual(
+    tenantId: string, mensagemId: string, pacienteId: string, usuario: UsuarioAutenticado
+  ): Promise<MensagemNotificacaoOrm> {
+    const somenteLeitura = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      // Trave a ficha antes da mensagem, na mesma ordem da associação de WhatsApp.
+      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+        select: { id: true, statusCicloVida: true },
+        where: { id: pacienteId, tenantId, statusCicloVida: Not('DELETED') },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!ficha) throw new NotFoundException('Paciente nao encontrado.');
+      const podePublicar = fichaAceitaEscrita(ficha.statusCicloVida);
+      const mensagem = await this.lerMensagemDaFicha(gerenciador, tenantId, mensagemId, pacienteId, usuario, podePublicar);
+      if (!podePublicar) return mensagem;
+
+      await comPrazo(
+        (conferirPrazo) => this.enfileirarNotificacao(tenantId, mensagemId, false, conferirPrazo),
+        this.prazoRecuperacaoFilaMs ?? PRAZO_RECUPERACAO_FILA_MS,
+        MENSAGEM_FILA_SEM_RESPOSTA
+      );
+      return undefined;
+    });
+    // A fila pode alterar o estado persistido. Releia com os mesmos predicados de acesso da primeira prova.
+    const resposta = somenteLeitura ?? await this.executorTenant.executar(tenantId, (gerenciador) =>
+      this.lerMensagemDaFicha(gerenciador, tenantId, mensagemId, pacienteId, usuario));
+    return comPayloadCompleto(resposta, this.criptografia);
   }
 
   async associarContatoWhatsapp(
@@ -807,19 +855,8 @@ export class ServicoComunicacoes {
   ): Promise<MensagemNotificacaoOrm> {
     if (!opcoes.repeticaoNoEscopo) return existente;
     if (!usuario || existente.pacienteId !== dados.pacienteId) throw new NotFoundException('Paciente nao encontrado.');
-    await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: {
-          id: dados.pacienteId,
-          tenantId,
-          statusCicloVida: Not('DELETED'),
-          ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {})
-        }
-      });
-      if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-    });
-    return existente;
+    return this.executorTenant.executar(tenantId, (gerenciador) =>
+      this.lerMensagemDaFicha(gerenciador, tenantId, existente.id, dados.pacienteId, usuario));
   }
 
   private async buscarMensagemPorChaveIdempotencia(

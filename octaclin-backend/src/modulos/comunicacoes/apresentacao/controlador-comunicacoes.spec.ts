@@ -49,8 +49,7 @@ describe('ControladorComunicacoes', () => {
     const mensagemAtualizada = { id: 'mensagem-1', status: 'falhou' };
     const servico = {
       dispararMensagem: jest.fn(async () => mensagemCriada),
-      publicarEventoNotificacao: jest.fn(async () => undefined),
-      obterMensagem: jest.fn(async () => mensagemAtualizada)
+      concluirDisparoManual: jest.fn(async () => mensagemAtualizada)
     };
     const auditoria = { registrar: jest.fn(async () => undefined) };
     const controlador = new ControladorComunicacoes(servico as never, auditoria as never);
@@ -68,7 +67,7 @@ describe('ControladorComunicacoes', () => {
       expect.objectContaining({ pacienteId: 'paciente-1' }),
       usuario
     );
-    expect(servico.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-1');
+    expect(servico.concluirDisparoManual).toHaveBeenCalledWith('tenant-1', 'mensagem-1', 'paciente-1', usuario);
     expect(auditoria.registrar).toHaveBeenCalledWith(
       expect.objectContaining({ metadados: expect.objectContaining({ status: 'falhou', ignorouOptOut: false }) })
     );
@@ -78,8 +77,7 @@ describe('ControladorComunicacoes', () => {
     const mensagemCriada = { id: 'mensagem-1', status: 'pendente' };
     const servico = {
       dispararMensagem: jest.fn(async () => mensagemCriada),
-      publicarEventoNotificacao: jest.fn(async () => undefined),
-      obterMensagem: jest.fn(async () => mensagemCriada)
+      concluirDisparoManual: jest.fn(async () => mensagemCriada)
     };
     const auditoria = { registrar: jest.fn(async () => undefined) };
     const controlador = new ControladorComunicacoes(servico as never, auditoria as never);

@@ -7,7 +7,10 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
+import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
+import { ControladorComunicacoes } from '../apresentacao/controlador-comunicacoes';
+import * as configuracaoRedis from './configuracao-redis';
 import { ServicoComunicacoes } from './servico-comunicacoes';
 
 const executar = process.env.RLS_TESTCONTAINERS === 'true';
@@ -35,6 +38,10 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     owner = new Client({ ...conexao, user: 'owner', password: 'owner-synthetic' });
     await owner.connect();
     await owner.query(`
+      create table profissionais (
+        id uuid primary key, tenant_id uuid not null, usuario_id uuid not null, arquivado_em timestamptz,
+        unique(tenant_id, usuario_id)
+      );
       create table pacientes (
         id uuid primary key, tenant_id uuid not null, usuario_id uuid, profissional_responsavel_id uuid not null,
         nome_criptografado bytea not null, contato_criptografado bytea, busca_hashes text[] not null default '{}',
@@ -55,9 +62,10 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
         foreign key(tenant_id, paciente_id) references pacientes(tenant_id, id)
       );
       create role comunicacoes_runtime login password 'runtime-synthetic' nosuperuser nobypassrls;
+      grant select on profissionais to comunicacoes_runtime;
       grant select, update on pacientes, mensagens_notificacao to comunicacoes_runtime;
     `);
-    for (const tabela of ['pacientes', 'mensagens_notificacao']) {
+    for (const tabela of ['profissionais', 'pacientes', 'mensagens_notificacao']) {
       await owner.query(`alter table ${tabela} enable row level security;
         alter table ${tabela} force row level security;
         create policy tenant_ficha on ${tabela} using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);`);
@@ -67,7 +75,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       [pacienteA, pacienteB, tenantId, randomUUID(), criptografia.criptografar('Ficha sintética')]);
     fonte = new DataSource({
       type: 'postgres', ...conexao, username: 'comunicacoes_runtime', password: 'runtime-synthetic',
-      entities: [PacienteOrm, MensagemNotificacaoOrm], synchronize: false, logging: false,
+      entities: [PacienteOrm, MensagemNotificacaoOrm, ProfissionalOrm], synchronize: false, logging: false,
       extra: { max: 2, statement_timeout: 5000 }
     });
     await fonte.initialize();
@@ -80,10 +88,17 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     await container?.stop();
   }, 30000);
 
-  async function inserirMensagem(tenant: string, contato: string, pacienteId: string | null = null) {
+  async function inserirMensagem(tenant: string, contato: string, pacienteId: string | null = null, chave?: string) {
     const id = randomUUID();
-    await owner.query('insert into mensagens_notificacao(id, tenant_id, paciente_id, payload) values ($1,$2,$3,$4)',
-      [id, tenant, pacienteId, { origem: 'whatsapp', remetente: contato }]);
+    await owner.query('insert into mensagens_notificacao(id, tenant_id, paciente_id, payload, chave_idempotencia) values ($1,$2,$3,$4,$5)',
+      [id, tenant, pacienteId, { origem: 'whatsapp', remetente: contato }, chave]);
+    return id;
+  }
+
+  async function inserirFicha(profissionalId: string, estado = 'ACTIVE') {
+    const id = randomUUID();
+    await owner.query(`insert into pacientes(id, tenant_id, profissional_responsavel_id, nome_criptografado, status_ciclo_vida)
+      values ($1,$2,$3,$4,$5)`, [id, tenantId, profissionalId, criptografia.criptografar('Ficha sintética'), estado]);
     return id;
   }
 
@@ -151,5 +166,68 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
         contatoAssociadoEm: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
       }
     }]);
+  }, 15000);
+
+  it('repetição de disparo em ficha DELETION_PENDING responde e audita mesmo com a fila indisponível', async () => {
+    const pacienteId = await inserirFicha(randomUUID(), 'DELETION_PENDING');
+    const chaveIdempotencia = randomUUID();
+    const id = await inserirMensagem(tenantId, '00000000003', pacienteId, chaveIdempotencia);
+    const fila = {
+      getJob: jest.fn(async () => { throw new Error('Fila indisponível na fixture'); }),
+      add: jest.fn()
+    };
+    const redis = jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+    const auditoria = { registrar: jest.fn(async () => undefined) };
+    const controlador = new ControladorComunicacoes(
+      new ServicoComunicacoes(executor, fila as never, criptografia), auditoria as never
+    );
+    try {
+      await expect(controlador.dispararMensagem(usuario, { headers: {} } as never, {
+        pacienteId, chaveIdempotencia, canalId: randomUUID(), templateId: randomUUID(), payload: {}
+      })).resolves.toMatchObject({ id, pacienteId, status: 'pendente' });
+    } finally {
+      redis.mockRestore();
+    }
+    expect(fila.getJob).not.toHaveBeenCalled();
+    expect(fila.add).not.toHaveBeenCalled();
+    expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ recursoId: id }));
+  }, 15000);
+
+  it('restringe a leitura do disparo e a listagem à carteira atual e às fichas legíveis', async () => {
+    const titular: UsuarioAutenticado = { ...usuario, papel: 'Professional', usuarioId: randomUUID() };
+    const profissional = randomUUID();
+    const outroProfissional = randomUUID();
+    await owner.query('insert into profissionais(id, tenant_id, usuario_id) values ($1,$3,$4), ($2,$3,$5)',
+      [profissional, outroProfissional, tenantId, titular.usuarioId, randomUUID()]);
+    const ativa = await inserirFicha(profissional);
+    const pendente = await inserirFicha(profissional, 'DELETION_PENDING');
+    const eliminada = await inserirFicha(profissional, 'DELETED');
+    const contato = '00000000004';
+    const idAtiva = await inserirMensagem(tenantId, contato, ativa);
+    const idPendente = await inserirMensagem(tenantId, contato, pendente);
+    await inserirMensagem(tenantId, contato, eliminada);
+    await inserirMensagem(tenantId, contato);
+    await inserirMensagem(outroTenantId, contato);
+    const fila = { getJob: jest.fn().mockResolvedValueOnce(undefined).mockResolvedValue({ getState: async () => 'waiting' }), add: jest.fn() };
+    const comunicacoes = new ServicoComunicacoes(executor, fila as never, criptografia);
+    const listarIds = async () => (await comunicacoes.listarMensagens(tenantId, titular)).map(mensagem => mensagem.id);
+    expect(await listarIds()).toEqual([idPendente, idAtiva]);
+    const redis = jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+    try {
+      await expect(comunicacoes.concluirDisparoManual(tenantId, idAtiva, ativa, titular))
+        .resolves.toMatchObject({ id: idAtiva, pacienteId: ativa });
+      expect(fila.add).toHaveBeenCalledTimes(1);
+      await expect(comunicacoes.concluirDisparoManual(tenantId, idAtiva, pendente, titular))
+        .rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+      await owner.query('update pacientes set profissional_responsavel_id = $1 where id = $2', [outroProfissional, ativa]);
+      await expect(comunicacoes.concluirDisparoManual(tenantId, idAtiva, ativa, titular))
+        .rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+      expect(fila.add).toHaveBeenCalledTimes(1);
+    } finally {
+      redis.mockRestore();
+    }
+    expect(await listarIds()).toEqual([idPendente]);
+    await owner.query('update profissionais set arquivado_em = now() where id = $1', [profissional]);
+    expect(await listarIds()).toEqual([]);
   }, 15000);
 });
