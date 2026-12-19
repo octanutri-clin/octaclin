@@ -15,9 +15,9 @@ A lista da CV-02b é grande. Para manter PRs pequenas e revisáveis, ela sai em 
 | Lote | Escopo | Estado |
 | --- | --- | --- |
 | 1 (#688) | Prontuário clínico do módulo pacientes: documentos clínicos, exames, condutas, fotos e consentimento fotográfico | Mergeado |
-| 2 (#691) | Agenda sobre consultas já existentes (reagendar, cancelar, atualizar, financeiro, follow-ups). Detalhes em [`food06-cv-02b-lote2-agenda.md`](food06-cv-02b-lote2-agenda.md) | Em revisão |
-| 3 | Comunicações manuais, notificações internas, compartilhamento de receitas, dashboard clínico | Depois |
-| 4 | Portal legado (perfil, check-in, exportação própria) | Depois |
+| 2 (#691) | Agenda sobre consultas já existentes (reagendar, cancelar, atualizar, financeiro, follow-ups). Detalhes em [`food06-cv-02b-lote2-agenda.md`](food06-cv-02b-lote2-agenda.md) | Mergeado |
+| 3 | Comunicações manuais, notificações internas, compartilhamento de receitas, dashboard clínico. Detalhes em [`food06-cv-02b-lote3-equipe.md`](food06-cv-02b-lote3-equipe.md) | Em revisão |
+| 4 | Portal legado (perfil, check-in, exportação própria) e rotas do portal sobre receitas (decisão de 2026-12-17) | Depois |
 
 Workers ficam na CV-04. Mobile segue NO-GO.
 
@@ -204,7 +204,8 @@ como backlog do lote 4 (mídia), por depender de um fake de storage na suíte de
   e em `DELETED` (404); lock `FOR SHARE`; transição depois da reserva (reserva descartada, sem URL); confirmação em
   `DELETION_PENDING` (sem `confirmado`, cópia promovida removida); upload sem vínculo inalterado.
 - **Unidade, `servico-comunicacoes.spec.ts` (+4):** envio de documento em `DELETION_PENDING` (409, sem mensagem nem
-  outbox), `DELETED` (404), ficha ativa (`FOR SHARE`, grava) e disparo manual genérico inalterado (lote 3).
+  outbox), `DELETED` (404), ficha ativa (`FOR SHARE`, grava) e disparo manual genérico inalterado (o lote 3
+  substituiu este último caso).
 - **Unidade, `servico-documentos-clinicos-encaminhamento.spec.ts`:** em `DELETION_PENDING`, o retry devolve o documento
   original e uma chave nova recebe 409 sem gravar.
 - **Unidade, `servico-mobile.spec.ts`, segunda re-revisão (+15):** R4-688-12 a 15 conforme a tabela acima; 13

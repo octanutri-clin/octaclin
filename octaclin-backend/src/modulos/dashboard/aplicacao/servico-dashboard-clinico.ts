@@ -117,7 +117,9 @@ export class ServicoDashboardClinico {
         where: {
           tenantId,
           profissionalResponsavelId: contexto.id,
-          arquivadoEm: IsNull()
+          arquivadoEm: IsNull(),
+          // CV-02b lote 3: ficha DELETED responde como inexistente.
+          statusCicloVida: Not('DELETED')
         },
         order: { criadoEm: 'ASC' }
       });
@@ -126,6 +128,7 @@ export class ServicoDashboardClinico {
           paciente.tenantId === tenantId &&
           paciente.profissionalResponsavelId === contexto.id &&
           !paciente.arquivadoEm &&
+          paciente.statusCicloVida !== 'DELETED' &&
           !STATUS_PACIENTE_INATIVO.has(paciente.statusAdesao)
       );
       const pacienteIds = pacientesAtivos.map((paciente) => paciente.id);
@@ -353,6 +356,7 @@ export class ServicoDashboardClinico {
         paciente.tenantId === tenantId &&
         paciente.profissionalResponsavelId === contexto.id &&
         !paciente.arquivadoEm &&
+        paciente.statusCicloVida !== 'DELETED' &&
         !STATUS_PACIENTE_INATIVO.has(paciente.statusAdesao)
     );
     const pacientesPorId = new Map(pacientes.map((paciente) => [paciente.id, paciente]));
@@ -1125,6 +1129,7 @@ export class ServicoDashboardClinico {
     return (
       !!paciente &&
       !paciente.arquivadoEm &&
+      paciente.statusCicloVida !== 'DELETED' &&
       !STATUS_PACIENTE_INATIVO.has(paciente.statusAdesao)
     );
   }

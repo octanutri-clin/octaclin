@@ -70,14 +70,16 @@ export class ServicoNotificacoes {
         gerenciador.getRepository(ResumoNotificacaoUsuarioOrm).count({ where: { ...escopoDoUsuario, lidoEm: IsNull() } })
       ]);
 
-      const nomes = await this.nomesDosPacientes(gerenciador, usuario.tenantId, notificacoes);
+      const { nomes, eliminados } = await this.nomesDosPacientes(gerenciador, usuario.tenantId, notificacoes);
 
       return {
         naoLidas: naoLidasNotificacoes + naoLidosResumos,
         itens: notificacoes.map((notificacao) => ({
           id: notificacao.id,
           tipo: notificacao.tipo,
-          pacienteId: notificacao.pacienteId,
+          // CV-02b lote 3 (decisao de 2026-12-17): a notificacao de ficha
+          // DELETED continua na lista, mas sem nome e sem pacienteId.
+          pacienteId: notificacao.pacienteId && eliminados.has(notificacao.pacienteId) ? null : notificacao.pacienteId,
           ...(notificacao.pacienteId && nomes.has(notificacao.pacienteId)
             ? { pacienteNome: nomes.get(notificacao.pacienteId) }
             : {}),
@@ -230,15 +232,24 @@ export class ServicoNotificacoes {
     gerenciador: EntityManager,
     tenantId: string,
     notificacoes: NotificacaoOrm[]
-  ): Promise<Map<string, string>> {
+  ): Promise<{ nomes: Map<string, string>; eliminados: Set<string> }> {
     const ids = [...new Set(notificacoes.map((notificacao) => notificacao.pacienteId).filter((id): id is string => Boolean(id)))];
-    if (!ids.length) return new Map();
+    if (!ids.length) return { nomes: new Map(), eliminados: new Set() };
 
     const pacientes = await gerenciador.getRepository(PacienteOrm).find({
-      select: { id: true, nomeCriptografado: true },
+      select: { id: true, nomeCriptografado: true, statusCicloVida: true },
       where: { tenantId, id: In(ids) }
     });
 
-    return new Map(pacientes.map((paciente) => [paciente.id, this.criptografia.descriptografar(paciente.nomeCriptografado)]));
+    // So DELETED oculta: a ficha some como se nao existisse (404 no resto do
+    // sistema). DELETION_PENDING continua legivel. O nome de ficha eliminada
+    // nem e descriptografado.
+    const eliminados = new Set(pacientes.filter((paciente) => paciente.statusCicloVida === 'DELETED').map((paciente) => paciente.id));
+    const nomes = new Map(
+      pacientes
+        .filter((paciente) => !eliminados.has(paciente.id))
+        .map((paciente) => [paciente.id, this.criptografia.descriptografar(paciente.nomeCriptografado)] as const)
+    );
+    return { nomes, eliminados };
   }
 }

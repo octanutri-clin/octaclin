@@ -58,7 +58,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       id uuid primary key,tenant_id uuid not null,usuario_id uuid,profissional_responsavel_id uuid,nome_criptografado bytea,
       contato_criptografado bytea,busca_hashes text[] not null default '{}',perfil_filtros_hashes text[],data_nascimento date,
       referencia_externa varchar(180),status_adesao varchar(40),score_risco numeric(5,2),ultimo_checkin_em timestamptz,arquivado_em timestamptz,
-      status_ciclo_vida varchar(30),deletion_requested_at timestamptz,retention_reason varchar(60),retention_until timestamptz,legal_basis varchar(60),
+      status_ciclo_vida varchar(30) not null default 'ACTIVE',deletion_requested_at timestamptz,retention_reason varchar(60),retention_until timestamptz,legal_basis varchar(60),
       deleted_at timestamptz,criado_em timestamptz default now(),atualizado_em timestamptz default now(),unique(tenant_id,id));`);
     await owner.query('insert into usuarios(id,tenant_id) values($1,$2),($3,$2)', [pacienteUser, tenant, pacienteDois]);
     for (const id of [pacienteId, pacienteDois]) await owner.query('insert into pacientes(id,tenant_id,usuario_id,profissional_responsavel_id,nome_criptografado,contato_criptografado) values($1,$2,$3,$4,$5,$6)',
