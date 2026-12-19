@@ -4681,7 +4681,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       await eliminacao;
     }
     if (operacao !== 'alteração do vínculo') {
-      await expect(eliminacao).resolves.toBe('DELETED');
+      const statusEsperado = operacao === 'mensagem da conversa' ? 'RETENTION_HELD' : 'DELETED';
+      await expect(eliminacao).resolves.toBe(statusEsperado);
       await expect(executor.executar(tenantA, g => autorizarPacientePortal(g, titular, dados.pacienteId, 'leitura')))
         .rejects.toMatchObject({ status: 403 });
     } else {
