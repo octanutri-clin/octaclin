@@ -3655,6 +3655,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     paciente: Record<string, unknown> | null;
     ultimoRegistroClinico?: string;
     contaAtualizada?: number;
+    profissionalId?: string;
   }) {
     const paciente = opcoes.paciente ? { ...opcoes.paciente } : null;
     const repositorioPaciente = {
@@ -3676,7 +3677,10 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     };
     // R4-717-01: por padrão a conta vinculada é Patient e a atualização atinge 1 linha.
     const contasAtualizadas = opcoes.contaAtualizada ?? 1;
-    const repositorioUsuario = { update: jest.fn(async () => ({ affected: contasAtualizadas })) };
+    const repositorioUsuario = {
+      findOne: jest.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })),
+      update: jest.fn(async () => ({ affected: contasAtualizadas }))
+    };
     const repositorioRefreshToken = { update: jest.fn(async () => undefined) };
     const repositorioSessao = { update: jest.fn(async () => undefined) };
     const query = jest.fn(async (sql: string) => sql.includes('as ultimo') ? [{ ultimo: opcoes.ultimoRegistroClinico ?? 'epoch' }]
@@ -3691,6 +3695,9 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
         if (entidade === UsuarioOrm) return repositorioUsuario;
         if (entidade === RefreshTokenOrm) return repositorioRefreshToken;
         if (entidade === SessaoUsuarioOrm) return repositorioSessao;
+        if (entidade === ProfissionalOrm && opcoes.profissionalId) {
+          return { findOne: jest.fn(async () => ({ id: opcoes.profissionalId })) };
+        }
         return { findOne: jest.fn(async () => null) };
       })
     };
@@ -3902,16 +3909,55 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     });
 
     it.each([['DELETED', undefined], ['RETENTION_HELD', new Date().toISOString()]])(
-      '%s sem conta vinculada não toca usuários, tokens nem sessões', async (status, ultimoRegistroClinico) => {
+      '%s sem conta vinculada revoga representantes da ficha e preserva usuários, tokens e sessões', async (status, ultimoRegistroClinico) => {
         const { servico, gerenciador, repositorioUsuario, repositorioRefreshToken, repositorioSessao } = montarServicoLgpd({
           paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' }, ultimoRegistroClinico
         });
-        await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador)).resolves.toMatchObject({ status });
+        const representantes = jest.spyOn(vinculosRepresentacao, 'revogarVinculosDoPaciente');
+        try {
+          await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador)).resolves.toMatchObject({ status });
+          expect(representantes).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'paciente-1', usuarioColaborador.usuarioId, 'eliminacao');
+        } finally {
+          representantes.mockRestore();
+        }
         expect(contaEliminada(gerenciador)).toHaveLength(0);
+        expect(repositorioUsuario.findOne).not.toHaveBeenCalled();
         expect(repositorioUsuario.update).not.toHaveBeenCalled();
         expect(repositorioRefreshToken.update).not.toHaveBeenCalled();
         expect(repositorioSessao.update).not.toHaveBeenCalled();
       });
+
+    it('trava a conta antes da ficha e mantém o escopo nas duas leituras da ficha', async () => {
+      const { servico, repositorioPaciente, repositorioUsuario } = montarServicoLgpd({
+        paciente: { id: 'paciente-1', tenantId: 'tenant-1', usuarioId: 'usuario-paciente-1', profissionalResponsavelId: 'profissional-1' },
+        profissionalId: 'profissional-1'
+      });
+      const where = { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' };
+      await servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioProfissional);
+
+      expect(repositorioPaciente.findOne).toHaveBeenNthCalledWith(1, { where, select: { id: true, usuarioId: true } });
+      expect(repositorioUsuario.findOne).toHaveBeenCalledWith({
+        where: { id: 'usuario-paciente-1', tenantId: 'tenant-1' }, select: { id: true }, lock: { mode: 'pessimistic_write' }
+      });
+      expect(repositorioPaciente.findOne).toHaveBeenNthCalledWith(2, { where, lock: { mode: 'pessimistic_write' } });
+      expect(repositorioPaciente.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioUsuario.findOne.mock.invocationCallOrder[0]);
+      expect(repositorioUsuario.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioPaciente.findOne.mock.invocationCallOrder[1]);
+    });
+
+    it.each([
+      ['usuario-antigo', 'usuario-novo'], ['usuario-antigo', null], [null, 'usuario-novo']
+    ])('recusa a eliminação se a releitura encontra vínculo diferente (%s → %s)', async (anterior, atual) => {
+      const paciente = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', usuarioId: anterior };
+      const { servico, gerenciador, repositorioPaciente, repositorioUsuario, repositorioTombstone } = montarServicoLgpd({ paciente });
+      repositorioPaciente.findOne.mockResolvedValueOnce(paciente).mockResolvedValueOnce({ ...paciente, usuarioId: atual });
+
+      await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador))
+        .rejects.toBeInstanceOf(ConflictException);
+      expect(repositorioPaciente.save).not.toHaveBeenCalled();
+      expect(repositorioUsuario.update).not.toHaveBeenCalled();
+      expect(repositorioTombstone.save).not.toHaveBeenCalled();
+      expect(gerenciador.query.mock.calls.map(([sql]) => sql)).toEqual(['select pg_advisory_xact_lock(hashtextextended($1,0))']);
+    });
 
     it.each([['DELETED', undefined], ['RETENTION_HELD', new Date().toISOString()]])(
       'R4-717-01: %s com ficha ligada a conta que não é Patient não revoga tokens, sessões nem representações da conta',

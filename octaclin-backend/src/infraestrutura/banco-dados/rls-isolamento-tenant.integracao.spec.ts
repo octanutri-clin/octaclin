@@ -4539,16 +4539,23 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect(await ler(vizinho)).toEqual(vizinhoAntes);
   },60000);
 
-  it('eliminacao LGPD desativa a conta Patient e apaga e-mail e senha, sem tocar conta nem acesso da equipe (R4-717-01)', async () => {
+  it.each(['DELETED', 'RETENTION_HELD'] as const)('eliminação LGPD %s encerra a conta Patient e preserva a da equipe', async (status) => {
     if (!executorTenant || !cliente) throw new Error('Banco descartavel indisponivel.');
     await comoTenant(tenantA);
     const conta = async (role: string) => (await cliente!.query<{ id: string }>(
       `insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role)
        values ($1, $2, $3, 'pbkdf2$1$00$00', $4) returning id`,
       [tenantA, `conta-elim-${role}-${randomUUID()}`, Buffer.from(`email-sintetico-${role}`), role])).rows[0].id;
-    const ficha = async (usuarioId: string) => (await cliente!.query<{ id: string }>(
-      `insert into pacientes(tenant_id,profissional_responsavel_id,usuario_id,nome_criptografado) values ($1,$2,$3,$4) returning id`,
-      [tenantA, profissionalIdTenantA, usuarioId, Buffer.from('conta-elim-nome-sintetico')])).rows[0].id;
+    const ficha = async (usuarioId: string | null) => {
+      const { rows: [{ id }] } = await cliente!.query<{ id: string }>(
+        `insert into pacientes(tenant_id,profissional_responsavel_id,usuario_id,nome_criptografado) values ($1,$2,$3,$4) returning id`,
+        [tenantA, profissionalIdTenantA, usuarioId, Buffer.from('conta-elim-nome-sintetico')]);
+      if (status === 'RETENTION_HELD') {
+        await cliente!.query(`insert into evolucoes_clinicas (tenant_id, paciente_id, autor_usuario_id, titulo, conteudo_criptografado)
+          values ($1,$2,$3,'Registro sintético',$4)`, [tenantA, id, usuarioIdTenantA, Buffer.from('evolucao-sintetica')]);
+      }
+      return id;
+    };
     const ler = async (id: string) => (await cliente!.query(
       'select ativo, email_hash, email_criptografado, senha_hash from usuarios where id=$1', [id])).rows[0];
     const u: UsuarioAutenticado = { tenantId: tenantA,usuarioId: usuarioIdTenantA,papel: 'Professional',permissoes: ['pacientes.ler','pacientes.gerenciar'],emailHash: 'sintetico' };
@@ -4568,21 +4575,100 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const contaPaciente = await conta('Patient');
     await acessos(contaPaciente);
     const antes = await ler(contaPaciente);
-    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA, await ficha(contaPaciente), u)).resolves.toMatchObject({ status: 'DELETED' });
+    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA, await ficha(contaPaciente), u)).resolves.toMatchObject({ status });
     const depois = await ler(contaPaciente);
     expect(depois.ativo).toBe(false);
-    expect(depois.email_hash).toMatch(/^eliminado:/);
-    expect(Buffer.from(depois.email_criptografado).equals(Buffer.from(antes.email_criptografado))).toBe(false);
-    expect(new ServicoSenhas().verificar('qualquer-senha', depois.senha_hash)).toBe(false);
+    if (status === 'DELETED') {
+      expect(depois.email_hash).toMatch(/^eliminado:/);
+      expect(depois.email_criptografado).not.toEqual(antes.email_criptografado);
+      expect(new ServicoSenhas().verificar('qualquer-senha', depois.senha_hash)).toBe(false);
+    } else {
+      expect(depois).toEqual({ ...antes, ativo: false });
+    }
     expect(await abertos(contaPaciente)).toEqual({ sessoes: '0', tokens: '0' });
+    expect((await cliente.query(
+      'select motivo_revogacao from sessoes_usuario where tenant_id=$1 and usuario_id=$2', [tenantA, contaPaciente])).rows)
+      .toEqual([{ motivo_revogacao: 'acesso_alterado' }]);
 
     // Ficha ligada por engano a uma conta da equipe: a eliminação segue, mas a conta não é alterada e mantém o acesso.
     const contaEquipe = await conta('Collaborator');
     await acessos(contaEquipe);
     const equipeAntes = await ler(contaEquipe);
-    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA, await ficha(contaEquipe), u)).resolves.toMatchObject({ status: 'DELETED' });
+    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA, await ficha(contaEquipe), u)).resolves.toMatchObject({ status });
     expect(await ler(contaEquipe)).toEqual(equipeAntes);
     expect(await abertos(contaEquipe)).toEqual({ sessoes: '1', tokens: '1' });
+
+    const representanteId = await conta('Patient');
+    await acessos(representanteId);
+    const semConta = await ficha(null);
+    const outraFicha = await ficha(null);
+    await cliente.query(`insert into vinculos_representacao_paciente (tenant_id, paciente_id, representante_usuario_id, verificado_por, tipo_verificacao)
+      values ($1,$2,$4,$5,'presencial'), ($1,$3,$4,$5,'presencial')`, [tenantA, semConta, outraFicha, representanteId, u.usuarioId]);
+    const representante: UsuarioAutenticado = { ...u, usuarioId: representanteId, papel: 'Patient', permissoes: [] };
+    const acesso = (id: string) => executorTenant!.executar(tenantA, g => autorizarPacientePortal(g, representante, id, 'leitura'));
+    await expect(acesso(semConta)).resolves.toBe('representante');
+    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA, semConta, u)).resolves.toMatchObject({ status });
+    expect((await cliente.query(`select revogado_por, revogado_em from vinculos_representacao_paciente
+      where tenant_id=$1 and paciente_id=$2 and representante_usuario_id=$3`, [tenantA, semConta, representanteId])).rows)
+      .toEqual([{ revogado_por: u.usuarioId, revogado_em: expect.any(Date) }]);
+    await expect(acesso(semConta)).rejects.toMatchObject({ status: 403 });
+    await expect(acesso(outraFicha)).resolves.toBe('representante');
+    expect(await abertos(representanteId)).toEqual({ sessoes: '1', tokens: '1' });
+  },60000);
+
+  it.each(['mantido', 'alterado'] as const)('eliminação LGPD trava a conta antes da ficha e revalida o vínculo %s', async (vinculo) => {
+    if (!executorTenant || !cliente) throw new Error('Banco descartavel indisponivel.');
+    const dados = await prepararDadosRepresentativos(tenantA, `ordem-eliminacao-${vinculo}`);
+    const novasContas = await cliente.query<{ id: string }>(`insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role)
+      values ($1,$2,$4,'senha-sintetica','Patient'), ($1,$3,$4,'senha-sintetica','Patient') returning id`,
+      [tenantA, randomUUID(), randomUUID(), Buffer.from('email-sintetico')]);
+    const [{ id: contaInicial }, { id: contaNova }] = novasContas.rows;
+    await cliente.query('update pacientes set usuario_id=$2 where id=$1', [dados.pacienteId, contaInicial]);
+    const profissional: UsuarioAutenticado = { tenantId: tenantA, usuarioId: dados.usuarioId,
+      papel: 'Professional', permissoes: ['pacientes.gerenciar'], emailHash: 'sintetico' };
+    const titular: UsuarioAutenticado = { ...profissional, usuarioId: contaInicial, papel: 'Patient', permissoes: [] };
+    const executor = executorTenant;
+    let pidEliminacao: number | undefined;
+    const observado = { executar: <T>(t: string, fn: (g: EntityManager) => Promise<T>) => executor.executar(t, async g => {
+      await g.query("set local lock_timeout = '10s'");
+      [{ pid: pidEliminacao }] = await g.query('select pg_backend_pid() as pid');
+      return fn(g);
+    }) };
+    const servico = new ServicoPacientes(observado as ExecutorTenant, new CriptografiaDadosSensiveis(), {} as ServicoPortalCliente);
+    let eliminacao: Promise<unknown> | undefined;
+    try {
+      await executor.executar(tenantA, async g => {
+        await g.query('select id from usuarios where tenant_id=$1 and id=$2 for share', [tenantA, contaInicial]);
+        eliminacao = servico.solicitarEliminacaoDadosLgpd(tenantA, dados.pacienteId, profissional).then(r => r.status, e => e);
+        let bloqueada = false;
+        for (let i = 0; i < 100 && !bloqueada; i += 1) {
+          if (pidEliminacao !== undefined) {
+            [{ bloqueada }] = await g.query('select pg_backend_pid() = any(pg_blocking_pids($1)) as bloqueada', [pidEliminacao]);
+          }
+          if (!bloqueada) await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        expect(bloqueada).toBe(true);
+        // A ficha ainda está livre enquanto a eliminação espera pela conta. NOWAIT limita a prova a essa ordem.
+        await g.query('select id from pacientes where tenant_id=$1 and id=$2 for update nowait', [tenantA, dados.pacienteId]);
+        await expect(autorizarPacientePortal(g, titular, dados.pacienteId, 'leitura')).resolves.toBe('propria');
+        if (vinculo === 'alterado') {
+          await g.query('update pacientes set usuario_id=$3 where tenant_id=$1 and id=$2', [tenantA, dados.pacienteId, contaNova]);
+        }
+      });
+    } finally {
+      await eliminacao;
+    }
+    if (vinculo === 'mantido') {
+      await expect(eliminacao).resolves.toBe('DELETED');
+      await expect(executor.executar(tenantA, g => autorizarPacientePortal(g, titular, dados.pacienteId, 'leitura')))
+        .rejects.toMatchObject({ status: 403 });
+    } else {
+      await expect(eliminacao).resolves.toMatchObject({ status: 409 });
+      expect((await cliente.query('select usuario_id, status_ciclo_vida from pacientes where id=$1', [dados.pacienteId])).rows)
+        .toEqual([{ usuario_id: contaNova, status_ciclo_vida: 'ACTIVE' }]);
+      expect((await cliente.query('select ativo from usuarios where id=any($1::uuid[])', [[contaInicial, contaNova]])).rows)
+        .toEqual([{ ativo: true }, { ativo: true }]);
+    }
   },60000);
 
   it('Fase 314 preserva snapshot, concorrencia, RLS e recusa DELETE fisico', async () => {

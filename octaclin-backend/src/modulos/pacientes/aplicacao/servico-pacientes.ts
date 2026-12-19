@@ -501,15 +501,24 @@ export class ServicoPacientes {
       await bloquearContextoPiloto317(gerenciador, tenantId);
       const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const repositorio = gerenciador.getRepository(PacienteOrm);
-      const paciente = await repositorio.findOne({
-        where: { id: pacienteId, tenantId, ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) },
-        lock: { mode: 'pessimistic_write' }
-      });
+      const where = { id: pacienteId, tenantId, ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) };
+      // O portal trava conta → ficha. Descubra o vínculo e confirme-o sob lock antes de aplicar qualquer efeito.
+      const vinculoInicial = await repositorio.findOne({ where, select: { id: true, usuarioId: true } });
+      if (!vinculoInicial) throw new NotFoundException('Paciente nao encontrado.');
+      const conta = vinculoInicial.usuarioId
+        ? await gerenciador.getRepository(UsuarioOrm).findOne({
+          where: { id: vinculoInicial.usuarioId, tenantId }, select: { id: true }, lock: { mode: 'pessimistic_write' }
+        })
+        : null;
+      const paciente = await repositorio.findOne({ where, lock: { mode: 'pessimistic_write' } });
       if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-      await invalidarContextoPiloto317(gerenciador, tenantId, { pacienteId });
+      if ((paciente.usuarioId ?? null) !== (vinculoInicial.usuarioId ?? null)) {
+        throw new ConflictException('O vinculo da conta mudou. Solicite a eliminacao novamente.');
+      }
       if (paciente.statusCicloVida === 'DELETED') {
         throw new ConflictException('Os dados deste paciente ja foram eliminados.');
       }
+      await invalidarContextoPiloto317(gerenciador, tenantId, { pacienteId });
 
       const agora = new Date();
       const ultimoRegistroClinico = await this.obterDataUltimoRegistroClinico(gerenciador, tenantId, pacienteId);
@@ -525,18 +534,18 @@ export class ServicoPacientes {
         paciente.retentionUntil = retentionUntil;
         paciente.legalBasis = 'cfm_guarda_prontuario';
         await repositorio.save(paciente);
-        if (paciente.usuarioId) {
+        await revogarVinculosDoPaciente(gerenciador, tenantId, pacienteId, usuario.usuarioId, 'eliminacao');
+        if (conta) {
           // Decisão do proprietário (2026-12-17): o titular pediu para sair; a guarda é só obrigação legal. A conta
           // fica desativada, sem apagar e-mail, e quem representa o paciente perde o acesso junto.
           const desativada = await gerenciador.getRepository(UsuarioOrm).update(
-            { id: paciente.usuarioId, tenantId, role: 'Patient' },
+            { id: conta.id, tenantId, role: 'Patient' },
             { ativo: false }
           );
-          await revogarVinculosDoPaciente(gerenciador, tenantId, pacienteId, usuario.usuarioId, 'eliminacao');
           // R4-717-01: só encerra o acesso da conta quando a atualização confirmou uma conta Patient deste tenant.
           // Ficha ligada por engano a conta da equipe não derruba sessões, tokens nem representações dela.
           if (desativada.affected === 1) {
-            await this.encerrarAcessoDaConta(gerenciador, tenantId, paciente.usuarioId, usuario.usuarioId, agora);
+            await this.encerrarAcessoDaConta(gerenciador, tenantId, conta.id, usuario.usuarioId, agora);
           }
         }
         return { status: 'RETENTION_HELD', retentionUntil, retentionReason: paciente.retentionReason };
@@ -574,18 +583,18 @@ export class ServicoPacientes {
         [tenantId, pacienteId]
       );
       if (limpas !== 1) throw new InternalServerErrorException('Nao foi possivel concluir a eliminacao.');
-      if (paciente.usuarioId) {
+      if (conta) {
         // Decisão do proprietário (2026-12-17): no DELETED a conta do portal é desativada e perde e-mail e senha,
         // mesmo que represente outros pacientes. Só conta de paciente: nunca desativa conta da equipe.
         const [, contasEliminadas] = await gerenciador.query<[unknown[], number]>(
           `update usuarios set ativo = false, email_hash = $3, email_criptografado = $4, senha_hash = $5
            where tenant_id = $1 and id = $2 and role = 'Patient'`,
-          [tenantId, paciente.usuarioId, `eliminado:${randomUUID()}`,
+          [tenantId, conta.id, `eliminado:${randomUUID()}`,
             this.criptografia.criptografar('[conta eliminada por solicitacao LGPD]'), SENHA_CONTA_ELIMINADA]
         );
         // R4-717-01: idem ao ramo de retenção; as representações do paciente já foram revogadas acima.
         if (contasEliminadas === 1) {
-          await this.encerrarAcessoDaConta(gerenciador, tenantId, paciente.usuarioId, usuario.usuarioId, agora);
+          await this.encerrarAcessoDaConta(gerenciador, tenantId, conta.id, usuario.usuarioId, agora);
         }
       }
 

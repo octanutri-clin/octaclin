@@ -1,7 +1,7 @@
 # Eliminação desativa a conta do portal (FOOD06, ciclo de vida da ficha)
 
-Risco: **R4**. A mudança toca auth (conta, sessões e tokens), PHI/PII (e-mail da conta) e dado persistente. Não há
-migration.
+Risco **R4**. A mudança toca auth (conta, sessões e tokens), PHI/PII (e-mail da conta) e dado persistente. A migration
+`1720000001091` inclui `acesso_alterado` nos motivos permitidos para revogação de sessões.
 
 ## Problema
 
@@ -23,13 +23,15 @@ lacunas factuais).
 
 ## Comportamento
 
-Tudo acontece na mesma transação, depois da ficha travada `FOR UPDATE`.
+A eliminação usa uma única transação. Adquire a trava consultiva existente, lê o vínculo no escopo autorizado e trava
+a conta vinculada antes da ficha, na mesma ordem do portal. A releitura da ficha sob `FOR UPDATE` revalida o escopo
+e o vínculo. Se o vínculo mudou durante a espera, o serviço retorna 409 e a eliminação pode ser solicitada novamente.
 
 | Resultado | Conta (`usuarios`) | Representações | Tokens e sessões |
 | --- | --- | --- | --- |
 | `RETENTION_HELD` | `ativo = false`; o e-mail continua cifrado | as que a conta exerce, e também as de quem representa o paciente (`eliminacao`), como na desativação manual | revogados (`acesso_alterado`) |
 | `DELETED` | `ativo = false`; `email_hash` recebe o marcador `eliminado:<uuid>`; `email_criptografado` recebe um marcador fixo cifrado; `senha_hash` recebe um marcador que nenhuma senha confere | as que a conta exerce, e as de quem representa o paciente (já existia) | revogados |
-| Sem conta vinculada | sem alteração | sem alteração | sem alteração |
+| Sem conta vinculada | sem alteração | revoga quem representa a ficha (`eliminacao`) | sem alteração |
 
 - **Só contas de paciente.** As duas atualizações filtram `role = 'Patient'`. Uma ficha ligada por engano a uma conta
   da equipe é eliminada, mas a conta da equipe não muda.
@@ -48,8 +50,10 @@ Tudo acontece na mesma transação, depois da ficha travada `FOR UPDATE`.
   - `DELETED`: SQL e parâmetros, marcador de senha recusado por `ServicoSenhas`, revogações.
   - Marcadores distintos entre duas eliminações.
   - `RETENTION_HELD`: desativa sem apagar o e-mail, revoga representações nos dois sentidos, ficha preservada.
-  - Sem conta: nada muda.
+  - Sem conta: revoga quem representa a ficha e preserva contas, sessões e tokens.
   - Ficha já `DELETED`: 409 sem tocar a conta.
+  - As duas leituras da ficha usam o mesmo escopo. A primeira identifica a conta e a segunda confirma o vínculo depois
+    dos locks. Vínculo alterado, removido ou criado entre leituras resulta em 409.
   - R4-717-01, nos dois ramos: conta que não é `Patient` (atualização com 0 linhas) não tem tokens, sessões nem
     representações revogados; quem representa o paciente perde o acesso. RED antes da correção (2 falhas).
 - **Mutações:** 4 de 4 mortas na v1; na v2, mais 2 de 2 (guarda trocada por `true` em cada ramo).
@@ -58,17 +62,21 @@ Tudo acontece na mesma transação, depois da ficha travada `FOR UPDATE`.
   - sem o filtro `role` na retenção;
   - sem revogar tokens e sessões.
 - **PostgreSQL** (`rls-isolamento-tenant.integracao.spec.ts`):
-  - conta `Patient` relida no banco depois do `DELETED`;
-  - conta `Collaborator` ligada à ficha não muda;
-  - R4-717-01: sessão e refresh token da conta `Patient` ficam revogados; os da conta `Collaborator` continuam abertos.
-  - Roda no CI. Localmente fica SKIPPED: não há Docker, e o PostgreSQL local não tem as extensões `vector` e
-    `timescaledb` que a suíte exige.
+  - `DELETED` e `RETENTION_HELD` encerram a sessão com `acesso_alterado` e revogam o refresh token da conta
+    `Patient`. A conta `Collaborator` e seu acesso são preservados nos dois ramos.
+  - Um representante perde acesso à ficha sem conta própria e conserva acesso à outra ficha que representa.
+  - Enquanto espera pela conta, a eliminação mantém a ficha disponível para uma leitura do portal. Quando outra
+    transação altera o vínculo antes da releitura, a eliminação retorna 409 e preserva as duas contas.
 
 ## Rollback e limite de não reversão
 
 - **Código:** reverter a PR volta ao comportamento anterior para as eliminações futuras.
-- **Dados:** nenhuma migration. O que já foi apagado **não volta**: e-mail e senha das contas de fichas `DELETED`. Esse
-  é o objetivo da eliminação.
+- **Schema:** aplicar a migration 1091 fora de banda com a role owner, conforme o procedimento de migrations do
+  [runbook de produção](../RUNBOOK_PRODUCAO.md), antes de ativar o código. O `down()` restaura o CHECK anterior com um
+  único `ALTER TABLE`. Se já houver uma sessão com `acesso_alterado`, o PostgreSQL recusa o rollback e mantém a
+  restrição ampliada e o histórico. Nesse caso, revertam somente o código. A substituição da restrição exige lock
+  exclusivo na tabela de sessões enquanto o PostgreSQL valida o CHECK.
+- **Dados:** o rollback de código e de schema preserva as eliminações e revogações já registradas.
 - **Retenção:** não há hoje um fluxo para reativar a conta (nenhum `update ... ativo: true` em `usuarios` foi
   encontrado em 2026-12-17). Reativar exige uma decisão e um procedimento à parte; o e-mail continua cifrado na conta.
 
