@@ -1,5 +1,6 @@
 import { ControleAgendamentosQuestionario1720000001088 } from './migracoes/1720000001088-ControleAgendamentosQuestionario';
 import { AvisoLogicoMensagensNotificacao1720000001089 } from './migracoes/1720000001089-AvisoLogicoMensagensNotificacao';
+import { EstadoGoogleConsulta1720000001090 } from './migracoes/1720000001090-EstadoGoogleConsulta';
 import { IndicesConsultaRespostasQuestionario1720000001087 } from './migracoes/1720000001087-IndicesConsultaRespostasQuestionario';
 import { ConcessaoPermissaoUsuarioOrm } from '../../modulos/auth/infraestrutura/concessao-permissao-usuario.orm';
 import { ConcessoesPermissaoUsuario1720000001084 } from './migracoes/1720000001084-ConcessoesPermissaoUsuario';
@@ -521,7 +522,8 @@ export function criarOpcoesTypeOrm(): TypeOrmModuleOptions & DataSourceOptions {
         ContaUnicaPaciente1720000001086,
         IndicesConsultaRespostasQuestionario1720000001087,
         ControleAgendamentosQuestionario1720000001088,
-        AvisoLogicoMensagensNotificacao1720000001089
+        AvisoLogicoMensagensNotificacao1720000001089,
+        EstadoGoogleConsulta1720000001090
       ],
     migrationsRun: executarMigracoesNoBoot(),
     synchronize: false,
