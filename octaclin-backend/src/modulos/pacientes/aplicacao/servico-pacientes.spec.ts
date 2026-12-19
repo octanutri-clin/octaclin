@@ -1,3 +1,4 @@
+import { ServicoSenhas } from '../../../infraestrutura/seguranca/servico-senhas';
 import { BadRequestException, ConflictException, ForbiddenException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import * as vinculosRepresentacao from './servico-vinculos-representacao';
 import { QueryFailedError } from 'typeorm';
@@ -3653,6 +3654,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
   function montarServicoLgpd(opcoes: {
     paciente: Record<string, unknown> | null;
     ultimoRegistroClinico?: string;
+    contaAtualizada?: number;
   }) {
     const paciente = opcoes.paciente ? { ...opcoes.paciente } : null;
     const repositorioPaciente = {
@@ -3672,11 +3674,14 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
       create: jest.fn((dados: Record<string, unknown>) => dados),
       save: jest.fn(async (dados: Record<string, unknown>) => dados)
     };
-    const repositorioUsuario = { update: jest.fn(async () => undefined) };
+    // R4-717-01: por padrão a conta vinculada é Patient e a atualização atinge 1 linha.
+    const contasAtualizadas = opcoes.contaAtualizada ?? 1;
+    const repositorioUsuario = { update: jest.fn(async () => ({ affected: contasAtualizadas })) };
     const repositorioRefreshToken = { update: jest.fn(async () => undefined) };
     const repositorioSessao = { update: jest.fn(async () => undefined) };
     const query = jest.fn(async (sql: string) => sql.includes('as ultimo') ? [{ ultimo: opcoes.ultimoRegistroClinico ?? 'epoch' }]
-      : /^\s*update pacientes\s/i.test(sql) ? [[], 1] : /^\s*update\s/i.test(sql) ? [[], 0] : []);
+      : /^\s*update pacientes\s/i.test(sql) ? [[], 1] : /^\s*update usuarios\s/i.test(sql) ? [[], contasAtualizadas]
+        : /^\s*update\s/i.test(sql) ? [[], 0] : []);
 
     const gerenciador = {
       query,
@@ -3822,6 +3827,123 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
 
     expect(resultado.status).toBe('RETENTION_HELD');
     expect((gerenciador.query.mock.calls as unknown[][]).some(([sql]) => /update pacientes/i.test(String(sql)))).toBe(false);
+  });
+
+  // Decisões do proprietário (2026-12-17): a eliminação desativa a conta do portal, também em RETENTION_HELD e
+  // mesmo que a conta represente outros pacientes; no DELETED, e-mail e senha da conta são apagados.
+  describe('eliminação desativa a conta do portal', () => {
+    const contaEliminada = (gerenciador: { query: jest.Mock }) =>
+      (gerenciador.query.mock.calls as unknown[][]).filter(([sql]) => /update usuarios/i.test(String(sql))) as Array<[string, unknown[]]>;
+
+    it('DELETED: desativa a conta, apaga e-mail e senha e revoga sessões, tokens e representações', async () => {
+      const { servico, gerenciador, repositorioRefreshToken, repositorioSessao, criptografia } = montarServicoLgpd({
+        paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', usuarioId: 'usuario-paciente-1' }
+      });
+      const representacoes = jest.spyOn(vinculosRepresentacao, 'revogarVinculosPorAlteracaoAcesso');
+
+      await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador)).resolves.toMatchObject({ status: 'DELETED' });
+
+      const chamadas = contaEliminada(gerenciador);
+      expect(chamadas).toHaveLength(1);
+      const [sql, parametros] = chamadas[0];
+      expect(sql).toMatch(/set\s+ativo\s*=\s*false/i);
+      for (const coluna of ['email_hash', 'email_criptografado', 'senha_hash']) expect(sql).toMatch(new RegExp(`${coluna}\\s*=\\s*\\$\\d`, 'i'));
+      expect(sql).toMatch(/where\s+tenant_id\s*=\s*\$1\s+and\s+id\s*=\s*\$2\s+and\s+role\s*=\s*'Patient'/i);
+      const [tenant, conta, emailHash, emailCifrado, senha] = parametros as [string, string, string, Buffer, string];
+      expect([tenant, conta]).toEqual(['tenant-1', 'usuario-paciente-1']);
+      expect(emailHash).toMatch(/^eliminado:[0-9a-f-]{36}$/);
+      expect(criptografia.criptografar).toHaveBeenCalledWith('[conta eliminada por solicitacao LGPD]');
+      expect(emailCifrado).toEqual(Buffer.from('cripto:[conta eliminada por solicitacao LGPD]'));
+      // Nenhuma senha confere com o marcador.
+      expect(new ServicoSenhas().verificar('qualquer-senha', senha)).toBe(false);
+      expect(senha.startsWith('pbkdf2$')).toBe(false);
+      expect(representacoes).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'usuario-paciente-1', usuarioColaborador.usuarioId);
+      representacoes.mockRestore();
+      expect(repositorioRefreshToken.update).toHaveBeenCalledWith(
+        { tenantId: 'tenant-1', usuarioId: 'usuario-paciente-1' }, expect.objectContaining({ revogadoEm: expect.any(Date) }));
+      expect(repositorioSessao.update).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: 'tenant-1', usuarioId: 'usuario-paciente-1' }),
+        expect.objectContaining({ revogadoEm: expect.any(Date), motivoRevogacao: 'acesso_alterado' }));
+    });
+
+    it('DELETED: duas eliminações geram marcadores de e-mail distintos (unique tenant_id, email_hash)', async () => {
+      const marcadores: unknown[] = [];
+      for (const n of [1, 2]) {
+        const { servico, gerenciador } = montarServicoLgpd({
+          paciente: { id: `paciente-${n}`, tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', usuarioId: `usuario-${n}` }
+        });
+        await servico.solicitarEliminacaoDadosLgpd('tenant-1', `paciente-${n}`, usuarioColaborador);
+        marcadores.push(contaEliminada(gerenciador)[0][1][2]);
+      }
+      expect(marcadores[0]).not.toEqual(marcadores[1]);
+    });
+
+    it('RETENTION_HELD: desativa a conta e revoga acesso, sem apagar e-mail nem dado da ficha', async () => {
+      const { servico, gerenciador, repositorioUsuario, repositorioRefreshToken, repositorioSessao, repositorioPaciente } = montarServicoLgpd({
+        paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', usuarioId: 'usuario-paciente-1',
+          nomeCriptografado: Buffer.from('cripto:Nome Sintetico') },
+        ultimoRegistroClinico: new Date().toISOString()
+      });
+      const representacoes = jest.spyOn(vinculosRepresentacao, 'revogarVinculosPorAlteracaoAcesso');
+      const representantes = jest.spyOn(vinculosRepresentacao, 'revogarVinculosDoPaciente');
+
+      await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador)).resolves.toMatchObject({ status: 'RETENTION_HELD' });
+
+      expect(repositorioUsuario.update).toHaveBeenCalledWith({ id: 'usuario-paciente-1', tenantId: 'tenant-1', role: 'Patient' }, { ativo: false });
+      expect(contaEliminada(gerenciador)).toHaveLength(0);
+      expect(representacoes).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'usuario-paciente-1', usuarioColaborador.usuarioId);
+      expect(representantes).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'paciente-1', usuarioColaborador.usuarioId, 'eliminacao');
+      representacoes.mockRestore();
+      representantes.mockRestore();
+      expect(repositorioRefreshToken.update).toHaveBeenCalled();
+      expect(repositorioSessao.update).toHaveBeenCalled();
+      const salvo = await repositorioPaciente.save.mock.results[0].value;
+      expect(salvo.nomeCriptografado).toEqual(Buffer.from('cripto:Nome Sintetico'));
+    });
+
+    it.each([['DELETED', undefined], ['RETENTION_HELD', new Date().toISOString()]])(
+      '%s sem conta vinculada não toca usuários, tokens nem sessões', async (status, ultimoRegistroClinico) => {
+        const { servico, gerenciador, repositorioUsuario, repositorioRefreshToken, repositorioSessao } = montarServicoLgpd({
+          paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' }, ultimoRegistroClinico
+        });
+        await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador)).resolves.toMatchObject({ status });
+        expect(contaEliminada(gerenciador)).toHaveLength(0);
+        expect(repositorioUsuario.update).not.toHaveBeenCalled();
+        expect(repositorioRefreshToken.update).not.toHaveBeenCalled();
+        expect(repositorioSessao.update).not.toHaveBeenCalled();
+      });
+
+    it.each([['DELETED', undefined], ['RETENTION_HELD', new Date().toISOString()]])(
+      'R4-717-01: %s com ficha ligada a conta que não é Patient não revoga tokens, sessões nem representações da conta',
+      async (status, ultimoRegistroClinico) => {
+        const { servico, repositorioRefreshToken, repositorioSessao } = montarServicoLgpd({
+          paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', usuarioId: 'usuario-equipe-1' },
+          ultimoRegistroClinico,
+          contaAtualizada: 0
+        });
+        const representacoes = jest.spyOn(vinculosRepresentacao, 'revogarVinculosPorAlteracaoAcesso');
+        const representantes = jest.spyOn(vinculosRepresentacao, 'revogarVinculosDoPaciente');
+        try {
+          await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador)).resolves.toMatchObject({ status });
+          expect(repositorioRefreshToken.update).not.toHaveBeenCalled();
+          expect(repositorioSessao.update).not.toHaveBeenCalled();
+          expect(representacoes).not.toHaveBeenCalled();
+          // Quem representa o paciente continua perdendo o acesso: é vínculo da ficha, não da conta.
+          expect(representantes).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'paciente-1', usuarioColaborador.usuarioId, 'eliminacao');
+        } finally {
+          representacoes.mockRestore();
+          representantes.mockRestore();
+        }
+      });
+
+    it('ficha já DELETED não chega a tocar a conta', async () => {
+      const { servico, gerenciador, repositorioUsuario } = montarServicoLgpd({
+        paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'DELETED', usuarioId: 'usuario-paciente-1' }
+      });
+      await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador)).rejects.toBeInstanceOf(ConflictException);
+      expect(contaEliminada(gerenciador)).toHaveLength(0);
+      expect(repositorioUsuario.update).not.toHaveBeenCalled();
+    });
   });
 
   it('recusa solicitar eliminacao de paciente ja eliminado', async () => {
