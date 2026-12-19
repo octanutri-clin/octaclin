@@ -159,8 +159,9 @@ export class ServicoRecuperacaoSenha {
 
       const repositorioUsuarios = gerenciador.getRepository(UsuarioOrm);
       const contaAtiva = { id: registroInicial.usuarioId, tenantId, ativo: true };
+      // A senha não altera a chave da conta. Permita o KEY SHARE da FK no reenvio de convite enquanto aguardamos o token.
       const usuario = await repositorioUsuarios.findOne({
-        where: contaAtiva, select: { id: true }, lock: { mode: 'pessimistic_write' }
+        where: contaAtiva, select: { id: true }, lock: { mode: 'for_no_key_update' }
       });
       if (!usuario) throw new NotFoundException('Token de redefinicao invalido.');
 

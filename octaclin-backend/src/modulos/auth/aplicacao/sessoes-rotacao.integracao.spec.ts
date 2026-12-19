@@ -323,6 +323,39 @@ descrever('sessoes e rotacao de refresh token em Postgres real', () => {
       }
     }, 60_000);
 
+  it('mantém a referência à conta disponível enquanto a redefinição espera pelo token', async () => {
+    const a = instanciaA!, b = instanciaB!;
+    const usuario = await criarUsuario(tenantA);
+    const token = `${tenantA}.${randomUUID()}`;
+    const tokenHash = ServicoRecuperacaoSenha.hashToken(token);
+    await a.executorTenant.executar(tenantA, g => g.getRepository(TokenRedefinicaoSenhaOrm).insert({
+      tenantId: tenantA, usuarioId: usuario.id, emailHash: usuario.emailHash, tokenHash,
+      status: 'pendente', expiraEm: new Date(Date.now() + 60_000)
+    }));
+
+    let redefinicao: Promise<unknown> | undefined;
+    try {
+      await b.executorTenant.executar(tenantA, async g => {
+        await g.query('select id from tokens_redefinicao_senha where tenant_id=$1 and token_hash=$2 for update', [tenantA, tokenHash]);
+        redefinicao = a.recuperacao.redefinirSenha({ token, senha: 'Senha-Pr717-sintetica' }).then(r => r, e => e);
+        let esperando = false;
+        for (let i = 0; i < 100 && !esperando; i += 1) {
+          [{ esperando }] = await g.query(`select exists (
+            select 1 from pg_stat_activity a where a.datname=current_database() and pg_backend_pid()=any(pg_blocking_pids(a.pid))
+          ) as esperando`);
+          if (!esperando) await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        expect(esperando).toBe(true);
+        // A mesma modalidade que a chave estrangeira do convite usa. NOWAIT mede a compatibilidade sem criar uma espera.
+        expect(await g.query('select id from usuarios where tenant_id=$1 and id=$2 for key share nowait', [tenantA, usuario.id]))
+          .toEqual([{ id: usuario.id }]);
+      });
+    } finally {
+      await redefinicao;
+    }
+    await expect(redefinicao).resolves.toEqual({ mensagem: 'Senha redefinida com sucesso.' });
+  }, 60_000);
+
   it('rotaciona o refresh token uma unica vez e emite descendente valido', async () => {
     const inicial = await abrirSessao();
     const rotacionado = await instanciaA!.servicoAuth.renovar({ refreshToken: inicial.refreshToken });

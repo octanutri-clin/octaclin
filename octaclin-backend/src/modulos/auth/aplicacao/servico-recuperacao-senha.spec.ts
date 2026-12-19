@@ -239,7 +239,7 @@ describe('ServicoRecuperacaoSenha', () => {
     await servico.redefinirSenha({ token: 'tenant-1.qualquer', senha: 'NovaSenha@123' });
 
     expect(repositorios.usuario.findOne).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'usuario-1', tenantId: 'tenant-1', ativo: true }, lock: { mode: 'pessimistic_write' }
+      where: { id: 'usuario-1', tenantId: 'tenant-1', ativo: true }, lock: { mode: 'for_no_key_update' }
     }));
     expect(repositorios.token.findOne).toHaveBeenNthCalledWith(2, {
       where: { id: 'token-1', tenantId: 'tenant-1', usuarioId: 'usuario-1', tokenHash: 'hash-token' }, lock: { mode: 'pessimistic_write' }
