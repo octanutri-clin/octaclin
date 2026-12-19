@@ -4,6 +4,7 @@ import {
   endpointTokenGoogleSeguro,
   opcoesSegurasFetchExterno
 } from '../../../infraestrutura/seguranca/seguranca-integracoes-externas';
+import type { DecisaoEscritaGoogle } from './escrita-google';
 
 export interface CredenciaisGoogleCalendar {
   clientId: string;
@@ -28,12 +29,29 @@ interface CriarEventoGoogleEntrada {
    * `ficha_indisponivel`. Fica a janela residual entre esta leitura e o envio (opção C).
    */
   confirmarNoEnvio?: () => Promise<boolean>;
+  /**
+   * R4-709-38/48: decisão sob o lock ficha → consulta, depois do token OAuth e da releitura da ficha: é a última espera
+   * antes do POST (e, no PATCH, antes de cada envio). `superada` (vínculo mudou, conteúdo mudou ou o evento foi confirmado excluído por outra tentativa) não
+   * chama o Google e devolve `remarcacao_superada`, que o registrador ignora.
+   */
+  confirmarVigencia?: () => Promise<DecisaoEscritaGoogle>;
 }
 
 interface AtualizarEventoGoogleEntrada extends CriarEventoGoogleEntrada {
   calendarId: string;
   eventId: string;
+  /**
+   * R4-691-43 / R4-709-03/48: com este callback o PATCH é condicional. A sequência é: GET da versão (etag) →
+   * releitura da ficha (`confirmarNoEnvio`) → decisão sob lock (`vigente`, `superada` ou `ficha_indisponivel`),
+   * última espera antes do envio → PATCH com `If-Match`. Em 412 a sequência inteira se repete, até
+   * `TENTATIVAS_PATCH_CONDICIONAL` vezes. Um PATCH atrasado nunca sobrescreve o de uma escrita posterior: se a
+   * posterior escreveu antes da leitura da versão, o commit dela veio antes da decisão; se escreveu depois, a versão
+   * mudou e o PATCH atrasado recebe 412.
+   */
+  confirmarVigencia?: () => Promise<DecisaoEscritaGoogle>;
 }
+
+const TENTATIVAS_PATCH_CONDICIONAL = 3;
 
 interface CancelarEventoGoogleEntrada {
   calendarId: string;
@@ -64,11 +82,42 @@ export type ResultadoGoogleCalendar =
        * (POST 409 + GET do mesmo id), o evento pode ser de outra tentativa e não é marcado.
        */
       criadoAgora?: true;
+      /**
+       * R4-709-15: marca interna da recuperação idempotente (POST 409 + GET) quando o evento existente não tem o
+       * intervalo pedido (ou não dá para conferi-lo). O vínculo vale; o conteúdo não foi escrito por esta chamada.
+       */
+      conteudoDivergente?: true;
     }
   | {
       sincronizado: false;
       motivo: string;
       erro?: string;
+      /**
+       * R4-709-49: marca interna (nunca gravada) de falha depois de o POST, a leitura ou o DELETE terem saído: o
+       * evento de id determinístico da consulta pode existir no Google.
+       */
+      envioIncerto?: true;
+      /**
+       * R4-709-65: marca interna (nunca gravada) do instante (relógio do servidor) em que o POST incerto saiu. O
+       * registrador usa o menor entre ele e o início da pendência, porque os resultados podem chegar fora de ordem.
+       */
+      envioIniciadoEm?: string;
+      /** R4-709-49: marca interna (nunca gravada) do "ausente" confirmado por leitura no Google, não por escrita local. */
+      conferidoNoGoogle?: true;
+      /**
+       * R4-709-54: marca interna (nunca gravada) do 404 da conferência. Logo depois do envio incerto o POST pode não ter
+       * terminado no Google; o registrador só aceita esse 404 depois da janela.
+       */
+      eventoNaoEncontrado?: true;
+      /** R4-709-57: instante (relógio do servidor) em que o 404 foi recebido; marca interna, nunca gravada. */
+      naoEncontradoEm?: string;
+      /** R4-709-54: momento (relógio do servidor) do último POST cuja resposta se perdeu; gravado no resumo da pendência. */
+      envioIncertoEm?: string;
+      /**
+       * R4-709-62: início (relógio do servidor) do primeiro POST incerto ainda pendente; mantido nas renovações. Limita a
+       * listagem da conferência. Ausente quando desconhecido (a conferência então não prova a ausência).
+       */
+      envioIncertoDesde?: string;
     };
 
 export interface EventoGoogleAlterado {
@@ -77,6 +126,8 @@ export interface EventoGoogleAlterado {
   octaclinConsultaId?: string;
   inicioEm?: Date;
   fimEm?: Date;
+  /** R4-709-17: link do evento, gravado no vínculo quando a importação adota o evento próprio. */
+  htmlLink?: string;
 }
 
 const JANELA_INICIAL_SINCRONIZACAO_DIAS = 30;
@@ -103,6 +154,9 @@ interface EventoGoogleBruto {
   id: string;
   status: string;
   htmlLink?: string;
+  description?: string;
+  location?: string;
+  attendees?: Array<{ email?: string }>;
   start?: { dateTime?: string };
   end?: { dateTime?: string };
   extendedProperties?: { private?: { octaclinConsultaId?: string } };
@@ -133,7 +187,64 @@ function textoEnv(valor: unknown): string | undefined {
   return typeof valor === 'string' && valor.trim() ? valor.trim() : undefined;
 }
 
+/** R4-709-60: a listagem que prova a ausência começa 1 h antes do envio incerto (relógios e envio em andamento). */
+const MARGEM_LISTAGEM_ENVIO_INCERTO_MS = 60 * 60 * 1000;
+/** R4-709-60: teto de páginas (250 eventos cada) da listagem; acima disso a conferência é inconclusiva. */
+const MAX_PAGINAS_LISTAGEM_ENVIO_INCERTO = 8;
+
+/**
+ * R4-709-63: 410 da listagem com `updatedMin` antigo demais. Só o motivo documentado pelo Google (`updatedMinTooLongAgo`
+ * em `error.errors[].reason`) autoriza repetir a listagem sem `updatedMin`; corpo ilegível ou outro motivo, não.
+ */
+async function updatedMinAntigoDemais(resposta: Response): Promise<boolean> {
+  const corpo = (await lerJsonSemConteudoRemoto(resposta)) as { error?: { errors?: unknown } | null } | undefined;
+  const erros = corpo && typeof corpo === 'object' ? corpo.error?.errors : undefined;
+  return (
+    Array.isArray(erros) &&
+    erros.some((erro) => Boolean(erro) && typeof erro === 'object' && (erro as { reason?: unknown }).reason === 'updatedMinTooLongAgo')
+  );
+}
+
+/** R4-709-05: corpo que não é JSON não chega à mensagem de erro (o SyntaxError carrega uma amostra dele). */
+async function lerJsonSemConteudoRemoto(resposta: Response): Promise<unknown> {
+  try {
+    return await resposta.json();
+  } catch {
+    return undefined;
+  }
+}
+
+function textoComparavel(valor: unknown): string {
+  return typeof valor === 'string' ? valor.trim() : '';
+}
+
+/**
+ * R4-709-15/45: o evento recuperado pelo 409 tem o conteúdo que esta chamada pediria (intervalo, local, instruções na
+ * descrição e convidado). Campo ausente equivale a texto vazio; e-mail sem diferença de caixa. O título fica fora: é
+ * fixado na criação da consulta, nenhuma escrita o altera, e a criação e o reprocessamento o formatam de modo
+ * diferente (comparar geraria divergência falsa entre dois POSTs da mesma consulta).
+ */
+function conteudoRecuperadoConfere(evento: EventoGoogleBruto, entrada: CriarEventoGoogleEntrada): boolean {
+  const mesmoInstante = (valor: string | undefined, esperado: Date) =>
+    typeof valor === 'string' && Date.parse(valor) === esperado.getTime();
+  const convidado = textoComparavel(entrada.emailConvidado).toLowerCase();
+  const convidados = (evento.attendees ?? []).map((pessoa) => textoComparavel(pessoa?.email).toLowerCase());
+  return (
+    mesmoInstante(evento.start?.dateTime, entrada.inicioEm) &&
+    mesmoInstante(evento.end?.dateTime, entrada.fimEm) &&
+    textoComparavel(evento.description) === textoComparavel(entrada.descricao) &&
+    textoComparavel(evento.location) === textoComparavel(entrada.local) &&
+    (!convidado || convidados.includes(convidado))
+  );
+}
+
 /** Id determinístico do evento que o OctaClin cria para a consulta (o mesmo usado no POST idempotente). */
+/**
+ * R4-709-29: o evento da consulta (id determinístico) existe cancelado no Google. Não é reprocessável: o OctaClin não
+ * recria nem restaura o evento por conta própria.
+ */
+export const MOTIVO_EVENTO_GOOGLE_CANCELADO = 'evento_google_cancelado';
+
 export function identificadorEventoGoogleDaConsulta(consultaId: string): string {
   return `octaclin${createHash('sha256').update(consultaId).digest('hex')}`;
 }
@@ -144,10 +255,17 @@ export class ServicoGoogleCalendar {
     const configuracao = this.obterConfiguracao(entrada.credenciais);
     if (!configuracao) return { sincronizado: false, motivo: 'configuracao_ausente' };
 
+    let enviado = false;
+    let enviadoEm = '';
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
-      if (entrada.confirmarNoEnvio && !(await entrada.confirmarNoEnvio())) return { sincronizado: false, motivo: 'ficha_indisponivel' };
+      const bloqueio = await this.conferirAntesDoEnvio(entrada);
+      if (bloqueio) return bloqueio;
       const eventId = this.identificadorEvento(entrada.consultaId);
+      // R4-709-49: daqui em diante uma falha não prova que o evento deixou de ser criado.
+      enviado = true;
+      // R4-709-65: instante em que o POST sai; o resultado pode ser gravado muito depois.
+      enviadoEm = new Date().toISOString();
       const resposta = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(configuracao.calendarId)}/events?sendUpdates=all`,
         {
@@ -161,7 +279,7 @@ export class ServicoGoogleCalendar {
         }
       );
       if (resposta.status === 409) {
-        return await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada.consultaId, accessToken);
+        return await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada, accessToken);
       }
       const criado = await this.lerRespostaEvento(resposta, configuracao.calendarId, 'criar evento');
       return criado.sincronizado ? { ...criado, criadoAgora: true } : criado;
@@ -169,9 +287,136 @@ export class ServicoGoogleCalendar {
       return {
         sincronizado: false,
         motivo: 'falha_google_calendar',
-        erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao sincronizar Google Calendar.'
+        erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao sincronizar Google Calendar.',
+        ...(enviado ? { envioIncerto: true as const, envioIniciadoEm: enviadoEm } : {})
       };
     }
+  }
+
+  /**
+   * R4-709-49: consulta cancelada sem vínculo cujo POST pode ter criado o evento (resposta perdida). Lê o evento de id
+   * determinístico no calendário da conexão: ausente, excluído ou de outra consulta → nada a apagar; ativo e da
+   * consulta (marcador) → DELETE pelo fluxo de cancelamento, com o aviso decidido no envio. Falha de leitura ou do
+   * DELETE continua incerta (a pendência fica e a próxima tentativa confere de novo).
+   */
+  async cancelarEventoDaConsultaSemVinculo(entrada: {
+    consultaId: string;
+    /**
+     * R4-709-60/62: início (relógio do servidor) do primeiro POST incerto ainda pendente; limita a listagem que prova a
+     * ausência. Não é o último envio: um POST incerto posterior não pode tirar o primeiro da cobertura.
+     */
+    envioIncertoDesde?: string;
+    credenciais?: CredenciaisGoogleCalendar;
+    decidirAvisoNoEnvio?: CancelarEventoGoogleEntrada['decidirAvisoNoEnvio'];
+  }): Promise<ResultadoGoogleCalendar> {
+    const configuracao = this.obterConfiguracao(entrada.credenciais);
+    if (!configuracao) return { sincronizado: false, motivo: 'configuracao_ausente', envioIncerto: true };
+    const eventId = this.identificadorEvento(entrada.consultaId);
+    try {
+      const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
+      const resposta = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(configuracao.calendarId)}/events/${encodeURIComponent(eventId)}`,
+        { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      const nadaAApagar = { sincronizado: false as const, motivo: 'evento_google_ausente', conferidoNoGoogle: true as const };
+      // R4-709-54: 404 pode anteceder o fim do POST incerto no Google (o registrador decide pela janela); 410 e o
+      // evento cancelado mostram que ele existiu.
+      let evento: EventoGoogleBruto | undefined;
+      if (resposta.status === 404) {
+        // R4-709-58/59/60: o Google também responde 404 a calendário inacessível, o acesso pode voltar entre duas
+        // chamadas e o marcador pode ter sido removido ou trocado por fora. A ausência só vale numa observação nova que
+        // cubra o id independentemente do marcador: a listagem completa do mesmo calendário de tudo que mudou desde
+        // antes do envio incerto (updatedMin, com excluídos). Um evento criado depois desse instante tem `updated`
+        // posterior a ele. Sem o momento do envio, listagem não-ok, ilegível, com item sem id, ou maior que o teto de
+        // páginas, a conferência é inconclusiva.
+        const desde = Date.parse(String(entrada.envioIncertoDesde ?? ''));
+        if (!Number.isFinite(desde)) throw new InternalServerErrorException('Momento do envio ausente ao conferir evento Google Calendar.');
+        // R4-709-63: updatedMin antigo demais para o Google (410 updatedMinTooLongAgo na primeira página) → a mesma
+        // observação sobre o calendário inteiro (com excluídos), no mesmo teto de páginas.
+        const listado =
+          (await this.listarAlteradosDesde(
+            configuracao.calendarId,
+            accessToken,
+            new Date(desde - MARGEM_LISTAGEM_ENVIO_INCERTO_MS).toISOString(),
+            eventId
+          )) ?? (await this.listarAlteradosDesde(configuracao.calendarId, accessToken, undefined, eventId));
+        if (!listado) throw new InternalServerErrorException('Listagem inconclusiva ao conferir evento Google Calendar.');
+        if (!listado.evento) return { ...nadaAApagar, eventoNaoEncontrado: true, naoEncontradoEm: listado.observadoEm };
+        evento = listado.evento;
+      } else {
+        if (resposta.status === 410) return nadaAApagar;
+        if (!resposta.ok) throw new InternalServerErrorException(`Falha ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
+        evento = (await lerJsonSemConteudoRemoto(resposta)) as EventoGoogleBruto | undefined;
+        // R4-709-53: corpo ilegível, vazio ou de outro id não prova nada sobre o evento: conferência inconclusiva.
+        if (!evento || typeof evento !== 'object' || evento.id !== eventId) {
+          throw new InternalServerErrorException('Resposta ilegivel ao conferir evento Google Calendar.');
+        }
+      }
+      if (evento.status === 'cancelled') return nadaAApagar;
+      if (evento?.extendedProperties?.private?.octaclinConsultaId !== entrada.consultaId) {
+        return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Evento do Google Calendar nao pertence a consulta.' };
+      }
+      const cancelado = await this.cancelarEvento({
+        calendarId: configuracao.calendarId,
+        eventId,
+        credenciais: entrada.credenciais,
+        decidirAvisoNoEnvio: entrada.decidirAvisoNoEnvio
+      });
+      return cancelado.sincronizado ? cancelado : { ...cancelado, envioIncerto: true };
+    } catch (erro) {
+      return {
+        sincronizado: false,
+        motivo: 'falha_google_calendar',
+        erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao conferir Google Calendar.',
+        envioIncerto: true
+      };
+    }
+  }
+
+  /**
+   * R4-709-60/61: lista, página a página, os eventos do calendário alterados desde `updatedMin` (com excluídos) e
+   * procura o id. Toda página precisa ser legível, com `items` em lista e cada item com id; `observadoEm` é o instante
+   * da primeira página (o mais conservador para a janela do registrador). Lança erro quando a listagem é inconclusiva.
+   * R4-709-63: sem `updatedMin`, lista o calendário inteiro. Devolve `undefined` só quando a primeira página com
+   * `updatedMin` recebe 410 com o motivo `updatedMinTooLongAgo` (o chamador repete sem `updatedMin`); qualquer outro
+   * 410, corpo ilegível, ou 410 numa página seguinte ou na listagem completa é inconclusivo.
+   */
+  private async listarAlteradosDesde(
+    calendarId: string,
+    accessToken: string,
+    updatedMin: string | undefined,
+    eventId: string
+  ): Promise<{ evento?: EventoGoogleBruto; observadoEm: string } | undefined> {
+    let observadoEm: string | undefined;
+    let pageToken: string | undefined;
+    for (let pagina = 0; pagina < MAX_PAGINAS_LISTAGEM_ENVIO_INCERTO; pagina += 1) {
+      const parametros = new URLSearchParams(updatedMin ? { updatedMin } : {});
+      parametros.set('showDeleted', 'true');
+      parametros.set('maxResults', '250');
+      if (pageToken) parametros.set('pageToken', pageToken);
+      const resposta = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?${parametros.toString()}`,
+        { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      observadoEm ??= new Date(Date.now()).toISOString();
+      if (resposta.status === 410 && updatedMin && pagina === 0 && (await updatedMinAntigoDemais(resposta))) return undefined;
+      if (!resposta.ok) throw new InternalServerErrorException(`Calendario nao confirmado ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
+      const corpo = (await lerJsonSemConteudoRemoto(resposta)) as RespostaListaEventosGoogle | undefined;
+      const itens = corpo && typeof corpo === 'object' && Array.isArray(corpo.items) ? (corpo.items as unknown[]) : undefined;
+      const proxima = corpo?.nextPageToken;
+      if (
+        !itens ||
+        !itens.every((item) => Boolean(item) && typeof item === 'object' && typeof (item as EventoGoogleBruto).id === 'string' && (item as EventoGoogleBruto).id !== '') ||
+        (proxima !== undefined && (typeof proxima !== 'string' || proxima === ''))
+      ) {
+        throw new InternalServerErrorException('Listagem inconclusiva ao conferir evento Google Calendar.');
+      }
+      const evento = (itens as EventoGoogleBruto[]).find((item) => item.id === eventId);
+      if (evento) return { evento, observadoEm };
+      if (proxima === undefined) return { observadoEm };
+      pageToken = proxima;
+    }
+    throw new InternalServerErrorException('Listagem longa demais ao conferir evento Google Calendar.');
   }
 
   async atualizarEvento(entrada: AtualizarEventoGoogleEntrada): Promise<ResultadoGoogleCalendar> {
@@ -180,20 +425,25 @@ export class ServicoGoogleCalendar {
 
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
-      if (entrada.confirmarNoEnvio && !(await entrada.confirmarNoEnvio())) return { sincronizado: false, motivo: 'ficha_indisponivel' };
-      const resposta = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}?sendUpdates=all`,
-        {
+      const urlEvento = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}`;
+      const condicional = Boolean(entrada.confirmarVigencia);
+      for (let tentativa = 1; ; tentativa += 1) {
+        const etag = condicional ? await this.lerVersaoEvento(urlEvento, accessToken) : undefined;
+        const bloqueio = await this.conferirAntesDoEnvio(entrada);
+        if (bloqueio) return bloqueio;
+        const resposta = await fetch(`${urlEvento}?sendUpdates=all`, {
           ...opcoesSegurasFetchExterno(),
           method: 'PATCH',
           headers: {
             Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            ...(etag ? { 'If-Match': etag } : {})
           },
           body: JSON.stringify(this.montarCorpoEvento(entrada))
-        }
-      );
-      return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento');
+        });
+        if (condicional && resposta.status === 412 && tentativa < TENTATIVAS_PATCH_CONDICIONAL) continue;
+        return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento');
+      }
     } catch (erro) {
       return {
         sincronizado: false,
@@ -201,6 +451,33 @@ export class ServicoGoogleCalendar {
         erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao atualizar Google Calendar.'
       };
     }
+  }
+
+  /**
+   * R4-691-44 / R4-709-48: conferências imediatamente antes do POST ou do PATCH. A releitura da ficha vem antes e a
+   * decisão sob o lock ficha → consulta (que também vê a ficha) é a última espera de banco antes do envio: uma
+   * mudança gravada durante a releitura (exclusão, remarcação, cancelamento, ficha) é vista pela decisão.
+   */
+  private async conferirAntesDoEnvio(entrada: CriarEventoGoogleEntrada): Promise<ResultadoGoogleCalendar | undefined> {
+    if (entrada.confirmarNoEnvio && !(await entrada.confirmarNoEnvio())) return { sincronizado: false, motivo: 'ficha_indisponivel' };
+    if (!entrada.confirmarVigencia) return undefined;
+    const decisao = await entrada.confirmarVigencia();
+    if (decisao === 'vigente') return undefined;
+    return { sincronizado: false, motivo: decisao === 'ficha_indisponivel' ? 'ficha_indisponivel' : 'remarcacao_superada' };
+  }
+
+  /** R4-691-43: etag atual do evento, para o PATCH condicional. Sem etag, a escrita não é feita. */
+  private async lerVersaoEvento(urlEvento: string, accessToken: string): Promise<string> {
+    const resposta = await fetch(urlEvento, {
+      ...opcoesSegurasFetchExterno(),
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    const falha = new InternalServerErrorException(`Falha ao ler versao do evento Google Calendar: HTTP ${resposta.status}.`);
+    // R4-709-05: status antes do corpo; corpo que não é JSON vira a mesma mensagem fixa, sem conteúdo remoto.
+    if (!resposta.ok) throw falha;
+    const corpo = (await lerJsonSemConteudoRemoto(resposta)) as { etag?: unknown } | undefined;
+    if (typeof corpo?.etag !== 'string' || !corpo.etag) throw falha;
+    return corpo.etag;
   }
 
   async cancelarEvento(entrada: CancelarEventoGoogleEntrada): Promise<ResultadoGoogleCalendar> {
@@ -280,7 +557,8 @@ export class ServicoGoogleCalendar {
           status: evento.status,
           octaclinConsultaId: evento.extendedProperties?.private?.octaclinConsultaId,
           inicioEm: evento.start?.dateTime ? new Date(evento.start.dateTime) : undefined,
-          fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined
+          fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined,
+          ...(evento.htmlLink ? { htmlLink: evento.htmlLink } : {})
         });
       }
 
@@ -360,9 +638,10 @@ export class ServicoGoogleCalendar {
   private async recuperarEventoCriado(
     calendarId: string,
     eventId: string,
-    consultaId: string,
+    entrada: CriarEventoGoogleEntrada,
     accessToken: string
   ): Promise<ResultadoGoogleCalendar> {
+    const consultaId = entrada.consultaId;
     const resposta = await fetch(
       `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
       { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
@@ -373,32 +652,40 @@ export class ServicoGoogleCalendar {
         `Falha ao recuperar evento Google Calendar idempotente: HTTP ${resposta.status}.`
       );
     }
-    if (evento.extendedProperties?.private?.octaclinConsultaId !== consultaId) {
+    const marcador = evento.extendedProperties?.private?.octaclinConsultaId;
+    // R4-709-24/29: evento cancelado no Google não é um evento ativo da consulta: sem vínculo e com resultado
+    // próprio, não reprocessável (o mesmo id continua cancelado; repetir o POST só repete o 409).
+    // R4-709-46: o Google pode devolver o registro excluído só com id e status. Sem marcador, a correlação é o id
+    // determinístico exato, lido no calendário autorizado desta chamada; marcador presente e divergente continua falha.
+    if (evento.status === 'cancelled' && (marcador === consultaId || (marcador === undefined && evento.id === eventId))) {
+      return { sincronizado: false, motivo: MOTIVO_EVENTO_GOOGLE_CANCELADO };
+    }
+    if (marcador !== consultaId) {
       throw new InternalServerErrorException(
         'Falha ao recuperar evento Google Calendar idempotente: evento existente nao pertence a consulta.'
       );
     }
+    if (evento.status === 'cancelled') return { sincronizado: false, motivo: MOTIVO_EVENTO_GOOGLE_CANCELADO };
+    // R4-709-15/45: o 409 só prova que o evento existe. O conteúdo pedido por esta chamada não foi escrito; sem o
+    // mesmo intervalo, local, instruções (descrição) e convidado, o resultado não pode ser publicado como
+    // sincronizado: o vínculo vale e o conteúdo fica para o PATCH condicional (falha reprocessável).
+    const confere = conteudoRecuperadoConfere(evento, entrada);
     return {
       sincronizado: true,
       calendarId,
       eventId: evento.id,
-      htmlLink: evento.htmlLink
+      htmlLink: evento.htmlLink,
+      ...(confere ? {} : { conteudoDivergente: true as const })
     };
   }
 
   private async lerRespostaEvento(resposta: Response, calendarId: string, acao: string): Promise<ResultadoGoogleCalendar> {
-    const corpo = (await resposta.json()) as RespostaEventoGoogle;
-
-    if (!resposta.ok || !corpo.id) {
-      throw new InternalServerErrorException(`Falha ao ${acao} Google Calendar: HTTP ${resposta.status}.`);
-    }
-
-    return {
-      sincronizado: true,
-      calendarId,
-      eventId: corpo.id,
-      htmlLink: corpo.htmlLink
-    };
+    const falha = new InternalServerErrorException(`Falha ao ${acao} Google Calendar: HTTP ${resposta.status}.`);
+    // R4-709-05: status antes do corpo; corpo que não é JSON vira a mesma mensagem fixa, sem conteúdo remoto.
+    if (!resposta.ok) throw falha;
+    const corpo = (await lerJsonSemConteudoRemoto(resposta)) as RespostaEventoGoogle | undefined;
+    if (!corpo?.id) throw falha;
+    return { sincronizado: true, calendarId, eventId: corpo.id, htmlLink: corpo.htmlLink };
   }
 
   private async obterAccessToken(clientId: string, clientSecret: string, refreshToken: string): Promise<string> {

@@ -49,14 +49,31 @@ export class AgendaConsultaOrm {
   @Column({ name: 'referencia_externa', type: 'varchar', length: 180, nullable: true })
   referenciaExterna?: string;
 
-  @Column({ name: 'google_calendar_id', type: 'varchar', length: 220, nullable: true })
+  /**
+   * R4-709-10: vínculo e estado do Google só mudam por SQL explícito dos escritores do Google
+   * (`escrita-google.ts`), sob o lock da consulta. `update: false` impede que um `save` com cópia antiga (confirmação,
+   * lembrete etc.) apague o vínculo ou o resumo gravado depois da leitura.
+   */
+  @Column({ name: 'google_calendar_id', type: 'varchar', length: 220, nullable: true, update: false })
   googleCalendarId?: string;
 
-  @Column({ name: 'google_event_id', type: 'varchar', length: 220, nullable: true })
+  @Column({ name: 'google_event_id', type: 'varchar', length: 220, nullable: true, update: false })
   googleEventId?: string;
 
-  @Column({ name: 'google_event_html_link', type: 'text', nullable: true })
+  @Column({ name: 'google_event_html_link', type: 'text', nullable: true, update: false })
   googleEventHtmlLink?: string;
+
+  /** Resumo do último resultado do Google aplicado (R4-709-10). Lido por `resumoGoogleDaConsulta`. */
+  @Column({ name: 'google_resumo', type: 'jsonb', nullable: true, insert: false, update: false })
+  googleResumo?: Record<string, unknown> | null;
+
+  /** Sequência da escrita que produziu `googleResumo`; '0' = sem resumo na coluna (R4-709-13). */
+  @Column({ name: 'google_resumo_seq', type: 'bigint', default: 0, insert: false, update: false })
+  googleResumoSeq?: string;
+
+  /** Contador de escritas no Google desta consulta, alocado sob lock (R4-709-13). */
+  @Column({ name: 'google_escrita_seq', type: 'bigint', default: 0, insert: false, update: false })
+  googleEscritaSeq?: string;
 
   /** Dinheiro em centavos inteiros. Zero quando a consulta sai de pacote. */
   @Column({ name: 'valor_centavos', type: 'int', default: 0 })
