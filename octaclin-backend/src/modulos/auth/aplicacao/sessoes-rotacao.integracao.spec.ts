@@ -11,7 +11,9 @@ import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { GuardaJwt } from '../apresentacao/guarda-jwt';
 import { RefreshTokenOrm } from '../infraestrutura/refresh-token.orm';
 import { SessaoUsuarioOrm } from '../infraestrutura/sessao-usuario.orm';
+import { TokenRedefinicaoSenhaOrm } from '../infraestrutura/token-redefinicao-senha.orm';
 import { ServicoAuth } from './servico-auth';
+import { ServicoRecuperacaoSenha } from './servico-recuperacao-senha';
 import { ServicoSessoes } from './servico-sessoes';
 
 /**
@@ -61,6 +63,7 @@ interface Instancia {
   fonteDados: DataSource;
   executorTenant: ExecutorTenant;
   servicoAuth: ServicoAuth;
+  recuperacao: ServicoRecuperacaoSenha;
   servicoSessoes: ServicoSessoes;
   guarda: GuardaJwt;
 }
@@ -102,7 +105,11 @@ descrever('sessoes e rotacao de refresh token em Postgres real', () => {
       new ServicoAuditoria(executorTenant)
     );
 
-    return { fonteDados, executorTenant, servicoAuth, servicoSessoes, guarda: new GuardaJwt(jwt, servicoSessoes) };
+    const recuperacao = new ServicoRecuperacaoSenha(
+      fonteDados, executorTenant, {} as never, { gerarHash: () => 'novo-marcador-sintetico' } as never,
+      {} as never, {} as never, servicoSessoes
+    );
+    return { fonteDados, executorTenant, servicoAuth, recuperacao, servicoSessoes, guarda: new GuardaJwt(jwt, servicoSessoes) };
   }
 
   async function criarFonteDados(migrar: boolean): Promise<DataSource> {
@@ -130,7 +137,7 @@ descrever('sessoes e rotacao de refresh token em Postgres real', () => {
       tenantId,
       `insert into usuarios (tenant_id, email_hash, email_criptografado, senha_hash, role, ativo)
        values ($1, $2, $3, 'hash-sintetico', 'Professional', true)
-       returning id, tenant_id as "tenantId", email_hash as "emailHash", role`,
+       returning id, tenant_id as "tenantId", email_hash as "emailHash", senha_hash as "senhaHash", role, ativo`,
       [tenantId, `hash-${randomUUID()}`, Buffer.from('sintetico')]
     );
     return linhas[0];
@@ -250,6 +257,71 @@ descrever('sessoes e rotacao de refresh token em Postgres real', () => {
     const partes = refreshToken.split('.');
     return JSON.parse(Buffer.from(partes[1], 'base64url').toString('utf8')).sid as string;
   }
+
+  it.each(['emissão', 'renovação', 'logout', 'redefinição'] as const)(
+    '%s espera a conta antes de modificar credenciais e sessões', async (fluxo) => {
+      const a = instanciaA!, b = instanciaB!;
+      const usuario = await criarUsuario(tenantA);
+      const tokens = await abrirSessao(usuario);
+      const sessaoId = await sessaoDoToken(tokens.refreshToken);
+      const token = `${tenantA}.${randomUUID()}`;
+      const tokenHash = ServicoRecuperacaoSenha.hashToken(token);
+      await a.executorTenant.executar(tenantA, g => g.getRepository(TokenRedefinicaoSenhaOrm).insert({
+        tenantId: tenantA, usuarioId: usuario.id, emailHash: usuario.emailHash, tokenHash,
+        status: 'pendente', expiraEm: new Date(Date.now() + 60_000)
+      }));
+      const operacao = {
+        emissão: () => abrirSessao(usuario),
+        renovação: () => a.servicoAuth.renovar({ refreshToken: tokens.refreshToken }),
+        logout: () => a.servicoAuth.revogar(tokens.refreshToken),
+        redefinição: () => a.recuperacao.redefinirSenha({ token, senha: 'Senha-Pr717-sintetica' })
+      }[fluxo];
+      const executar = a.executorTenant.executar.bind(a.executorTenant);
+      let pid: number | undefined;
+      const espiar = jest.spyOn(a.executorTenant, 'executar').mockImplementationOnce((tenantId, fn) =>
+        executar(tenantId, async g => {
+          await g.query("set local lock_timeout = '10s'");
+          [{ pid }] = await g.query('select pg_backend_pid() as pid');
+          return fn(g);
+        }));
+      let resultado: Promise<unknown> | undefined;
+      try {
+        await b.executorTenant.executar(tenantA, async g => {
+          await g.query('select id from usuarios where tenant_id=$1 and id=$2 for no key update', [tenantA, usuario.id]);
+          resultado = Promise.resolve(operacao()).then(() => 'concluído', erro => erro);
+          let bloqueada = false;
+          for (let i = 0; i < 100 && !bloqueada; i += 1) {
+            if (pid !== undefined) {
+              [{ bloqueada }] = await g.query('select pg_backend_pid() = any(pg_blocking_pids($1)) as bloqueada', [pid]);
+            }
+            if (!bloqueada) await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          expect(bloqueada).toBe(true);
+          await g.query('select id from sessoes_usuario where tenant_id=$1 and id=$2 for update nowait', [tenantA, sessaoId]);
+          await g.query('select id from refresh_tokens where tenant_id=$1 and sessao_id=$2 for update nowait', [tenantA, sessaoId]);
+          await g.query('select id from tokens_redefinicao_senha where tenant_id=$1 and token_hash=$2 for update nowait', [tenantA, tokenHash]);
+          await g.query('update usuarios set ativo=false where tenant_id=$1 and id=$2', [tenantA, usuario.id]);
+        });
+      } finally {
+        await resultado;
+        espiar.mockRestore();
+      }
+      const [estado] = await consultarComoTenant(tenantA, `select ativo, senha_hash,
+        (select count(*)::int from sessoes_usuario s where s.tenant_id=u.tenant_id and s.usuario_id=u.id) as sessoes,
+        (select count(*)::int from refresh_tokens r where r.tenant_id=u.tenant_id and r.usuario_id=u.id) as refresh,
+        (select status from tokens_redefinicao_senha t where t.tenant_id=u.tenant_id and t.token_hash=$3) as reset
+        from usuarios u where u.tenant_id=$1 and u.id=$2`, [tenantA, usuario.id, tokenHash]);
+      expect(estado).toEqual({ ativo: false, senha_hash: usuario.senhaHash, sessoes: 1, refresh: 1, reset: 'pendente' });
+      if (fluxo === 'logout') {
+        await expect(resultado).resolves.toBe('concluído');
+        const revogada = await estadoDaSessao(sessaoId);
+        expect(revogada).toEqual({ revogado_em: expect.any(Date), motivo_revogacao: 'logout' });
+        await a.servicoAuth.revogar(tokens.refreshToken);
+        expect(await estadoDaSessao(sessaoId)).toEqual(revogada);
+      } else {
+        await expect(resultado).resolves.toMatchObject({ status: fluxo === 'redefinição' ? 404 : 401 });
+      }
+    }, 60_000);
 
   it('rotaciona o refresh token uma unica vez e emite descendente valido', async () => {
     const inicial = await abrirSessao();

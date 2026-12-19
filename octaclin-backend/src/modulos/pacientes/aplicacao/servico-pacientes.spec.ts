@@ -1,7 +1,7 @@
 import { ServicoSenhas } from '../../../infraestrutura/seguranca/servico-senhas';
 import { BadRequestException, ConflictException, ForbiddenException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import * as vinculosRepresentacao from './servico-vinculos-representacao';
-import { QueryFailedError } from 'typeorm';
+import { IsNull, QueryFailedError } from 'typeorm';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
@@ -3867,7 +3867,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
       expect(representacoes).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'usuario-paciente-1', usuarioColaborador.usuarioId);
       representacoes.mockRestore();
       expect(repositorioRefreshToken.update).toHaveBeenCalledWith(
-        { tenantId: 'tenant-1', usuarioId: 'usuario-paciente-1' }, expect.objectContaining({ revogadoEm: expect.any(Date) }));
+        { tenantId: 'tenant-1', usuarioId: 'usuario-paciente-1', revogadoEm: IsNull() }, expect.objectContaining({ revogadoEm: expect.any(Date) }));
       expect(repositorioSessao.update).toHaveBeenCalledWith(
         expect.objectContaining({ tenantId: 'tenant-1', usuarioId: 'usuario-paciente-1' }),
         expect.objectContaining({ revogadoEm: expect.any(Date), motivoRevogacao: 'acesso_alterado' }));
@@ -3937,7 +3937,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
 
       expect(repositorioPaciente.findOne).toHaveBeenNthCalledWith(1, { where, select: { id: true, usuarioId: true } });
       expect(repositorioUsuario.findOne).toHaveBeenCalledWith({
-        where: { id: 'usuario-paciente-1', tenantId: 'tenant-1' }, select: { id: true }, lock: { mode: 'pessimistic_write' }
+        where: { id: 'usuario-paciente-1', tenantId: 'tenant-1' }, select: { id: true }, lock: { mode: 'for_no_key_update' }
       });
       expect(repositorioPaciente.findOne).toHaveBeenNthCalledWith(2, { where, lock: { mode: 'pessimistic_write' } });
       expect(repositorioPaciente.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioUsuario.findOne.mock.invocationCallOrder[0]);

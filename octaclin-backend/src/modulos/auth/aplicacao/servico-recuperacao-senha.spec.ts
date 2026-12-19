@@ -7,7 +7,7 @@ import { TokenRedefinicaoSenhaOrm } from '../infraestrutura/token-redefinicao-se
 import { ServicoRecuperacaoSenha } from './servico-recuperacao-senha';
 
 function criarRepositorioFake(nome: string, dados: Record<string, any>) {
-  const itens: Record<string, any>[] = dados[`${nome}s`] ?? [];
+  const itens: Record<string, any>[] = nome === 'usuario' && dados.usuario ? [dados.usuario] : dados[`${nome}s`] ?? [];
   return {
     create: jest.fn((entrada: Record<string, unknown>) => entrada),
     save: jest.fn(async (entrada: Record<string, any>) => {
@@ -238,9 +238,38 @@ describe('ServicoRecuperacaoSenha', () => {
 
     await servico.redefinirSenha({ token: 'tenant-1.qualquer', senha: 'NovaSenha@123' });
 
-    expect(repositorios.usuario.save).toHaveBeenCalledWith(expect.objectContaining({ senhaHash: 'senha:NovaSenha@123' }));
+    expect(repositorios.usuario.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'usuario-1', tenantId: 'tenant-1', ativo: true }, lock: { mode: 'pessimistic_write' }
+    }));
+    expect(repositorios.token.findOne).toHaveBeenNthCalledWith(2, {
+      where: { id: 'token-1', tenantId: 'tenant-1', usuarioId: 'usuario-1', tokenHash: 'hash-token' }, lock: { mode: 'pessimistic_write' }
+    });
+    expect(repositorios.usuario.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorios.token.findOne.mock.invocationCallOrder[1]);
+    expect(repositorios.usuario.update).toHaveBeenCalledWith(
+      { id: 'usuario-1', tenantId: 'tenant-1', ativo: true }, { senhaHash: 'senha:NovaSenha@123' }
+    );
+    expect(repositorios.usuario.save).not.toHaveBeenCalled();
     expect(dados.tokens[0].status).toBe('usado');
     expect(dados.tokens[0].usadoEm).toBeInstanceOf(Date);
+  });
+
+  it('recusa redefinição quando a releitura do token encontra consumo concorrente', async () => {
+    const registro = {
+      id: 'token-1', tenantId: 'tenant-1', usuarioId: 'usuario-1', tokenHash: 'hash-token',
+      status: 'pendente', expiraEm: new Date(Date.now() + 60_000)
+    };
+    const { servico, repositorios, sessoes } = criarServico({
+      tokens: [registro],
+      usuario: { id: 'usuario-1', tenantId: 'tenant-1', ativo: true }
+    });
+    jest.spyOn(ServicoRecuperacaoSenha, 'hashToken').mockReturnValueOnce('hash-token');
+    repositorios.token.findOne.mockResolvedValueOnce(registro)
+      .mockResolvedValueOnce({ ...registro, status: 'usado', usadoEm: new Date() });
+
+    await expect(servico.redefinirSenha({ token: 'tenant-1.qualquer', senha: 'NovaSenha@123' }))
+      .rejects.toBeInstanceOf(GoneException);
+    expect(repositorios.usuario.update).not.toHaveBeenCalled();
+    expect(sessoes.revogarTodas).not.toHaveBeenCalled();
   });
 
   it('deve encerrar todas as sessoes do usuario ao redefinir a senha', async () => {

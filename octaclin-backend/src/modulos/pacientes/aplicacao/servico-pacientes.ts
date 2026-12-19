@@ -507,7 +507,7 @@ export class ServicoPacientes {
       if (!vinculoInicial) throw new NotFoundException('Paciente nao encontrado.');
       const conta = vinculoInicial.usuarioId
         ? await gerenciador.getRepository(UsuarioOrm).findOne({
-          where: { id: vinculoInicial.usuarioId, tenantId }, select: { id: true }, lock: { mode: 'pessimistic_write' }
+          where: { id: vinculoInicial.usuarioId, tenantId }, select: { id: true }, lock: { mode: 'for_no_key_update' }
         })
         : null;
       const paciente = await repositorio.findOne({ where, lock: { mode: 'pessimistic_write' } });
@@ -658,10 +658,12 @@ export class ServicoPacientes {
     agora: Date
   ): Promise<void> {
     await revogarVinculosPorAlteracaoAcesso(gerenciador, tenantId, usuarioIdConta, atorUsuarioId);
-    await gerenciador.getRepository(RefreshTokenOrm).update({ tenantId, usuarioId: usuarioIdConta }, { revogadoEm: agora });
     await gerenciador.getRepository(SessaoUsuarioOrm).update(
       { tenantId, usuarioId: usuarioIdConta, revogadoEm: IsNull() },
       { revogadoEm: agora, motivoRevogacao: 'acesso_alterado' }
+    );
+    await gerenciador.getRepository(RefreshTokenOrm).update(
+      { tenantId, usuarioId: usuarioIdConta, revogadoEm: IsNull() }, { revogadoEm: agora }
     );
   }
 

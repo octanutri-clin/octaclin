@@ -24,8 +24,10 @@ lacunas factuais).
 ## Comportamento
 
 A eliminação usa uma única transação. Adquire a trava consultiva existente, lê o vínculo no escopo autorizado e trava
-a conta vinculada antes da ficha, na mesma ordem do portal. A releitura da ficha sob `FOR UPDATE` revalida o escopo
-e o vínculo. Se o vínculo mudou durante a espera, o serviço retorna 409 e a eliminação pode ser solicitada novamente.
+a conta vinculada com `FOR NO KEY UPDATE` antes da ficha, na mesma ordem do portal. A trava permite o `FOR KEY SHARE`
+da chave estrangeira de autoria de uma conversa em andamento. A releitura da ficha sob `FOR UPDATE` revalida o
+escopo e o vínculo. Se o vínculo mudou durante a espera, o serviço retorna 409 e a eliminação pode ser solicitada
+novamente.
 
 | Resultado | Conta (`usuarios`) | Representações | Tokens e sessões |
 | --- | --- | --- | --- |
@@ -42,7 +44,11 @@ e o vínculo. Se o vínculo mudou durante a espera, o serviço retorna 409 e a e
 - **Marcador de e-mail.** Usa `randomUUID()` para respeitar `unique (tenant_id, email_hash)`. O e-mail original fica
   livre para um novo cadastro.
 - **Login.** Continua barrado por `ativo: true` na busca e pelo formato `pbkdf2$...` exigido por
-  `ServicoSenhas.verificar`.
+  `ServicoSenhas.verificar`. Antes de criar a sessão e o refresh, a emissão relê sob `FOR SHARE` a conta ativa e
+  confirma senha, e-mail e papel recebidos do fluxo de autenticação ou ativação.
+- **Credenciais concorrentes.** A renovação e o logout travam conta, sessão e refresh nessa ordem. A redefinição
+  trava a conta ativa, revalida o token de uso único e atualiza somente a senha. A eliminação preserva o horário
+  gravado em sessões e refresh tokens que já estavam revogados.
 
 ## Testes
 
@@ -67,6 +73,9 @@ e o vínculo. Se o vínculo mudou durante a espera, o serviço retorna 409 e a e
   - Um representante perde acesso à ficha sem conta própria e conserva acesso à outra ficha que representa.
   - Enquanto espera pela conta, a eliminação mantém a ficha disponível para uma leitura do portal. Quando outra
     transação altera o vínculo antes da releitura, a eliminação retorna 409 e preserva as duas contas.
+  - Uma conversa com a ficha travada completa a gravação da autoria enquanto a eliminação espera pela ficha.
+- **PostgreSQL** (`sessoes-rotacao.integracao.spec.ts`): emissão, renovação, logout e redefinição convergem na trava
+  da conta. O logout continua idempotente para conta desativada. A renovação continua detectando reuso.
 
 ## Rollback e limite de não reversão
 
@@ -82,10 +91,11 @@ e o vínculo. Se o vínculo mudou durante a espera, o serviço retorna 409 e a e
 
 ## Limites declarados
 
-- **Conta ligada a mais de uma ficha** (a mesma pessoa em duas carteiras do tenant): a eliminação de uma ficha desativa
-  a conta para todas. Segue a decisão 2, porque a conta é do titular.
+- **Conta do titular:** o índice da migration 1086 limita cada conta a uma ficha por tenant. A eliminação desativa a
+  conta vinculada e encerra as representações que ela exerce, conforme a decisão 2.
 - **Fora desta PR:** Google, workers, webhooks, storage e consultas futuras (CV-04). Também ficam de fora o payload das
   consultas e as demais famílias de dados (CV-03).
-- **Auditoria:** nenhum evento novo de auditoria é gravado por esta mudança; o tombstone da ficha continua igual.
+- **Auditoria:** a revogação usa os tipos de evento já existentes, também para representantes de ficha sem conta
+  própria. O tombstone de eliminação continua com o mesmo formato.
 - **Revisão independente:** o Codex reprovou a v1 (`7aef7f43`) com R4-717-01 (P2), corrigido na v2. Reconferência
   pendente; até lá, a PR fica em Draft.
