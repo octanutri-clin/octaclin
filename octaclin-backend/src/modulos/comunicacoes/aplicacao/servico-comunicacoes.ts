@@ -86,7 +86,15 @@ export type ResultadoMensagemAutomacao =
     };
 
 /** Opção interna (nunca vem do DTO HTTP): exige que a ficha aceite escrita clínica. */
-type OpcoesEscopoFicha = { exigirFichaAceitaEscrita?: boolean; reenvioExplicito?: boolean; fichaBloqueadaSemErro?: boolean };
+type OpcoesEscopoFicha = {
+  exigirFichaAceitaEscrita?: boolean;
+  reenvioExplicito?: boolean;
+  fichaBloqueadaSemErro?: boolean;
+  /** R4-711-03: o fluxo grava na propria ficha; trava FOR UPDATE em vez de FOR SHARE. */
+  travarParaAtualizar?: boolean;
+  /** R4-711-02: repeticao de chave no disparo manual passa pela ficha e pela carteira. */
+  repeticaoNoEscopo?: boolean;
+};
 
 /** R4-691-40: sinal interno de `dispararAvisoAgenda`; nunca sai do serviço. */
 class FichaIndisponivelParaAviso extends Error {}
@@ -408,8 +416,9 @@ export class ServicoComunicacoes {
       const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
 
       if (profissionalId) {
+        // CV-02b lote 3: ficha DELETED responde como inexistente; DELETION_PENDING segue legivel.
         const pacientes = await gerenciador.getRepository(PacienteOrm).find({
-          where: { tenantId, profissionalResponsavelId: profissionalId }
+          where: { tenantId, profissionalResponsavelId: profissionalId, statusCicloVida: Not('DELETED') }
         });
         const pacienteIds = pacientes.map((paciente) => paciente.id);
         if (!pacienteIds.length) return [];
@@ -427,8 +436,26 @@ export class ServicoComunicacoes {
         order: { criadoEm: 'DESC' },
         take: 200
       });
-      return mensagens.map((mensagem) => comPayloadCompleto(mensagem, this.criptografia));
+      const eliminados = await this.pacientesEliminados(gerenciador, tenantId, mensagens);
+      return mensagens
+        .filter((mensagem) => !mensagem.pacienteId || !eliminados.has(mensagem.pacienteId))
+        .map((mensagem) => comPayloadCompleto(mensagem, this.criptografia));
     });
+  }
+
+  /** CV-02b lote 3: mensagem de ficha DELETED sai da listagem geral, como a ficha. */
+  private async pacientesEliminados(
+    gerenciador: EntityManager,
+    tenantId: string,
+    mensagens: MensagemNotificacaoOrm[]
+  ): Promise<Set<string>> {
+    const ids = [...new Set(mensagens.map((mensagem) => mensagem.pacienteId).filter((id): id is string => Boolean(id)))];
+    if (!ids.length) return new Set();
+    const pacientes = await gerenciador.getRepository(PacienteOrm).find({
+      select: { id: true, statusCicloVida: true },
+      where: { tenantId, id: In(ids), statusCicloVida: 'DELETED' }
+    });
+    return new Set(pacientes.filter((paciente) => paciente.statusCicloVida === 'DELETED').map((paciente) => paciente.id));
   }
 
   async obterMensagem(tenantId: string, mensagemId: string): Promise<MensagemNotificacaoOrm> {
@@ -448,26 +475,55 @@ export class ServicoComunicacoes {
   ) {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorioPacientes = gerenciador.getRepository(PacienteOrm);
-      const { paciente, profissionalId } = await this.obterPacienteNoEscopo(
-        gerenciador,
-        tenantId,
-        dados.pacienteId,
-        usuario
-      );
-
       const contatoNormalizado = this.normalizarTelefone(dados.contato);
       if (!contatoNormalizado) throw new BadRequestException('Contato WhatsApp invalido.');
 
+      // R4-711-08: primeiro o escopo (sem trava) e as fichas envolvidas; depois as travas na ordem crescente de id,
+      // a mesma em qualquer operacao, para que duas associacoes ao mesmo contato nao travem em ordem inversa.
+      const escopo = await this.obterPacienteNoEscopo(gerenciador, tenantId, dados.pacienteId, usuario);
       const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
-      const mensagens = await repositorioMensagens.find({
+      const lerCandidatas = async () => (await repositorioMensagens.find({
         where: { tenantId },
         order: { criadoEm: 'DESC' },
         take: 200
-      });
-      const mensagensAssociadas = mensagens.filter(
+      })).filter(
         (mensagem) =>
           this.mensagemPertenceAoContatoWhatsapp(mensagem, contatoNormalizado) &&
-          (!profissionalId || !mensagem.pacienteId || mensagem.pacienteId === paciente.id)
+          (!escopo.profissionalId || !mensagem.pacienteId || mensagem.pacienteId === escopo.paciente.id)
+      );
+      const outrasFichas = [...new Set((await lerCandidatas())
+        .map((mensagem) => mensagem.pacienteId)
+        .filter((id): id is string => Boolean(id) && id !== escopo.paciente.id))];
+
+      // CV-02b lote 3: associar contato grava na ficha (FOR UPDATE) e nas mensagens dela.
+      // R4-711-01: mensagem ligada a outra ficha so muda de dono se aquela ficha aceitar escrita (FOR SHARE na mesma
+      // transacao). DELETED, DELETION_PENDING ou ficha sumida ficam como estao.
+      let destino: Awaited<ReturnType<typeof this.obterPacienteNoEscopo>> | undefined;
+      const outrasAceitas = new Set<string>();
+      for (const id of [escopo.paciente.id, ...outrasFichas].sort()) {
+        if (id === escopo.paciente.id) {
+          destino = await this.obterPacienteNoEscopo(
+            gerenciador,
+            tenantId,
+            dados.pacienteId,
+            usuario,
+            { exigirFichaAceitaEscrita: true, travarParaAtualizar: true }
+          );
+          continue;
+        }
+        const [outra] = (await repositorioPacientes.find({
+          select: { id: true, statusCicloVida: true },
+          where: { tenantId, id: In([id]) },
+          lock: { mode: 'pessimistic_read' }
+        })).filter((ficha) => ficha.id === id);
+        if (outra && fichaAceitaEscrita(outra.statusCicloVida)) outrasAceitas.add(id);
+      }
+      if (!destino) throw new NotFoundException('Paciente nao encontrado.');
+      const { paciente } = destino;
+
+      // Releitura sob as travas: mensagem ligada a uma ficha que esta transacao nao travou fica com o dono atual.
+      const mensagensAssociadas = (await lerCandidatas()).filter(
+        (mensagem) => !mensagem.pacienteId || mensagem.pacienteId === paciente.id || outrasAceitas.has(mensagem.pacienteId)
       );
 
       for (const mensagem of mensagensAssociadas) {
@@ -510,7 +566,8 @@ export class ServicoComunicacoes {
       if (!texto) throw new BadRequestException('Nota interna nao pode ficar vazia.');
 
       if (dados.pacienteId) {
-        await this.obterPacienteNoEscopo(gerenciador, tenantId, dados.pacienteId, usuario);
+        // CV-02b lote 3: nota ligada a paciente e escrita na ficha.
+        await this.obterPacienteNoEscopo(gerenciador, tenantId, dados.pacienteId, usuario, { exigirFichaAceitaEscrita: true });
       }
 
       const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
@@ -542,7 +599,8 @@ export class ServicoComunicacoes {
     dados: DispararMensagemDto,
     usuario: UsuarioAutenticado
   ): Promise<MensagemNotificacaoOrm> {
-    return this.dispararMensagemNoEscopo(tenantId, dados, usuario);
+    // CV-02b lote 3: disparo manual da equipe segue a mesma regra do documento clinico.
+    return this.dispararMensagemNoEscopo(tenantId, dados, usuario, { exigirFichaAceitaEscrita: true, repeticaoNoEscopo: true });
   }
 
   /**
@@ -714,7 +772,7 @@ export class ServicoComunicacoes {
 
     if (chaveIdempotencia) {
       const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia);
-      if (existente) return existente;
+      if (existente) return this.repeticaoNoEscopo(tenantId, existente, dados, usuario, opcoes);
     }
 
     try {
@@ -723,8 +781,36 @@ export class ServicoComunicacoes {
       if (!chaveIdempotencia || !this.ehConflitoIdempotenciaMensagem(erro)) throw erro;
       const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia);
       if (!existente) throw erro;
-      return existente;
+      return this.repeticaoNoEscopo(tenantId, existente, dados, usuario, opcoes);
     }
+  }
+
+  /**
+   * R4-711-02: no disparo manual, a chave repetida so devolve a mensagem se ela for da mesma ficha, a ficha nao
+   * estiver DELETED e estiver na carteira de quem chama. E leitura: DELETION_PENDING devolve a existente.
+   */
+  private async repeticaoNoEscopo(
+    tenantId: string,
+    existente: MensagemNotificacaoOrm,
+    dados: DispararMensagemDto,
+    usuario: UsuarioAutenticado | undefined,
+    opcoes: OpcoesEscopoFicha
+  ): Promise<MensagemNotificacaoOrm> {
+    if (!opcoes.repeticaoNoEscopo) return existente;
+    if (!usuario || existente.pacienteId !== dados.pacienteId) throw new NotFoundException('Paciente nao encontrado.');
+    await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
+      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+        where: {
+          id: dados.pacienteId,
+          tenantId,
+          statusCicloVida: Not('DELETED'),
+          ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {})
+        }
+      });
+      if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    });
+    return existente;
   }
 
   private async buscarMensagemPorChaveIdempotencia(
@@ -919,7 +1005,9 @@ export class ServicoComunicacoes {
         ...(opcoes.exigirFichaAceitaEscrita ? { statusCicloVida: Not('DELETED') } : {}),
         ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {})
       },
-      ...(opcoes.exigirFichaAceitaEscrita ? { lock: { mode: 'pessimistic_read' as const } } : {})
+      ...(opcoes.exigirFichaAceitaEscrita
+        ? { lock: { mode: opcoes.travarParaAtualizar ? 'pessimistic_write' as const : 'pessimistic_read' as const } }
+        : {})
     });
     if (opcoes.fichaBloqueadaSemErro && (!paciente || !fichaAceitaEscrita(paciente.statusCicloVida))) {
       throw new FichaIndisponivelParaAviso();
