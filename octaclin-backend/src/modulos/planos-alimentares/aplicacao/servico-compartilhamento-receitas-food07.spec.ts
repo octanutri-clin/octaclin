@@ -25,6 +25,7 @@ function corresponde(row: any, where: any): boolean {
       if (v._type === 'isNull') return row[k] == null;
       if (v._type === 'in') return v._value.includes(row[k]);
       if (v._type === 'like') return row[k]?.startsWith(v._value.replace(/%$/, ''));
+      if (v._type === 'not') return row[k] !== v._value;
     }
     return row[k] === v;
   }));
@@ -52,7 +53,7 @@ function fixture() {
   const receita = { id: R, tenantId: T, origem: 'clinica', tipo: 'receita', categoria: 'Lanche', versaoAtual: 1, etiquetasHashes: [crypto.gerarHashPerfilExato(T, 'tag', 'Uso interno')],
     nomeCriptografado: crypto.criptografar('Receita sintética'), conteudoCriptografado: crypto.criptografar(JSON.stringify(conteudo)) };
   const repos = new Map<Function, ReturnType<typeof repositorio>>([
-    [PacienteOrm, repositorio([{ id: P, tenantId: T, usuarioId: D, profissionalResponsavelId: U }])],
+    [PacienteOrm, repositorio([{ id: P, tenantId: T, usuarioId: D, profissionalResponsavelId: U, statusCicloVida: 'ACTIVE' }])],
     [ProfissionalOrm, repositorio([{ id: U, usuarioId: U, tenantId: T }])],
     [ReceitaNutricionalOrm, repositorio([receita])], [CompartilhamentoReceitaNutricionalOrm, repositorio()],
     [EntregaCompartilhamentoReceitaOrm, repositorio()], [PreferenciaCompartilhamentoReceitaOrm, repositorio()],
@@ -256,5 +257,45 @@ describe('FOOD07 — snapshots e limites da fronteira', () => {
     const replay = await f.service.compartilhar(T, usuario, d as never);
     expect(replay.itens[0].status).toBe('retirado');
     expect(f.repos.get(EntregaCompartilhamentoReceitaOrm)!.rows).toHaveLength(1);
+  });
+});
+
+describe('CV-02b lote 3 — compartilhamento de receitas respeita o ciclo de vida da ficha', () => {
+  const ficha = (f: ReturnType<typeof fixture>) => f.repos.get(PacienteOrm)!.rows[0];
+  const shares = (f: ReturnType<typeof fixture>) => f.repos.get(CompartilhamentoReceitaNutricionalOrm)!.rows;
+
+  it('DELETION_PENDING: compartilhar receita nova dá 409 e não grava nada', async () => {
+    const f = fixture(); ficha(f).statusCicloVida = 'DELETION_PENDING';
+    await expect(f.service.compartilhar(T, usuario, await f.pedido() as never)).rejects.toMatchObject({ status: 409 });
+    expect(shares(f)).toHaveLength(0);
+    expect(f.repos.get(EntregaCompartilhamentoReceitaOrm)!.rows).toHaveLength(0);
+  });
+
+  it('estado ausente ou desconhecido falha fechado (409)', async () => {
+    for (const estado of [undefined, 'QUALQUER']) {
+      const f = fixture(); ficha(f).statusCicloVida = estado;
+      await expect(f.service.compartilhar(T, usuario, await f.pedido() as never)).rejects.toMatchObject({ status: 409 });
+      expect(shares(f)).toHaveLength(0);
+    }
+  });
+
+  it('DELETED: compartilhar, consentimento para envio, envios e retirar dão o 404 de ficha inexistente', async () => {
+    const f = fixture();
+    const { itens } = await f.service.compartilhar(T, usuario, await f.pedido() as never);
+    ficha(f).statusCicloVida = 'DELETED';
+    await expect(f.service.compartilhar(T, usuario, await f.pedido() as never)).rejects.toMatchObject({ status: 404 });
+    await expect(f.service.obterConsentimentoParaEnvio(T, usuario, P)).rejects.toMatchObject({ status: 404 });
+    await expect(f.service.listarEnviosProfissional(T, usuario, P)).rejects.toMatchObject({ status: 404 });
+    await expect(f.service.retirar(T, usuario, itens[0].id)).rejects.toMatchObject({ status: 404 });
+    expect(shares(f)[0].status).not.toBe('retirado');
+  });
+
+  it('DELETION_PENDING: leitura continua e retirar o já enviado é permitido (reduz o tratamento; decisão de 2026-12-17)', async () => {
+    const f = fixture();
+    const { itens } = await f.service.compartilhar(T, usuario, await f.pedido() as never);
+    ficha(f).statusCicloVida = 'DELETION_PENDING';
+    await expect(f.service.obterConsentimentoParaEnvio(T, usuario, P)).resolves.toEqual(expect.objectContaining({ email: false }));
+    await expect(f.service.listarEnviosProfissional(T, usuario, P)).resolves.toBeDefined();
+    await expect(f.service.retirar(T, usuario, itens[0].id)).resolves.toMatchObject({ status: 'retirado' });
   });
 });
