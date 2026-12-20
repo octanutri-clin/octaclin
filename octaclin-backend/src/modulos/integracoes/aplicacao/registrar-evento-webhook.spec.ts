@@ -110,6 +110,7 @@ describe('registrarEventoWebhook', () => {
 
   it('CV-04: assinatura da clínica e ficha DELETED: registra a entrega como descartada, sem dados da ficha', async () => {
     let valores: Array<Record<string, unknown>> = [];
+    const setParameter = jest.fn();
     const gerenciador = {
       getRepository: jest.fn((entidade: unknown) => {
         if (entidade === WebhookAssinaturaOrm) return { find: jest.fn(async () => [{ id: 'clinica' }]) };
@@ -117,7 +118,7 @@ describe('registrarEventoWebhook', () => {
         if (entidade === WebhookEntregaOrm) return {
           createQueryBuilder: () => ({ insert: () => ({ values: (entrada: Array<Record<string, unknown>>) => {
             valores = entrada;
-            return { orIgnore: () => ({ execute: jest.fn(async () => undefined) }) };
+            return { setParameter, orIgnore: () => ({ execute: jest.fn(async () => undefined) }) };
           } }) })
         };
         throw new Error('Repositorio inesperado');
@@ -125,13 +126,17 @@ describe('registrarEventoWebhook', () => {
     };
 
     await registrarEventoWebhook(gerenciador as never, 'tenant-1', {
-      evento: 'consulta.criada', recursoTipo: 'agenda_consulta', recursoId: 'consulta-1',
-      dados: { pacienteId: 'paciente-1', consultaId: 'consulta-1' }
+      evento: 'paciente.criado', recursoTipo: 'paciente', recursoId: 'paciente-1',
+      dados: { pacienteId: 'paciente-1' }
     });
 
     expect(valores).toHaveLength(1);
-    expect(valores[0]).toMatchObject({ assinaturaId: 'clinica', status: 'falhou', ultimoErro: expect.stringMatching(/^Descartada:/) });
-    expect(valores[0].payload).toEqual(expect.objectContaining({ evento: 'consulta.criada', descartada: true }));
+    expect(valores[0]).toMatchObject({
+      assinaturaId: 'clinica', status: 'falhou', recursoId: null,
+      chaveDedupDescarte: expect.any(Function), ultimoErro: expect.stringMatching(/^Descartada:/)
+    });
+    expect(setParameter).toHaveBeenCalledWith('recursoDedup', 'paciente-1');
+    expect(valores[0].payload).toEqual(expect.objectContaining({ evento: 'paciente.criado', descartada: true }));
     expect(JSON.stringify(valores[0].payload)).not.toContain('paciente-1');
   });
 });

@@ -15,8 +15,14 @@ export type DecisaoEntregaWebhook = 'permitida' | 'negada' | 'ficha_indisponivel
  */
 export const MOTIVO_DESCARTE_FICHA_INDISPONIVEL = 'Descartada: a ficha do paciente está em eliminação ou foi eliminada.';
 
-export function payloadSemDadosDaFicha(payload: Record<string, unknown>): Record<string, unknown> {
-  return { versao: payload['versao'], evento: payload['evento'], ocorridoEm: payload['ocorridoEm'], descartada: true };
+export function payloadSemDadosDaFicha(payload: Record<string, unknown>) {
+  const { versao, evento, ocorridoEm } = payload;
+  return {
+    versao: typeof versao === 'string' ? versao : undefined,
+    evento: typeof evento === 'string' ? evento : undefined,
+    ocorridoEm: typeof ocorridoEm === 'string' ? ocorridoEm : undefined,
+    descartada: true as const
+  };
 }
 
 /**

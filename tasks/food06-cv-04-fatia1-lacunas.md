@@ -1,6 +1,7 @@
 # CV-04 fatia 1: lacunas P2 de efeitos externos para ficha em eliminação
 
-Risco: **R4** (PHI/PII saindo para destinos externos, workers e ciclo de vida). Não há migration.
+Risco: **R4** (PHI/PII saindo para destinos externos, workers e ciclo de vida). A migration 1092 mantém a
+deduplicação dos webhooks quando o descarte remove a referência direta ao recurso.
 
 O plano da CV-04 está em `tasks/food06-cv-04-entregas-assincronas.md`, na PR #715. Esta é a primeira fatia: as três
 lacunas confirmadas por leitura de código.
@@ -31,11 +32,15 @@ Arquivos: `integracoes/aplicacao/escopo-webhook-profissional.ts`, `registrar-eve
 - **Ao enfileirar.** Para `ficha_indisponivel`, a entrega é gravada com:
   - `status = 'falhou'`;
   - `ultimo_erro = 'Descartada: ...'`;
-  - um payload só com o envelope (`versao`, `evento`, `ocorridoEm`, `descartada: true`), sem `dados`.
+  - um payload só com o envelope (`versao`, `evento`, `ocorridoEm`, `descartada: true`), sem `dados`;
+  - `recurso_id = null` e uma chave derivada de deduplicação, protegida e usada somente no índice interno.
 - **No envio** (processador). A mesma decisão é relida. Se der `ficha_indisponivel`, a entrega é descartada como
   acima, o payload perde os `dados`, e nada sai por HTTP.
 - **Histórico do profissional.** Mostra "Entrega descartada: a ficha do paciente está em eliminação ou foi eliminada."
 - **Reprocessar entrega descartada** responde 409. Ela não tem mais dados para reenviar.
+  Titularidade e concessão são verificadas primeiro. A releitura sob trava precede a transição da entrega normal.
+- **Conclusão do worker.** A gravação parcial exige a mesma reivindicação que iniciou o envio. Uma conclusão atrasada
+  não altera uma entrega já descartada ou reivindicada novamente.
 
 ### 2. Aviso de receita compartilhada
 
@@ -101,8 +106,19 @@ Arquivo: `comunicacoes/aplicacao/servico-webhook-whatsapp.ts`.
   dado da ficha. O botão de reprocessar responde 409 com o mesmo motivo. Sem fricção nova relevante.
 - **P3, backlog:** esconder o botão de reprocessar para entregas descartadas. É mudança de interface web e fica fora
   desta PR.
-- **Paciente.** Nenhum aviso de receita, nenhuma mensagem e nenhum webhook com os dados dele sai depois do pedido de
-  eliminação. Não há tela nova.
+- **Paciente.** O processamento verifica a ficha antes de liberar os efeitos externos. A janela residual do envio
+  externo segue a decisão abaixo. A fatia usa as telas atuais.
+
+## Migration 1092
+
+Aplique fora de banda com a role owner antes do merge, conforme o [runbook](../RUNBOOK_PRODUCAO.md).
+A migration substitui o índice parcial por um índice de expressão. A unicidade continua valendo por tenant,
+assinatura, evento e recurso. O mesmo índice aceita registros legados e novos, sem backfill. A chave derivada
+permanece protegida por tenant e fica fora do payload e do histórico de gestão.
+
+O rollback de schema verifica todas as linhas sob trava. Se já houver descarte com chave nova, o rollback é recusado
+e a deduplicação e o descarte permanecem preservados. Nesse caso, o schema fica aplicado. Reverter o código para uma
+versão anterior retoma o comportamento anterior para descartes futuros.
 
 ## Limites declarados
 

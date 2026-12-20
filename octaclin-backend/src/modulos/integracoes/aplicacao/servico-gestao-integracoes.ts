@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { EntityManager, In, IsNull } from 'typeorm';
 import { ServicoAuditoria } from '../../../infraestrutura/auditoria/servico-auditoria';
@@ -244,26 +244,36 @@ export class ServicoGestaoIntegracoes {
 
   async reprocessarEntrega(tenantId: string, usuarioId: string, entregaId: string, profissional?: AcessoProfissional) {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const entrega = await gerenciador.getRepository(WebhookEntregaOrm).findOne({
-        where: { id: entregaId, tenantId, status: 'falhou' }
+      const inexistente = () => new NotFoundException('Entrega de webhook com falha nao encontrada.');
+      const repositorio = gerenciador.getRepository(WebhookEntregaOrm);
+      const falhou = { id: entregaId, tenantId, status: 'falhou' as const };
+      const entrega = await repositorio.findOne({
+        where: falhou, select: { assinaturaId: true }
       });
-      if (!entrega) throw new NotFoundException('Entrega de webhook com falha nao encontrada.');
+      if (!entrega) throw inexistente();
       const webhook = await gerenciador.getRepository(WebhookAssinaturaOrm).findOne({ where: { id: entrega.assinaturaId, tenantId } });
-      if (!webhook) throw new NotFoundException('Webhook da entrega não encontrado.');
-      this.exigirTitular(webhook.profissionalUsuarioId, profissional);
-      await this.validarEventosNoGerenciador(gerenciador, tenantId, profissional, webhook.eventos);
-      // CV-04 fatia 1: entrega descartada por ficha em eliminação não tem dados para reenviar. R4-718-03: o conflito
-      // específico só aparece depois de provar titularidade e concessão, para não revelar o estado da ficha fora do escopo.
-      if (entrega.payload?.['descartada'] === true) {
+      if (!webhook) throw inexistente();
+      try {
+        this.exigirTitular(webhook.profissionalUsuarioId, profissional);
+        await this.validarEventosNoGerenciador(gerenciador, tenantId, profissional, webhook.eventos);
+      } catch (erro) {
+        if (erro instanceof NotFoundException || erro instanceof ForbiddenException) throw inexistente();
+        throw erro;
+      }
+      // A prova de escopo precede o conflito. Sob a trava, a decisão usa a versão
+      // atual do registro, inclusive se um worker o descartou enquanto o reprocessamento aguardava.
+      const escopo = { ...falhou, assinaturaId: entrega.assinaturaId };
+      const atual = await repositorio.findOne({
+        where: escopo, select: { payload: true }, lock: { mode: 'for_no_key_update' }
+      });
+      if (!atual) throw inexistente();
+      if (atual.payload?.['descartada'] === true) {
         throw new ConflictException('Entrega descartada: a ficha do paciente está em eliminação ou foi eliminada.');
       }
-      entrega.status = 'pendente';
-      entrega.tentativas = 0;
-      entrega.proximaTentativaEm = new Date();
-      entrega.ultimoErro = undefined;
-      entrega.ultimoStatusHttp = undefined;
-      entrega.entregueEm = undefined;
-      await gerenciador.getRepository(WebhookEntregaOrm).save(entrega);
+      await repositorio.update(escopo, {
+        status: 'pendente', tentativas: 0, proximaTentativaEm: new Date(),
+        ultimoErro: null, ultimoStatusHttp: null, entregueEm: null
+      });
     });
     await this.auditoria.registrar({
       tenantId,

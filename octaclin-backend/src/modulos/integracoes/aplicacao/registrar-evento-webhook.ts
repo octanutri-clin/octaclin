@@ -2,7 +2,7 @@ import { ArrayContains, EntityManager } from 'typeorm';
 import type { EventoWebhook } from '../dominio/contratos-integracao';
 import { WebhookAssinaturaOrm } from '../infraestrutura/webhook-assinatura.orm';
 import { WebhookEntregaOrm } from '../infraestrutura/webhook-entrega.orm';
-import { decidirEntregaWebhook, MOTIVO_DESCARTE_FICHA_INDISPONIVEL } from './escopo-webhook-profissional';
+import { decidirEntregaWebhook, MOTIVO_DESCARTE_FICHA_INDISPONIVEL, payloadSemDadosDaFicha } from './escopo-webhook-profissional';
 
 export async function registrarEventoWebhook(
   gerenciador: EntityManager,
@@ -37,24 +37,22 @@ export async function registrarEventoWebhook(
     assinaturaId: assinatura.id,
     evento: entrada.evento,
     recursoTipo: entrada.recursoTipo,
-    recursoId: entrada.recursoId,
-    // Literais, para o tipo do insert do TypeORM; o descarte guarda só o envelope (payloadSemDadosDaFicha).
-    payload: descartada
-      ? { versao: payload.versao, evento: payload.evento, ocorridoEm: payload.ocorridoEm, descartada: true }
-      : payload,
+    recursoId: descartada ? null : entrada.recursoId,
+    ...(descartada ? { chaveDedupDescarte: () => 'sha256(uuid_send(cast(:recursoDedup as uuid)))' } : {}),
+    payload: descartada ? payloadSemDadosDaFicha(payload) : payload,
     status: descartada ? 'falhou' as const : 'pendente' as const,
     ...(descartada ? { ultimoErro: MOTIVO_DESCARTE_FICHA_INDISPONIVEL } : {}),
     tentativas: 0,
     proximaTentativaEm: new Date()
   });
   const repositorio = gerenciador.getRepository(WebhookEntregaOrm);
-  await repositorio
+  const insercao = repositorio
     .createQueryBuilder()
     .insert()
     .values([
       ...assinaturasPermitidas.map((assinatura) => linha(assinatura, false)),
       ...assinaturasDescartadas.map((assinatura) => linha(assinatura, true))
-    ])
-    .orIgnore()
-    .execute();
+    ]);
+  if (assinaturasDescartadas.length) insercao.setParameter('recursoDedup', entrada.recursoId);
+  await insercao.orIgnore().execute();
 }

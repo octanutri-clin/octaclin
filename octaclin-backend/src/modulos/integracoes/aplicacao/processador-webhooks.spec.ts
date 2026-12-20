@@ -23,8 +23,7 @@ describe('ProcessadorWebhooks', () => {
     } as WebhookEntregaOrm;
     const repositorioEntregas = {
       findOne: jest.fn(async () => entrega),
-      update: jest.fn(async () => ({ affected: 1 })),
-      save: jest.fn(async (valor: WebhookEntregaOrm) => valor)
+      update: jest.fn(async () => ({ affected: 1 }))
     };
     const gerenciador = {
       getRepository: jest.fn((entidade: unknown) => {
@@ -47,27 +46,31 @@ describe('ProcessadorWebhooks', () => {
 
     await servico.processarUma('tenant-1', 'entrega-1');
 
-    expect(entrega.status).toBe('falhou');
-    expect(repositorioEntregas.save).toHaveBeenCalled();
+    expect(repositorioEntregas.update).toHaveBeenCalledWith(
+      { id: 'entrega-1', tenantId: 'tenant-1', status: 'pendente' },
+      expect.objectContaining({ status: 'falhou', tentativas: 1 })
+    );
     expect(enviar).not.toHaveBeenCalled();
   });
 
-  it.each(['DELETION_PENDING', 'DELETED'])('CV-04: ficha %s descarta a entrega, registra o motivo e apaga os dados do payload', async (statusFicha) => {
+  it.each(['DELETION_PENDING', 'DELETED', 'descarte legado'])('CV-04: %s descarta a entrega sem preservar dados do recurso', async (situacao) => {
     const entrega = {
       id: 'entrega-1', tenantId: 'tenant-1', assinaturaId: 'assinatura-1', evento: 'consulta.criada', recursoTipo: 'agenda_consulta',
+      recursoId: 'consulta-1',
       payload: { versao: '2026-08-01', evento: 'consulta.criada', ocorridoEm: '2026-12-17T10:00:00.000Z',
-        dados: { pacienteId: 'paciente-1', consultaId: 'consulta-1', referenciaExterna: 'ref-sintetica' } },
+        ...(situacao === 'descarte legado' ? { descartada: true } : {
+          dados: { pacienteId: 'paciente-1', consultaId: 'consulta-1', referenciaExterna: 'ref-sintetica' }
+        }) },
       status: 'pendente', tentativas: 0, proximaTentativaEm: new Date(0), criadoEm: new Date(), atualizadoEm: new Date()
     } as unknown as WebhookEntregaOrm;
     const repositorioEntregas = {
-      findOne: jest.fn(async () => entrega), update: jest.fn(async () => ({ affected: 1 })),
-      save: jest.fn(async (valor: WebhookEntregaOrm) => valor)
+      findOne: jest.fn(async () => entrega), update: jest.fn(async () => ({ affected: 1 }))
     };
     const gerenciador = {
       getRepository: jest.fn((entidade: unknown) => {
         if (entidade === WebhookEntregaOrm) return repositorioEntregas;
         if (entidade === WebhookAssinaturaOrm) return { findOne: jest.fn(async () => ({ id: 'assinatura-1', ativo: true })) };
-        if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1', statusCicloVida: statusFicha })) };
+        if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1', statusCicloVida: situacao })) };
         throw new Error('Repositorio inesperado');
       })
     };
@@ -78,11 +81,14 @@ describe('ProcessadorWebhooks', () => {
     await servico.processarUma('tenant-1', 'entrega-1');
 
     expect(enviar).not.toHaveBeenCalled();
-    expect(entrega.status).toBe('falhou');
-    expect(entrega.ultimoErro).toMatch(/^Descartada:/);
-    expect(entrega.payload).toEqual({ versao: '2026-08-01', evento: 'consulta.criada', ocorridoEm: '2026-12-17T10:00:00.000Z', descartada: true });
-    expect(JSON.stringify(entrega.payload)).not.toContain('paciente-1');
-    expect(repositorioEntregas.save).toHaveBeenCalledWith(entrega);
+    expect(repositorioEntregas.update).toHaveBeenCalledWith(
+      { id: 'entrega-1', tenantId: 'tenant-1', status: 'pendente' },
+      {
+        status: 'falhou', tentativas: 1, ultimoErro: expect.stringMatching(/^Descartada:/), recursoId: null,
+        chaveDedupDescarte: expect.any(Function),
+        payload: { versao: '2026-08-01', evento: 'consulta.criada', ocorridoEm: '2026-12-17T10:00:00.000Z', descartada: true }
+      }
+    );
   });
 
   it('devolve para a fila entregas cujo lease de processamento expirou', async () => {
@@ -113,7 +119,7 @@ describe('ProcessadorWebhooks', () => {
     );
   });
 
-  it('assina timestamp e corpo exato, e conclui entrega 2xx', async () => {
+  it.each([false, true])('assina o corpo e só conclui a própria reivindicação (substituída: %s)', async (substituida) => {
     const entrega = {
       id: 'entrega-1',
       tenantId: 'tenant-1',
@@ -128,14 +134,16 @@ describe('ProcessadorWebhooks', () => {
       criadoEm: new Date(),
       atualizadoEm: new Date()
     } as WebhookEntregaOrm;
+    const linha = { status: entrega.status, atualizadoEm: entrega.atualizadoEm };
     const repositorioEntregas = {
       findOne: jest.fn(async () => entrega),
-      update: jest.fn(async () => {
-        entrega.status = 'processando';
-        entrega.tentativas += 1;
+      update: jest.fn(async (where: Partial<WebhookEntregaOrm>, dados: Partial<WebhookEntregaOrm>) => {
+        if (linha.status !== where.status || (where.atualizadoEm && linha.atualizadoEm !== where.atualizadoEm)) {
+          return { affected: 0 };
+        }
+        Object.assign(linha, dados);
         return { affected: 1 };
-      }),
-      save: jest.fn(async (valor: WebhookEntregaOrm) => valor)
+      })
     };
     const repositorioAssinaturas = {
       findOne: jest.fn(async () => ({
@@ -161,7 +169,11 @@ describe('ProcessadorWebhooks', () => {
     const servico = new ProcessadorWebhooks({} as never, executor as never, {
       descriptografar: jest.fn(() => segredoHmac)
     } as never);
-    const enviar = jest.spyOn(servico as never, 'enviar' as never).mockResolvedValue(204 as never);
+    const instancia = servico as unknown as { enviar(url: string, corpo: string, cabecalhos: Record<string, string>): Promise<number> };
+    const enviar = jest.spyOn(instancia, 'enviar').mockImplementation(async () => {
+      if (substituida) linha.atualizadoEm = new Date(linha.atualizadoEm.getTime() + 600_000);
+      return 204;
+    });
 
     await servico.processarUma('tenant-1', 'entrega-1');
 
@@ -172,7 +184,11 @@ describe('ProcessadorWebhooks', () => {
       .update(`${cabecalhos['X-OctaClin-Timestamp']}.${corpo}`)
       .digest('hex');
     expect(cabecalhos['X-OctaClin-Signature']).toBe(`v1=${esperada}`);
-    expect(entrega.status).toBe('entregue');
-    expect(repositorioEntregas.save).toHaveBeenCalled();
+    const tentativa = repositorioEntregas.update.mock.calls[0][1];
+    expect(repositorioEntregas.update).toHaveBeenNthCalledWith(2,
+      { id: 'entrega-1', tenantId: 'tenant-1', status: 'processando', atualizadoEm: tentativa.atualizadoEm },
+      { status: 'entregue', entregueEm: expect.any(Date), ultimoErro: null, ultimoStatusHttp: 204 }
+    );
+    expect(linha.status).toBe(substituida ? 'processando' : 'entregue');
   });
 });
