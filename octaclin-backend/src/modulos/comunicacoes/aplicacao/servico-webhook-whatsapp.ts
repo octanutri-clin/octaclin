@@ -6,6 +6,7 @@ import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.o
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
+import { resolverPhoneNumberIdWhatsappMeta } from '../infraestrutura/adaptadores/adaptador-whatsapp-meta';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { aplicarConteudoMensagem } from './cripto-conteudo-mensagem';
@@ -40,6 +41,11 @@ interface ResultadoProcessamentoStatus {
 interface ResultadoProcessamentoMensagens {
   criadas: number;
   ignoradas: number;
+}
+
+interface CanaisRecebimentoWhatsapp {
+  canalId: string;
+  canaisEquivalentes: string[];
 }
 
 @Injectable()
@@ -165,10 +171,10 @@ export class ServicoWebhookWhatsapp {
   ): Promise<boolean> {
     for (const tenant of tenants) {
       const criada = await this.executorTenant.executar(tenant.id, async (gerenciador) => {
-        const canal = await this.obterCanalWhatsapp(gerenciador.getRepository(CanalNotificacaoOrm), tenant.id, entrada.phoneNumberId);
-        if (!canal) return false;
+        const canais = await this.obterCanaisWhatsapp(gerenciador.getRepository(CanalNotificacaoOrm), tenant.id, entrada.phoneNumberId);
+        if (!canais) return false;
 
-        return this.registrarMensagemNoTenant(gerenciador, tenant.id, canal, entrada);
+        return this.registrarMensagemNoTenant(gerenciador, tenant.id, canais, entrada);
       });
       if (criada) return true;
     }
@@ -176,28 +182,27 @@ export class ServicoWebhookWhatsapp {
     return false;
   }
 
-  private async obterCanalWhatsapp(
+  private async obterCanaisWhatsapp(
     repositorioCanais: Repository<CanalNotificacaoOrm>,
     tenantId: string,
     phoneNumberId?: string
-  ): Promise<CanalNotificacaoOrm | null> {
+  ): Promise<CanaisRecebimentoWhatsapp | undefined> {
     const canais = await repositorioCanais.find({
       where: { tenantId, tipo: 'whatsapp', ativo: true },
       order: { nome: 'ASC' }
     });
 
-    if (!phoneNumberId) return canais[0] ?? null;
-
-    return (
-      canais.find((canal) => String(canal.configuracao.phoneNumberId ?? process.env.META_WHATSAPP_PHONE_NUMBER_ID ?? '') === phoneNumberId) ??
-      null
-    );
+    const equivalentes = phoneNumberId
+      ? canais.filter((canal) => resolverPhoneNumberIdWhatsappMeta(canal.configuracao) === phoneNumberId)
+      : canais.slice(0, 1);
+    const [canonico] = equivalentes;
+    return canonico && { canalId: canonico.id, canaisEquivalentes: equivalentes.map(({ id }) => id) };
   }
 
   private async registrarMensagemNoTenant(
     gerenciador: EntityManager,
     tenantId: string,
-    canal: CanalNotificacaoOrm,
+    { canalId, canaisEquivalentes }: CanaisRecebimentoWhatsapp,
     entrada: MensagemRecebidaWebhookWhatsapp
   ): Promise<boolean> {
     const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
@@ -219,7 +224,7 @@ export class ServicoWebhookWhatsapp {
       ? (Math.floor(instanteMeta.getTime() / 1_000) + 1) * 1_000
       : criadaEm.getTime() + 1);
     const remetente = this.normalizarTelefone(entrada.mensagem.from);
-    const envioAnterior = await this.encontrarEnvioAnteriorWhatsapp(repositorioMensagens, tenantId, canal.id, remetente, limiteEnvio);
+    const envioAnterior = await this.encontrarEnvioAnteriorWhatsapp(repositorioMensagens, tenantId, canaisEquivalentes, remetente, limiteEnvio);
     const { pacientePorContato, envioAnteriorApto } = await this.resolverFichasDaMensagem(
       repositorioPacientes, tenantId, remetente, envioAnterior
     );
@@ -231,7 +236,7 @@ export class ServicoWebhookWhatsapp {
     const recebida = repositorioMensagens.create({
       tenantId,
       pacienteId,
-      canalId: canal.id,
+      canalId,
       status: 'recebido',
       criadoEm: criadaEm
     });
@@ -306,14 +311,14 @@ export class ServicoWebhookWhatsapp {
   private async encontrarEnvioAnteriorWhatsapp(
     repositorioMensagens: Repository<MensagemNotificacaoOrm>,
     tenantId: string,
-    canalId: string,
+    canaisEquivalentes: string[],
     remetente: string,
     limiteEnvio: Date
   ): Promise<MensagemNotificacaoOrm | undefined> {
     if (!remetente) return undefined;
 
     const mensagensRecentes = await repositorioMensagens.find({
-      where: { tenantId, canalId, status: 'enviado', enviadoEm: LessThan(limiteEnvio) },
+      where: { tenantId, canalId: In(canaisEquivalentes), status: 'enviado', enviadoEm: LessThan(limiteEnvio) },
       order: { enviadoEm: 'DESC', id: 'DESC' },
       take: 200
     });

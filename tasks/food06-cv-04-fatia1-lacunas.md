@@ -62,8 +62,9 @@ Arquivo: `comunicacoes/aplicacao/servico-webhook-whatsapp.ts`.
 
 - **Associação por contato.** Retém a primeira ficha apta cujo telefone ainda corresponde após a releitura sob trava.
   Se a primeira não corresponde ou não aceita mais escrita, tenta as demais candidatas.
-- **Associação por envio anterior.** Exige data de envio comprovada pelo mesmo canal WhatsApp, até o segundo
-  informado pela Meta. A releitura das fichas em ordem crescente de ID usa `FOR SHARE` e serializa com a eliminação.
+- **Associação por envio anterior.** Exige data de envio comprovada por um canal ativo da mesma linha WhatsApp,
+  até o segundo informado pela Meta. Sem ID da linha, só o canal principal é considerado. A releitura das fichas
+  em ordem crescente de ID usa `FOR SHARE` e serializa com a eliminação.
   Depois da trava, a associação volta a conferir o vínculo e o destino do envio. Sem ficha apta, a mensagem e a
   notificação ao console ficam sem `pacienteId`.
 - **Confirmação de consulta por resposta** ("Confirmo"). Exige uma consulta da mesma ficha apta do envio anterior.
