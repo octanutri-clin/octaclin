@@ -55,10 +55,13 @@ Arquivo: `planos-alimentares/aplicacao/processador-compartilhamento-receitas.ts`
 
 Arquivo: `comunicacoes/aplicacao/servico-webhook-whatsapp.ts`.
 
-- **Associação por contato.** Ignora ficha que não aceita escrita.
-- **Associação por envio anterior.** Relê a ficha em `FOR SHARE`, serializada com o `FOR UPDATE` da eliminação. Se a
-  ficha não aceita escrita, a mensagem é gravada sem `pacienteId`, e a notificação ao console também vai sem paciente.
-- **Confirmação de consulta por resposta** ("Confirmo"). Só acontece se a ficha do envio anterior aceitar escrita.
+- **Associação por contato.** Retém a primeira ficha apta cujo telefone ainda corresponde após a releitura sob trava.
+  Se a primeira não corresponde ou não aceita mais escrita, tenta as demais candidatas.
+- **Associação por envio anterior.** Exige um registro enviado pelo mesmo canal WhatsApp. A releitura das fichas em
+  ordem crescente de ID usa `FOR SHARE` e serializa com a eliminação. Sem ficha apta, a mensagem e a notificação ao
+  console ficam sem `pacienteId`.
+- **Confirmação de consulta por resposta** ("Confirmo"). Exige uma consulta da mesma ficha apta do envio anterior.
+  O recebimento é gravado mesmo quando essa prova não permite confirmar a consulta.
 
 ## Testes
 

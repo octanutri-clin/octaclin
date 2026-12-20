@@ -5,16 +5,21 @@ import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
+import { In } from 'typeorm';
 
 describe('ServicoWebhookWhatsapp', () => {
+  type FichaTeste = { id: string; contatoCriptografado: Buffer; statusCicloVida: string };
+
   function criarServico(
     mensagem?: Record<string, unknown>,
     opcoes?: {
       mensagemExistente?: boolean;
       contatoPaciente?: string;
-      mensagensRecentes?: Array<{ pacienteId?: string; payload: Record<string, unknown> }>;
+      mensagensRecentes?: Array<{ pacienteId?: string; canalId?: string; status?: string; payload: Record<string, unknown> }>;
       consulta?: Record<string, unknown>;
       statusFicha?: string;
+      fichasAntesDaTrava?: FichaTeste[];
+      fichasSobTrava?: FichaTeste[];
     }
   ) {
     const entidadeMensagem:
@@ -43,7 +48,11 @@ describe('ServicoWebhookWhatsapp', () => {
           getOne: jest.fn(async () => (opcoes?.mensagemExistente ? { id: 'mensagem-existente' } : entidadeMensagem))
         }))
       })),
-      find: jest.fn(async () => opcoes?.mensagensRecentes ?? []),
+      find: jest.fn(async (leitura?: { where: { status?: string; canalId?: string } }) =>
+        (opcoes?.mensagensRecentes ?? [])
+          .map((registro) => ({ canalId: 'canal-whatsapp', status: 'enviado', ...registro }))
+          .filter((registro) => (!leitura?.where.status || leitura.where.status === registro.status)
+            && (!leitura?.where.canalId || leitura.where.canalId === registro.canalId))),
       create: jest.fn((registro) => registro),
       save: jest.fn(async (registro) => registro),
       update: jest.fn(async (criterio: { status?: string }, valores: { status?: string; erro?: string }) => {
@@ -65,20 +74,23 @@ describe('ServicoWebhookWhatsapp', () => {
         }
       ])
     };
+    const fichaPadrao = {
+      id: 'paciente-1',
+      contatoCriptografado: Buffer.from(opcoes?.contatoPaciente ?? '5511999999999'),
+      statusCicloVida: opcoes?.statusFicha ?? 'ACTIVE'
+    };
     const repositorioPacientes = {
-      find: jest.fn(async () => [
-        {
-          id: 'paciente-1',
-          tenantId: 'tenant-1',
-          contatoCriptografado: Buffer.from(opcoes?.contatoPaciente ?? '5511999999999'),
-          statusCicloVida: opcoes?.statusFicha ?? 'ACTIVE'
-        }
-      ]),
+      find: jest.fn(async (leitura?: { lock?: unknown }) => leitura?.lock
+        ? (opcoes?.fichasSobTrava ?? [fichaPadrao])
+        : (opcoes?.fichasAntesDaTrava ?? [fichaPadrao])),
       findOne: jest.fn(async () => ({ id: 'paciente-1', profissionalResponsavelId: 'profissional-ana', statusCicloVida: opcoes?.statusFicha ?? 'ACTIVE' }))
     };
     const repositorioConsultas = {
-      findOne: jest.fn(async () => opcoes?.consulta ?? null),
-      save: jest.fn(async (registro) => registro)
+      findOne: jest.fn(async (leitura?: { where: { pacienteId?: string } }) => {
+        const pacienteId = leitura?.where.pacienteId;
+        return !pacienteId || pacienteId === opcoes?.consulta?.pacienteId ? (opcoes?.consulta ?? null) : null;
+      }),
+      update: jest.fn(async (_where, _mudancas) => ({ affected: 1 }))
     };
 
     const fonteDados = {
@@ -338,6 +350,7 @@ describe('ServicoWebhookWhatsapp', () => {
     const consulta = {
       id: 'consulta-1',
       tenantId: 'tenant-1',
+      pacienteId: 'paciente-1',
       status: 'agendada',
       inicioEm: new Date('2030-01-01T12:00:00Z'),
       notificacoes: { lembrete24h: { status: 'processado' } },
@@ -373,29 +386,45 @@ describe('ServicoWebhookWhatsapp', () => {
       ])
     ).resolves.toEqual({ criadas: 1, ignoradas: 0 });
 
-    expect(repositorioConsultas.findOne).toHaveBeenCalledWith({ where: { id: 'consulta-1', tenantId: 'tenant-1' } });
-    expect(repositorioConsultas.save).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: 'consulta-1',
-        notificacoes: expect.objectContaining({
-          confirmacaoPaciente: expect.objectContaining({
-            status: 'confirmada',
-            origem: 'whatsapp',
-            texto: 'Confirmo'
-          })
+    const escopo = { id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1' };
+    expect(repositorioConsultas.findOne).toHaveBeenCalledWith({ where: escopo, lock: { mode: 'for_no_key_update' } });
+    expect(repositorioConsultas.update).toHaveBeenCalledWith(escopo, {
+      notificacoes: expect.objectContaining({
+        confirmacaoPaciente: expect.objectContaining({
+          status: 'confirmada',
+          origem: 'whatsapp',
+          texto: 'Confirmo'
         })
-      })
-    );
+      }),
+      payload: expect.objectContaining({ automacoes: expect.any(Array) })
+    });
+  });
+
+  it('registra a resposta quando a consulta não pertence à ficha do envio anterior', async () => {
+    const { servico, repositorioMensagens, repositorioConsultas, notificacoesGravadas } = criarServico(undefined, {
+      consulta: { id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'outra-ficha', status: 'agendada',
+        inicioEm: new Date('2030-01-01T12:00:00Z'), notificacoes: {}, payload: {} },
+      mensagensRecentes: [{ pacienteId: 'paciente-1', payload: { destino: '5511999999999', consultaId: 'consulta-1' } }]
+    });
+    await expect(servico.registrarMensagensRecebidas([
+      { phoneNumberId: 'phone-1', mensagem: { id: 'recebida-dissociada', from: '5511999999999', timestamp: '1780000002', text: { body: 'Confirmo' } } }
+    ])).resolves.toEqual({ criadas: 1, ignoradas: 0 });
+    expect(repositorioMensagens.save).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: 'paciente-1', status: 'recebido' }));
+    expect(notificacoesGravadas).toContainEqual(expect.objectContaining({ pacienteId: 'paciente-1' }));
+    expect(repositorioConsultas.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1' }
+    }));
+    expect(repositorioConsultas.update).not.toHaveBeenCalled();
   });
 
   it('nao confirma uma consulta remarcada por resposta a follow-up do horario antigo', async () => {
     const { servico, repositorioConsultas } = criarServico(undefined, {
       contatoPaciente: '5511888888888',
-      consulta: { id: 'consulta-1', tenantId: 'tenant-1', status: 'reagendada', inicioEm: new Date('2030-01-02T12:00:00Z'), notificacoes: {}, payload: {} },
+      consulta: { id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'reagendada', inicioEm: new Date('2030-01-02T12:00:00Z'), notificacoes: {}, payload: {} },
       mensagensRecentes: [{ pacienteId: 'paciente-1', payload: { destino: '5511999999999', consultaId: 'consulta-1', consultaInicioEm: '2030-01-01T12:00:00.000Z', evento: 'agenda.consulta.followup' } }]
     });
     await servico.registrarMensagensRecebidas([{ phoneNumberId: 'phone-1', mensagem: { id: 'wamid-in-antigo', from: '5511999999999', timestamp: '1780000002', type: 'text', text: { body: 'Confirmo' } } }]);
-    expect(repositorioConsultas.save).not.toHaveBeenCalled();
+    expect(repositorioConsultas.update).not.toHaveBeenCalled();
   });
 
   // CV-04 fatia 1 (decisão do proprietário, 2026-12-17): mensagem recebida que só casaria com ficha em
@@ -419,17 +448,64 @@ describe('ServicoWebhookWhatsapp', () => {
       });
       await servico.registrarMensagensRecebidas(recebida('wamid-cv04-envio', 'Confirmo'));
       expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: undefined }));
-      expect(repositorioConsultas.save).not.toHaveBeenCalled();
+      expect(repositorioConsultas.update).not.toHaveBeenCalled();
     });
 
     it('a ficha associada é relida com lock compartilhado antes de gravar', async () => {
       const { servico, repositorioPacientes, repositorioMensagens } = criarServico();
       await servico.registrarMensagensRecebidas(recebida('wamid-cv04-lock'));
-      expect(repositorioPacientes.findOne).toHaveBeenCalledWith(expect.objectContaining({
-        where: { id: 'paciente-1', tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_read' }
+      expect(repositorioPacientes.find).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        where: { id: In(['paciente-1']), tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_read' }
       }));
-      expect(repositorioPacientes.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioMensagens.save.mock.invocationCallOrder[0]);
+      expect(repositorioPacientes.find.mock.invocationCallOrder[1]).toBeLessThan(repositorioMensagens.save.mock.invocationCallOrder[0]);
       expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: 'paciente-1' }));
+    });
+
+    it.each([
+      { alteracao: 'telefone', contato: '5511888888888', status: 'ACTIVE' },
+      { alteracao: 'estado', contato: '5511999999999', status: 'DELETION_PENDING' }
+    ])('tenta a próxima ficha compatível quando muda $alteracao da primeira', async ({ contato, status }) => {
+      const ficha = (id: string, telefone: string, statusCicloVida = 'ACTIVE') => ({
+        id, contatoCriptografado: Buffer.from(telefone), statusCicloVida
+      });
+      const seguinte = ficha('paciente-1', '5511999999999');
+      const { servico, repositorioPacientes, repositorioMensagens } = criarServico(undefined, {
+        fichasAntesDaTrava: [ficha('paciente-2', '5511999999999'), seguinte],
+        fichasSobTrava: [seguinte, ficha('paciente-2', contato, status)]
+      });
+      await servico.registrarMensagensRecebidas(recebida('wamid-cv04-seguinte'));
+      expect(repositorioPacientes.find).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        order: { id: 'ASC' }, lock: { mode: 'pessimistic_read' }
+      }));
+      expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: 'paciente-1' }));
+    });
+
+    it('usa o envio anterior apto quando o contato direto já não corresponde', async () => {
+      const primeira = { id: 'paciente-2', contatoCriptografado: Buffer.from('5511999999999'), statusCicloVida: 'ACTIVE' };
+      const outra = { id: 'paciente-1', contatoCriptografado: Buffer.from('5511777777777'), statusCicloVida: 'RETENTION_HELD' };
+      const { servico, repositorioMensagens } = criarServico(undefined, {
+        fichasAntesDaTrava: [primeira, outra],
+        fichasSobTrava: [outra, { ...primeira, contatoCriptografado: Buffer.from('5511888888888') }],
+        mensagensRecentes: [{ pacienteId: 'paciente-1', payload: { destino: '5511999999999' } }]
+      });
+      await servico.registrarMensagensRecebidas(recebida('wamid-cv04-envio-valido'));
+      expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: 'paciente-1' }));
+    });
+
+    it.each([{ status: 'pendente' }, { canalId: 'canal-email' }])('ignora antecedente inelegível %o', async (atributos) => {
+      const fichaEliminada = { id: 'ficha-excluida', contatoCriptografado: Buffer.from('5511999999999'), statusCicloVida: 'DELETED' };
+      const outraFicha = { id: 'paciente-1', contatoCriptografado: Buffer.from('5511777777777'), statusCicloVida: 'ACTIVE' };
+      const { servico, repositorioMensagens, repositorioConsultas } = criarServico(undefined, {
+        fichasAntesDaTrava: [fichaEliminada, outraFicha],
+        fichasSobTrava: [outraFicha],
+        mensagensRecentes: [{ pacienteId: 'paciente-1', payload: { destino: '5511999999999', consultaId: 'consulta-1' }, ...atributos }]
+      });
+      await servico.registrarMensagensRecebidas(recebida('wamid-cv04-sem-envio', 'Confirmo'));
+      expect(repositorioMensagens.find).toHaveBeenCalledWith(expect.objectContaining({
+        where: { tenantId: 'tenant-1', status: 'enviado', canalId: 'canal-whatsapp' }, take: 200
+      }));
+      expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: undefined, status: 'recebido' }));
+      expect(repositorioConsultas.findOne).not.toHaveBeenCalled();
     });
   });
 

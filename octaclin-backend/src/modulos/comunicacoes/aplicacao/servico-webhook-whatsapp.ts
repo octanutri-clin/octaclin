@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
@@ -212,17 +212,11 @@ export class ServicoWebhookWhatsapp {
       .getOne();
     if (existente) return false;
 
-    const envioAnterior = await this.encontrarEnvioAnteriorWhatsapp(repositorioMensagens, tenantId, entrada.mensagem.from);
-    const candidato =
-      (await this.encontrarPacientePorContato(repositorioPacientes, tenantId, entrada.mensagem.from)) ??
-      envioAnterior?.pacienteId;
-    // CV-04 fatia 1 (decisão do proprietário, 2026-12-17): mensagem que só casaria com ficha em eliminação ou
-    // eliminada fica sem paciente. A ficha é relida em FOR SHARE, serializada com a eliminação (FOR UPDATE).
-    const pacienteId = candidato && (await this.fichaAceitaMensagem(repositorioPacientes, tenantId, candidato)) ? candidato : undefined;
-    const envioAnteriorAceito = envioAnterior?.pacienteId && (envioAnterior.pacienteId === pacienteId
-      || (await this.fichaAceitaMensagem(repositorioPacientes, tenantId, envioAnterior.pacienteId)))
-      ? envioAnterior
-      : undefined;
+    const remetente = this.normalizarTelefone(entrada.mensagem.from);
+    const envioAnterior = await this.encontrarEnvioAnteriorWhatsapp(repositorioMensagens, tenantId, canal.id, remetente);
+    const { pacienteId, envioAnteriorAceito } = await this.resolverFichasDaMensagem(
+      repositorioPacientes, tenantId, remetente, envioAnterior
+    );
     const criadaEm = this.converterTimestampMeta(entrada.mensagem.timestamp) ?? new Date();
 
     const recebida = repositorioMensagens.create({
@@ -259,55 +253,57 @@ export class ServicoWebhookWhatsapp {
     return true;
   }
 
-  private async encontrarPacientePorContato(
+  private async resolverFichasDaMensagem(
     repositorioPacientes: Repository<PacienteOrm>,
     tenantId: string,
-    remetente: string
-  ): Promise<string | undefined> {
-    const remetenteNormalizado = this.normalizarTelefone(remetente);
-    if (!remetenteNormalizado) return undefined;
-
-    const pacientes = await repositorioPacientes.find({ where: { tenantId } });
-    const paciente = pacientes.find((item) => {
-      if (!item.contatoCriptografado || !fichaAceitaEscrita(item.statusCicloVida)) return false;
-
-      try {
-        return this.normalizarTelefone(this.criptografia.descriptografar(item.contatoCriptografado)) === remetenteNormalizado;
-      } catch {
-        return false;
-      }
+    remetente: string,
+    envioAnterior?: MensagemNotificacaoOrm
+  ): Promise<{ pacienteId?: string; envioAnteriorAceito?: MensagemNotificacaoOrm }> {
+    if (!remetente) return {};
+    const fichas = await repositorioPacientes.find({
+      select: { id: true, statusCicloVida: true, contatoCriptografado: true }, where: { tenantId }
     });
+    const candidatas = fichas
+      .filter((ficha) => fichaAceitaEscrita(ficha.statusCicloVida) && this.contatoCorresponde(ficha, remetente))
+      .map(({ id }) => id);
+    const ids = new Set(candidatas);
+    if (envioAnterior?.pacienteId) ids.add(envioAnterior.pacienteId);
+    if (!ids.size) return {};
 
-    return paciente?.id;
-  }
-
-  private async fichaAceitaMensagem(repositorioPacientes: Repository<PacienteOrm>, tenantId: string, pacienteId: string): Promise<boolean> {
-    const ficha = await repositorioPacientes.findOne({
-      select: { id: true, statusCicloVida: true },
-      where: { id: pacienteId, tenantId },
+    // A ordem das travas acompanha a associação manual. Só a releitura prova o estado e o telefone atuais.
+    const fichasTravadas = await repositorioPacientes.find({
+      select: { id: true, statusCicloVida: true, contatoCriptografado: true },
+      where: { id: In([...ids]), tenantId },
+      order: { id: 'ASC' },
       lock: { mode: 'pessimistic_read' }
     });
-    return fichaAceitaEscrita(ficha?.statusCicloVida);
+    const aptas = new Map(fichasTravadas
+      .filter((ficha) => fichaAceitaEscrita(ficha.statusCicloVida))
+      .map((ficha) => [ficha.id, ficha]));
+    const pacientePorContato = candidatas.find((id) => this.contatoCorresponde(aptas.get(id), remetente));
+    const envioAnteriorAceito = envioAnterior?.pacienteId && aptas.has(envioAnterior.pacienteId) ? envioAnterior : undefined;
+    return { pacienteId: pacientePorContato ?? envioAnteriorAceito?.pacienteId, envioAnteriorAceito };
   }
 
-  private async encontrarPacientePorEnvioAnterior(
-    repositorioMensagens: Repository<MensagemNotificacaoOrm>,
-    tenantId: string,
-    remetente: string
-  ): Promise<string | undefined> {
-    return (await this.encontrarEnvioAnteriorWhatsapp(repositorioMensagens, tenantId, remetente))?.pacienteId;
+  private contatoCorresponde(ficha: PacienteOrm | undefined, remetente: string): boolean {
+    if (!ficha?.contatoCriptografado) return false;
+    try {
+      return this.normalizarTelefone(this.criptografia.descriptografar(ficha.contatoCriptografado)) === remetente;
+    } catch {
+      return false;
+    }
   }
 
   private async encontrarEnvioAnteriorWhatsapp(
     repositorioMensagens: Repository<MensagemNotificacaoOrm>,
     tenantId: string,
+    canalId: string,
     remetente: string
   ): Promise<MensagemNotificacaoOrm | undefined> {
-    const remetenteNormalizado = this.normalizarTelefone(remetente);
-    if (!remetenteNormalizado) return undefined;
+    if (!remetente) return undefined;
 
     const mensagensRecentes = await repositorioMensagens.find({
-      where: { tenantId },
+      where: { tenantId, canalId, status: 'enviado' },
       order: { criadoEm: 'DESC' },
       take: 200
     });
@@ -316,7 +312,7 @@ export class ServicoWebhookWhatsapp {
       if (!mensagem.pacienteId) return false;
       if (mensagem.payload.direcao === 'recebida') return false;
 
-      return this.normalizarTelefone(String(mensagem.payload.destino ?? '')) === remetenteNormalizado;
+      return this.normalizarTelefone(String(mensagem.payload.destino ?? '')) === remetente;
     });
 
     return mensagemAnterior;
@@ -330,17 +326,20 @@ export class ServicoWebhookWhatsapp {
     confirmadaEm: Date
   ) {
     const texto = entrada.mensagem.text?.body?.trim();
-    if (!texto || !this.textoConfirmaConsulta(texto)) return;
+    if (!envioAnterior?.pacienteId || !texto || !this.textoConfirmaConsulta(texto)) return;
 
-    const consultaId = envioAnterior?.payload.consultaId;
+    const consultaId = envioAnterior.payload.consultaId;
     if (typeof consultaId !== 'string' || !consultaId) return;
 
-    const consulta = await repositorioConsultas.findOne({ where: { id: consultaId, tenantId } });
+    const escopo = { id: consultaId, tenantId, pacienteId: envioAnterior.pacienteId };
+    const consulta = await repositorioConsultas.findOne({
+      where: escopo, lock: { mode: 'for_no_key_update' }
+    });
     if (!consulta) return;
     if (!['agendada', 'reagendada'].includes(consulta.status) || consulta.inicioEm <= confirmadaEm) return;
-    if (typeof envioAnterior?.payload.consultaInicioEm === 'string' && consulta.inicioEm.toISOString() !== envioAnterior.payload.consultaInicioEm) return;
+    if (typeof envioAnterior.payload.consultaInicioEm === 'string' && consulta.inicioEm.toISOString() !== envioAnterior.payload.consultaInicioEm) return;
 
-    consulta.notificacoes = {
+    const notificacoes = {
       ...(consulta.notificacoes ?? {}),
       confirmacaoPaciente: {
         status: 'confirmada',
@@ -350,7 +349,7 @@ export class ServicoWebhookWhatsapp {
         confirmadaEm: confirmadaEm.toISOString()
       }
     };
-    consulta.payload = {
+    const payload = {
       ...(consulta.payload ?? {}),
       automacoes: [
         ...(Array.isArray(consulta.payload?.automacoes) ? consulta.payload.automacoes : []),
@@ -362,7 +361,7 @@ export class ServicoWebhookWhatsapp {
         }
       ]
     };
-    await repositorioConsultas.save(consulta);
+    await repositorioConsultas.update(escopo, { notificacoes, payload } as Parameters<Repository<AgendaConsultaOrm>['update']>[1]);
   }
 
   private limparObjeto(objeto: Record<string, unknown>): Record<string, unknown> {
