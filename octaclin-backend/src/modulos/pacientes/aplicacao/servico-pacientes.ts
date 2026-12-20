@@ -478,19 +478,14 @@ export class ServicoPacientes {
   }
 
   /**
-   * Solicitacao de eliminacao de dados (LGPD), distinta de `arquivar`:
-   * arquivar encerra o acompanhamento sem tocar retencao; isto decide se o
-   * dado pode ser eliminado agora ou precisa ficar retido pelo prazo do
-   * prontuario. Nunca e a mesma operacao que "excluir conta de acesso"
-   * (`desativarContaAcesso`) -- uma nao implica a outra.
+   * Decide se os dados da ficha podem ser eliminados ou precisam ficar
+   * guardados pelo prazo do prontuário. Nos dois casos, revoga as representações
+   * da ficha e encerra o acesso da conta Patient vinculada, quando houver.
    *
-   * Com registro assistencial dentro dos 20 anos: fica `RETENTION_HELD`,
-   * preservado, nada e apagado ou reescrito. Sem registro assistencial
-   * (ou fora do prazo de guarda): elimina de verdade agora -- sobrescreve o
-   * identificador criptografado por um marcador de eliminacao (a coluna
-   * continua NOT NULL por desenho, o conteudo original nunca mais existe),
-   * limpa contato e hashes de busca, e grava um tombstone para o restore de
-   * backup nao trazer o dado de volta.
+   * `RETENTION_HELD` preserva o conteúdo da ficha e as credenciais da conta
+   * desativada. Quando o prazo de guarda permite `DELETED`, substitui os
+   * identificadores e as credenciais da conta, limpa os campos da ficha e
+   * grava o tombstone para reaplicar a eliminação após um restore.
    */
   async solicitarEliminacaoDadosLgpd(
     tenantId: string,
@@ -502,12 +497,14 @@ export class ServicoPacientes {
       const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const repositorio = gerenciador.getRepository(PacienteOrm);
       const where = { id: pacienteId, tenantId, ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) };
-      // O portal trava conta → ficha. Descubra o vínculo e confirme-o sob lock antes de aplicar qualquer efeito.
+      // O portal trava conta → ficha. Trave apenas a conta Patient e confirme o vínculo sob lock na ficha.
       const vinculoInicial = await repositorio.findOne({ where, select: { id: true, usuarioId: true } });
       if (!vinculoInicial) throw new NotFoundException('Paciente nao encontrado.');
       const conta = vinculoInicial.usuarioId
         ? await gerenciador.getRepository(UsuarioOrm).findOne({
-          where: { id: vinculoInicial.usuarioId, tenantId }, select: { id: true }, lock: { mode: 'for_no_key_update' }
+          where: { id: vinculoInicial.usuarioId, tenantId, role: 'Patient' },
+          select: { id: true },
+          lock: { mode: 'for_no_key_update' }
         })
         : null;
       const paciente = await repositorio.findOne({ where, lock: { mode: 'pessimistic_write' } });

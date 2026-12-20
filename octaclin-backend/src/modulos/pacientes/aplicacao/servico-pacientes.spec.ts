@@ -3655,6 +3655,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     paciente: Record<string, unknown> | null;
     ultimoRegistroClinico?: string;
     contaAtualizada?: number;
+    papelConta?: UsuarioOrm['role'];
     profissionalId?: string;
   }) {
     const paciente = opcoes.paciente ? { ...opcoes.paciente } : null;
@@ -3677,8 +3678,10 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     };
     // R4-717-01: por padrão a conta vinculada é Patient e a atualização atinge 1 linha.
     const contasAtualizadas = opcoes.contaAtualizada ?? 1;
+    const papelConta = opcoes.papelConta ?? 'Patient';
     const repositorioUsuario = {
-      findOne: jest.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })),
+      findOne: jest.fn(async ({ where }: { where: { id: string; role?: UsuarioOrm['role'] } }) =>
+        !where.role || where.role === papelConta ? { id: where.id } : null),
       update: jest.fn(async () => ({ affected: contasAtualizadas }))
     };
     const repositorioRefreshToken = { update: jest.fn(async () => undefined) };
@@ -3937,7 +3940,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
 
       expect(repositorioPaciente.findOne).toHaveBeenNthCalledWith(1, { where, select: { id: true, usuarioId: true } });
       expect(repositorioUsuario.findOne).toHaveBeenCalledWith({
-        where: { id: 'usuario-paciente-1', tenantId: 'tenant-1' }, select: { id: true }, lock: { mode: 'for_no_key_update' }
+        where: { id: 'usuario-paciente-1', tenantId: 'tenant-1', role: 'Patient' }, select: { id: true }, lock: { mode: 'for_no_key_update' }
       });
       expect(repositorioPaciente.findOne).toHaveBeenNthCalledWith(2, { where, lock: { mode: 'pessimistic_write' } });
       expect(repositorioPaciente.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioUsuario.findOne.mock.invocationCallOrder[0]);
@@ -3960,7 +3963,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     });
 
     it.each([['DELETED', undefined], ['RETENTION_HELD', new Date().toISOString()]])(
-      'R4-717-01: %s com ficha ligada a conta que não é Patient não revoga tokens, sessões nem representações da conta',
+      'R4-717-01: %s preserva os acessos da conta quando a atualização não confirma o alvo',
       async (status, ultimoRegistroClinico) => {
         const { servico, repositorioRefreshToken, repositorioSessao } = montarServicoLgpd({
           paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', usuarioId: 'usuario-equipe-1' },
@@ -3981,6 +3984,24 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
           representantes.mockRestore();
         }
       });
+
+    it.each([
+      { status: 'DELETED', papelConta: 'Client' },
+      { status: 'RETENTION_HELD', papelConta: 'SuperAdmin', ultimoRegistroClinico: new Date().toISOString() }
+    ] as const)('$status preserva conta $papelConta vinculada por engano', async (cenario) => {
+      const { servico, gerenciador, repositorioPaciente, repositorioUsuario } = montarServicoLgpd({
+        ...cenario, paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', usuarioId: 'usuario-equipe-1' }
+      });
+
+      await expect(servico.solicitarEliminacaoDadosLgpd('tenant-1', 'paciente-1', usuarioColaborador))
+        .resolves.toMatchObject({ status: cenario.status });
+      expect(repositorioPaciente.save).toHaveBeenCalledWith(expect.objectContaining({ statusCicloVida: cenario.status }));
+      expect(repositorioUsuario.findOne).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: 'usuario-equipe-1', tenantId: 'tenant-1', role: 'Patient' }
+      }));
+      expect(repositorioUsuario.update).not.toHaveBeenCalled();
+      expect(contaEliminada(gerenciador)).toHaveLength(0);
+    });
 
     it('ficha já DELETED não chega a tocar a conta', async () => {
       const { servico, gerenciador, repositorioUsuario } = montarServicoLgpd({

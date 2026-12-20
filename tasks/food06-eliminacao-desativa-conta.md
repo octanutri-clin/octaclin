@@ -24,7 +24,7 @@ lacunas factuais).
 ## Comportamento
 
 A eliminação usa uma única transação. Adquire a trava consultiva existente, lê o vínculo no escopo autorizado e trava
-a conta vinculada com `FOR NO KEY UPDATE` antes da ficha, na mesma ordem do portal. A trava permite o `FOR KEY SHARE`
+a conta `Patient` vinculada com `FOR NO KEY UPDATE` antes da ficha, na mesma ordem do portal. A trava permite o `FOR KEY SHARE`
 da chave estrangeira de autoria de uma conversa em andamento. A releitura da ficha sob `FOR UPDATE` revalida o
 escopo e o vínculo. Se o vínculo mudou durante a espera, o serviço retorna 409 e a eliminação pode ser solicitada
 novamente.
@@ -81,7 +81,7 @@ novamente.
 
 - **Código:** reverter a PR volta ao comportamento anterior para as eliminações futuras.
 - **Schema:** aplicar a migration 1091 fora de banda com a role owner, conforme o procedimento de migrations do
-  [runbook de produção](../RUNBOOK_PRODUCAO.md), antes de ativar o código. O `down()` restaura o CHECK anterior com um
+  [runbook de produção](../RUNBOOK_PRODUCAO.md), antes do merge. O `down()` restaura o CHECK anterior com um
   único `ALTER TABLE`. Se já houver uma sessão com `acesso_alterado`, o PostgreSQL recusa o rollback e mantém a
   restrição ampliada e o histórico. Nesse caso, revertam somente o código. A substituição da restrição exige lock
   exclusivo na tabela de sessões enquanto o PostgreSQL valida o CHECK.
