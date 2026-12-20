@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, EntityManager, In, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, LessThan, Repository } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
@@ -212,12 +212,21 @@ export class ServicoWebhookWhatsapp {
       .getOne();
     if (existente) return false;
 
+    const instanteMeta = this.converterTimestampMeta(entrada.mensagem.timestamp);
+    const criadaEm = instanteMeta ?? new Date();
+    // O timestamp da Meta só identifica o segundo. Sem ele, use o instante local com precisão de ms.
+    const limiteEnvio = new Date(instanteMeta
+      ? (Math.floor(instanteMeta.getTime() / 1_000) + 1) * 1_000
+      : criadaEm.getTime() + 1);
     const remetente = this.normalizarTelefone(entrada.mensagem.from);
-    const envioAnterior = await this.encontrarEnvioAnteriorWhatsapp(repositorioMensagens, tenantId, canal.id, remetente);
-    const { pacienteId, envioAnteriorAceito } = await this.resolverFichasDaMensagem(
+    const envioAnterior = await this.encontrarEnvioAnteriorWhatsapp(repositorioMensagens, tenantId, canal.id, remetente, limiteEnvio);
+    const { pacientePorContato, envioAnteriorApto } = await this.resolverFichasDaMensagem(
       repositorioPacientes, tenantId, remetente, envioAnterior
     );
-    const criadaEm = this.converterTimestampMeta(entrada.mensagem.timestamp) ?? new Date();
+    const relerEnvio = (envio?: MensagemNotificacaoOrm) =>
+      this.relerEnvioAnterior(repositorioMensagens, tenantId, remetente, limiteEnvio, envio);
+    const envioAnteriorAtual = await relerEnvio(envioAnteriorApto);
+    const pacienteId = pacientePorContato ?? envioAnteriorAtual?.pacienteId;
 
     const recebida = repositorioMensagens.create({
       tenantId,
@@ -248,7 +257,7 @@ export class ServicoWebhookWhatsapp {
       recursoId: recebida.id,
       pacienteId
     });
-    await this.registrarConfirmacaoConsulta(repositorioConsultas, tenantId, entrada, envioAnteriorAceito, criadaEm);
+    await this.registrarConfirmacaoConsulta(repositorioConsultas, tenantId, entrada, envioAnteriorAtual, criadaEm, relerEnvio);
 
     return true;
   }
@@ -258,7 +267,7 @@ export class ServicoWebhookWhatsapp {
     tenantId: string,
     remetente: string,
     envioAnterior?: MensagemNotificacaoOrm
-  ): Promise<{ pacienteId?: string; envioAnteriorAceito?: MensagemNotificacaoOrm }> {
+  ): Promise<{ pacientePorContato?: string; envioAnteriorApto?: MensagemNotificacaoOrm }> {
     if (!remetente) return {};
     const fichas = await repositorioPacientes.find({
       select: { id: true, statusCicloVida: true, contatoCriptografado: true }, where: { tenantId }
@@ -281,8 +290,8 @@ export class ServicoWebhookWhatsapp {
       .filter((ficha) => fichaAceitaEscrita(ficha.statusCicloVida))
       .map((ficha) => [ficha.id, ficha]));
     const pacientePorContato = candidatas.find((id) => this.contatoCorresponde(aptas.get(id), remetente));
-    const envioAnteriorAceito = envioAnterior?.pacienteId && aptas.has(envioAnterior.pacienteId) ? envioAnterior : undefined;
-    return { pacienteId: pacientePorContato ?? envioAnteriorAceito?.pacienteId, envioAnteriorAceito };
+    const envioAnteriorApto = envioAnterior?.pacienteId && aptas.has(envioAnterior.pacienteId) ? envioAnterior : undefined;
+    return { pacientePorContato, envioAnteriorApto };
   }
 
   private contatoCorresponde(ficha: PacienteOrm | undefined, remetente: string): boolean {
@@ -298,24 +307,42 @@ export class ServicoWebhookWhatsapp {
     repositorioMensagens: Repository<MensagemNotificacaoOrm>,
     tenantId: string,
     canalId: string,
-    remetente: string
+    remetente: string,
+    limiteEnvio: Date
   ): Promise<MensagemNotificacaoOrm | undefined> {
     if (!remetente) return undefined;
 
     const mensagensRecentes = await repositorioMensagens.find({
-      where: { tenantId, canalId, status: 'enviado' },
-      order: { criadoEm: 'DESC' },
+      where: { tenantId, canalId, status: 'enviado', enviadoEm: LessThan(limiteEnvio) },
+      order: { enviadoEm: 'DESC', id: 'DESC' },
       take: 200
     });
 
-    const mensagemAnterior = mensagensRecentes.find((mensagem) => {
-      if (!mensagem.pacienteId) return false;
-      if (mensagem.payload.direcao === 'recebida') return false;
+    return mensagensRecentes.find((mensagem) => this.envioCorresponde(mensagem, remetente));
+  }
 
-      return this.normalizarTelefone(String(mensagem.payload.destino ?? '')) === remetente;
+  private async relerEnvioAnterior(
+    repositorioMensagens: Repository<MensagemNotificacaoOrm>,
+    tenantId: string,
+    remetente: string,
+    limiteEnvio: Date,
+    envio?: MensagemNotificacaoOrm
+  ): Promise<MensagemNotificacaoOrm | undefined> {
+    if (!envio?.pacienteId || !envio.canalId) return undefined;
+    // A associação manual pode trocar o vínculo da mensagem com a ficha de origem sob FOR SHARE.
+    // Leia a versão confirmada sem travar a mensagem após a consulta, pois há escritor na ordem inversa.
+    const atual = await repositorioMensagens.findOne({
+      where: {
+        id: envio.id, tenantId, pacienteId: envio.pacienteId, canalId: envio.canalId,
+        status: 'enviado', enviadoEm: LessThan(limiteEnvio)
+      }
     });
+    return atual && this.envioCorresponde(atual, remetente) ? atual : undefined;
+  }
 
-    return mensagemAnterior;
+  private envioCorresponde(mensagem: MensagemNotificacaoOrm, remetente: string): boolean {
+    return Boolean(mensagem.pacienteId) && mensagem.payload.direcao !== 'recebida'
+      && this.normalizarTelefone(String(mensagem.payload.destino ?? '')) === remetente;
   }
 
   private async registrarConfirmacaoConsulta(
@@ -323,7 +350,8 @@ export class ServicoWebhookWhatsapp {
     tenantId: string,
     entrada: MensagemRecebidaWebhookWhatsapp,
     envioAnterior: MensagemNotificacaoOrm | undefined,
-    confirmadaEm: Date
+    confirmadaEm: Date,
+    relerEnvio: (envio: MensagemNotificacaoOrm) => Promise<MensagemNotificacaoOrm | undefined>
   ) {
     const texto = entrada.mensagem.text?.body?.trim();
     if (!envioAnterior?.pacienteId || !texto || !this.textoConfirmaConsulta(texto)) return;
@@ -337,7 +365,10 @@ export class ServicoWebhookWhatsapp {
     });
     if (!consulta) return;
     if (!['agendada', 'reagendada'].includes(consulta.status) || consulta.inicioEm <= confirmadaEm) return;
-    if (typeof envioAnterior.payload.consultaInicioEm === 'string' && consulta.inicioEm.toISOString() !== envioAnterior.payload.consultaInicioEm) return;
+    const vigente = await relerEnvio(envioAnterior);
+    if (!vigente || vigente.payload.consultaId !== consultaId) return;
+    const inicioInformado = vigente.payload.consultaInicioEm;
+    if (typeof inicioInformado === 'string' && consulta.inicioEm.toISOString() !== inicioInformado) return;
 
     const notificacoes = {
       ...(consulta.notificacoes ?? {}),
@@ -378,8 +409,8 @@ export class ServicoWebhookWhatsapp {
   private converterTimestampMeta(timestamp?: string): Date | undefined {
     if (!timestamp) return undefined;
     const segundos = Number(timestamp);
-    if (!Number.isFinite(segundos)) return undefined;
-    return new Date(segundos * 1000);
+    const valor = new Date(segundos * 1000);
+    return Number.isFinite(valor.getTime()) ? valor : undefined;
   }
 
   private normalizarTelefone(valor?: string): string {

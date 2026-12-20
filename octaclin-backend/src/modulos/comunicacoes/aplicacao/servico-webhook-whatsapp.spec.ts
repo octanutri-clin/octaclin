@@ -5,17 +5,22 @@ import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
-import { In } from 'typeorm';
+import { FindOperator, In, LessThan } from 'typeorm';
 
 describe('ServicoWebhookWhatsapp', () => {
   type FichaTeste = { id: string; contatoCriptografado: Buffer; statusCicloVida: string };
+  type EnvioTeste = {
+    pacienteId?: string; canalId?: string; status?: string; enviadoEm?: Date; payload: Record<string, unknown>;
+  };
+  type CriterioEnvio = { id?: string; pacienteId?: string; status?: string; canalId?: string; enviadoEm?: FindOperator<Date> };
 
   function criarServico(
     mensagem?: Record<string, unknown>,
     opcoes?: {
       mensagemExistente?: boolean;
       contatoPaciente?: string;
-      mensagensRecentes?: Array<{ pacienteId?: string; canalId?: string; status?: string; payload: Record<string, unknown> }>;
+      mensagensRecentes?: EnvioTeste[];
+      antecedentesRelidos?: Array<Partial<EnvioTeste> | null>;
       consulta?: Record<string, unknown>;
       statusFicha?: string;
       fichasAntesDaTrava?: FichaTeste[];
@@ -42,17 +47,28 @@ describe('ServicoWebhookWhatsapp', () => {
     // com o cancelamento feito pelo worker entre a leitura e a gravação.
     const linhaBanco = { status: entidadeMensagem?.status, erro: entidadeMensagem?.erro as string | undefined };
 
+    const envios = (opcoes?.mensagensRecentes ?? []).map((registro, ordem) => ({
+      id: `saida-${ordem}`, canalId: 'canal-whatsapp', status: 'enviado', enviadoEm: new Date(0), ...registro
+    }));
+    const segueEscopo = (envio: EnvioTeste & { id: string }, where: CriterioEnvio) =>
+      (!where.id || where.id === envio.id) && (!where.pacienteId || where.pacienteId === envio.pacienteId)
+      && (!where.status || where.status === envio.status) && (!where.canalId || where.canalId === envio.canalId)
+      && (!where.enviadoEm || Boolean(envio.enviadoEm && envio.enviadoEm < where.enviadoEm.value));
+    const releituras = (opcoes?.antecedentesRelidos ?? [])[Symbol.iterator]();
     const repositorioMensagens = {
       createQueryBuilder: jest.fn(() => ({
         where: jest.fn(() => ({
           getOne: jest.fn(async () => (opcoes?.mensagemExistente ? { id: 'mensagem-existente' } : entidadeMensagem))
         }))
       })),
-      find: jest.fn(async (leitura?: { where: { status?: string; canalId?: string } }) =>
-        (opcoes?.mensagensRecentes ?? [])
-          .map((registro) => ({ canalId: 'canal-whatsapp', status: 'enviado', ...registro }))
-          .filter((registro) => (!leitura?.where.status || leitura.where.status === registro.status)
-            && (!leitura?.where.canalId || leitura.where.canalId === registro.canalId))),
+      find: jest.fn(async ({ where }: { where: CriterioEnvio }) => envios.filter((envio) => segueEscopo(envio, where))),
+      findOne: jest.fn(async ({ where }: { where: CriterioEnvio }) => {
+        const anterior = envios.find((envio) => envio.id === where.id);
+        const atualizacao = releituras.next().value;
+        if (!anterior || atualizacao === null) return null;
+        const atual = { ...anterior, ...atualizacao };
+        return segueEscopo(atual, where) ? atual : null;
+      }),
       create: jest.fn((registro) => registro),
       save: jest.fn(async (registro) => registro),
       update: jest.fn(async (criterio: { status?: string }, valores: { status?: string; erro?: string }) => {
@@ -492,7 +508,10 @@ describe('ServicoWebhookWhatsapp', () => {
       expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: 'paciente-1' }));
     });
 
-    it.each([{ status: 'pendente' }, { canalId: 'canal-email' }])('ignora antecedente inelegível %o', async (atributos) => {
+    it.each([
+      { status: 'pendente' }, { canalId: 'canal-email' }, { enviadoEm: new Date(1_780_000_004_000) },
+      { enviadoEm: undefined }
+    ])('ignora antecedente inelegível %o', async (atributos) => {
       const fichaEliminada = { id: 'ficha-excluida', contatoCriptografado: Buffer.from('5511999999999'), statusCicloVida: 'DELETED' };
       const outraFicha = { id: 'paciente-1', contatoCriptografado: Buffer.from('5511777777777'), statusCicloVida: 'ACTIVE' };
       const { servico, repositorioMensagens, repositorioConsultas } = criarServico(undefined, {
@@ -502,10 +521,52 @@ describe('ServicoWebhookWhatsapp', () => {
       });
       await servico.registrarMensagensRecebidas(recebida('wamid-cv04-sem-envio', 'Confirmo'));
       expect(repositorioMensagens.find).toHaveBeenCalledWith(expect.objectContaining({
-        where: { tenantId: 'tenant-1', status: 'enviado', canalId: 'canal-whatsapp' }, take: 200
+        where: {
+          tenantId: 'tenant-1', status: 'enviado', canalId: 'canal-whatsapp',
+          enviadoEm: LessThan(new Date(1_780_000_004_000))
+        },
+        order: { enviadoEm: 'DESC', id: 'DESC' },
+        take: 200
       }));
       expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: undefined, status: 'recebido' }));
       expect(repositorioConsultas.findOne).not.toHaveBeenCalled();
+    });
+
+    it('aceita envio do mesmo segundo do carimbo Meta no fallback', async () => {
+      const { servico, repositorioMensagens } = criarServico(undefined, {
+        contatoPaciente: '5511888888888',
+        mensagensRecentes: [{ pacienteId: 'paciente-1', enviadoEm: new Date(1_780_000_003_999), payload: { destino: '5511999999999' } }]
+      });
+      await servico.registrarMensagensRecebidas(recebida('wamid-antigo-segundo'));
+      expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({ pacienteId: 'paciente-1' }));
+    });
+
+    it.each([false, true])('revalida o antecedente sem perder o recebimento (mudou após travar a consulta: %s)', async (mudouDepoisDaConsulta) => {
+      const envio = { pacienteId: 'paciente-1', payload: { destino: '5511999999999', consultaId: 'consulta-1' } };
+      const { servico, repositorioMensagens, repositorioPacientes, repositorioConsultas } = criarServico(undefined, {
+        contatoPaciente: '5511888888888',
+        consulta: { id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'agendada',
+          inicioEm: new Date('2030-01-01T12:00:00Z'), notificacoes: {}, payload: {} },
+        mensagensRecentes: [envio],
+        antecedentesRelidos: mudouDepoisDaConsulta ? [{}, { pacienteId: 'outra-ficha' }] : [{ pacienteId: 'outra-ficha' }]
+      });
+      await expect(servico.registrarMensagensRecebidas(recebida('wamid-envio-atual', 'Confirmo'))).resolves.toEqual({ criadas: 1, ignoradas: 0 });
+      expect(repositorioMensagens.create).toHaveBeenCalledWith(expect.objectContaining({
+        pacienteId: mudouDepoisDaConsulta ? 'paciente-1' : undefined, status: 'recebido'
+      }));
+      expect(repositorioMensagens.findOne.mock.invocationCallOrder[0])
+        .toBeGreaterThan(repositorioPacientes.find.mock.invocationCallOrder[1]);
+      expect(repositorioMensagens.findOne).toHaveBeenCalledWith({
+        where: {
+          id: 'saida-0', tenantId: 'tenant-1', pacienteId: 'paciente-1', canalId: 'canal-whatsapp',
+          status: 'enviado', enviadoEm: LessThan(new Date(1_780_000_004_000))
+        }
+      });
+      if (mudouDepoisDaConsulta) {
+        expect(repositorioMensagens.findOne.mock.invocationCallOrder[1])
+          .toBeGreaterThan(repositorioConsultas.findOne.mock.invocationCallOrder[0]);
+      }
+      expect(repositorioConsultas.update).not.toHaveBeenCalled();
     });
   });
 
