@@ -220,8 +220,73 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
 - Idempotencia: evento Google usa ID deterministico por consulta; `409` so e
   recuperado se o evento apontar para a mesma consulta. Mensagem persistida e
   republicada pelo mesmo ID e solicitacao publica usa referencia deterministica.
-- Entrada Google: remarcacao/cancelamento exige o `googleEventId` persistido e
-  o sync token so avanca quando todos os eventos forem aplicados.
+- Entrada Google: o cancelamento importado aplica-se a consulta pelo
+  `googleEventId` persistido ou, para evento proprio ainda sem vinculo, pelo
+  `octaclinConsultaId` do evento (adotando o vinculo); a alteracao de horario de
+  um evento de consulta nao e importada (abaixo). O sync token so avanca quando
+  todos os eventos forem aplicados.
+- Horario do evento de consulta (decisao do proprietario, 2026-12-15;
+  R4-691-43/R4-709): o OctaClin e a unica fonte do horario. A importacao aplica
+  o cancelamento e adota o vinculo, mas nao importa alteracao de horario feita
+  no Google num evento de consulta; ela fica divergente ate a proxima escrita do
+  OctaClin no evento (remarcacao ou reprocessamento). Nao ha sobrescrita
+  automatica, para nao disparar avisos de "evento alterado" ao paciente. Toda
+  escrita (PATCH) num evento vinculado e condicional (`If-Match` + decisao sob o
+  lock ficha -> consulta). Estado Google da consulta em colunas proprias
+  (migration `1720000001090`, fora de banda, antes do deploy): vinculo
+  (`google_calendar_id`, `google_event_id`, `google_event_html_link`), resumo
+  (`google_resumo`, `google_resumo_seq`) e contador `google_escrita_seq`. O ORM
+  nao as grava (`update: false`); so os escritores do Google as atualizam, por
+  SQL explicito, entao uma gravacao com retrato velho da consulta nao as apaga.
+  Toda operacao Google (criacao, remarcacao, cancelamento, reprocessamento da
+  Agenda e da Central) aloca um numero crescente por consulta sob o lock de
+  origem; o resultado so substitui o resumo se a escrita ainda e vigente (mesmo
+  vinculo e mesmo conteudo; consulta encerrada continua vigente, cancelada nao)
+  e o numero e estritamente maior que o do resumo. Escrita que partiu sem
+  vinculo adota o evento devolvido; se ja nao vale, grava falha reprocessavel
+  ("evento desatualizado"), sem rebaixar sucesso ou falha mais novos. A
+  recuperacao do POST por 409 so vale como escrita se o evento tem o intervalo,
+  o local, a descricao e o convidado pedidos; senao conta como evento nao
+  confirmado. Exclusao devolvida sem marcador e reconhecida pelo id
+  deterministico lido no calendario da chamada. A adocao pela
+  importacao grava o link e transforma "evento ausente" em falha reprocessavel.
+  Evento recuperado no 409 que esta cancelado no Google nao e sucesso: tem
+  resultado proprio (`evento_google_cancelado`), nao reprocessavel; enquanto a
+  consulta nao tem vinculo, nenhuma escrita automatica recria o evento nem
+  troca esse diagnostico por "evento ausente". O POST (inclusive o da
+  criacao) decide sob o lock ficha -> consulta depois do token OAuth e da
+  releitura da ficha, como o PATCH: a decisao e a ultima espera antes do envio.
+  Sem vinculo, nenhum resultado de escrita sem vinculo substitui a exclusao
+  confirmada; a volta e a importacao adotar o evento ativo (falha
+  reprocessavel). Uma remarcacao local concorrente nao descarta a exclusao, e o
+  POST superado por ela deixa pendencia reprocessavel. POST ja enviado quando a
+  consulta e cancelada tem o evento vinculado cancelado por uma escrita de
+  cancelamento numerada, com as guardas de vinculo e ficha. Falha depois do
+  envio do POST (resposta perdida) deixa pendencia reprocessavel que "evento
+  ausente" local nao apaga; na consulta cancelada, a nova tentativa le o evento
+  de id deterministico e apaga o ativo da consulta (R4-709-49); a pendencia so
+  termina com conferencia valida, 404 so passados 10 minutos do envio (contados
+  ate a observacao), com a ausencia vista numa listagem completa do mesmo
+  calendario de tudo que mudou desde 1 h antes do primeiro envio incerto ainda
+  pendente (o instante em que cada POST saiu; o menor vale mesmo com resultados
+  gravados fora de ordem; com excluidos, todo item com id; com `updatedMin` antigo demais, o
+  calendario inteiro com o mesmo teto), que prova o acesso e cobre o id
+  independentemente do marcador, e a reconciliacao de rollback a preserva
+  (R4-709-53/54/56/59/60/61/62/63/64/65). Consulta
+  legada (numero zero) ganha numero novo na correcao da adocao.
+  O resumo e copiado no JSON legado (`notificacoes`/`payload`, sem numero) so
+  para o codigo anterior em rollback; leitores usam somente a coluna quando ha
+  numero gravado e o JSON legado so antes disso. Rollback depois do uso:
+  captura do resumo legado na entrada
+  (`octaclin-backend/scripts/sql/capturar-resumo-google-pre-rollback.sql`) e,
+  na volta, com os escritores da versao anterior parados, a reconciliacao
+  (`octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql`),
+  que so traz para a coluna o resumo que mudou desde a captura e lista as
+  pendencias que nao copia, com a situacao aberta/encerrada (a captura tambem remove o marcador da v5); os dois
+  falham fechado sem visibilidade global e esperam COMMIT manual (decisao do
+  proprietario de 2026-12-16). O `down` da 1090 recusa apagar
+  colunas ja usadas e so e confiavel com papel que enxergue todos os tenants
+  (FORCE RLS); sem ele, manter as colunas.
 - Link publico: antes de existir contexto de tenant, uma funcao
   `SECURITY DEFINER` com `search_path` fixo resolve somente hash de token ativo,
   tenant, profissional e duracao. RLS e FORCE RLS da tabela permanecem ativos.

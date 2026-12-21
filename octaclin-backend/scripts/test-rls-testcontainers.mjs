@@ -41,6 +41,7 @@ const argumentosJest = [
   'src/modulos/questionarios/aplicacao/controle-agendamentos.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001088-ControleAgendamentosQuestionario.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001089-AvisoLogicoMensagensNotificacao.integracao.spec.ts',
+  'src/infraestrutura/banco-dados/migracoes/1720000001090-EstadoGoogleConsulta.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001078-GruposSubstituicoes.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001080-MetadadosReceitasNutricionais.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001081-RegistrosAnalisesFactuais.integracao.spec.ts',
