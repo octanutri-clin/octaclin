@@ -25,11 +25,12 @@ validada e a variable `OCTACLIN_BACKUP_AUTOMATICO_HABILITADO` receber `true`.
    `neondb_owner` somente durante o teste de restore.
 3. Bucket Backblaze B2 privado e exclusivo para backups, diferente do bucket
    de anexos clinicos.
-4. Application Key B2 operacional limitada ao bucket de backup, com leitura,
-   escrita e listagem de arquivos, leitura das configuracoes do bucket
-   (`readBuckets`, inclui lifecycle) e leitura de retencao (`readBucketRetentions`,
-   para o Object Lock). Ela nunca recebe `writeBuckets`: o workflow nao grava
-   lifecycle.
+4. Application Key B2 operacional limitada ao bucket de backup, sem limitacao
+   de prefixo. Ela precisa de leitura, escrita e listagem de arquivos
+   (`readFiles`, `writeFiles`, `listFiles`), leitura de configuracao e retencao
+   do bucket (`readBuckets`, `readBucketRetentions`) e leitura por versao
+   (`readFileRetentions`, `readFileLegalHolds`). Reserve `writeBuckets` para a
+   chave administrativa.
 5. GitHub Environment privado `production-backup`.
 
 Depois de criar a role pelo Neon, execute como owner, substituindo apenas o
@@ -64,29 +65,40 @@ v1; o workflow nao grava mais nesse prefixo.
 `scripts/backup-retencao-b2.sh` concentra a verificacao:
 
 - `verificar` (workflow, so leitura): ACL privada; Object Lock dentro do teto
-  (prazo padrao de ate 27 dias, sem anos); lifecycle efetivo com as mesmas
-  acoes e prazos por prefixo, incluindo `NoncurrentDays`, exclusao de
+  (prazo padrao de ate 27 dias em modo COMPLIANCE ou GOVERNANCE) e lifecycle
+  efetivo com as mesmas acoes e prazos por prefixo, incluindo `NoncurrentDays`, exclusao de
   marcadores e cancelamento de multipart. O B2 pode devolver acoes separadas
   em mais regras. Erro ou resposta invalida ao ler o Object Lock falha o
   backup, porque o teto nao foi comprovado. So o erro
   `ObjectLockConfigurationNotFoundError` (bucket sem Object Lock) e aceito.
+  A API Native do B2 lista todas as versoes do bucket para verificar prazo de
+  bloqueio e legal hold por versao recuperavel.
 - `aplicar` (via administrativa, unico caminho autorizado para gravar):
-  preflight completo, leitura da politica anterior, gravacao do JSON versionado
-  e conferencia da regra efetiva. Somente a ausencia explicitamente confirmada
-  como `NoSuchLifecycleConfiguration` permite aplicar sem politica anterior.
+  preflight completo, leitura da politica anterior e inventario, gravacao do JSON
+  versionado e conferencia da regra efetiva. Somente a ausencia explicitamente
+  confirmada como `NoSuchLifecycleConfiguration` permite aplicar sem politica anterior.
   Se o preflight falhar, nada e gravado.
+- `verificar-pos-upload` (workflow, so leitura): repete o inventario e confere as
+  novas versoes do dump e dos checksums. Se a configuracao padrao comprovou
+  COMPLIANCE, exige o bloqueio em cada nova versao.
 
 O limite de Object Lock considera que a ocultacao pode esperar o fim do
 bloqueio. Por prefixo, a prova exige
 `max(Expiration.Days, prazo do Object Lock) + NoncurrentDays + 2 <= 30`.
+Legal hold ativo, retencao ativa acima do teto ou metadados de versao
+ilegiveis bloqueiam a operacao. Versoes antigas desbloqueadas podem aguardar
+expiracao sem impedir a aplicacao do lifecycle e o backup. Enquanto houver
+versoes com idade superior ao teto, o inventario informa
+`retencao=pendencia_expiracao_legada` e a quantidade, sem confirmar o teto.
 
 Aplicacao, por operador autorizado e fora do workflow, com uma Application Key
-administrativa temporaria (`readBuckets`, `writeBuckets`,
-`readBucketRetentions`) de escopo de conta, revogada ao final. O B2 so concede
-`writeBuckets` em chave sem restricao de bucket. Confira conta, bucket privado
-de backup e endpoint regional no painel antes de carregar a chave na sessao
-administrativa. Use a chave apenas nessa sessao e mantenha a chave operacional
-restrita ao bucket, sem `writeBuckets`.
+administrativa temporaria de escopo de conta com `readBuckets`, `writeBuckets`,
+`readBucketRetentions`, `listBuckets`, `listFiles`, `readFileRetentions` e
+`readFileLegalHolds`. O B2 exige escopo de conta para `writeBuckets`. Confira no
+painel a conta, o nome do bucket exclusivo e privado de backup e seu endpoint
+regional. A AWS CLI e o inventario Native usam o mesmo par
+`AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` no ambiente da sessao administrativa.
+Revogue essa chave ao final e mantenha a chave operacional restrita ao bucket.
 
 Com o alvo conferido:
 
@@ -104,13 +116,14 @@ pela API S3. Registre separadamente, sem identificadores:
    `restore_test=false`), que repete `verificar` com a chave operacional.
    O disparo manual respeita a opcao mesmo no domingo. O restore semanal
    automatico roda no agendamento de domingo.
+3. resultado do inventario pos-upload. Aguarde as rodadas diarias do B2 se
+   houver pendencias e somente registre o teto quando o inventario mostrar
+   `retencao=comprovado_no_inventario` e zero versoes pendentes.
 
 Mudanca para 30 dias (CV-03, decisao P2): depois do merge, a verificacao exige
-as regras de 27 dias e falha fechada ate a aplicacao. Ordem pos-merge:
-confirmar que a chave operacional tem `readBucketRetentions`; executar
-`aplicar` pela via administrativa; disparar a rodada de backup e registrar os
-dois resultados. As copias com mais de 30 dias expiram nas rodadas diarias
-seguintes do B2.
+as regras de 27 dias e bloqueia o backup ate a aplicacao. Confirme as
+capacidades da chave operacional, execute `aplicar` pela via administrativa
+e dispare a rodada de backup. Registre os tres resultados acima.
 
 A retencao de historico (PITR) do PostgreSQL no provedor tambem segue o limite
 de 30 dias. Ela e configurada no painel do provedor, fora do repositorio; o

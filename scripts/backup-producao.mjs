@@ -110,7 +110,7 @@ function analisarUrlPostgres(valor, rotulo, erros) {
   }
 }
 
-function endpointBackupB2Valido(endpoint) {
+export function endpointBackupB2Valido(endpoint) {
   return typeof endpoint === 'string' && ENDPOINT_B2.test(endpoint);
 }
 
@@ -204,7 +204,8 @@ function executarCli() {
     return;
   }
   if (comando === 'destinos') {
-    console.log(JSON.stringify(calcularDestinosBackup(argumento, new Date())));
+    const data = argumentos.length > 1 ? dataValida(argumentos[1], 'snapshotEm') : new Date();
+    console.log(JSON.stringify(calcularDestinosBackup(argumento, data)));
     return;
   }
   if (comando === 'validar-manifestos') {

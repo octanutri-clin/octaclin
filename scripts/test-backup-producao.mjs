@@ -380,7 +380,7 @@ const ACL_PUBLICA = JSON.stringify({ ...JSON.parse(ACL_PRIVADA), Grants: [
   { Grantee: { Type: "Group", URI: "http://acs.amazonaws.com/groups/global/AllUsers" }, Permission: "READ" },
 ] });
 const lock = (dias, extra = {}) => JSON.stringify({ ObjectLockConfiguration: { ObjectLockEnabled: "Enabled", Rule: { DefaultRetention: { Mode: "COMPLIANCE", Days: dias, ...extra } } } });
-function executarRetencao(modo, respostas, ambiente = {}) {
+function executarRetencao(modo, respostas, ambiente = {}, arquivos = []) {
   const dir = mkdtempSync(join(tmpdir(), "retencao-b2-"));
   try {
     for (const [comando, resposta] of Object.entries(respostas)) {
@@ -395,14 +395,44 @@ function executarRetencao(modo, respostas, ambiente = {}) {
         `[ -f "$d/$c.out" ] && cat "$d/$c.out"; [ -f "$d/$c.err" ] && cat "$d/$c.err" >&2\nexit "$(cat "$d/$c.rc" 2>/dev/null || echo 254)"\n`,
     );
     chmodSync(join(dir, "aws"), 0o755);
+    const simularNative = join(dir, "simular-native.mjs");
+    writeFileSync(simularNative, `
+      globalThis.fetch = async (url) => {
+        const requisicao = new URL(url);
+        if (requisicao.href === "https://api.backblazeb2.com/b2api/v4/b2_authorize_account") {
+          return Response.json({ accountId: "conta-sintetica", authorizationToken: "sessao-sintetica",
+            apiInfo: { storageApi: { apiUrl: "https://api000.backblazeb2.com", s3ApiUrl: "${base.B2_BACKUP_ENDPOINT}",
+              allowed: { buckets: [{ id: "id-sintetico", name: "bucket-sintetico" }],
+                capabilities: ["listFiles", "readFileRetentions", "readFileLegalHolds"], namePrefix: null } } } });
+        }
+        if (requisicao.origin === "https://api000.backblazeb2.com" && requisicao.pathname === "/b2api/v4/b2_list_file_versions"
+          && requisicao.searchParams.get("bucketId") === "id-sintetico") {
+          return Response.json({ files: ${JSON.stringify(arquivos)}, nextFileName: null, nextFileId: null });
+        }
+        throw new Error("Requisicao sem fixture.");
+      };
+    `);
     if (respostas.aposPut) writeFileSync(join(dir, "apos-put.out"), respostas.aposPut.saida);
-    const r = spawnSync("bash", [scriptRetencao, modo], {
+    const saidas = join(dir, "github-output");
+    writeFileSync(saidas, "");
+    const argumentos = Array.isArray(modo) ? modo : [modo];
+    const r = spawnSync("bash", [scriptRetencao, ...argumentos], {
       encoding: "utf8",
-      env: { PATH: `${dir}:${process.env.PATH}`, B2_BACKUP_BUCKET: "bucket-sintetico", B2_BACKUP_ENDPOINT: base.B2_BACKUP_ENDPOINT, OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA: "false", ...ambiente },
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        B2_BACKUP_BUCKET: "bucket-sintetico",
+        B2_BACKUP_ENDPOINT: base.B2_BACKUP_ENDPOINT,
+        AWS_ACCESS_KEY_ID: "id-sintetico",
+        AWS_SECRET_ACCESS_KEY: "segredo-sintetico",
+        GITHUB_OUTPUT: saidas,
+        NODE_OPTIONS: `--import=${simularNative}`,
+        OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA: "false",
+        ...ambiente,
+      },
     });
     let chamadas = [];
     try { chamadas = readFileSync(join(dir, "chamadas"), "utf8").trim().split("\n"); } catch { /* nenhuma */ }
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr, chamadas };
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, chamadas, saidas: readFileSync(saidas, "utf8") };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -487,6 +517,8 @@ for (const resposta of [
   { saida: lock(29, { Mode: "DESCONHECIDO" }) },
   { saida: lock(29, { Years: 0 }) },
   { saida: lock(29, { DefaultEventHold: { Days: -1 } }) },
+  { saida: lock(7, { DefaultEventHold: { Days: 7 } }) },
+  { saida: '{"ObjectLockConfiguration":{"ObjectLockEnabled":"Enabled","Rule":{"DefaultRetention":{"DefaultEventHold":{"Days":7}}}}}' },
   { saida: `{}\n${lock(29)}` },
   { rc: 254, erro: "An error occurred (AccessDenied) when calling the GetObjectLockConfiguration operation: ObjectLockConfigurationNotFoundError" },
 ]) {
@@ -513,8 +545,14 @@ for (const endpoint of [
   assert.deepEqual(r.chamadas, []);
 }
 
+for (const modo of ["verificar", "aplicar"]) {
+  const r = executarRetencao(modo, basico(), { OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA: "TRUE" });
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.chamadas, []);
+}
+
 // R4-724-03: aplicar so grava depois do preflight e confere a regra efetiva depois da gravacao.
-const lifecycleAntigo = JSON.stringify({ Rules: [{ ID: "octaclin-weekly", Filter: { Prefix: "weekly/" }, Status: "Enabled", Expiration: { Days: 29 } }] });
+const lifecycleAntigo = JSON.stringify({ Rules: [{ ID: "octaclin-weekly", Filter: { Prefix: "weekly/" }, Status: "Enabled", Expiration: { Days: 93 } }] });
 {
   const r = executarRetencao("aplicar", basico({ "get-object-lock-configuration": { saida: lock(31) }, "put-bucket-lifecycle-configuration": { saida: "" } }));
   assert.equal(r.status, 1);
@@ -538,6 +576,8 @@ for (const resposta of [
   { saida: '{"Rules":[]}' },
   { saida: '{"Rules":[{}]}' },
   { saida: '{"Rules":[{"Status":"Enabled","Expiration":{}}]}' },
+  { saida: '{"Rules":[{"Status":"Enabled","Filter":{"Prefix":1},"Expiration":{"Days":93}}]}' },
+  { saida: '{"Rules":[{"Status":"Enabled","Filter":{"Prefix":"weekly/"},"Transitions":[{}]}]}' },
   { rc: 254, erro: "An error occurred (AccessDenied) when calling the GetBucketLifecycleConfiguration operation: NoSuchLifecycleConfiguration" },
   { rc: 254, erro: "falha de rede" },
 ]) {
@@ -563,7 +603,44 @@ for (const resposta of [
   assert.equal(r.status, 1);
   assert.match(r.stderr, /escrita nas configuracoes do bucket/);
 }
+
+// R4-724-05: inventario do fluxo real separa pendencia legada de bloqueios que impedem a gravacao.
+const versaoLegada = {
+  bucketId: "id-sintetico", fileId: "versao-sintetica", fileName: "monthly/versao-sintetica.dump", action: "upload",
+  uploadTimestamp: Date.now() - 31 * 86_400_000,
+  fileRetention: { isClientAuthorizedToRead: true, value: { mode: null, retainUntilTimestamp: null } },
+  legalHold: { isClientAuthorizedToRead: true, value: null },
+};
+{
+  const resposta = basico({ "put-bucket-lifecycle-configuration": { saida: "" } });
+  const pendencia = executarRetencao("aplicar", resposta, {}, [versaoLegada]);
+  assert.equal(pendencia.status, 0, pendencia.stderr);
+  assert.match(pendencia.saidas, /^retencao=pendencia_expiracao_legada$/m);
+  assert.match(pendencia.saidas, /^versoes_pendentes_expiracao=1$/m);
+  assert(pendencia.chamadas.includes("put-bucket-lifecycle-configuration"));
+  const hold = executarRetencao("aplicar", resposta, {}, [{ ...versaoLegada, legalHold: { ...versaoLegada.legalHold, value: "on" } }]);
+  assert.equal(hold.status, 1);
+  assert(!hold.chamadas.includes("put-bucket-lifecycle-configuration"));
+  assert.doesNotMatch(hold.stderr, /versao-sintetica/);
+}
+{
+  const instante = Date.now() - 60_000;
+  const snapshot = new Date(instante).toISOString();
+  const arquivo = "octaclin-postgres-20261220T080000Z.dump";
+  const destinos = calcularDestinosBackup(arquivo, new Date(instante)).destinos;
+  const versoes = destinos.flatMap((chave) => [chave, `${chave}.sha256`].map((fileName) =>
+    ({ ...versaoLegada, fileName, uploadTimestamp: instante + 1000 })));
+  const argumentos = ["verificar-pos-upload", arquivo, snapshot, "nao_comprovada"];
+  const r = executarRetencao(argumentos, {}, {}, versoes);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.saidas, /^retencao=comprovado_no_inventario$/m);
+  assert.deepEqual(r.chamadas, []);
+  const incompleto = executarRetencao(argumentos, {}, {}, versoes.slice(1));
+  assert.equal(incompleto.status, 1);
+  assert.equal(incompleto.saidas, "");
+}
 assert.match(workflow, /bash scripts\/backup-retencao-b2\.sh verificar/);
+assert.match(workflow, /backup-retencao-b2\.sh verificar-pos-upload/);
 assert.doesNotMatch(workflow, /put-bucket-lifecycle-configuration/, "O workflow operacional nunca grava o lifecycle.");
 assert.doesNotMatch(workflow, /configurar_retencao/);
 

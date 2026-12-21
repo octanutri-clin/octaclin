@@ -23,6 +23,10 @@ falhar() { echo "$1" >&2; exit 1; }
 : "${B2_BACKUP_BUCKET:?B2_BACKUP_BUCKET ausente}"
 : "${B2_BACKUP_ENDPOINT:?B2_BACKUP_ENDPOINT ausente}"
 OBRIGATORIA="${OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA:-false}"
+case "$OBRIGATORIA" in
+  true|false) ;;
+  *) falhar "OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA deve ser true ou false." ;;
+esac
 node "$RAIZ/scripts/backup-producao.mjs" validar-endpoint-b2
 
 s3api() { aws s3api "$1" --bucket "$B2_BACKUP_BUCKET" --endpoint-url "$B2_BACKUP_ENDPOINT" "${@:2}"; }
@@ -77,15 +81,8 @@ verificar_object_lock() {
         def campos($permitidos): type == "object" and ((keys_unsorted - $permitidos) | length == 0);
         def prazo_ok:
           type == "number" and . == floor and . > 0 and . <= $limite;
-        def hold_ok:
-          campos(["Days"]) and (.Days | prazo_ok);
         def retencao_ok:
-          campos(["Mode", "Days", "DefaultEventHold"])
-          and (if has("Mode") or has("Days")
-            then (.Mode == "COMPLIANCE" or .Mode == "GOVERNANCE") and (.Days | prazo_ok)
-            else has("DefaultEventHold")
-          end)
-          and (if has("DefaultEventHold") then (.DefaultEventHold | hold_ok) else true end);
+          campos(["Mode", "Days"]) and (.Mode == "COMPLIANCE" or .Mode == "GOVERNANCE") and (.Days | prazo_ok);
         def configuracao_ok:
           campos(["ObjectLockEnabled", "Rule"]) and .ObjectLockEnabled == "Enabled"
           and (if has("Rule") then (.Rule | campos(["DefaultRetention"]) and (.DefaultRetention | retencao_ok)) else true end);
@@ -108,17 +105,14 @@ verificar_object_lock() {
   fi
 }
 
-# Compara acoes por prefixo, independentemente de ID, ordem e agrupamento.
-verificar_lifecycle_efetivo() {
-  local ciclo
-  ciclo="$(ler_configuracao get-bucket-lifecycle-configuration NoSuchLifecycleConfiguration GetBucketLifecycleConfiguration)" \
-    || falhar "Nao foi possivel ler o lifecycle do bucket."
-  printf '%s' "$ciclo" | jq -es --slurpfile politica "$POLITICA" '
+# Valida o formato suportado pelo B2 e canoniza as acoes por prefixo.
+normalizar_lifecycle() {
+  jq -ces '
     def exige($condicao): if $condicao then . else error("lifecycle invalido") end;
     def campos($permitidos): type == "object" and ((keys_unsorted - $permitidos) | length == 0);
     def dias: type == "number" and . > 0 and . == floor;
     def acoes:
-      exige(campos(["Rules"]) and ((.Rules | type) == "array"))
+      exige(campos(["Rules"]) and (.Rules | type == "array" and length > 0))
       | [.Rules[]
         | exige(campos(["ID", "Status", "Filter", "Expiration",
           "NoncurrentVersionExpiration", "AbortIncompleteMultipartUpload"]) and .Status == "Enabled"
@@ -140,8 +134,19 @@ verificar_lifecycle_efetivo() {
             (.AbortIncompleteMultipartUpload | exige(campos(["DaysAfterInitiation"]) and (.DaysAfterInitiation | dias))
               | [$p, "cancelar", .DaysAfterInitiation])
           else empty end)] | sort;
-    length == 1 and ((.[0] | acoes) == ($politica[0] | acoes))
-  ' >/dev/null 2>&1 || falhar "Lifecycle efetivo do bucket diverge da politica versionada de ${TETO_DIAS} dias."
+    exige(length == 1) | .[0] | acoes
+  ' 2>/dev/null
+}
+
+# Compara acoes por prefixo, independentemente de ID, ordem e agrupamento.
+verificar_lifecycle_efetivo() {
+  local ciclo efetivo esperado
+  ciclo="$(ler_configuracao get-bucket-lifecycle-configuration NoSuchLifecycleConfiguration GetBucketLifecycleConfiguration)" \
+    || falhar "Nao foi possivel ler o lifecycle do bucket."
+  esperado="$(normalizar_lifecycle < "$POLITICA")" || falhar "Lifecycle versionado tem formato invalido."
+  if ! efetivo="$(printf '%s' "$ciclo" | normalizar_lifecycle)" || [ "$efetivo" != "$esperado" ]; then
+    falhar "Lifecycle efetivo do bucket diverge da politica versionada de ${TETO_DIAS} dias."
+  fi
 }
 
 verificar_lifecycle_anterior() {
@@ -149,18 +154,8 @@ verificar_lifecycle_anterior() {
   ciclo="$(ler_configuracao get-bucket-lifecycle-configuration NoSuchLifecycleConfiguration GetBucketLifecycleConfiguration)" || status=$?
   case "$status" in
     0)
-      printf '%s' "$ciclo" | jq -es '
-        def dias: type == "number" and . > 0 and . == floor;
-        def expiracao:
-          type == "object" and ((.Days | dias) or (.Date | type == "string" and length > 0) or .ExpiredObjectDeleteMarker == true);
-        def acao_lista($nome): .[$nome] | type == "array" and length > 0 and all(.[]; type == "object");
-        length == 1 and (.[0] | type == "object"
-          and (.Rules | type == "array" and length > 0 and all(.[];
-            type == "object" and (.Status == "Enabled" or .Status == "Disabled")
-            and ((.Expiration | expiracao) or (.NoncurrentVersionExpiration.NoncurrentDays | dias)
-              or (.AbortIncompleteMultipartUpload.DaysAfterInitiation | dias) or acao_lista("Transitions")
-              or acao_lista("NoncurrentVersionTransitions")))))
-      ' >/dev/null 2>&1 || falhar "Lifecycle anterior do bucket tem formato invalido."
+      printf '%s' "$ciclo" | normalizar_lifecycle >/dev/null \
+        || falhar "Lifecycle anterior do bucket tem formato invalido."
       ;;
     2) echo "Ausencia do lifecycle anterior confirmada." >&2 ;;
     *) falhar "Nao foi possivel ler o lifecycle anterior do bucket." ;;
@@ -172,12 +167,28 @@ registrar_saida() {
   echo "imutabilidade=$IMUTABILIDADE"
 }
 
+verificar_inventario() {
+  local resumo pendencias resultado
+  resumo="$(node "$RAIZ/scripts/backup-inventario-b2.mjs" "$@")" || falhar "Inventario de versoes do backup nao comprovado."
+  pendencias="$(printf '%s' "$resumo" | jq -er '.pendentesExpiracao')"
+  resultado=comprovado_no_inventario
+  if [ "$pendencias" -ne 0 ]; then
+    resultado=pendencia_expiracao_legada
+    echo "Inventario de backup: $pendencias versao(oes) desbloqueada(s) aguardam expiracao. Teto ainda nao comprovado." >&2
+  fi
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    printf 'retencao=%s\nversoes_pendentes_expiracao=%s\n' "$resultado" "$pendencias" >> "$GITHUB_OUTPUT"
+  fi
+  echo "retencao=$resultado"
+}
+
 case "${1:-}" in
   verificar)
     validar_politica_versionada
     verificar_acl
     verificar_object_lock
     verificar_lifecycle_efetivo
+    verificar_inventario
     registrar_saida
     ;;
   aplicar)
@@ -186,6 +197,7 @@ case "${1:-}" in
     verificar_acl
     verificar_object_lock
     verificar_lifecycle_anterior
+    verificar_inventario
     s3api put-bucket-lifecycle-configuration --lifecycle-configuration "file://$POLITICA" >/dev/null 2>&1 \
       || falhar "Gravacao do lifecycle falhou: a credencial precisa de escrita nas configuracoes do bucket."
     echo "Lifecycle gravado." >&2
@@ -193,7 +205,15 @@ case "${1:-}" in
     echo "Lifecycle efetivo conferido." >&2
     registrar_saida
     ;;
+  verificar-pos-upload)
+    [ "$#" -eq 4 ] || falhar "A verificacao pos-upload exige arquivo, snapshot e estado de imutabilidade."
+    case "$4" in
+      object_lock_compliance|nao_comprovada) ;;
+      *) falhar "Estado de imutabilidade pos-upload invalido." ;;
+    esac
+    verificar_inventario "$2" "$3" "$4"
+    ;;
   *)
-    falhar "Uso: backup-retencao-b2.sh verificar|aplicar"
+    falhar "Uso: backup-retencao-b2.sh verificar|aplicar|verificar-pos-upload"
     ;;
 esac

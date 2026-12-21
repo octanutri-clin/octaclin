@@ -23,8 +23,10 @@ retencao esperada e 8 dias para `daily/`, 27 dias para `weekly/` e
 27 dias para `monthly/`, mais 1 dia para a versao nao corrente e ate 2 rodadas
 diarias do B2 (teto de 30 dias desde a gravacao). Pela politica de retencao v1 (`docs/governance/POLITICA_RETENCAO_DADOS.md`),
 nenhum backup passa de 30 dias; o workflow nao grava mais copias mensais, e a regra
-`monthly/` existe apenas para expirar as copias antigas. Comprometimento descoberto
-depois de 27 dias nao tem ponto de restauracao anterior a ele. Os objetos e os arquivos de checksum usam cifragem AES-256 no B2.
+`monthly/` existe apenas para expirar as copias antigas. Se um comprometimento
+for descoberto depois de 27 dias, a disponibilidade de um ponto anterior
+depende do inventario e da expiracao das versoes. Os objetos e os arquivos
+de checksum usam cifragem AES-256 no B2.
 
 ## Estado da imutabilidade
 
@@ -38,11 +40,15 @@ O workflow consulta `get-object-lock-configuration` (via
 - **Teto de retencao, sempre obrigatorio:** por prefixo,
   `max(Expiration.Days, prazo do Object Lock) + NoncurrentDays + 2 <= 30`.
   Com as regras atuais, o prazo padrao do lock e de ate 27 dias, sem anos.
-  A ocultacao pode esperar o fim do bloqueio. Erro de permissao, erro de consulta ou resposta invalida falham o
-  backup. So a configuracao ausente (`ObjectLockConfigurationNotFoundError`)
-  e aceita como bucket sem Object Lock.
+  A ocultacao pode esperar o fim do bloqueio. So
+  `ObjectLockConfigurationNotFoundError` confirma a ausencia da configuracao
+  de Object Lock. O inventario Native do B2 confirma o prazo de retencao e a
+  ausencia de legal hold em cada versao. Se uma versao desbloqueada com mais de
+  30 dias ainda estiver no bucket, o inventario sinaliza pendencia de expiracao
+  ate o B2 remove-la.
 - **Imutabilidade, obrigatoria so por variavel:** `object_lock_compliance`
   exige Object Lock habilitado, modo `COMPLIANCE` e prazo padrao positivo.
+  A rodada confere o bloqueio em cada nova versao do dump e dos checksums.
   Configuracao ausente, modo `GOVERNANCE` ou lock sem retencao resultam em
   `nao_comprovada`.
 

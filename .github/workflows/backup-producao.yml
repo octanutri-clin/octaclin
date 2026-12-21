@@ -123,7 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           command -v aws >/dev/null
-          DESTINOS="$(node scripts/backup-producao.mjs destinos "$BACKUP_FILE")"
+          DESTINOS="$(node scripts/backup-producao.mjs destinos "$BACKUP_FILE" "$SNAPSHOT_AT")"
           DAILY_KEY="$(printf '%s' "$DESTINOS" | jq -r '.destinos[0]')"
           echo "daily_key=$DAILY_KEY" >> "$GITHUB_OUTPUT"
           while IFS= read -r CHAVE; do
@@ -134,6 +134,14 @@ jobs:
               --endpoint-url "$B2_BACKUP_ENDPOINT" --sse AES256 \
               --content-type text/plain --no-progress --only-show-errors
           done < <(printf '%s' "$DESTINOS" | jq -r '.destinos[]')
+
+      - name: Inventariar retencao das versoes depois do upload
+        id: retencao_pos
+        env:
+          BACKUP_FILE: ${{ steps.plano.outputs.backup_file }}
+          SNAPSHOT_AT: ${{ steps.plano.outputs.snapshot_at }}
+          IMUTABILIDADE: ${{ steps.armazenamento.outputs.imutabilidade }}
+        run: bash scripts/backup-retencao-b2.sh verificar-pos-upload "$BACKUP_FILE" "$SNAPSHOT_AT" "$IMUTABILIDADE"
 
       - name: Verificar objeto remoto
         env:
@@ -221,6 +229,8 @@ jobs:
           BACKUP_FILE: ${{ steps.plano.outputs.backup_file }}
           EXECUTOU_RESTORE: ${{ steps.restore.outputs.executar }}
           IMUTABILIDADE: ${{ steps.armazenamento.outputs.imutabilidade }}
+          RETENCAO_VERSOES: ${{ steps.retencao_pos.outputs.retencao }}
+          VERSOES_PENDENTES_EXPIRACAO: ${{ steps.retencao_pos.outputs.versoes_pendentes_expiracao }}
           RESTORE_SECONDS: ${{ steps.validacao_restore.outputs.restore_seconds }}
           SNAPSHOT_AGE_SECONDS: ${{ steps.validacao_restore.outputs.snapshot_age_seconds }}
         run: |
@@ -230,6 +240,8 @@ jobs:
             echo "- Dump e objeto remoto: validados"
             echo "- Cifragem B2: AES256"
             echo "- Imutabilidade comprovada: $IMUTABILIDADE"
+            echo "- Teto de retencao no inventario: $RETENCAO_VERSOES"
+            echo "- Versoes desbloqueadas aguardando expiracao: $VERSOES_PENDENTES_EXPIRACAO"
             echo "- Restore dedicado executado: $EXECUTOU_RESTORE"
             if [ "$EXECUTOU_RESTORE" = "true" ]; then
               echo "- Idade do snapshot restaurado: ${SNAPSHOT_AGE_SECONDS}s (RPO objetivo: 24h)"
