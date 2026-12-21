@@ -6,7 +6,7 @@ Este runbook define como gerar backup PostgreSQL/Neon e validar restore em banco
 
 - Backup logico: `pg_dump` em formato custom (`--format=custom`) com `--no-owner` e `--no-acl`.
 - Periodicidade minima para producao: diario automatizado, antes de migrations sensiveis e antes de alteracoes de billing/LGPD.
-- Retencao: a politica de retencao v1 (`docs/governance/POLITICA_RETENCAO_DADOS.md`) exige ate 30 dias entre a gravacao e a exclusao de cada versao recuperavel. O workflow grava copias diarias e semanais. A politica oculta as copias correntes apos 8 e 27 dias, respectivamente, e o inventario confere o estado das versoes.
+- A decisao CV-03 estabelece retencao de ate 30 dias entre a gravacao e a exclusao de cada versao recuperavel. O workflow grava copias diarias e semanais. A politica oculta as copias correntes apos 8 e 27 dias, respectivamente, e o inventario confere o estado das versoes. [Regras versionadas do B2](.github/backblaze-backup-lifecycle.json)
 - Restore testado: pelo menos semanal em banco dedicado, e sempre antes do go-live.
 - Separacao obrigatoria: `RESTORE_DATABASE_URL` nunca pode apontar para o mesmo banco de `DATABASE_URL`.
 - Local de arquivo: `backups/`, ignorado pelo Git.

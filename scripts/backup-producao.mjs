@@ -169,7 +169,7 @@ export function validarConfiguracaoRestore(env = process.env) {
   return { ok: erros.length === 0, erros };
 }
 
-// Politica de retencao v1 (docs/governance/POLITICA_RETENCAO_DADOS.md): nenhum backup passa de 30 dias.
+// Teto de retencao exigido pela decisao CV-03.
 export const RETENCAO_MAXIMA_BACKUP_DIAS = 30;
 
 export function calcularDestinosBackup(nomeArquivo, agora = new Date(), timezone = 'America/Sao_Paulo') {

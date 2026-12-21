@@ -21,12 +21,13 @@ O backup automatico roda diariamente e o restore de prova roda aos domingos ou
 quando `restore_test=true` e um operador autorizado dispara o workflow. A
 retencao esperada e 8 dias para `daily/`, 27 dias para `weekly/` e
 27 dias para `monthly/`, mais 1 dia para a versao nao corrente e ate 2 rodadas
-diarias do B2. A politica de retencao v1 (`docs/governance/POLITICA_RETENCAO_DADOS.md`)
-exige um teto de 30 dias desde a gravacao. O inventario confirma se o bucket
-atende a esse teto. A regra `monthly/` expira as copias mensais antigas. Se um comprometimento
-for descoberto depois de 27 dias, a disponibilidade de um ponto anterior
-depende do inventario e da expiracao das versoes. Os objetos e os arquivos
-de checksum usam cifragem AES-256 no B2.
+diarias do B2. A decisao CV-03 exige um teto de 30 dias desde a gravacao. O
+inventario confirma se o bucket atende a esse teto. A regra `monthly/` expira
+as copias mensais antigas. [Regras versionadas do B2](.github/backblaze-backup-lifecycle.json)
+
+Se um comprometimento for descoberto depois de 27 dias, a disponibilidade de
+um ponto anterior depende do inventario e da expiracao das versoes. Os objetos
+e os arquivos de checksum usam cifragem AES-256 no B2.
 
 ## Estado da imutabilidade
 
