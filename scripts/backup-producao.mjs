@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const HOST_NEON = /\.neon\.tech$/i;
-const HOST_B2 = /(^|\.)backblazeb2\.com$/i;
+const ENDPOINT_B2 = /^https:\/\/s3\.[a-z]{2}-[a-z]+-[0-9]{3}\.backblazeb2\.com\/?$/;
 
 export const OBJETIVOS_RECUPERACAO = Object.freeze({
   rpoHoras: 24,
@@ -110,6 +110,10 @@ function analisarUrlPostgres(valor, rotulo, erros) {
   }
 }
 
+function endpointBackupB2Valido(endpoint) {
+  return typeof endpoint === 'string' && ENDPOINT_B2.test(endpoint);
+}
+
 export function validarConfiguracaoBackup(env = process.env) {
   const erros = [];
   const origem = analisarUrlPostgres(env.OCTACLIN_BACKUP_DATABASE_URL?.trim(), 'OCTACLIN_BACKUP_DATABASE_URL', erros);
@@ -124,14 +128,8 @@ export function validarConfiguracaoBackup(env = process.env) {
     erros.push('A URL de backup nao usa a role dedicada esperada.');
   }
 
-  const endpoint = env.B2_BACKUP_ENDPOINT?.trim();
-  try {
-    const urlB2 = new URL(endpoint || '');
-    if (urlB2.protocol !== 'https:' || !HOST_B2.test(urlB2.hostname)) {
-      erros.push('B2_BACKUP_ENDPOINT deve ser um endpoint HTTPS oficial do Backblaze B2.');
-    }
-  } catch {
-    erros.push('B2_BACKUP_ENDPOINT deve ser uma URL valida.');
+  if (!endpointBackupB2Valido(env.B2_BACKUP_ENDPOINT)) {
+    erros.push('B2_BACKUP_ENDPOINT deve ser a origem HTTPS regional S3 do Backblaze B2.');
   }
   for (const nome of ['B2_BACKUP_REGION', 'B2_BACKUP_BUCKET', 'B2_BACKUP_KEY_ID', 'B2_BACKUP_APPLICATION_KEY']) {
     if (!env[nome]?.trim()) erros.push(`${nome} e obrigatoria.`);
@@ -193,6 +191,12 @@ function executarCli() {
     console.log(JSON.stringify(resultado.resumo));
     return;
   }
+  if (comando === 'validar-endpoint-b2') {
+    if (!endpointBackupB2Valido(process.env.B2_BACKUP_ENDPOINT)) {
+      throw new Error('B2_BACKUP_ENDPOINT deve ser a origem HTTPS regional S3 do Backblaze B2.');
+    }
+    return;
+  }
   if (comando === 'validar-restore') {
     const resultado = validarConfiguracaoRestore();
     if (!resultado.ok) throw new Error(resultado.erros.join(' '));
@@ -229,7 +233,7 @@ function executarCli() {
     console.log(JSON.stringify(resultado));
     return;
   }
-  throw new Error('Comando esperado: validar, validar-restore, destinos, validar-manifestos ou medir-recuperacao.');
+  throw new Error('Comando esperado: validar, validar-endpoint-b2, validar-restore, destinos, validar-manifestos ou medir-recuperacao.');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

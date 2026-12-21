@@ -35,8 +35,10 @@ ser descritos como imutabilidade contra ransomware.
 O workflow consulta `get-object-lock-configuration` (via
 `scripts/backup-retencao-b2.sh verificar`) e separa duas provas:
 
-- **Teto de retencao, sempre obrigatorio:** prazo padrao + 1 dia <= 30, sem
-  anos. Erro de permissao, erro de consulta ou resposta invalida falham o
+- **Teto de retencao, sempre obrigatorio:** por prefixo,
+  `max(Expiration.Days, prazo do Object Lock) + NoncurrentDays + 2 <= 30`.
+  Com as regras atuais, o prazo padrao do lock e de ate 27 dias, sem anos.
+  A ocultacao pode esperar o fim do bloqueio. Erro de permissao, erro de consulta ou resposta invalida falham o
   backup. So a configuracao ausente (`ObjectLockConfigurationNotFoundError`)
   e aceita como bucket sem Object Lock.
 - **Imutabilidade, obrigatoria so por variavel:** `object_lock_compliance`

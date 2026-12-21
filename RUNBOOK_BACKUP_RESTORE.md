@@ -64,17 +64,31 @@ v1; o workflow nao grava mais nesse prefixo.
 `scripts/backup-retencao-b2.sh` concentra a verificacao:
 
 - `verificar` (workflow, so leitura): ACL privada; Object Lock dentro do teto
-  (prazo padrao + 1 dia <= 30, sem anos); lifecycle efetivo com cada regra
-  versionada, inclusive `NoncurrentDays`. Erro ou resposta invalida ao ler o
-  Object Lock falha o backup, porque o teto nao foi comprovado; so o erro
+  (prazo padrao de ate 27 dias, sem anos); lifecycle efetivo com as mesmas
+  acoes e prazos por prefixo, incluindo `NoncurrentDays`, exclusao de
+  marcadores e cancelamento de multipart. O B2 pode devolver acoes separadas
+  em mais regras. Erro ou resposta invalida ao ler o Object Lock falha o
+  backup, porque o teto nao foi comprovado. So o erro
   `ObjectLockConfigurationNotFoundError` (bucket sem Object Lock) e aceito.
 - `aplicar` (via administrativa, unico caminho autorizado para gravar):
-  preflight completo, gravacao do JSON versionado e conferencia da regra
-  efetiva. Se o preflight falhar, nada e gravado.
+  preflight completo, leitura da politica anterior, gravacao do JSON versionado
+  e conferencia da regra efetiva. Somente a ausencia explicitamente confirmada
+  como `NoSuchLifecycleConfiguration` permite aplicar sem politica anterior.
+  Se o preflight falhar, nada e gravado.
+
+O limite de Object Lock considera que a ocultacao pode esperar o fim do
+bloqueio. Por prefixo, a prova exige
+`max(Expiration.Days, prazo do Object Lock) + NoncurrentDays + 2 <= 30`.
 
 Aplicacao, por operador autorizado e fora do workflow, com uma Application Key
 administrativa temporaria (`readBuckets`, `writeBuckets`,
-`readBucketRetentions`) restrita ao bucket de backup, revogada ao final:
+`readBucketRetentions`) de escopo de conta, revogada ao final. O B2 so concede
+`writeBuckets` em chave sem restricao de bucket. Confira conta, bucket privado
+de backup e endpoint regional no painel antes de carregar a chave na sessao
+administrativa. Use a chave apenas nessa sessao e mantenha a chave operacional
+restrita ao bucket, sem `writeBuckets`.
+
+Com o alvo conferido:
 
 ```bash
 export B2_BACKUP_BUCKET='<bucket-privado>'
@@ -88,6 +102,8 @@ pela API S3. Registre separadamente, sem identificadores:
 1. resultado da mutacao (`Lifecycle gravado.` e `Lifecycle efetivo conferido.`);
 2. resultado da rodada de backup seguinte (`workflow_dispatch` com
    `restore_test=false`), que repete `verificar` com a chave operacional.
+   O disparo manual respeita a opcao mesmo no domingo. O restore semanal
+   automatico roda no agendamento de domingo.
 
 Mudanca para 30 dias (CV-03, decisao P2): depois do merge, a verificacao exige
 as regras de 27 dias e falha fechada ate a aplicacao. Ordem pos-merge:
