@@ -144,7 +144,7 @@ export class ServicoDashboardClinico {
       );
 
       return this.montarResumo(tenantId, periodo, intervalo, contexto, dados, usuario.usuarioId);
-    });
+    }, 'REPEATABLE READ');
   }
 
   async ocultarAlerta(
@@ -1112,6 +1112,17 @@ export class ServicoDashboardClinico {
         ));
     }
 
+    if (alertaAtual && pacienteId && partes.tipo === 'comunicacao_alerta') {
+      // Uma associação de WhatsApp pode trocar o vínculo. Trave a mensagem depois da ficha, na mesma ordem.
+      // Pule mensagens travadas para que envios em curso não prolonguem a trava da ficha.
+      const mensagem = await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({
+        select: { id: true },
+        where: { id: partes.recursoId, tenantId, pacienteId, status: In([...STATUS_COMUNICACAO_ALERTA]) },
+        lock: { mode: 'pessimistic_read', onLocked: 'skip_locked' }
+      });
+      alertaAtual = !!mensagem;
+    }
+
     if (!alertaAtual) {
       throw new BadRequestException('Alerta indisponivel para ocultacao.');
     }
@@ -1124,7 +1135,9 @@ export class ServicoDashboardClinico {
     pacienteId: string
   ): Promise<boolean> {
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: { id: pacienteId, tenantId, profissionalResponsavelId: profissionalId }
+      where: { id: pacienteId, tenantId, profissionalResponsavelId: profissionalId },
+      // A ocultação precisa ser gravada antes que a ficha possa mudar de estado ou de carteira.
+      lock: { mode: 'pessimistic_read' }
     });
     return (
       !!paciente &&
