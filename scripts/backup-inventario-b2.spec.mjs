@@ -74,7 +74,8 @@ function simular({
 test('segue os dois cursores e separa backlog desbloqueado de versoes validas', async () => {
   const { fetcher, chamadas } = simular({ resposta: (url) => {
     if (!url.searchParams.has('startFileName')) {
-      return pagina([versao({ uploadTimestamp: agora - 31 * dia }), versao({ action: 'hide' })], {
+      const legada = versao({ uploadTimestamp: agora - 31 * dia, fileRetention: ler({ mode: null }) });
+      return pagina([legada, versao({ action: 'hide' })], {
         nextFileName: 'weekly/backup + 2.dump',
         nextFileId: 'versao+2',
       });
@@ -107,6 +108,10 @@ test('falha fechada em origem, escopo, autorizacao, cursor e retencao incorretos
     { resposta: () => pagina([], { nextFileName: 'nome', nextFileId: null }) },
     { resposta: () => pagina([], { nextFileName: 'mesmo', nextFileId: 'mesmo' }) },
     { resposta: () => pagina([versao({ fileRetention: { isClientAuthorizedToRead: false } })]) },
+    { resposta: () => pagina([versao({ fileRetention: ler({}) })]) },
+    { resposta: () => pagina([versao({ fileRetention: ler({ mode: null, retainUntilTimestamp: agora }) })]) },
+    { resposta: () => pagina([versao({ fileRetention: ler({ mode: 'compliance' }) })]) },
+    { resposta: () => pagina([versao({ legalHold: { isClientAuthorizedToRead: true } })]) },
     { resposta: () => pagina([versao({ legalHold: ler('on') })]) },
     { resposta: () => pagina([versao({ fileRetention: ler({ mode: 'compliance', retainUntilTimestamp: agora + 27 * dia }) })]) },
     { resposta: () => pagina([versao({ uploadTimestamp: '1e6' })]) },

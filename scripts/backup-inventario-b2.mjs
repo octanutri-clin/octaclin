@@ -29,7 +29,9 @@ function verificarVersao(arquivo, limite, agora) {
     'A chave B2 nao comprovou leitura de retencao e legal hold da versao.');
   exigir(hold.value === null || hold.value === 'off', 'Legal hold ativo ou invalido em uma versao de backup.');
   const { mode, retainUntilTimestamp } = lock.value ?? {};
-  if (mode === null && retainUntilTimestamp === null) return { gravadaEm, compliance: false };
+  if (mode === null && (retainUntilTimestamp === null || retainUntilTimestamp === undefined)) {
+    return { gravadaEm, compliance: false };
+  }
   exigir(mode === 'compliance' || mode === 'governance', 'Modo de retencao B2 invalido.');
   const ate = timestamp(retainUntilTimestamp);
   exigir(ate >= gravadaEm, 'Retencao B2 invalida para a gravacao.');

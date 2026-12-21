@@ -608,7 +608,7 @@ for (const resposta of [
 const versaoLegada = {
   bucketId: "id-sintetico", fileId: "versao-sintetica", fileName: "monthly/versao-sintetica.dump", action: "upload",
   uploadTimestamp: Date.now() - 31 * 86_400_000,
-  fileRetention: { isClientAuthorizedToRead: true, value: { mode: null, retainUntilTimestamp: null } },
+  fileRetention: { isClientAuthorizedToRead: true, value: { mode: null } },
   legalHold: { isClientAuthorizedToRead: true, value: null },
 };
 {
