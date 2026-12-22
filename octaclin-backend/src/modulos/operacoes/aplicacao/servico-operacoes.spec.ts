@@ -1,6 +1,7 @@
 import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { ServicoAuditoria, zerarTotalFalhasAuditoriaParaTeste } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
+import { ERRO_EVENTO_GOOGLE_CANCELADO, ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO } from '../../agenda/aplicacao/escrita-google';
 import {
   registrarAutorizacaoNegada,
   reiniciarJanelaAutorizacaoNegada,
@@ -253,7 +254,36 @@ function criarServico(
     }
   };
   const gerenciador = {
-    query: jest.fn(async () => [{ total: '0' }]),
+    // R4-709-10/13: SQL explícito dos escritores do Google aplicado à consulta "no banco"; o resto conta zero.
+    query: jest.fn(async (sql?: string, parametros: unknown[] = []) => {
+      const linha = consultas.find((consulta) => consulta.id === parametros[0]) as Record<string, unknown> | undefined;
+      if (typeof sql === 'string' && sql.includes('google_escrita_seq = google_escrita_seq + 1')) {
+        if (!linha) return [];
+        linha.googleEscritaSeq = String(Number(linha.googleEscritaSeq ?? '0') + 1);
+        return [{ seq: linha.googleEscritaSeq }];
+      }
+      if (typeof sql === 'string' && sql.includes('SET google_calendar_id')) {
+        // Campos explícitos em vez de Object.assign com os parâmetros do SQL (Semgrep insecure-object-assign).
+        if (linha) {
+          linha.googleCalendarId = parametros[2];
+          linha.googleEventId = parametros[3];
+          linha.googleEventHtmlLink = parametros[4] ?? undefined;
+        }
+        return [];
+      }
+      if (typeof sql === 'string' && sql.includes('SET google_resumo')) {
+        const resumo = JSON.parse(parametros[2] as string);
+        const espelho = { googleCalendar: resumo };
+        if (linha) {
+          linha.googleResumo = resumo;
+          linha.googleResumoSeq = parametros[3];
+          linha.notificacoes = { ...((linha.notificacoes as object) ?? {}), ...espelho };
+          linha.payload = { ...((linha.payload as object) ?? {}), ...espelho };
+        }
+        return [];
+      }
+      return [{ total: '0' }];
+    }),
     getRepository: jest.fn((entidade: { name: string }) => {
       if (entidade === OutboxEventoOrm) return repositorios.outbox;
       if (entidade === MensagemNotificacaoOrm) return repositorios.mensagens;
@@ -292,7 +322,10 @@ function criarServico(
       eventId: 'google-event-1',
       htmlLink: 'https://calendar.google/event'
     })),
-    cancelarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'google-event-1' }))
+    cancelarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'google-event-1' })),
+    cancelarEventoDaConsultaSemVinculo: jest.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({
+      sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true
+    }))
   };
   const servicoConexaoGoogle = {
     obterConexaoAtiva: jest.fn(async () => undefined)
@@ -669,13 +702,15 @@ describe('ServicoOperacoes', () => {
         credenciais
       })
     );
-    expect(repositorios.consultas.save).toHaveBeenCalledWith(
+    // R4-709-10: vínculo e resumo por SQL explícito, nunca pelo save do ORM.
+    expect(repositorios.consultas.save).not.toHaveBeenCalled();
+    expect(await repositorios.consultas.findOne({ where: { id: 'consulta-google-1', tenantId: 'tenant-1' } })).toEqual(
       expect.objectContaining({
-        id: 'consulta-google-1',
         googleCalendarId: 'primary',
         googleEventId: 'google-event-1',
         googleEventHtmlLink: 'https://calendar.google/event',
-        notificacoes: expect.objectContaining({ googleCalendar: expect.objectContaining({ sincronizado: true }) })
+        googleResumo: expect.objectContaining({ sincronizado: true }),
+        googleResumoSeq: '1'
       })
     );
   });
@@ -811,6 +846,113 @@ describe('ServicoOperacoes', () => {
       expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
     });
 
+    it('R4-709-29: evento já cancelado no Google (409 + GET) fica visível, sem vínculo e não reprocessável, com orientação fixa', async () => {
+      const montado = criarServico();
+      montado.consultas[0].status = 'concluida';
+      montado.googleCalendar.criarEvento.mockImplementation((async () => ({ sincronizado: false, motivo: 'evento_google_cancelado' })) as never);
+      const falha = await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect((montado.consultas[0] as { googleEventId?: string }).googleEventId).toBeFalsy();
+      expect(falha).toEqual(expect.objectContaining({ tipo: 'evento_google_cancelado', reprocessavel: false, erro: ERRO_EVENTO_GOOGLE_CANCELADO }));
+      const lista = await montado.servico.listarFalhasComunicacao('tenant-1', { pagina: 1, limite: 10 });
+      expect(lista.itens.find((item) => item.id === 'google_calendar:consulta-google-1')).toEqual(
+        expect.objectContaining({ reprocessavel: false, erro: ERRO_EVENTO_GOOGLE_CANCELADO })
+      );
+    });
+
+    it('R4-709-33: reprocessar direto a falha de evento excluído no Google não recria o evento', async () => {
+      const montado = criarServico();
+      Object.assign(montado.consultas[0], {
+        googleCalendarId: null,
+        googleEventId: null,
+        googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' },
+        googleResumoSeq: '3',
+        googleEscritaSeq: '3'
+      });
+      const falha = await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
+      expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+      expect((montado.consultas[0] as { googleEventId?: string | null }).googleEventId).toBeFalsy();
+      expect(montado.consultas[0]).toEqual(
+        expect.objectContaining({ googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' }, googleResumoSeq: '3' })
+      );
+      expect(falha).toEqual(expect.objectContaining({ reprocessavel: false, erro: ERRO_EVENTO_GOOGLE_CANCELADO }));
+    });
+
+    it('R4-709-38: o POST da central decide sob lock depois do OAuth; exclusão gravada por outra tentativa o supera', async () => {
+      const montado = criarServico();
+      const decisoes: string[] = [];
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: () => Promise<string> }) => {
+        decisoes.push(String(await entrada.confirmarVigencia?.()));
+        // Outra tentativa confirma a exclusão no Google enquanto a central espera o OAuth.
+        Object.assign(montado.consultas[0], {
+          googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' },
+          googleResumoSeq: '7',
+          googleEscritaSeq: '7'
+        });
+        const decisao = String(await entrada.confirmarVigencia?.());
+        decisoes.push(decisao);
+        return decisao === 'vigente'
+          ? { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', criadoAgora: true }
+          : { sincronizado: false, motivo: 'remarcacao_superada' };
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(decisoes).toEqual(['vigente', 'superada']);
+      expect((montado.consultas[0] as { googleEventId?: string | null }).googleEventId).toBeFalsy();
+      expect(montado.consultas[0]).toEqual(
+        expect.objectContaining({ googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' }, googleResumoSeq: '7' })
+      );
+    });
+
+    it('R4-709-42: cancelamento durante o POST da central (já enviado) cancela no Google o evento vinculado', async () => {
+      const montado = criarServico();
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+        // O cancelamento local acontece com o POST em voo (sem evento vinculado para cancelar).
+        montado.consultas[0].status = 'cancelada';
+        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', criadoAgora: true };
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledTimes(1);
+      expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'primary', eventId: 'google-event-1' }));
+      expect(montado.consultas[0]).toEqual(expect.objectContaining({ googleEventId: 'google-event-1' }));
+    });
+
+    it('R4-709-42: controle — sem cancelamento, a central não cancela o evento criado', async () => {
+      const montado = criarServico();
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async () => (
+        { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', criadoAgora: true }
+      )) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
+    });
+
+    it('R4-709-49: resposta do POST da central perdida com a consulta cancelada no meio deixa pendência visível', async () => {
+      const montado = criarServico();
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+        montado.consultas[0].status = 'cancelada';
+        return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true };
+      }) as never);
+      const falha = await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect((montado.consultas[0] as Record<string, unknown>).googleResumo).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: expect.any(String), envioIncertoDesde: expect.any(String) });
+      expect(falha).toEqual(expect.objectContaining({ id: 'google_calendar:consulta-google-1', reprocessavel: true }));
+    });
+
+    it('R4-709-49: reprocessar pela central a consulta cancelada com pendência confere e apaga o evento', async () => {
+      const montado = criarServico();
+      Object.assign(montado.consultas[0], {
+        status: 'cancelada',
+        googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: '2026-12-16T12:00:00.000Z', envioIncertoDesde: '2026-12-16T09:00:00.000Z' },
+        googleResumoSeq: '1',
+        googleEscritaSeq: '1'
+      });
+      const evento = `octaclin-sintetico`;
+      montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce({ sincronizado: true, calendarId: 'primary', eventId: evento });
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledWith(expect.objectContaining({ consultaId: 'consulta-google-1', envioIncertoDesde: '2026-12-16T09:00:00.000Z' }));
+      expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
+      expect(montado.consultas[0]).toEqual(expect.objectContaining({ googleEventId: evento, googleResumo: expect.objectContaining({ sincronizado: true }) }));
+    });
+
     it('R4-691-08: consulta cancelada sem evento não cria, não atualiza nem cancela no Google', async () => {
       const montado = criarServico();
       montado.consultas[0].status = 'cancelada';
@@ -818,13 +960,155 @@ describe('ServicoOperacoes', () => {
       expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
       expect(montado.googleCalendar.atualizarEvento).not.toHaveBeenCalled();
       expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
-      expect(montado.repositorios.consultas.save).toHaveBeenCalledWith(
-        expect.objectContaining({
-          notificacoes: expect.objectContaining({
-            googleCalendar: { sincronizado: false, motivo: 'evento_google_ausente' }
-          })
-        })
+      expect(montado.consultas[0]).toEqual(
+        expect.objectContaining({ googleResumo: { sincronizado: false, motivo: 'evento_google_ausente' }, googleResumoSeq: '1' })
       );
+    });
+  });
+
+  describe('R4-709: reprocessar Google pela central usa o PATCH condicional e só grava o resultado vigente e mais novo', () => {
+    type Montado = ReturnType<typeof criarServico>;
+    type EntradaAtualizar = { confirmarVigencia?: () => Promise<string>; confirmarNoEnvio?: () => Promise<boolean> };
+    // Resultado de B, de uma escrita alocada depois da central (número maior) e já gravado na coluna própria.
+    const resultadoB = { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/b' };
+    const gravarResultadoB = (montado: Montado): void => {
+      Object.assign(montado.consultas[0], { googleResumo: resultadoB, googleResumoSeq: '9', googleEscritaSeq: '9' });
+    };
+    const sucessoA = { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/a' };
+    const falhaA = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Falha ao atualizar evento no Google Calendar.' };
+    const preparar = (): Montado => {
+      const montado = criarServico();
+      Object.assign(montado.consultas[0], { googleCalendarId: 'primary', googleEventId: 'google-event-1' });
+      return montado;
+    };
+    const remarcarParaB = (montado: Montado): void => {
+      Object.assign(montado.consultas[0], {
+        inicioEm: new Date('2026-07-24T15:00:00.000Z'),
+        fimEm: new Date('2026-07-24T16:00:00.000Z')
+      });
+      gravarResultadoB(montado);
+    };
+    const semEstadoDeCoordenacao = (montado: Montado) => {
+      const payload = (montado.consultas[0] as { payload?: Record<string, unknown> }).payload ?? {};
+      expect(payload).not.toHaveProperty('escritaGoogle');
+    };
+
+    it('remarcação B antes do PATCH da central A: a decisão é "superada" e o resultado de B permanece', async () => {
+      const montado = preparar();
+      let decisao: string | undefined;
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        remarcarParaB(montado);
+        decisao = await entrada.confirmarVigencia?.();
+        return { sincronizado: false, motivo: 'remarcacao_superada' };
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
+      expect(decisao).toBe('superada');
+      expect((montado.consultas[0] as Record<string, unknown>).googleResumo).toEqual(resultadoB);
+      semEstadoDeCoordenacao(montado);
+    });
+
+    it('controle: conteúdo vigente decide "vigente" e grava o resultado com o número da escrita', async () => {
+      const montado = preparar();
+      let decisao: string | undefined;
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        decisao = await entrada.confirmarVigencia?.();
+        return sucessoA;
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(decisao).toBe('vigente');
+      expect(montado.consultas[0]).toEqual(expect.objectContaining({ googleResumo: sucessoA, googleResumoSeq: '1' }));
+      semEstadoDeCoordenacao(montado);
+    });
+
+    it.each([
+      ['sucesso', sucessoA],
+      ['falha', falhaA]
+    ] as const)('%s tardio da central A depois da remarcação B não sobrescreve o resultado de B', async (_nome, resultadoA) => {
+      const montado = preparar();
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        await entrada.confirmarVigencia?.();
+        remarcarParaB(montado);
+        return resultadoA;
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
+      expect((montado.consultas[0] as Record<string, unknown>).googleResumo).toEqual(resultadoB);
+      semEstadoDeCoordenacao(montado);
+    });
+
+    it('R4-709-07: mesma projeção — falha tardia da central não apaga o sucesso de uma escrita mais nova', async () => {
+      const montado = preparar();
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        expect(await entrada.confirmarVigencia?.()).toBe('vigente');
+        // Outra escrita do mesmo conteúdo, iniciada depois, já gravou o seu sucesso.
+        gravarResultadoB(montado);
+        return falhaA;
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
+      expect((montado.consultas[0] as Record<string, unknown>).googleResumo).toEqual(resultadoB);
+    });
+
+    it('R4-709-12: consulta concluída e vinculada: PATCH vigente (não superada) e resultado gravado', async () => {
+      const montado = preparar();
+      montado.consultas[0].status = 'concluida';
+      let decisao: string | undefined;
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        decisao = await entrada.confirmarVigencia?.();
+        return sucessoA;
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(decisao).toBe('vigente');
+      expect(montado.googleCalendar.criarEvento).not.toHaveBeenCalled();
+      expect(montado.consultas[0]).toEqual(expect.objectContaining({ googleResumo: sucessoA, googleResumoSeq: '1' }));
+    });
+
+    it('R4-709-11: criação pela central superada durante o POST adota o evento e o deixa reprocessável', async () => {
+      const montado = criarServico();
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+        remarcarParaB(montado);
+        Object.assign(montado.consultas[0], { googleResumo: { sincronizado: false, motivo: 'evento_google_ausente' } });
+        return sucessoA;
+      }) as never);
+      const falha = await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
+      expect(montado.consultas[0]).toEqual(expect.objectContaining({
+        googleEventId: 'google-event-1',
+        googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO },
+        googleResumoSeq: '9'
+      }));
+      expect(falha).toEqual(expect.objectContaining({ reprocessavel: true, erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO }));
+    });
+
+    it('R4-709-10: a listagem lê o resumo da coluna própria, não o JSON legado regravado por outro escritor', async () => {
+      const montado = criarServico();
+      Object.assign(montado.consultas[0], {
+        googleResumo: sucessoA,
+        googleResumoSeq: '2',
+        notificacoes: { googleCalendar: falhaA }
+      });
+      const semFalha = await montado.servico.listarFalhasComunicacao('tenant-1', { pagina: 1, limite: 10 });
+      expect(semFalha.itens.filter((item) => item.origem === 'google_calendar')).toEqual([]);
+
+      Object.assign(montado.consultas[0], {
+        googleResumo: falhaA,
+        googleResumoSeq: '3',
+        notificacoes: { googleCalendar: sucessoA }
+      });
+      const comFalha = await montado.servico.listarFalhasComunicacao('tenant-1', { pagina: 1, limite: 10 });
+      expect(comFalha.itens.filter((item) => item.origem === 'google_calendar')).toEqual([
+        expect.objectContaining({ id: 'google_calendar:consulta-google-1', erro: falhaA.erro, reprocessavel: true })
+      ]);
+    });
+
+    it('ficha em eliminação na decisão: "ficha_indisponivel"', async () => {
+      const montado = preparar();
+      let decisao: string | undefined;
+      montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
+        montado.paciente.statusCicloVida = 'DELETION_PENDING';
+        decisao = await entrada.confirmarVigencia?.();
+        return { sincronizado: false, motivo: 'ficha_indisponivel' };
+      }) as never);
+      await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1').catch(() => undefined);
+      expect(decisao).toBe('ficha_indisponivel');
+      semEstadoDeCoordenacao(montado);
     });
   });
 

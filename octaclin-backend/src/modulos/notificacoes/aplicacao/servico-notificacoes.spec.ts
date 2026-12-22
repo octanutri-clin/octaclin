@@ -95,6 +95,35 @@ describe('ServicoNotificacoes', () => {
     expect(central.itens[0]).toMatchObject({ id: 'notificacao-1', pacienteNome: 'Maria Souza' });
   });
 
+  it('CV-02b lote 3: notificacao de ficha DELETED fica na lista, mas sem nome e sem pacienteId; DELETION_PENDING mantem', async () => {
+    const base = { tipo: 'mensagem_recebida' as const, recursoTipo: 'mensagem_notificacao', lidoEm: null, criadoEm: new Date('2026-08-06T10:00:00.000Z') };
+    const { servico, repositorioPacientes } = criarServico([
+      { ...base, id: 'notificacao-1', pacienteId: 'paciente-1', recursoId: 'mensagem-1' },
+      { ...base, id: 'notificacao-2', pacienteId: 'paciente-2', recursoId: 'mensagem-2' }
+    ]);
+    repositorioPacientes.find.mockResolvedValueOnce([
+      { id: 'paciente-1', nomeCriptografado: Buffer.from('Paciente Sintetico Eliminado', 'utf8'), statusCicloVida: 'DELETED' },
+      { id: 'paciente-2', nomeCriptografado: Buffer.from('Paciente Sintetico Pendente', 'utf8'), statusCicloVida: 'DELETION_PENDING' }
+    ] as never);
+
+    const central = await servico.listar(usuario);
+
+    expect(central.naoLidas).toBe(2);
+    expect(central.itens[0]).toEqual(expect.objectContaining({ id: 'notificacao-1', pacienteId: null, recursoId: 'mensagem-1' }));
+    expect(central.itens[0]).not.toHaveProperty('pacienteNome');
+    expect(JSON.stringify(central)).not.toContain('Eliminado');
+    expect(JSON.stringify(central)).not.toContain('paciente-1');
+    expect(central.itens[1]).toEqual(expect.objectContaining({ pacienteId: 'paciente-2', pacienteNome: 'Paciente Sintetico Pendente' }));
+  });
+
+  it('CV-02b lote 3: estado ausente nao oculta (so DELETED oculta)', async () => {
+    const { servico } = criarServico([
+      { id: 'notificacao-1', tipo: 'mensagem_recebida', pacienteId: 'paciente-1', recursoTipo: 'mensagem_notificacao', recursoId: 'm', lidoEm: null, criadoEm: new Date() }
+    ]);
+    const central = await servico.listar(usuario);
+    expect(central.itens[0]).toEqual(expect.objectContaining({ pacienteId: 'paciente-1', pacienteNome: 'Maria Souza' }));
+  });
+
   it('nao consulta pacientes quando nenhuma notificacao aponta para um', async () => {
     const { servico, repositorioPacientes } = criarServico([
       {

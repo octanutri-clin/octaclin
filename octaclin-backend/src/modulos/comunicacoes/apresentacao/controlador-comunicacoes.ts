@@ -114,8 +114,9 @@ export class ControladorComunicacoes {
     @Body() dados: DispararMensagemDto
   ) {
     const mensagem = await this.servicoComunicacoes.dispararMensagem(usuario.tenantId, dados, usuario);
-    await this.servicoComunicacoes.publicarEventoNotificacao(usuario.tenantId, mensagem.id);
-    const mensagemAtualizada = await this.servicoComunicacoes.obterMensagem(usuario.tenantId, mensagem.id);
+    const mensagemAtualizada = await this.servicoComunicacoes.concluirDisparoManual(
+      usuario.tenantId, mensagem.id, dados.pacienteId, usuario
+    );
     await this.registrarAuditoria(usuario, requisicao, 'comunicacoes.mensagem.disparar', 'mensagem_notificacao', mensagem.id, {
       pacienteId: dados.pacienteId,
       canalId: dados.canalId,
