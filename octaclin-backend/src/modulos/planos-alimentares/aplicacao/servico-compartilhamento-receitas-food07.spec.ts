@@ -61,10 +61,11 @@ function fixture() {
   ]);
   const query = jest.fn(async () => []);
   const g = { query, getRepository: (c: Function) => { const r = repos.get(c); if (!r) throw new Error('Repo não previsto'); return r; } } as unknown as EntityManager;
-  const executor = { executar: async (_t: string, f: (m: EntityManager) => Promise<any>) => {
+  const executar = jest.fn(async (_t: string, f: (m: EntityManager) => Promise<any>) => {
     const backup = new Map([...repos].map(([c, r]) => [c, r.rows.map(x => ({ referencia: x, dados: { ...x } }))]));
     try { return await f(g); } catch (e) { for (const [c, rows] of backup) repos.get(c)!.rows = rows.map(x => { for (const k of Object.keys(x.referencia)) delete x.referencia[k]; return Object.assign(x.referencia, x.dados); }); throw e; }
-  } } as unknown as ExecutorTenant;
+  });
+  const executor = { executar } as unknown as ExecutorTenant;
   const receitas = new ServicoReceitasNutricionais(executor, crypto), previa = new ServicoPorcionamentoReceita(executor, receitas);
   const service = Reflect.construct(ServicoCompartilhamentoReceitas, [executor, crypto, previa]) as ServicoCompartilhamentoReceitas;
   const base = (chaveIdempotencia = randomUUID()) => ({ pacienteId: P, receitaIds: [R], versoesEsperadas: [{ receitaId: R, versao: 1 }], canais: ['portal'], chaveIdempotencia, confirmacaoRevisaoManual: true });
@@ -74,7 +75,7 @@ function fixture() {
       ...(instrucoesPersonalizadas === undefined ? {} : { instrucoesPersonalizadas }) }] };
   };
   const snapshot = (i = 0) => JSON.parse(crypto.descriptografar(repos.get(CompartilhamentoReceitaNutricionalOrm)!.rows[i].snapshotCriptografado));
-  return { crypto, conteudo, receita, repos, service, previa, pedido, base, snapshot, query };
+  return { crypto, conteudo, receita, repos, service, previa, pedido, base, snapshot, query, executar };
 }
 
 describe('FOOD07 — envio personalizado e identidade semântica', () => {
@@ -294,8 +295,14 @@ describe('CV-02b lote 3 — compartilhamento de receitas respeita o ciclo de vid
     const f = fixture();
     const { itens } = await f.service.compartilhar(T, usuario, await f.pedido() as never);
     ficha(f).statusCicloVida = 'DELETION_PENDING';
+    f.executar.mockClear();
     await expect(f.service.obterConsentimentoParaEnvio(T, usuario, P)).resolves.toEqual(expect.objectContaining({ email: false }));
     await expect(f.service.listarEnviosProfissional(T, usuario, P)).resolves.toBeDefined();
+    expect(f.executar.mock.calls).toEqual([
+      [T, expect.any(Function), 'REPEATABLE READ'],
+      [T, expect.any(Function), 'REPEATABLE READ']
+    ]);
     await expect(f.service.retirar(T, usuario, itens[0].id)).resolves.toMatchObject({ status: 'retirado' });
+    expect(f.executar).toHaveBeenLastCalledWith(T, expect.any(Function));
   });
 });

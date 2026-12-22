@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
@@ -61,4 +61,32 @@ test('fingerprint real mantém regras de exclusão, reintrodução por negação
   assert.equal(isIgnoredPath('src/keep.ts', ['**/*.ts', '!src/keep.ts']), false);
   assert.equal(isIgnoredPath('src/other.ts', ['**/*.ts', '!src/keep.ts']), true);
   assert.equal(isIgnoredPath('.expo/config.json', ['**/*.json']), true);
+});
+
+// GHSA-rwwr-mcmf-whxp: plist do toolchain iOS do Expo (xcode > simple-plist > plist).
+const requireConfigPlugins = createRequire(requireExpo.resolve('@expo/config-plugins'));
+const requireXcode = createRequire(requireConfigPlugins.resolve('xcode'));
+const requireSimplePlist = createRequire(requireXcode.resolve('simple-plist'));
+
+test('plist do toolchain Expo está na versão corrigida do GHSA-rwwr-mcmf-whxp', () => {
+  // plist 5 restringe `exports`; o manifesto é lido pelo caminho do pacote resolvido.
+  const entrada = requireSimplePlist.resolve('plist');
+  const raizPacote = entrada.slice(0, entrada.lastIndexOf(`${sep}plist${sep}`) + `${sep}plist`.length);
+  const { version } = JSON.parse(readFileSync(join(raizPacote, 'package.json'), 'utf8'));
+  const [maior, menor, patch] = version.split('.').map(Number);
+  assert.ok(maior > 5 || (maior === 5 && (menor > 0 || patch >= 1)), `plist ${version} ainda vulnerável`);
+});
+
+test('simple-plist carrega plist 5 por require e preserva leitura e escrita de XML', t => {
+  const simplePlist = requireXcode('simple-plist');
+  const dados = { CFBundleName: 'OctaClinSintetico', UIRequiredDeviceCapabilities: ['arm64'], Versao: 3, Ativo: true };
+  const xml = simplePlist.stringify(dados);
+  assert.match(xml, /<plist version="1\.0">/);
+  assert.deepEqual(simplePlist.parse(xml), dados);
+
+  const raiz = mkdtempSync(join(tmpdir(), 'octaclin-plist-sintetico-'));
+  t.after(() => rmSync(raiz, { recursive: true, force: true }));
+  const arquivo = join(raiz, 'Info.plist');
+  simplePlist.writeFileSync(arquivo, dados);
+  assert.deepEqual(simplePlist.readFileSync(arquivo), dados);
 });

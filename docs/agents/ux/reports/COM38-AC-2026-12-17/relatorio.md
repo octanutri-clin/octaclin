@@ -123,3 +123,29 @@ Não executado:
 | --- | --- | --- | --- | --- | --- |
 | COM38 (escopo) | ACEITA: "aviso no editor em PR separada" | 2026-12-15 | tarefa 38 | Playwright, etapa C | — |
 | NUX-COM38-01/02 | PENDENTE: dentro do escopo aceito | 2026-12-17 | esta PR | Playwright | — |
+
+## Adendo pós-merge (2026-12-21): R4-716-01/02/03, associação, anúncio e texto do aviso
+
+- **Origem.** Revisão Codex pós-merge da #716, com 3 P3 e nenhum bloqueador.
+  - R4-716-01 foi fechado na main pela #719.
+  - R4-716-02 e R4-716-03 foram fechados pela #736.
+  - A #725 cobria parte do mesmo ponto e foi fechada como substituída.
+- **Mudança.**
+  - Cada campo (Assunto no e-mail, Corpo, Parâmetros no WhatsApp) aponta para o aviso somente quando o próprio
+    campo contém a variável reservada.
+  - O aviso fica numa região `role="status"` sempre montada, com `aria-atomic`. Ela começa vazia, recebe o aviso
+    e volta a ficar vazia.
+  - O aviso indica em que campo está cada referência.
+  - O texto agora diz que a referência fica vazia na prévia e que o sistema reserva `idExterno` e `resultadoEnvio`
+    no envio. Se o disparo informar uma referência, oriente o uso de `{{referencia}}`.
+- **Nutricionista (simulação sequencial do agente principal, não independente).**
+  - A tela continua igual. O aviso só fica mais preciso sobre onde está o problema e quando ele aparece (na prévia
+    ou no envio).
+  - Salvar não é bloqueado.
+  - Quem usa leitor de tela ouve o aviso inteiro ao voltar ao campo que tem a variável. Sem fricção nova.
+- **Paciente.** N/A. O editor de templates é uma tela da clínica, e o texto enviado ao paciente não muda.
+- **Evidência (Codex, no SHA `c22546da`).**
+  - Playwright desktop e mobile, com rotas e dados sintéticos.
+  - RED: 4 falhas antes da correção.
+  - GREEN: 30 testes, incluindo o gate axe.
+- **Limite.** Não houve teste manual com leitor de tela. A prova verifica o DOM, o foco e o reflow no Chromium.
