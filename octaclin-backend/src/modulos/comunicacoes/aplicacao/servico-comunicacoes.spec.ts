@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { QueryFailedError, FindOperator, Not } from 'typeorm';
+import { QueryFailedError, FindOperator, IsNull, Not } from 'typeorm';
 import { PRAZO_RECUPERACAO_FILA_MS, ServicoComunicacoes } from './servico-comunicacoes';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
@@ -12,6 +12,7 @@ import { PlanoAlimentarOrm } from '../../planos-alimentares/infraestrutura/plano
 import { EnvioMaterialPacienteOrm } from '../../materiais/infraestrutura/envio-material-paciente.orm';
 import * as origemAcompanhamento from './validar-origem-lembrete-acompanhamento';
 import { comPayloadCompleto } from './cripto-conteudo-mensagem';
+import * as configuracaoRedis from './configuracao-redis';
 import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { versaoAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
@@ -33,7 +34,34 @@ const usuarioProfissional: UsuarioAutenticado = {
 };
 
 function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
+  const atualizacao = {
+    update: jest.fn().mockReturnThis(),
+    set: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    execute: jest.fn<Promise<{ affected: number }>, []>().mockResolvedValue({ affected: 1 })
+  };
+  const lerEntidade = jest.fn(async () => dados.mensagem ?? null);
+  const consulta = {
+    innerJoin: jest.fn().mockReturnThis(),
+    addSelect: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    orderBy: jest.fn().mockReturnThis(),
+    limit: jest.fn().mockReturnThis(),
+    setLock: jest.fn().mockReturnThis(),
+    getMany: jest.fn(async () => []),
+    lerEntidade,
+    getRawAndEntities: jest.fn(async () => {
+      const mensagem = await lerEntidade();
+      const ficha = dados.paciente as { statusCicloVida?: string } | undefined;
+      return mensagem ? { entities: [mensagem], raw: [{ estado_ficha: ficha?.statusCicloVida }] } : { entities: [], raw: [] };
+    })
+  };
   return {
+    atualizacao,
+    consulta,
+    createQueryBuilder: jest.fn((alias?: string) => alias ? consulta : atualizacao),
     create: jest.fn((entrada: Record<string, unknown>) => entrada),
     save: jest.fn(async (entrada: Record<string, unknown>) => ({ id: `${nome}-1`, ...entrada })),
     update: jest.fn(async () => ({ affected: 1 })),
@@ -46,7 +74,7 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
       if (nome === 'envio') return dados.envio ? [dados.envio] : [];
       return [];
     }),
-    findOne: jest.fn(async (consulta: { where: Record<string, unknown> }) => {
+    findOne: jest.fn(async (consulta: { where: Record<string, unknown>; lock?: { mode: string } }) => {
       if (nome === 'canal') return dados.canal ?? (dados.canais as Record<string, unknown>[] | undefined)?.find((item) => item.id === consulta.where.id) ?? null;
       if (nome === 'template') return dados.template ?? (dados.templates as Record<string, unknown>[] | undefined)?.find((item) => item.id === consulta.where.id) ?? null;
       if (nome === 'plano') return dados.plano ?? null;
@@ -70,6 +98,13 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
       }
       if (nome === 'profissional') return dados.profissional ?? null;
       if (nome === 'mensagem' && consulta.where.criadoEm) return dados.mensagemRecente ?? null;
+      if (nome === 'mensagem' && consulta.lock?.mode === 'pessimistic_write' && 'pacienteId' in consulta.where) {
+        const mensagens = dados.mensagens as Array<{ id: string; tenantId: string; pacienteId?: string | null }> | undefined;
+        const { id, tenantId, pacienteId } = consulta.where;
+        return mensagens?.find((item) => item.id === id && item.tenantId === tenantId &&
+          (pacienteId instanceof FindOperator && pacienteId.type === 'isNull' ? item.pacienteId == null : item.pacienteId === pacienteId)
+        ) ?? null;
+      }
       return consulta.where.id || consulta.where.chaveIdempotencia ? dados.mensagem ?? null : null;
     })
   };
@@ -956,12 +991,13 @@ describe('ServicoComunicacoes', () => {
 
     await servico.listarMensagens('tenant-1', usuarioProfissional);
 
-    expect(repositorios.paciente.find).toHaveBeenCalledWith({
-      where: { tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: Not('DELETED') }
-    });
-    expect(repositorios.mensagem.find).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ tenantId: 'tenant-1' }) })
-    );
+    const { consulta } = repositorios.mensagem;
+    expect(consulta.where).toHaveBeenCalledWith('mensagem.tenantId = :tenantId', { tenantId: 'tenant-1' });
+    expect(consulta.innerJoin).toHaveBeenCalledWith(ProfissionalOrm, 'profissional',
+      expect.stringContaining('profissional.id = paciente.profissionalResponsavelId'), { usuarioId: usuarioProfissional.usuarioId });
+    expect(consulta.orderBy).toHaveBeenCalledWith('mensagem.criadoEm', 'DESC');
+    expect(consulta.limit).toHaveBeenCalledWith(200);
+    expect(consulta.getMany).toHaveBeenCalledTimes(1);
   });
 
   it('deve retornar lista vazia quando Professional nao possui pacientes proprios', async () => {
@@ -1214,6 +1250,7 @@ describe('ServicoComunicacoes', () => {
       repositorios.mensagem.findOne
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(mensagemVencedora);
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagemVencedora);
       repositorios.mensagem.save.mockImplementationOnce(async () => {
         throw new QueryFailedError('insert into mensagens_notificacao', [], erroPostgres);
       });
@@ -1281,9 +1318,9 @@ describe('ServicoComunicacoes', () => {
       mensagensAtualizadas: 2,
       contatoPacienteAtualizado: true
     });
-    expect(repositorios.mensagem.save).toHaveBeenCalledWith([
-      expect.objectContaining({ id: 'mensagem-1', pacienteId: 'paciente-1' }),
-      expect.objectContaining({ id: 'mensagem-2', pacienteId: 'paciente-1' })
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: IsNull() }],
+      [{ id: 'mensagem-2', tenantId: 'tenant-1', pacienteId: IsNull() }]
     ]);
     expect(repositorios.paciente.save).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'paciente-1', contatoCriptografado: Buffer.from('cripto:5511992362080') })
@@ -1307,7 +1344,7 @@ describe('ServicoComunicacoes', () => {
     }, usuarioColaborador);
 
     expect(resultado.mensagensAtualizadas).toBe(0);
-    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
   });
 
   it('deve negar associacao WhatsApp a paciente de outro profissional do mesmo tenant', async () => {
@@ -1324,7 +1361,7 @@ describe('ServicoComunicacoes', () => {
       }, usuarioProfissional)
     ).rejects.toBeInstanceOf(NotFoundException);
 
-    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
     expect(repositorios.paciente.save).not.toHaveBeenCalled();
   });
 
@@ -1357,8 +1394,8 @@ describe('ServicoComunicacoes', () => {
     }, usuarioProfissional);
 
     expect(resultado.mensagensAtualizadas).toBe(1);
-    expect(repositorios.mensagem.save).toHaveBeenCalledWith([
-      expect.objectContaining({ id: 'mensagem-livre', pacienteId: 'paciente-1' })
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-livre', tenantId: 'tenant-1', pacienteId: IsNull() }]
     ]);
     expect(mensagemDeOutroPaciente.pacienteId).toBe('paciente-2');
   });
@@ -1700,7 +1737,7 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
       mensagens: [{ id: 'mensagem-1', tenantId: 'tenant-1', payload: { origem: 'whatsapp', remetente: '5511900000000' } }]
     });
     await expect(servico.associarContatoWhatsapp('tenant-1', associacao, usuarioColaborador)).rejects.toBeInstanceOf(erro);
-    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
     expect(repositorios.paciente.save).not.toHaveBeenCalled();
   });
 
@@ -1710,9 +1747,8 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
       pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'DELETION_PENDING' }]
     });
     await servico.listarMensagens('tenant-1', usuarioProfissional);
-    expect(repositorios.paciente.find).toHaveBeenCalledWith({
-      where: { tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: Not('DELETED') }
-    });
+    expect(repositorios.mensagem.consulta.innerJoin).toHaveBeenCalledWith(PacienteOrm, 'paciente',
+      expect.stringContaining('paciente.statusCicloVida <> :eliminado'), { eliminado: 'DELETED' });
   });
 
   it('R4-711-01: associar contato nao reatribui mensagem de outra ficha DELETED, DELETION_PENDING ou sem estado', async () => {
@@ -1739,8 +1775,10 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
     const resultado = await servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador);
 
     expect(resultado.mensagensAtualizadas).toBe(2);
-    expect((repositorios.mensagem.save as jest.Mock).mock.calls[0][0].map((mensagem: { id: string }) => mensagem.id))
-      .toEqual(['mensagem-livre', 'mensagem-ativa']);
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-ativa', tenantId: 'tenant-1', pacienteId: 'paciente-ativo' }],
+      [{ id: 'mensagem-livre', tenantId: 'tenant-1', pacienteId: IsNull() }]
+    ]);
     expect(repositorios.paciente.find).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
   });
 
@@ -1802,7 +1840,50 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
     const resultado = await servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador);
 
     expect(resultado.mensagensAtualizadas).toBe(1);
-    expect((repositorios.mensagem.save as jest.Mock).mock.calls[0][0].map((mensagem: { id: string }) => mensagem.id)).toEqual(['mensagem-livre']);
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-livre', tenantId: 'tenant-1', pacienteId: IsNull() }]
+    ]);
+  });
+
+  it('R4-711-09: conta so as mensagens que o banco atualiza', async () => {
+    const { servico, repositorios } = criarServico({
+      ...contexto('ACTIVE'),
+      mensagens: [
+        { id: 'mensagem-2', tenantId: 'tenant-1', pacienteId: 'paciente-1', payload: { origem: 'whatsapp', remetente: associacao.contato } },
+        { id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: null, payload: { origem: 'whatsapp', remetente: associacao.contato } }
+      ]
+    });
+    const atualizacao = repositorios.mensagem.atualizacao;
+    atualizacao.execute.mockResolvedValueOnce({ affected: 0 }).mockResolvedValueOnce({ affected: 1 });
+
+    const resultado = await servico.associarContatoWhatsapp('tenant-1', {
+      ...associacao, atualizarContatoPaciente: false
+    }, usuarioColaborador);
+
+    expect(resultado.mensagensAtualizadas).toBe(1);
+    expect(atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: IsNull() }],
+      [{ id: 'mensagem-2', tenantId: 'tenant-1', pacienteId: 'paciente-1' }]
+    ]);
+    expect(repositorios.mensagem.findOne.mock.calls).toEqual(atualizacao.where.mock.calls.map(([where]) => [{
+      where, select: { id: true, canalId: true, payload: true }, lock: { mode: 'pessimistic_write' }
+    }]));
+    expect(atualizacao.set).toHaveBeenCalledWith({ pacienteId: 'paciente-1', payload: expect.any(Function) });
+  });
+
+  it('R4-711-15: deixa a mensagem sem vínculo quando o contato deixa de corresponder sob a trava', async () => {
+    const mensagem = {
+      id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: null,
+      payload: { origem: 'whatsapp', ultimoStatusMeta: { recipientId: associacao.contato } }
+    };
+    const { servico, repositorios } = criarServico({ ...contexto('ACTIVE'), mensagens: [mensagem] });
+    repositorios.mensagem.findOne.mockResolvedValueOnce({
+      ...mensagem, payload: { origem: 'whatsapp', ultimoStatusMeta: { status: 'delivered' } }
+    });
+
+    await expect(servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador))
+      .resolves.toMatchObject({ mensagensAtualizadas: 0 });
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
   });
 
   describe('R4-711-02: repeticao do disparo manual com a mesma chave', () => {
@@ -1811,6 +1892,7 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
 
     it('ficha DELETED: 404 sem devolver a mensagem', async () => {
       const { servico, repositorios } = criarServico({ ...contexto('DELETED'), mensagem: existente });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(null);
       await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
       expect(repositorios.mensagem.save).not.toHaveBeenCalled();
     });
@@ -1823,17 +1905,19 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
     });
 
     it('chave de outra ficha: 404', async () => {
-      const { servico } = criarServico({ ...contexto('ACTIVE'), mensagem: { ...existente, pacienteId: 'paciente-outro' } });
+      const { servico, repositorios } = criarServico({ ...contexto('ACTIVE'), mensagem: { ...existente, pacienteId: 'paciente-outro' } });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(null);
       await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('Professional fora da carteira: 404', async () => {
-      const { servico } = criarServico({
+      const { servico, repositorios } = criarServico({
         ...contexto('ACTIVE'),
         paciente: { ...contexto('ACTIVE').paciente, profissionalResponsavelId: 'profissional-2' },
         profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
         mensagem: existente
       });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(null);
       await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioProfissional)).rejects.toBeInstanceOf(NotFoundException);
     });
 
@@ -1841,9 +1925,119 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
       const { servico, repositorios } = criarServico({ ...contexto('ACTIVE'), mensagem: existente });
       await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador))
         .resolves.toEqual(expect.objectContaining({ id: 'mensagem-existente' }));
-      expect(repositorios.paciente.findOne).toHaveBeenCalledWith({
-        where: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: Not('DELETED') }
-      });
+      const { consulta } = repositorios.mensagem;
+      expect(consulta.andWhere).toHaveBeenCalledWith(
+        'mensagem.id = :mensagemId AND mensagem.pacienteId = :pacienteId',
+        { mensagemId: existente.id, pacienteId: 'paciente-1' }
+      );
+      expect(consulta.setLock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('R4-711-10/11: resposta do disparo manual', () => {
+    const mensagem = { id: 'mensagem-1', pacienteId: 'paciente-1', status: 'pendente', payload: {} };
+    const concluir = (servico: ServicoComunicacoes) =>
+      servico.concluirDisparoManual('tenant-1', mensagem.id, mensagem.pacienteId, usuarioColaborador);
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([false, true])('responde sem travar quando Redis está habilitado=%s e não há recuperação', async redisAtivo => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(redisAtivo);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      fila.getJob.mockResolvedValue({ getState: async () => 'active' });
+
+      await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id });
+      expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+      expect(fila.getJob).toHaveBeenCalledTimes(redisAtivo ? 1 : 0);
+      expect(fila.add).not.toHaveBeenCalled();
+    });
+
+    it('confere o escopo depois da sondagem de um job existente, sem locks nem publicação', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      fila.getJob.mockResolvedValue({ getState: async () => 'active' });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(null);
+
+      await expect(concluir(servico)).rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+      expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+      expect(fila.add).not.toHaveBeenCalled();
+    });
+
+    it('encerra a sondagem atrasada sem travar linhas ou publicar quando o Redis responde', async () => {
+      jest.useFakeTimers();
+      try {
+        jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+        const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+        let liberarJob: (job: unknown) => void = () => undefined;
+        fila.getJob.mockImplementation(() => new Promise(resolver => { liberarJob = resolver; }));
+
+        const conferido = expect(concluir(servico)).rejects.toThrow('Fila indisponível; reprocesse para tentar de novo.');
+        await jest.advanceTimersByTimeAsync(PRAZO_RECUPERACAO_FILA_MS);
+        await conferido;
+        liberarJob(undefined);
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(fila.getJob).toHaveBeenCalledTimes(1);
+        expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+        expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+        expect(fila.add).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('relê sob o mesmo escopo depois de recuperar um job ausente', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      const { consulta } = repositorios.mensagem;
+      consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(mensagem)
+        .mockResolvedValueOnce({ ...mensagem, status: 'enviado' });
+
+      await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id, status: 'enviado' });
+      expect(fila.add).toHaveBeenCalledWith('enviar', { tenantId: 'tenant-1', mensagemId: mensagem.id },
+        expect.objectContaining({ jobId: 'mensagem-mensagem-1' }));
+      expect(consulta.andWhere).toHaveBeenCalledTimes(3);
+      expect(consulta.andWhere).toHaveBeenLastCalledWith(
+        'mensagem.id = :mensagemId AND mensagem.pacienteId = :pacienteId',
+        { mensagemId: mensagem.id, pacienteId: mensagem.pacienteId }
+      );
+      expect(consulta.setLock).toHaveBeenCalledTimes(1);
+      expect(consulta.setLock).toHaveBeenCalledWith('pessimistic_read', undefined, ['mensagem']);
+      expect(repositorios.paciente.findOne.mock.invocationCallOrder[0]).toBeLessThan(consulta.setLock.mock.invocationCallOrder[0]);
+    });
+
+    it('retorna 404 uniforme se a mensagem sair do escopo depois da publicação', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(mensagem)
+        .mockResolvedValueOnce(null);
+
+      await expect(concluir(servico)).rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+      expect(fila.add).toHaveBeenCalledTimes(1);
+    });
+
+    it('em DELETION_PENDING devolve a mensagem sem consultar a fila', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('DELETION_PENDING'), mensagem });
+      fila.getJob.mockRejectedValue(new Error('Fila indisponível na fixture'));
+
+      await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id, status: 'pendente' });
+      expect(fila.getJob).not.toHaveBeenCalled();
+      expect(fila.add).not.toHaveBeenCalled();
+      expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+    });
+
+    it('revalida a ficha antes da recuperação se o estado mudar durante a sondagem', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      repositorios.paciente.findOne.mockResolvedValueOnce(contexto('DELETION_PENDING').paciente);
+
+      await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id, status: 'pendente' });
+      expect(fila.getJob).toHaveBeenCalledTimes(1);
+      expect(fila.add).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
     });
   });
 

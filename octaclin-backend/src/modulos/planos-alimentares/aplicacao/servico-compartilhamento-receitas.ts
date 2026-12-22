@@ -157,7 +157,7 @@ export class ServicoCompartilhamentoReceitas {
         whatsapp: preferencia?.whatsappAtivo === true && Boolean(preferencia.whatsappConsentidoEm),
         push: preferencia?.pushAtivo === true && Boolean(preferencia.pushConsentidoEm)
       };
-    });
+    }, 'REPEATABLE READ');
   }
 
   async listarEnviosProfissional(tenantId: string, usuario: UsuarioAutenticado, pacienteId: string) {
@@ -184,7 +184,7 @@ export class ServicoCompartilhamentoReceitas {
           entregas: (entregasPorShare.get(share.id) ?? []).map((entrega) => ({ canal: entrega.canal, status: entrega.status, agendadoPara: entrega.agendadoPara, confirmadoEm: entrega.confirmadoEm ?? null }))
         };
       });
-    });
+    }, 'REPEATABLE READ');
   }
 
   async atualizarConsentimento(tenantId: string, usuario: UsuarioAutenticado, dados: AtualizarConsentimentoReceitasDto) {
