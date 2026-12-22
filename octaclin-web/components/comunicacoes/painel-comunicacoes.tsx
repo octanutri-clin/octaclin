@@ -152,7 +152,7 @@ function montarConteudo(formulario: FormularioTemplate): Record<string, unknown>
   };
 }
 
-// R4-703-16: o disparo descarta estas chaves (rastro do provedor, R4-703-14/15); no texto enviado elas ficam vazias.
+// R4-703-16: o disparo reserva estes nomes exatos para o rastro do provedor (R4-703-14/15).
 const CHAVES_RESERVADAS_TEMPLATE = ['idExterno', 'resultadoEnvio'] as const;
 const PADRAO_VARIAVEL_TEMPLATE = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
 
@@ -464,6 +464,7 @@ export function PainelComunicacoes() {
   );
   const avisoReservadasDo = (campo: CampoTemplate) =>
     campoTemReservada(chavesReservadasEditor, campo) ? 'template-aviso-reservadas' : undefined;
+  const temAvisoReservadas = chavesReservadasEditor.length > 0;
   const [templateSelecionadoId, setTemplateSelecionadoId] = useState('');
   const [editandoTemplateId, setEditandoTemplateId] = useState<string | null>(null);
   const [formularioMensagem, setFormularioMensagem] = useState<FormularioMensagem>(mensagemInicial);
@@ -980,12 +981,19 @@ export function PainelComunicacoes() {
                 aria-describedby={avisoReservadasDo('Corpo')}
                 required
               />
-              {chavesReservadasEditor.length ? (
-                <p id="template-aviso-reservadas" role="status" className="rounded-md border border-linha bg-fundo px-3 py-2 text-sm text-tinta">
-                  Estas variáveis ficam vazias na mensagem enviada: {chavesReservadasEditor.map(({ chave, campos }) => `{{${chave}}} (${campos.join(', ')})`).join('; ')}. O
-                  sistema usa esses nomes para registrar o envio. Para uma referência sua, use {'{{referencia}}'}.
-                </p>
-              ) : null}
+              <p
+                id="template-aviso-reservadas"
+                role="status"
+                aria-atomic="true"
+                className={temAvisoReservadas ? 'rounded-md border border-linha bg-fundo px-3 py-2 text-sm text-tinta' : 'sr-only'}
+              >
+                {temAvisoReservadas ? (
+                  <>
+                    As referências {chavesReservadasEditor.map(({ chave, campos }) => `{{${chave}}} (${campos.join(', ')})`).join('; ')} ficam vazias na prévia.
+                    O sistema reserva os nomes idExterno e resultadoEnvio para registrar o envio. Se o disparo informar uma referência, use {'{{referencia}}'}.
+                  </>
+                ) : null}
+              </p>
             </div>
             <div role="region" aria-label="Prévia do template" className="space-y-1 rounded-md border border-linha bg-fundo p-3 text-sm md:col-span-2">
               <p className="font-semibold">Prévia com dados fictícios</p>
