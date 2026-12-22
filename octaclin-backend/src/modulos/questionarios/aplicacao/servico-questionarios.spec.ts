@@ -968,7 +968,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {
@@ -1011,7 +1011,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {
@@ -1042,7 +1042,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {
@@ -1072,7 +1072,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {

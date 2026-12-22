@@ -33,7 +33,7 @@ function criarAmbiente(
   } = {}
 ) {
   const paciente =
-    opcoes.paciente === null ? null : { id: pacienteId, profissionalResponsavelId: profissionalId, ...opcoes.paciente };
+    opcoes.paciente === null ? null : { id: pacienteId, profissionalResponsavelId: profissionalId, statusCicloVida: 'ACTIVE' as const, ...opcoes.paciente };
   const regras = opcoes.regras ?? [{ id: regraId, tenantId, profissionalId, ativa: true }];
 
   const insercoes: InsercaoRegistrada[] = [];
@@ -173,5 +173,22 @@ describe('dispararGatilhoAutomacao', () => {
       jobId: expect.stringMatching(/^execucao-regra-/),
       contexto: evento.contexto
     });
+  });
+});
+
+describe('CV-04 fatia 2: gatilho respeita o ciclo de vida da ficha', () => {
+  const evento = { tipo: 'questionario.respondido' as const, pacienteId, origemTipo: 'envio_questionario', origemId: 'envio-1' };
+
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO', undefined])('ficha %s: não cria execução nem outbox', async (estado) => {
+    const { gerenciador, insercoes } = criarAmbiente({ paciente: { statusCicloVida: estado as never } });
+    await expect(dispararGatilhoAutomacao(gerenciador, tenantId, evento)).resolves.toEqual([]);
+    expect(insercoes).toEqual([]);
+  });
+
+  it.each(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD'])('ficha %s: dispara com a ficha travada em FOR SHARE', async (estado) => {
+    const { gerenciador, insercoes, repositorioPacientes } = criarAmbiente({ paciente: { statusCicloVida: estado as never } });
+    await expect(dispararGatilhoAutomacao(gerenciador, tenantId, evento)).resolves.toHaveLength(1);
+    expect(insercoes).toHaveLength(2);
+    expect(repositorioPacientes.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
   });
 });

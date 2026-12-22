@@ -53,7 +53,8 @@ describe('ProcessadorLembretesMateriais', () => {
     }
 
     expect(envios.find).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ tenantId: 'tenant-1', status: 'enviado' }),
+      // CV-04 fatia 2: a ficha bloqueada sai no banco, antes do LIMIT (o SQL é provado em PostgreSQL).
+      where: expect.objectContaining({ tenantId: 'tenant-1', status: 'enviado', pacienteId: expect.objectContaining({ type: 'raw' }) }),
       order: { proximoLembreteEm: 'ASC' },
       take: 100
     }));

@@ -15,6 +15,7 @@ import {
 } from '../../comunicacoes/dominio/preferencias-comunicacao';
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
+import { pacienteComFichaAceitaEscrita, travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 
 const EVENTO_LEMBRETE_CONSULTA = 'agenda.consulta.lembrete';
@@ -91,8 +92,8 @@ export class ServicoLembretesAgenda {
         whatsapp
       };
 
-      await this.registrarLembrete(tenantId, consulta, registro, agora);
-      lembretesProcessados += 1;
+      if (await this.registrarLembrete(tenantId, consulta, registro, agora)) lembretesProcessados += 1;
+      else lembretesIgnorados += 1;
     }
 
     return {
@@ -111,6 +112,7 @@ export class ServicoLembretesAgenda {
         where: {
           tenantId,
           status: 'agendada',
+          pacienteId: pacienteComFichaAceitaEscrita(tenantId),
           inicioEm: Between(inicioJanela, fimJanela)
         },
         order: { inicioEm: 'ASC' },
@@ -157,6 +159,7 @@ export class ServicoLembretesAgenda {
         chaveIdempotencia: `agenda-followup:${consulta.id}:${consulta.inicioEm.getTime()}:${consulta.inicioEm.getTime() - 86400000}`,
         payload: this.montarPayload(tipo, template, consulta, destino)
       });
+      if (!mensagem) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
       await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id);
       return { status: 'pendente', mensagemId: mensagem.id };
     } catch (erro) {
@@ -237,13 +240,15 @@ export class ServicoLembretesAgenda {
     ];
   }
 
+  /** `false`: a ficha nao aceita escrita; a consulta fica como estava (CV-04 fatia 2). */
   private registrarLembrete(
     tenantId: string,
     consulta: AgendaConsultaOrm,
     registro: Record<string, unknown>,
     agora: Date
-  ) {
+  ): Promise<boolean> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      if (!(await travarFichaEmWorker(gerenciador, tenantId, consulta.pacienteId))) return false;
       const notificacoes = {
         ...(consulta.notificacoes ?? {}),
         lembrete24h: registro
@@ -262,6 +267,7 @@ export class ServicoLembretesAgenda {
       consulta.notificacoes = notificacoes;
       consulta.payload = payload;
       await gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
+      return true;
     });
   }
 

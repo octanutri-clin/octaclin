@@ -9,6 +9,8 @@ import { canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunica
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
 import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
+import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { sqlFichaAceitaEscrita } from '../../pacientes/aplicacao/ficha-em-worker';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { OcorrenciaFollowupAgendaOrm } from '../infraestrutura/ocorrencia-followup-agenda.orm';
@@ -67,6 +69,7 @@ export class ProcessadorFollowupsAgenda {
       const encontrados = await repo.createQueryBuilder('ocorrencia')
         .where('ocorrencia.tenant_id = :tenantId and ocorrencia.disponivel_em <= :agora', { tenantId, agora })
         .andWhere(new Brackets((consulta) => consulta.where("ocorrencia.status = 'pendente'").orWhere("ocorrencia.status = 'processando' and ocorrencia.reivindicado_em < :limite", { limite: new Date(agora.getTime() - 5 * 60000) })))
+        .andWhere(`exists (select 1 from agenda_consultas consulta_ficha where consulta_ficha.tenant_id = :tenantId and consulta_ficha.id = ocorrencia.consulta_id and ${sqlFichaAceitaEscrita('consulta_ficha.paciente_id')})`)
         .orderBy('ocorrencia.disponivel_em', 'ASC').take(30)
         .setLock('pessimistic_write').setOnLocked('skip_locked').getMany();
       for (const item of encontrados) await repo.update({ id: item.id, tenantId }, { status: 'processando', reivindicadoEm: agora });
@@ -111,6 +114,7 @@ export class ProcessadorFollowupsAgenda {
       if (Math.abs(item.envioEm.getTime() - consulta.criadoEm.getTime()) < 30 * 60000 && (avisoImediato?.status === 'pendente' || avisoWhatsapp?.status === 'pendente')) return suprimir('aviso_imediato_proximo');
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { id: consulta.pacienteId, tenantId } });
       if (!paciente) return suprimir('paciente_indisponivel');
+      if (!fichaAceitaEscrita(paciente.statusCicloVida)) return suprimir('ficha_indisponivel');
       let preferencias: PreferenciasComunicacaoPaciente;
       try {
         preferencias = paciente.contatoCriptografado ? interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado)) : preferenciasComunicacaoPadrao();
@@ -173,6 +177,8 @@ export class ProcessadorFollowupsAgenda {
       pacienteId: consulta.pacienteId, canalId: canal.id, templateId: template.id,
       chaveIdempotencia: item.chaveIdempotencia, payload
     });
-    await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update({ id, tenantId, status: 'processando' }, { status: mensagem.status === 'enviado' ? 'enviada' : 'enfileirada', mensagemId: mensagem.id }));
+    await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update({ id, tenantId, status: 'processando' }, mensagem
+      ? { status: mensagem.status === 'enviado' ? 'enviada' : 'enfileirada', mensagemId: mensagem.id }
+      : { status: 'suprimida', motivo: 'ficha_indisponivel' }));
   }
 }

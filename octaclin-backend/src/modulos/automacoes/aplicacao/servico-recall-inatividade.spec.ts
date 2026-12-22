@@ -27,6 +27,7 @@ function paciente(sobrescritas: Record<string, unknown> = {}) {
     statusAdesao: 'ativo',
     contatoCriptografado: contato(),
     arquivadoEm: null,
+    statusCicloVida: 'ACTIVE',
     ...sobrescritas
   };
 }
@@ -69,7 +70,7 @@ function criarServico(dados: DadosCenario = {}) {
     )
   };
   const repositorioPacientes = {
-    find: jest.fn(async () => dados.pacientes ?? [paciente()]),
+    find: jest.fn(async (_opcoes?: { where: Record<string, unknown> }) => dados.pacientes ?? [paciente()]),
     findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
       (dados.pacientes ?? [paciente()]).find((item) => item.id === where.id) ?? null
     )
@@ -124,7 +125,7 @@ function criarServico(dados: DadosCenario = {}) {
         }
       ]
     ),
-    dispararMensagemSistema: jest.fn(async () => {
+    dispararMensagemSistema: jest.fn(async (): Promise<{ id: string } | null> => {
       if (dados.falharEnvio) throw new Error('Meta recusou o envio.');
       return { id: 'mensagem-1' };
     }),
@@ -348,5 +349,33 @@ describe('ServicoRecallInatividade.processarRecalls', () => {
 
     expect(resultado.regrasAvaliadas).toBe(0);
     expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+  });
+});
+
+describe('CV-04 fatia 2: recall respeita o ciclo de vida da ficha', () => {
+  const ultimasConsultas = [{ pacienteId: 'paciente-1', ultimaEm: diasAtras(120) }];
+
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO', undefined])('ficha %s depois da seleção: não envia nem registra execução', async (statusCicloVida) => {
+    const { servico, comunicacoes, execucoesSalvas } = criarServico({ pacientes: [paciente({ statusCicloVida })], ultimasConsultas });
+    await expect(servico.processarRecalls('tenant-1', AGORA)).resolves.toMatchObject({
+      recallsEnviados: 0, recallsFalhados: 0, pacientesIgnorados: 1
+    });
+    expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+    expect(execucoesSalvas).toEqual([]);
+  });
+
+  it('ficha bloqueada durante a criação da mensagem: não publica nem registra execução', async () => {
+    const { servico, comunicacoes, execucoesSalvas } = criarServico({ ultimasConsultas });
+    comunicacoes.dispararMensagemSistema.mockResolvedValueOnce(null);
+    await expect(servico.processarRecalls('tenant-1', AGORA)).resolves.toMatchObject({ recallsEnviados: 0, recallsFalhados: 0, pacientesIgnorados: 1 });
+    expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+    expect(execucoesSalvas).toEqual([]);
+  });
+
+  it('a seleção (rodada e simulação) só pede fichas que aceitam escrita', async () => {
+    const { servico, repositorioPacientes } = criarServico({ ultimasConsultas });
+    await servico.simular('tenant-1', 'regra-1', USUARIO, AGORA);
+    const where = repositorioPacientes.find.mock.calls[0][0]!.where as { statusCicloVida: { value: string[] } };
+    expect(where.statusCicloVida.value).toEqual(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD']);
   });
 });

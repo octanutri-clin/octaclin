@@ -94,3 +94,30 @@ describe('ServicoFollowupsAgenda', () => {
     });
   });
 });
+
+describe('CV-04 fatia 2: reconciliação em lote respeita o ciclo de vida da ficha', () => {
+  function lote(statusCicloVida: string) {
+    const montado = cenario({ statusCicloVida });
+    montado.consulta.inicioEm = new Date(Date.now() + 5 * 86_400_000);
+    const query = { leftJoin: jest.fn().mockReturnThis(), where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getMany: jest.fn(async () => [montado.consulta]) };
+    Object.assign(montado.repoConsulta, { createQueryBuilder: jest.fn(() => query) });
+    return { ...montado, query };
+  }
+
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO'])('ficha %s: não cria ocorrência nem altera a consulta', async (estado) => {
+    const { servico, values, repoConsulta, repoOcorrencia } = lote(estado);
+    await expect(servico.reconciliarPendentes('tenant-a')).resolves.toBe(0);
+    expect(values).not.toHaveBeenCalled();
+    expect(repoOcorrencia.update).not.toHaveBeenCalled();
+    expect(repoConsulta.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD'])('ficha %s: reconcilia com a ficha travada em FOR SHARE', async (estado) => {
+    const { servico, values, repoPaciente, query } = lote(estado);
+    await expect(servico.reconciliarPendentes('tenant-a')).resolves.toBe(1);
+    expect(values).toHaveBeenCalledTimes(1);
+    expect(repoPaciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+    expect(query.andWhere).toHaveBeenCalledWith(expect.stringContaining('status_ciclo_vida in'));
+  });
+});

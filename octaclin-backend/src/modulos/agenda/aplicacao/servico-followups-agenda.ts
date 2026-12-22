@@ -6,6 +6,7 @@ import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguran
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { calcularEtapas, EtapaFollowup, MAX_FOLLOWUPS_CONSULTA, PADRAO_FOLLOWUPS, proximaJanelaPermitida, selecionarSemColisao, validarEtapas } from '../dominio/calendario-followups';
 import { dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao } from '../../comunicacoes/dominio/preferencias-comunicacao';
+import { sqlFichaAceitaEscrita, travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { travarConsultaComFicha } from './ficha-da-consulta';
@@ -168,9 +169,17 @@ export class ServicoFollowupsAgenda {
         .leftJoin(PoliticaFollowupAgendaOrm, 'excecao', 'excecao.tenant_id = consulta.tenant_id and excecao.consulta_id = consulta.id')
         .where('consulta.tenant_id = :tenantId and consulta.status in (:...status) and consulta.inicio_em > now()', { tenantId, status: ['agendada', 'reagendada'] })
         .andWhere('(consulta.followup_politica_id is distinct from coalesce(excecao.id, :padraoId) or consulta.followup_versao is distinct from coalesce(excecao.versao, :padraoVersao))', { padraoId: padrao.id, padraoVersao: padrao.versao })
+        .andWhere(sqlFichaAceitaEscrita('consulta.paciente_id'))
         .orderBy('consulta.inicio_em', 'ASC').take(limite).getMany();
-      for (const consulta of consultas) await this.reconciliarConsultaNaTransacao(gerenciador, tenantId, consulta);
-      return consultas.length;
+      // CV-04 fatia 2: ficha antes da consulta e fichas em ordem crescente, a mesma ordem das outras escritas da agenda.
+      const ordenadas = [...consultas].sort((a, b) => (a.pacienteId < b.pacienteId ? -1 : a.pacienteId > b.pacienteId ? 1 : 0));
+      let reconciliadas = 0;
+      for (const consulta of ordenadas) {
+        if (!(await travarFichaEmWorker(gerenciador, tenantId, consulta.pacienteId))) continue;
+        await this.reconciliarConsultaNaTransacao(gerenciador, tenantId, consulta);
+        reconciliadas += 1;
+      }
+      return reconciliadas;
     });
   }
 

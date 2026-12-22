@@ -5,6 +5,7 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { EnvioMaterialPacienteOrm } from '../../materiais/infraestrutura/envio-material-paciente.orm';
+import { pacienteComFichaAceitaEscrita } from '../../pacientes/aplicacao/ficha-em-worker';
 import { INTERVALO_LEMBRETE_MATERIAL_MS } from '../../materiais/dominio/lembrete-material';
 
 const LIMITE_ENVIO_POR_TENANT = 100;
@@ -32,6 +33,8 @@ export class ProcessadorLembretesMateriais {
             where: {
               tenantId,
               status: 'enviado',
+              // CV-04 fatia 2. Aqui só nasce o evento com o id do envio; quem grava o aviso trava e relê a ficha.
+              pacienteId: pacienteComFichaAceitaEscrita(tenantId),
               visualizadoEm: IsNull(),
               proximoLembreteEm: LessThanOrEqual(agora)
             },
