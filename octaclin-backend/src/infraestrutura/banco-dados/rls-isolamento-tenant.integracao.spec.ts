@@ -4495,6 +4495,25 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     }
   },60000);
 
+  it('CV-03 D1 conduta recente segura a ficha pelos 20 anos sob a role runtime', async () => {
+    if (!executorTenant || !cliente) throw new Error('Banco descartavel indisponivel.');
+    await comoTenant(tenantA);
+    const id = (await cliente.query<{ id: string }>(
+      'insert into pacientes(tenant_id,profissional_responsavel_id,nome_criptografado) values ($1,$2,$3) returning id',
+      [tenantA,profissionalIdTenantA,Buffer.from('d1-nome-sintetico')])).rows[0].id;
+    await cliente.query("insert into condutas_terapeuticas(tenant_id,paciente_id,profissional_id,tipo) values ($1,$2,$3,'orientacao')",
+      [tenantA,id,profissionalIdTenantA]);
+    const u: UsuarioAutenticado = { tenantId: tenantA,usuarioId: usuarioIdTenantA,papel: 'Professional',permissoes: ['pacientes.ler','pacientes.gerenciar'],emailHash: 'sintetico' };
+    const servico = new ServicoPacientes(executorTenant,new CriptografiaDadosSensiveis(),{} as ServicoPortalCliente);
+
+    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA,id,u)).resolves.toMatchObject({ status: 'RETENTION_HELD' });
+
+    const { rows } = await cliente.query('select status_ciclo_vida,nome_criptografado,retention_until from pacientes where id=$1',[id]);
+    expect(rows[0].status_ciclo_vida).toBe('RETENTION_HELD');
+    expect(Buffer.from(rows[0].nome_criptografado).equals(Buffer.from('d1-nome-sintetico'))).toBe(true);
+    expect(rows[0].retention_until.getTime()).toBeGreaterThan(Date.now());
+  },60000);
+
   it('CV-01 eliminacao LGPD grava NULL nas colunas pessoais e de retencao, relido no banco', async () => {
     if (!executorTenant || !cliente) throw new Error('Banco descartavel indisponivel.');
     await comoTenant(tenantA);
