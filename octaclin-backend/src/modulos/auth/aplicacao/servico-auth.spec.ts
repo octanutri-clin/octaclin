@@ -180,6 +180,7 @@ function criarServico(dados: DadosCenario = {}) {
     sessoes,
     protecaoAbuso,
     repositorioTenant,
+    repositorioUsuario,
     repositorioTokens,
     repositorioSessoes,
     construtorConsulta,
@@ -285,7 +286,7 @@ describe('ServicoAuth', () => {
     });
 
     it('emite sessao com comprovacao MFA somente depois de concluir o desafio', async () => {
-      const { servico, sessoes } = cenarioLoginValido();
+      const { servico, sessoes } = cenarioLoginValido({ usuario: USUARIO_ATIVO });
 
       const resposta = await servico.concluirLoginMfa({ desafioMfa: 'desafio', codigo: '123456' });
 
@@ -294,6 +295,30 @@ describe('ServicoAuth', () => {
         expect.anything(),
         expect.objectContaining({ mfaVerificadoEm: new Date('2026-08-29T12:00:00.000Z') })
       );
+    });
+
+    it.each([
+      ['conta inativa ou ausente', null],
+      ['senha alterada', { ...USUARIO_NAO_PRIVILEGIADO, senhaHash: 'outro-hash' }],
+      ['e-mail alterado', { ...USUARIO_NAO_PRIVILEGIADO, emailHash: 'outro-email' }],
+      ['papel alterado', USUARIO_ATIVO]
+    ])('recusa emitir sessão após verificar credenciais quando encontra %s', async (_motivo, contaAtual) => {
+      const { servico, repositorioUsuario, sessoes, tokensSalvos } = cenarioLoginValido();
+      repositorioUsuario.findOne.mockResolvedValueOnce(USUARIO_NAO_PRIVILEGIADO).mockResolvedValueOnce(contaAtual);
+
+      await expect(servico.login(CREDENCIAIS)).rejects.toThrow('Credenciais invalidas.');
+      expect(sessoes.criar).not.toHaveBeenCalled();
+      expect(tokensSalvos).toHaveLength(0);
+    });
+
+    it('trava a conta ativa antes de gravar sessão e refresh', async () => {
+      const { servico, repositorioUsuario, sessoes, repositorioTokens } = cenarioLoginValido();
+      await servico.emitirSessaoUsuario(USUARIO_NAO_PRIVILEGIADO as UsuarioOrm);
+      expect(repositorioUsuario.findOne).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: USUARIO, tenantId: TENANT, ativo: true }, lock: { mode: 'pessimistic_read' }
+      }));
+      expect(repositorioUsuario.findOne.mock.invocationCallOrder[0]).toBeLessThan(sessoes.criar.mock.invocationCallOrder[0]);
+      expect(sessoes.criar.mock.invocationCallOrder[0]).toBeLessThan(repositorioTokens.save.mock.invocationCallOrder[0]);
     });
     it('bloqueia login abusivo antes de consultar tenant e credenciais', async () => {
       const protecaoAbuso = {
@@ -464,13 +489,23 @@ describe('ServicoAuth', () => {
     });
 
     it('consome o token de forma condicional e atomica antes de emitir o descendente', async () => {
-      const { servico, construtorConsulta } = criarServico({ sessao: sessaoAtiva(), usuario: USUARIO_ATIVO });
+      const { servico, construtorConsulta, repositorioUsuario, repositorioSessoes } = criarServico({
+        sessao: sessaoAtiva(), usuario: USUARIO_ATIVO
+      });
 
       await servico.renovar({ refreshToken: 'refresh' });
 
       const condicoes = construtorConsulta.andWhere.mock.calls.map((chamada: unknown[]) => String(chamada[0]));
       expect(condicoes).toEqual(expect.arrayContaining(['consumido_em is null', 'revogado_em is null']));
       expect(construtorConsulta.execute).toHaveBeenCalledTimes(1);
+      expect(repositorioUsuario.findOne).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: USUARIO, tenantId: TENANT }, lock: { mode: 'pessimistic_read' }
+      }));
+      expect(repositorioSessoes.findOne).toHaveBeenCalledWith({
+        where: { tenantId: TENANT, usuarioId: USUARIO, id: SESSAO }, lock: { mode: 'pessimistic_write' }
+      });
+      expect(repositorioUsuario.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioSessoes.findOne.mock.invocationCallOrder[0]);
+      expect(repositorioSessoes.findOne.mock.invocationCallOrder[0]).toBeLessThan(construtorConsulta.execute.mock.invocationCallOrder[0]);
     });
 
     it('emite um unico descendente por rotacao', async () => {
@@ -483,6 +518,7 @@ describe('ServicoAuth', () => {
 
     it('revoga a familia inteira quando o token ja havia sido consumido', async () => {
       const { servico, sessoes } = criarServico({
+        usuario: USUARIO_ATIVO,
         consumoAfetado: 0,
         tokenPersistido: { consumidoEm: new Date('2026-08-01T10:00:00.000Z') }
       });
@@ -493,6 +529,7 @@ describe('ServicoAuth', () => {
 
     it('revoga a familia inteira quando o token ja havia sido revogado', async () => {
       const { servico, sessoes } = criarServico({
+        usuario: { ...USUARIO_ATIVO, ativo: false },
         consumoAfetado: 0,
         tokenPersistido: { revogadoEm: new Date('2026-08-01T10:00:00.000Z') }
       });
@@ -503,6 +540,7 @@ describe('ServicoAuth', () => {
 
     it('nao revoga a familia quando o token apenas expirou sem ter sido usado', async () => {
       const { servico, sessoes } = criarServico({
+        usuario: USUARIO_ATIVO,
         consumoAfetado: 0,
         tokenPersistido: { consumidoEm: null, revogadoEm: null } as Partial<RefreshTokenOrm>
       });
@@ -512,7 +550,7 @@ describe('ServicoAuth', () => {
     });
 
     it('nao revoga a familia quando o token nunca existiu no banco', async () => {
-      const { servico, sessoes } = criarServico({ consumoAfetado: 0, tokenPersistido: null });
+      const { servico, sessoes } = criarServico({ consumoAfetado: 0, tokenPersistido: null, usuario: USUARIO_ATIVO });
 
       await expect(servico.renovar({ refreshToken: 'refresh' })).rejects.toBeInstanceOf(UnauthorizedException);
       expect(sessoes.revogarPorReuso).not.toHaveBeenCalled();
@@ -529,17 +567,17 @@ describe('ServicoAuth', () => {
     });
 
     it('recusa rotacao quando o usuario foi desativado', async () => {
-      const { servico } = criarServico({ sessao: sessaoAtiva(), usuario: undefined });
+      const { servico } = criarServico({ sessao: sessaoAtiva(), usuario: { ...USUARIO_ATIVO, ativo: false } });
 
       await expect(servico.renovar({ refreshToken: 'refresh' })).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
     it('escopa a busca do token ao tenant e ao usuario das claims', async () => {
-      const { servico, repositorioTokens } = criarServico({ consumoAfetado: 0, tokenPersistido: null });
+      const { servico, repositorioTokens } = criarServico({ consumoAfetado: 0, tokenPersistido: null, usuario: USUARIO_ATIVO });
 
       await expect(servico.renovar({ refreshToken: 'refresh' })).rejects.toBeInstanceOf(UnauthorizedException);
       expect(repositorioTokens.findOne).toHaveBeenCalledWith(
-        expect.objectContaining({ where: expect.objectContaining({ tenantId: TENANT, usuarioId: USUARIO }) })
+        expect.objectContaining({ where: expect.objectContaining({ tenantId: TENANT, usuarioId: USUARIO, sessaoId: SESSAO }) })
       );
     });
   });
