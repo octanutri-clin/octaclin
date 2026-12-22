@@ -11,7 +11,7 @@ uma resposta de questionário ia para `DELETED` em vez de `RETENTION_HELD`.
 
 ## Regra aplicada
 
-A consulta saiu de `servico-pacientes.ts` para `ultimo-registro-prontuario.ts`. As sete fontes antigas não mudaram.
+A consulta saiu de `servico-pacientes.ts` para `ultimo-registro-prontuario.ts`. As sete fontes antigas continuam.
 
 | Família nova | Data que conta |
 | --- | --- |
@@ -20,6 +20,10 @@ A consulta saiu de `servico-pacientes.ts` para `ultimo-registro-prontuario.ts`. 
 | Restrições | restrição, avaliação, revisões, reconfirmações e solicitações do paciente |
 | Gestação | gestação, referências e aceite do termo |
 | Questionários e check-in | resposta (criação ou finalização, a mais nova) |
+
+**Registro antigo lançado hoje (decisão do proprietário de 2026-12-22):** avaliação, exame, foto, documento e consulta
+concluída contam pela data mais nova entre o evento e o lançamento. Digitar hoje um exame de 2001 segura a ficha por
+mais 20 anos. A Lei nº 13.787/2018 e a política contam a partir do último registro; esta leitura não é parecer jurídico.
 
 A política v1 diz que alteração administrativa não reinicia o prazo. Por isso:
 
@@ -48,7 +52,7 @@ Aplicar a 1083 antes do deploy deste código.
 
 ## Testes
 
-- **PostgreSQL (`ultimo-registro-prontuario.postgres.integracao.spec.ts`, 30 casos):** cada fonte, sozinha, segura a
+- **PostgreSQL (`ultimo-registro-prontuario.postgres.integracao.spec.ts`, 35 casos):** cada fonte, sozinha, segura a
   ficha; nenhuma vaza para outra ficha ou outro tenant; mudança administrativa não reinicia o prazo. As tabelas vêm
   das entidades e a conexão é a do dono, então não prova RLS.
 - **RLS (`rls-isolamento-tenant.integracao.spec.ts`):** no esquema real e com a role de runtime, conduta recente leva a
@@ -57,8 +61,6 @@ Aplicar a 1083 antes do deploy deste código.
 
 ## Fora do escopo
 
-- Avaliação, exame, foto e consulta contam pela data do evento, não pela do lançamento. Um registro digitado hoje com
-  data de mais de 20 anos atrás não segura a ficha. É anterior a esta PR; precisa de decisão do proprietário.
 - Rótulo da base legal (P1) entra depois da #717 e da #718, com migration própria.
 
 ## Rollback

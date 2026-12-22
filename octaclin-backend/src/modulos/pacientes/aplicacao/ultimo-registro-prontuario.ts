@@ -5,6 +5,9 @@ import type { EntityManager } from 'typeorm';
  * tem nenhum: aí o prazo não se aplica. Família nova de registro clínico precisa entrar aqui; esquecer uma permite
  * eliminar a ficha antes da hora.
  *
+ * Evento com data própria (exame, avaliação, foto, documento, consulta) conta pela mais nova entre o evento e o
+ * lançamento: digitar hoje um exame antigo é um registro de hoje (decisão do proprietário de 2026-12-22).
+ *
  * Conta o conteúdo clínico, não a mudança administrativa (política de retenção v1): conduta e plano entram pelas
  * versões, então arquivar ou ativar não reinicia o prazo. Restrição e gestação só mudam por ato do profissional ou do
  * paciente e não separam os dois casos: ali vale `atualizado_em`, que só pode estender a guarda.
@@ -18,11 +21,11 @@ export async function obterDataUltimoRegistroProntuario(
     `
       select max(data) as ultimo from (
         select max(criado_em) as data from evolucoes_clinicas where tenant_id = $1 and paciente_id = $2
-        union all select max(avaliada_em)::timestamptz from avaliacoes_antropometricas where tenant_id = $1 and paciente_id = $2
-        union all select max(emitido_em) from documentos_emitidos where tenant_id = $1 and paciente_id = $2
-        union all select max(inicio_em) from agenda_consultas where tenant_id = $1 and paciente_id = $2 and status = 'concluida'
-        union all select max(coletada_em)::timestamptz from coletas_exames_laboratoriais where tenant_id = $1 and paciente_id = $2
-        union all select max(capturada_em)::timestamptz from evolucoes_fotograficas where tenant_id = $1 and paciente_id = $2
+        union all select max(greatest(avaliada_em::timestamptz, criado_em)) from avaliacoes_antropometricas where tenant_id = $1 and paciente_id = $2
+        union all select max(greatest(emitido_em, criado_em)) from documentos_emitidos where tenant_id = $1 and paciente_id = $2
+        union all select max(greatest(inicio_em, criado_em)) from agenda_consultas where tenant_id = $1 and paciente_id = $2 and status = 'concluida'
+        union all select max(greatest(coletada_em::timestamptz, criado_em)) from coletas_exames_laboratoriais where tenant_id = $1 and paciente_id = $2
+        union all select max(greatest(capturada_em::timestamptz, criado_em)) from evolucoes_fotograficas where tenant_id = $1 and paciente_id = $2
         union all select max(mensagem.criado_em) from mensagens_portal_paciente mensagem
           inner join conversas_portal_paciente conversa
             on conversa.tenant_id = mensagem.tenant_id and conversa.id = mensagem.conversa_id

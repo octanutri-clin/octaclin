@@ -151,6 +151,17 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     await expect(ultimo()).resolves.toEqual(new Date(ANTIGA));
   });
 
+  it.each([
+    ['avaliacoes_antropometricas', 'avaliada_em', {}],
+    ['documentos_emitidos', 'emitido_em', {}],
+    ['agenda_consultas', 'inicio_em', { status: 'concluida' }],
+    ['coletas_exames_laboratoriais', 'coletada_em', {}],
+    ['evolucoes_fotograficas', 'capturada_em', {}]
+  ])('%s antigo lançado agora segura a ficha pela data do lançamento', async (tabela, coluna, extras) => {
+    await inserir(tabela, { paciente_id: pacienteId, ...extras, [coluna]: ANTIGA, criado_em: RECENTE });
+    await expect(ultimo()).resolves.toEqual(recente());
+  });
+
   it('usa a data mais recente entre famílias diferentes', async () => {
     await inserir('evolucoes_clinicas', { paciente_id: pacienteId });
     await inserir('restricoes_pacientes', { paciente_id: pacienteId, atualizado_em: RECENTE });
