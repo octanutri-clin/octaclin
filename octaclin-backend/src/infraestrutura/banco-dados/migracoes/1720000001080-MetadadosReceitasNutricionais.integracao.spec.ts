@@ -58,7 +58,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       id uuid primary key,tenant_id uuid not null,usuario_id uuid,profissional_responsavel_id uuid,nome_criptografado bytea,
       contato_criptografado bytea,busca_hashes text[] not null default '{}',perfil_filtros_hashes text[],data_nascimento date,
       referencia_externa varchar(180),status_adesao varchar(40),score_risco numeric(5,2),ultimo_checkin_em timestamptz,arquivado_em timestamptz,
-      status_ciclo_vida varchar(30),deletion_requested_at timestamptz,retention_reason varchar(60),retention_until timestamptz,legal_basis varchar(60),
+      status_ciclo_vida varchar(30) not null default 'ACTIVE',deletion_requested_at timestamptz,retention_reason varchar(60),retention_until timestamptz,legal_basis varchar(60),
       deleted_at timestamptz,criado_em timestamptz default now(),atualizado_em timestamptz default now(),unique(tenant_id,id));`);
     await owner.query('insert into usuarios(id,tenant_id) values($1,$2),($3,$2)', [pacienteUser, tenant, pacienteDois]);
     for (const id of [pacienteId, pacienteDois]) await owner.query('insert into pacientes(id,tenant_id,usuario_id,profissional_responsavel_id,nome_criptografado,contato_criptografado) values($1,$2,$3,$4,$5,$6)',
@@ -140,6 +140,28 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect(await runtime.query('select id from receitas_nutricionais')).toEqual([]);
     await expect(runtime.query('alter table receitas_nutricionais add column proibido text')).rejects.toMatchObject({ code: '42501' });
     expect(await new ExecutorTenant(runtime).executar(outroTenant, g => g.query('select id from receitas_nutricionais'))).toEqual([]);
+  });
+  it('ExecutorTenant compõe a fotografia de leitura com RLS e preserva o isolamento padrão das outras chamadas', async () => {
+    const id = randomUUID();
+    await owner.query('insert into pacientes(id, tenant_id, profissional_responsavel_id, nome_criptografado) values ($1,$2,$3,$4)',
+      [id, tenant, p1, crypto.criptografar('Ficha sintética')]);
+    const executor = new ExecutorTenant(runtime);
+    const lerFicha = 'select status_ciclo_vida from pacientes where id = $1';
+    const lerContexto = `select current_setting('transaction_isolation') as isolamento,
+      current_setting('app.tenant_id', true) as tenant_id`;
+
+    await executor.executar(tenant, async g => {
+      expect(await g.query(lerContexto)).toEqual([{ isolamento: 'repeatable read', tenant_id: tenant }]);
+      expect(await g.query(lerFicha, [id])).toEqual([{ status_ciclo_vida: 'ACTIVE' }]);
+      await owner.query("update pacientes set status_ciclo_vida = 'DELETION_PENDING' where id = $1", [id]);
+      expect(await g.query(lerFicha, [id])).toEqual([{ status_ciclo_vida: 'ACTIVE' }]);
+    }, 'REPEATABLE READ');
+
+    await executor.executar(tenant, async g => {
+      expect(await g.query(lerContexto)).toEqual([{ isolamento: 'read committed', tenant_id: tenant }]);
+      expect(await g.query(lerFicha, [id])).toEqual([{ status_ciclo_vida: 'DELETION_PENDING' }]);
+    });
+    await expect(executor.executar(outroTenant, g => g.query(lerFicha, [id]), 'REPEATABLE READ')).resolves.toEqual([]);
   });
   it('ciphertext/índice/versionamento preservam omissão e bloqueiam pessoal alheio/tenant diferente', async () => {
     const r = await servico.criar(tenant, usuario(), dados('Café'));

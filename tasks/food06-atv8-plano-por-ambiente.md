@@ -31,11 +31,18 @@ A `main` também tem `1720000001087-IndicesConsultaRespostasQuestionario` e `172
 Ambas são do trilho de questionários e marcadas `@aplicacao fora-de-banda`.
 Se a #691 for mergeada antes da janela, `1720000001089-AvisoLogicoMensagensNotificacao` (agenda/comunicações, também
 fora de banda) entra na mesma regra: pendente no `migration:show` exige a mesma decisão (a) ou (b) abaixo.
+O mesmo vale para `1720000001090-EstadoGoogleConsulta` (agenda, aditiva) se a #709 for mergeada: ela precisa estar
+aplicada **antes** do deploy desse código, porque o ORM passa a selecionar as colunas novas. O `down` da 1090 só é
+confiável com papel de manutenção que enxergue todos os tenants (superusuário ou `BYPASSRLS`); sem ele, manter as
+colunas e reverter só o código. Rollback de código depois do uso: na ida, com os escritores parados,
+`octaclin-backend/scripts/sql/capturar-resumo-google-pre-rollback.sql`; na volta, com os escritores da versão anterior
+parados, `octaclin-backend/scripts/sql/reconciliar-resumo-google-pos-rollback.sql` antes do deploy (fora de banda,
+mesmo papel, `COMMIT;` manual; registrar a lista de pendências antes do `COMMIT;` e tratá-la antes do `DROP TABLE`). Roteiro em `tasks/food06-r4-691-43-ordem-google.md`, seção Rollback.
 
 O `migration:run` do TypeORM aplica **todas** as pendentes em ordem e não para numa versão escolhida. Antes de começar:
 
 1. Rodar `migration:show` no ambiente alvo e anotar quais versões constam como pendentes (só os nomes).
-2. Se 1087, 1088 ou 1089 estiverem pendentes, decidir com quem é dono desse trilho:
+2. Se 1087, 1088, 1089 ou 1090 estiverem pendentes, decidir com quem é dono desse trilho:
    - **(a)** aplicá-las na mesma janela, com o roteiro e o ensaio delas; ou
    - **(b)** aplicar as do FOOD06 por outro meio controlado que pare na 1086. Esse meio não existe pronto e exigiria um
      procedimento próprio, revisado.
