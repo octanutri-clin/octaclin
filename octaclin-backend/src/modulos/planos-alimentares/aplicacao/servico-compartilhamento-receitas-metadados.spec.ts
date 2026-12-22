@@ -31,7 +31,7 @@ describe('FOOD07 — fronteira pública antes do writer de metadados', () => {
       snapshotCriptografado: crypto.criptografar(JSON.stringify({ nome: 'Receita sintética', versao: 1, conteudo: conteudo(), contextoInterno: 'nao-publico' })) } as CompartilhamentoReceitaNutricionalOrm;
     saveShare = jest.fn(async x => x); auditoria = jest.fn(async x => x);
     const repos = new Map<Function, object>([
-      [PacienteOrm, { findOne: jest.fn(async () => ({ id: P, tenantId: T, usuarioId: U, profissionalResponsavelId: U })) }],
+      [PacienteOrm, { findOne: jest.fn(async () => ({ id: P, tenantId: T, usuarioId: U, profissionalResponsavelId: U, statusCicloVida: 'ACTIVE' })) }],
       [ProfissionalOrm, { findOne: jest.fn(async () => ({ id: U, tenantId: T, usuarioId: U })) }],
       [PreferenciaCompartilhamentoReceitaOrm, { findOne: jest.fn(async () => null) }],
       [ReceitaNutricionalOrm, { find: jest.fn(async () => [{ id: R, tenantId: T, origem: 'clinica', categoria: 'Lanche', versaoAtual: 1,

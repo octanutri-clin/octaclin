@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { QueryFailedError, FindOperator, Not } from 'typeorm';
+import { QueryFailedError, FindOperator, IsNull, Not } from 'typeorm';
 import { PRAZO_RECUPERACAO_FILA_MS, ServicoComunicacoes } from './servico-comunicacoes';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
@@ -12,6 +12,7 @@ import { PlanoAlimentarOrm } from '../../planos-alimentares/infraestrutura/plano
 import { EnvioMaterialPacienteOrm } from '../../materiais/infraestrutura/envio-material-paciente.orm';
 import * as origemAcompanhamento from './validar-origem-lembrete-acompanhamento';
 import { comPayloadCompleto } from './cripto-conteudo-mensagem';
+import * as configuracaoRedis from './configuracao-redis';
 import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { versaoAvisoConsulta } from '../../agenda/dominio/aviso-consulta';
@@ -33,7 +34,34 @@ const usuarioProfissional: UsuarioAutenticado = {
 };
 
 function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
+  const atualizacao = {
+    update: jest.fn().mockReturnThis(),
+    set: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    execute: jest.fn<Promise<{ affected: number }>, []>().mockResolvedValue({ affected: 1 })
+  };
+  const lerEntidade = jest.fn(async () => dados.mensagem ?? null);
+  const consulta = {
+    innerJoin: jest.fn().mockReturnThis(),
+    addSelect: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    orderBy: jest.fn().mockReturnThis(),
+    limit: jest.fn().mockReturnThis(),
+    setLock: jest.fn().mockReturnThis(),
+    getMany: jest.fn(async () => []),
+    lerEntidade,
+    getRawAndEntities: jest.fn(async () => {
+      const mensagem = await lerEntidade();
+      const ficha = dados.paciente as { statusCicloVida?: string } | undefined;
+      return mensagem ? { entities: [mensagem], raw: [{ estado_ficha: ficha?.statusCicloVida }] } : { entities: [], raw: [] };
+    })
+  };
   return {
+    atualizacao,
+    consulta,
+    createQueryBuilder: jest.fn((alias?: string) => alias ? consulta : atualizacao),
     create: jest.fn((entrada: Record<string, unknown>) => entrada),
     save: jest.fn(async (entrada: Record<string, unknown>) => ({ id: `${nome}-1`, ...entrada })),
     update: jest.fn(async () => ({ affected: 1 })),
@@ -46,7 +74,7 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
       if (nome === 'envio') return dados.envio ? [dados.envio] : [];
       return [];
     }),
-    findOne: jest.fn(async (consulta: { where: Record<string, unknown> }) => {
+    findOne: jest.fn(async (consulta: { where: Record<string, unknown>; lock?: { mode: string } }) => {
       if (nome === 'canal') return dados.canal ?? (dados.canais as Record<string, unknown>[] | undefined)?.find((item) => item.id === consulta.where.id) ?? null;
       if (nome === 'template') return dados.template ?? (dados.templates as Record<string, unknown>[] | undefined)?.find((item) => item.id === consulta.where.id) ?? null;
       if (nome === 'plano') return dados.plano ?? null;
@@ -70,6 +98,13 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
       }
       if (nome === 'profissional') return dados.profissional ?? null;
       if (nome === 'mensagem' && consulta.where.criadoEm) return dados.mensagemRecente ?? null;
+      if (nome === 'mensagem' && consulta.lock?.mode === 'pessimistic_write' && 'pacienteId' in consulta.where) {
+        const mensagens = dados.mensagens as Array<{ id: string; tenantId: string; pacienteId?: string | null }> | undefined;
+        const { id, tenantId, pacienteId } = consulta.where;
+        return mensagens?.find((item) => item.id === id && item.tenantId === tenantId &&
+          (pacienteId instanceof FindOperator && pacienteId.type === 'isNull' ? item.pacienteId == null : item.pacienteId === pacienteId)
+        ) ?? null;
+      }
       return consulta.where.id || consulta.where.chaveIdempotencia ? dados.mensagem ?? null : null;
     })
   };
@@ -149,7 +184,7 @@ describe('ServicoComunicacoes', () => {
         { id: 'template-email', tenantId: 'tenant-1', canal: 'email', codigoExterno: 'octaclin_inicial_lembrete_tarefa', aprovado: false },
         { id: 'template-whatsapp', tenantId: 'tenant-1', canal: 'whatsapp', codigoExterno: 'octaclin_lembrete_tarefa', aprovado: true }
       ],
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1',
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1',
         contatoCriptografado: Buffer.from('cripto:{"email":"paciente@example.com","whatsapp":"5511999999999","preferencias":{"email":true,"whatsapp":true,"canalPreferido":"qualquer","horarioPermitido":{"inicio":"00:00","fim":"23:59","timezone":"UTC"}}}') }
     });
     const enviar = jest.spyOn(servico, 'enfileirarMensagemAutomacao')
@@ -209,7 +244,7 @@ describe('ServicoComunicacoes', () => {
       canais: [{ id: 'canal-email', tenantId: 'tenant-1', tipo: 'email', ativo: true }],
       templates: [{ id: 'template-email', tenantId: 'tenant-1', canal: 'email', codigoExterno: 'octaclin_inicial_plano_publicado', aprovado: false }],
       plano: { id: 'plano-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', versaoPublicadaAtualId: 'versao-1', arquivadoEm: null },
-      paciente: {
+      paciente: { statusCicloVida: 'ACTIVE',
         id: 'paciente-1', tenantId: 'tenant-1',
         contatoCriptografado: Buffer.from('cripto:{"email":"paciente@example.com","preferencias":{"email":true,"whatsapp":true,"canalPreferido":"qualquer","horarioPermitido":{"inicio":"00:00","fim":"23:59","timezone":"UTC"}}}')
       }
@@ -246,7 +281,7 @@ describe('ServicoComunicacoes', () => {
   it('registra lembrete cifrado no portal e enfileira um canal externo permitido', async () => {
     const { servico, repositorios } = criarServico({
       envio: { id: 'envio-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'enviado', visualizadoEm: null },
-      paciente: {
+      paciente: { statusCicloVida: 'ACTIVE',
         id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null,
         contatoCriptografado: Buffer.from('cripto:{"email":"paciente@example.com","preferencias":{"email":true,"whatsapp":true,"canalPreferido":"qualquer","horarioPermitido":{"inicio":"00:00","fim":"23:59","timezone":"UTC"}}}')
       },
@@ -303,7 +338,7 @@ describe('ServicoComunicacoes', () => {
   it('mantem o aviso no portal mesmo com opt-out de todos os canais externos', async () => {
     const { servico, repositorios, criptografia } = criarServico({
       envio: { id: 'envio-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'enviado', visualizadoEm: null },
-      paciente: {
+      paciente: { statusCicloVida: 'ACTIVE',
         id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null,
         contatoCriptografado: Buffer.from('cripto:{"email":"paciente@example.com","whatsapp":"5511999999999","preferencias":{"email":false,"whatsapp":false,"canalPreferido":"qualquer"}}')
       },
@@ -327,7 +362,7 @@ describe('ServicoComunicacoes', () => {
     try {
       const { servico, repositorios } = criarServico({
         envio: { id: 'envio-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'enviado', visualizadoEm: null },
-        paciente: {
+        paciente: { statusCicloVida: 'ACTIVE',
           id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null,
           contatoCriptografado: Buffer.from('cripto:{"whatsapp":"5511999999999","preferencias":{"email":true,"whatsapp":true,"canalPreferido":"whatsapp","horarioPermitido":{"inicio":"00:00","fim":"23:59","timezone":"UTC"}}}')
         },
@@ -351,7 +386,7 @@ describe('ServicoComunicacoes', () => {
   it('nao encaminha WhatsApp quando o template ainda nao foi aprovado', async () => {
     const { servico, repositorios } = criarServico({
       envio: { id: 'envio-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'enviado', visualizadoEm: null },
-      paciente: {
+      paciente: { statusCicloVida: 'ACTIVE',
         id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null,
         contatoCriptografado: Buffer.from('cripto:{"whatsapp":"5511999999999","preferencias":{"whatsapp":true,"canalPreferido":"whatsapp"}}')
       },
@@ -436,7 +471,7 @@ describe('ServicoComunicacoes', () => {
     const { servico, fila, repositorios } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
     });
 
     const mensagem = await servico.dispararMensagem('tenant-1', {
@@ -752,7 +787,7 @@ describe('ServicoComunicacoes', () => {
     const { servico, repositorios, gerenciador } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: false },
-      paciente: {
+      paciente: { statusCicloVida: 'ACTIVE',
         id: 'paciente-1',
         tenantId: 'tenant-1',
         contatoCriptografado: Buffer.from(`cripto:${contato}`)
@@ -844,7 +879,7 @@ describe('ServicoComunicacoes', () => {
     const { servico, repositorios } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-      paciente: {
+      paciente: { statusCicloVida: 'ACTIVE',
         id: 'paciente-1',
         tenantId: 'tenant-1',
         contatoCriptografado: Buffer.from(`cripto:${JSON.stringify(contato)}`)
@@ -882,7 +917,7 @@ describe('ServicoComunicacoes', () => {
     const { servico, repositorios } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'whatsapp', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'whatsapp', aprovado: true },
-      paciente: {
+      paciente: { statusCicloVida: 'ACTIVE',
         id: 'paciente-1',
         tenantId: 'tenant-1',
         contatoCriptografado: Buffer.from(`cripto:${contato}`)
@@ -919,7 +954,7 @@ describe('ServicoComunicacoes', () => {
     const { servico, repositorios } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'whatsapp', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'whatsapp', aprovado: false },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
     });
 
     await expect(
@@ -956,12 +991,13 @@ describe('ServicoComunicacoes', () => {
 
     await servico.listarMensagens('tenant-1', usuarioProfissional);
 
-    expect(repositorios.paciente.find).toHaveBeenCalledWith({
-      where: { tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' }
-    });
-    expect(repositorios.mensagem.find).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ tenantId: 'tenant-1' }) })
-    );
+    const { consulta } = repositorios.mensagem;
+    expect(consulta.where).toHaveBeenCalledWith('mensagem.tenantId = :tenantId', { tenantId: 'tenant-1' });
+    expect(consulta.innerJoin).toHaveBeenCalledWith(ProfissionalOrm, 'profissional',
+      expect.stringContaining('profissional.id = paciente.profissionalResponsavelId'), { usuarioId: usuarioProfissional.usuarioId });
+    expect(consulta.orderBy).toHaveBeenCalledWith('mensagem.criadoEm', 'DESC');
+    expect(consulta.limit).toHaveBeenCalledWith(200);
+    expect(consulta.getMany).toHaveBeenCalledTimes(1);
   });
 
   it('deve retornar lista vazia quando Professional nao possui pacientes proprios', async () => {
@@ -981,7 +1017,7 @@ describe('ServicoComunicacoes', () => {
       profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-      paciente: { id: 'paciente-2', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-2' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-2', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-2' }
     });
 
     await expect(
@@ -1002,7 +1038,7 @@ describe('ServicoComunicacoes', () => {
       profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' }
     });
 
     await expect(
@@ -1018,8 +1054,10 @@ describe('ServicoComunicacoes', () => {
       where: {
         id: 'paciente-1',
         tenantId: 'tenant-1',
+        statusCicloVida: Not('DELETED'),
         profissionalResponsavelId: 'profissional-1'
-      }
+      },
+      lock: { mode: 'pessimistic_read' }
     });
   });
 
@@ -1028,6 +1066,7 @@ describe('ServicoComunicacoes', () => {
       return {
         id: 'paciente-1',
         tenantId: 'tenant-1',
+        statusCicloVida: 'ACTIVE',
         contatoCriptografado: Buffer.from(`cripto:${JSON.stringify({ preferencias })}`)
       };
     }
@@ -1116,7 +1155,7 @@ describe('ServicoComunicacoes', () => {
       const { servico, repositorios } = criarServico({
         canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
         template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-        paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+        paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
       });
 
       await servico.dispararMensagem('tenant-1', {
@@ -1143,7 +1182,7 @@ describe('ServicoComunicacoes', () => {
       const { servico, repositorios } = criarServico({
         canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
         template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-        paciente: { id: 'paciente-1', tenantId: 'tenant-1' },
+        paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' },
         mensagem: mensagemExistente
       });
 
@@ -1164,7 +1203,7 @@ describe('ServicoComunicacoes', () => {
       const { servico, repositorios } = criarServico({
         canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
         template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-        paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+        paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
       });
 
       await servico.dispararMensagem('tenant-1', {
@@ -1202,7 +1241,7 @@ describe('ServicoComunicacoes', () => {
       const { servico, repositorios } = criarServico({
         canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
         template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-        paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+        paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
       });
       const erroPostgres = Object.assign(new Error('duplicate key'), {
         code: '23505',
@@ -1211,6 +1250,7 @@ describe('ServicoComunicacoes', () => {
       repositorios.mensagem.findOne
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(mensagemVencedora);
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagemVencedora);
       repositorios.mensagem.save.mockImplementationOnce(async () => {
         throw new QueryFailedError('insert into mensagens_notificacao', [], erroPostgres);
       });
@@ -1231,7 +1271,7 @@ describe('ServicoComunicacoes', () => {
       const { servico, repositorios } = criarServico({
         canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
         template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-        paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+        paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
       });
       repositorios.mensagem.save.mockImplementationOnce(async () => {
         throw new Error('falha de conexao com o banco');
@@ -1262,7 +1302,7 @@ describe('ServicoComunicacoes', () => {
       payload: { destino: '5511992362080', observacao: 'Resposta' }
     };
     const { servico, repositorios } = criarServico({
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1', nomeCriptografado: Buffer.from('cripto:Ana') },
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1', nomeCriptografado: Buffer.from('cripto:Ana') },
       mensagens: [mensagemRecebida, mensagemEnviada, { id: 'mensagem-3', tenantId: 'tenant-1', payload: { remetente: '5511888888888' } }]
     });
 
@@ -1278,9 +1318,9 @@ describe('ServicoComunicacoes', () => {
       mensagensAtualizadas: 2,
       contatoPacienteAtualizado: true
     });
-    expect(repositorios.mensagem.save).toHaveBeenCalledWith([
-      expect.objectContaining({ id: 'mensagem-1', pacienteId: 'paciente-1' }),
-      expect.objectContaining({ id: 'mensagem-2', pacienteId: 'paciente-1' })
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: IsNull() }],
+      [{ id: 'mensagem-2', tenantId: 'tenant-1', pacienteId: IsNull() }]
     ]);
     expect(repositorios.paciente.save).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'paciente-1', contatoCriptografado: Buffer.from('cripto:5511992362080') })
@@ -1290,7 +1330,7 @@ describe('ServicoComunicacoes', () => {
   it('nao associa mensagem usando recipientId herdado do prototipo', async () => {
     const ultimoStatusMeta = Object.create({ recipientId: '5511992362080' }) as Record<string, unknown>;
     const { servico, repositorios } = criarServico({
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1', nomeCriptografado: Buffer.from('cripto:Ana') },
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1', nomeCriptografado: Buffer.from('cripto:Ana') },
       mensagens: [{
         id: 'mensagem-herdada',
         tenantId: 'tenant-1',
@@ -1304,13 +1344,13 @@ describe('ServicoComunicacoes', () => {
     }, usuarioColaborador);
 
     expect(resultado.mensagensAtualizadas).toBe(0);
-    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
   });
 
   it('deve negar associacao WhatsApp a paciente de outro profissional do mesmo tenant', async () => {
     const { servico, repositorios } = criarServico({
       profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
-      paciente: { id: 'paciente-2', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-2' },
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-2', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-2' },
       mensagens: [{ id: 'mensagem-1', tenantId: 'tenant-1', payload: { origem: 'whatsapp', remetente: '5511992362080' } }]
     });
 
@@ -1321,7 +1361,7 @@ describe('ServicoComunicacoes', () => {
       }, usuarioProfissional)
     ).rejects.toBeInstanceOf(NotFoundException);
 
-    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
     expect(repositorios.paciente.save).not.toHaveBeenCalled();
   });
 
@@ -1339,7 +1379,7 @@ describe('ServicoComunicacoes', () => {
     };
     const { servico, repositorios } = criarServico({
       profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
-      paciente: {
+      paciente: { statusCicloVida: 'ACTIVE',
         id: 'paciente-1',
         tenantId: 'tenant-1',
         profissionalResponsavelId: 'profissional-1',
@@ -1354,15 +1394,15 @@ describe('ServicoComunicacoes', () => {
     }, usuarioProfissional);
 
     expect(resultado.mensagensAtualizadas).toBe(1);
-    expect(repositorios.mensagem.save).toHaveBeenCalledWith([
-      expect.objectContaining({ id: 'mensagem-livre', pacienteId: 'paciente-1' })
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-livre', tenantId: 'tenant-1', pacienteId: IsNull() }]
     ]);
     expect(mensagemDeOutroPaciente.pacienteId).toBe('paciente-2');
   });
 
   it('deve registrar nota interna WhatsApp sem criar evento de envio', async () => {
     const { servico, repositorios } = criarServico({
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
     });
 
     const nota = await servico.registrarNotaWhatsapp('tenant-1', {
@@ -1394,7 +1434,7 @@ describe('ServicoComunicacoes', () => {
   it('deve negar nota interna em paciente de outro profissional do mesmo tenant', async () => {
     const { servico, repositorios } = criarServico({
       profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
-      paciente: { id: 'paciente-2', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-2' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-2', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-2' }
     });
 
     await expect(
@@ -1426,7 +1466,8 @@ describe('ServicoComunicacoes', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
 
     expect(repositorios.paciente.findOne).toHaveBeenCalledWith({
-      where: { id: 'paciente-tenant-2', tenantId: 'tenant-1' }
+      where: { id: 'paciente-tenant-2', tenantId: 'tenant-1', statusCicloVida: Not('DELETED') },
+      lock: { mode: 'pessimistic_read' }
     });
     expect(repositorios.mensagem.save).not.toHaveBeenCalled();
     expect(repositorios.outbox.save).not.toHaveBeenCalled();
@@ -1436,7 +1477,7 @@ describe('ServicoComunicacoes', () => {
     const { servico } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'whatsapp', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'whatsapp', aprovado: false },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
     });
 
     await expect(
@@ -1453,7 +1494,7 @@ describe('ServicoComunicacoes', () => {
     const { servico } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'whatsapp', aprovado: true },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
     });
 
     await expect(
@@ -1478,7 +1519,7 @@ describe('ServicoComunicacoes - conteudo fora do payload em claro', () => {
     const { servico, repositorios } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
     });
 
     await servico.dispararMensagem('tenant-1', {
@@ -1506,7 +1547,7 @@ describe('ServicoComunicacoes - conteudo fora do payload em claro', () => {
     const { servico, repositorios } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
     });
 
     await servico.dispararMensagem('tenant-1', {
@@ -1534,7 +1575,7 @@ describe('ServicoComunicacoes - conteudo fora do payload em claro', () => {
     const { servico, repositorios } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
     });
 
     await servico.dispararMensagem(
@@ -1551,7 +1592,7 @@ describe('ServicoComunicacoes - conteudo fora do payload em claro', () => {
     const { servico, repositorios } = criarServico({
       canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
       template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1' }
+      paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
     });
 
     await servico.dispararMensagem(
@@ -1633,10 +1674,384 @@ describe('ServicoComunicacoes - envio de documento clinico respeita o ciclo de v
     expect(repositorios.outbox.save).toHaveBeenCalled();
   });
 
-  it('disparo manual generico continua sem exigir ciclo de vida (lote posterior)', async () => {
-    const { servico, repositorios } = criarServico(contexto('DELETION_PENDING'));
+});
+
+describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe respeitam o ciclo de vida', () => {
+  const dadosEnvio = {
+    pacienteId: 'paciente-1',
+    canalId: 'canal-1',
+    templateId: 'template-1',
+    payload: { destino: 'sintetico@example.test' }
+  };
+  const contexto = (statusCicloVida?: string) => ({
+    canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+    template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
+    paciente: { id: 'paciente-1', tenantId: 'tenant-1', nomeCriptografado: Buffer.from('cripto:Sintetico'), statusCicloVida }
+  });
+  const nota = { contato: '5511900000000', pacienteId: 'paciente-1', texto: 'Nota sintetica.', statusAtendimento: 'acompanhamento' as const };
+  const associacao = { contato: '5511900000000', pacienteId: 'paciente-1', atualizarContatoPaciente: true };
+
+  it.each([
+    ['DELETION_PENDING', 'Ficha em processo de eliminação: novas alterações estão bloqueadas.'],
+    ['DELETED', 'Paciente nao encontrado.'],
+    [undefined, 'Ficha em processo de eliminação: novas alterações estão bloqueadas.']
+  ])('disparo manual: %s bloqueia sem gravar mensagem nem outbox', async (status, erro) => {
+    const { servico, repositorios } = criarServico(contexto(status));
+    await expect(servico.dispararMensagem('tenant-1', dadosEnvio, usuarioColaborador)).rejects.toThrow(erro);
+    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.outbox.save).not.toHaveBeenCalled();
+  });
+
+  it('disparo manual: ficha ativa grava sob FOR SHARE, filtrando DELETED', async () => {
+    const { servico, repositorios } = criarServico(contexto('ACTIVE'));
     await servico.dispararMensagem('tenant-1', dadosEnvio, usuarioColaborador);
+    expect(repositorios.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ statusCicloVida: Not('DELETED') }),
+      lock: { mode: 'pessimistic_read' }
+    }));
     expect(repositorios.mensagem.save).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['DELETION_PENDING', ConflictException],
+    ['DELETED', NotFoundException]
+  ])('nota interna WhatsApp: %s bloqueia sem gravar', async (status, erro) => {
+    const { servico, repositorios } = criarServico(contexto(status));
+    await expect(servico.registrarNotaWhatsapp('tenant-1', nota, usuarioColaborador)).rejects.toBeInstanceOf(erro);
+    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+  });
+
+  it('nota interna sem paciente continua permitida', async () => {
+    const { servico, repositorios } = criarServico({});
+    await servico.registrarNotaWhatsapp('tenant-1', { ...nota, pacienteId: undefined }, usuarioColaborador);
+    expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+    expect(repositorios.mensagem.save).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['DELETION_PENDING', ConflictException],
+    ['DELETED', NotFoundException]
+  ])('associar contato WhatsApp: %s bloqueia sem gravar mensagem nem ficha', async (status, erro) => {
+    const { servico, repositorios } = criarServico({
+      ...contexto(status),
+      mensagens: [{ id: 'mensagem-1', tenantId: 'tenant-1', payload: { origem: 'whatsapp', remetente: '5511900000000' } }]
+    });
+    await expect(servico.associarContatoWhatsapp('tenant-1', associacao, usuarioColaborador)).rejects.toBeInstanceOf(erro);
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
+    expect(repositorios.paciente.save).not.toHaveBeenCalled();
+  });
+
+  it('listagem do Professional: pacientes DELETED ficam fora; DELETION_PENDING continua', async () => {
+    const { servico, repositorios } = criarServico({
+      profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'DELETION_PENDING' }]
+    });
+    await servico.listarMensagens('tenant-1', usuarioProfissional);
+    expect(repositorios.mensagem.consulta.innerJoin).toHaveBeenCalledWith(PacienteOrm, 'paciente',
+      expect.stringContaining('paciente.statusCicloVida <> :eliminado'), { eliminado: 'DELETED' });
+  });
+
+  it('R4-711-01: associar contato nao reatribui mensagem de outra ficha DELETED, DELETION_PENDING ou sem estado', async () => {
+    const whatsapp = (id: string, pacienteId: string | null) => ({
+      id, tenantId: 'tenant-1', pacienteId, payload: { origem: 'whatsapp', remetente: '5511900000000' }
+    });
+    const { servico, repositorios } = criarServico({
+      ...contexto('ACTIVE'),
+      mensagens: [
+        whatsapp('mensagem-livre', null),
+        whatsapp('mensagem-eliminada', 'paciente-eliminado'),
+        whatsapp('mensagem-pendente', 'paciente-pendente'),
+        whatsapp('mensagem-sem-estado', 'paciente-sem-estado'),
+        whatsapp('mensagem-ativa', 'paciente-ativo')
+      ],
+      pacientes: [
+        { id: 'paciente-eliminado', tenantId: 'tenant-1', statusCicloVida: 'DELETED' },
+        { id: 'paciente-pendente', tenantId: 'tenant-1', statusCicloVida: 'DELETION_PENDING' },
+        { id: 'paciente-sem-estado', tenantId: 'tenant-1' },
+        { id: 'paciente-ativo', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' }
+      ]
+    });
+
+    const resultado = await servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador);
+
+    expect(resultado.mensagensAtualizadas).toBe(2);
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-ativa', tenantId: 'tenant-1', pacienteId: 'paciente-ativo' }],
+      [{ id: 'mensagem-livre', tenantId: 'tenant-1', pacienteId: IsNull() }]
+    ]);
+    expect(repositorios.paciente.find).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+  });
+
+  it('R4-711-03: associar contato trava a ficha de destino para atualizar (FOR UPDATE)', async () => {
+    const { servico, repositorios } = criarServico(contexto('ACTIVE'));
+    await servico.associarContatoWhatsapp('tenant-1', associacao, usuarioColaborador);
+    expect(repositorios.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_write' } }));
+  });
+
+  it('R4-711-08: associar contato trava destino e demais fichas na ordem crescente de id (sem ordem inversa entre operacoes)', async () => {
+    const whatsapp = (id: string, pacienteId: string | null) => ({
+      id, tenantId: 'tenant-1', pacienteId, payload: { origem: 'whatsapp', remetente: '5511900000000' }
+    });
+    const { servico, repositorios } = criarServico({
+      ...contexto('ACTIVE'),
+      mensagens: [whatsapp('mensagem-depois', 'paciente-2'), whatsapp('mensagem-antes', 'paciente-0')],
+      pacientes: [
+        { id: 'paciente-0', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' },
+        { id: 'paciente-2', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' }
+      ]
+    });
+
+    const resultado = await servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador);
+
+    type Chamada = { where: { id: unknown }; lock?: { mode: string } };
+    const travas = [
+      ...(repositorios.paciente.findOne as jest.Mock).mock.calls.map((args, i) => ({ args: args[0] as Chamada, ordem: (repositorios.paciente.findOne as jest.Mock).mock.invocationCallOrder[i] })),
+      ...(repositorios.paciente.find as jest.Mock).mock.calls.map((args, i) => ({ args: args[0] as Chamada, ordem: (repositorios.paciente.find as jest.Mock).mock.invocationCallOrder[i] }))
+    ].filter(({ args }) => args?.lock)
+      .sort((a, b) => a.ordem - b.ordem)
+      .map(({ args }) => {
+        const id = args.where.id as { value?: unknown } | string;
+        return [typeof id === 'string' ? id : (id.value as string[]).join(','), args.lock?.mode];
+      });
+    expect(travas).toEqual([
+      ['paciente-0', 'pessimistic_read'],
+      ['paciente-1', 'pessimistic_write'],
+      ['paciente-2', 'pessimistic_read']
+    ]);
+    expect(resultado.mensagensAtualizadas).toBe(2);
+  });
+
+  it('R4-711-08: mensagem de ficha que surgiu depois das travas nao muda de dono', async () => {
+    const whatsapp = (id: string, pacienteId: string | null) => ({
+      id, tenantId: 'tenant-1', pacienteId, payload: { origem: 'whatsapp', remetente: '5511900000000' }
+    });
+    const mensagens = [whatsapp('mensagem-livre', null)];
+    const { servico, repositorios } = criarServico({
+      ...contexto('ACTIVE'),
+      mensagens,
+      pacientes: [{ id: 'paciente-novo', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' }]
+    });
+    // Leitura antes das travas: só a mensagem livre. Releitura sob as travas: outra operação ligou uma mensagem
+    // nova à ficha `paciente-novo`, que esta transação não travou.
+    (repositorios.mensagem.find as jest.Mock)
+      .mockResolvedValueOnce(mensagens)
+      .mockResolvedValueOnce([...mensagens, whatsapp('mensagem-nova', 'paciente-novo')]);
+
+    const resultado = await servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador);
+
+    expect(resultado.mensagensAtualizadas).toBe(1);
+    expect(repositorios.mensagem.atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-livre', tenantId: 'tenant-1', pacienteId: IsNull() }]
+    ]);
+  });
+
+  it('R4-711-09: conta so as mensagens que o banco atualiza', async () => {
+    const { servico, repositorios } = criarServico({
+      ...contexto('ACTIVE'),
+      mensagens: [
+        { id: 'mensagem-2', tenantId: 'tenant-1', pacienteId: 'paciente-1', payload: { origem: 'whatsapp', remetente: associacao.contato } },
+        { id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: null, payload: { origem: 'whatsapp', remetente: associacao.contato } }
+      ]
+    });
+    const atualizacao = repositorios.mensagem.atualizacao;
+    atualizacao.execute.mockResolvedValueOnce({ affected: 0 }).mockResolvedValueOnce({ affected: 1 });
+
+    const resultado = await servico.associarContatoWhatsapp('tenant-1', {
+      ...associacao, atualizarContatoPaciente: false
+    }, usuarioColaborador);
+
+    expect(resultado.mensagensAtualizadas).toBe(1);
+    expect(atualizacao.where.mock.calls).toEqual([
+      [{ id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: IsNull() }],
+      [{ id: 'mensagem-2', tenantId: 'tenant-1', pacienteId: 'paciente-1' }]
+    ]);
+    expect(repositorios.mensagem.findOne.mock.calls).toEqual(atualizacao.where.mock.calls.map(([where]) => [{
+      where, select: { id: true, canalId: true, payload: true }, lock: { mode: 'pessimistic_write' }
+    }]));
+    expect(atualizacao.set).toHaveBeenCalledWith({ pacienteId: 'paciente-1', payload: expect.any(Function) });
+  });
+
+  it('R4-711-15: deixa a mensagem sem vínculo quando o contato deixa de corresponder sob a trava', async () => {
+    const mensagem = {
+      id: 'mensagem-1', tenantId: 'tenant-1', pacienteId: null,
+      payload: { origem: 'whatsapp', ultimoStatusMeta: { recipientId: associacao.contato } }
+    };
+    const { servico, repositorios } = criarServico({ ...contexto('ACTIVE'), mensagens: [mensagem] });
+    repositorios.mensagem.findOne.mockResolvedValueOnce({
+      ...mensagem, payload: { origem: 'whatsapp', ultimoStatusMeta: { status: 'delivered' } }
+    });
+
+    await expect(servico.associarContatoWhatsapp('tenant-1', { ...associacao, atualizarContatoPaciente: false }, usuarioColaborador))
+      .resolves.toMatchObject({ mensagensAtualizadas: 0 });
+    expect(repositorios.mensagem.atualizacao.execute).not.toHaveBeenCalled();
+  });
+
+  describe('R4-711-02: repeticao do disparo manual com a mesma chave', () => {
+    const repeticao = { ...dadosEnvio, chaveIdempotencia: 'chave-sintetica-1' };
+    const existente = { id: 'mensagem-existente', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'pendente', payload: {} };
+
+    it('ficha DELETED: 404 sem devolver a mensagem', async () => {
+      const { servico, repositorios } = criarServico({ ...contexto('DELETED'), mensagem: existente });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(null);
+      await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
+      expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    });
+
+    it('ficha DELETION_PENDING: devolve a existente (e leitura), sem gravar', async () => {
+      const { servico, repositorios } = criarServico({ ...contexto('DELETION_PENDING'), mensagem: existente });
+      await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador))
+        .resolves.toEqual(expect.objectContaining({ id: 'mensagem-existente' }));
+      expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    });
+
+    it('chave de outra ficha: 404', async () => {
+      const { servico, repositorios } = criarServico({ ...contexto('ACTIVE'), mensagem: { ...existente, pacienteId: 'paciente-outro' } });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(null);
+      await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('Professional fora da carteira: 404', async () => {
+      const { servico, repositorios } = criarServico({
+        ...contexto('ACTIVE'),
+        paciente: { ...contexto('ACTIVE').paciente, profissionalResponsavelId: 'profissional-2' },
+        profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
+        mensagem: existente
+      });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(null);
+      await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioProfissional)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('ficha ativa na carteira: devolve a existente filtrando DELETED, sem lock', async () => {
+      const { servico, repositorios } = criarServico({ ...contexto('ACTIVE'), mensagem: existente });
+      await expect(servico.dispararMensagem('tenant-1', repeticao, usuarioColaborador))
+        .resolves.toEqual(expect.objectContaining({ id: 'mensagem-existente' }));
+      const { consulta } = repositorios.mensagem;
+      expect(consulta.andWhere).toHaveBeenCalledWith(
+        'mensagem.id = :mensagemId AND mensagem.pacienteId = :pacienteId',
+        { mensagemId: existente.id, pacienteId: 'paciente-1' }
+      );
+      expect(consulta.setLock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('R4-711-10/11: resposta do disparo manual', () => {
+    const mensagem = { id: 'mensagem-1', pacienteId: 'paciente-1', status: 'pendente', payload: {} };
+    const concluir = (servico: ServicoComunicacoes) =>
+      servico.concluirDisparoManual('tenant-1', mensagem.id, mensagem.pacienteId, usuarioColaborador);
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([false, true])('responde sem travar quando Redis está habilitado=%s e não há recuperação', async redisAtivo => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(redisAtivo);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      fila.getJob.mockResolvedValue({ getState: async () => 'active' });
+
+      await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id });
+      expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+      expect(fila.getJob).toHaveBeenCalledTimes(redisAtivo ? 1 : 0);
+      expect(fila.add).not.toHaveBeenCalled();
+    });
+
+    it('confere o escopo depois da sondagem de um job existente, sem locks nem publicação', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      fila.getJob.mockResolvedValue({ getState: async () => 'active' });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(null);
+
+      await expect(concluir(servico)).rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+      expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+      expect(fila.add).not.toHaveBeenCalled();
+    });
+
+    it('encerra a sondagem atrasada sem travar linhas ou publicar quando o Redis responde', async () => {
+      jest.useFakeTimers();
+      try {
+        jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+        const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+        let liberarJob: (job: unknown) => void = () => undefined;
+        fila.getJob.mockImplementation(() => new Promise(resolver => { liberarJob = resolver; }));
+
+        const conferido = expect(concluir(servico)).rejects.toThrow('Fila indisponível; reprocesse para tentar de novo.');
+        await jest.advanceTimersByTimeAsync(PRAZO_RECUPERACAO_FILA_MS);
+        await conferido;
+        liberarJob(undefined);
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(fila.getJob).toHaveBeenCalledTimes(1);
+        expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+        expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+        expect(fila.add).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('relê sob o mesmo escopo depois de recuperar um job ausente', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      const { consulta } = repositorios.mensagem;
+      consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(mensagem)
+        .mockResolvedValueOnce({ ...mensagem, status: 'enviado' });
+
+      await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id, status: 'enviado' });
+      expect(fila.add).toHaveBeenCalledWith('enviar', { tenantId: 'tenant-1', mensagemId: mensagem.id },
+        expect.objectContaining({ jobId: 'mensagem-mensagem-1' }));
+      expect(consulta.andWhere).toHaveBeenCalledTimes(3);
+      expect(consulta.andWhere).toHaveBeenLastCalledWith(
+        'mensagem.id = :mensagemId AND mensagem.pacienteId = :pacienteId',
+        { mensagemId: mensagem.id, pacienteId: mensagem.pacienteId }
+      );
+      expect(consulta.setLock).toHaveBeenCalledTimes(1);
+      expect(consulta.setLock).toHaveBeenCalledWith('pessimistic_read', undefined, ['mensagem']);
+      expect(repositorios.paciente.findOne.mock.invocationCallOrder[0]).toBeLessThan(consulta.setLock.mock.invocationCallOrder[0]);
+    });
+
+    it('retorna 404 uniforme se a mensagem sair do escopo depois da publicação', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(mensagem)
+        .mockResolvedValueOnce(null);
+
+      await expect(concluir(servico)).rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+      expect(fila.add).toHaveBeenCalledTimes(1);
+    });
+
+    it('em DELETION_PENDING devolve a mensagem sem consultar a fila', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('DELETION_PENDING'), mensagem });
+      fila.getJob.mockRejectedValue(new Error('Fila indisponível na fixture'));
+
+      await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id, status: 'pendente' });
+      expect(fila.getJob).not.toHaveBeenCalled();
+      expect(fila.add).not.toHaveBeenCalled();
+      expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+    });
+
+    it('revalida a ficha antes da recuperação se o estado mudar durante a sondagem', async () => {
+      jest.spyOn(configuracaoRedis, 'redisConfigurado').mockReturnValue(true);
+      const { servico, repositorios, fila } = criarServico({ ...contexto('ACTIVE'), mensagem });
+      repositorios.paciente.findOne.mockResolvedValueOnce(contexto('DELETION_PENDING').paciente);
+
+      await expect(concluir(servico)).resolves.toMatchObject({ id: mensagem.id, status: 'pendente' });
+      expect(fila.getJob).toHaveBeenCalledTimes(1);
+      expect(fila.add).not.toHaveBeenCalled();
+      expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
+    });
+  });
+
+  it('listagem geral: mensagem de ficha DELETED some; de DELETION_PENDING e sem paciente continuam', async () => {
+    const { servico } = criarServico({
+      mensagens: [
+        { id: 'mensagem-eliminada', tenantId: 'tenant-1', pacienteId: 'paciente-eliminado', payload: {} },
+        { id: 'mensagem-pendente', tenantId: 'tenant-1', pacienteId: 'paciente-pendente', payload: {} },
+        { id: 'mensagem-sem-paciente', tenantId: 'tenant-1', pacienteId: null, payload: {} }
+      ],
+      pacientes: [{ id: 'paciente-eliminado', tenantId: 'tenant-1', statusCicloVida: 'DELETED' }]
+    });
+    const mensagens = await servico.listarMensagens('tenant-1', usuarioColaborador);
+    expect(mensagens.map((mensagem) => mensagem.id)).toEqual(['mensagem-pendente', 'mensagem-sem-paciente']);
   });
 });
 
