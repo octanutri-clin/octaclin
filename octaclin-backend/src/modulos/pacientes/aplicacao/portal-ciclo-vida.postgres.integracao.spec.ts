@@ -15,6 +15,7 @@ import { LogDiarioRapidoOrm } from '../../mobile/infraestrutura/log-diario-rapid
 import { ServicoQuestionarios } from '../../questionarios/aplicacao/servico-questionarios';
 import { EnvioQuestionarioOrm } from '../../questionarios/infraestrutura/envio-questionario.orm';
 import { RespostaCheckinOrm } from '../../questionarios/infraestrutura/resposta-checkin.orm';
+import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { TERMO_GESTACAO } from '../dominio/contexto-gestacional';
 import { ConsentimentoGestacaoOrm } from '../infraestrutura/consentimento-gestacao.orm';
 import { ConversaPortalPacienteOrm, MensagemPortalPacienteOrm } from '../infraestrutura/conversa-portal-paciente.orm';
@@ -58,7 +59,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     await outra.connect();
     fonte = new DataSource({
       type: 'postgres', ...conexao, username: 'owner', password: 'owner-synthetic', synchronize: true, logging: false,
-      entities: [PacienteOrm, ArquivoMidiaOrm, EvolucaoFotograficaArquivoOrm, LogDiarioRapidoOrm, AcompanhanteOrm, EnvioQuestionarioOrm,
+      entities: [PacienteOrm, ProfissionalOrm, ArquivoMidiaOrm, EvolucaoFotograficaArquivoOrm, LogDiarioRapidoOrm, AcompanhanteOrm, EnvioQuestionarioOrm,
         RespostaCheckinOrm, ConversaPortalPacienteOrm, MensagemPortalPacienteOrm, ConsentimentoLgpdOrm, GestacaoPacienteOrm, ConsentimentoGestacaoOrm, AgendaConsultaOrm],
       extra: { max: 4, statement_timeout: 5000 }
     });
@@ -224,6 +225,48 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       .resolves.toMatchObject({ erro: { status: 404, message: 'Conversa não encontrada.' } });
     expect(await fonte.getRepository(MensagemPortalPacienteOrm).countBy({ tenantId })).toBe(0);
   }, 15000);
+
+  describe('conversa segue o responsável atual da ficha, não a cópia gravada nela', () => {
+    let conversa: string;
+    let anterior: { id: string; usuarioId: string };
+    let atual: { id: string; usuarioId: string };
+    const servico = () => new ServicoConversaPortalPaciente(executor, criptografia);
+    const como = ({ usuarioId }: { usuarioId: string }) => ({ ...(superAdmin() as object), usuarioId, papel: 'Professional' }) as never;
+    const fila = async (quem: { usuarioId: string }) => (await servico().listarFila(tenantId, como(quem), false, 0, 'todas')).itens.map((item) => item.id);
+
+    beforeEach(async () => {
+      [anterior, atual] = [0, 1].map(() => ({ id: randomUUID(), usuarioId: randomUUID() }));
+      for (const p of [anterior, atual]) await fonte.query('insert into profissionais (id, tenant_id, usuario_id, nome_criptografado) values ($1, $2, $3, $4)',
+        [p.id, tenantId, p.usuarioId, criptografia.criptografar('Profissional sintético')]);
+      conversa = randomUUID();
+      await fonte.getRepository(PacienteOrm).update({ id: fichas.ACTIVE.id }, { profissionalResponsavelId: anterior.id });
+      // Cada um tem outra ficha na carteira: ter algum paciente não dá acesso à conversa de outro.
+      await fonte.getRepository(PacienteOrm).update({ id: fichas.DELETION_PENDING.id }, { profissionalResponsavelId: anterior.id });
+      await fonte.getRepository(PacienteOrm).update({ id: fichas.DELETED.id }, { profissionalResponsavelId: atual.id });
+      await fonte.getRepository(ConversaPortalPacienteOrm).save({ id: conversa, tenantId, pacienteId: fichas.ACTIVE.id, profissionalResponsavelId: anterior.id,
+        status: 'aguardando_clinica', ultimaMensagemEm: new Date(), criadoEm: new Date(), atualizadoEm: new Date() } as never);
+    });
+
+    it('depois da troca, só o novo responsável lista, abre e responde', async () => {
+      await expect(fila(anterior)).resolves.toEqual([conversa]);
+      await expect(fila(atual)).resolves.toEqual([]);
+      await fonte.getRepository(PacienteOrm).update({ id: fichas.ACTIVE.id }, { profissionalResponsavelId: atual.id });
+      await expect(fila(anterior)).resolves.toEqual([]);
+      await expect(fila(atual)).resolves.toEqual([conversa]);
+      await expect(servico().obterConversaEquipe(tenantId, como(anterior), conversa)).rejects.toMatchObject({ status: 404 });
+      await expect(servico().obterConversaEquipe(tenantId, como(atual), conversa)).resolves.toMatchObject({ profissionalResponsavelId: atual.id });
+      await expect(servico().responderEquipe(tenantId, como(atual), conversa, 'Resposta sintética')).resolves.toMatchObject({ status: 'aguardando_paciente' });
+    });
+
+    it('resposta do anterior que disputa com a troca espera e é recusada', async () => {
+      await outra.query('begin');
+      await outra.query('update pacientes set profissional_responsavel_id = $2 where id = $1', [fichas.ACTIVE.id, atual.id]);
+      const resposta = servico().responderEquipe(tenantId, como(anterior), conversa, 'Resposta sintética').then(() => null, (erro) => erro);
+      try { await esperarBloqueio(); } finally { await outra.query('commit'); }
+      await expect(resposta).resolves.toMatchObject({ status: 404 });
+      expect(await fonte.getRepository(MensagemPortalPacienteOrm).countBy({ tenantId })).toBe(0);
+    }, 15000);
+  });
 
   it('formulário público e aceite LGPD durante a eliminação: nada é gravado e a ficha não volta a ACTIVE', async () => {
     const envioId = randomUUID();
