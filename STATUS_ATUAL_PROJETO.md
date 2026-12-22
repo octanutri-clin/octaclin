@@ -13,19 +13,19 @@ Observado em `main` e nas PRs em 2026-12-22. Merge não prova deploy nem estado 
 | --- | --- | --- |
 | CV-01 eliminação grava nulo e limpa resíduos | #680, #681 | Conta do portal desativada na eliminação: #717 |
 | CV-02 módulos síncronos | CV-02a (#684); lotes 1 a 3 (#688, #691, #711, #735) | Lote 4, portal e formulário público: #742 |
-| CV-03 retenção | Matriz (#715) | Política v1 (#722), gate da matriz (#723), backups em até 30 dias (#724) |
+| CV-03 retenção | Matriz (#715) | Política v1 (#722), gate da matriz (#723), backups em até 30 dias (#724), prazo de 20 anos sobre todo o prontuário (D1, #744) |
 | CV-04 entregas assíncronas | Plano (#715) | Fatia 1 (#718) e fatia 2 (#741) |
 
-- **Revisão independente:** #717, #718 e #724 têm parecer favorável; depois dele só receberam `main`. Pendente na #741 e na #742.
+- **Revisão independente:** #717, #718 e #724 têm parecer favorável; depois dele só receberam `main`. Pendente na #741, na #742 e na #744.
 - **Migrations fora de banda** (quem aplica é o proprietário, com role owner):
   - 1087 a 1089: aplicadas em staging e produção ([registro](tasks/registro-migracoes-1087-1089.md)).
-  - 1083 a 1086: ver o [plano por ambiente](tasks/food06-atv8-plano-por-ambiente.md).
+  - 1083 a 1086: ver o [plano por ambiente](tasks/food06-atv8-plano-por-ambiente.md). A #744 exige a 1083 aplicada antes do deploy.
   - 1090 (agenda, #709): sem registro de aplicação no repositório. Precisa estar aplicada antes do deploy desse código.
   - 1091 (#717) e 1092 (#718): ainda em PR. Cada uma é aplicada antes do merge da sua PR.
 - **Backups:** a regra de 30 dias no bucket ainda não foi aplicada. Depende do merge da #724.
 - **Mobile:** segue NO-GO para distribuição.
-- **Próximo:** merge das PRs revisadas, nesta ordem: #720, #722, #723, #724, #717, #718. Em paralelo, revisão da #741 e da #742 e
-  correção da base do prazo de 20 anos (decisão D1), que entra depois da #717.
+- **Próximo:** merge das PRs revisadas, nesta ordem: #720, #722, #723, #724, #717, #718. Em paralelo, revisão da
+  #741, da #742 e da #744.
 
 Referências: [critérios](tasks/food06-pendencias-por-criterio.md), [ciclo de vida por módulo](tasks/food06-cv-02b-ciclo-vida-modulos.md),
 [retenção](tasks/food06-cv-03-matriz-retencao.md), [entregas assíncronas](tasks/food06-cv-04-entregas-assincronas.md).
