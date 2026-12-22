@@ -10,6 +10,7 @@ import { ValidarPreviaEditorDto, ProblemaEditor } from './dto-validacao-editor';
 import { BadRequestException, ConflictException, GoneException, Injectable, NotFoundException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { EntityManager, ILike, In, IsNull, LessThanOrEqual, Not } from 'typeorm';
+import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { resolverProximaExecucao } from '../dominio/proxima-execucao';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { formatarCsvRespostas } from './csv-respostas';
@@ -1374,6 +1375,7 @@ export class ServicoQuestionarios {
     const { tenantId, envioId } = this.validarTokenFormulario(token);
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      await this.travarFichaDoEnvio(gerenciador, tenantId, envioId);
       const envio = await gerenciador.getRepository(EnvioQuestionarioOrm).findOne({ where: { id: envioId, tenantId } });
       this.validarEnvioFormulario(envio);
 
@@ -1416,9 +1418,11 @@ export class ServicoQuestionarios {
     const { tenantId, envioId } = this.validarTokenFormulario(token);
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const paciente = await this.travarFichaDoEnvio(gerenciador, tenantId, envioId);
       const repositorio = gerenciador.getRepository(EnvioQuestionarioOrm);
       const envio = await repositorio.findOne({ where: { id: envioId, tenantId } });
       this.validarEnvioFormulario(envio);
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
 
       const versaoAtual = envio.rascunhoVersao ?? 0;
       if (versaoAtual !== dados.versaoBase) {
@@ -1450,6 +1454,7 @@ export class ServicoQuestionarios {
     const { tenantId, envioId } = this.validarTokenFormulario(token);
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const paciente = await this.travarFichaDoEnvio(gerenciador, tenantId, envioId, 'pessimistic_write');
       const repositorioEnvios = gerenciador.getRepository(EnvioQuestionarioOrm);
       const envio = await repositorioEnvios.findOne({
         where: { id: envioId, tenantId },
@@ -1469,6 +1474,7 @@ export class ServicoQuestionarios {
         }
       }
       this.validarEnvioFormulario(envio);
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
 
       const perguntas = envio.snapshotEstrutura?.perguntas ?? (await this.listarPerguntasComOpcoesPorQuestionario(gerenciador, tenantId, envio.questionarioId));
       this.validarEstruturaRespostas(perguntas, dados.respostas);
@@ -1504,11 +1510,8 @@ export class ServicoQuestionarios {
       envio.rascunhoVersao = 0;
       await repositorioEnvios.save(envio);
 
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { id: envio.pacienteId, tenantId } });
-      if (paciente) {
-        paciente.ultimoCheckinEm = agora;
-        await gerenciador.getRepository(PacienteOrm).save(paciente);
-      }
+      paciente.ultimoCheckinEm = agora;
+      await gerenciador.getRepository(PacienteOrm).save(paciente);
 
       await registrarNotificacao(gerenciador, tenantId, {
         tipo: 'formulario_respondido',
@@ -1642,6 +1645,28 @@ export class ServicoQuestionarios {
     }
 
     return { tenantId, envioId };
+  }
+
+  /**
+   * CV-02b lote 4: o token público prova só o envio; a ficha dele é travada antes do envio (mesma ordem da
+   * eliminação). Ficha DELETED ou ausente responde como envio inexistente.
+   */
+  private async travarFichaDoEnvio(
+    gerenciador: EntityManager,
+    tenantId: string,
+    envioId: string,
+    modo: 'pessimistic_read' | 'pessimistic_write' = 'pessimistic_read'
+  ): Promise<PacienteOrm> {
+    const referencia = await gerenciador.getRepository(EnvioQuestionarioOrm).findOne({
+      where: { id: envioId, tenantId }, select: { id: true, pacienteId: true }
+    });
+    const paciente = referencia && await gerenciador.getRepository(PacienteOrm).findOne({
+      where: { id: referencia.pacienteId, tenantId, statusCicloVida: Not('DELETED') },
+      select: { id: true, statusCicloVida: true },
+      lock: { mode: modo }
+    });
+    if (!paciente) throw new NotFoundException('Envio de questionario nao encontrado.');
+    return paciente;
   }
 
   private validarEnvioFormulario(envio?: EnvioQuestionarioOrm | null): asserts envio is EnvioQuestionarioOrm {

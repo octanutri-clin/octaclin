@@ -1,3 +1,4 @@
+import { MENSAGEM_FICHA_EM_EXCLUSAO, MENSAGENS_BACKEND_FICHA_EM_EXCLUSAO } from './ficha-em-exclusao';
 import type { TipoPergunta } from './questionarios-api';
 import { criarIdOperacaoPwa, ehFalhaDeRede, enfileirarOperacaoPwa } from './pwa-private-queue';
 
@@ -81,7 +82,9 @@ async function requisitar<T>(caminho: string, init?: RequestInit): Promise<T> {
 // falha 5xx ou uma excecao sem status HTTP (rede, parsing) usa sempre o texto
 // generico do chamador.
 export function mensagemSeguraOuGenerica(erro: unknown, mensagemGenerica: string): string {
-  if (erro instanceof ErroFormularioPublico && erro.status < 500) return erro.message;
+  if (erro instanceof ErroFormularioPublico && erro.status < 500) {
+    return MENSAGENS_BACKEND_FICHA_EM_EXCLUSAO.includes(erro.message) ? MENSAGEM_FICHA_EM_EXCLUSAO : erro.message;
+  }
   return mensagemGenerica;
 }
 

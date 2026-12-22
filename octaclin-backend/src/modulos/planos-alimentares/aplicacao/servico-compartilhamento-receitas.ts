@@ -1,7 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
 import { EntityManager, In, IsNull, Like, Not } from 'typeorm';
-import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { registrarAuditoriaNaTransacao } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -193,11 +193,13 @@ export class ServicoCompartilhamentoReceitas {
       throw new BadRequestException('Avisos push nao estao configurados para este servico.');
     }
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await this.pacienteDoUsuario(gerenciador, tenantId, usuario.usuarioId, true);
+      const paciente = await this.pacienteDoUsuario(gerenciador, tenantId, usuario.usuarioId, 'pessimistic_write');
       const repo = gerenciador.getRepository(PreferenciaCompartilhamentoReceitaOrm);
       let preferencias = await repo.findOne({ where: { tenantId, pacienteId: paciente.id } });
       const agora = new Date();
       preferencias ??= repo.create({ tenantId, pacienteId: paciente.id });
+      // Desligar aviso reduz o tratamento e continua em DELETION_PENDING; ligar um canal é tratamento novo.
+      if (CANAIS_EXTERNOS.some((canal) => dados[canal] && !preferencias![`${canal}Ativo`])) exigirFichaAceitaEscrita(paciente.statusCicloVida);
       for (const canal of CANAIS_EXTERNOS) {
         const campo = `${canal}Ativo` as 'emailAtivo' | 'whatsappAtivo' | 'pushAtivo';
         const consentido = `${canal}ConsentidoEm` as 'emailConsentidoEm' | 'whatsappConsentidoEm' | 'pushConsentidoEm';
@@ -243,6 +245,7 @@ export class ServicoCompartilhamentoReceitas {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const paciente = await this.pacienteDoUsuario(gerenciador, tenantId, usuario.usuarioId);
       if (dados.pacienteId !== paciente.id) throw new NotFoundException('Paciente nao encontrado.');
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
       const preferencias = await gerenciador.getRepository(PreferenciaCompartilhamentoReceitaOrm).findOne({ where: { tenantId, pacienteId: paciente.id } });
       if (!preferencias?.pushAtivo) throw new ForbiddenException('Ative o consentimento de avisos push antes de registrar o dispositivo.');
       const endpointHash = createHash('sha256').update(subscription.endpoint).digest('hex');
@@ -294,7 +297,8 @@ export class ServicoCompartilhamentoReceitas {
       const share = await repo.findOne({ where: { tenantId, pacienteId: paciente.id, id: shareId, status: 'ativo' }, lock: { mode: 'pessimistic_write' } });
       if (!share) throw new NotFoundException('Receita compartilhada nao encontrada.');
       const snapshot = this.snapshotPaciente(share);
-      if (!share.visualizadoEm) {
+      // Em DELETION_PENDING a receita abre, mas a primeira leitura não é registrada (seria escrita na ficha).
+      if (!share.visualizadoEm && fichaAceitaEscrita(paciente.statusCicloVida)) {
         share.visualizadoEm = new Date();
         await repo.save(share);
         await registrarAuditoriaNaTransacao(gerenciador, {
@@ -351,8 +355,11 @@ export class ServicoCompartilhamentoReceitas {
     return projetarSnapshotCompartilhamentoPaciente(this.lerSnapshot(share));
   }
 
-  private async pacienteDoUsuario(gerenciador: EntityManager, tenantId: string, usuarioId: string, bloquear = false) {
-    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { tenantId, usuarioId, arquivadoEm: IsNull() }, ...(bloquear ? { lock: { mode: 'pessimistic_write' as const } } : {}) });
+  /** CV-02b lote 4: ficha do portal relida sob trava antes de qualquer linha dependente; DELETED nega como usuário sem ficha. */
+  private async pacienteDoUsuario(gerenciador: EntityManager, tenantId: string, usuarioId: string, modo: 'pessimistic_read' | 'pessimistic_write' = 'pessimistic_read') {
+    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      where: { tenantId, usuarioId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') }, lock: { mode: modo }
+    });
     if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
     return paciente;
   }

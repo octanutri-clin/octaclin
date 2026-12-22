@@ -79,7 +79,7 @@ function correspondeValor(atual: unknown, esperado: unknown): boolean {
   const operador = esperado as { _type?: string; _value?: unknown };
   if (operador._type === 'in') return Array.isArray(operador._value) && operador._value.includes(atual);
   if (operador._type === 'isNull') return atual === null || atual === undefined;
-  if (operador._type === 'not') return atual !== operador._value;
+  if (operador._type === 'not') return !correspondeValor(atual, operador._value);
   return atual === esperado;
 }
 
@@ -1010,9 +1010,10 @@ describe('ServicoMobile', () => {
       const { servico, repositorios, armazenamento } = criarServico({ ...dados, arquivos: [] });
       const original = repositorios.paciente.findOne.getMockImplementation()!;
       repositorios.paciente.findOne.mockImplementationOnce(async (opcoes) => {
-        const resultado = await original(opcoes);
+        // Prova única: a mudança confirmada antes da trava aparece na própria consulta travada (lote 4).
+        expect(opcoes).toMatchObject({ lock: { mode: 'pessimistic_read' } });
         dados.pacientes[0].profissionalResponsavelId = 'profissional-2';
-        return resultado;
+        return original(opcoes);
       });
 
       await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional))
@@ -1026,9 +1027,10 @@ describe('ServicoMobile', () => {
       const { servico, repositorios } = criarServico({ ...dados, arquivos: [] });
       const original = repositorios.paciente.findOne.getMockImplementation()!;
       repositorios.paciente.findOne.mockImplementationOnce(async (opcoes) => {
-        const resultado = await original(opcoes);
+        // Prova única: a mudança confirmada antes da trava aparece na própria consulta travada (lote 4).
+        expect(opcoes).toMatchObject({ lock: { mode: 'pessimistic_read' } });
         (dados.pacientes[0] as Record<string, unknown>).arquivadoEm = new Date();
-        return resultado;
+        return original(opcoes);
       });
 
       await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional))
@@ -1167,12 +1169,16 @@ describe('ServicoMobile', () => {
 
     it.each([
       ['DELETED', usuarioSuperAdmin, 0],
-      ['DELETED', usuarioPaciente, 0],
       ['DELETION_PENDING', usuarioSuperAdmin, 1],
       ['ACTIVE', usuarioPaciente, 1]
     ])('R4-688-14: listagem de anexo clinico declarado (documento) com a ficha em %s', async (status, usuario, quantidade) => {
       const { servico } = criarServico({ pacientes: fichaEm(status), arquivos: [docClinico('confirmado')] });
       await expect(servico.listarArquivosMidia('tenant-1', usuario)).resolves.toHaveLength(quantidade);
+    });
+
+    it('R4-688-14: paciente de ficha DELETED recebe a negação de usuário sem ficha na listagem', async () => {
+      const { servico } = criarServico({ pacientes: fichaEm('DELETED'), arquivos: [docClinico('confirmado')] });
+      await expect(servico.listarArquivosMidia('tenant-1', usuarioPaciente)).rejects.toThrow('Usuario nao possui paciente vinculado.');
     });
 
     it('R4-688-15: falha comum depois da ficha virar DELETED: apaga so a copia da tentativa e preserva a reserva', async () => {
@@ -1292,16 +1298,67 @@ describe('ServicoMobile', () => {
       expect(armazenamento.criarDownloadAssinado).not.toHaveBeenCalled();
     });
 
-    it('upload sem vinculo clinico segue o fluxo atual', async () => {
-      const { servico, armazenamento } = criarServico({ pacientes: fichaEm('DELETION_PENDING') });
-
-      await servico.solicitarUploadMidia(
-        'tenant-1',
-        { pacienteId: 'paciente-1', tipo: 'documento', mimeType: 'application/pdf', tamanhoBytes: 1024 } as never,
-        usuarioPaciente
-      );
-
-      expect(armazenamento.criarUploadAssinado).toHaveBeenCalled();
+    describe('lote 4: todo anexo e registro do app segue a ficha, com ou sem vinculo clinico', () => {
+      const uploadSimples = { pacienteId: 'paciente-1', tipo: 'documento', mimeType: 'application/pdf', tamanhoBytes: 1024 } as never;
+      const anexo = (status: string) => ({
+        id: 'anexo-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', tipo: 'documento', categoria: 'documento', bucket: 'bucket',
+        chaveObjeto: `${status}/anexo`, mimeType: 'application/pdf', tamanhoBytes: '0', status, metadados: {}
+      });
+      const montar = (ficha: string, status = 'pendente') => criarServico({
+        pacientes: fichaEm(ficha), profissionais: contexto(ficha).profissionais, arquivos: [anexo(status)],
+        diarios: [{ id: 'diario-1', tenantId: 'tenant-1', pacienteId: 'paciente-1' }],
+        acompanhantes: [{ id: 'acompanhante-1', tenantId: 'tenant-1', pacienteId: 'paciente-1' }],
+        sincronizacoes: [{ id: 's-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', idLocal: 'ja-enviado', recursoId: 'diario-1' }]
+      });
+      type Fixture = ReturnType<typeof montar>;
+      const diario = { pacienteId: 'paciente-1', tipo: 'humor', valor: { escala: 4 } } as never;
+      const ESCRITAS: Array<[string, (f: Fixture) => Promise<unknown>]> = [
+        ['reservar anexo', (f) => f.servico.solicitarUploadMidia('tenant-1', uploadSimples, usuarioPaciente)],
+        ['reservar anexo do formulario publico', (f) => f.servico.solicitarUploadMidiaFormularioPublico('tenant-1', uploadSimples, {})],
+        ['confirmar anexo', (f) => f.servico.confirmarUploadMidia('tenant-1', 'anexo-1', usuarioPaciente)],
+        ['confirmar anexo do formulario publico', (f) => f.servico.confirmarUploadMidiaFormularioPublico('tenant-1', 'anexo-1', 'paciente-1', {})],
+        ['excluir anexo', (f) => f.servico.excluirArquivoMidia('tenant-1', 'anexo-1', usuarioProfissional)],
+        ['diario rapido', (f) => f.servico.registrarDiarioRapido('tenant-1', diario, usuarioPaciente)],
+        ['acompanhante', (f) => f.servico.criarAcompanhante('tenant-1', { pacienteId: 'paciente-1', nome: 'Pessoa sintetica', pin: '0000' } as never, usuarioPaciente)]
+      ];
+      it.each(ESCRITAS.flatMap(([nome, chamar]) => [
+        [nome, 'DELETION_PENDING', MENSAGEM_BLOQUEIO, chamar] as const, [nome, 'DELETED', 'Paciente nao encontrado.', chamar] as const
+      ]))('%s em %s: recusa sem gravar e sem efeito no storage', async (_nome, estado, mensagem, chamar) => {
+        const f = montar(estado);
+        await expect(chamar(f)).rejects.toThrow(mensagem);
+        for (const repo of [f.repositorios.arquivo, f.repositorios.diario, f.repositorios.acompanhante]) expect(repo.save).not.toHaveBeenCalled();
+        for (const efeito of ['criarUploadAssinado', 'promoverObjeto', 'excluirObjeto', 'excluirObjetoVerificado'] as const) expect(f.armazenamento[efeito]).not.toHaveBeenCalled();
+      });
+      it.each(ESCRITAS)('%s: ficha ativa segue gravando, com a ficha travada FOR SHARE', async (_nome, chamar) => {
+        const f = montar('ACTIVE');
+        await chamar(f);
+        expect(f.repositorios.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+        expect([f.repositorios.arquivo, f.repositorios.diario, f.repositorios.acompanhante].some((repo) => repo.save.mock.calls.length > 0)).toBe(true);
+      });
+      it('DELETION_PENDING: ler, baixar e repetir confirmação continuam', async () => {
+        const f = montar('DELETION_PENDING', 'confirmado');
+        await expect(f.servico.listarDiarioRapido('tenant-1', usuarioPaciente)).resolves.toHaveLength(1);
+        await expect(f.servico.listarArquivosMidia('tenant-1', usuarioPaciente)).resolves.toHaveLength(1);
+        await expect(f.servico.gerarAcessoArquivoMidia('tenant-1', 'anexo-1', usuarioPaciente)).resolves.toMatchObject({ expiraEmSegundos: 300 });
+        await expect(f.servico.confirmarUploadMidia('tenant-1', 'anexo-1', usuarioPaciente)).resolves.toMatchObject({ status: 'confirmado' });
+      });
+      it('DELETED: SuperAdmin também não lista nem baixa; o formulário público não repete a confirmação', async () => {
+        const f = montar('DELETED', 'confirmado');
+        await expect(f.servico.listarDiarioRapido('tenant-1', usuarioSuperAdmin)).resolves.toEqual([]);
+        await expect(f.servico.listarAcompanhantes('tenant-1', usuarioSuperAdmin)).resolves.toEqual([]);
+        await expect(f.servico.listarArquivosMidia('tenant-1', usuarioSuperAdmin)).resolves.toEqual([]);
+        await expect(f.servico.gerarAcessoArquivoMidia('tenant-1', 'anexo-1', usuarioSuperAdmin)).rejects.toThrow('Paciente nao encontrado.');
+        await expect(f.servico.confirmarUploadMidiaFormularioPublico('tenant-1', 'anexo-1', 'paciente-1', {})).rejects.toThrow('Paciente nao encontrado.');
+        await expect(f.servico.listarDiarioRapido('tenant-1', usuarioPaciente)).rejects.toThrow('Usuario nao possui paciente vinculado.');
+      });
+      it('sincronização em DELETION_PENDING: item novo volta com erro; item já enviado devolve o registro anterior', async () => {
+        const f = montar('DELETION_PENDING');
+        const item = (idLocal: string) => ({ idLocal, tipo: 'diario_rapido', payload: diario });
+        await expect(f.servico.sincronizarLote('tenant-1', { itens: [item('novo'), item('ja-enviado')] } as never, usuarioPaciente)).resolves.toEqual({
+          resultados: [{ idLocal: 'novo', status: 'erro', erro: MENSAGEM_BLOQUEIO }, { idLocal: 'ja-enviado', status: 'sincronizado', recursoId: 'diario-1' }]
+        });
+        expect(f.repositorios.diario.save).not.toHaveBeenCalled();
+      });
     });
   });
 });
