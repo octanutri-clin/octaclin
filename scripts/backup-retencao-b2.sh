@@ -206,12 +206,16 @@ case "${1:-}" in
     registrar_saida
     ;;
   verificar-pos-upload)
-    [ "$#" -eq 4 ] || falhar "A verificacao pos-upload exige arquivo, snapshot e estado de imutabilidade."
+    [ "$#" -eq 5 ] || falhar "A verificacao pos-upload exige arquivo, snapshot, estado de imutabilidade e tipo de copia."
     case "$4" in
       object_lock_compliance|nao_comprovada) ;;
       *) falhar "Estado de imutabilidade pos-upload invalido." ;;
     esac
-    verificar_inventario "$2" "$3" "$4"
+    case "$5" in
+      padrao|duravel) ;;
+      *) falhar "Tipo de copia pos-upload invalido." ;;
+    esac
+    verificar_inventario "$2" "$3" "$4" "$5"
     ;;
   *)
     falhar "Uso: backup-retencao-b2.sh verificar|aplicar|verificar-pos-upload"

@@ -190,6 +190,7 @@ Estas configuracoes pertencem exclusivamente ao GitHub Environment
 | `B2_BACKUP_REGION` | Variable | Regiao do bucket B2 |
 | `B2_BACKUP_BUCKET` | Variable | Bucket privado exclusivo de backup |
 | `OCTACLIN_BACKUP_AUTOMATICO_HABILITADO` | Variable | `true` somente depois do primeiro restore aprovado |
+| `OCTACLIN_BACKUP_MODO` | Variable | `completo` (padrao) ou `economico`; ativar so pelo roteiro do `RUNBOOK_BACKUP_RESTORE.md` |
 
 ## Monitor externo no GitHub
 

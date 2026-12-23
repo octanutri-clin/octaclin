@@ -82,7 +82,7 @@ export function validarManifestosRestore({
   return { ok: erros.length === 0, erros };
 }
 
-function partesData(data, timezone) {
+export function partesData(data, timezone) {
   const partes = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone,
     year: 'numeric',
@@ -172,13 +172,14 @@ export function validarConfiguracaoRestore(env = process.env) {
 // Teto de retencao exigido pela decisao CV-03.
 export const RETENCAO_MAXIMA_BACKUP_DIAS = 30;
 
-export function calcularDestinosBackup(nomeArquivo, agora = new Date(), timezone = 'America/Sao_Paulo') {
+// `duravel`: completo do modo economico. Ganha copia em weekly/, que dura mais que os parciais que dependem dele.
+export function calcularDestinosBackup(nomeArquivo, agora = new Date(), { duravel = false, timezone = 'America/Sao_Paulo' } = {}) {
   if (!/^octaclin-postgres-\d{8}T\d{6}Z\.dump$/.test(nomeArquivo)) {
     throw new Error('Nome de backup fora do contrato esperado.');
   }
   const { year, month, day, weekday } = partesData(agora, timezone);
   const destinos = [`daily/${year}/${month}/${nomeArquivo}`];
-  if (weekday === 'Sun') destinos.push(`weekly/${year}/${nomeArquivo}`);
+  if (weekday === 'Sun' || duravel) destinos.push(`weekly/${year}/${nomeArquivo}`);
   return { destinos, dataLocal: `${year}-${month}-${day}`, semanal: weekday === 'Sun' };
 }
 
@@ -205,7 +206,8 @@ function executarCli() {
   }
   if (comando === 'destinos') {
     const data = argumentos.length > 1 ? dataValida(argumentos[1], 'snapshotEm') : new Date();
-    console.log(JSON.stringify(calcularDestinosBackup(argumento, data)));
+    if (![undefined, 'padrao', 'duravel'].includes(argumentos[2])) throw new Error('Tipo de copia invalido.');
+    console.log(JSON.stringify(calcularDestinosBackup(argumento, data, { duravel: argumentos[2] === 'duravel' })));
     return;
   }
   if (comando === 'validar-manifestos') {

@@ -234,7 +234,22 @@ assert.match(workflow, /medir-recuperacao/);
 assert.match(workflow, /ObjectLockMode/);
 assert.match(workflow, /ObjectLockRetainUntilDate/);
 assert.match(workflow, /OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA/);
-assert.match(workflow, /--exclude-extension=timescaledb/);
+const scriptBanco = readFileSync(new URL("./backup-banco.sh", import.meta.url), "utf8");
+assert.match(scriptBanco, /--exclude-extension=timescaledb/);
+// Backup leve: desligado por padrao; o workflow usa o plano, refaz a conferencia de cada copia e ensaia um parcial.
+assert.match(workflow, /OCTACLIN_BACKUP_MODO: \$\{\{ vars\.OCTACLIN_BACKUP_MODO \|\| 'completo' \}\}/);
+assert.doesNotMatch(workflow, /pg_dump/, "O dump passa sempre pelo script ensaiado.");
+for (const chamada of [
+  /backup-banco\.sh impressao\b/, /backup-banco\.sh gerar /, /backup-banco\.sh restaurar-parcial /,
+  /backup-banco\.sh impressao-restore/, /backup-catalogo\.mjs planejar /, /backup-catalogo\.mjs metadados /,
+  /backup-catalogo\.mjs localizar-parcial/, /backup-catalogo\.mjs conferir-parciais/,
+]) assert.match(workflow, chamada);
+{
+  const posicao = (texto) => { const i = workflow.indexOf(texto); assert(i > 0, texto); return i; };
+  assert(posicao("Enviar para bucket privado B2") < posicao("Ensaiar restore do parcial"), "O ensaio nunca antecede o envio.");
+  assert(posicao("Validar destino de restore") < posicao("Ensaiar restore do parcial"));
+  assert(posicao("Ensaiar restore do parcial") < posicao("Baixar, conferir e restaurar objeto"), "O banco dedicado termina com o completo.");
+}
 assert.match(workflow, /--sse AES256/);
 assert.match(workflow, /if: always\(\)/);
 assert.doesNotMatch(workflow, /upload-artifact/);
@@ -630,7 +645,7 @@ const versaoLegada = {
   const destinos = calcularDestinosBackup(arquivo, new Date(instante)).destinos;
   const versoes = destinos.flatMap((chave) => [chave, `${chave}.sha256`].map((fileName) =>
     ({ ...versaoLegada, fileName, uploadTimestamp: instante + 1000 })));
-  const argumentos = ["verificar-pos-upload", arquivo, snapshot, "nao_comprovada"];
+  const argumentos = ["verificar-pos-upload", arquivo, snapshot, "nao_comprovada", "padrao"];
   const r = executarRetencao(argumentos, {}, {}, versoes);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.saidas, /^retencao=comprovado_no_inventario$/m);
@@ -638,6 +653,22 @@ const versaoLegada = {
   const incompleto = executarRetencao(argumentos, {}, {}, versoes.slice(1));
   assert.equal(incompleto.status, 1);
   assert.equal(incompleto.saidas, "");
+  assert.equal(executarRetencao(argumentos.slice(0, 4), {}, {}, versoes).status, 1, "O tipo de copia e obrigatorio.");
+  assert.equal(executarRetencao([...argumentos.slice(0, 4), "outro"], {}, {}, versoes).status, 1);
+}
+{
+  // Completo do modo economico em dia util: a copia semanal precisa aparecer no inventario.
+  let instante = Date.now() - 60_000;
+  while (calcularDestinosBackup("octaclin-postgres-20261220T080000Z.dump", new Date(instante)).semanal) instante -= 86_400_000;
+  const snapshot = new Date(instante).toISOString();
+  const arquivo = "octaclin-postgres-20261220T080000Z.dump";
+  const versoes = calcularDestinosBackup(arquivo, new Date(instante), { duravel: true }).destinos
+    .flatMap((chave) => [chave, `${chave}.sha256`])
+    .map((fileName) => ({ ...versaoLegada, fileName, uploadTimestamp: instante + 1000 }));
+  assert.equal(versoes.length, 4);
+  const argumentos = ["verificar-pos-upload", arquivo, snapshot, "nao_comprovada", "duravel"];
+  assert.equal(executarRetencao(argumentos, {}, {}, versoes).status, 0);
+  assert.equal(executarRetencao(argumentos, {}, {}, versoes.slice(0, 2)).status, 1);
 }
 assert.match(workflow, /bash scripts\/backup-retencao-b2\.sh verificar/);
 assert.match(workflow, /backup-retencao-b2\.sh verificar-pos-upload/);
