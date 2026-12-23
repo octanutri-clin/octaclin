@@ -8,9 +8,15 @@ import type { EntityManager } from 'typeorm';
  * Evento com data própria (exame, avaliação, foto, documento, consulta) conta pela mais nova entre o evento e o
  * lançamento: digitar hoje um exame antigo é um registro de hoje (decisão do proprietário de 2026-12-22).
  *
- * Conta o conteúdo clínico, não a mudança administrativa (política de retenção v1): conduta e plano entram pelas
- * versões, então arquivar ou ativar não reinicia o prazo. Restrição e gestação só mudam por ato do profissional ou do
- * paciente e não separam os dois casos: ali vale `atualizado_em`, que só pode estender a guarda.
+ * Conta o conteúdo clínico, não a mudança administrativa (política de retenção v1; R4-744-04):
+ * - conduta e plano entram pelas versões: a publicada, por `publicada_em`; o rascunho, pela última edição. Rascunho
+ *   só clonado (`atualizado_em` igual a `criado_em`) não conta, e arquivar o plano preserva a data da edição.
+ * - gestação entra pelo registro e pelas referências; compartilhar, encerrar e reabrir não têm data própria e não contam.
+ * - pedido de restrição entra pela criação e pela decisão; colocar em análise e cancelar não contam.
+ * - restrição e avaliação só mudam por ato clínico, com revisão gravada: ali vale `atualizado_em`.
+ *
+ * Consulta conta também pela data em que o desfecho foi lançado (R4-744-03). Conclusão antiga sem essa data usa
+ * `atualizado_em`: é o limite mais tardio em que ela pode ter sido lançada, e a eliminação não tem volta.
  */
 export async function obterDataUltimoRegistroProntuario(
   gerenciador: EntityManager,
@@ -23,7 +29,14 @@ export async function obterDataUltimoRegistroProntuario(
         select max(criado_em) as data from evolucoes_clinicas where tenant_id = $1 and paciente_id = $2
         union all select max(greatest(avaliada_em::timestamptz, criado_em)) from avaliacoes_antropometricas where tenant_id = $1 and paciente_id = $2
         union all select max(greatest(emitido_em, criado_em)) from documentos_emitidos where tenant_id = $1 and paciente_id = $2
-        union all select max(greatest(inicio_em, criado_em)) from agenda_consultas where tenant_id = $1 and paciente_id = $2 and status = 'concluida'
+        union all select max(greatest(consulta.inicio_em, consulta.criado_em, coalesce(desfecho.data, consulta.atualizado_em))) from agenda_consultas consulta
+          left join lateral (
+            select max((evento->>'registradoEm')::timestamptz) as data
+            from jsonb_array_elements(case when jsonb_typeof(consulta.payload->'historico') = 'array' then consulta.payload->'historico' else '[]'::jsonb end) evento
+            where case when evento->>'acao' = 'desfecho_registrado' and evento->>'status' = 'concluida'
+              then evento->>'registradoEm' ~ '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$' else false end
+          ) desfecho on true
+          where consulta.tenant_id = $1 and consulta.paciente_id = $2 and consulta.status = 'concluida'
         union all select max(greatest(coletada_em::timestamptz, criado_em)) from coletas_exames_laboratoriais where tenant_id = $1 and paciente_id = $2
         union all select max(greatest(capturada_em::timestamptz, criado_em)) from evolucoes_fotograficas where tenant_id = $1 and paciente_id = $2
         union all select max(mensagem.criado_em) from mensagens_portal_paciente mensagem
@@ -32,13 +45,13 @@ export async function obterDataUltimoRegistroProntuario(
           where conversa.tenant_id = $1 and conversa.paciente_id = $2
 
         union all select max(criado_em) from condutas_terapeuticas where tenant_id = $1 and paciente_id = $2
-        union all select max(versao.atualizado_em) from condutas_terapeuticas_versoes versao
+        union all select max(coalesce(versao.publicada_em, case when versao.atualizado_em > versao.criado_em then versao.atualizado_em end)) from condutas_terapeuticas_versoes versao
           inner join condutas_terapeuticas conduta
             on conduta.tenant_id = versao.tenant_id and conduta.id = versao.conduta_terapeutica_id
           where conduta.tenant_id = $1 and conduta.paciente_id = $2
 
         union all select max(criado_em) from planos_alimentares where tenant_id = $1 and paciente_id = $2
-        union all select max(greatest(versao.atualizado_em, escolha.criado_em)) from plano_alimentar_versoes versao
+        union all select max(greatest(coalesce(versao.publicada_em, case when versao.atualizado_em > versao.criado_em then versao.atualizado_em end), escolha.criado_em)) from plano_alimentar_versoes versao
           inner join planos_alimentares plano on plano.tenant_id = versao.tenant_id and plano.id = versao.plano_id
           left join plano_alimentar_escolhas_paciente escolha
             on escolha.tenant_id = versao.tenant_id and escolha.versao_id = versao.id
@@ -50,13 +63,16 @@ export async function obterDataUltimoRegistroProntuario(
         union all select max(atualizado_em) from avaliacoes_restricoes_pacientes where tenant_id = $1 and paciente_id = $2
         union all select max(criado_em) from avaliacoes_restricoes_revisoes where tenant_id = $1 and paciente_id = $2
         union all select max(criado_em) from reconfirmacoes_restricoes where tenant_id = $1 and paciente_id = $2
-        union all select max(atualizado_em) from solicitacoes_restricoes_pacientes where tenant_id = $1 and paciente_id = $2
+        union all select max(greatest(criado_em, decidido_em)) from solicitacoes_restricoes_pacientes where tenant_id = $1 and paciente_id = $2
 
-        union all select max(atualizado_em) from gestacoes_pacientes where tenant_id = $1 and paciente_id = $2
+        union all select max(criado_em) from gestacoes_pacientes where tenant_id = $1 and paciente_id = $2
         union all select max(criado_em) from referencias_gestacao where tenant_id = $1 and paciente_id = $2
         union all select max(aceito_em) from consentimentos_gestacao where tenant_id = $1 and paciente_id = $2
 
         union all select max(greatest(criado_em, finalizado_em)) from respostas_checkin where tenant_id = $1 and paciente_id = $2
+        union all select max(registrado_em) from logs_diario_rapido where tenant_id = $1 and paciente_id = $2
+        union all select max(confirmado_em) from arquivos_midia
+          where tenant_id = $1 and paciente_id = $2 and categoria in ('exame', 'documento', 'foto', 'diario')
       ) registros
     `,
     [tenantId, pacienteId]

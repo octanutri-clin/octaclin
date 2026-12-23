@@ -4496,14 +4496,21 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     }
   },60000);
 
-  it('CV-03 D1 conduta recente segura a ficha pelos 20 anos sob a role runtime', async () => {
+  it.each([
+    ['conduta', "insert into condutas_terapeuticas(tenant_id,paciente_id,profissional_id,tipo) values ($1,$2,$3,'orientacao')"],
+    ['diário', "insert into logs_diario_rapido(tenant_id,paciente_id,tipo,valor,registrado_em) select $1,$2,'humor','{}',now() where $3::uuid is not null"],
+    ['anexo', `insert into arquivos_midia(tenant_id,paciente_id,tipo,categoria,bucket,chave_objeto,mime_type,tamanho_bytes,status,confirmado_em)
+      select $1,$2,'documento','documento','bucket-sintetico',gen_random_uuid()::text,'application/pdf',10,'confirmado',now() where $3::uuid is not null`],
+    ['consulta', `insert into agenda_consultas(tenant_id,paciente_id,profissional_id,titulo,inicio_em,fim_em,status,payload)
+      values ($1,$2,$3,'Consulta sintética','2001-01-01T10:00:00Z','2001-01-01T11:00:00Z','concluida',
+        jsonb_build_object('historico',jsonb_build_array(jsonb_build_object('acao','desfecho_registrado','status','concluida','registradoEm','2026-01-01T10:00:00.000Z'))))`]
+  ])('CV-03 D1 %s recente segura a ficha pelos 20 anos sob a role runtime', async (_familia, registro) => {
     if (!executorTenant || !cliente) throw new Error('Banco descartavel indisponivel.');
     await comoTenant(tenantA);
     const id = (await cliente.query<{ id: string }>(
       'insert into pacientes(tenant_id,profissional_responsavel_id,nome_criptografado) values ($1,$2,$3) returning id',
       [tenantA,profissionalIdTenantA,Buffer.from('d1-nome-sintetico')])).rows[0].id;
-    await cliente.query("insert into condutas_terapeuticas(tenant_id,paciente_id,profissional_id,tipo) values ($1,$2,$3,'orientacao')",
-      [tenantA,id,profissionalIdTenantA]);
+    await cliente.query(registro, [tenantA,id,profissionalIdTenantA]);
     const u: UsuarioAutenticado = { tenantId: tenantA,usuarioId: usuarioIdTenantA,papel: 'Professional',permissoes: ['pacientes.ler','pacientes.gerenciar'],emailHash: 'sintetico' };
     const servico = new ServicoPacientes(executorTenant,new CriptografiaDadosSensiveis(),{} as ServicoPortalCliente);
 

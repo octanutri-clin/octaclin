@@ -2,7 +2,21 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
 import { DataSource } from 'typeorm';
+import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
+import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
+import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
+import { ServicoAgenda } from '../../agenda/aplicacao/servico-agenda';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
+import { ExecucaoRegraOrm } from '../../automacoes/infraestrutura/execucao-regra.orm';
+import { RegraAutomacaoOrm } from '../../automacoes/infraestrutura/regra-automacao.orm';
+import { WebhookAssinaturaOrm } from '../../integracoes/infraestrutura/webhook-assinatura.orm';
+import { WebhookEntregaOrm } from '../../integracoes/infraestrutura/webhook-entrega.orm';
+import { ArquivoMidiaOrm } from '../../mobile/infraestrutura/arquivo-midia.orm';
+import { LogDiarioRapidoOrm } from '../../mobile/infraestrutura/log-diario-rapido.orm';
+import { NotificacaoOrm } from '../../notificacoes/infraestrutura/notificacao.orm';
+import { PreferenciaNotificacaoUsuarioOrm } from '../../notificacoes/infraestrutura/preferencia-notificacao-usuario.orm';
+import { ServicoPlanosAlimentares } from '../../planos-alimentares/aplicacao/servico-planos-alimentares';
 import { AvaliacaoRestricoesPacienteOrm } from '../../planos-alimentares/infraestrutura/avaliacao-restricoes-paciente.orm';
 import { PlanoAlimentarEscolhaPacienteOrm } from '../../planos-alimentares/infraestrutura/plano-alimentar-escolha-paciente.orm';
 import { PlanoAlimentarVersaoOrm } from '../../planos-alimentares/infraestrutura/plano-alimentar-versao.orm';
@@ -13,8 +27,12 @@ import { RestricaoPacienteOrm } from '../../planos-alimentares/infraestrutura/re
 import { RevisaoAvaliacaoRestricoesOrm } from '../../planos-alimentares/infraestrutura/revisao-avaliacao-restricoes.orm';
 import { RevisaoRestricaoPacienteOrm } from '../../planos-alimentares/infraestrutura/revisao-restricao-paciente.orm';
 import { SolicitacaoRestricaoPacienteOrm } from '../../planos-alimentares/infraestrutura/solicitacao-restricao-paciente.orm';
+import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
+import { ServicoQuestionarios } from '../../questionarios/aplicacao/servico-questionarios';
 import { EnvioQuestionarioOrm } from '../../questionarios/infraestrutura/envio-questionario.orm';
 import { RespostaCheckinOrm } from '../../questionarios/infraestrutura/resposta-checkin.orm';
+import { RespostaValorOrm } from '../../questionarios/infraestrutura/resposta-valor.orm';
+import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { AvaliacaoAntropometricaOrm } from '../infraestrutura/avaliacao-antropometrica.orm';
 import { ColetaExameLaboratorialOrm } from '../infraestrutura/coleta-exame-laboratorial.orm';
 import { CondutaTerapeuticaVersaoOrm } from '../infraestrutura/conduta-terapeutica-versao.orm';
@@ -25,6 +43,7 @@ import { DocumentoEmitidoOrm } from '../infraestrutura/documento-emitido.orm';
 import { EvolucaoClinicaOrm } from '../infraestrutura/evolucao-clinica.orm';
 import { EvolucaoFotograficaOrm } from '../infraestrutura/evolucao-fotografica.orm';
 import { GestacaoPacienteOrm } from '../infraestrutura/gestacao-paciente.orm';
+import { PacienteOrm } from '../infraestrutura/paciente.orm';
 import { ReferenciaGestacaoOrm } from '../infraestrutura/referencia-gestacao.orm';
 import { obterDataUltimoRegistroProntuario } from './ultimo-registro-prontuario';
 
@@ -37,7 +56,9 @@ const ENTIDADES = [
   CondutaTerapeuticaVersaoOrm, ConsentimentoGestacaoOrm, ConversaPortalPacienteOrm, DocumentoEmitidoOrm, EnvioQuestionarioOrm,
   EvolucaoClinicaOrm, EvolucaoFotograficaOrm, GestacaoPacienteOrm, MensagemPortalPacienteOrm, PlanoAlimentarEscolhaPacienteOrm,
   PlanoAlimentarOrm, PlanoAlimentarVersaoOrm, ReconfirmacaoRestricoesOrm, ReferenciaGestacaoOrm, RegistroAnaliseFactualOrm,
-  RespostaCheckinOrm, RestricaoPacienteOrm, RevisaoAvaliacaoRestricoesOrm, RevisaoRestricaoPacienteOrm, SolicitacaoRestricaoPacienteOrm
+  RespostaCheckinOrm, RestricaoPacienteOrm, RevisaoAvaliacaoRestricoesOrm, RevisaoRestricaoPacienteOrm, SolicitacaoRestricaoPacienteOrm,
+  ArquivoMidiaOrm, LogDiarioRapidoOrm, PacienteOrm, ProfissionalOrm, UsuarioOrm, RespostaValorOrm, UserActionLogOrm, OutboxEventoOrm,
+  NotificacaoOrm, PreferenciaNotificacaoUsuarioOrm, WebhookAssinaturaOrm, WebhookEntregaOrm, RegraAutomacaoOrm, ExecucaoRegraOrm
 ];
 const ANTIGA = '2001-03-10T12:00:00.000Z';
 const RECENTE = '2026-03-10T00:00:00.000Z';
@@ -58,8 +79,12 @@ const FONTES: Array<[tabela: string, coluna: string, extras?: Record<string, str
   ['avaliacoes_restricoes_pacientes', 'atualizado_em'],
   ['avaliacoes_restricoes_revisoes', 'criado_em'],
   ['reconfirmacoes_restricoes', 'criado_em'],
-  ['solicitacoes_restricoes_pacientes', 'atualizado_em'],
-  ['gestacoes_pacientes', 'atualizado_em'],
+  ['solicitacoes_restricoes_pacientes', 'criado_em'],
+  ['solicitacoes_restricoes_pacientes', 'decidido_em'],
+  ['gestacoes_pacientes', 'criado_em'],
+  ['logs_diario_rapido', 'registrado_em'],
+  ...['exame', 'documento', 'foto', 'diario'].map((categoria): [string, string, Record<string, string>] =>
+    ['arquivos_midia', 'confirmado_em', { categoria, status: 'confirmado' }]),
   ['referencias_gestacao', 'criado_em'],
   ['consentimentos_gestacao', 'aceito_em'],
   ['respostas_checkin', 'criado_em'],
@@ -72,6 +97,8 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
   let fonte: DataSource;
   let tenantId: string;
   let pacienteId: string;
+  let executor: ExecutorTenant;
+  const criptografia = new CriptografiaDadosSensiveis();
 
   beforeAll(async () => {
     container = await new GenericContainer('postgres:15-alpine')
@@ -84,9 +111,11 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       username: 'owner', password: 'owner-synthetic', synchronize: true, logging: false, entities: ENTIDADES
     });
     await fonte.initialize();
+    executor = new ExecutorTenant(fonte);
     await fonte.query(`do $$ declare c record; begin
       for c in select table_name, column_name from information_schema.columns
         where table_schema = 'public' and is_nullable = 'NO' and column_name <> 'id'
+          and (table_name, column_name) not in (select table_name, column_name from information_schema.key_column_usage where table_schema = 'public')
       loop execute format('alter table %I alter column %I drop not null', c.table_name, c.column_name); end loop; end $$`);
   }, 60000);
 
@@ -126,6 +155,8 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
 
   it.each([
     ['condutas_terapeuticas', 'condutas_terapeuticas_versoes', 'conduta_terapeutica_id', 'atualizado_em'],
+    ['condutas_terapeuticas', 'condutas_terapeuticas_versoes', 'conduta_terapeutica_id', 'publicada_em'],
+    ['planos_alimentares', 'plano_alimentar_versoes', 'plano_id', 'publicada_em'],
     ['planos_alimentares', 'plano_alimentar_versoes', 'plano_id', 'atualizado_em'],
     ['conversas_portal_paciente', 'mensagens_portal_paciente', 'conversa_id', 'criado_em']
   ])('%s antiga com linha recente em %s segura a ficha', async (pai, filha, chave, coluna) => {
@@ -145,7 +176,13 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
   it.each([
     ['condutas_terapeuticas', { arquivada_em: RECENTE, atualizado_em: RECENTE }],
     ['planos_alimentares', { arquivado_em: RECENTE, atualizado_em: RECENTE }],
-    ['consentimentos_gestacao', { aceito_em: ANTIGA, revogado_em: RECENTE }]
+    ['consentimentos_gestacao', { aceito_em: ANTIGA, revogado_em: RECENTE }],
+    ['gestacoes_pacientes', { compartilhada_em: RECENTE, atualizado_em: RECENTE }],
+    ['solicitacoes_restricoes_pacientes', { estado: 'em_analise', atualizado_em: RECENTE }],
+    ['solicitacoes_restricoes_pacientes', { estado: 'cancelada', atualizado_em: RECENTE }],
+    ['logs_diario_rapido', { registrado_em: ANTIGA, revisado_em: RECENTE }],
+    ['agenda_consultas', { status: 'concluida', inicio_em: ANTIGA, atualizado_em: RECENTE,
+      payload: JSON.stringify({ historico: [{ acao: 'desfecho_registrado', status: 'concluida', registradoEm: ANTIGA }] }) }]
   ])('mudança administrativa em %s não reinicia o prazo (política v1)', async (tabela, campos) => {
     await inserir(tabela, { paciente_id: pacienteId, ...campos });
     await expect(ultimo()).resolves.toEqual(new Date(ANTIGA));
@@ -174,4 +211,100 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     await inserir('envios_questionario', { paciente_id: pacienteId, enviado_em: RECENTE });
     await expect(ultimo()).resolves.toBeNull();
   });
+
+  it('anexo não confirmado, temporário, de exportação ou administrativo não é registro do prontuário', async () => {
+    await inserir('arquivos_midia', { paciente_id: pacienteId, categoria: 'documento', status: 'pendente', criado_em: RECENTE });
+    for (const categoria of ['temporario', 'exportacao', 'administrativo']) {
+      await inserir('arquivos_midia', { paciente_id: pacienteId, categoria, status: 'confirmado', confirmado_em: RECENTE });
+    }
+    await expect(ultimo()).resolves.toBeNull();
+  });
+
+  it.each([
+    ['condutas_terapeuticas', 'condutas_terapeuticas_versoes', 'conduta_terapeutica_id'],
+    ['planos_alimentares', 'plano_alimentar_versoes', 'plano_id']
+  ])('%s: rascunho só clonado da versão anterior não reinicia o prazo', async (pai, filha, chave) => {
+    const paiId = await inserir(pai, { paciente_id: pacienteId });
+    await inserir(filha, { [chave]: paiId, criado_em: RECENTE, atualizado_em: RECENTE });
+    await expect(ultimo()).resolves.toEqual(new Date(ANTIGA));
+  });
+
+  const profissional = (usuarioId: string) => ({ tenantId, usuarioId, papel: 'Professional', emailHash: 'sintetico',
+    permissoes: ['planos_alimentares.gerenciar', 'planos_alimentares.ler'] }) as never;
+  async function criarFichaComProfissional() {
+    const usuarioId = randomUUID();
+    const profissionalId = await inserir('profissionais', { usuario_id: usuarioId });
+    await fonte.getRepository(PacienteOrm).save({ id: pacienteId, tenantId, profissionalResponsavelId: profissionalId,
+      nomeCriptografado: criptografia.criptografar('Ficha sintética'), statusCicloVida: 'ACTIVE', buscaHashes: [], statusAdesao: 'ativo' } as never);
+    return { usuarioId, profissionalId };
+  }
+
+  it.each([
+    ['editado há pouco tempo conta pela edição', '2020-05-05T10:00:00.000Z'],
+    ['clonado e nunca editado não conta', undefined]
+  ])('R4-744-04: arquivar plano descarta o rascunho sem virar registro novo: %s', async (_nome, editadoEm) => {
+    const { usuarioId } = await criarFichaComProfissional();
+    const plano = await inserir('planos_alimentares', { paciente_id: pacienteId });
+    const versao = await inserir('plano_alimentar_versoes', { plano_id: plano, ...(editadoEm ? { atualizado_em: editadoEm } : {}) });
+    const servico = new ServicoPlanosAlimentares(executor, criptografia);
+    await servico.arquivar(tenantId, pacienteId, plano, profissional(usuarioId));
+    const [gravada] = await fonte.query('select descartada_em from plano_alimentar_versoes where id = $1', [versao]);
+    expect(gravada.descartada_em).toBeInstanceOf(Date);
+    await expect(ultimo()).resolves.toEqual(new Date(editadoEm ?? ANTIGA));
+  });
+
+  it('R4-744-03: concluir agora uma consulta antiga conta pela data do desfecho', async () => {
+    const { usuarioId, profissionalId } = await criarFichaComProfissional();
+    const consulta = await inserir('agenda_consultas', { paciente_id: pacienteId, profissional_id: profissionalId, status: 'confirmada', inicio_em: ANTIGA, fim_em: ANTIGA, payload: '{}' });
+    const antes = Date.now();
+    const agenda = new ServicoAgenda(executor, criptografia, {} as never, {} as never, {} as never, { reconciliarConsultaNaTransacao: async () => undefined } as never);
+    await agenda.registrarDesfecho(tenantId, consulta, { status: 'concluida' }, profissional(usuarioId));
+    await fonte.query('update agenda_consultas set atualizado_em = $2 where id = $1', [consulta, ANTIGA]);
+    expect((await ultimo())?.getTime()).toBeGreaterThanOrEqual(antes);
+  });
+
+  it('R4-744-03: consulta concluída legada, sem desfecho datado, conta pela última alteração', async () => {
+    for (const payload of ['{}', '{"historico":"invalido"}', '{"historico":[{"acao":"desfecho_registrado","status":"concluida","registradoEm":"ontem"}]}']) {
+      pacienteId = randomUUID();
+      await inserir('agenda_consultas', { paciente_id: pacienteId, status: 'concluida', inicio_em: ANTIGA, payload, atualizado_em: RECENTE });
+      await expect(ultimo()).resolves.toEqual(recente());
+    }
+  });
+
+  it('R4-744-02: a eliminação que chega durante a conclusão do formulário espera e enxerga a resposta', async () => {
+    await criarFichaComProfissional();
+    const envioId = randomUUID();
+    await fonte.getRepository(EnvioQuestionarioOrm).save({ id: envioId, tenantId, questionarioId: randomUUID(), pacienteId, status: 'enviado',
+      rascunhoVersao: 0, snapshotEstrutura: { perguntas: [] } } as never);
+    let eliminacao: Promise<Date | null> | undefined;
+    // A eliminação chega logo antes de a resposta ser gravada: sem a trava da ficha no início, ela não veria a resposta.
+    const comEliminacao = { executar: (tenant: string, operacao: (gerenciador: unknown) => Promise<unknown>) => executor.executar(tenant, async (gerenciador) => {
+      const [{ pid }] = await gerenciador.query('select pg_backend_pid() as pid');
+      const eliminar = async () => {
+        let terminou = false;
+        // A mesma ordem de `solicitarEliminacaoDadosLgpd`: trava a ficha e só então lê o último registro.
+        eliminacao = fonte.transaction(async (outro) => {
+          await outro.query('select id from pacientes where id = $1 for update', [pacienteId]);
+          return obterDataUltimoRegistroProntuario(outro, tenantId, pacienteId);
+        }).finally(() => { terminou = true; });
+        for (let tentativa = 0; tentativa < 100 && !terminou; tentativa++) {
+          const [{ total }] = await fonte.query('select count(*)::int as total from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid]);
+          if (total > 0) return;
+          await new Promise((resolver) => setTimeout(resolver, 20));
+        }
+      };
+      return operacao(new Proxy(gerenciador, { get: (alvo, chave) => {
+        if (chave !== 'getRepository') return Reflect.get(alvo, chave, alvo);
+        return (entidade: never) => {
+          const repositorio = alvo.getRepository(entidade);
+          if (entidade !== (RespostaCheckinOrm as never)) return repositorio;
+          return { create: repositorio.create.bind(repositorio), save: async (linha: never) => { await eliminar(); return repositorio.save(linha); } };
+        };
+      } }));
+    }) };
+    const antes = Date.now();
+    const questionarios = new ServicoQuestionarios(comEliminacao as never);
+    await questionarios.finalizarFormularioPaciente(questionarios.gerarTokenFormularioPaciente(tenantId, envioId), { respostas: [] });
+    expect((await eliminacao)?.getTime()).toBeGreaterThanOrEqual(antes);
+  }, 15000);
 });

@@ -15,29 +15,53 @@ A consulta saiu de `servico-pacientes.ts` para `ultimo-registro-prontuario.ts`. 
 
 | Família nova | Data que conta |
 | --- | --- |
-| Condutas | criação da conduta e última alteração de cada versão |
-| Planos | criação do plano, última alteração de cada versão, troca escolhida pelo paciente e análises registradas |
-| Restrições | restrição, avaliação, revisões, reconfirmações e solicitações do paciente |
-| Gestação | gestação, referências e aceite do termo |
+| Condutas | criação da conduta; em cada versão, a publicação ou a última edição do rascunho |
+| Planos | criação do plano; em cada versão, a publicação ou a última edição do rascunho; troca escolhida pelo paciente e análises registradas |
+| Restrições | restrição, avaliação, revisões e reconfirmações; pedido do paciente, pela criação e pela decisão |
+| Gestação | registro da gestação, referências e aceite do termo |
 | Questionários e check-in | resposta (criação ou finalização, a mais nova) |
+| Diário rápido | data do registro |
+| Anexos | confirmação de exame, documento, foto ou diário, mesmo que o anexo tenha sido excluído depois |
 
 **Registro antigo lançado hoje (decisão do proprietário de 2026-12-22):** avaliação, exame, foto, documento e consulta
 concluída contam pela data mais nova entre o evento e o lançamento. Digitar hoje um exame de 2001 segura a ficha por
 mais 20 anos. A Lei nº 13.787/2018 e a política contam a partir do último registro; esta leitura não é parecer jurídico.
+
+**Consulta concluída depois:** conta também a data em que o desfecho foi lançado (`payload.historico`). Conclusão antiga
+sem essa data usa a última alteração da consulta, o limite mais tardio possível.
 
 A política v1 diz que alteração administrativa não reinicia o prazo. Por isso:
 
 - arquivar, ativar ou desativar plano e arquivar conduta **não** contam;
 - revogar o termo de gestação **não** conta;
 - questionário enviado e não respondido **não** conta;
-- encerrar, reabrir ou compartilhar a gestação conta: a tabela não separa os atos. Só pode estender a guarda;
-- arquivar um plano que tinha rascunho aberto descarta o rascunho, e isso conta. Também só estende a guarda.
+- compartilhar, encerrar ou reabrir a gestação **não** conta: a tabela não guarda data própria desses atos. Contar o
+  encerramento como ato assistencial exigiria coluna nova (migration), fora deste escopo;
+- colocar em análise ou cancelar um pedido de restrição **não** conta;
+- marcar um registro do diário como revisado **não** conta;
+- criar rascunho a partir da versão publicada, sem editar, **não** conta;
+- arquivar um plano descarta o rascunho e **não** conta. O descarte passou a preservar a data da última edição. Rascunho
+  descartado antes desta mudança já perdeu essa data e conta pelo descarte.
 
 ## Acesso novo às tabelas de restrições
 
 `guarda-escrita-restricoes.spec.ts` só aceita leitores nominais, aprovados em revisão. `ultimo-registro-prontuario.ts`
-entra na categoria "sem conteúdo": lê só `criado_em` e `atualizado_em`, e o teste falha se citar coluna cifrada. A
-data não sai do serviço de eliminação, que já devolvia o fim do prazo. **Este item precisa de aceite na revisão R4.**
+entra na categoria "sem conteúdo": lê só datas, e o teste falha se citar coluna cifrada. A data não sai do
+serviço de eliminação, que já devolvia o fim do prazo. Aceito na revisão independente de 2026-12-23.
+
+## Dependência: CV-02b lote 4 (#742)
+
+A conclusão do formulário público só trava a ficha antes de gravar a resposta a partir da #742. Sem isso, uma resposta
+gravada durante a eliminação ficaria fora do cálculo. Esta branch está empilhada sobre a #742 e só entra depois dela.
+
+## Revisão independente de 2026-12-23 (Codex, `b461d20a`: reprovado, 4 P2)
+
+| Achado | Correção |
+| --- | --- |
+| R4-744-01 | Diário rápido e anexos assistenciais confirmados entram no cálculo. |
+| R4-744-02 | Dependência da #742 declarada e provada com a eliminação chegando antes de a resposta ser gravada. |
+| R4-744-03 | O desfecho lançado conta pela própria data, com alternativa explícita para consultas antigas. |
+| R4-744-04 | Gestação, pedido de restrição, rascunho clonado e descarte de rascunho não estendem mais a guarda. |
 
 ## Efeito em fichas existentes
 
@@ -52,12 +76,14 @@ Aplicar a 1083 antes do deploy deste código.
 
 ## Testes
 
-- **PostgreSQL (`ultimo-registro-prontuario.postgres.integracao.spec.ts`, 35 casos):** cada fonte, sozinha, segura a
-  ficha; nenhuma vaza para outra ficha ou outro tenant; mudança administrativa não reinicia o prazo. As tabelas vêm
+- **PostgreSQL (`ultimo-registro-prontuario.postgres.integracao.spec.ts`, 56 casos):** cada fonte, sozinha, segura a
+  ficha; nenhuma vaza para outra ficha ou outro tenant; mudança administrativa não reinicia o prazo;
+  desfecho e arquivamento passam pelos serviços reais. As tabelas vêm
   das entidades e a conexão é a do dono, então não prova RLS.
-- **RLS (`rls-isolamento-tenant.integracao.spec.ts`):** no esquema real e com a role de runtime, conduta recente leva a
-  `RETENTION_HELD` e preserva a ficha. O caso CV-01 existente segue provando `DELETED` sem registro. Só roda no CI.
-- **Mutações:** retirar qualquer um dos 21 trechos `union all` derruba algum teste.
+- **RLS (`rls-isolamento-tenant.integracao.spec.ts`):** no esquema real e com a role de runtime, conduta,
+  diário, anexo e consulta concluída agora levam a `RETENTION_HELD` e preservam a ficha. O caso CV-01 existente segue provando `DELETED` sem registro. A suíte completa
+  roda no CI.
+- **Mutações:** desfazer cada correção da revisão, inclusive a trava da ficha na resposta, derruba algum teste.
 
 ## Fora do escopo
 
