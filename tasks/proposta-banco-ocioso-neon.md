@@ -14,8 +14,8 @@ Leitura do projeto de produção no Neon (período de 1 a 23 de dezembro), depoi
 | Computação | 12,5 CU-h | 100 CU-h |
 
 - O Neon desliga o banco quando o projeto passa de 5 GB de transferência no mês, até o próximo ciclo ou a troca de plano.
-- **Causa provável: o backup diário.** O banco tem 216 MB e houve 22 backups agendados no mês. O staging roda as mesmas rotinas,
-  sem esse backup, e transferiu 55 MB. É inferência: o plano Free não informa a transferência por cliente.
+- **Causa: o backup diário**, que transfere cerca de 250 MB por execução. Evidência e solução em
+  `tasks/proposta-backup-transferencia.md`.
 - **As rotinas não mantêm o banco ligado.** Ele ficou ativo 49 horas em cerca de 540. Como elas consultam a cada 15 segundos, o
   backend só pode estar parado na maior parte do tempo, e nele parado nenhuma rotina roda.
 - Consequência: a pausa das rotinas (opção B) não evita este desligamento, e hoje economizaria pouco. O plano Launch (500 GB de
