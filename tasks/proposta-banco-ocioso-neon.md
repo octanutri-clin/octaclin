@@ -1,6 +1,6 @@
 # Proposta: deixar o banco dormir quando não há uso
 
-- Situação: **proposta, aguarda decisão do proprietário**. Nenhum código mudou.
+- Situação: **opção C aceita pelo proprietário em 2026-12-23**, com até 30 minutos de atraso fora de uso. Nenhum código mudou.
 - Data: 2026-12-23. Risco estimado da mudança: **R3** (atraso de entregas; não muda autorização nem dados).
 
 ## Problema
@@ -64,7 +64,7 @@ minutos depois. Mensagem enviada por uma pessoa sai na hora, porque o envio cont
 - O pool precisa tolerar conexões encerradas pelo banco ao dormir.
 - Rollback: uma variável que desliga a pausa e volta ao ritmo atual.
 
-## Decisão pedida
+## Decisão do proprietário (2026-12-23)
 
-1. Opção A, B ou C?
-2. Na B ou C, 30 minutos de atraso máximo fora de uso é aceitável?
+1. Opção C: plano Launch e pausa das rotinas quando não há uso.
+2. Até 30 minutos de atraso dos avisos automáticos fora de uso é aceitável.

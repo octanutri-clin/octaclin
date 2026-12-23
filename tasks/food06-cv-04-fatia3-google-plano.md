@@ -1,7 +1,8 @@
 # FOOD06 CV-04 fatia 3: apagar os eventos do Google da ficha eliminada
 
 - Situação: **plano**. Nenhum código mudou. Risco **R4** (PHI, eliminação, provedor externo).
-- Decisão do proprietário (2026-12-23): na eliminação, os eventos são **apagados**, não anonimizados.
+- Decisão do proprietário (2026-12-23): na eliminação, os eventos são **apagados**, não anonimizados. As demais decisões
+  estão no fim do documento.
 - Depende de: #717 (mergeada), #718, #741 e #742. Trabalho base: `food06-cv-04-entregas-assincronas.md`.
 
 ## Problema
@@ -11,8 +12,8 @@ título, descrição e e-mail do convidado. Isso bloqueia a ativação da elimin
 
 ## Comportamento proposto
 
-1. Só o `DELETED` apaga eventos. Em `RETENTION_HELD` o prontuário fica guardado e os eventos também, porque a consulta faz parte
-   dele. **Precisa de confirmação do proprietário.**
+1. Só o `DELETED` apaga eventos nesta fatia. Em `RETENTION_HELD` os eventos passados ficam, porque a consulta faz parte do
+   prontuário; os futuros saem quando as consultas forem canceladas (fatia 5).
 2. São apagados eventos passados e futuros, vinculados ou não. O evento sem vínculo é encontrado pelo id determinístico da
    consulta e só é apagado se o marcador `octaclinConsultaId` conferir.
 3. A exclusão é **silenciosa** (`sendUpdates=none`): o paciente eliminado não recebe e-mail do Google.
@@ -71,8 +72,7 @@ na matriz de retenção (gate da #723).
 - **Nutricionista:** o horário some da agenda. Se a exclusão falhar, precisa de um aviso com a data e o que fazer, sem nome.
 - **Paciente:** não recebe e-mail de cancelamento depois de pedir a eliminação.
 
-## Decisões pedidas
+## Decisões do proprietário (2026-12-23)
 
-1. Em `RETENTION_HELD`, manter os eventos do Google? Sugestão: apagar só os **futuros** quando as consultas forem canceladas
-   (fatia 5) e manter os passados.
-2. Se o Google estiver desconectado, a eliminação pode concluir com a pendência visível? Sugestão: sim.
+1. Em `RETENTION_HELD`, manter os eventos passados e apagar só os **futuros**, quando as consultas forem canceladas (fatia 5).
+2. Com o Google desconectado, a eliminação conclui e a pendência fica visível.
