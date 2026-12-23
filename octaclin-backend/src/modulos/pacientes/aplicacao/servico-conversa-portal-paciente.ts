@@ -16,6 +16,12 @@ const MAXIMO_CARACTERES = 5000;
 const MAXIMO_MENSAGENS_JANELA = 5;
 const JANELA_ENVIO_MINUTOS = 10;
 
+/**
+ * R4-745-01: carteira, ficha e mensagens da equipe saem do mesmo instante. Em READ COMMITTED, uma troca de responsável
+ * entre as consultas entregaria ao anterior a mensagem escrita ao novo.
+ */
+const LEITURA_CONSISTENTE = 'REPEATABLE READ' as const;
+
 export interface MensagemConversaPortalPacienteDto {
   id: string;
   autor: 'paciente' | 'equipe';
@@ -168,7 +174,7 @@ export class ServicoConversaPortalPaciente {
         ))
       );
       return { itens, pagina, temMais };
-    });
+    }, LEITURA_CONSISTENTE);
   }
 
   async obterConversaEquipe(tenantId: string, usuario: UsuarioAutenticado, conversaId: string): Promise<ConversaPortalPacienteDto> {
@@ -177,7 +183,7 @@ export class ServicoConversaPortalPaciente {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const conversa = await this.obterConversaAutorizada(gerenciador, tenantId, usuario, conversaId);
       return this.mapearConversa(gerenciador, conversa, true);
-    });
+    }, LEITURA_CONSISTENTE);
   }
 
   async responderEquipe(tenantId: string, usuario: UsuarioAutenticado, conversaId: string, texto: string): Promise<ConversaPortalPacienteDto> {

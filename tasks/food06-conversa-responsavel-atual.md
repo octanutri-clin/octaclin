@@ -16,6 +16,9 @@ continuava lendo e respondendo, e o novo não via a conversa, até o paciente es
 - Na resposta e no encerramento, a ficha é travada antes e a carteira é conferida de novo depois da trava. Uma resposta
   do profissional anterior que disputa com a troca espera e é recusada.
 - O responsável devolvido à equipe é o atual da ficha.
+- Fila e detalhe da equipe leem carteira, ficha e mensagens de um instante só (`REPEATABLE READ`). Achado R4-745-01 da
+  revisão independente de 2026-12-23: sem isso, uma troca no meio da leitura entregava ao profissional anterior a
+  mensagem escrita ao novo.
 - SuperAdmin e Collaborator continuam com a visão da clínica inteira.
 
 A coluna copiada continua gravada, mas não decide mais acesso. Não há migration nem correção de dados: conversas antigas
