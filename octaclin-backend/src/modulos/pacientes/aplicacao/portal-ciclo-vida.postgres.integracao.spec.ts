@@ -1,0 +1,368 @@
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { Client } from 'pg';
+import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
+import { DataSource } from 'typeorm';
+import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
+import { travarConsultaComFicha } from '../../agenda/aplicacao/ficha-da-consulta';
+import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
+import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
+import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
+import { ProcessadorCopiasAnexo } from '../../mobile/aplicacao/processador-copias-anexo';
+import { ServicoMobile } from '../../mobile/aplicacao/servico-mobile';
+import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
+import { AcompanhanteOrm } from '../../mobile/infraestrutura/acompanhante.orm';
+import { ArquivoMidiaOrm } from '../../mobile/infraestrutura/arquivo-midia.orm';
+import { LogDiarioRapidoOrm } from '../../mobile/infraestrutura/log-diario-rapido.orm';
+import { ServicoQuestionarios } from '../../questionarios/aplicacao/servico-questionarios';
+import { EnvioQuestionarioOrm } from '../../questionarios/infraestrutura/envio-questionario.orm';
+import { RespostaCheckinOrm } from '../../questionarios/infraestrutura/resposta-checkin.orm';
+import { TERMO_GESTACAO } from '../dominio/contexto-gestacional';
+import { ConsentimentoGestacaoOrm } from '../infraestrutura/consentimento-gestacao.orm';
+import { ConversaPortalPacienteOrm, MensagemPortalPacienteOrm } from '../infraestrutura/conversa-portal-paciente.orm';
+import { EvolucaoFotograficaArquivoOrm } from '../infraestrutura/evolucao-fotografica-arquivo.orm';
+import { GestacaoPacienteOrm } from '../infraestrutura/gestacao-paciente.orm';
+import { PacienteOrm } from '../infraestrutura/paciente.orm';
+import { ServicoConversaPortalPaciente } from './servico-conversa-portal-paciente';
+import { ServicoGestacoesPaciente } from './servico-gestacoes-paciente';
+import { ServicoPortalPaciente } from './servico-portal-paciente';
+
+/**
+ * CV-02b lote 4: a disputa entre eliminar a ficha e gravar pelo portal, e o SQL dos filtros, só existem no banco.
+ * Storage e antimalware são falsos e em memória; as tabelas vêm das entidades (`synchronize`) e a conexão é a do
+ * dono: isolamento por tenant e RLS têm prova própria nas suítes de RLS.
+ */
+const executar = process.env.RLS_TESTCONTAINERS === 'true';
+(executar ? describe : describe.skip)('Portal e anexos contra a eliminação da ficha (PostgreSQL descartável)', () => {
+  const ESTADOS = ['ACTIVE', 'ARCHIVED', 'RETENTION_HELD', 'DELETION_PENDING', 'DELETED'] as const;
+  const VISIVEIS = ['ACTIVE', 'ARCHIVED', 'RETENTION_HELD', 'DELETION_PENDING'];
+  const criptografia = new CriptografiaDadosSensiveis();
+  const PENDENTE = 'pendentes/anexo';
+  let container: StartedTestContainer;
+  let outra: Client;
+  let fonte: DataSource;
+  let executor: ExecutorTenant;
+  let tenantId: string;
+  let fichas: Record<string, { id: string; usuarioId: string }>;
+  let objetos: Set<string>;
+  let duranteInspecao: () => Promise<void>;
+  let duranteAntimalware: () => Promise<void>;
+  let duranteExclusao: () => Promise<void>;
+
+  beforeAll(async () => {
+    container = await new GenericContainer('postgres:15-alpine')
+      .withEnvironment({ POSTGRES_USER: 'owner', POSTGRES_PASSWORD: 'owner-synthetic', POSTGRES_DB: 'portal_ciclo_test' })
+      .withExposedPorts(5432)
+      .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/i, 2))
+      .start();
+    const conexao = { host: container.getHost(), port: container.getMappedPort(5432), database: 'portal_ciclo_test' };
+    outra = new Client({ ...conexao, user: 'owner', password: 'owner-synthetic' });
+    await outra.connect();
+    fonte = new DataSource({
+      type: 'postgres', ...conexao, username: 'owner', password: 'owner-synthetic', synchronize: true, logging: false,
+      entities: [PacienteOrm, ArquivoMidiaOrm, EvolucaoFotograficaArquivoOrm, LogDiarioRapidoOrm, AcompanhanteOrm, EnvioQuestionarioOrm,
+        RespostaCheckinOrm, ConversaPortalPacienteOrm, MensagemPortalPacienteOrm, ConsentimentoLgpdOrm, GestacaoPacienteOrm, ConsentimentoGestacaoOrm, AgendaConsultaOrm,
+        OutboxEventoOrm, ProfissionalOrm],
+      extra: { max: 4, statement_timeout: 5000 }
+    });
+    await fonte.initialize();
+    executor = new ExecutorTenant(fonte);
+  }, 60000);
+
+  afterAll(async () => {
+    if (fonte?.isInitialized) await fonte.destroy();
+    await outra?.end();
+    await container?.stop();
+  }, 30000);
+
+  beforeEach(async () => {
+    tenantId = randomUUID();
+    objetos = new Set([PENDENTE]);
+    falhaExclusao = false;
+    duranteInspecao = duranteAntimalware = duranteExclusao = async () => undefined;
+    fichas = {};
+    for (const estado of ESTADOS) {
+      fichas[estado] = { id: randomUUID(), usuarioId: randomUUID() };
+      await fonte.getRepository(PacienteOrm).save({
+        ...fichas[estado], tenantId, profissionalResponsavelId: randomUUID(), nomeCriptografado: criptografia.criptografar('Ficha sintética'),
+        statusCicloVida: estado, buscaHashes: [], statusAdesao: 'ativo'
+      } as never);
+    }
+  });
+
+  const paciente = (estado: string) => ({ tenantId, usuarioId: fichas[estado].usuarioId, papel: 'Patient', emailHash: 'sintetico', permissoes: [] }) as never;
+  const superAdmin = () => ({ tenantId, usuarioId: randomUUID(), papel: 'SuperAdmin', emailHash: 'sintetico', permissoes: ['pacientes.ler', 'comunicacoes.mensagens.ler', 'comunicacoes.mensagens.enviar'] }) as never;
+  const estadosDe = (ids: string[]) => ESTADOS.filter((estado) => ids.includes(fichas[estado].id));
+  const statusDaFicha = async () => (await fonte.getRepository(PacienteOrm).findOneByOrFail({ id: fichas.ACTIVE.id })).statusCicloVida;
+
+  let falhaExclusao: boolean;
+  const armazenamentoFalso = () => ({
+      bucket: 'bucket-sintetico',
+      criarUploadAssinado: async () => 'https://upload.example/sintetico',
+      promoverObjeto: async (_bucket: string, _origem: string, destino: string) => { objetos.add(destino); },
+      inspecionarObjeto: async () => {
+        await duranteInspecao();
+        return { tamanhoBytes: 10, mimeType: 'application/pdf', hashConteudo: 'hash-sintetico', conteudo: Buffer.from('%PDF-1.7') };
+      },
+      excluirObjeto: async (_bucket: string, chave: string) => { objetos.delete(chave); },
+      excluirObjetoVerificado: async (_bucket: string, chave: string) => {
+        if (falhaExclusao) throw new Error('storage indisponivel');
+        objetos.delete(chave);
+        await duranteExclusao();
+      }
+  });
+  function mobile(exec: unknown = executor) {
+    return new ServicoMobile(exec as ExecutorTenant, criptografia, {} as never, armazenamentoFalso() as never,
+      { checarLimite: async () => ({ permitido: true, restante: null }) } as never,
+      { garantirConteudoLimpo: () => duranteAntimalware() } as never);
+  }
+  async function criarAnexo(estado = 'ACTIVE', status = 'pendente') {
+    const id = randomUUID();
+    await fonte.getRepository(ArquivoMidiaOrm).save({ id, tenantId, pacienteId: fichas[estado].id, tipo: 'documento', categoria: 'documento',
+      bucket: 'bucket-sintetico', chaveObjeto: PENDENTE, mimeType: 'application/pdf', tamanhoBytes: '10', status, metadados: {} } as never);
+    return id;
+  }
+  const anexoGravado = (id: string) => fonte.getRepository(ArquivoMidiaOrm).findOneByOrFail({ id });
+
+  /** A mesma ordem de `solicitarEliminacaoDadosLgpd`: trava a ficha, apaga as conversas e marca DELETED. */
+  async function iniciarEliminacao() {
+    await outra.query('begin');
+    await outra.query('select id from pacientes where id = $1 for update', [fichas.ACTIVE.id]);
+    await outra.query('delete from conversas_portal_paciente where paciente_id = $1', [fichas.ACTIVE.id]);
+    await outra.query("update pacientes set status_ciclo_vida = 'DELETED' where id = $1", [fichas.ACTIVE.id]);
+  }
+  /** Inicia a escrita com a eliminação aberta, espera o banco mostrar a sessão bloqueada e só então confirma. */
+  async function disputar(escrita: () => Promise<unknown>) {
+    await iniciarEliminacao();
+    const resultado = escrita().then((valor) => ({ valor }), (erro) => ({ erro }));
+    try {
+      await esperarBloqueio();
+    } finally {
+      await outra.query('commit');
+    }
+    return resultado;
+  }
+  async function esperarBloqueio() {
+    const { rows: [{ pid }] } = await outra.query('select pg_backend_pid() as pid');
+    for (let tentativa = 0; tentativa < 100; tentativa++) {
+      const [{ total }] = await fonte.query('select count(*)::int as total from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid]);
+      if (total > 0) return;
+      await new Promise((resolver) => setTimeout(resolver, 20));
+    }
+    throw new Error('A escrita não esperou o lock da ficha.');
+  }
+
+  it('anexo: ficha eliminada durante a inspeção não ganha arquivo e a cópia da tentativa é apagada', async () => {
+    const id = await criarAnexo();
+    duranteInspecao = async () => { await iniciarEliminacao(); await outra.query('commit'); };
+    await expect(mobile().confirmarUploadMidia(tenantId, id, paciente('ACTIVE'))).rejects.toMatchObject({ status: 404 });
+    expect(await anexoGravado(id)).toMatchObject({ status: 'pendente', chaveObjeto: PENDENTE });
+    expect([...objetos]).toEqual([PENDENTE]);
+  });
+
+  it('anexo: a gravação final espera a eliminação em andamento e recusa', async () => {
+    const id = await criarAnexo();
+    let liberar!: () => void, chegou!: () => void;
+    const noAntimalware = new Promise<void>((resolver) => { chegou = resolver; });
+    duranteAntimalware = () => { chegou(); return new Promise<void>((resolver) => { liberar = resolver; }); };
+    const confirmacao = mobile().confirmarUploadMidia(tenantId, id, paciente('ACTIVE'));
+    await noAntimalware;
+    const resultado = await disputar(() => { liberar(); return confirmacao; });
+    expect(resultado).toMatchObject({ erro: { status: 404 } });
+    expect(await anexoGravado(id)).toMatchObject({ status: 'pendente', chaveObjeto: PENDENTE });
+    expect([...objetos]).toEqual([PENDENTE]);
+  }, 15000);
+
+  it('anexo: com a gravação em andamento, a eliminação não pega a ficha antes do commit', async () => {
+    const id = await criarAnexo();
+    const disputas: unknown[] = [];
+    const comDisputa = { executar: (tenant: string, operacao: (gerenciador: unknown) => Promise<unknown>) => executor.executar(tenant, async (gerenciador) => {
+      const resultado = await operacao(gerenciador);
+      disputas.push(await outra.query('select id from pacientes where id = $1 for update nowait', [fichas.ACTIVE.id]).catch((erro) => erro));
+      return resultado;
+    }) };
+    await expect(mobile(comDisputa).confirmarUploadMidia(tenantId, id, paciente('ACTIVE'))).resolves.toMatchObject({ status: 'confirmado' });
+    expect(disputas).toHaveLength(2);
+    for (const disputa of disputas) expect(disputa).toMatchObject({ code: '55P03' });
+  }, 15000);
+
+  it('anexo: exclusão contra confirmação concorrente não apaga nem esconde o arquivo publicado', async () => {
+    const id = await criarAnexo();
+    const confirmacoes: unknown[] = [];
+    duranteExclusao = async () => { confirmacoes.push(await mobile().confirmarUploadMidia(tenantId, id, superAdmin())); };
+    await expect(mobile().excluirArquivoMidia(tenantId, id, superAdmin())).rejects.toMatchObject({ status: 409 });
+    expect(confirmacoes).toMatchObject([{ status: 'confirmado' }]);
+    const gravado = await anexoGravado(id);
+    expect(gravado.status).toBe('confirmado');
+    expect([...objetos]).toEqual([gravado.chaveObjeto]);
+  });
+
+  it('R4-742-01: reserva vencida confirmada enquanto a expiração esperava a linha continua publicada', async () => {
+    const id = await criarAnexo();
+    await fonte.query("update arquivos_midia set criado_em = now() - interval '25 hours' where id = $1", [id]);
+    objetos.add('confirmados/vencedora');
+    await outra.query('begin');
+    await outra.query("update arquivos_midia set status = 'confirmado', chave_objeto = 'confirmados/vencedora' where id = $1", [id]);
+    const reserva = mobile().solicitarUploadMidia(tenantId, { pacienteId: fichas.ACTIVE.id, tipo: 'documento', mimeType: 'application/pdf', tamanhoBytes: 10 } as never, superAdmin());
+    try {
+      await esperarBloqueio();
+    } finally {
+      await outra.query('commit');
+    }
+    await reserva;
+    expect(await anexoGravado(id)).toMatchObject({ status: 'confirmado', chaveObjeto: 'confirmados/vencedora', excluidoEm: null });
+    expect([...objetos]).toEqual([PENDENTE, 'confirmados/vencedora']);
+  }, 15000);
+
+  it('R4-742-02: cópia que não pôde ser apagada fica registrada e a conferência a remove depois, sem tocar a publicada', async () => {
+    const eventos = fonte.getRepository(OutboxEventoOrm);
+    const processador = new ProcessadorCopiasAnexo({} as never, executor, armazenamentoFalso() as never);
+    const conferir = (minutos: number) => processador.processarTenant(tenantId, new Date(Date.now() + minutos * 60_000));
+    const id = await criarAnexo();
+    duranteAntimalware = async () => { throw new Error('conteudo recusado'); };
+    falhaExclusao = true;
+    await expect(mobile().confirmarUploadMidia(tenantId, id, superAdmin())).rejects.toThrow('conteudo recusado');
+    const orfa = [...objetos].find((chave) => chave.startsWith('confirmados/'))!;
+    expect(await eventos.findOneByOrFail({ tenantId })).toMatchObject({ status: 'pendente', payload: { arquivoId: id, chaveObjeto: orfa } });
+
+    await conferir(1); // cedo demais: a tentativa ainda poderia estar em andamento
+    expect(await eventos.findOneByOrFail({ tenantId })).toMatchObject({ status: 'pendente', tentativas: 0 });
+    await conferir(11); // storage ainda fora: falha visível, sem perder a chave
+    expect(await eventos.findOneByOrFail({ tenantId })).toMatchObject({ status: 'falhou', tentativas: 1, erro: 'exclusao_nao_confirmada' });
+    expect(objetos).toContain(orfa);
+
+    falhaExclusao = false;
+    duranteAntimalware = async () => undefined;
+    const publicado = await criarAnexo();
+    await mobile().confirmarUploadMidia(tenantId, publicado, superAdmin());
+    const { chaveObjeto } = await anexoGravado(publicado);
+    // Mesmo que o encerramento da vencedora se perdesse, a conferência reconhece a chave publicada.
+    await fonte.query("update outbox_eventos set status = 'pendente', processado_em = null where payload->>'chaveObjeto' = $1", [chaveObjeto]);
+    await conferir(80);
+    expect(objetos).not.toContain(orfa);
+    expect(objetos).toContain(chaveObjeto);
+    expect(await eventos.countBy({ tenantId, status: 'processado' })).toBe(2);
+  });
+
+  it('R4-742-02: tentativa parada que a conferência recolheu não publica a chave apagada', async () => {
+    const id = await criarAnexo();
+    const processador = new ProcessadorCopiasAnexo({} as never, executor, armazenamentoFalso() as never);
+    duranteAntimalware = () => processador.processarTenant(tenantId, new Date(Date.now() + 11 * 60_000));
+    await expect(mobile().confirmarUploadMidia(tenantId, id, superAdmin())).rejects.toMatchObject({ status: 409 });
+    expect(await anexoGravado(id)).toMatchObject({ status: 'pendente', chaveObjeto: PENDENTE });
+    expect([...objetos]).toEqual([PENDENTE]);
+  });
+
+  it.each(['DELETED', 'transferida'])('R4-742-03: ficha %s entre a prova do usuário e a busca dos dependentes não vaza na listagem', async (mudanca) => {
+    const profissional = { id: randomUUID(), usuarioId: randomUUID() };
+    await fonte.getRepository(ProfissionalOrm).save({ ...profissional, tenantId, nomeCriptografado: criptografia.criptografar('Profissional sintético') } as never);
+    await fonte.getRepository(PacienteOrm).update({ id: fichas.ACTIVE.id }, { profissionalResponsavelId: profissional.id });
+    await criarAnexo('ACTIVE', 'confirmado');
+    await fonte.getRepository(LogDiarioRapidoOrm).save({ id: randomUUID(), tenantId, pacienteId: fichas.ACTIVE.id, tipo: 'humor', valorCriptografado: criptografia.criptografar('{}'), registradoEm: new Date() } as never);
+    await fonte.getRepository(AcompanhanteOrm).save({ id: randomUUID(), tenantId, pacienteId: fichas.ACTIVE.id, nomeCriptografado: criptografia.criptografar('Pessoa sintética'), pinHash: 'sintetico', ativo: true } as never);
+    const equipe = { ...(superAdmin() as object), papel: 'Professional', usuarioId: profissional.usuarioId } as never;
+    const dependentes: unknown[] = [ArquivoMidiaOrm, LogDiarioRapidoOrm, AcompanhanteOrm];
+    // Muda a ficha imediatamente antes da busca dos dependentes, depois de qualquer consulta à ficha.
+    const comMudanca = { executar: (tenant: string, operacao: (gerenciador: unknown) => Promise<unknown>) => executor.executar(tenant, (gerenciador) => operacao({
+      query: gerenciador.query.bind(gerenciador),
+      getRepository: (entidade: never) => {
+        const repositorio = gerenciador.getRepository(entidade) as unknown as { find: (opcoes: unknown) => Promise<unknown[]> };
+        if (!dependentes.includes(entidade)) return repositorio;
+        return { find: async (opcoes: unknown) => {
+          await outra.query(mudanca === 'DELETED' ? "update pacientes set status_ciclo_vida = 'DELETED' where id = $1"
+            : 'update pacientes set profissional_responsavel_id = gen_random_uuid() where id = $1', [fichas.ACTIVE.id]);
+          return repositorio.find(opcoes);
+        } };
+      }
+    })) };
+    const papeis = mudanca === 'DELETED' ? [equipe, superAdmin(), paciente('ACTIVE')] : [equipe];
+    for (const usuario of papeis) {
+      for (const listar of [(s: ServicoMobile) => s.listarDiarioRapido(tenantId, usuario), (s: ServicoMobile) => s.listarAcompanhantes(tenantId, usuario),
+        (s: ServicoMobile) => s.listarArquivosMidia(tenantId, usuario), (s: ServicoMobile) => s.listarArquivosMidia(tenantId, usuario, fichas.ACTIVE.id)]) {
+        await fonte.getRepository(PacienteOrm).update({ id: fichas.ACTIVE.id }, { statusCicloVida: 'ACTIVE', profissionalResponsavelId: profissional.id });
+        await expect(listar(mobile())).resolves.toHaveLength(1);
+        await expect(listar(mobile(comMudanca))).resolves.toEqual([]);
+      }
+    }
+  }, 20000);
+
+  it('consulta (backlog do lote 2): cancelar espera a eliminação travando a ficha antes da consulta e recusa', async () => {
+    const consultaId = randomUUID();
+    await fonte.getRepository(AgendaConsultaOrm).save({ id: consultaId, tenantId, pacienteId: fichas.ACTIVE.id, titulo: 'Consulta sintética', status: 'agendada',
+      inicioEm: new Date(), fimEm: new Date() } as never);
+    await iniciarEliminacao();
+    const cancelamento = executor.executar(tenantId, (gerenciador) => travarConsultaComFicha(gerenciador, tenantId, consultaId, { finalidade: 'cancelamento' }))
+      .catch((erro) => erro);
+    try {
+      await esperarBloqueio();
+      // Quem espera a ficha ainda não segura a consulta: a eliminação poderia alterá-la sem deadlock.
+      await outra.query('select id from agenda_consultas where id = $1 for update nowait', [consultaId]);
+    } finally {
+      await outra.query('commit');
+    }
+    await expect(cancelamento).resolves.toMatchObject({ status: 404 });
+  }, 15000);
+
+  it('listagens do app: nenhum papel recebe registro de ficha eliminada', async () => {
+    for (const estado of ESTADOS) {
+      await criarAnexo(estado, 'confirmado');
+      await fonte.getRepository(LogDiarioRapidoOrm).save({ id: randomUUID(), tenantId, pacienteId: fichas[estado].id, tipo: 'humor',
+        valorCriptografado: criptografia.criptografar('{}'), registradoEm: new Date() } as never);
+    }
+    const [arquivos, diarios] = [await mobile().listarArquivosMidia(tenantId, superAdmin()), await mobile().listarDiarioRapido(tenantId, superAdmin())];
+    expect(estadosDe(arquivos.map((item) => item.pacienteId))).toEqual(VISIVEIS);
+    expect(estadosDe(diarios.map((item) => item.pacienteId))).toEqual(VISIVEIS);
+    await expect(mobile().listarArquivosMidia(tenantId, paciente('DELETION_PENDING'))).resolves.toHaveLength(1);
+    await expect(mobile().listarArquivosMidia(tenantId, paciente('DELETED'))).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('conversa: resposta da equipe durante a eliminação dá 404 e não deixa mensagem órfã', async () => {
+    const conversaId = randomUUID();
+    await fonte.getRepository(ConversaPortalPacienteOrm).save({ id: conversaId, tenantId, pacienteId: fichas.ACTIVE.id, profissionalResponsavelId: randomUUID(),
+      status: 'aguardando_clinica', ultimaMensagemEm: new Date(), criadoEm: new Date(), atualizadoEm: new Date() } as never);
+    const servico = new ServicoConversaPortalPaciente(executor, criptografia);
+    await expect(disputar(() => servico.responderEquipe(tenantId, superAdmin(), conversaId, 'Resposta sintética')))
+      .resolves.toMatchObject({ erro: { status: 404, message: 'Conversa não encontrada.' } });
+    expect(await fonte.getRepository(MensagemPortalPacienteOrm).countBy({ tenantId })).toBe(0);
+  }, 15000);
+
+  it('formulário público e aceite LGPD durante a eliminação: nada é gravado e a ficha não volta a ACTIVE', async () => {
+    const envioId = randomUUID();
+    await fonte.getRepository(EnvioQuestionarioOrm).save({ id: envioId, tenantId, questionarioId: randomUUID(), pacienteId: fichas.ACTIVE.id,
+      status: 'enviado', rascunhoVersao: 0 } as never);
+    const questionarios = new ServicoQuestionarios(executor);
+    const token = questionarios.gerarTokenFormularioPaciente(tenantId, envioId);
+    await expect(disputar(() => questionarios.finalizarFormularioPaciente(token, { respostas: [] }))).resolves.toMatchObject({ erro: { status: 404 } });
+    expect(await statusDaFicha()).toBe('DELETED');
+    expect(await fonte.getRepository(RespostaCheckinOrm).countBy({ tenantId })).toBe(0);
+    expect(await fonte.getRepository(EnvioQuestionarioOrm).findOneByOrFail({ id: envioId })).toMatchObject({ status: 'enviado' });
+
+    await fonte.getRepository(PacienteOrm).update({ id: fichas.ACTIVE.id }, { statusCicloVida: 'ACTIVE' });
+    const portal = new ServicoPortalPaciente(executor, criptografia);
+    await expect(disputar(() => portal.registrarConsentimentoLgpd(tenantId, fichas.ACTIVE.usuarioId, {
+      aceiteTermosUso: true, aceitePoliticaPrivacidade: true, aceiteLgpd: true, prefereEmail: true } as never))).resolves.toMatchObject({ erro: { status: 403 } });
+    expect(await fonte.getRepository(PacienteOrm).findOneByOrFail({ id: fichas.ACTIVE.id })).toMatchObject({ statusCicloVida: 'DELETED', contatoCriptografado: null });
+    expect(await fonte.getRepository(ConsentimentoLgpdOrm).countBy({ tenantId })).toBe(0);
+  }, 20000);
+
+  it('gestação no portal: DELETED nega leitura e revogação; DELETION_PENDING lê e revoga', async () => {
+    const servico = new ServicoGestacoesPaciente(executor, criptografia);
+    const agora = new Date();
+    for (const estado of ['DELETION_PENDING', 'DELETED']) {
+      const id = randomUUID();
+      await fonte.getRepository(GestacaoPacienteOrm).save({ id, tenantId, pacienteId: fichas[estado].id, autorUsuarioId: randomUUID(), chaveCriacao: randomUUID(),
+        criacaoCriptografada: criptografia.criptografar('{}'), status: 'ativa', versao: 1, compartilhada: true, geracaoCompartilhamento: 1, criadoEm: agora, atualizadoEm: agora } as never);
+      await fonte.getRepository(ConsentimentoGestacaoOrm).save({ id: randomUUID(), tenantId, pacienteId: fichas[estado].id, gestacaoId: id,
+        usuarioId: fichas[estado].usuarioId, geracao: 1, termoVersao: TERMO_GESTACAO, versao: 1, aceitoEm: agora } as never);
+      const revogar = () => servico.consentir(tenantId, id, paciente(estado), { confirmar: true, aceitar: false, geracao: 1, versao: 1, termoVersao: TERMO_GESTACAO } as never);
+      if (estado === 'DELETED') {
+        await expect(servico.listarPortal(tenantId, paciente(estado))).rejects.toMatchObject({ status: 403 });
+        await expect(revogar()).rejects.toMatchObject({ status: 403 });
+      } else {
+        await expect(servico.listarPortal(tenantId, paciente(estado))).resolves.toMatchObject({ itens: [{ aceito: true }] });
+        await expect(revogar()).resolves.toMatchObject({ aceito: false });
+      }
+    }
+  });
+});

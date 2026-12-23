@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { MENSAGEM_FICHA_EM_EXCLUSAO, MENSAGENS_BACKEND_FICHA_EM_EXCLUSAO } from '@/lib/ficha-em-exclusao';
 import { ErroSessaoAusente } from '@/lib/server/sessao-bff';
 
 /**
@@ -33,6 +34,7 @@ export const MENSAGEM_RESULTADO_INCERTO_PORTAL =
  * chave ainda existe no código do backend.
  */
 export const TRADUCOES_ERRO_PORTAL: Readonly<Record<string, string>> = Object.freeze({
+  ...Object.fromEntries(MENSAGENS_BACKEND_FICHA_EM_EXCLUSAO.map((texto) => [texto, MENSAGEM_FICHA_EM_EXCLUSAO])),
   'Informe ao menos um dado para atualizar.': 'Altere ao menos um dado antes de salvar.',
   'Aceite dos termos, politica de privacidade e LGPD e obrigatorio para registrar consentimento.':
     'Para registrar o consentimento, marque o aceite dos termos e da política de privacidade.',

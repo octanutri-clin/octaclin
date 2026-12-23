@@ -12,6 +12,7 @@ import { ConsentimentoGestacaoOrm } from '../infraestrutura/consentimento-gestac
 import { AvaliacaoAntropometricaOrm } from '../infraestrutura/avaliacao-antropometrica.orm';
 import { ReferenciaGestacional, TERMO_GESTACAO, TEXTO_TERMO_GESTACAO } from '../dominio/contexto-gestacional';
 import { CompartilharGestacaoDto, ConfirmarGestacaoDto, ConsentimentoGestacaoDto, CriarGestacaoDto, NovaReferenciaGestacaoDto, PaginaGestacoesDto } from './dtos-gestacoes';
+import { exigirFichaAceitaEscrita } from './ciclo-vida-escrita-clinica';
 import { garantirEscopoPaciente } from './escopo-paciente';
 
 export function dataGestacionalValida(data: string): boolean {
@@ -183,6 +184,7 @@ export class ServicoGestacoesPaciente {
     if (u.papel !== 'Patient' || u.tenantId !== tenantId) throw new ForbiddenException('Acesso nao autorizado.');
     const consulta = m.getRepository(PacienteOrm).createQueryBuilder('p')
       .where('p.tenant_id = :tenantId and p.usuario_id = :usuarioId and p.arquivado_em is null',{ tenantId,usuarioId: u.usuarioId })
+      .andWhere("p.status_ciclo_vida <> 'DELETED'")
       .orderBy('p.id','ASC').take(2);
     if (bloquear) consulta.setLock('pessimistic_write');
     const pacientes = await consulta.getMany();
@@ -220,6 +222,8 @@ export class ServicoGestacoesPaciente {
     if (d.confirmar !== true || d.termoVersao !== TERMO_GESTACAO) throw new BadRequestException('Confira o termo de consentimento.');
     return this.executor.executar(tenantId,async m => {
       const p = await this.pacientePortal(m,tenantId,u,true);
+      // CV-02b lote 4: revogar reduz o tratamento e continua em DELETION_PENDING; aceitar é tratamento novo.
+      if (d.aceitar) exigirFichaAceitaEscrita(p.statusCicloVida);
       const g = await this.episodio(m,tenantId,p.id,id,true);
       if (!g.compartilhada || d.geracao !== g.geracaoCompartilhamento) throw new ConflictException('Compartilhamento mudou. Confira novamente.');
       const repo = m.getRepository(ConsentimentoGestacaoOrm);

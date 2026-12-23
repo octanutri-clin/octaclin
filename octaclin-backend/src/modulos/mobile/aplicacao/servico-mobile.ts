@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { EntityManager, In, IsNull, Not } from 'typeorm';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { EntityManager, FindOperator, In, IsNull, Not, Raw } from 'typeorm';
 import { ServicoArmazenamentoObjetos, validarUploadSolicitado } from '../../../infraestrutura/armazenamento/servico-armazenamento-objetos';
 import { ServicoAntimalware } from '../../../infraestrutura/armazenamento/servico-antimalware';
 import { removerMetadadosImagem, validarDimensoesImagem } from '../../../infraestrutura/armazenamento/sanitizacao-imagem';
@@ -23,6 +23,8 @@ import { AcompanhanteOrm } from '../infraestrutura/acompanhante.orm';
 import { ArquivoMidiaOrm, VinculoClinicoArquivo } from '../infraestrutura/arquivo-midia.orm';
 import { LogDiarioRapidoOrm } from '../infraestrutura/log-diario-rapido.orm';
 import { SincronizacaoMobileOrm } from '../infraestrutura/sincronizacao-mobile.orm';
+import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
+import { EVENTO_CONFERIR_COPIA } from './processador-copias-anexo';
 import {
   CriarAcompanhanteDto,
   ItemSincronizacaoMobileDto,
@@ -32,6 +34,8 @@ import {
   SolicitarUploadMidiaDto,
   VinculoClinicoAnexoDto
 } from './dtos';
+
+const MENSAGEM_FICHA_AUSENTE = 'Paciente nao encontrado.';
 
 export interface ResultadoItemSincronizacao {
   idLocal: string;
@@ -76,9 +80,9 @@ export class ServicoMobile {
 
   async listarDiarioRapido(tenantId: string, usuario: UsuarioAutenticado): Promise<LogDiarioRapidoRespostaDto[]> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const pacienteIds = await this.listarPacienteIdsPermitidos(gerenciador, tenantId, usuario);
+      const pacienteId = await this.filtroPacientesPermitidos(gerenciador, tenantId, usuario);
       const diarios = await gerenciador.getRepository(LogDiarioRapidoOrm).find({
-        where: { tenantId, ...(pacienteIds ? { pacienteId: In(pacienteIds) } : {}) },
+        where: { tenantId, pacienteId },
         order: { registradoEm: 'DESC' },
         take: 50
       });
@@ -92,7 +96,7 @@ export class ServicoMobile {
     usuario: UsuarioAutenticado
   ): Promise<LogDiarioRapidoRespostaDto> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacientePermitido(gerenciador, tenantId, dados.pacienteId, usuario);
+      await this.garantirFichaAceitaEscrita(gerenciador, tenantId, dados.pacienteId, usuario);
       const diario = await this.criarLogDiario(gerenciador, tenantId, dados);
       return this.mapearDiario(diario);
     });
@@ -129,12 +133,12 @@ export class ServicoMobile {
   ): Promise<ArquivoMidiaResumo[]> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       if (pacienteId) await this.garantirPacientePermitido(gerenciador, tenantId, pacienteId, usuario);
-      const pacienteIds = await this.listarPacienteIdsPermitidos(gerenciador, tenantId, usuario);
+      const fichaPermitida = await this.filtroPacientesPermitidos(gerenciador, tenantId, usuario, pacienteId);
       const arquivos = await gerenciador.getRepository(ArquivoMidiaOrm).find({
         where: {
           tenantId,
           status: 'confirmado',
-          ...(pacienteId ? { pacienteId } : pacienteIds ? { pacienteId: In(pacienteIds) } : {})
+          pacienteId: fichaPermitida
         },
         order: { criadoEm: 'DESC' },
         take: 50
@@ -159,7 +163,7 @@ export class ServicoMobile {
         try {
           if (foto) await this.garantirAcessoEvolucaoFotografica(gerenciador, tenantId, arquivo, usuario);
           if (!fichasVisiveis.has(arquivo.pacienteId)) {
-            fichasVisiveis.set(arquivo.pacienteId, await this.fichaAnexoClinicoVisivel(gerenciador, tenantId, arquivo.pacienteId, usuario));
+            fichasVisiveis.set(arquivo.pacienteId, await this.fichaVisivel(gerenciador, tenantId, arquivo.pacienteId, usuario));
           }
           if (!fichasVisiveis.get(arquivo.pacienteId)) continue;
           permitidos.push(arquivo);
@@ -181,9 +185,7 @@ export class ServicoMobile {
     if (dados.vinculoClinico && usuario.papel === 'Patient') {
       throw new ForbiddenException('Paciente nao pode vincular anexo a registro clinico.');
     }
-    return this.solicitarUploadMidiaInterno(tenantId, dados, vinculo, (gerenciador) =>
-      this.garantirPacientePermitido(gerenciador, tenantId, dados.pacienteId, usuario)
-    , usuario);
+    return this.solicitarUploadMidiaInterno(tenantId, dados, vinculo, usuario);
   }
 
   async solicitarUploadMidiaFormularioPublico(
@@ -191,16 +193,13 @@ export class ServicoMobile {
     dados: SolicitarUploadMidiaDto,
     vinculo: Record<string, string>
   ) {
-    return this.solicitarUploadMidiaInterno(tenantId, dados, vinculo, (gerenciador) =>
-      this.garantirPacienteExistente(gerenciador, tenantId, dados.pacienteId)
-    );
+    return this.solicitarUploadMidiaInterno(tenantId, dados, vinculo);
   }
 
   private async solicitarUploadMidiaInterno(
     tenantId: string,
     dados: SolicitarUploadMidiaDto,
     vinculo: Record<string, string>,
-    autorizarPaciente: (gerenciador: EntityManager) => Promise<void>,
     usuario?: UsuarioAutenticado
   ) {
     validarDuracaoMidia(dados.tipo, dados.duracaoSegundos);
@@ -211,26 +210,30 @@ export class ServicoMobile {
 
     const { arquivo, expirados } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       await gerenciador.query('SELECT pg_advisory_xact_lock(hashtext($1))', [tenantId]);
-      await autorizarPaciente(gerenciador);
-      // CV-02b (R4-688-01/10): anexo clínico é escrita na ficha; a reserva grava sob FOR SHARE da ficha,
-      // com a prova de papel, carteira e arquivamento repetida na própria consulta travada.
-      if (dados.vinculoClinico) await this.garantirFichaAceitaAnexoClinico(gerenciador, tenantId, dados.pacienteId, usuario);
+      // CV-02b (R4-688-01/10; todo anexo desde o lote 4): anexo é escrita na ficha; a reserva grava sob FOR SHARE
+      // da ficha, com a prova de papel, carteira e arquivamento na própria consulta travada.
+      await this.garantirFichaAceitaEscrita(gerenciador, tenantId, dados.pacienteId, usuario);
       const vinculoClinico = dados.vinculoClinico
         ? await this.validarVinculoClinico(gerenciador, tenantId, dados.pacienteId, dados.vinculoClinico)
         : undefined;
       const repositorio = gerenciador.getRepository(ArquivoMidiaOrm);
       const agora = Date.now();
       const pendentes = await repositorio.find({ where: { tenantId, status: 'pendente' } });
-      const expirados = pendentes.filter((item) => item.criadoEm && agora - item.criadoEm.getTime() >= 24 * 60 * 60 * 1000);
-      for (const item of expirados) {
-        item.status = 'excluido';
-        item.excluidoEm = new Date(agora);
-        await repositorio.save(item);
+      const vencidos = pendentes.filter((item) => item.criadoEm && agora - item.criadoEm.getTime() >= 24 * 60 * 60 * 1000);
+      // R4-742-01: a busca acima não trava. A transição vale só para a linha ainda pendente e com a chave lida; uma
+      // confirmação que chegou antes fica intacta, e o storage só perde a chave das transições efetivas.
+      const expirados: ArquivoMidiaOrm[] = [];
+      for (const item of vencidos) {
+        const { affected } = await repositorio.update(
+          { id: item.id, tenantId, status: 'pendente', chaveObjeto: item.chaveObjeto },
+          { status: 'excluido', excluidoEm: new Date(agora) }
+        );
+        if (affected) expirados.push(item);
       }
 
       const limite = await this.portalCliente.checarLimite(tenantId, 'armazenamentoMb');
       const reservadoBytes = pendentes
-        .filter((item) => !expirados.includes(item))
+        .filter((item) => !vencidos.includes(item))
         .reduce((total, item) => total + Number(item.metadados?.tamanhoSolicitadoBytes ?? 0), 0);
       if (!limite.permitido || (limite.restante !== null && reservadoBytes + dados.tamanhoBytes > limite.restante * 1024 * 1024)) {
         throw new ForbiddenException(limite.mensagem ?? 'Limite de armazenamento do plano atingido.');
@@ -261,7 +264,7 @@ export class ServicoMobile {
     // CV-02b (R4-688-01/08): antes de assinar a URL, a ficha é relida sob FOR SHARE. DELETED (ou fora do
     // escopo) dá o 404 uniforme sem tocar a mídia; DELETION_PENDING descarta a reserva na mesma transação
     // (protetivo) e dá 409. A confirmação revalida antes de cada efeito, então um upload tardio nunca vira anexo.
-    if (dados.vinculoClinico && await this.descartarReservaSeFichaBloqueada(tenantId, arquivo.id, dados.pacienteId, usuario)) {
+    if (await this.descartarReservaSeFichaBloqueada(tenantId, arquivo.id, dados.pacienteId, usuario)) {
       throw new ConflictException(MENSAGEM_ESCRITA_FICHA_BLOQUEADA);
     }
 
@@ -296,13 +299,13 @@ export class ServicoMobile {
     usuario: UsuarioAutenticado,
     vinculoEsperado: Record<string, string> = {}
   ): Promise<ArquivoMidiaResumo> {
-    return this.confirmarUploadMidiaInterno(
+    return this.comoAnexo(() => this.confirmarUploadMidiaInterno(
       tenantId,
       arquivoId,
       vinculoEsperado,
       (gerenciador) => this.obterArquivoPermitido(gerenciador, tenantId, arquivoId, usuario),
       usuario
-    );
+    ));
   }
 
   async confirmarUploadMidiaFormularioPublico(
@@ -311,12 +314,12 @@ export class ServicoMobile {
     pacienteId: string,
     vinculoEsperado: Record<string, string>
   ): Promise<ArquivoMidiaResumo> {
-    return this.confirmarUploadMidiaInterno(
+    return this.comoAnexo(() => this.confirmarUploadMidiaInterno(
       tenantId,
       arquivoId,
       vinculoEsperado,
       (gerenciador) => this.obterArquivoDoFormulario(gerenciador, tenantId, arquivoId, pacienteId)
-    );
+    ));
   }
 
   /**
@@ -347,7 +350,7 @@ export class ServicoMobile {
    * — nunca duas versoes "ativas" do mesmo anexo. O custo e trabalho redundante de
    * S3 num duplo clique, nao um risco de seguranca.
    *
-   * CV-02b: anexo clinico confere a ficha (escopo + ciclo de vida) antes de
+   * CV-02b: todo anexo confere a ficha (escopo + ciclo de vida) antes de
    * promover, antes de regravar a imagem sanitizada e, sob FOR SHARE, na
    * gravacao final; o replay de anexo ja confirmado e leitura (DELETED some).
    */
@@ -359,6 +362,7 @@ export class ServicoMobile {
     usuario?: UsuarioAutenticado
   ): Promise<ArquivoMidiaResumo> {
     let confirmadoPorOutraChamada = false;
+    let tentativa: { id: string; chave: string } | undefined;
     const arquivo = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const encontrado = await obterArquivo(gerenciador);
       const vinculoArquivo = (encontrado.metadados?.vinculo ?? {}) as Record<string, string>;
@@ -375,18 +379,33 @@ export class ServicoMobile {
           throw new ForbiddenException('Paciente nao pode confirmar imagem de evolucao fotografica.');
         }
       }
-      // CV-02b (R4-688-06/09/17): replay de anexo clínico é leitura (DELETED some, antes das guardas de série e
+      // CV-02b (R4-688-06/09/17): replay é leitura (`obterArquivo` já negou DELETED, antes das guardas de série e
       // retenção); confirmar um pendente é escrita e é recusado aqui, antes de qualquer promoção no storage.
       if (encontrado.status === 'confirmado') {
-        await this.garantirFichaVisivelSeAnexoClinico(gerenciador, tenantId, encontrado, usuario);
         if (usuario) await this.garantirAcessoEvolucaoFotografica(gerenciador, tenantId, encontrado, usuario);
-      } else if (encontrado.status === 'pendente' && this.extrairVinculoClinico(encontrado.metadados?.vinculoClinico)) {
-        await this.garantirFichaAceitaAnexoClinico(gerenciador, tenantId, encontrado.pacienteId, usuario);
+      } else if (encontrado.status === 'pendente') {
+        await this.garantirFichaAceitaEscrita(gerenciador, tenantId, encontrado.pacienteId, usuario);
+        // R4-688-11: destino próprio desta tentativa. Confirmações concorrentes nunca escrevem nem apagam a cópia uma
+        // da outra; a gravação final escolhe a vencedora e a perdedora apaga só a própria cópia.
+        // R4-742-02: a chave é registrada antes da cópia. Se a remoção falhar ou o processo cair, a conferência
+        // (`ProcessadorCopiasAnexo`) ainda a encontra.
+        tentativa = {
+          id: randomUUID(),
+          chave: `confirmados/${tenantId}/${encontrado.pacienteId}/${encontrado.tipo}/${encontrado.id}/${randomUUID()}`
+        };
+        const repositorioOutbox = gerenciador.getRepository(OutboxEventoOrm);
+        await repositorioOutbox.save(repositorioOutbox.create({
+          id: tentativa.id,
+          tenantId,
+          tipo: EVENTO_CONFERIR_COPIA,
+          status: 'pendente',
+          payload: { arquivoId: encontrado.id, bucket: encontrado.bucket, chaveObjeto: tentativa.chave }
+        }));
       }
       return encontrado;
     });
     if (arquivo.status === 'confirmado') return this.resumirArquivo(arquivo);
-    if (arquivo.status !== 'pendente') throw new BadRequestException('Anexo nao pode ser confirmado.');
+    if (arquivo.status !== 'pendente' || !tentativa) throw new BadRequestException('Anexo nao pode ser confirmado.');
     const vinculo = (arquivo.metadados?.vinculo ?? {}) as Record<string, string>;
 
     // Capturados antes de qualquer escrita: `atual`, adiante, pode ser a
@@ -395,10 +414,10 @@ export class ServicoMobile {
     // disso arriscaria pegar o valor ja sobrescrito.
     const bucket = arquivo.bucket;
     const chavePendente = arquivo.chaveObjeto;
-    // R4-688-11: destino próprio desta tentativa. Confirmações concorrentes nunca escrevem nem apagam a
-    // cópia uma da outra; a gravação final escolhe a vencedora e a perdedora apaga só a própria cópia.
-    const chaveConfirmada = `confirmados/${tenantId}/${arquivo.pacienteId}/${arquivo.tipo}/${arquivo.id}/${randomUUID()}`;
-    const anexoClinico = Boolean(this.extrairVinculoClinico(arquivo.metadados?.vinculoClinico));
+    const { id: tentativaId, chave: chaveConfirmada } = tentativa;
+    // Verdadeiro enquanto uma escrita remota pode chegar ao storage depois de a chamada falhar (tempo esgotado).
+    let escritaIncerta = true;
+    const descartarCopia = () => this.descartarCopia(tenantId, tentativaId, bucket, chaveConfirmada, !escritaIncerta);
     const metadadosEsperados = {
       tenantid: tenantId,
       pacienteid: arquivo.pacienteId,
@@ -411,6 +430,7 @@ export class ServicoMobile {
     let motivoRejeicao = 'validacao_conteudo';
     try {
       await this.armazenamento.promoverObjeto(bucket, chavePendente, chaveConfirmada);
+      escritaIncerta = false;
       inspecao = await this.armazenamento.inspecionarObjeto(bucket, chaveConfirmada, arquivo.tipo, metadadosEsperados);
 
       if (arquivo.tipo === 'imagem') {
@@ -418,9 +438,11 @@ export class ServicoMobile {
         validarDimensoesImagem(inspecao.conteudo, inspecao.mimeType);
         const sanitizado = removerMetadadosImagem(inspecao.conteudo, inspecao.mimeType);
         if (!sanitizado.equals(inspecao.conteudo)) {
-          // R4-688-06: reler a ficha antes de regravar o objeto clínico (sem lock durante o storage).
-          if (anexoClinico) await this.exigirFichaAceitaAnexoClinicoAgora(tenantId, arquivo.pacienteId, usuario);
+          // R4-688-06: reler a ficha antes de regravar o objeto (sem lock durante o storage).
+          await this.exigirFichaAceitaEscritaAgora(tenantId, arquivo.pacienteId, usuario);
+          escritaIncerta = true;
           await this.armazenamento.substituirObjeto(bucket, chaveConfirmada, sanitizado, inspecao.mimeType, metadadosEsperados);
+          escritaIncerta = false;
           inspecao = {
             conteudo: sanitizado,
             mimeType: inspecao.mimeType,
@@ -436,16 +458,16 @@ export class ServicoMobile {
       if (this.ehRecusaCicloVida(erro)) {
         // A ficha deixou de aceitar escrita: só a cópia desta tentativa sai; reserva e objeto pendente
         // ficam para a expiração de 24 h (nada é gravado numa ficha bloqueada ou eliminada).
-        await Promise.allSettled([this.armazenamento.excluirObjeto(bucket, chaveConfirmada)]);
+        await descartarCopia();
         throw erro;
       }
       // R4-688-15: primeiro só a cópia exclusiva desta tentativa. O descarte da reserva relê a ficha sob
       // trava (DELETED: preserva a reserva para a expiração) e transiciona a mídia ainda pendente sob
       // FOR UPDATE; o objeto pendente compartilhado só sai se esta tentativa fez a transição.
-      await Promise.allSettled([this.armazenamento.excluirObjeto(bucket, chaveConfirmada)]);
+      await descartarCopia();
       const reservaDescartada = await this.executorTenant.executar(tenantId, async (gerenciador) => {
         const escopo = await obterArquivo(gerenciador);
-        if (anexoClinico && !(await this.travarFichaAnexoClinicoVisivel(gerenciador, tenantId, escopo.pacienteId, usuario))) {
+        if (!(await this.travarFichaVisivel(gerenciador, tenantId, escopo.pacienteId, usuario))) {
           return false;
         }
         const atual = await this.travarArquivoMidia(gerenciador, tenantId, escopo.id);
@@ -463,10 +485,10 @@ export class ServicoMobile {
     try {
       const confirmado = await this.executorTenant.executar(tenantId, async (gerenciador) => {
         const escopo = await obterArquivo(gerenciador);
-        // CV-02b (R4-688-01): confirmar um anexo clínico é escrita na ficha, revalidada sob FOR SHARE na
+        // CV-02b (R4-688-01): confirmar um anexo é escrita na ficha, revalidada sob FOR SHARE na
         // transação que grava `confirmado`. Em falha, o catch abaixo remove só a cópia desta tentativa.
-        if (escopo.status === 'pendente' && this.extrairVinculoClinico(escopo.metadados?.vinculoClinico)) {
-          await this.garantirFichaAceitaAnexoClinico(gerenciador, tenantId, escopo.pacienteId, usuario);
+        if (escopo.status === 'pendente') {
+          await this.garantirFichaAceitaEscrita(gerenciador, tenantId, escopo.pacienteId, usuario);
         }
         // R4-688-12: a vencedora é eleita na própria linha. Depois do lock da ficha (mesma ordem do descarte e
         // da exclusão), a mídia é relida FOR UPDATE: uma confirmação concorrente já commitada aparece aqui como
@@ -474,7 +496,6 @@ export class ServicoMobile {
         const atual = await this.travarArquivoMidia(gerenciador, tenantId, escopo.id);
         if (atual.status === 'confirmado') {
           confirmadoPorOutraChamada = true;
-          await this.garantirFichaVisivelSeAnexoClinico(gerenciador, tenantId, atual, usuario);
           if (usuario) {
             await this.garantirAcessoEvolucaoFotografica(gerenciador, tenantId, atual, usuario);
           } else {
@@ -489,6 +510,13 @@ export class ServicoMobile {
           return this.resumirArquivo(atual);
         }
         if (atual.status !== 'pendente') throw new BadRequestException('Anexo nao pode ser confirmado.');
+        // R4-742-02: publicar encerra o registro da tentativa na mesma transação. Se a conferência já o recolheu, a
+        // cópia pode ter sido apagada, e esta tentativa não vale mais.
+        const { affected } = await gerenciador.getRepository(OutboxEventoOrm).update(
+          { id: tentativaId, tenantId, status: 'pendente' },
+          { status: 'processado', processadoEm: new Date() }
+        );
+        if (!affected) throw new ConflictException('A confirmacao do anexo demorou demais. Tente novamente.');
         Object.assign(atual, {
           tamanhoBytes: String(inspecao.tamanhoBytes),
           mimeType: inspecao.mimeType,
@@ -504,25 +532,44 @@ export class ServicoMobile {
       await Promise.allSettled([
         this.armazenamento.excluirObjeto(bucket, chavePendente),
         // A vencedora foi outra tentativa: esta cópia nunca foi publicada.
-        ...(confirmadoPorOutraChamada ? [this.armazenamento.excluirObjeto(bucket, chaveConfirmada)] : [])
+        ...(confirmadoPorOutraChamada ? [descartarCopia()] : [])
       ]);
       return confirmado;
     } catch (erro) {
-      // A transação não confirmou esta tentativa, e a chave é exclusiva dela: apagar é sempre seguro.
-      await Promise.allSettled([this.armazenamento.excluirObjeto(bucket, chaveConfirmada)]);
+      // Recusa nossa: a transação foi desfeita e a chave é exclusiva desta tentativa. Em falha de banco, o commit pode
+      // ter valido sem a resposta chegar; apagar destruiria o anexo publicado. A conferência decide pelo registro.
+      if (erro instanceof HttpException) await descartarCopia();
       throw erro;
     }
   }
 
+  /**
+   * R4-742-02: apaga a cópia não publicada com exclusão comprovada e só então encerra o registro da tentativa. Falha
+   * aqui não muda a resposta ao usuário: o registro continua aberto e a conferência repete.
+   */
+  private async descartarCopia(tenantId: string, tentativaId: string, bucket: string, chave: string, encerrar: boolean): Promise<void> {
+    try {
+      await this.armazenamento.excluirObjetoVerificado(bucket, chave);
+      if (!encerrar) return;
+      await this.executorTenant.executar(tenantId, (gerenciador) =>
+        gerenciador.getRepository(OutboxEventoOrm).update(
+          { id: tentativaId, tenantId, status: 'pendente' },
+          { status: 'processado', processadoEm: new Date() }
+        )
+      );
+    } catch {
+      // A conferência cuida.
+    }
+  }
+
   async gerarAcessoArquivoMidia(tenantId: string, arquivoId: string, usuario: UsuarioAutenticado) {
-    const arquivo = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const arquivo = await this.comoAnexo(() => this.executorTenant.executar(tenantId, async (gerenciador) => {
       const permitido = await this.obterArquivoPermitido(gerenciador, tenantId, arquivoId, usuario);
-      // CV-02b (R4-688-09/17): download de anexo clínico é leitura: DELETED some (404 uniforme, antes das guardas
-      // de série e retenção), DELETION_PENDING continua.
-      await this.garantirFichaVisivelSeAnexoClinico(gerenciador, tenantId, permitido, usuario);
+      // CV-02b (R4-688-09/17): download é leitura: `obterArquivoPermitido` já deu o 404 uniforme em DELETED, antes
+      // das guardas de série e retenção; DELETION_PENDING continua.
       await this.garantirAcessoEvolucaoFotografica(gerenciador, tenantId, permitido, usuario);
       return permitido;
-    });
+    }));
     if (arquivo.status !== 'confirmado') throw new NotFoundException('Anexo nao encontrado.');
     return { url: await this.armazenamento.criarDownloadAssinado(arquivo.bucket, arquivo.chaveObjeto), expiraEmSegundos: 300 };
   }
@@ -556,35 +603,37 @@ export class ServicoMobile {
 
   async excluirArquivoMidia(tenantId: string, arquivoId: string, usuario: UsuarioAutenticado): Promise<void> {
     if (usuario.papel === 'Patient') throw new ForbiddenException('Paciente nao pode excluir anexo do prontuario.');
-    // R4-688-13/16/17: anexo clínico (declarado ou vinculado a série) segue a regra do lote 1 também nesta rota.
+    await this.comoAnexo(() => this.excluirArquivoMidiaInterno(tenantId, arquivoId, usuario));
+  }
+
+  private async excluirArquivoMidiaInterno(tenantId: string, arquivoId: string, usuario: UsuarioAutenticado): Promise<void> {
+    // R4-688-13/16/17: todo anexo, com ou sem vínculo clínico (lote 4), segue a regra do lote 1 também nesta rota.
     // 1ª transação (ficha → mídia): visibilidade da ficha primeiro (DELETED: 404 uniforme, inclusive para mídia já
     // excluída e antes das guardas de série/retenção); exclusão nova exige a restrição de foto e ficha que aceita
     // escrita (DELETION_PENDING 409); a decisão fica presa ao estado e à chave lidos sob FOR UPDATE. Os locks
     // terminam antes do storage. Finalização: ficha relida sob trava (DELETED: 404 sem gravar) e mídia FOR UPDATE;
     // só reconcilia a mesma chave. Se uma confirmação trocou a chave no meio, 409 sem gravar: o objeto publicado
-    // exige nova decisão. Mídia sem vínculo clínico mantém o comportamento legado (lote do portal).
-    const { arquivo, clinico } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+    // exige nova decisão.
+    const arquivo = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const encontrado = await this.obterArquivoPermitido(gerenciador, tenantId, arquivoId, usuario);
-      const classe = await this.classificarAnexoClinico(gerenciador, tenantId, encontrado);
-      if (!classe.clinico) return { arquivo: encontrado, clinico: false };
-      const ficha = await this.obterFichaAnexoClinico(gerenciador, tenantId, encontrado.pacienteId, usuario, true);
+      const ficha = await this.obterFichaNoEscopo(gerenciador, tenantId, encontrado.pacienteId, usuario, true);
       const travado = await this.travarArquivoMidia(gerenciador, tenantId, encontrado.id);
-      if (travado.status === 'excluido') return { arquivo: travado, clinico: true };
-      if (classe.foto) await this.garantirAcessoEvolucaoFotografica(gerenciador, tenantId, travado, usuario);
+      if (travado.status === 'excluido') return travado;
+      await this.garantirAcessoEvolucaoFotografica(gerenciador, tenantId, travado, usuario);
       exigirFichaAceitaEscrita(ficha.statusCicloVida);
-      return { arquivo: travado, clinico: true };
+      return travado;
     });
     if (arquivo.status === 'excluido') return;
     const chaveDecidida = arquivo.chaveObjeto;
     await this.armazenamento.excluirObjetoVerificado(arquivo.bucket, chaveDecidida);
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const escopo = await this.obterArquivoPermitido(gerenciador, tenantId, arquivoId, usuario);
-      if (clinico) await this.obterFichaAnexoClinico(gerenciador, tenantId, escopo.pacienteId, usuario, true);
-      const atual = clinico ? await this.travarArquivoMidia(gerenciador, tenantId, escopo.id) : escopo;
-      if (clinico && atual.chaveObjeto !== chaveDecidida) {
+      await this.obterFichaNoEscopo(gerenciador, tenantId, escopo.pacienteId, usuario, true);
+      const atual = await this.travarArquivoMidia(gerenciador, tenantId, escopo.id);
+      if (atual.chaveObjeto !== chaveDecidida) {
         throw new ConflictException('O anexo mudou durante a exclusao. Recarregue e tente novamente.');
       }
-      if (clinico && atual.status === 'excluido') return;
+      if (atual.status === 'excluido') return;
       atual.status = 'excluido';
       atual.excluidoEm = new Date();
       await gerenciador.getRepository(ArquivoMidiaOrm).save(atual);
@@ -593,9 +642,9 @@ export class ServicoMobile {
 
   async listarAcompanhantes(tenantId: string, usuario: UsuarioAutenticado): Promise<AcompanhanteResumo[]> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const pacienteIds = await this.listarPacienteIdsPermitidos(gerenciador, tenantId, usuario);
+      const pacienteId = await this.filtroPacientesPermitidos(gerenciador, tenantId, usuario);
       const acompanhantes = await gerenciador.getRepository(AcompanhanteOrm).find({
-        where: { tenantId, ...(pacienteIds ? { pacienteId: In(pacienteIds) } : {}) },
+        where: { tenantId, pacienteId },
         order: { criadoEm: 'DESC' },
         take: 50
       });
@@ -610,7 +659,7 @@ export class ServicoMobile {
     usuario: UsuarioAutenticado
   ): Promise<AcompanhanteResumo> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.garantirPacientePermitido(gerenciador, tenantId, dados.pacienteId, usuario);
+      await this.garantirFichaAceitaEscrita(gerenciador, tenantId, dados.pacienteId, usuario);
       const acompanhante = await this.criarAcompanhanteInterno(gerenciador, tenantId, dados);
       return this.resumirAcompanhante(acompanhante);
     });
@@ -647,10 +696,11 @@ export class ServicoMobile {
   ): Promise<string> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const pacienteId = String(item.payload.pacienteId ?? '');
-      await this.garantirPacientePermitido(gerenciador, tenantId, pacienteId, usuario);
+      const ficha = await this.obterFichaNoEscopo(gerenciador, tenantId, pacienteId, usuario, true);
       const repositorioSync = gerenciador.getRepository(SincronizacaoMobileOrm);
       const existente = await repositorioSync.findOne({ where: { tenantId, pacienteId, idLocal: item.idLocal } });
       if (existente?.recursoId) return existente.recursoId;
+      exigirFichaAceitaEscrita(ficha.statusCicloVida);
 
       const recursoId = await this.sincronizarItem(gerenciador, tenantId, item);
       await repositorioSync.save(
@@ -726,54 +776,56 @@ export class ServicoMobile {
     }
   }
 
-  private async listarPacienteIdsPermitidos(
+  /**
+   * Filtro das listagens: carteira do papel, sempre sem ficha DELETED (CV-02b lote 4).
+   * R4-742-03: a prova da ficha vai dentro da consulta dos dependentes, antes do limite. Uma lista de ids lida antes
+   * envelheceria: a ficha eliminada ou transferida entre as duas consultas ainda apareceria.
+   */
+  private async filtroPacientesPermitidos(
     gerenciador: EntityManager,
     tenantId: string,
-    usuario: UsuarioAutenticado
-  ): Promise<string[] | undefined> {
+    usuario: UsuarioAutenticado,
+    pacienteId?: string
+  ): Promise<FindOperator<string>> {
     this.garantirPapelPermitido(usuario);
-    if (usuario.papel === 'SuperAdmin') return undefined;
-
-    const repositorio = gerenciador.getRepository(PacienteOrm);
+    const condicoes = ["ficha.tenant_id = :tenantFicha", "ficha.status_ciclo_vida <> 'DELETED'"];
+    const parametros: Record<string, unknown> = { tenantFicha: tenantId };
+    if (pacienteId) {
+      condicoes.push('ficha.id = :idFicha');
+      parametros.idFicha = pacienteId;
+    }
     if (usuario.papel === 'Patient') {
-      const paciente = await repositorio.findOne({
-        where: { tenantId, usuarioId: usuario.usuarioId, arquivadoEm: IsNull() }
+      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+        where: { tenantId, usuarioId: usuario.usuarioId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') },
+        select: { id: true }
       });
       if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
-      return [paciente.id];
+      condicoes.push('ficha.arquivado_em is null', 'ficha.usuario_id = :usuarioFicha');
+      parametros.usuarioFicha = usuario.usuarioId;
     }
-
-    const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-    const pacientes = await repositorio.find({
-      where: { tenantId, profissionalResponsavelId, arquivadoEm: IsNull() }
-    });
-    return pacientes.map((paciente) => paciente.id);
+    if (usuario.papel === 'Professional') {
+      condicoes.push('ficha.arquivado_em is null', 'ficha.profissional_responsavel_id = :profissionalFicha');
+      parametros.profissionalFicha = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
+    }
+    return Raw((coluna) => `exists (select 1 from pacientes ficha where ficha.id = ${coluna} and ${condicoes.join(' and ')})`, parametros);
   }
 
+  /** Leitura: escopo do papel e ficha não eliminada, sem trava. */
   private async garantirPacientePermitido(
     gerenciador: EntityManager,
     tenantId: string,
     pacienteId: string,
     usuario: UsuarioAutenticado
   ): Promise<void> {
-    this.garantirPapelPermitido(usuario);
-    const where: Record<string, unknown> = { id: pacienteId, tenantId, arquivadoEm: IsNull() };
-
-    if (usuario.papel === 'Patient') where.usuarioId = usuario.usuarioId;
-    if (usuario.papel === 'Professional') {
-      where.profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-    }
-
-    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    await this.obterFichaNoEscopo(gerenciador, tenantId, pacienteId, usuario, false);
   }
 
   /**
-   * CV-02b: ficha de anexo clínico com a mesma prova de escopo de `garantirPacientePermitido` (papel,
-   * carteira, arquivamento) e sem DELETED, na própria consulta (travada FOR SHARE quando é escrita).
+   * CV-02b: ficha com a prova de escopo (papel, carteira, arquivamento) e sem DELETED, na própria consulta
+   * (travada FOR SHARE quando é escrita).
    * Sem usuário (formulário público), o escopo é o paciente já provado pelo fluxo. Ausente: 404 uniforme.
    */
-  private async obterFichaAnexoClinico(
+  private async obterFichaNoEscopo(
     gerenciador: EntityManager,
     tenantId: string,
     pacienteId: string,
@@ -793,41 +845,26 @@ export class ServicoMobile {
       select: { id: true, statusCicloVida: true },
       ...(travar ? { lock: { mode: 'pessimistic_read' as const } } : {})
     });
-    if (!ficha) throw new NotFoundException('Paciente nao encontrado.');
+    if (!ficha) throw new NotFoundException(MENSAGEM_FICHA_AUSENTE);
     return ficha;
   }
 
-  /** Escrita clínica: FOR SHARE, escopo completo, 404 em DELETED e 409 em DELETION_PENDING. */
-  private async garantirFichaAceitaAnexoClinico(
+  /** Escrita na ficha (anexo, diário, acompanhante): FOR SHARE, escopo completo, 404 em DELETED e 409 em DELETION_PENDING. */
+  private async garantirFichaAceitaEscrita(
     gerenciador: EntityManager,
     tenantId: string,
     pacienteId: string,
     usuario?: UsuarioAutenticado
   ): Promise<void> {
-    const ficha = await this.obterFichaAnexoClinico(gerenciador, tenantId, pacienteId, usuario, true);
+    const ficha = await this.obterFichaNoEscopo(gerenciador, tenantId, pacienteId, usuario, true);
     exigirFichaAceitaEscrita(ficha.statusCicloVida);
   }
 
   /** Releitura curta antes de um efeito no storage; o lock termina com a transação, antes do efeito. */
-  private async exigirFichaAceitaAnexoClinicoAgora(tenantId: string, pacienteId: string, usuario?: UsuarioAutenticado): Promise<void> {
+  private async exigirFichaAceitaEscritaAgora(tenantId: string, pacienteId: string, usuario?: UsuarioAutenticado): Promise<void> {
     await this.executorTenant.executar(tenantId, (gerenciador) =>
-      this.garantirFichaAceitaAnexoClinico(gerenciador, tenantId, pacienteId, usuario)
+      this.garantirFichaAceitaEscrita(gerenciador, tenantId, pacienteId, usuario)
     );
-  }
-
-  /** Leitura de anexo clínico (declarado ou vinculado a série): DELETED some; DELETION_PENDING continua. */
-  private async garantirFichaVisivelSeAnexoClinico(
-    gerenciador: EntityManager,
-    tenantId: string,
-    arquivo: ArquivoMidiaOrm,
-    usuario?: UsuarioAutenticado
-  ): Promise<void> {
-    const declarado = this.extrairVinculoClinico(arquivo.metadados?.vinculoClinico);
-    const vinculado = declarado ? null : await gerenciador.getRepository(EvolucaoFotograficaArquivoOrm).findOne({
-      where: { tenantId, arquivoMidiaId: arquivo.id }
-    });
-    if (!declarado && !vinculado) return;
-    await this.obterFichaAnexoClinico(gerenciador, tenantId, arquivo.pacienteId, usuario, false);
   }
 
   /**
@@ -841,7 +878,7 @@ export class ServicoMobile {
     usuario?: UsuarioAutenticado
   ): Promise<boolean> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const ficha = await this.obterFichaAnexoClinico(gerenciador, tenantId, pacienteId, usuario, true);
+      const ficha = await this.obterFichaNoEscopo(gerenciador, tenantId, pacienteId, usuario, true);
       if (fichaAceitaEscrita(ficha.statusCicloVida)) return false;
       await gerenciador.getRepository(ArquivoMidiaOrm).update(
         { id: arquivoId, tenantId, status: 'pendente' },
@@ -852,14 +889,14 @@ export class ServicoMobile {
   }
 
   /** Leitura de anexo clínico já sabido clínico: false quando a ficha sumiu (DELETED ou fora do escopo). */
-  private async fichaAnexoClinicoVisivel(
+  private async fichaVisivel(
     gerenciador: EntityManager,
     tenantId: string,
     pacienteId: string,
     usuario: UsuarioAutenticado | undefined
   ): Promise<boolean> {
     try {
-      await this.obterFichaAnexoClinico(gerenciador, tenantId, pacienteId, usuario, false);
+      await this.obterFichaNoEscopo(gerenciador, tenantId, pacienteId, usuario, false);
       return true;
     } catch (erro) {
       if (erro instanceof NotFoundException) return false;
@@ -867,15 +904,15 @@ export class ServicoMobile {
     }
   }
 
-  /** Como `fichaAnexoClinicoVisivel`, sob FOR SHARE: base de um descarte protetivo (DELETION_PENDING permite). */
-  private async travarFichaAnexoClinicoVisivel(
+  /** Como `fichaVisivel`, sob FOR SHARE: base de um descarte protetivo (DELETION_PENDING permite). */
+  private async travarFichaVisivel(
     gerenciador: EntityManager,
     tenantId: string,
     pacienteId: string,
     usuario: UsuarioAutenticado | undefined
   ): Promise<boolean> {
     try {
-      await this.obterFichaAnexoClinico(gerenciador, tenantId, pacienteId, usuario, true);
+      await this.obterFichaNoEscopo(gerenciador, tenantId, pacienteId, usuario, true);
       return true;
     } catch (erro) {
       if (erro instanceof NotFoundException) return false;
@@ -893,30 +930,22 @@ export class ServicoMobile {
     return arquivo;
   }
 
-  /** Vínculo clínico efetivo do arquivo: declarado no metadado ou persistido como foto de série. */
-  private async classificarAnexoClinico(
-    gerenciador: EntityManager,
-    tenantId: string,
-    arquivo: ArquivoMidiaOrm
-  ): Promise<{ clinico: boolean; foto: boolean }> {
-    const declarado = this.extrairVinculoClinico(arquivo.metadados?.vinculoClinico);
-    const vinculado = await gerenciador.getRepository(EvolucaoFotograficaArquivoOrm).findOne({
-      where: { tenantId, arquivoMidiaId: arquivo.id }
-    });
-    const foto = Boolean(vinculado) || declarado?.tipo === 'evolucao_fotografica';
-    return { clinico: foto || Boolean(declarado), foto };
-  }
-
   private ehRecusaCicloVida(erro: unknown): boolean {
-    return (erro instanceof ConflictException && erro.message === MENSAGEM_ESCRITA_FICHA_BLOQUEADA)
-      || (erro instanceof NotFoundException && erro.message === 'Paciente nao encontrado.');
+    return (erro instanceof ConflictException && erro.message === MENSAGEM_ESCRITA_FICHA_BLOQUEADA) || this.ehFichaAusente(erro);
   }
 
-  private async garantirPacienteExistente(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<void> {
-    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: { id: pacienteId, tenantId, arquivadoEm: IsNull() }
-    });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+  private ehFichaAusente(erro: unknown): boolean {
+    return erro instanceof NotFoundException && erro.message === MENSAGEM_FICHA_AUSENTE;
+  }
+
+  /** R4-742-05: nas rotas por id de anexo, ficha eliminada ou fora do escopo responde igual a anexo inexistente. */
+  private async comoAnexo<T>(operacao: () => Promise<T>): Promise<T> {
+    try {
+      return await operacao();
+    } catch (erro) {
+      if (this.ehFichaAusente(erro)) throw new NotFoundException('Anexo nao encontrado.');
+      throw erro;
+    }
   }
 
   private resumirAcompanhante(item: AcompanhanteOrm): AcompanhanteResumo {
@@ -951,6 +980,7 @@ export class ServicoMobile {
       where: { id: arquivoId, tenantId, pacienteId }
     });
     if (!arquivo) throw new NotFoundException('Anexo nao encontrado.');
+    await this.obterFichaNoEscopo(gerenciador, tenantId, pacienteId, undefined, false);
     return arquivo;
   }
 

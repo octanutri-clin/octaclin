@@ -1,5 +1,6 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, HttpException } from '@nestjs/common';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ConsentimentoEvolucaoFotograficaOrm } from '../../pacientes/infraestrutura/consentimento-evolucao-fotografica.orm';
@@ -74,12 +75,22 @@ interface DadosFake {
   vinculosFotograficos?: Record<string, unknown>[];
 }
 
+/** Fichas do teste corrente, para o filtro `exists` das listagens (o SQL é provado em PostgreSQL). */
+let fichasDoTeste: Record<string, unknown>[] = [];
+
 function correspondeValor(atual: unknown, esperado: unknown): boolean {
   if (!esperado || typeof esperado !== 'object') return atual === esperado;
   const operador = esperado as { _type?: string; _value?: unknown };
+  if (operador._type === 'raw') {
+    const { tenantFicha, usuarioFicha, profissionalFicha, idFicha } = (esperado as { _objectLiteralParameters: Record<string, unknown> })._objectLiteralParameters;
+    return fichasDoTeste.some((ficha) => ficha.id === atual && ficha.tenantId === tenantFicha && ficha.statusCicloVida !== 'DELETED' &&
+      (!usuarioFicha || (ficha.usuarioId === usuarioFicha && !ficha.arquivadoEm)) &&
+      (!profissionalFicha || (ficha.profissionalResponsavelId === profissionalFicha && !ficha.arquivadoEm)) &&
+      (!idFicha || ficha.id === idFicha));
+  }
   if (operador._type === 'in') return Array.isArray(operador._value) && operador._value.includes(atual);
   if (operador._type === 'isNull') return atual === null || atual === undefined;
-  if (operador._type === 'not') return atual !== operador._value;
+  if (operador._type === 'not') return !correspondeValor(atual, operador._value);
   return atual === esperado;
 }
 
@@ -103,8 +114,11 @@ function criarRepositorioFake(nome: string, itens: Record<string, unknown>[]) {
 }
 
 function criarServico(dados: DadosFake = {}, usarIfNoneMatch = true) {
+  fichasDoTeste = dados.pacientes ?? [];
+  const eventos: Record<string, unknown>[] = [];
   const repositorios = {
     paciente: criarRepositorioFake('paciente', dados.pacientes ?? []),
+    outbox: { ...criarRepositorioFake('evento', eventos), save: jest.fn(async (entrada: Record<string, unknown>) => { eventos.push(entrada); return entrada; }) },
     profissional: criarRepositorioFake('profissional', dados.profissionais ?? []),
     consulta: criarRepositorioFake('consulta', dados.consultas ?? []),
     diario: criarRepositorioFake('diario', dados.diarios ?? []),
@@ -119,6 +133,7 @@ function criarServico(dados: DadosFake = {}, usarIfNoneMatch = true) {
     query: jest.fn(async () => undefined),
     getRepository: jest.fn((entidade: { name: string }) => {
       if (entidade === PacienteOrm) return repositorios.paciente;
+      if (entidade === OutboxEventoOrm) return repositorios.outbox;
       if (entidade === ProfissionalOrm) return repositorios.profissional;
       if (entidade === AgendaConsultaOrm) return repositorios.consulta;
       if (entidade === LogDiarioRapidoOrm) return repositorios.diario;
@@ -172,6 +187,7 @@ function criarServico(dados: DadosFake = {}, usarIfNoneMatch = true) {
       antimalware as never
     ),
     repositorios,
+    eventos,
     criptografia,
     senhas,
     armazenamento,
@@ -629,7 +645,7 @@ describe('ServicoMobile', () => {
     // A rejeicao limpa os dois lados: o objeto pendente e a copia que ja
     // tinha sido promovida antes da inspecao reprovar.
     expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', arquivo.chaveObjeto);
-    expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', chaveConfirmada);
+    expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', chaveConfirmada);
     expect(repositorios.arquivo.save).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'excluido', metadados: expect.objectContaining({ motivoRejeicao: 'validacao_conteudo' }) })
     );
@@ -669,7 +685,7 @@ describe('ServicoMobile', () => {
       'Conteudo rejeitado pela inspecao antimalware.'
     );
 
-    expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', chaveDaTentativa('confirmados/tenant-1/paciente-1/documento/arquivo-1'));
+    expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', chaveDaTentativa('confirmados/tenant-1/paciente-1/documento/arquivo-1'));
     expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', arquivo.chaveObjeto);
     expect(repositorios.arquivo.save).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'excluido', metadados: expect.objectContaining({ motivoRejeicao: 'antimalware' }) })
@@ -922,7 +938,7 @@ describe('ServicoMobile', () => {
 
     it.each([
       ['DELETION_PENDING', MENSAGEM_BLOQUEIO],
-      ['DELETED', 'Paciente nao encontrado.']
+      ['DELETED', 'Anexo nao encontrado.']
     ])('R4-688-06: ficha ja em %s nao promove nem regrava o objeto clinico', async (status, mensagem) => {
       const { servico, repositorios, armazenamento } = criarServico({
         pacientes: fichaEm(status), arquivos: [arquivoFotoPendente()], ...serieFotografica, vinculosFotograficos: []
@@ -949,7 +965,7 @@ describe('ServicoMobile', () => {
       await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)).rejects.toThrow(MENSAGEM_BLOQUEIO);
       expect(armazenamento.substituirObjeto).not.toHaveBeenCalled();
       const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
-      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', destino);
+      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destino);
       expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', 'pendentes/foto');
       expect(repositorios.arquivo.save).not.toHaveBeenCalled();
     });
@@ -987,7 +1003,7 @@ describe('ServicoMobile', () => {
       const executar = acao === 'confirmar'
         ? servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)
         : servico.gerarAcessoArquivoMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin);
-      await expect(executar).rejects.toThrow('Paciente nao encontrado.');
+      await expect(executar).rejects.toThrow('Anexo nao encontrado.');
       expect(armazenamento.criarDownloadAssinado).not.toHaveBeenCalled();
     });
 
@@ -1010,9 +1026,10 @@ describe('ServicoMobile', () => {
       const { servico, repositorios, armazenamento } = criarServico({ ...dados, arquivos: [] });
       const original = repositorios.paciente.findOne.getMockImplementation()!;
       repositorios.paciente.findOne.mockImplementationOnce(async (opcoes) => {
-        const resultado = await original(opcoes);
+        // Prova única: a mudança confirmada antes da trava aparece na própria consulta travada (lote 4).
+        expect(opcoes).toMatchObject({ lock: { mode: 'pessimistic_read' } });
         dados.pacientes[0].profissionalResponsavelId = 'profissional-2';
-        return resultado;
+        return original(opcoes);
       });
 
       await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional))
@@ -1026,9 +1043,10 @@ describe('ServicoMobile', () => {
       const { servico, repositorios } = criarServico({ ...dados, arquivos: [] });
       const original = repositorios.paciente.findOne.getMockImplementation()!;
       repositorios.paciente.findOne.mockImplementationOnce(async (opcoes) => {
-        const resultado = await original(opcoes);
+        // Prova única: a mudança confirmada antes da trava aparece na própria consulta travada (lote 4).
+        expect(opcoes).toMatchObject({ lock: { mode: 'pessimistic_read' } });
         (dados.pacientes[0] as Record<string, unknown>).arquivadoEm = new Date();
-        return resultado;
+        return original(opcoes);
       });
 
       await expect(servico.solicitarUploadMidia('tenant-1', dadosUploadClinico as never, usuarioProfissional))
@@ -1051,8 +1069,8 @@ describe('ServicoMobile', () => {
       await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-1', usuarioPaciente)).resolves.toMatchObject({ status: 'confirmado' });
       const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
       expect(destino).not.toBe(chaveVencedora);
-      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', destino);
-      expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', chaveVencedora);
+      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destino);
+      for (const excluir of [armazenamento.excluirObjeto, armazenamento.excluirObjetoVerificado]) expect(excluir).not.toHaveBeenCalledWith('bucket', chaveVencedora);
     });
 
     it('R4-688-11: recusa tardia de ciclo de vida apaga so a copia da propria tentativa', async () => {
@@ -1064,7 +1082,7 @@ describe('ServicoMobile', () => {
       await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)).rejects.toThrow(MENSAGEM_BLOQUEIO);
       const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
       expect(destino).toMatch(/^confirmados\/tenant-1\/paciente-1\/imagem\/arquivo-foto-1\/[0-9a-f-]{36}$/);
-      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', destino);
+      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destino);
     });
 
     // ---- Segunda re-revisão R4 (467e4516): R4-688-12 a 15 ----
@@ -1102,14 +1120,14 @@ describe('ServicoMobile', () => {
       const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
       expect(repositorios.arquivo.save).not.toHaveBeenCalled();
       expect(arquivo.chaveObjeto).toBe(chaveVencedora);
-      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', destino);
-      expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', chaveVencedora);
+      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destino);
+      for (const excluir of [armazenamento.excluirObjeto, armazenamento.excluirObjetoVerificado]) expect(excluir).not.toHaveBeenCalledWith('bucket', chaveVencedora);
       expect(leuComTrava(repositorios.arquivo, 'pessimistic_write')).toBe(true);
     });
 
     it.each([
       ['DELETION_PENDING', MENSAGEM_BLOQUEIO],
-      ['DELETED', 'Paciente nao encontrado.']
+      ['DELETED', 'Anexo nao encontrado.']
     ])('R4-688-13: rota generica nao exclui anexo clinico declarado com a ficha em %s', async (status, mensagem) => {
       const { servico, repositorios, armazenamento } = criarServico({ pacientes: fichaEm(status), arquivos: [docClinico('confirmado')] });
 
@@ -1151,7 +1169,7 @@ describe('ServicoMobile', () => {
       const { servico, repositorios, armazenamento } = criarServico(dados);
       armazenamento.excluirObjetoVerificado.mockImplementationOnce(async () => { dados.pacientes[0].statusCicloVida = 'DELETED'; });
 
-      await expect(servico.excluirArquivoMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow('Paciente nao encontrado.');
+      await expect(servico.excluirArquivoMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow('Anexo nao encontrado.');
       expect(repositorios.arquivo.save).not.toHaveBeenCalled();
     });
 
@@ -1167,12 +1185,16 @@ describe('ServicoMobile', () => {
 
     it.each([
       ['DELETED', usuarioSuperAdmin, 0],
-      ['DELETED', usuarioPaciente, 0],
       ['DELETION_PENDING', usuarioSuperAdmin, 1],
       ['ACTIVE', usuarioPaciente, 1]
     ])('R4-688-14: listagem de anexo clinico declarado (documento) com a ficha em %s', async (status, usuario, quantidade) => {
       const { servico } = criarServico({ pacientes: fichaEm(status), arquivos: [docClinico('confirmado')] });
       await expect(servico.listarArquivosMidia('tenant-1', usuario)).resolves.toHaveLength(quantidade);
+    });
+
+    it('R4-688-14: paciente de ficha DELETED recebe a negação de usuário sem ficha na listagem', async () => {
+      const { servico } = criarServico({ pacientes: fichaEm('DELETED'), arquivos: [docClinico('confirmado')] });
+      await expect(servico.listarArquivosMidia('tenant-1', usuarioPaciente)).rejects.toThrow('Usuario nao possui paciente vinculado.');
     });
 
     it('R4-688-15: falha comum depois da ficha virar DELETED: apaga so a copia da tentativa e preserva a reserva', async () => {
@@ -1186,7 +1208,7 @@ describe('ServicoMobile', () => {
 
       await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow('Conteudo rejeitado');
       const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
-      expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', destino);
+      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destino);
       expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', 'pendentes/doc');
       expect(repositorios.arquivo.save).not.toHaveBeenCalled();
       expect(dados.arquivos[0].status).toBe('pendente');
@@ -1204,7 +1226,7 @@ describe('ServicoMobile', () => {
 
       await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow('Conteudo rejeitado');
       expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', 'pendentes/doc');
-      expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', chaveVencedora);
+      for (const excluir of [armazenamento.excluirObjeto, armazenamento.excluirObjetoVerificado]) expect(excluir).not.toHaveBeenCalledWith('bucket', chaveVencedora);
       expect(repositorios.arquivo.save).not.toHaveBeenCalled();
       expect(arquivo.status).toBe('confirmado');
     });
@@ -1226,10 +1248,7 @@ describe('ServicoMobile', () => {
         expect.objectContaining({ status: 'excluido', metadados: expect.objectContaining({ motivoRejeicao: 'antimalware' }) })
       );
       expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', 'pendentes/doc');
-      const chaves = armazenamento.excluirObjeto.mock.calls.map((chamada) => (chamada as unknown[])[1]);
-      const ordemCopia = chaves.findIndex((chave) => chave !== 'pendentes/doc');
-      const ordemPendente = chaves.indexOf('pendentes/doc');
-      expect(ordemCopia).toBeLessThan(ordemPendente);
+      expect(armazenamento.excluirObjetoVerificado.mock.invocationCallOrder[0]).toBeLessThan(armazenamento.excluirObjeto.mock.invocationCallOrder[0]);
     });
 
     // ---- Terceira re-revisão R4 (e93a12f4): R4-688-16 e 17 ----
@@ -1269,7 +1288,7 @@ describe('ServicoMobile', () => {
     });
 
     it.each([
-      ['DELETED', 'Paciente nao encontrado.'],
+      ['DELETED', 'Anexo nao encontrado.'],
       ['DELETION_PENDING', null]
     ])('R4-688-17: exclusao repetida de anexo clinico ja excluido com a ficha em %s', async (status, mensagem) => {
       const { servico, armazenamento } = criarServico({ pacientes: fichaEm(status), arquivos: [{ ...docClinico('confirmado'), status: 'excluido' }] });
@@ -1287,21 +1306,163 @@ describe('ServicoMobile', () => {
         : acao === 'baixar'
           ? servico.gerarAcessoArquivoMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)
           : servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin);
-      await expect(execucao).rejects.toThrow('Paciente nao encontrado.');
+      await expect(execucao).rejects.toThrow('Anexo nao encontrado.');
       expect(armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
       expect(armazenamento.criarDownloadAssinado).not.toHaveBeenCalled();
     });
 
-    it('upload sem vinculo clinico segue o fluxo atual', async () => {
-      const { servico, armazenamento } = criarServico({ pacientes: fichaEm('DELETION_PENDING') });
+    describe('lote 4: todo anexo e registro do app segue a ficha, com ou sem vinculo clinico', () => {
+      const uploadSimples = { pacienteId: 'paciente-1', tipo: 'documento', mimeType: 'application/pdf', tamanhoBytes: 1024 } as never;
+      const anexo = (status: string) => ({
+        id: 'anexo-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', tipo: 'documento', categoria: 'documento', bucket: 'bucket',
+        chaveObjeto: `${status}/anexo`, mimeType: 'application/pdf', tamanhoBytes: '0', status, metadados: {}
+      });
+      const montar = (ficha: string, status = 'pendente') => criarServico({
+        pacientes: fichaEm(ficha), profissionais: contexto(ficha).profissionais, arquivos: [anexo(status)],
+        diarios: [{ id: 'diario-1', tenantId: 'tenant-1', pacienteId: 'paciente-1' }],
+        acompanhantes: [{ id: 'acompanhante-1', tenantId: 'tenant-1', pacienteId: 'paciente-1' }],
+        sincronizacoes: [{ id: 's-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', idLocal: 'ja-enviado', recursoId: 'diario-1' }]
+      });
+      type Fixture = ReturnType<typeof montar>;
+      const diario = { pacienteId: 'paciente-1', tipo: 'humor', valor: { escala: 4 } } as never;
+      const ESCRITAS: Array<[string, (f: Fixture) => Promise<unknown>]> = [
+        ['reservar anexo', (f) => f.servico.solicitarUploadMidia('tenant-1', uploadSimples, usuarioPaciente)],
+        ['reservar anexo do formulario publico', (f) => f.servico.solicitarUploadMidiaFormularioPublico('tenant-1', uploadSimples, {})],
+        ['confirmar anexo', (f) => f.servico.confirmarUploadMidia('tenant-1', 'anexo-1', usuarioPaciente)],
+        ['confirmar anexo do formulario publico', (f) => f.servico.confirmarUploadMidiaFormularioPublico('tenant-1', 'anexo-1', 'paciente-1', {})],
+        ['excluir anexo', (f) => f.servico.excluirArquivoMidia('tenant-1', 'anexo-1', usuarioProfissional)],
+        ['diario rapido', (f) => f.servico.registrarDiarioRapido('tenant-1', diario, usuarioPaciente)],
+        ['acompanhante', (f) => f.servico.criarAcompanhante('tenant-1', { pacienteId: 'paciente-1', nome: 'Pessoa sintetica', pin: '0000' } as never, usuarioPaciente)]
+      ];
+      it.each(ESCRITAS.flatMap(([nome, chamar]) => [
+        [nome, 'DELETION_PENDING', MENSAGEM_BLOQUEIO, chamar] as const, [nome, 'DELETED', /^(confirmar|excluir) anexo/.test(nome) ? 'Anexo nao encontrado.' : 'Paciente nao encontrado.', chamar] as const
+      ]))('%s em %s: recusa sem gravar e sem efeito no storage', async (_nome, estado, mensagem, chamar) => {
+        const f = montar(estado);
+        await expect(chamar(f)).rejects.toThrow(mensagem);
+        for (const repo of [f.repositorios.arquivo, f.repositorios.diario, f.repositorios.acompanhante]) expect(repo.save).not.toHaveBeenCalled();
+        for (const efeito of ['criarUploadAssinado', 'promoverObjeto', 'excluirObjeto', 'excluirObjetoVerificado'] as const) expect(f.armazenamento[efeito]).not.toHaveBeenCalled();
+      });
+      it.each(ESCRITAS)('%s: ficha ativa segue gravando, com a ficha travada FOR SHARE', async (_nome, chamar) => {
+        const f = montar('ACTIVE');
+        await chamar(f);
+        expect(f.repositorios.paciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+        expect([f.repositorios.arquivo, f.repositorios.diario, f.repositorios.acompanhante].some((repo) => repo.save.mock.calls.length > 0)).toBe(true);
+      });
+      it('DELETION_PENDING: ler, baixar e repetir confirmação continuam', async () => {
+        const f = montar('DELETION_PENDING', 'confirmado');
+        await expect(f.servico.listarDiarioRapido('tenant-1', usuarioPaciente)).resolves.toHaveLength(1);
+        await expect(f.servico.listarArquivosMidia('tenant-1', usuarioPaciente)).resolves.toHaveLength(1);
+        await expect(f.servico.gerarAcessoArquivoMidia('tenant-1', 'anexo-1', usuarioPaciente)).resolves.toMatchObject({ expiraEmSegundos: 300 });
+        await expect(f.servico.confirmarUploadMidia('tenant-1', 'anexo-1', usuarioPaciente)).resolves.toMatchObject({ status: 'confirmado' });
+      });
+      it('DELETED: SuperAdmin também não lista nem baixa; o formulário público não repete a confirmação', async () => {
+        const f = montar('DELETED', 'confirmado');
+        await expect(f.servico.listarDiarioRapido('tenant-1', usuarioSuperAdmin)).resolves.toEqual([]);
+        await expect(f.servico.listarAcompanhantes('tenant-1', usuarioSuperAdmin)).resolves.toEqual([]);
+        await expect(f.servico.listarArquivosMidia('tenant-1', usuarioSuperAdmin)).resolves.toEqual([]);
+        await expect(f.servico.gerarAcessoArquivoMidia('tenant-1', 'anexo-1', usuarioSuperAdmin)).rejects.toThrow('Anexo nao encontrado.');
+        await expect(f.servico.confirmarUploadMidiaFormularioPublico('tenant-1', 'anexo-1', 'paciente-1', {})).rejects.toThrow('Anexo nao encontrado.');
+        await expect(f.servico.listarDiarioRapido('tenant-1', usuarioPaciente)).rejects.toThrow('Usuario nao possui paciente vinculado.');
+      });
+      it('sincronização em DELETION_PENDING: item novo volta com erro; item já enviado devolve o registro anterior', async () => {
+        const f = montar('DELETION_PENDING');
+        const item = (idLocal: string) => ({ idLocal, tipo: 'diario_rapido', payload: diario });
+        await expect(f.servico.sincronizarLote('tenant-1', { itens: [item('novo'), item('ja-enviado')] } as never, usuarioPaciente)).resolves.toEqual({
+          resultados: [{ idLocal: 'novo', status: 'erro', erro: MENSAGEM_BLOQUEIO }, { idLocal: 'ja-enviado', status: 'sincronizado', recursoId: 'diario-1' }]
+        });
+        expect(f.repositorios.diario.save).not.toHaveBeenCalled();
+      });
+    });
+    describe('revisão independente de 2026-12-23 (R4-742)', () => {
+      const pendente = (extra: Record<string, unknown> = {}) => ({
+        id: 'anexo-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', tipo: 'documento', categoria: 'documento', bucket: 'bucket',
+        chaveObjeto: 'pendentes/anexo', mimeType: 'application/pdf', tamanhoBytes: '0', status: 'pendente', metadados: {}, ...extra
+      });
+      const confirmar = (f: ReturnType<typeof criarServico>) => f.servico.confirmarUploadMidia('tenant-1', 'anexo-1', usuarioSuperAdmin);
+      const destinoDe = (f: ReturnType<typeof criarServico>) => (f.armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
 
-      await servico.solicitarUploadMidia(
-        'tenant-1',
-        { pacienteId: 'paciente-1', tipo: 'documento', mimeType: 'application/pdf', tamanhoBytes: 1024 } as never,
-        usuarioPaciente
-      );
+      it('R4-742-01: expirar reserva não regrava anexo que outra chamada confirmou depois da busca', async () => {
+        const publicado = pendente({ id: 'anexo-vencido', status: 'confirmado', chaveObjeto: 'confirmados/vencedora' });
+        const vencido = pendente({ id: 'anexo-antigo', chaveObjeto: 'pendentes/antigo', criadoEm: new Date(0) });
+        const f = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [publicado, vencido] });
+        // A busca devolve a cópia lida antes de a confirmação concorrente ser gravada.
+        f.repositorios.arquivo.find.mockResolvedValueOnce([
+          pendente({ id: 'anexo-vencido', chaveObjeto: 'pendentes/vencido', criadoEm: new Date(0) }), { ...vencido }
+        ]);
+        await f.servico.solicitarUploadMidia('tenant-1', { pacienteId: 'paciente-1', tipo: 'documento', mimeType: 'application/pdf', tamanhoBytes: 10 } as never, usuarioPaciente);
+        expect(publicado).toMatchObject({ status: 'confirmado', chaveObjeto: 'confirmados/vencedora' });
+        expect(vencido).toMatchObject({ status: 'excluido', excluidoEm: expect.any(Date) });
+        expect(f.armazenamento.excluirObjeto.mock.calls).toEqual([['bucket', 'pendentes/antigo']]);
+      });
 
-      expect(armazenamento.criarUploadAssinado).toHaveBeenCalled();
+      it('R4-742-02: a chave da tentativa é gravada antes da cópia e encerrada junto com a confirmação', async () => {
+        const f = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [pendente()] });
+        f.armazenamento.promoverObjeto.mockImplementationOnce(async (...args: unknown[]) => {
+          expect(f.eventos).toMatchObject([{ tenantId: 'tenant-1', tipo: 'midia.copia.conferir', status: 'pendente',
+            payload: { arquivoId: 'anexo-1', bucket: 'bucket', chaveObjeto: args[2] } }]);
+          return undefined;
+        });
+        await expect(confirmar(f)).resolves.toMatchObject({ status: 'confirmado' });
+        expect(f.eventos).toMatchObject([{ status: 'processado', processadoEm: expect.any(Date) }]);
+        expect(f.armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+      });
+
+      it.each(['recusa', 'replay'])('R4-742-02: cópia não adotada (%s): encerra só quando a exclusão é comprovada', async (caso) => {
+        for (const falhaStorage of [false, true]) {
+          const arquivo = pendente();
+          const f = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [arquivo] });
+          f.antimalware.garantirConteudoLimpo.mockImplementationOnce(async () => {
+            if (caso === 'recusa') throw new Error('Conteudo rejeitado');
+            Object.assign(arquivo, { status: 'confirmado', chaveObjeto: 'confirmados/vencedora' });
+          });
+          if (falhaStorage) f.armazenamento.excluirObjetoVerificado.mockRejectedValue(new Error('storage indisponivel'));
+          if (caso === 'recusa') await expect(confirmar(f)).rejects.toThrow('Conteudo rejeitado');
+          else await expect(confirmar(f)).resolves.toMatchObject({ status: 'confirmado' });
+          expect(f.armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destinoDe(f));
+          expect(f.eventos).toMatchObject([{ status: falhaStorage ? 'pendente' : 'processado' }]);
+        }
+      });
+
+      it('R4-742-02: escrita no storage de resultado incerto fica para a conferência', async () => {
+        const f = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [pendente()] });
+        f.armazenamento.promoverObjeto.mockRejectedValueOnce(new Error('tempo esgotado'));
+        await expect(confirmar(f)).rejects.toThrow('tempo esgotado');
+        expect(f.eventos).toMatchObject([{ status: 'pendente' }]);
+      });
+
+      it('R4-742-02: falha de banco na gravação final não apaga a cópia, que pode ter sido publicada', async () => {
+        const f = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [pendente()] });
+        f.repositorios.arquivo.save.mockRejectedValueOnce(new Error('conexao perdida'));
+        await expect(confirmar(f)).rejects.toThrow('conexao perdida');
+        expect(f.armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+      });
+
+      it('R4-742-02: tentativa já recolhida pela conferência não é publicada', async () => {
+        const f = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [pendente()] });
+        f.antimalware.garantirConteudoLimpo.mockImplementationOnce(async () => { f.eventos[0].status = 'processando'; });
+        await expect(confirmar(f)).rejects.toMatchObject({ status: 409 });
+        expect(f.repositorios.arquivo.save).not.toHaveBeenCalled();
+      });
+
+      it.each(['baixar', 'confirmar', 'confirmar no formulário', 'excluir'])('R4-742-05: %s responde o mesmo para ficha eliminada e anexo inexistente', async (rota) => {
+        const chamar = (f: ReturnType<typeof criarServico>) => ({
+          baixar: () => f.servico.gerarAcessoArquivoMidia('tenant-1', 'anexo-1', usuarioSuperAdmin),
+          confirmar: () => confirmar(f),
+          'confirmar no formulário': () => f.servico.confirmarUploadMidiaFormularioPublico('tenant-1', 'anexo-1', 'paciente-1', {}),
+          excluir: () => f.servico.excluirArquivoMidia('tenant-1', 'anexo-1', usuarioSuperAdmin)
+        })[rota]!().then(() => 'sem erro', (erro: HttpException) => ({ status: erro.getStatus(), corpo: erro.getResponse() }));
+        const inexistente = await chamar(criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [] }));
+        expect(inexistente).toMatchObject({ status: 404, corpo: { message: 'Anexo nao encontrado.' } });
+        for (const status of ['pendente', 'confirmado', 'excluido']) {
+          await expect(chamar(criarServico({ pacientes: fichaEm('DELETED'), arquivos: [pendente({ status })] }))).resolves.toEqual(inexistente);
+        }
+        if (rota === 'confirmar') {
+          const pacientesDoCaso = fichaEm('ACTIVE');
+          const f = criarServico({ pacientes: pacientesDoCaso, arquivos: [pendente()] });
+          f.antimalware.garantirConteudoLimpo.mockImplementationOnce(async () => { pacientesDoCaso[0].statusCicloVida = 'DELETED'; });
+          await expect(chamar(f)).resolves.toEqual(inexistente);
+        }
+      });
     });
   });
 });

@@ -10,6 +10,7 @@ import { ReceitaNutricionalOrm } from '../infraestrutura/receita-nutricional.orm
 import { CompartilhamentoReceitaNutricionalOrm } from '../infraestrutura/compartilhamento-receita-nutricional.orm';
 import { EntregaCompartilhamentoReceitaOrm } from '../infraestrutura/entrega-compartilhamento-receita.orm';
 import { PreferenciaCompartilhamentoReceitaOrm } from '../infraestrutura/preferencia-compartilhamento-receita.orm';
+import { SubscriptionPushPacienteOrm } from '../infraestrutura/subscription-push-paciente.orm';
 import { AlimentoComposicaoOrm } from '../infraestrutura/alimento-composicao.orm';
 import { FonteComposicaoAlimentoOrm } from '../infraestrutura/fonte-composicao-alimento.orm';
 import { ServicoCompartilhamentoReceitas } from './servico-compartilhamento-receitas';
@@ -304,5 +305,92 @@ describe('CV-02b lote 3 — compartilhamento de receitas respeita o ciclo de vid
     ]);
     await expect(f.service.retirar(T, usuario, itens[0].id)).resolves.toMatchObject({ status: 'retirado' });
     expect(f.executar).toHaveBeenLastCalledWith(T, expect.any(Function));
+  });
+
+  describe('lote 4: rotas do portal', () => {
+    const paciente: UsuarioAutenticado = { tenantId: T, usuarioId: D, papel: 'Patient', emailHash: 'sintetico', permissoes: [] };
+    const BLOQUEIO = { status: 409, message: 'Ficha em processo de eliminação: novas alterações estão bloqueadas.' };
+    const endpoint = 'https://fcm.googleapis.com/fcm/send/sintetico';
+    const novaPush = { pacienteId: P, subscription: { endpoint, keys: { p256dh: 'sintetico', auth: 'sintetico' } } };
+    const VAPID = ['WEB_PUSH_VAPID_PUBLIC_KEY', 'WEB_PUSH_VAPID_PRIVATE_KEY', 'WEB_PUSH_VAPID_SUBJECT'];
+    beforeAll(() => VAPID.forEach((chave) => { process.env[chave] = 'sintetico'; }));
+    afterAll(() => VAPID.forEach((chave) => { delete process.env[chave]; }));
+    async function montar(estado: string) {
+      const f = fixture();
+      const subscriptions = repositorio([{ id: 'sub-1', tenantId: T, pacienteId: P, usuarioId: D, endpointHash: 'hash-anterior' }]);
+      f.repos.set(SubscriptionPushPacienteOrm, subscriptions);
+      const { itens } = await f.service.compartilhar(T, usuario, await f.pedido() as never);
+      f.repos.get(PreferenciaCompartilhamentoReceitaOrm)!.rows.push({ id: 'pref-1', tenantId: T, pacienteId: P, emailAtivo: true, whatsappAtivo: false, pushAtivo: true });
+      f.repos.get(UserActionLogOrm)!.rows = [];
+      ficha(f).statusCicloVida = estado;
+      return { ...f, subscriptions, shareId: itens[0].id, prefs: f.repos.get(PreferenciaCompartilhamentoReceitaOrm)!.rows };
+    }
+
+    it('DELETION_PENDING: ligar aviso ou registrar aparelho dá 409 sem gravar', async () => {
+      const f = await montar('DELETION_PENDING');
+      await expect(f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: true, push: true })).rejects.toMatchObject(BLOQUEIO);
+      expect(f.prefs[0]).toMatchObject({ emailAtivo: true, whatsappAtivo: false, pushAtivo: true });
+      await expect(f.service.registrarSubscriptionPush(T, paciente, novaPush as never)).rejects.toMatchObject(BLOQUEIO);
+      expect(f.subscriptions.rows).toEqual([expect.not.objectContaining({ revogadaEm: expect.anything() })]);
+      expect(f.repos.get(UserActionLogOrm)!.rows).toHaveLength(0);
+    });
+    it('DELETION_PENDING: desligar avisos e revogar aparelho continuam (reduzem o tratamento)', async () => {
+      const f = await montar('DELETION_PENDING');
+      await expect(f.service.revogarSubscriptionPush(T, paciente, {})).resolves.toEqual({ revogado: true });
+      await expect(f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: false, push: true })).resolves.toEqual({ email: false, whatsapp: false, push: true });
+      await expect(f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: false, push: false })).resolves.toEqual({ email: false, whatsapp: false, push: false });
+    });
+    it('R4-742-04: em DELETION_PENDING, repetir "desligar" sem nada a reduzir é leitura', async () => {
+      const f = await montar('DELETION_PENDING');
+      const desligar = () => f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: false, push: false });
+      await desligar();
+      const depois = JSON.stringify([f.prefs, f.subscriptions.rows, f.repos.get(UserActionLogOrm)!.rows]);
+      const gravar = f.repos.get(PreferenciaCompartilhamentoReceitaOrm)!.save; gravar.mockClear();
+      await expect(desligar()).resolves.toEqual({ email: false, whatsapp: false, push: false });
+      expect(gravar).not.toHaveBeenCalled();
+      expect(JSON.stringify([f.prefs, f.subscriptions.rows, f.repos.get(UserActionLogOrm)!.rows])).toBe(depois);
+    });
+    it('R4-742-04: em DELETION_PENDING, aviso já desligado ainda revoga aparelho ativo; paciente sem preferência não ganha registro', async () => {
+      const f = await montar('DELETION_PENDING');
+      f.prefs.length = 0;
+      const desligar = () => f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: false, push: false });
+      await desligar();
+      expect(f.subscriptions.rows[0]).toMatchObject({ revogadaEm: expect.any(Date) });
+      expect(f.repos.get(UserActionLogOrm)!.rows).toHaveLength(1);
+      f.prefs.length = 0;
+      await desligar();
+      expect(f.prefs).toHaveLength(0);
+      expect(f.repos.get(UserActionLogOrm)!.rows).toHaveLength(1);
+    });
+    it('DELETION_PENDING: ler receita continua, sem registrar a primeira leitura', async () => {
+      const f = await montar('DELETION_PENDING');
+      await expect(f.service.obterConsentimento(T, paciente)).resolves.toMatchObject({ email: true });
+      await expect(f.service.listarPortal(T, paciente)).resolves.toHaveLength(1);
+      await expect(f.service.obterPortal(T, paciente, f.shareId)).resolves.toMatchObject({ id: f.shareId });
+      expect(shares(f)[0].visualizadoEm).toBeUndefined();
+      expect(f.repos.get(UserActionLogOrm)!.rows).toHaveLength(0);
+    });
+    it('ficha ativa: a leitura registra a visualização e travas seguem ficha → receita', async () => {
+      const f = await montar('ACTIVE');
+      const buscaFicha = f.repos.get(PacienteOrm)!.findOne, buscaShare = f.repos.get(CompartilhamentoReceitaNutricionalOrm)!.findOne;
+      buscaFicha.mockClear(); buscaShare.mockClear();
+      await f.service.obterPortal(T, paciente, f.shareId);
+      expect(shares(f)[0].visualizadoEm).toBeInstanceOf(Date);
+      expect(buscaFicha.mock.calls[0][0]).toMatchObject({ lock: { mode: 'pessimistic_read' } });
+      expect(buscaFicha.mock.invocationCallOrder[0]).toBeLessThan(buscaShare.mock.invocationCallOrder[0]);
+      await expect(f.service.atualizarConsentimento(T, paciente, { email: true, whatsapp: true, push: true })).resolves.toMatchObject({ whatsapp: true });
+      await expect(f.service.registrarSubscriptionPush(T, paciente, novaPush as never)).resolves.toEqual({ id: expect.any(String) });
+    });
+    it('DELETED: todas as rotas do portal dão a negação de usuário sem ficha', async () => {
+      const f = await montar('DELETED');
+      const negado = { status: 403, message: 'Usuario nao possui paciente vinculado.' };
+      await expect(f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: false, push: false })).rejects.toMatchObject(negado);
+      await expect(f.service.obterConsentimento(T, paciente)).rejects.toMatchObject(negado);
+      await expect(f.service.registrarSubscriptionPush(T, paciente, novaPush as never)).rejects.toMatchObject(negado);
+      await expect(f.service.revogarSubscriptionPush(T, paciente, {})).rejects.toMatchObject(negado);
+      await expect(f.service.listarPortal(T, paciente)).rejects.toMatchObject(negado);
+      await expect(f.service.obterPortal(T, paciente, f.shareId)).rejects.toMatchObject(negado);
+      expect(shares(f)[0].visualizadoEm).toBeUndefined();
+    });
   });
 });

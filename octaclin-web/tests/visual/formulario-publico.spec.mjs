@@ -305,6 +305,13 @@ test.describe('formulario publico - indisponibilidade e recuperacao', () => {
     // 409: mensagem de negocio segura e especifica do backend, deve aparecer como esta.
     await expect(page.getByText('Rascunho atualizado em outro dispositivo.')).toBeVisible();
 
+    // Ficha em eliminacao (CV-02b lote 4): texto do paciente, sem o termo interno da equipe.
+    respostaRascunho = { status: 409, mensagem: 'Ficha em processo de eliminação: novas alterações estão bloqueadas.' };
+    await page.getByRole('button', { name: 'Não' }).click();
+    await expect(page.getByText('Seu cadastro está em processo de exclusão e não aceita novos registros.')).toBeVisible();
+    await expect(page.getByText('Ficha em processo de eliminação')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Sim' }).click();
+
     // 500: nao pode repassar o corpo cru do backend.
     respostaRascunho = { status: 500, mensagem: 'Internal server error' };
     await page.getByRole('button', { name: 'Não' }).click();
