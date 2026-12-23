@@ -121,6 +121,10 @@ jobs:
         run: ./scripts/validar-documentacao.ps1 -RepositoryRoot "$PWD"
       # Gate do PR 54: execucao dinamica so pode mirar os processos locais do
       # staging descartavel, com teto de requisicoes e evidencia sanitizada.
+      # Contrato dos alertas de producao. Fora do CI, o alerta de backup ficou
+      # sem funcionar e nenhuma falha abriu issue.
+      - run: pnpm test:monitor-producao
+      - run: pnpm test:verificar-seguranca-producao
       - run: pnpm test:seguranca-dinamica
       - run: pnpm test:triagem-seguranca
       - run: pnpm test:inventario-security-quality
