@@ -20,7 +20,16 @@ O catálogo tem 10.693 alimentos públicos (USDA, IBGE e TACO). Cerca de 217 MB 
 para ler os micronutrientes. É dado público, sem tenant nem paciente, e só muda em importação.
 
 Novembro ficou sem backup de 23 a 30, e outubro de 24 a 31, além de 19 a 21. Só o log de 30/11 foi lido; as demais falhas têm o
-mesmo padrão. Não há issue de alerta do monitor desde outubro: o aviso automático não funcionou ou está desligado.
+mesmo padrão.
+
+## Por que ninguém foi avisado
+
+- **Backup:** ao receber a falha de 30/11, o próprio passo que abre a issue de alerta falhou. Nenhuma issue de backup foi aberta.
+- **Saúde da produção:** o monitor falhou em todas as execuções agendadas lidas, desde 17/11, inclusive com o banco no ar. Ele
+  exige situação geral `ok`, e ela fica `degradado` enquanto o ClamAV não está configurado. A issue #234 está aberta desde
+  12/09, então uma queda real não gera aviso novo.
+- **Correção proposta, em PR própria (R3):** abrir a issue de backup de forma confiável e separar indisponibilidade real (banco,
+  migrations, Redis, site) de degradação conhecida, sem esconder a falta do antimalware.
 
 ## Opções
 
