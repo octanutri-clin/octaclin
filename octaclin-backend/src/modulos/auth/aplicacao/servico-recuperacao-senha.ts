@@ -153,25 +153,34 @@ export class ServicoRecuperacaoSenha {
 
     const usuarioId = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorioTokens = gerenciador.getRepository(TokenRedefinicaoSenhaOrm);
+      const tokenHash = ServicoRecuperacaoSenha.hashToken(dados.token);
+      const registroInicial = await repositorioTokens.findOne({ where: { tenantId, tokenHash } });
+      this.validarRegistro(registroInicial);
+
+      const repositorioUsuarios = gerenciador.getRepository(UsuarioOrm);
+      const contaAtiva = { id: registroInicial.usuarioId, tenantId, ativo: true };
+      // A senha não altera a chave da conta. Permita o KEY SHARE da FK no reenvio de convite enquanto aguardamos o token.
+      const usuario = await repositorioUsuarios.findOne({
+        where: contaAtiva, select: { id: true }, lock: { mode: 'for_no_key_update' }
+      });
+      if (!usuario) throw new NotFoundException('Token de redefinicao invalido.');
+
+      // Outro reset da mesma conta pode ter consumido o token enquanto esperávamos pelo lock.
+      const escopoToken = { id: registroInicial.id, tenantId, usuarioId: usuario.id, tokenHash };
       const registro = await repositorioTokens.findOne({
-        where: { tenantId, tokenHash: ServicoRecuperacaoSenha.hashToken(dados.token) }
+        where: escopoToken, lock: { mode: 'pessimistic_write' }
       });
       this.validarRegistro(registro);
 
-      const ehPrimeiroAcessoStaff = this.origemDoToken(registro!) === 'convite_usuario_cliente';
+      const ehPrimeiroAcessoStaff = this.origemDoToken(registro) === 'convite_usuario_cliente';
       if (ehPrimeiroAcessoStaff && (!dados.aceiteTermosUso || !dados.aceitePoliticaPrivacidade)) {
         throw new BadRequestException(
           'Aceite dos termos de uso e da politica de privacidade e obrigatorio para ativar o acesso.'
         );
       }
 
-      const usuario = await gerenciador.getRepository(UsuarioOrm).findOne({
-        where: { id: registro!.usuarioId, tenantId, ativo: true }
-      });
-      if (!usuario) throw new NotFoundException('Token de redefinicao invalido.');
-
-      usuario.senhaHash = this.senhas.gerarHash(dados.senha);
-      await gerenciador.getRepository(UsuarioOrm).save(usuario);
+      const senhaAtualizada = await repositorioUsuarios.update(contaAtiva, { senhaHash: this.senhas.gerarHash(dados.senha) });
+      if (senhaAtualizada.affected !== 1) throw new NotFoundException('Token de redefinicao invalido.');
 
       if (ehPrimeiroAcessoStaff) {
         const repositorioConsentimentos = gerenciador.getRepository(ConsentimentoLgpdOrm);
@@ -194,9 +203,8 @@ export class ServicoRecuperacaoSenha {
         }
       }
 
-      registro!.status = 'usado';
-      registro!.usadoEm = new Date();
-      await repositorioTokens.save(registro!);
+      const consumo = await repositorioTokens.update(escopoToken, { status: 'usado', usadoEm: new Date() });
+      if (consumo.affected !== 1) throw new GoneException('Token de redefinicao indisponivel.');
 
       return usuario.id;
     });
