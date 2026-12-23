@@ -1,7 +1,29 @@
 # Proposta: deixar o banco dormir quando não há uso
 
-- Situação: **opção C aceita pelo proprietário em 2026-12-23**, com até 30 minutos de atraso fora de uso. Nenhum código mudou.
+- Situação: **premissa refutada por medição em 2026-12-23**. A pausa das rotinas está suspensa até o proprietário reconfirmar.
+  Nenhum código mudou.
 - Data: 2026-12-23. Risco estimado da mudança: **R3** (atraso de entregas; não muda autorização nem dados).
+
+## Correção de 2026-12-23: o limite que acabou foi outro
+
+Leitura do projeto de produção no Neon (período de 1 a 23 de dezembro), depois de o banco ser desligado:
+
+| Recurso | Usado | Limite do plano Free |
+| --- | --- | --- |
+| Transferência de dados | 5,5 GB | **5 GB (estourado)** |
+| Computação | 12,5 CU-h | 100 CU-h |
+
+- O Neon desliga o banco quando o projeto passa de 5 GB de transferência no mês, até o próximo ciclo ou a troca de plano.
+- **Causa provável: o backup diário.** O banco tem 216 MB e houve 22 backups agendados no mês. O staging roda as mesmas rotinas,
+  sem esse backup, e transferiu 55 MB. É inferência: o plano Free não informa a transferência por cliente.
+- **As rotinas não mantêm o banco ligado.** Ele ficou ativo 49 horas em cerca de 540. Como elas consultam a cada 15 segundos, o
+  backend só pode estar parado na maior parte do tempo, e nele parado nenhuma rotina roda.
+- Consequência: a pausa das rotinas (opção B) não evita este desligamento, e hoje economizaria pouco. O plano Launch (500 GB de
+  transferência por mês) resolve.
+- A verificar: se o serviço no Render adormece. Se sim, lembretes atrasam até alguém acessar o sistema. Se ele passar a ficar
+  sempre ligado, a conta das seções abaixo volta a valer e a opção B volta a fazer sentido.
+
+As seções abaixo são a proposta original, mantida como histórico.
 
 ## Problema
 
@@ -64,7 +86,7 @@ minutos depois. Mensagem enviada por uma pessoa sai na hora, porque o envio cont
 - O pool precisa tolerar conexões encerradas pelo banco ao dormir.
 - Rollback: uma variável que desliga a pausa e volta ao ritmo atual.
 
-## Decisão do proprietário (2026-12-23)
+## Decisão do proprietário (2026-12-23, antes da correção acima)
 
 1. Opção C: plano Launch e pausa das rotinas quando não há uso.
 2. Até 30 minutos de atraso dos avisos automáticos fora de uso é aceitável.
