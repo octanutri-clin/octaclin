@@ -1,15 +1,22 @@
 -- Esvazia o banco DEDICADO de restore antes do restore combinado. Extensoes sao preservadas.
--- O backup-banco.sh passa os nomes; sem a confirmacao do banco nada e apagado.
+-- Roda dentro da transacao do backup-banco.sh: sem ela, a limpeza ficaria valendo mesmo com o restore falho.
+-- A marca no banco e a prova independente das variaveis. O proprietario grava uma unica vez, no banco dedicado:
+--   comment on database "<banco-dedicado>" is 'octaclin:restore-dedicado';
 \set ON_ERROR_STOP on
-begin;
 select set_config('octaclin.restore_esperado', :'esperado', true),
-       set_config('octaclin.origem_proibida', :'proibido', true) \g /dev/null
+       set_config('octaclin.role_esperada', :'role_esperada', true),
+       set_config('octaclin.origem_proibida', :'proibido', true);
 do $$
 declare alvo record;
 begin
-  if current_database() <> current_setting('octaclin.restore_esperado')
-     or current_database() = current_setting('octaclin.origem_proibida') then
-    raise exception 'Banco conectado nao e o banco dedicado de restore.';
+  if '' in (current_setting('octaclin.restore_esperado'), current_setting('octaclin.role_esperada'),
+            current_setting('octaclin.origem_proibida'))
+     or current_database() <> current_setting('octaclin.restore_esperado')
+     or current_database() = current_setting('octaclin.origem_proibida')
+     or current_user <> current_setting('octaclin.role_esperada')
+     or (select shobj_description(oid, 'pg_database') from pg_database where datname = current_database())
+        is distinct from 'octaclin:restore-dedicado' then
+    raise exception using errcode = 'OC000', message = 'Banco conectado nao e o banco dedicado de restore.';
   end if;
   for alvo in
     select format('drop %s if exists %I.%I cascade',
@@ -35,4 +42,3 @@ begin
     execute alvo.comando;
   end loop;
 end $$;
-commit;

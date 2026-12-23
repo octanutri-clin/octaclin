@@ -93,6 +93,8 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.OCTACLIN_BACKUP_DATABASE_URL }}
           SNAPSHOT_AT: ${{ steps.plano.outputs.snapshot_at }}
+          BACKUP_DIR: ${{ steps.plano.outputs.backup_dir }}
+          LOCK_DIAS: ${{ steps.armazenamento.outputs.object_lock_dias }}
           RESTORE_MANUAL: ${{ github.event_name == 'workflow_dispatch' && inputs.restore_test || false }}
         run: |
           set -euo pipefail
@@ -115,7 +117,7 @@ jobs:
           IMPRESSAO: ${{ steps.tipo.outputs.impressao }}
         run: |
           set -euo pipefail
-          # O tipo final pode virar completo se o catalogo mudar durante o dump.
+          # O tipo final pode virar completo se o catalogo mudar depois do planejamento.
           docker run --rm \
             -e DATABASE_URL -e BACKUP_FILE -e TIPO -e IMPRESSAO \
             -v "$BACKUP_DIR:/backup" -v "$GITHUB_WORKSPACE/scripts:/scripts:ro" \
@@ -123,7 +125,7 @@ jobs:
             bash -euc 'bash /scripts/backup-banco.sh gerar "$TIPO" "$IMPRESSAO" "/backup/$BACKUP_FILE"' \
             > "$BACKUP_DIR/dump.txt"
           test -s "$BACKUP_DIR/$BACKUP_FILE"
-          grep -Ex '(tipo|impressao|bytes_texto)=[0-9a-z]+' "$BACKUP_DIR/dump.txt" >> "$GITHUB_OUTPUT"
+          grep -Ex '(tipo|impressao|manifesto|bytes_texto)=[0-9a-z]+' "$BACKUP_DIR/dump.txt" >> "$GITHUB_OUTPUT"
           COPIA=padrao
           if [ "$OCTACLIN_BACKUP_MODO" = "economico" ] && grep -qx 'tipo=completo' "$BACKUP_DIR/dump.txt"; then COPIA=duravel; fi
           echo "copia=$COPIA" >> "$GITHUB_OUTPUT"
@@ -136,7 +138,8 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm -v "$BACKUP_DIR:/backup:ro" postgres:18 \
-            pg_restore --list "/backup/$BACKUP_FILE" >/dev/null
+            pg_restore --list "/backup/$BACKUP_FILE" >/dev/null 2>&1 \
+            || { echo "::error::O indice do dump nao pode ser lido."; exit 1; }
           SHA256="$(sha256sum "$BACKUP_DIR/$BACKUP_FILE" | awk '{print $1}')"
           printf '%s\n' "$SHA256" > "$BACKUP_DIR/$BACKUP_FILE.sha256"
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
@@ -153,11 +156,15 @@ jobs:
           COPIA: ${{ steps.dump.outputs.copia }}
           COMPLETO: ${{ steps.tipo.outputs.completo }}
           COMPLETO_SHA256: ${{ steps.tipo.outputs.completo_sha256 }}
+          COMPLETO_VERSAO: ${{ steps.tipo.outputs.completo_versao }}
+          MANIFESTO: ${{ steps.dump.outputs.manifesto }}
         run: |
           set -euo pipefail
           command -v aws >/dev/null
           DESTINOS="$(node scripts/backup-producao.mjs destinos "$BACKUP_FILE" "$SNAPSHOT_AT" "$COPIA")"
-          METADADOS="$(node scripts/backup-catalogo.mjs metadados "$TIPO" "$SHA256" "$SNAPSHOT_AT" "$IMPRESSAO" "$COMPLETO" "$COMPLETO_SHA256")"
+          METADADOS="$(node scripts/backup-catalogo.mjs metadados "$TIPO" "$SHA256" "$SNAPSHOT_AT" "$IMPRESSAO" \
+            "$COMPLETO" "$COMPLETO_SHA256" "$COMPLETO_VERSAO" "$MANIFESTO")"
+          echo "metadados=$METADADOS" >> "$GITHUB_OUTPUT"
           DAILY_KEY="$(printf '%s' "$DESTINOS" | jq -r '.destinos[0]')"
           echo "daily_key=$DAILY_KEY" >> "$GITHUB_OUTPUT"
           echo "chaves=$(printf '%s' "$DESTINOS" | jq -c '.destinos')" >> "$GITHUB_OUTPUT"
@@ -184,6 +191,7 @@ jobs:
           BACKUP_DIR: ${{ steps.plano.outputs.backup_dir }}
           BACKUP_FILE: ${{ steps.plano.outputs.backup_file }}
           CHAVES: ${{ steps.upload.outputs.chaves }}
+          METADADOS: ${{ steps.upload.outputs.metadados }}
           SHA256: ${{ steps.integridade.outputs.sha256 }}
           IMUTABILIDADE: ${{ steps.armazenamento.outputs.imutabilidade }}
         run: |
@@ -205,6 +213,8 @@ jobs:
               test "$(date -d "$REMOTE_LOCK_UNTIL" +%s)" -gt "$(date -u +%s)"
             fi
           done < <(printf '%s' "$CHAVES" | jq -er '.[]')
+          # Metadados inteiros de cada copia; no modo economico, tambem o hash dos bytes gravados.
+          node scripts/backup-catalogo.mjs conferir-copias "$CHAVES" "$METADADOS"
 
       - name: Decidir restore recorrente
         id: restore
@@ -222,31 +232,37 @@ jobs:
         if: steps.restore.outputs.executar == 'true'
         run: node scripts/backup-producao.mjs validar-restore
 
-      # Vem antes do restore do completo para o banco dedicado terminar com o completo do dia.
+      # Vem antes do restore do completo para o banco dedicado terminar com o completo do dia. A falha daqui nao
+      # impede a prova do completo: ela e cobrada na ultima etapa.
       - name: Ensaiar restore do parcial mais recente
         id: ensaio_parcial
+        continue-on-error: true
         if: steps.restore.outputs.executar == 'true' && env.OCTACLIN_BACKUP_MODO == 'economico'
         env:
           BACKUP_DIR: ${{ steps.plano.outputs.backup_dir }}
           RESTORE_DATABASE_URL: ${{ secrets.OCTACLIN_RESTORE_DATABASE_URL }}
           RESTORE_DATABASE_EXPECTED: ${{ vars.OCTACLIN_RESTORE_DATABASE_EXPECTED }}
+          RESTORE_ROLE_EXPECTED: ${{ env.OCTACLIN_RESTORE_ROLE_EXPECTED }}
         run: |
           set -euo pipefail
           PARCIAL="$(node scripts/backup-catalogo.mjs localizar-parcial)"
           if [ "$PARCIAL" = "null" ]; then echo "resultado=sem_parcial" >> "$GITHUB_OUTPUT"; exit 0; fi
           campo() { printf '%s' "$PARCIAL" | jq -er ".$1"; }
+          # Baixa a versao exata registrada, e nao a que estiver corrente na chave.
           baixar() {
-            aws s3 cp "s3://$B2_BACKUP_BUCKET/$1" "$BACKUP_DIR/$3" \
-              --endpoint-url "$B2_BACKUP_ENDPOINT" --no-progress --only-show-errors
-            test "$(sha256sum "$BACKUP_DIR/$3" | awk '{print $1}')" = "$2"
+            aws s3api get-object --bucket "$B2_BACKUP_BUCKET" --key "$1" --version-id "$2" \
+              --endpoint-url "$B2_BACKUP_ENDPOINT" "$BACKUP_DIR/$4" >/dev/null
+            test "$(sha256sum "$BACKUP_DIR/$4" | awk '{print $1}')" = "$3"
           }
-          baixar "$(campo chave)" "$(campo sha256)" ensaio-parcial.dump
-          baixar "$(campo completo)" "$(campo completoSha256)" ensaio-completo.dump
+          baixar "$(campo chave)" "$(campo versao)" "$(campo sha256)" ensaio-parcial.dump
+          baixar "$(campo completo)" "$(campo completoVersao)" "$(campo completoSha256)" ensaio-completo.dump
           IMPRESSAO="$(campo catalogo)"
-          export IMPRESSAO
-          docker run --rm -e RESTORE_DATABASE_URL -e RESTORE_DATABASE_EXPECTED -e OCTACLIN_BACKUP_DATABASE_EXPECTED -e IMPRESSAO \
+          MANIFESTO="$(campo manifesto)"
+          export IMPRESSAO MANIFESTO
+          docker run --rm -e RESTORE_DATABASE_URL -e RESTORE_DATABASE_EXPECTED -e RESTORE_ROLE_EXPECTED \
+            -e OCTACLIN_BACKUP_DATABASE_EXPECTED -e IMPRESSAO -e MANIFESTO \
             -v "$BACKUP_DIR:/backup:ro" -v "$GITHUB_WORKSPACE/scripts:/scripts:ro" postgres:18 \
-            bash -euc 'bash /scripts/backup-banco.sh restaurar-parcial /backup/ensaio-parcial.dump /backup/ensaio-completo.dump "$IMPRESSAO"'
+            bash -euc 'bash /scripts/backup-banco.sh restaurar-parcial /backup/ensaio-parcial.dump /backup/ensaio-completo.dump "$IMPRESSAO" "$MANIFESTO"'
           echo "resultado=restaurado" >> "$GITHUB_OUTPUT"
 
       - name: Baixar, conferir e restaurar objeto armazenado
@@ -264,9 +280,11 @@ jobs:
           aws s3 cp "s3://$B2_BACKUP_BUCKET/$DAILY_KEY" "$RESTORE_FILE" \
             --endpoint-url "$B2_BACKUP_ENDPOINT" --no-progress --only-show-errors
           test "$(sha256sum "$RESTORE_FILE" | awk '{print $1}')" = "$SHA256"
+          # O erro nativo pode trazer valores de linha: ele fica fora do log.
           docker run --rm -e RESTORE_DATABASE_URL \
             -v "$BACKUP_DIR:/backup:ro" postgres:18 \
-            sh -euc 'pg_restore --clean --if-exists --no-owner --no-acl --dbname "$RESTORE_DATABASE_URL" /backup/restore-validacao.dump'
+            sh -euc 'pg_restore --clean --if-exists --no-owner --no-acl --dbname "$RESTORE_DATABASE_URL" /backup/restore-validacao.dump' \
+            >/dev/null 2>&1 || { echo "::error::Restore do completo nao concluido no banco dedicado."; exit 1; }
 
       - name: Validar restore dedicado
         id: validacao_restore
@@ -303,7 +321,7 @@ jobs:
           TIPO: ${{ steps.dump.outputs.tipo }}
           MOTIVO: ${{ steps.tipo.outputs.motivo }}
           BYTES_TEXTO: ${{ steps.dump.outputs.bytes_texto }}
-          ENSAIO_PARCIAL: ${{ steps.ensaio_parcial.outputs.resultado }}
+          ENSAIO_PARCIAL: ${{ steps.ensaio_parcial.outcome == 'failure' && 'falhou' || steps.ensaio_parcial.outputs.resultado }}
           EXECUTOU_RESTORE: ${{ steps.restore.outputs.executar }}
           IMUTABILIDADE: ${{ steps.armazenamento.outputs.imutabilidade }}
           RETENCAO_VERSOES: ${{ steps.retencao_pos.outputs.retencao }}
@@ -336,6 +354,7 @@ jobs:
           TIPO: ${{ steps.dump.outputs.tipo }}
           BYTES_TEXTO: ${{ steps.dump.outputs.bytes_texto }}
           LIMITE_PARCIAL_BYTES: "50000000"
+          ENSAIO_PARCIAL: ${{ steps.ensaio_parcial.outcome }}
         run: |
           set -euo pipefail
           SITUACAO="$(node scripts/backup-catalogo.mjs conferir-parciais)"
@@ -343,6 +362,14 @@ jobs:
           PENDENCIA=0
           if ! printf '%s' "$SITUACAO" | jq -e '.semCompleto == 0' >/dev/null; then
             echo "::error::O backup de hoje foi gravado, mas ha parcial sem o completo de que depende."
+            PENDENCIA=1
+          fi
+          if ! printf '%s' "$SITUACAO" | jq -e '.metadadosInvalidos == 0' >/dev/null; then
+            echo "::error::O backup de hoje foi gravado, mas ha copia com metadados incompletos."
+            PENDENCIA=1
+          fi
+          if [ "$ENSAIO_PARCIAL" = "failure" ]; then
+            echo "::error::O backup de hoje foi gravado, mas o ensaio de restore do parcial falhou."
             PENDENCIA=1
           fi
           if [ "$TIPO" = "parcial" ] && [ "$BYTES_TEXTO" -gt "$LIMITE_PARCIAL_BYTES" ]; then

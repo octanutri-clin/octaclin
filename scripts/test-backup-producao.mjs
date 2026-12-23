@@ -242,13 +242,26 @@ assert.doesNotMatch(workflow, /pg_dump/, "O dump passa sempre pelo script ensaia
 for (const chamada of [
   /backup-banco\.sh impressao\b/, /backup-banco\.sh gerar /, /backup-banco\.sh restaurar-parcial /,
   /backup-banco\.sh impressao-restore/, /backup-catalogo\.mjs planejar /, /backup-catalogo\.mjs metadados /,
-  /backup-catalogo\.mjs localizar-parcial/, /backup-catalogo\.mjs conferir-parciais/,
+  /backup-catalogo\.mjs conferir-copias /, /backup-catalogo\.mjs localizar-parcial/, /backup-catalogo\.mjs conferir-parciais/,
 ]) assert.match(workflow, chamada);
 {
   const posicao = (texto) => { const i = workflow.indexOf(texto); assert(i > 0, texto); return i; };
   assert(posicao("Enviar para bucket privado B2") < posicao("Ensaiar restore do parcial"), "O ensaio nunca antecede o envio.");
   assert(posicao("Validar destino de restore") < posicao("Ensaiar restore do parcial"));
   assert(posicao("Ensaiar restore do parcial") < posicao("Baixar, conferir e restaurar objeto"), "O banco dedicado termina com o completo.");
+  const etapa = (nome) => workflow.slice(posicao(`- name: ${nome}`), workflow.indexOf("\n\n", posicao(`- name: ${nome}`)));
+  const ensaio = etapa("Ensaiar restore do parcial");
+  assert.match(ensaio, /continue-on-error: true/, "A falha do parcial nao pode cancelar a prova do completo (R4-749-06).");
+  assert.match(ensaio, /--version-id "\$2"/, "O ensaio usa a versao registrada, e nao a corrente (R4-749-02).");
+  assert.match(ensaio, /-e RESTORE_ROLE_EXPECTED/);
+  assert.equal(workflow.match(/continue-on-error/g).length, 1);
+  assert.match(etapa("Conferir pendencias"), /steps\.ensaio_parcial\.outcome/, "A falha tolerada precisa ser cobrada no fim.");
+  assert.match(etapa("Conferir pendencias"), /metadadosInvalidos == 0/);
+  assert.match(etapa("Planejar tipo"), /LOCK_DIAS: \$\{\{ steps\.armazenamento\.outputs\.object_lock_dias \}\}/);
+  // Todo pg_restore do workflow descarta o diagnostico nativo, que pode conter valores de linha (R4-749-07).
+  for (const nome of ["Validar estrutura e checksum", "Baixar, conferir e restaurar objeto"]) {
+    assert.match(etapa(nome), /pg_restore[\s\S]*>\/dev\/null 2>&1/, nome);
+  }
 }
 assert.match(workflow, /--sse AES256/);
 assert.match(workflow, /if: always\(\)/);
@@ -503,6 +516,17 @@ for (const [nome, respostas, ambiente, esperado, saida] of casos) {
   assert.equal(r.status, esperado, `verificar: ${nome} (stderr: ${r.stderr.trim()})`);
   if (saida) assert.match(r.stdout, new RegExp(saida));
   assert(!r.chamadas.includes("put-bucket-lifecycle-configuration"), `verificar nunca grava: ${nome}`);
+}
+// O prazo do bloqueio alimenta a conta de quanto um parcial pode durar (R4-749-01).
+for (const [resposta, dias] of [
+  [{}, 0],
+  [{ "get-object-lock-configuration": { saida: lock(9) } }, 9],
+  [{ "get-object-lock-configuration": { saida: lock(5, { Mode: "GOVERNANCE" }) } }, 5],
+  [{ "get-object-lock-configuration": { saida: '{"ObjectLockConfiguration":{"ObjectLockEnabled":"Enabled"}}' } }, 0],
+]) {
+  const r = executarRetencao("verificar", basico(resposta));
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.saidas, new RegExp(`^object_lock_dias=${dias}$`, "m"));
 }
 
 for (const acl of [

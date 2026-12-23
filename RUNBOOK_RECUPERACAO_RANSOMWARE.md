@@ -30,7 +30,7 @@ um ponto anterior depende do inventario e da expiracao das versoes. Os objetos
 e os arquivos de checksum usam cifragem AES-256 no B2.
 
 No modo economico, a copia diaria pode ser parcial e precisa do completo indicado
-nos metadados. Preserve os dois arquivos e siga a secao Modo economico de
+nos metadados, na versao registrada. Preserve os dois arquivos e siga a secao Modo economico de
 `RUNBOOK_BACKUP_RESTORE.md`.
 
 ## Estado da imutabilidade

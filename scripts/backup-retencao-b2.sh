@@ -75,9 +75,11 @@ verificar_object_lock() {
   local lock status=0
   lock="$(ler_configuracao get-object-lock-configuration ObjectLockConfigurationNotFoundError GetObjectLockConfiguration)" || status=$?
   IMUTABILIDADE="nao_comprovada"
+  # Prazo maximo do bloqueio padrao: entra na conta de quanto um parcial pode durar.
+  OBJECT_LOCK_DIAS=0
   case "$status" in
     0)
-      IMUTABILIDADE="$(printf '%s' "$lock" | jq -ers --argjson limite "$LIMITE_LOCK_DIAS" '
+      lock="$(printf '%s' "$lock" | jq -ers --argjson limite "$LIMITE_LOCK_DIAS" '
         def campos($permitidos): type == "object" and ((keys_unsorted - $permitidos) | length == 0);
         def prazo_ok:
           type == "number" and . == floor and . > 0 and . <= $limite;
@@ -92,8 +94,11 @@ verificar_object_lock() {
           else .
         end
         | select(configuracao_ok)
-        | if .Rule.DefaultRetention.Mode == "COMPLIANCE" then "object_lock_compliance" else "nao_comprovada" end
+        | (if .Rule.DefaultRetention.Mode == "COMPLIANCE" then "object_lock_compliance" else "nao_comprovada" end)
+          + " \(.Rule.DefaultRetention.Days // 0)"
       ' 2>/dev/null)" || falhar "Object Lock acima do teto de ${TETO_DIAS} dias, ou resposta invalida."
+      IMUTABILIDADE="${lock% *}"
+      OBJECT_LOCK_DIAS="${lock#* }"
       ;;
     2) ;;
     *)
@@ -163,7 +168,9 @@ verificar_lifecycle_anterior() {
 }
 
 registrar_saida() {
-  if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "imutabilidade=$IMUTABILIDADE" >> "$GITHUB_OUTPUT"; fi
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    printf 'imutabilidade=%s\nobject_lock_dias=%s\n' "$IMUTABILIDADE" "$OBJECT_LOCK_DIAS" >> "$GITHUB_OUTPUT"
+  fi
   echo "imutabilidade=$IMUTABILIDADE"
 }
 
