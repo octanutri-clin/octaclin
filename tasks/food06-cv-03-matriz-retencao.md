@@ -131,6 +131,58 @@ recomendação jurídica.
 2. **Dado externo não é removido** (storage, Google). Isso fica na CV-04.
 3. **A conta do portal continua ativa** depois do `DELETED`. Já há uma PR planejada para isso.
 
+## Decisão do proprietário: política de retenção v1 (2026-12-17)
+
+O proprietário respondeu as perguntas jurídicas D11 a D14 com uma política. Ela está registrada em
+[`docs/governance/POLITICA_RETENCAO_DADOS.md`](../docs/governance/POLITICA_RETENCAO_DADOS.md).
+
+Resumo:
+
+- **Prontuário.** Fica preservado integralmente antes dos 20 anos, mesmo que o paciente peça a exclusão da conta.
+  Depois disso fica **elegível** para eliminação controlada e autorizada pelo controlador, com exportação prévia,
+  legal hold e registro da destinação.
+- **Agenda administrativa:** até 12 meses após o fim do relacionamento.
+- **Financeiro:** 6 anos, só com os campos necessários.
+- **Auditoria e tombstone:** 5 anos, com exceções (incidentes: mínimo de 5 anos; acesso pelo Marco Civil: 6 meses;
+  legal hold; auditoria que integra o prontuário).
+- **Backups e logs:** até 30 dias.
+- **Restauração:** precisa reaplicar todas as eliminações.
+
+Na mesma data, o proprietário aceitou D1 a D10 e D15 ("D-01 a D-10 aceito e, D15 aceito"). Cada decisão aceita
+vira PR própria. Nada é apagado antes dessa PR.
+
+| ID | Decisão aceita | Risco da PR |
+| --- | --- | --- |
+| D1 | O cálculo dos 20 anos passa a considerar também condutas, planos alimentares, restrições, gestação e respostas de questionário. É coerente com a política: "último registro **integrante do prontuário**" | R4 |
+| D2 | Apagar o perfil cadastral (`pacientes_perfis`) no `DELETED` | R4 |
+| D3 | Apagar no `DELETED`: prioridades e histórico de acompanhamento, tarefas de acompanhamento, análise de sentimento por IA e cache de reconhecimento de alimento | R4 |
+| D4 | Apagar no `DELETED`: sino interno, envios de material, preferências de compartilhamento de receita, assinaturas push e a cópia (snapshot) da receita enviada | R4 |
+| D5 | Apagar no `DELETED`: medalhas, participação em desafios, consentimentos de conquistas e participação em círculo | R4 |
+| D6 | Mensagens enviadas: apagar o conteúdo cifrado e manter data, canal, situação e destino mascarado | R4 |
+| D7 | Comunidade: apagar posts, comentários e curtidas do paciente; manter as denúncias sem texto e sem autor. Alinhar com o processador de retenção da gamificação | R4 |
+| D8 | Convites e vínculos revogados: manter a linha sem e-mail nem nome. Acompanhantes: apagar os dados pessoais | R4 |
+| D9 | Fila de eventos (`outbox_eventos`): purga por idade, por exemplo 30 dias depois de processado | R4 |
+| D10 | Arquivos no storage: apagar pelo envio durável da CV-04, depois do `DELETED` | R4, dentro da CV-04 |
+| D15 | Gate de CI: tabela nova com `paciente_id` precisa estar nesta matriz | R2 |
+
+O detalhe de cada uma está em "CV-03: decisões pendentes da matriz de retenção (v1)". Esse texto foi entregue ao
+proprietário e não está versionado; o essencial está resumido nesta tabela.
+
+### Diferenças entre a política v1 e o estado atual (fato observado em `origin/main`, 2026-12-17)
+
+Nenhuma das diferenças abaixo foi corrigida nesta PR. Cada uma vira PR própria quando for priorizada. P1 e P2 já têm decisão do proprietário.
+
+| # | Política v1 | Hoje | Natureza |
+| --- | --- | --- | --- |
+| P1 | Base da guarda: Resolução CFN nº 594/2017 e Lei nº 13.787/2018 | `servico-pacientes.ts` grava `legalBasis = 'cfm_guarda_prontuario'` (CFM, não CFN) | **Decidido (2026-12-17): seguir a política.** O rótulo passa a citar CFN 594/2017 e Lei 13.787/2018. PR própria R4: código, migration de dado para as fichas já gravadas e rollback |
+| P2 | Backups até 30 dias | `RUNBOOK_BACKUP_RESTORE.md` e `.github/backblaze-backup-lifecycle.json`: 7 diários, 4 semanais e 3 mensais (regra mensal expira em 93 dias); o workflow `backup-producao.yml` confere esses prazos | **Decidido (2026-12-17): 30 dias, como na política.** PR própria R4: lifecycle, verificação do workflow, teste e runbook. A aplicação no bucket e a retenção do PITR no provedor são feitas pelo proprietário, fora de banda |
+| P3 | O tombstone tem solicitação, datas, executor, fundamento, versão da política e resultado, com identificador pseudonimizado | `tombstones_exclusao_lgpd` tem só `tenant_id`, `tabela`, `registro_id` (UUID real), `motivo` e `excluido_em` | Faltam colunas (migration R4). Tensão: a reaplicação após restore precisa do `registro_id` real para apagar de novo. Pseudonimizá-lo quebra esse procedimento |
+| P4 | Auditoria append-only por 5 anos; logs de acesso por 6 meses | Append-only já existe (migration `1720000001038`). Não há expiração nem separação entre auditoria geral e log de acesso | Purga exige caminho privilegiado fora do runtime |
+| P5 | Prontuário elegível após 20 anos, eliminação autorizada pelo controlador, exportação prévia e legal hold | `DELETED` só pseudonimiza a ficha e apaga as conversas do portal; as famílias clínicas ficam (matriz acima). Não há legal hold nem exportação antes da eliminação | Fluxo novo (R4) |
+| P6 | Agenda: 12 meses. Financeiro: 6 anos, só com campos mínimos | Não existe expiração de agenda nem de financeiro | Fluxo novo (R4) |
+| P7 | O runbook documenta a retenção configurada em cada provedor | Não há essa tabela por provedor | Documento operacional, com evidência de cada provedor |
+| P8 | Exclusão da conta separada da eliminação do prontuário | PR #717 (desativa a conta na eliminação e na retenção) aguarda revisão independente | Coerente com a política |
+
 ## Próximo passo
 
 1. O proprietário e o ATV-2 respondem a coluna "Pergunta", começando pela lacuna 1.

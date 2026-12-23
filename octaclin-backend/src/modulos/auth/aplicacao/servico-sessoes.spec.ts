@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { SessaoUsuarioOrm } from '../infraestrutura/sessao-usuario.orm';
 import { RefreshTokenOrm } from '../infraestrutura/refresh-token.orm';
 import { ServicoSessoes } from './servico-sessoes';
@@ -34,10 +35,13 @@ function criarAmbiente(sessoes: Partial<SessaoUsuarioOrm>[] = []) {
     createQueryBuilder: jest.fn(() => construtorExclusao)
   };
   const repositorioTokens = { update: jest.fn(async () => ({ affected: 2 })) };
+  const repositorioUsuarios = { findOne: jest.fn(async () => ({ id: USUARIO })) };
   const gerenciador = {
-    getRepository: jest.fn((entidade: unknown) =>
-      entidade === SessaoUsuarioOrm ? repositorioSessoes : repositorioTokens
-    )
+    getRepository: jest.fn((entidade: unknown) => {
+      if (entidade === UsuarioOrm) return repositorioUsuarios;
+      if (entidade === SessaoUsuarioOrm) return repositorioSessoes;
+      return repositorioTokens;
+    })
   };
   const executorTenant = {
     executar: jest.fn((_tenantId: string, operacao: (gerenciador: unknown) => Promise<unknown>) => operacao(gerenciador))
@@ -48,6 +52,7 @@ function criarAmbiente(sessoes: Partial<SessaoUsuarioOrm>[] = []) {
     servico: new ServicoSessoes(executorTenant as never, auditoria as never),
     repositorioSessoes,
     repositorioTokens,
+    repositorioUsuarios,
     construtorExclusao,
     auditoria
   };
@@ -151,6 +156,16 @@ describe('ServicoSessoes', () => {
   });
 
   describe('encerramento', () => {
+    it('trava a conta independentemente do estado antes de revogar sessão e refresh', async () => {
+      const { servico, repositorioUsuarios, repositorioSessoes, repositorioTokens } = criarAmbiente([sessao(ID_A)]);
+      await servico.revogar(TENANT, USUARIO, ID_A, 'logout');
+      expect(repositorioUsuarios.findOne).toHaveBeenCalledWith({
+        where: { tenantId: TENANT, id: USUARIO }, select: { id: true }, lock: { mode: 'pessimistic_read' }
+      });
+      expect(repositorioUsuarios.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioSessoes.update.mock.invocationCallOrder[0]);
+      expect(repositorioSessoes.update.mock.invocationCallOrder[0]).toBeLessThan(repositorioTokens.update.mock.invocationCallOrder[0]);
+    });
+
     it('encerra a sessao propria localizada pela referencia', async () => {
       const { servico, repositorioSessoes, repositorioTokens } = criarAmbiente([sessao(ID_A), sessao(ID_B)]);
 
