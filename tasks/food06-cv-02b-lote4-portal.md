@@ -56,10 +56,9 @@ atualizar a página e tentar de novo, o que não resolve.
   a ficha, então não sobra conversa de ficha `DELETED` para listar.
 - **API pública e agendamento público:** delegam a serviços já cobertos na CV-02a e no lote 2.
 
-## Pergunta aberta para o proprietário
+## Decisão do proprietário (2026-12-22)
 
-- **Encerrar conversa em `DELETION_PENDING`:** ficou bloqueado (409), pela regra geral. Encerrar não apaga nem
-  acrescenta conteúdo; se a equipe precisar, é liberado como exceção protetiva.
+- **Encerrar conversa em `DELETION_PENDING`:** continua bloqueado (409), pela regra geral.
 
 ## Achado fora do escopo
 
@@ -88,11 +87,27 @@ atualizar a página e tentar de novo, o que não resolve.
 
 Modalidade: simulações sequenciais pelo agente principal, não independentes, sobre cenários sintéticos.
 
-- **Nutricionista:** o 409 da conversa diz por que a resposta não saiu. Dúvida registrada acima: encerrar a conversa.
+- **Nutricionista:** o 409 da conversa diz por que a resposta não saiu. Encerrar a conversa também
+  dá 409, por decisão do proprietário de 2026-12-22.
 - **Paciente:** o texto do formulário público vinha com o termo interno "ficha em processo de eliminação" (P2,
   corrigido). Sair dos avisos, revogar consentimento e pedir seus dados continuam possíveis. Risco aceito: o botão
   segue visível e a recusa só aparece ao usar; hoje nenhum fluxo põe a ficha em `DELETION_PENDING`.
 
+## Revisão independente de 2026-12-23 (Codex, `76606d08`: reprovado, 3 P2 e 3 P3)
+
+| Achado | Correção |
+| --- | --- |
+| R4-742-01 | Expirar reserva é um `UPDATE` condicional por id, tenant, `pendente` e chave lida. Só a transição efetiva apaga o objeto pendente. |
+| R4-742-02 | A chave da tentativa é gravada em `outbox_eventos` antes da cópia, e publicar encerra essa linha na mesma transação. Cópia recusada sai com exclusão comprovada; se falhar, `ProcessadorCopiasAnexo` repete. Falha de banco no commit não apaga mais a cópia, que pode ter sido publicada. Sem migration. |
+| R4-742-03 | Diário, anexos e acompanhantes provam ficha não eliminada e carteira dentro da própria consulta, antes do limite. Paciente sem ficha acessível segue com 403. |
+| R4-742-04 | Em `DELETION_PENDING`, repetir "desligar" sem nada a reduzir não grava nem audita. Desligar com aparelho ativo ainda revoga. |
+| R4-742-05 | Baixar, confirmar (app e formulário) e excluir respondem "Anexo nao encontrado." também para ficha eliminada; os testes comparam a resposta inteira. |
+| R4-742-06 | Decisão de 2026-12-22 registrada neste plano e na seção de experiência. |
+
+Limites: a conferência só percorre tenants ativos, como os demais processadores. Uma escrita remota que chegue ao
+storage mais de 10 minutos depois da tentativa não é vista por ela.
+
 ## Rollback
 
-Reverter o commit restaura o comportamento anterior. Não há schema nem dado convertido.
+Reverter o commit restaura o comportamento anterior. Não há schema nem dado convertido. Linhas
+`midia.copia.conferir` em aberto ficam sem consumidor: antes de reverter, espere a conferência zerá-las.

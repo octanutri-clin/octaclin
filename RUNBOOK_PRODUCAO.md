@@ -556,6 +556,17 @@ anexos confirmados antes disso continuam com a chave sem `{tentativa}`).
 Sempre gerado no backend; o cliente nunca escolhe bucket nem key. A regra de
 lifecycle continua so no prefixo `pendentes/`.
 
+**Copia nao publicada (R4-742-02):** antes de copiar para `confirmados/`, a
+confirmacao grava uma linha em `outbox_eventos` (`midia.copia.conferir`) com a
+chave da tentativa. Publicar encerra a linha na mesma transacao; recusar apaga
+a copia com HEAD de prova e encerra a linha. O que sobrar (storage fora,
+processo encerrado, resultado incerto) e conferido a cada 5 minutos por
+`ProcessadorCopiasAnexo`, a partir de 10 minutos de idade: chave publicada
+fica, copia sem dono e apagada. Falha vira `falhou`
+(`exclusao_nao_confirmada`), aparece nas falhas de comunicacao da central
+operacional e e repetida a cada hora. O payload contem identificadores: nao o
+copie para fora.
+
 **Download:** exige `status === 'confirmado'` e a mesma cadeia de
 autorizacao por tenant/carteira/paciente da Fase 200, inalterada.
 

@@ -200,6 +200,12 @@ export class ServicoCompartilhamentoReceitas {
       preferencias ??= repo.create({ tenantId, pacienteId: paciente.id });
       // Desligar aviso reduz o tratamento e continua em DELETION_PENDING; ligar um canal é tratamento novo.
       if (CANAIS_EXTERNOS.some((canal) => dados[canal] && !preferencias![`${canal}Ativo`])) exigirFichaAceitaEscrita(paciente.statusCicloVida);
+      // R4-742-04: em DELETION_PENDING só entra redução concreta. Sem canal nem aparelho a desligar, repetir é leitura.
+      if (!fichaAceitaEscrita(paciente.statusCicloVida)
+        && CANAIS_EXTERNOS.every((canal) => dados[canal] === Boolean(preferencias![`${canal}Ativo`]))
+        && (dados.push || !(await gerenciador.getRepository(SubscriptionPushPacienteOrm).findOne({ where: { tenantId, pacienteId: paciente.id, revogadaEm: IsNull() } })))) {
+        return { email: dados.email, whatsapp: dados.whatsapp, push: dados.push };
+      }
       for (const canal of CANAIS_EXTERNOS) {
         const campo = `${canal}Ativo` as 'emailAtivo' | 'whatsappAtivo' | 'pushAtivo';
         const consentido = `${canal}ConsentidoEm` as 'emailConsentidoEm' | 'whatsappConsentidoEm' | 'pushConsentidoEm';
