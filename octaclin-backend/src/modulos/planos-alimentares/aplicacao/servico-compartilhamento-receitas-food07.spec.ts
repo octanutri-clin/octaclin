@@ -340,6 +340,28 @@ describe('CV-02b lote 3 — compartilhamento de receitas respeita o ciclo de vid
       await expect(f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: false, push: true })).resolves.toEqual({ email: false, whatsapp: false, push: true });
       await expect(f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: false, push: false })).resolves.toEqual({ email: false, whatsapp: false, push: false });
     });
+    it('R4-742-04: em DELETION_PENDING, repetir "desligar" sem nada a reduzir é leitura', async () => {
+      const f = await montar('DELETION_PENDING');
+      const desligar = () => f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: false, push: false });
+      await desligar();
+      const depois = JSON.stringify([f.prefs, f.subscriptions.rows, f.repos.get(UserActionLogOrm)!.rows]);
+      const gravar = f.repos.get(PreferenciaCompartilhamentoReceitaOrm)!.save; gravar.mockClear();
+      await expect(desligar()).resolves.toEqual({ email: false, whatsapp: false, push: false });
+      expect(gravar).not.toHaveBeenCalled();
+      expect(JSON.stringify([f.prefs, f.subscriptions.rows, f.repos.get(UserActionLogOrm)!.rows])).toBe(depois);
+    });
+    it('R4-742-04: em DELETION_PENDING, aviso já desligado ainda revoga aparelho ativo; paciente sem preferência não ganha registro', async () => {
+      const f = await montar('DELETION_PENDING');
+      f.prefs.length = 0;
+      const desligar = () => f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: false, push: false });
+      await desligar();
+      expect(f.subscriptions.rows[0]).toMatchObject({ revogadaEm: expect.any(Date) });
+      expect(f.repos.get(UserActionLogOrm)!.rows).toHaveLength(1);
+      f.prefs.length = 0;
+      await desligar();
+      expect(f.prefs).toHaveLength(0);
+      expect(f.repos.get(UserActionLogOrm)!.rows).toHaveLength(1);
+    });
     it('DELETION_PENDING: ler receita continua, sem registrar a primeira leitura', async () => {
       const f = await montar('DELETION_PENDING');
       await expect(f.service.obterConsentimento(T, paciente)).resolves.toMatchObject({ email: true });

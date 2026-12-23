@@ -8,14 +8,16 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { travarConsultaComFicha } from '../../agenda/aplicacao/ficha-da-consulta';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
+import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
+import { ProcessadorCopiasAnexo } from '../../mobile/aplicacao/processador-copias-anexo';
 import { ServicoMobile } from '../../mobile/aplicacao/servico-mobile';
+import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { AcompanhanteOrm } from '../../mobile/infraestrutura/acompanhante.orm';
 import { ArquivoMidiaOrm } from '../../mobile/infraestrutura/arquivo-midia.orm';
 import { LogDiarioRapidoOrm } from '../../mobile/infraestrutura/log-diario-rapido.orm';
 import { ServicoQuestionarios } from '../../questionarios/aplicacao/servico-questionarios';
 import { EnvioQuestionarioOrm } from '../../questionarios/infraestrutura/envio-questionario.orm';
 import { RespostaCheckinOrm } from '../../questionarios/infraestrutura/resposta-checkin.orm';
-import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { TERMO_GESTACAO } from '../dominio/contexto-gestacional';
 import { ConsentimentoGestacaoOrm } from '../infraestrutura/consentimento-gestacao.orm';
 import { ConversaPortalPacienteOrm, MensagemPortalPacienteOrm } from '../infraestrutura/conversa-portal-paciente.orm';
@@ -59,8 +61,9 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     await outra.connect();
     fonte = new DataSource({
       type: 'postgres', ...conexao, username: 'owner', password: 'owner-synthetic', synchronize: true, logging: false,
-      entities: [PacienteOrm, ProfissionalOrm, ArquivoMidiaOrm, EvolucaoFotograficaArquivoOrm, LogDiarioRapidoOrm, AcompanhanteOrm, EnvioQuestionarioOrm,
-        RespostaCheckinOrm, ConversaPortalPacienteOrm, MensagemPortalPacienteOrm, ConsentimentoLgpdOrm, GestacaoPacienteOrm, ConsentimentoGestacaoOrm, AgendaConsultaOrm],
+      entities: [PacienteOrm, ArquivoMidiaOrm, EvolucaoFotograficaArquivoOrm, LogDiarioRapidoOrm, AcompanhanteOrm, EnvioQuestionarioOrm,
+        RespostaCheckinOrm, ConversaPortalPacienteOrm, MensagemPortalPacienteOrm, ConsentimentoLgpdOrm, GestacaoPacienteOrm, ConsentimentoGestacaoOrm, AgendaConsultaOrm,
+        OutboxEventoOrm, ProfissionalOrm],
       extra: { max: 4, statement_timeout: 5000 }
     });
     await fonte.initialize();
@@ -76,6 +79,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
   beforeEach(async () => {
     tenantId = randomUUID();
     objetos = new Set([PENDENTE]);
+    falhaExclusao = false;
     duranteInspecao = duranteAntimalware = duranteExclusao = async () => undefined;
     fichas = {};
     for (const estado of ESTADOS) {
@@ -92,17 +96,25 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
   const estadosDe = (ids: string[]) => ESTADOS.filter((estado) => ids.includes(fichas[estado].id));
   const statusDaFicha = async () => (await fonte.getRepository(PacienteOrm).findOneByOrFail({ id: fichas.ACTIVE.id })).statusCicloVida;
 
-  function mobile(exec: unknown = executor) {
-    const armazenamento = {
+  let falhaExclusao: boolean;
+  const armazenamentoFalso = () => ({
+      bucket: 'bucket-sintetico',
+      criarUploadAssinado: async () => 'https://upload.example/sintetico',
       promoverObjeto: async (_bucket: string, _origem: string, destino: string) => { objetos.add(destino); },
       inspecionarObjeto: async () => {
         await duranteInspecao();
         return { tamanhoBytes: 10, mimeType: 'application/pdf', hashConteudo: 'hash-sintetico', conteudo: Buffer.from('%PDF-1.7') };
       },
       excluirObjeto: async (_bucket: string, chave: string) => { objetos.delete(chave); },
-      excluirObjetoVerificado: async (_bucket: string, chave: string) => { objetos.delete(chave); await duranteExclusao(); }
-    };
-    return new ServicoMobile(exec as ExecutorTenant, criptografia, {} as never, armazenamento as never, {} as never,
+      excluirObjetoVerificado: async (_bucket: string, chave: string) => {
+        if (falhaExclusao) throw new Error('storage indisponivel');
+        objetos.delete(chave);
+        await duranteExclusao();
+      }
+  });
+  function mobile(exec: unknown = executor) {
+    return new ServicoMobile(exec as ExecutorTenant, criptografia, {} as never, armazenamentoFalso() as never,
+      { checarLimite: async () => ({ permitido: true, restante: null }) } as never,
       { garantirConteudoLimpo: () => duranteAntimalware() } as never);
   }
   async function criarAnexo(estado = 'ACTIVE', status = 'pendente') {
@@ -186,6 +198,95 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect([...objetos]).toEqual([gravado.chaveObjeto]);
   });
 
+  it('R4-742-01: reserva vencida confirmada enquanto a expiração esperava a linha continua publicada', async () => {
+    const id = await criarAnexo();
+    await fonte.query("update arquivos_midia set criado_em = now() - interval '25 hours' where id = $1", [id]);
+    objetos.add('confirmados/vencedora');
+    await outra.query('begin');
+    await outra.query("update arquivos_midia set status = 'confirmado', chave_objeto = 'confirmados/vencedora' where id = $1", [id]);
+    const reserva = mobile().solicitarUploadMidia(tenantId, { pacienteId: fichas.ACTIVE.id, tipo: 'documento', mimeType: 'application/pdf', tamanhoBytes: 10 } as never, superAdmin());
+    try {
+      await esperarBloqueio();
+    } finally {
+      await outra.query('commit');
+    }
+    await reserva;
+    expect(await anexoGravado(id)).toMatchObject({ status: 'confirmado', chaveObjeto: 'confirmados/vencedora', excluidoEm: null });
+    expect([...objetos]).toEqual([PENDENTE, 'confirmados/vencedora']);
+  }, 15000);
+
+  it('R4-742-02: cópia que não pôde ser apagada fica registrada e a conferência a remove depois, sem tocar a publicada', async () => {
+    const eventos = fonte.getRepository(OutboxEventoOrm);
+    const processador = new ProcessadorCopiasAnexo({} as never, executor, armazenamentoFalso() as never);
+    const conferir = (minutos: number) => processador.processarTenant(tenantId, new Date(Date.now() + minutos * 60_000));
+    const id = await criarAnexo();
+    duranteAntimalware = async () => { throw new Error('conteudo recusado'); };
+    falhaExclusao = true;
+    await expect(mobile().confirmarUploadMidia(tenantId, id, superAdmin())).rejects.toThrow('conteudo recusado');
+    const orfa = [...objetos].find((chave) => chave.startsWith('confirmados/'))!;
+    expect(await eventos.findOneByOrFail({ tenantId })).toMatchObject({ status: 'pendente', payload: { arquivoId: id, chaveObjeto: orfa } });
+
+    await conferir(1); // cedo demais: a tentativa ainda poderia estar em andamento
+    expect(await eventos.findOneByOrFail({ tenantId })).toMatchObject({ status: 'pendente', tentativas: 0 });
+    await conferir(11); // storage ainda fora: falha visível, sem perder a chave
+    expect(await eventos.findOneByOrFail({ tenantId })).toMatchObject({ status: 'falhou', tentativas: 1, erro: 'exclusao_nao_confirmada' });
+    expect(objetos).toContain(orfa);
+
+    falhaExclusao = false;
+    duranteAntimalware = async () => undefined;
+    const publicado = await criarAnexo();
+    await mobile().confirmarUploadMidia(tenantId, publicado, superAdmin());
+    const { chaveObjeto } = await anexoGravado(publicado);
+    // Mesmo que o encerramento da vencedora se perdesse, a conferência reconhece a chave publicada.
+    await fonte.query("update outbox_eventos set status = 'pendente', processado_em = null where payload->>'chaveObjeto' = $1", [chaveObjeto]);
+    await conferir(80);
+    expect(objetos).not.toContain(orfa);
+    expect(objetos).toContain(chaveObjeto);
+    expect(await eventos.countBy({ tenantId, status: 'processado' })).toBe(2);
+  });
+
+  it('R4-742-02: tentativa parada que a conferência recolheu não publica a chave apagada', async () => {
+    const id = await criarAnexo();
+    const processador = new ProcessadorCopiasAnexo({} as never, executor, armazenamentoFalso() as never);
+    duranteAntimalware = () => processador.processarTenant(tenantId, new Date(Date.now() + 11 * 60_000));
+    await expect(mobile().confirmarUploadMidia(tenantId, id, superAdmin())).rejects.toMatchObject({ status: 409 });
+    expect(await anexoGravado(id)).toMatchObject({ status: 'pendente', chaveObjeto: PENDENTE });
+    expect([...objetos]).toEqual([PENDENTE]);
+  });
+
+  it.each(['DELETED', 'transferida'])('R4-742-03: ficha %s entre a prova do usuário e a busca dos dependentes não vaza na listagem', async (mudanca) => {
+    const profissional = { id: randomUUID(), usuarioId: randomUUID() };
+    await fonte.getRepository(ProfissionalOrm).save({ ...profissional, tenantId, nomeCriptografado: criptografia.criptografar('Profissional sintético') } as never);
+    await fonte.getRepository(PacienteOrm).update({ id: fichas.ACTIVE.id }, { profissionalResponsavelId: profissional.id });
+    await criarAnexo('ACTIVE', 'confirmado');
+    await fonte.getRepository(LogDiarioRapidoOrm).save({ id: randomUUID(), tenantId, pacienteId: fichas.ACTIVE.id, tipo: 'humor', valorCriptografado: criptografia.criptografar('{}'), registradoEm: new Date() } as never);
+    await fonte.getRepository(AcompanhanteOrm).save({ id: randomUUID(), tenantId, pacienteId: fichas.ACTIVE.id, nomeCriptografado: criptografia.criptografar('Pessoa sintética'), pinHash: 'sintetico', ativo: true } as never);
+    const equipe = { ...(superAdmin() as object), papel: 'Professional', usuarioId: profissional.usuarioId } as never;
+    const dependentes: unknown[] = [ArquivoMidiaOrm, LogDiarioRapidoOrm, AcompanhanteOrm];
+    // Muda a ficha imediatamente antes da busca dos dependentes, depois de qualquer consulta à ficha.
+    const comMudanca = { executar: (tenant: string, operacao: (gerenciador: unknown) => Promise<unknown>) => executor.executar(tenant, (gerenciador) => operacao({
+      query: gerenciador.query.bind(gerenciador),
+      getRepository: (entidade: never) => {
+        const repositorio = gerenciador.getRepository(entidade) as unknown as { find: (opcoes: unknown) => Promise<unknown[]> };
+        if (!dependentes.includes(entidade)) return repositorio;
+        return { find: async (opcoes: unknown) => {
+          await outra.query(mudanca === 'DELETED' ? "update pacientes set status_ciclo_vida = 'DELETED' where id = $1"
+            : 'update pacientes set profissional_responsavel_id = gen_random_uuid() where id = $1', [fichas.ACTIVE.id]);
+          return repositorio.find(opcoes);
+        } };
+      }
+    })) };
+    const papeis = mudanca === 'DELETED' ? [equipe, superAdmin(), paciente('ACTIVE')] : [equipe];
+    for (const usuario of papeis) {
+      for (const listar of [(s: ServicoMobile) => s.listarDiarioRapido(tenantId, usuario), (s: ServicoMobile) => s.listarAcompanhantes(tenantId, usuario),
+        (s: ServicoMobile) => s.listarArquivosMidia(tenantId, usuario), (s: ServicoMobile) => s.listarArquivosMidia(tenantId, usuario, fichas.ACTIVE.id)]) {
+        await fonte.getRepository(PacienteOrm).update({ id: fichas.ACTIVE.id }, { statusCicloVida: 'ACTIVE', profissionalResponsavelId: profissional.id });
+        await expect(listar(mobile())).resolves.toHaveLength(1);
+        await expect(listar(mobile(comMudanca))).resolves.toEqual([]);
+      }
+    }
+  }, 20000);
+
   it('consulta (backlog do lote 2): cancelar espera a eliminação travando a ficha antes da consulta e recusa', async () => {
     const consultaId = randomUUID();
     await fonte.getRepository(AgendaConsultaOrm).save({ id: consultaId, tenantId, pacienteId: fichas.ACTIVE.id, titulo: 'Consulta sintética', status: 'agendada',
@@ -256,6 +357,45 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       await expect(servico().obterConversaEquipe(tenantId, como(anterior), conversa)).rejects.toMatchObject({ status: 404 });
       await expect(servico().obterConversaEquipe(tenantId, como(atual), conversa)).resolves.toMatchObject({ profissionalResponsavelId: atual.id });
       await expect(servico().responderEquipe(tenantId, como(atual), conversa, 'Resposta sintética')).resolves.toMatchObject({ status: 'aguardando_paciente' });
+    });
+
+    /** Troca a ficha para o novo responsável, e o paciente escreve, imediatamente antes da busca indicada. */
+    const servicoComTrocaAntesDe = (alvo: unknown) => {
+      let trocada = false;
+      return new ServicoConversaPortalPaciente({ executar: (tenant: string, operacao: (gerenciador: unknown) => Promise<unknown>, isolamento?: 'REPEATABLE READ') =>
+        executor.executar(tenant, (gerenciador) => operacao({
+          query: gerenciador.query.bind(gerenciador),
+          getRepository: (entidade: never) => {
+            const repositorio = gerenciador.getRepository(entidade) as unknown as Record<'find' | 'findOne', (opcoes: unknown) => Promise<unknown>>;
+            const comTroca = (metodo: 'find' | 'findOne') => async (opcoes: unknown) => {
+              if (entidade === alvo && !trocada) {
+                trocada = true;
+                await outra.query('begin');
+                await outra.query('update pacientes set profissional_responsavel_id = $2 where id = $1', [fichas.ACTIVE.id, atual.id]);
+                await outra.query("update conversas_portal_paciente set status = 'aguardando_clinica', profissional_responsavel_id = $2 where id = $1", [conversa, atual.id]);
+                await outra.query(`insert into mensagens_portal_paciente (id, tenant_id, conversa_id, autor_usuario_id, autor_tipo, conteudo_criptografado, criado_em)
+                  values (gen_random_uuid(), $1, $2, $3, 'paciente', $4, now())`, [tenantId, conversa, fichas.ACTIVE.usuarioId, criptografia.criptografar('Mensagem ao novo responsável')]);
+                await outra.query('commit');
+              }
+              return repositorio[metodo](opcoes);
+            };
+            return { find: comTroca('find'), findOne: comTroca('findOne') };
+          }
+        }), isolamento) } as never, criptografia);
+    };
+
+    it('R4-745-01: o detalhe é de um instante só; mensagem escrita ao novo responsável não chega ao anterior', async () => {
+      await fonte.getRepository(MensagemPortalPacienteOrm).save({ id: randomUUID(), tenantId, conversaId: conversa, autorUsuarioId: fichas.ACTIVE.usuarioId, autorTipo: 'paciente',
+        conteudoCriptografado: criptografia.criptografar('Mensagem antiga'), criadoEm: new Date(Date.now() - 60_000) } as never);
+      const detalhe = await servicoComTrocaAntesDe(MensagemPortalPacienteOrm).obterConversaEquipe(tenantId, como(anterior), conversa);
+      expect(detalhe).toMatchObject({ profissionalResponsavelId: anterior.id, mensagens: [{ texto: 'Mensagem antiga' }] });
+      await expect(servico().obterConversaEquipe(tenantId, como(anterior), conversa)).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('R4-745-01: a fila não mistura a carteira de antes com a ficha de depois da troca', async () => {
+      const { itens } = await servicoComTrocaAntesDe(PacienteOrm).listarFila(tenantId, como(anterior), false, 0, 'todas');
+      expect(itens).toMatchObject([{ id: conversa, profissionalResponsavelId: anterior.id }]);
+      await expect(fila(anterior)).resolves.toEqual([]);
     });
 
     it('resposta do anterior que disputa com a troca espera e é recusada', async () => {
