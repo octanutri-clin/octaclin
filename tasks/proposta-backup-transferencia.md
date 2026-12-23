@@ -1,6 +1,6 @@
 # Proposta: backup diário sem repetir o catálogo de alimentos
 
-- Situação: **proposta, aguarda decisão do proprietário**. Nenhum código ou backup mudou.
+- Situação: **opção A aceita pelo proprietário em 2026-12-23**. Implementação na #749, sobre a #724, desligada por padrão. Alertas: #748.
 - Data: 2026-12-23. Risco: **R4** (backup e restore de produção). Implementar sobre a #724, que altera os mesmos arquivos.
 
 ## Causa do desligamento
@@ -45,7 +45,7 @@ mesmo padrão.
 ## Desenho da opção A
 
 1. Antes do dump, calcular no servidor a impressão do catálogo: contagem e hash dos `hash_registro`. Transfere poucos bytes.
-2. Fazer dump **completo** no domingo, no dia 1º, em execução manual com restore ou se a impressão diferir da do último completo.
+2. Fazer dump **completo**, com cópia em `weekly/`, no domingo, no dia 1º, em execução manual com restore ou se a impressão diferir da do último completo.
    Sem completo válido e verificado no B2, também fazer completo.
 3. Nos demais dias, `pg_dump --exclude-table-data=public.alimentos_composicao`.
 4. Todo objeto leva nos metadados o tipo, a impressão do catálogo e, no parcial, a chave e o SHA-256 do completo de que depende.
