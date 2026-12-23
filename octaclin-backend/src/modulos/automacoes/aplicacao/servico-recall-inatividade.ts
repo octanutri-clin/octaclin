@@ -20,7 +20,7 @@ import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensag
 import { EVENTO_RETORNO, INTERVALO_CONTATO_RETORNO_DIAS } from '../../comunicacoes/dominio/politica-retorno';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
 import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
-import { estadoFichaAceitaEscrita } from '../../pacientes/aplicacao/ficha-em-worker';
+import { estadoFichaAceitaEscrita, travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ExecucaoRegraOrm } from '../infraestrutura/execucao-regra.orm';
 import { RegraAutomacaoOrm } from '../infraestrutura/regra-automacao.orm';
@@ -404,6 +404,8 @@ export class ServicoRecallInatividade {
     configuracao: ConfiguracaoRecallInatividade
   ) {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      // R4-741-01: a ficha pode ter entrado em eliminação depois do envio, que roda em outra transação.
+      if (!(await travarFichaEmWorker(gerenciador, tenantId, candidato.pacienteId))) return;
       const repositorio = gerenciador.getRepository(ExecucaoRegraOrm);
       await repositorio.save(
         repositorio.create({

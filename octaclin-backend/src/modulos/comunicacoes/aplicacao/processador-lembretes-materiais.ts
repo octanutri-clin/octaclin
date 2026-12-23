@@ -5,7 +5,7 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { EnvioMaterialPacienteOrm } from '../../materiais/infraestrutura/envio-material-paciente.orm';
-import { pacienteComFichaAceitaEscrita } from '../../pacientes/aplicacao/ficha-em-worker';
+import { pacienteComFichaAceitaEscrita, travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { INTERVALO_LEMBRETE_MATERIAL_MS } from '../../materiais/dominio/lembrete-material';
 
 const LIMITE_ENVIO_POR_TENANT = 100;
@@ -27,36 +27,38 @@ export class ProcessadorLembretesMateriais {
       this.logger,
       'Lembretes de materiais',
       async (tenantId) => {
-        await this.executorTenant.executar(tenantId, async (gerenciador) => {
-          const repositorioEnvios = gerenciador.getRepository(EnvioMaterialPacienteOrm);
-          const envios = await repositorioEnvios.find({
-            where: {
-              tenantId,
-              status: 'enviado',
-              // CV-04 fatia 2. Aqui só nasce o evento com o id do envio; quem grava o aviso trava e relê a ficha.
-              pacienteId: pacienteComFichaAceitaEscrita(tenantId),
-              visualizadoEm: IsNull(),
-              proximoLembreteEm: LessThanOrEqual(agora)
-            },
+        const vencidos = () => ({ tenantId, status: 'enviado' as const, visualizadoEm: IsNull(), proximoLembreteEm: LessThanOrEqual(agora) });
+        const candidatos = await this.executorTenant.executar(tenantId, (gerenciador) =>
+          gerenciador.getRepository(EnvioMaterialPacienteOrm).find({
+            select: { id: true, pacienteId: true },
+            where: { ...vencidos(), pacienteId: pacienteComFichaAceitaEscrita(tenantId) },
             order: { proximoLembreteEm: 'ASC' },
-            take: LIMITE_ENVIO_POR_TENANT,
-            lock: { mode: 'pessimistic_write', onLocked: 'skip_locked' }
-          });
-          const repositorioOutbox = gerenciador.getRepository(OutboxEventoOrm);
-
-          for (const envio of envios) {
-            if (!envio.proximoLembreteEm) continue;
+            take: LIMITE_ENVIO_POR_TENANT
+          })
+        );
+        // R4-741-02: ficha antes do envio, uma transação curta por candidato. A busca acima não reserva nada: ficha e
+        // envio são relidos sob lock na mesma transação que adia o prazo e grava a saída.
+        for (const { id, pacienteId } of candidatos) {
+          await this.executorTenant.executar(tenantId, async (gerenciador) => {
+            if (!(await travarFichaEmWorker(gerenciador, tenantId, pacienteId))) return;
+            const repositorioEnvios = gerenciador.getRepository(EnvioMaterialPacienteOrm);
+            const envio = await repositorioEnvios.findOne({
+              where: { ...vencidos(), id, pacienteId },
+              lock: { mode: 'pessimistic_write', onLocked: 'skip_locked' }
+            });
+            if (!envio?.proximoLembreteEm) return;
             const chaveIdempotencia = `material-nao-visualizado:${envio.id}:${envio.proximoLembreteEm.getTime()}`;
             envio.proximoLembreteEm = new Date(agora.getTime() + INTERVALO_LEMBRETE_MATERIAL_MS);
             await repositorioEnvios.save(envio);
+            const repositorioOutbox = gerenciador.getRepository(OutboxEventoOrm);
             await repositorioOutbox.save(repositorioOutbox.create({
               tenantId,
               tipo: 'material.nao_visualizado.lembrete',
               status: 'pendente',
               payload: { envioId: envio.id, chaveIdempotencia }
             }));
-          }
-        });
+          });
+        }
       },
       { timeoutMs: 25_000 }
     );

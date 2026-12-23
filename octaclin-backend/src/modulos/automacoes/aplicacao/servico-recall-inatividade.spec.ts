@@ -379,3 +379,33 @@ describe('CV-04 fatia 2: recall respeita o ciclo de vida da ficha', () => {
     expect(where.statusCicloVida.value).toEqual(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD']);
   });
 });
+
+describe('R4-741-01: a execução do recall relê a ficha na transação que grava', () => {
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO'])('ficha %s depois do envio: não grava execução', async (estado) => {
+    const { servico, comunicacoes, repositorioPacientes, execucoesSalvas } = criarServico({
+      ultimasConsultas: [{ pacienteId: 'paciente-1', ultimaEm: diasAtras(120) }]
+    });
+    repositorioPacientes.findOne
+      .mockImplementationOnce(async () => paciente())
+      .mockImplementationOnce(async () => paciente({ statusCicloVida: estado }));
+    await servico.processarRecalls('tenant-1', AGORA);
+    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
+    expect(repositorioPacientes.findOne).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { id: 'paciente-1', tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_read' }
+    }));
+    expect(execucoesSalvas).toHaveLength(0);
+  });
+
+  it('resultado ignorado ou com falha também não grava para ficha bloqueada', async () => {
+    for (const dados of [{ canais: [] }, { falharEnvio: true }]) {
+      const { servico, repositorioPacientes, execucoesSalvas } = criarServico({
+        ...dados, ultimasConsultas: [{ pacienteId: 'paciente-1', ultimaEm: diasAtras(120) }]
+      });
+      repositorioPacientes.findOne
+        .mockImplementationOnce(async () => paciente())
+        .mockImplementationOnce(async () => paciente({ statusCicloVida: 'DELETION_PENDING' }));
+      await servico.processarRecalls('tenant-1', AGORA);
+      expect(execucoesSalvas).toHaveLength(0);
+    }
+  });
+});

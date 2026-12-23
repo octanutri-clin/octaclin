@@ -20,6 +20,8 @@ import { proximaJanelaPermitida } from '../dominio/calendario-followups';
 import { normalizarLinkTeleconsulta, normalizarModalidadeConsulta } from '../dominio/teleconsulta';
 
 const EVENTO_FOLLOWUP = 'agenda.consulta.followup';
+const VALIDADE_REIVINDICACAO_MS = 5 * 60_000;
+const SQL_OCORRENCIA_DE_FICHA_ACEITA = `exists (select 1 from agenda_consultas consulta_ficha where consulta_ficha.tenant_id = :tenantId and consulta_ficha.id = ocorrencia.consulta_id and ${sqlFichaAceitaEscrita('consulta_ficha.paciente_id')})`;
 
 @Injectable()
 export class ProcessadorFollowupsAgenda {
@@ -63,13 +65,38 @@ export class ProcessadorFollowupsAgenda {
     }, { timeoutMs: 25_000 });
   }
 
+  /**
+   * R4-741-04: a reivindicação só recupera ocorrência de ficha aceita. Uma reivindicação vencida de ficha bloqueada
+   * ficaria em `processando` para sempre; aqui ela é encerrada, sem criar entrega. Se a mensagem chegou a nascer antes
+   * da interrupção, a ocorrência passa a apontar para ela e a última milha cancela o envio.
+   */
+  private async encerrarReivindicacoesDeFichaBloqueada(tenantId: string, agora: Date): Promise<void> {
+    await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const repo = gerenciador.getRepository(OcorrenciaFollowupAgendaOrm);
+      const presas = await repo.createQueryBuilder('ocorrencia')
+        .where("ocorrencia.tenant_id = :tenantId and ocorrencia.status = 'processando' and ocorrencia.reivindicado_em < :limite", { tenantId, limite: new Date(agora.getTime() - VALIDADE_REIVINDICACAO_MS) })
+        .andWhere(`not ${SQL_OCORRENCIA_DE_FICHA_ACEITA}`)
+        .orderBy('ocorrencia.reivindicado_em', 'ASC').take(30)
+        .setLock('pessimistic_write').setOnLocked('skip_locked').getMany();
+      for (const item of presas) {
+        const mensagem = await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({ where: { tenantId, chaveIdempotencia: item.chaveIdempotencia } });
+        const emCurso = mensagem && { enviado: 'enviada' as const, pendente: 'enfileirada' as const, processando: 'enfileirada' as const }[mensagem.status as string];
+        await repo.update({ id: item.id, tenantId, status: 'processando' }, {
+          ...(emCurso ? { status: emCurso } : { status: 'suprimida' as const, motivo: 'ficha_indisponivel' }),
+          ...(mensagem ? { mensagemId: mensagem.id } : {})
+        });
+      }
+    });
+  }
+
   async processarTenant(tenantId: string, agora = new Date()): Promise<void> {
+    await this.encerrarReivindicacoesDeFichaBloqueada(tenantId, agora);
     const ids = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repo = gerenciador.getRepository(OcorrenciaFollowupAgendaOrm);
       const encontrados = await repo.createQueryBuilder('ocorrencia')
         .where('ocorrencia.tenant_id = :tenantId and ocorrencia.disponivel_em <= :agora', { tenantId, agora })
-        .andWhere(new Brackets((consulta) => consulta.where("ocorrencia.status = 'pendente'").orWhere("ocorrencia.status = 'processando' and ocorrencia.reivindicado_em < :limite", { limite: new Date(agora.getTime() - 5 * 60000) })))
-        .andWhere(`exists (select 1 from agenda_consultas consulta_ficha where consulta_ficha.tenant_id = :tenantId and consulta_ficha.id = ocorrencia.consulta_id and ${sqlFichaAceitaEscrita('consulta_ficha.paciente_id')})`)
+        .andWhere(new Brackets((consulta) => consulta.where("ocorrencia.status = 'pendente'").orWhere("ocorrencia.status = 'processando' and ocorrencia.reivindicado_em < :limite", { limite: new Date(agora.getTime() - VALIDADE_REIVINDICACAO_MS) })))
+        .andWhere(SQL_OCORRENCIA_DE_FICHA_ACEITA)
         .orderBy('ocorrencia.disponivel_em', 'ASC').take(30)
         .setLock('pessimistic_write').setOnLocked('skip_locked').getMany();
       for (const item of encontrados) await repo.update({ id: item.id, tenantId }, { status: 'processando', reivindicadoEm: agora });

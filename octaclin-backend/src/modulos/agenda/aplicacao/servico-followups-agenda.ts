@@ -162,25 +162,31 @@ export class ServicoFollowupsAgenda {
 
   /** Cursor implicito pelo par (politica_id, versao) da consulta. Lote finito por tenant. */
   async reconciliarPendentes(tenantId: string, limite = 50): Promise<number> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const candidatas = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const padrao = await gerenciador.getRepository(PoliticaFollowupAgendaOrm).findOne({ where: { tenantId, consultaId: IsNull() } });
-      if (!padrao) return 0;
-      const consultas = await gerenciador.getRepository(AgendaConsultaOrm).createQueryBuilder('consulta')
+      if (!padrao) return [];
+      return gerenciador.getRepository(AgendaConsultaOrm).createQueryBuilder('consulta')
         .leftJoin(PoliticaFollowupAgendaOrm, 'excecao', 'excecao.tenant_id = consulta.tenant_id and excecao.consulta_id = consulta.id')
         .where('consulta.tenant_id = :tenantId and consulta.status in (:...status) and consulta.inicio_em > now()', { tenantId, status: ['agendada', 'reagendada'] })
         .andWhere('(consulta.followup_politica_id is distinct from coalesce(excecao.id, :padraoId) or consulta.followup_versao is distinct from coalesce(excecao.versao, :padraoVersao))', { padraoId: padrao.id, padraoVersao: padrao.versao })
         .andWhere(sqlFichaAceitaEscrita('consulta.paciente_id'))
         .orderBy('consulta.inicio_em', 'ASC').take(limite).getMany();
-      // CV-04 fatia 2: ficha antes da consulta e fichas em ordem crescente, a mesma ordem das outras escritas da agenda.
-      const ordenadas = [...consultas].sort((a, b) => (a.pacienteId < b.pacienteId ? -1 : a.pacienteId > b.pacienteId ? 1 : 0));
-      let reconciliadas = 0;
-      for (const consulta of ordenadas) {
-        if (!(await travarFichaEmWorker(gerenciador, tenantId, consulta.pacienteId))) continue;
-        await this.reconciliarConsultaNaTransacao(gerenciador, tenantId, consulta);
-        reconciliadas += 1;
-      }
-      return reconciliadas;
     });
+    let reconciliadas = 0;
+    // R4-741-03: ficha, consulta e só então ocorrências, a mesma ordem da rota de exceção. Uma transação por consulta,
+    // para não segurar várias consultas ao mesmo tempo. A busca acima não vale como prova: tudo é relido sob lock.
+    for (const { id, pacienteId } of candidatas) {
+      reconciliadas += await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        if (!(await travarFichaEmWorker(gerenciador, tenantId, pacienteId))) return 0;
+        const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+          where: { id, tenantId, pacienteId }, lock: { mode: 'pessimistic_write' }
+        });
+        if (!consulta || !['agendada', 'reagendada'].includes(consulta.status) || consulta.inicioEm <= new Date()) return 0;
+        await this.reconciliarConsultaNaTransacao(gerenciador, tenantId, consulta);
+        return 1;
+      });
+    }
+    return reconciliadas;
   }
 
   private validarPolitica(dados: SalvarPoliticaFollowup): EtapaFollowup[] {

@@ -212,6 +212,115 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect(disputa).toMatchObject({ code: '55P03' });
   }, 15000);
 
+  it('R4-741-02: eliminação confirmada durante o agendamento do material não deixa evento nem adia o lembrete', async () => {
+    const envioId = randomUUID();
+    const vencimento = new Date(Date.now() - 1000);
+    await fonte.getRepository(EnvioMaterialPacienteOrm).save({ id: envioId, tenantId, pacienteId: fichas.ACTIVE, materialId: randomUUID(),
+      status: 'enviado', proximoLembreteEm: vencimento, enviadoPorUsuarioId: randomUUID() } as never);
+    await outra.query('begin');
+    await outra.query("update pacientes set status_ciclo_vida = 'DELETED' where id = $1", [fichas.ACTIVE]);
+    const rodada = new ProcessadorLembretesMateriais({} as never, executor).agendarPendentes();
+    try {
+      await esperarBloqueio();
+      // O worker espera a ficha sem segurar o envio: quem tem a ficha ainda consegue mexer no envio.
+      await outra.query('select id from envios_material_paciente where id = $1 for update nowait', [envioId]);
+    } finally {
+      await outra.query('commit');
+      await rodada;
+    }
+    expect(await fonte.getRepository(OutboxEventoOrm).count({ where: { tenantId } })).toBe(0);
+    expect((await fonte.getRepository(EnvioMaterialPacienteOrm).findOneByOrFail({ id: envioId })).proximoLembreteEm).toEqual(vencimento);
+  }, 15000);
+
+  it('R4-741-02: material visto enquanto o worker esperava a ficha não gera lembrete', async () => {
+    const envioId = randomUUID();
+    await fonte.getRepository(EnvioMaterialPacienteOrm).save({ id: envioId, tenantId, pacienteId: fichas.ACTIVE, materialId: randomUUID(),
+      status: 'enviado', proximoLembreteEm: new Date(Date.now() - 1000), enviadoPorUsuarioId: randomUUID() } as never);
+    await outra.query('begin');
+    await outra.query('select id from pacientes where id = $1 for update', [fichas.ACTIVE]);
+    const rodada = new ProcessadorLembretesMateriais({} as never, executor).agendarPendentes();
+    try {
+      await esperarBloqueio();
+      await outra.query('update envios_material_paciente set visualizado_em = now() where id = $1', [envioId]);
+    } finally {
+      await outra.query('commit');
+      await rodada;
+    }
+    expect(await fonte.getRepository(OutboxEventoOrm).count({ where: { tenantId } })).toBe(0);
+  }, 15000);
+
+  async function followupReconciliado() {
+    const consultas = await criarConsultas({ status: 'agendada', inicioEm: new Date(Date.now() + 5 * DIA), fimEm: new Date(Date.now() + 5 * DIA + 3600_000) });
+    await fonte.getRepository(PoliticaFollowupAgendaOrm).save({ id: randomUUID(), tenantId, consultaId: null, ativo: true, versao: 1,
+      etapas: [{ unidade: 'hora', valor: 24, condicao: 'sempre' }] } as never);
+    const servico = new ServicoFollowupsAgenda(executor, criptografia);
+    await servico.reconciliarPendentes(tenantId);
+    return { consultas, servico, repo: fonte.getRepository(OcorrenciaFollowupAgendaOrm) };
+  }
+
+  it('R4-741-03: quem já tem a consulta altera a ocorrência sem deadlock com a reconciliação', async () => {
+    const { consultas, servico, repo } = await followupReconciliado();
+    await fonte.getRepository(PoliticaFollowupAgendaOrm).update({ tenantId }, { versao: 2 });
+    await outra.query('begin');
+    await outra.query('select id from pacientes where id = $1 for share', [fichas.ACTIVE]);
+    await outra.query('select id from agenda_consultas where id = $1 for update', [consultas.ACTIVE]);
+    const rodada = servico.reconciliarPendentes(tenantId).then(() => undefined, (erro) => erro);
+    let conflito: unknown;
+    try {
+      await esperarBloqueio();
+      conflito = await outra.query('update ocorrencias_followup_agenda set politica_versao = 2 where consulta_id = $1', [consultas.ACTIVE]).then(() => undefined, (erro) => erro);
+    } finally {
+      await outra.query(conflito ? 'rollback' : 'commit');
+    }
+    expect([conflito, await rodada]).toEqual([undefined, undefined]);
+    expect((await repo.findOneByOrFail({ tenantId, consultaId: consultas.ACTIVE })).politicaVersao).toBe(2);
+  }, 15000);
+
+  it('R4-741-03: consulta remarcada enquanto o worker esperava é reconciliada pelo horário novo', async () => {
+    const consultas = await criarConsultas({ status: 'agendada', inicioEm: new Date(Date.now() + 5 * DIA), fimEm: new Date(Date.now() + 5 * DIA + 3600_000) });
+    await fonte.getRepository(PoliticaFollowupAgendaOrm).save({ id: randomUUID(), tenantId, consultaId: null, ativo: true, versao: 1,
+      etapas: [{ unidade: 'hora', valor: 24, condicao: 'sempre' }] } as never);
+    const novoInicio = new Date(Date.now() + 9 * DIA);
+    await outra.query('begin');
+    await outra.query('update agenda_consultas set inicio_em = $2 where id = $1', [consultas.ACTIVE, novoInicio]);
+    await outra.query("update agenda_consultas set status = 'cancelada' where id = $1", [consultas.ARCHIVED]);
+    const rodada = new ServicoFollowupsAgenda(executor, criptografia).reconciliarPendentes(tenantId);
+    try {
+      await esperarBloqueio();
+    } finally {
+      await outra.query('commit');
+    }
+    await expect(rodada).resolves.toBe(2);
+    const ocorrencias = await fonte.getRepository(OcorrenciaFollowupAgendaOrm).find({ where: { tenantId } });
+    expect(ocorrencias.find((item) => item.consultaId === consultas.ACTIVE)?.inicioConsultaEm).toEqual(novoInicio);
+    expect(estadosPorConsulta(consultas, ocorrencias.map((item) => item.consultaId))).toEqual(['ACTIVE', 'RETENTION_HELD']);
+  }, 15000);
+
+  it('R4-741-04: reivindicação vencida de ficha bloqueada sai de "processando" sem criar entrega', async () => {
+    const { consultas, repo } = await followupReconciliado();
+    const modelo = await repo.findOneByOrFail({ tenantId, consultaId: consultas.ACTIVE });
+    await repo.delete({ tenantId });
+    const agora = new Date();
+    const vencida = new Date(agora.getTime() - 6 * 60_000);
+    const criar = (consultaId: string, chave: string, reivindicadoEm: Date) => repo.save({ ...modelo, id: randomUUID(), consultaId,
+      chaveIdempotencia: chave, status: 'processando' as const, reivindicadoEm, disponivelEm: vencida });
+    const pendente = await criar(consultas.DELETION_PENDING, 'presa:pendente', vencida);
+    const eliminada = await criar(consultas.DELETED, 'presa:eliminada', vencida);
+    const comMensagem = await criar(consultas.DELETION_PENDING, 'presa:mensagem', vencida);
+    const recente = await criar(consultas.DELETION_PENDING, 'recente', agora);
+    const mensagemId = randomUUID();
+    await fonte.getRepository(MensagemNotificacaoOrm).save({ id: mensagemId, tenantId, pacienteId: fichas.DELETION_PENDING, canalId, templateId,
+      status: 'pendente', chaveIdempotencia: 'presa:mensagem', payload: {} } as never);
+    const processador = new ProcessadorFollowupsAgenda({} as never, executor, new ServicoFollowupsAgenda(executor, criptografia), comunicacoes(), criptografia);
+    await processador.processarTenant(tenantId, agora);
+    const ler = (id: string) => repo.findOneByOrFail({ id });
+    for (const { id } of [pendente, eliminada]) await expect(ler(id)).resolves.toMatchObject({ status: 'suprimida', motivo: 'ficha_indisponivel', mensagemId: null });
+    // A mensagem já existia: a ocorrência aponta para ela, e a última milha cancela o envio.
+    await expect(ler(comMensagem.id)).resolves.toMatchObject({ status: 'enfileirada', mensagemId });
+    await expect(ler(recente.id)).resolves.toMatchObject({ status: 'processando' });
+    expect(await fonte.getRepository(MensagemNotificacaoOrm).count({ where: { tenantId } })).toBe(1);
+  }, 15000);
+
   /** Só segue quando o banco mostra uma sessão esperando a conexão que segura a ficha. */
   async function esperarBloqueio() {
     const { rows: [{ pid }] } = await outra.query('select pg_backend_pid() as pid');

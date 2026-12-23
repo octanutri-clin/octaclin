@@ -48,7 +48,6 @@ idempotência já usada devolve a mensagem existente sem ler a ficha.
 
 Corrige a tabela do plano, que listava estes pontos como abertos:
 
-- `questionarios`, `processarAgendamentosVencidos`: `autorizarContextoAgendamento` já trava a ficha e recusa a bloqueada.
 - `processador-email-resumos`: envia só contagens; não lê nem grava ficha.
 - `processador-outbox-gatilhos-automacao`: publica ids opacos. Quem age (`despachante`) está protegido.
 - `processador-automacoes`: atualiza só o estado da própria execução.
@@ -56,10 +55,23 @@ Corrige a tabela do plano, que listava estes pontos como abertos:
 ## Ordem de locks
 
 - Ficha antes da consulta, da ocorrência e da mensagem. Fichas em ordem crescente quando há mais de uma na transação.
-- O agendador de materiais **não** trava a ficha: ele já segura o envio, e inverter a ordem abriria espaço para
-  deadlock. Ali só nasce um evento com o id do envio; quem grava o aviso trava e relê.
+- O agendador de materiais trava a ficha e depois o envio, em uma transação curta por candidato (R4-741-02).
+- A reconciliação de follow-up trava ficha, consulta e só então ocorrências, em uma transação por consulta (R4-741-03).
 - O follow-up trava a ocorrência ao reivindicar e faz commit antes de ler a ficha.
 - Quem finaliza um questionário já atualiza a ficha na mesma transação antes do gatilho; não há ordem nova.
+
+## Revisão independente de 2026-12-23 (Codex, `96a84454`: reprovado, 3 P2 e 2 P3)
+
+| Achado | Correção |
+| --- | --- |
+| R4-741-01 | A execução do recall relê a ficha em `FOR SHARE` na transação que grava; bloqueada não grava, seja qual for o resultado. |
+| R4-741-02 | Lembrete de material: ficha antes do envio; envio e elegibilidade relidos na transação que adia o prazo e grava a saída. |
+| R4-741-03 | Reconciliação: ficha, consulta, ocorrências. O deadlock foi reproduzido em PostgreSQL antes da correção. |
+| R4-741-04 | Reivindicação vencida (5 min) de ficha bloqueada é encerrada em lote de 30, sem criar entrega. Se a mensagem já existia, a ocorrência aponta para ela e a última milha cancela o envio. |
+| R4-741-05 | Agendamentos de questionário: ficha bloqueada sai antes do limite de 100, e o bloqueio da ficha não invalida a autorização. |
+
+Efeito aceito da R4-741-01: se a eliminação começar entre o envio e o registro, o recall enviado fica sem execução. Se
+ela for desfeita, o teto de frequência não enxerga esse contato.
 
 ## Limites
 

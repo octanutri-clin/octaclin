@@ -1,20 +1,28 @@
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
 import { EnvioMaterialPacienteOrm } from '../../materiais/infraestrutura/envio-material-paciente.orm';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProcessadorLembretesMateriais } from './processador-lembretes-materiais';
 
 describe('ProcessadorLembretesMateriais', () => {
   it('agenda apenas vencimentos do tenant e move a próxima ocorrência para 72h sem catch-up', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-10-04T12:00:00.000Z'));
+    const fichas = { findOne: jest.fn(async (_opcoes: unknown) => ({ id: 'paciente-1', statusCicloVida: 'ACTIVE' })) };
     const envio = {
-      id: 'envio-1', tenantId: 'tenant-1', status: 'enviado', visualizadoEm: undefined,
+      id: 'envio-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'enviado', visualizadoEm: undefined,
       proximoLembreteEm: new Date('2026-10-01T00:00:00.000Z')
     } as EnvioMaterialPacienteOrm;
     const envios = {
-      find: jest.fn(async (opcoes: { where: { tenantId: string }; lock: { mode: string; onLocked: string } }) => {
+      find: jest.fn(async (opcoes: { where: { tenantId: string } }) => {
         expect(opcoes.where.tenantId).toBe('tenant-1');
+        return envio.proximoLembreteEm && envio.proximoLembreteEm.getTime() <= Date.now() ? [{ ...envio }] : [];
+      }),
+      findOne: jest.fn(async (opcoes: { where: { id: string; tenantId: string; pacienteId: string }; lock: { mode: string; onLocked: string } }) => {
+        // R4-741-02: a ficha já foi travada quando o envio é relido sob lock.
+        expect(fichas.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'paciente-1', tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_read' } }));
+        expect(opcoes.where).toMatchObject({ id: 'envio-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'enviado' });
         expect(opcoes.lock).toEqual({ mode: 'pessimistic_write', onLocked: 'skip_locked' });
-        return envio.proximoLembreteEm && envio.proximoLembreteEm.getTime() <= Date.now() ? [envio] : [];
+        return envio;
       }),
       save: jest.fn(async (valor: EnvioMaterialPacienteOrm) => valor)
     };
@@ -38,6 +46,7 @@ describe('ProcessadorLembretesMateriais', () => {
       executar: jest.fn((_tenantId: string, operacao: (gerenciador: unknown) => Promise<unknown>) =>
         operacao({ getRepository: (entidade: unknown) => {
           if (entidade === EnvioMaterialPacienteOrm) return envios;
+          if (entidade === PacienteOrm) return fichas;
           if (entidade === OutboxEventoOrm) return outbox;
           throw new Error('Repositorio inesperado');
         } })
