@@ -118,6 +118,8 @@ export class ServicoWebhookWhatsapp {
     const mensagem = await repositorioMensagens
       .createQueryBuilder('mensagem')
       .where("mensagem.payload #>> '{resultadoEnvio,idExterno}' = :idExterno", { idExterno: status.id })
+      // CV-03 D6: o payload lido é regravado; sem a trava, um recibo concorrente devolveria o destino já eliminado.
+      .setLock('pessimistic_write')
       .getOne();
     if (!mensagem) return false;
 
@@ -212,9 +214,16 @@ export class ServicoWebhookWhatsapp {
     if (existente) return false;
 
     const envioAnterior = await this.encontrarEnvioAnteriorWhatsapp(repositorioMensagens, tenantId, entrada.mensagem.from);
-    const pacienteId =
+    let pacienteId =
       (await this.encontrarPacientePorContato(repositorioPacientes, tenantId, entrada.mensagem.from)) ??
       envioAnterior?.pacienteId;
+    // CV-03 D6: se a eliminação terminou enquanto o contato era procurado, a mensagem entra como de contato desconhecido.
+    if (pacienteId) {
+      const ficha = await repositorioPacientes.findOne({
+        select: { id: true, statusCicloVida: true }, where: { id: pacienteId, tenantId }, lock: { mode: 'pessimistic_read' }
+      });
+      if (!ficha || ficha.statusCicloVida === 'DELETED') pacienteId = undefined;
+    }
     const criadaEm = this.converterTimestampMeta(entrada.mensagem.timestamp) ?? new Date();
 
     const recebida = repositorioMensagens.create({

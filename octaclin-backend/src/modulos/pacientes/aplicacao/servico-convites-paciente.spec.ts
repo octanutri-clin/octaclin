@@ -106,7 +106,7 @@ describe('ServicoConvitesPaciente', () => {
   it('deve criar convite de primeiro acesso sem armazenar token em claro', async () => {
     const { servico, repositorios } = criarServico({
       paciente: {
-        id: 'paciente-1',
+        id: 'paciente-1', statusCicloVida: 'ACTIVE',
         tenantId: 'tenant-1',
         usuarioId: null,
         nomeCriptografado: Buffer.from('cripto:Ana Paula')
@@ -137,7 +137,7 @@ describe('ServicoConvitesPaciente', () => {
   it('deve ativar convite criando usuario paciente, vinculando paciente e registrando aceites legais versionados', async () => {
     const dados: Record<string, any> = {
       paciente: {
-        id: 'paciente-1',
+        id: 'paciente-1', statusCicloVida: 'ACTIVE',
         tenantId: 'tenant-1',
         usuarioId: null,
         nomeCriptografado: Buffer.from('cripto:Ana Paula')
@@ -253,7 +253,7 @@ describe('ServicoConvitesPaciente', () => {
 
   it('deve impedir convite para paciente que ja possui usuario', async () => {
     const { servico } = criarServico({
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1', usuarioId: 'usuario-paciente-1' }
+      paciente: { id: 'paciente-1', statusCicloVida: 'ACTIVE', tenantId: 'tenant-1', usuarioId: 'usuario-paciente-1' }
     });
 
     await expect(
@@ -270,7 +270,7 @@ describe('ServicoConvitesPaciente', () => {
       revogadoEm: null
     };
     const { servico, repositorios, dados } = criarServico({
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1', usuarioId: null },
+      paciente: { id: 'paciente-1', statusCicloVida: 'ACTIVE', tenantId: 'tenant-1', usuarioId: null },
       convites: [convitePendente]
     });
 
@@ -282,7 +282,7 @@ describe('ServicoConvitesPaciente', () => {
 
   it('deve revogar explicitamente apenas o convite pendente do paciente acessivel', async () => {
     const { servico, dados } = criarServico({
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1', usuarioId: null, profissionalResponsavelId: 'profissional-1' },
+      paciente: { id: 'paciente-1', statusCicloVida: 'ACTIVE', tenantId: 'tenant-1', usuarioId: null, profissionalResponsavelId: 'profissional-1' },
       convites: [{ id: 'convite-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'pendente', revogadoEm: null }]
     });
 

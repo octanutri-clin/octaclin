@@ -42,7 +42,7 @@ function criarDespachante() {
     ),
     createQueryBuilder: jest.fn(() => queryBuilder)
   };
-  const repositorioPacientes = { findOne: jest.fn().mockResolvedValue({ id: entrada.pacienteId }) };
+  const repositorioPacientes = { findOne: jest.fn().mockResolvedValue({ id: entrada.pacienteId, statusCicloVida: 'ACTIVE' }) };
   const repositorioProfissionais = {
     findOne: jest.fn().mockResolvedValue({ id: entrada.profissionalId, usuarioId: usuarioProfissionalId })
   };
@@ -176,8 +176,9 @@ describe('DespachanteAcoesAutomacao', () => {
       }
     });
     expect(repositorioPacientes.findOne).toHaveBeenCalledWith({
-      select: { id: true },
-      where: { id: entrada.pacienteId, tenantId: entrada.tenantId }
+      select: { id: true, statusCicloVida: true },
+      where: { id: entrada.pacienteId, tenantId: entrada.tenantId },
+      lock: { mode: 'pessimistic_read' }
     });
     expect(repositorioProfissionais.findOne).toHaveBeenCalledWith({
       select: { id: true, usuarioId: true },

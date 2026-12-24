@@ -4,6 +4,7 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { garantirEscopoPaciente } from '../../pacientes/aplicacao/escopo-paciente';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { CriarMaterialEducativoDto, EnviarMaterialLoteDto, EnviarMaterialPacienteDto, EnvioMaterialPacienteRespostaDto, MaterialEducativoRespostaDto } from './dtos';
 import { EnvioMaterialPacienteOrm } from '../infraestrutura/envio-material-paciente.orm';
@@ -56,16 +57,7 @@ export class ServicoMateriais {
     usuario: UsuarioAutenticado
   ): Promise<EnvioMaterialPacienteRespostaDto> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: {
-          id: pacienteId,
-          tenantId,
-          arquivadoEm: IsNull(),
-          ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
-        }
-      });
-      if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
 
       const material = await gerenciador.getRepository(MaterialEducativoOrm).findOne({
         where: { id: dados.materialId, tenantId, ativo: true }
@@ -100,17 +92,8 @@ export class ServicoMateriais {
       });
       if (!material) throw new NotFoundException('Material nao encontrado.');
 
-      const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       for (const pacienteId of dados.pacienteIds) {
-        const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-          where: {
-            id: pacienteId,
-            tenantId,
-            arquivadoEm: IsNull(),
-            ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
-          }
-        });
-        if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+        await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       }
 
       const repositorioEnvios = gerenciador.getRepository(EnvioMaterialPacienteOrm);

@@ -1,10 +1,9 @@
 import { createHash, randomBytes } from 'crypto';
 import { BadRequestException, ConflictException, GoneException, Injectable, NotFoundException } from '@nestjs/common';
-import { EntityManager, IsNull } from 'typeorm';
+import { IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
-import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { ServicoSenhas } from '../../../infraestrutura/seguranca/servico-senhas';
 import { contextoAcessoPorPapel } from '../../auth/dominio/permissoes';
 import { ServicoAuth } from '../../auth/aplicacao/servico-auth';
@@ -14,6 +13,8 @@ import { listarDocumentosLegaisPaciente } from '../../../infraestrutura/lgpd/doc
 import { AtivarConvitePacienteDto, CriarConvitePacienteDto } from './dtos';
 import { ConvitePacienteOrm } from '../infraestrutura/convite-paciente.orm';
 import { PacienteOrm } from '../infraestrutura/paciente.orm';
+import { fichaAceitaEscrita } from './ciclo-vida-escrita-clinica';
+import { garantirEscopoPaciente } from './escopo-paciente';
 
 export interface ConvitePacienteResposta {
   id: string;
@@ -67,7 +68,7 @@ export class ServicoConvitesPaciente {
     const expiraEm = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
     const convite = await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await this.obterPacienteAcessivel(gerenciador, tenantId, pacienteId, usuario);
+      const paciente = await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       if (paciente.usuarioId) throw new ConflictException('Paciente ja possui acesso ativo.');
 
       const repositorio = gerenciador.getRepository(ConvitePacienteOrm);
@@ -113,7 +114,9 @@ export class ServicoConvitesPaciente {
 
   async revogarConvitePendente(tenantId: string, pacienteId: string, usuario: UsuarioAutenticado): Promise<{ conviteId: string; revogadoEm: Date }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      await this.obterPacienteAcessivel(gerenciador, tenantId, pacienteId, usuario);
+      // Revogar protege o paciente e segue permitido em DELETION_PENDING. A trava impede devolver ao banco o e-mail
+      // lido antes de uma eliminação concorrente.
+      await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, true);
       const repositorio = gerenciador.getRepository(ConvitePacienteOrm);
       const convite = await repositorio.findOne({
         where: { tenantId, pacienteId, status: 'pendente', revogadoEm: IsNull() },
@@ -166,9 +169,12 @@ export class ServicoConvitesPaciente {
       this.validarConvite(convite);
 
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: { id: convite!.pacienteId, tenantId, arquivadoEm: IsNull() }
+        where: { id: convite!.pacienteId, tenantId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') },
+        lock: { mode: 'pessimistic_write' }
       });
       if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+      // CV-03 D8: sem conta nova para ficha em eliminação. Endpoint público: a resposta não revela o motivo.
+      if (!fichaAceitaEscrita(paciente.statusCicloVida)) throw new GoneException('Convite indisponivel.');
       if (paciente.usuarioId) throw new ConflictException('Paciente ja possui acesso ativo.');
 
       const email = this.criptografia.descriptografar(convite!.emailCriptografado);
@@ -238,25 +244,6 @@ export class ServicoConvitesPaciente {
     if (!convite) throw new NotFoundException('Convite nao encontrado.');
     if (convite.status !== 'pendente' || convite.revogadoEm) throw new GoneException('Convite indisponivel.');
     if (convite.expiraEm <= new Date()) throw new GoneException('Convite expirado.');
-  }
-
-  private async obterPacienteAcessivel(
-    gerenciador: EntityManager,
-    tenantId: string,
-    pacienteId: string,
-    usuario: UsuarioAutenticado
-  ): Promise<PacienteOrm> {
-    const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: {
-        id: pacienteId,
-        tenantId,
-        arquivadoEm: IsNull(),
-        ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
-      }
-    });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-    return paciente;
   }
 
   private montarLinkAtivacao(token: string) {

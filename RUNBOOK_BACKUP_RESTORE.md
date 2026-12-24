@@ -192,7 +192,9 @@ Antes de promover qualquer banco restaurado como fonte de producao:
    `ServicoPacientes.solicitarEliminacaoDadosLgpd` para cada
    `registro_id` listado. Isso garante que a mesma lógica de negocio (cifra
    do marcador de eliminacao, limpeza de campos, novo tombstone) seja usada
-   -- nunca reescreva a coluna cifrada a mao.
+   -- nunca reescreva a coluna cifrada a mao. A mesma chamada refaz a limpeza
+   das tabelas fora do prontuario (CV-03 D2 a D8). O banco restaurado precisa
+   da migration `1720000001093`; sem ela, a chamada pode falhar e desfazer tudo.
 5. Limpar residuos de fichas ja `DELETED` no banco restaurado (CV-01). O passo 4
    nao alcanca essas fichas: a aplicacao recusa eliminar de novo uma ficha
    `DELETED`. Um backup anterior ao backfill do CV-01 (secao abaixo) pode trazer

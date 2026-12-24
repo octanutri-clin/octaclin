@@ -2,12 +2,13 @@ import { ProcessadorLembretesAcompanhamento } from './processador-lembretes-acom
 import { TenantConfiguracaoOrm } from '../../tenancy/infraestrutura/tenant-configuracao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 
 jest.mock('../../../infraestrutura/processamento/rodada-por-tenant', () => ({
   executarPorTenantAtivo: jest.fn(async (_fonte, _logger, _nome, executar) => executar('tenant-a'))
 }));
 
-function cenario(ativo = true) {
+function cenario(ativo = true, statusCicloVida = 'ACTIVE') {
   const agora = new Date('2026-10-08T11:00:00Z');
   const config = { tenantId: 'tenant-a', chave: 'lembretes_acompanhamento', valor: {
     plano: { ativo, intervaloDias: 7, ativadoEm: '2026-09-30T10:00:00.000Z' },
@@ -26,6 +27,7 @@ function cenario(ativo = true) {
     if (entidade === TenantConfiguracaoOrm) return { findOne: jest.fn(async () => config) };
     if (entidade === MensagemNotificacaoOrm) return mensagensRepo;
     if (entidade === OutboxEventoOrm) return outboxRepo;
+    if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-a', statusCicloVida })) };
     return undefined;
   }) };
   const executor = { executar: jest.fn(async (_tenant, fn) => fn(manager)) };
@@ -63,5 +65,12 @@ describe('ProcessadorLembretesAcompanhamento', () => {
     mensagensRepo.findOne.mockResolvedValueOnce({ id: 'aviso-ja-criado' } as never);
     await processador.agendarPendentes(agora);
     expect(mensagens).toHaveLength(1);
+  });
+
+  it.each(['DELETION_PENDING', 'DELETED'])('CV-03: ficha em %s não recebe lembrete novo', async (status) => {
+    const { processador, mensagens, eventos, agora } = cenario(true, status);
+    await processador.agendarPendentes(agora);
+    expect(mensagens).toHaveLength(0);
+    expect(eventos).toHaveLength(0);
   });
 });

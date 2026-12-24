@@ -22,8 +22,8 @@ describe('ServicoMateriais', () => {
         : usuarioColaborador;
       const material = { id: 'm1', tenantId: cenario === 'material de outro tenant' ? 'tenant-2' : 'tenant-1', ativo: true };
       const pacientes = [
-        { id: 'p1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' },
-        { id: 'p2', tenantId: cenario === 'paciente de outro tenant' ? 'tenant-2' : 'tenant-1', profissionalResponsavelId: cenario === 'paciente de outro profissional' ? 'profissional-2' : 'profissional-1' }
+        { id: 'p1', statusCicloVida: 'ACTIVE', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' },
+        { id: 'p2', statusCicloVida: 'ACTIVE', tenantId: cenario === 'paciente de outro tenant' ? 'tenant-2' : 'tenant-1', profissionalResponsavelId: cenario === 'paciente de outro profissional' ? 'profissional-2' : 'profissional-1' }
       ];
       const envioRepo = { create: jest.fn((dados) => dados), save: jest.fn() };
       const repositorios = new Map<unknown, unknown>([
@@ -43,7 +43,7 @@ describe('ServicoMateriais', () => {
   it('envia material em lote somente depois de validar todos os pacientes do tenant', async () => {
     const salvos: Record<string, unknown>[] = [];
     const pacienteRepo = { findOne: jest.fn(async ({ where }: { where: { id: string; tenantId: string } }) =>
-      where.id === 'p2' ? null : { id: where.id, tenantId: where.tenantId }) };
+      where.id === 'p2' ? null : { id: where.id, tenantId: where.tenantId, statusCicloVida: 'ACTIVE' }) };
     const envioRepo = { create: jest.fn((dados) => dados), save: jest.fn(async (dados) => { salvos.push(...dados); return dados; }) };
     const repositorios = new Map<unknown, unknown>([
       [PacienteOrm, pacienteRepo],
@@ -53,7 +53,7 @@ describe('ServicoMateriais', () => {
     const servico = new ServicoMateriais({ executar: jest.fn((_tenantId, fn) => fn({ getRepository: (entity: unknown) => repositorios.get(entity) })) } as never, {} as never);
     await expect(servico.enviarMaterialLote('tenant-1', usuarioColaborador.usuarioId, { materialId: 'm1', pacienteIds: ['p1', 'p2'] }, usuarioColaborador)).rejects.toBeInstanceOf(NotFoundException);
     expect(envioRepo.save).not.toHaveBeenCalled();
-    pacienteRepo.findOne.mockImplementation(async ({ where }: { where: { id: string; tenantId: string } }) => ({ id: where.id, tenantId: where.tenantId }));
+    pacienteRepo.findOne.mockImplementation(async ({ where }: { where: { id: string; tenantId: string } }) => ({ id: where.id, tenantId: where.tenantId, statusCicloVida: 'ACTIVE' }));
     await expect(servico.enviarMaterialLote('tenant-1', usuarioColaborador.usuarioId, { materialId: 'm1', pacienteIds: ['p1', 'p2'] }, usuarioColaborador)).resolves.toEqual({ total: 2 });
     expect(salvos.map((envio) => envio.pacienteId)).toEqual(['p1', 'p2']);
     expect(salvos.every((envio) => envio.proximoLembreteEm instanceof Date)).toBe(true);
@@ -62,7 +62,7 @@ describe('ServicoMateriais', () => {
   it('deve criar material reutilizavel e enviar ao paciente no contexto do tenant', async () => {
     const materiaisSalvos: Record<string, unknown>[] = [];
     const enviosSalvos: Record<string, unknown>[] = [];
-    const paciente = { id: 'paciente-1', tenantId: 'tenant-1' };
+    const paciente = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' };
     const repositorios = new Map<unknown, Record<string, unknown>>([
       [PacienteOrm, { findOne: jest.fn(async () => paciente) }],
       [
@@ -154,7 +154,7 @@ describe('ServicoMateriais', () => {
         executar: jest.fn((_tenantId: string, operacao: (gerenciador: unknown) => Promise<unknown>) =>
           operacao({
             getRepository: jest.fn((entidade) => {
-              if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1', tenantId: 'tenant-1' })) };
+              if (entidade === PacienteOrm) return { findOne: jest.fn(async () => ({ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' })) };
               if (entidade === MaterialEducativoOrm) return { findOne: jest.fn(async () => null) };
               return {};
             })
@@ -187,7 +187,7 @@ describe('ServicoMateriais', () => {
       findOne: jest.fn(async (consulta: { where: Record<string, unknown> }) =>
         consulta.where.profissionalResponsavelId && consulta.where.profissionalResponsavelId !== 'profissional-outro-2'
           ? null
-          : { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-outro-2' }
+          : { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', profissionalResponsavelId: 'profissional-outro-2' }
       )
     };
     const repositorioProfissionais = {

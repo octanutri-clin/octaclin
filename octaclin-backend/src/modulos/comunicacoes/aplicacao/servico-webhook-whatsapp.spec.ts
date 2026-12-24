@@ -38,9 +38,10 @@ describe('ServicoWebhookWhatsapp', () => {
 
     const repositorioMensagens = {
       createQueryBuilder: jest.fn(() => ({
-        where: jest.fn(() => ({
-          getOne: jest.fn(async () => (opcoes?.mensagemExistente ? { id: 'mensagem-existente' } : entidadeMensagem))
-        }))
+        where: jest.fn(() => {
+          const getOne = jest.fn(async () => (opcoes?.mensagemExistente ? { id: 'mensagem-existente' } : entidadeMensagem));
+          return { getOne, setLock: jest.fn(() => ({ getOne })) };
+        })
       })),
       find: jest.fn(async () => opcoes?.mensagensRecentes ?? []),
       create: jest.fn((registro) => registro),
@@ -72,7 +73,7 @@ describe('ServicoWebhookWhatsapp', () => {
           contatoCriptografado: Buffer.from(opcoes?.contatoPaciente ?? '5511999999999')
         }
       ]),
-      findOne: jest.fn(async () => ({ profissionalResponsavelId: 'profissional-ana' }))
+      findOne: jest.fn(async () => ({ profissionalResponsavelId: 'profissional-ana', statusCicloVida: 'ACTIVE' }))
     };
     const repositorioConsultas = {
       findOne: jest.fn(async () => opcoes?.consulta ?? null),

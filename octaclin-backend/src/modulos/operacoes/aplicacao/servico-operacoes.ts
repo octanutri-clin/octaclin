@@ -1206,7 +1206,7 @@ export class ServicoOperacoes {
   private async reprocessarMensagemFalha(tenantId: string, mensagemId: string): Promise<FalhaComunicacaoOperacional> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
-      const mensagem = await repositorio.findOne({ where: { id: mensagemId, tenantId, status: 'falhou' } });
+      const mensagem = await repositorio.findOne({ where: { id: mensagemId, tenantId, status: 'falhou' }, lock: { mode: 'pessimistic_write' } });
       if (!mensagem) throw new NotFoundException('Mensagem falha nao encontrada.');
 
       mensagem.status = 'pendente';

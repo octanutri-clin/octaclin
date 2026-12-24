@@ -12,6 +12,7 @@ import {
   entrouEmAltaPrioridade
 } from '../dominio/prioridade-acompanhamento';
 import { PacienteOrm } from '../infraestrutura/paciente.orm';
+import { travarFichaSeAceitaEscrita } from './escopo-paciente';
 import { PrioridadeAcompanhamentoHistoricoOrm } from '../infraestrutura/prioridade-acompanhamento-historico.orm';
 import { PrioridadeAcompanhamentoPacienteOrm } from '../infraestrutura/prioridade-acompanhamento-paciente.orm';
 
@@ -102,6 +103,8 @@ export class ServicoRecalculoPrioridadeAcompanhamento {
     pacienteId: string,
     agora: Date
   ): Promise<boolean> {
+    // A lista de pacientes foi lida em outra transacao; ficha em eliminacao ou DELETED nao ganha calculo novo.
+    if (!(await travarFichaSeAceitaEscrita(gerenciador, tenantId, pacienteId))) return false;
     const janelaFaltasInicio = new Date(agora.getTime() - JANELA_FALTAS_DIAS * 24 * 60 * 60 * 1000);
     const repositorioConsultas = gerenciador.getRepository(AgendaConsultaOrm);
 

@@ -8,6 +8,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { interpretarConfiguracaoLembretes } from '../../clientes/aplicacao/servico-lembretes-acompanhamento';
 import { TenantConfiguracaoOrm } from '../../tenancy/infraestrutura/tenant-configuracao.orm';
 import { aplicarConteudoMensagem } from './cripto-conteudo-mensagem';
+import { travarFichaSeAceitaEscrita } from '../../pacientes/aplicacao/escopo-paciente';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { chaveLembretePlano, chaveLembreteTarefa, cicloLembretePlano, tarefaElegivelParaLembrete } from '../dominio/lembretes-acompanhamento';
 
@@ -89,6 +90,7 @@ export class ProcessadorLembretesAcompanhamento {
           for (const plano of planos) {
             const ciclo = cicloLembretePlano(plano.publicadaEm, config.plano.ativadoEm, config.plano.intervaloDias, agora);
             if (ciclo === null || ciclo !== Number(plano.ciclo)) continue;
+            if (!(await travarFichaSeAceitaEscrita(gerenciador, tenantId, plano.pacienteId))) continue;
             await this.registrar(mensagens, outbox, tenantId, plano.pacienteId,
               chaveLembretePlano(plano.versaoId, ciclo), 'plano', plano.versaoId,
               'Seu plano alimentar está disponível',
@@ -103,6 +105,7 @@ export class ProcessadorLembretesAcompanhamento {
           for (const tarefa of tarefas) {
             if (!tarefaElegivelParaLembrete(tarefa.criadoEm, tarefa.vencimentoEm, tarefa.status,
               config.tarefas.ativadoEm, config.tarefas.antecedenciaHoras, agora)) continue;
+            if (!(await travarFichaSeAceitaEscrita(gerenciador, tenantId, tarefa.pacienteId))) continue;
             await this.registrar(mensagens, outbox, tenantId, tarefa.pacienteId,
               chaveLembreteTarefa(tarefa.tarefaId, tarefa.vencimentoEm), 'tarefa', tarefa.tarefaId,
               'Você tem uma tarefa de acompanhamento',

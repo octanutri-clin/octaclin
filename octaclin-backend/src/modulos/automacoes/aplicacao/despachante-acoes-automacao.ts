@@ -5,7 +5,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
 import { AcompanhamentoTarefaOrm } from '../../pacientes/infraestrutura/acompanhamento-tarefa.orm';
-import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
+import { travarFichaSeAceitaEscrita } from '../../pacientes/aplicacao/escopo-paciente';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { AcaoAutomacao, TipoAcaoAutomacao } from '../dominio/acoes-automacao';
@@ -70,6 +70,9 @@ export class DespachanteAcoesAutomacao {
   async executar(entrada: EntradaExecucaoAcaoAutomacao): Promise<SaidaExecucaoAcaoAutomacao> {
     if (entrada.acao.tipo === 'notificar_profissional') {
       return this.executorTenant.executar(entrada.tenantId, async (gerenciador) => {
+        if (entrada.pacienteId && !(await travarFichaSeAceitaEscrita(gerenciador, entrada.tenantId, entrada.pacienteId))) {
+          throw new DestinoAcaoAutomacaoInvalido('destino_indisponivel');
+        }
         await registrarNotificacao(gerenciador, entrada.tenantId, {
           tipo: 'automacao_executada',
           recursoTipo: 'execucao_automacao',
@@ -94,10 +97,7 @@ export class DespachanteAcoesAutomacao {
         });
         if (existente) return { status: 'executada' };
 
-        const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-          select: { id: true },
-          where: { id: entrada.pacienteId, tenantId: entrada.tenantId }
-        });
+        const fichaDisponivel = await travarFichaSeAceitaEscrita(gerenciador, entrada.tenantId, entrada.pacienteId!);
         const profissional = await gerenciador.getRepository(ProfissionalOrm).findOne({
           select: { id: true, usuarioId: true },
           where: { id: entrada.profissionalId, tenantId: entrada.tenantId, arquivadoEm: IsNull() }
@@ -108,7 +108,7 @@ export class DespachanteAcoesAutomacao {
               where: { id: profissional.usuarioId, tenantId: entrada.tenantId, ativo: true }
             })
           : null;
-        if (!paciente || !profissional || !usuario) {
+        if (!fichaDisponivel || !profissional || !usuario) {
           throw new DestinoAcaoAutomacaoInvalido('destino_indisponivel');
         }
 
