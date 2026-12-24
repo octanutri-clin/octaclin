@@ -1,6 +1,14 @@
 import type { EntityManager } from 'typeorm';
 
 /**
+ * Consulta concluída sem data válida do desfecho é anterior a este instante: a `main` já datava todo desfecho em
+ * 2026-12-03. É um limite fixo e conservador (R4-744-04): `atualizado_em` avançaria a cada pagamento registrado.
+ */
+export const LIMITE_CONCLUSAO_SEM_DATA = new Date('2026-12-24T00:00:00.000Z');
+
+const DESFECHO_UTC = '^[12]\\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d{1,6})?Z$';
+
+/**
  * Data do último registro integrante do prontuário, base do prazo de 20 anos (CV-03 D1). `null` quando a ficha não
  * tem nenhum: aí o prazo não se aplica. Família nova de registro clínico precisa entrar aqui; esquecer uma permite
  * eliminar a ficha antes da hora.
@@ -11,12 +19,14 @@ import type { EntityManager } from 'typeorm';
  * Conta o conteúdo clínico, não a mudança administrativa (política de retenção v1; R4-744-04):
  * - conduta e plano entram pelas versões: a publicada, por `publicada_em`; o rascunho, pela última edição. Rascunho
  *   só clonado (`atualizado_em` igual a `criado_em`) não conta, e arquivar o plano preserva a data da edição.
+ * - revisar o rascunho do plano é ato clínico: a nutricionista atesta aquele conteúdo, e vale `revisada_em`. As únicas
+ *   gravações que avançam `atualizado_em` de um rascunho são a edição e essa revisão.
  * - gestação entra pelo registro e pelas referências; compartilhar, encerrar e reabrir não têm data própria e não contam.
  * - pedido de restrição entra pela criação e pela decisão; colocar em análise e cancelar não contam.
  * - restrição e avaliação só mudam por ato clínico, com revisão gravada: ali vale `atualizado_em`.
  *
- * Consulta conta também pela data em que o desfecho foi lançado (R4-744-03). Conclusão antiga sem essa data usa
- * `atualizado_em`: é o limite mais tardio em que ela pode ter sido lançada, e a eliminação não tem volta.
+ * Consulta conta também pela data em que o desfecho foi lançado (R4-744-03). Data ausente ou impossível no calendário é
+ * ignorada antes da conversão (R4-744-05) e, sem nenhuma válida, vale `LIMITE_CONCLUSAO_SEM_DATA`.
  */
 export async function obterDataUltimoRegistroProntuario(
   gerenciador: EntityManager,
@@ -29,12 +39,15 @@ export async function obterDataUltimoRegistroProntuario(
         select max(criado_em) as data from evolucoes_clinicas where tenant_id = $1 and paciente_id = $2
         union all select max(greatest(avaliada_em::timestamptz, criado_em)) from avaliacoes_antropometricas where tenant_id = $1 and paciente_id = $2
         union all select max(greatest(emitido_em, criado_em)) from documentos_emitidos where tenant_id = $1 and paciente_id = $2
-        union all select max(greatest(consulta.inicio_em, consulta.criado_em, coalesce(desfecho.data, consulta.atualizado_em))) from agenda_consultas consulta
+        union all select max(greatest(consulta.inicio_em, consulta.criado_em, coalesce(desfecho.data, $3))) from agenda_consultas consulta
           left join lateral (
-            select max((evento->>'registradoEm')::timestamptz) as data
+            select max(case
+              when evento->>'registradoEm' !~ '${DESFECHO_UTC}' then null
+              when substr(evento->>'registradoEm', 9, 2)::int > extract(day from
+                make_date(substr(evento->>'registradoEm', 1, 4)::int, substr(evento->>'registradoEm', 6, 2)::int, 1) + interval '1 month - 1 day') then null
+              else (evento->>'registradoEm')::timestamptz end) as data
             from jsonb_array_elements(case when jsonb_typeof(consulta.payload->'historico') = 'array' then consulta.payload->'historico' else '[]'::jsonb end) evento
-            where case when evento->>'acao' = 'desfecho_registrado' and evento->>'status' = 'concluida'
-              then evento->>'registradoEm' ~ '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$' else false end
+            where evento->>'acao' = 'desfecho_registrado' and evento->>'status' = 'concluida'
           ) desfecho on true
           where consulta.tenant_id = $1 and consulta.paciente_id = $2 and consulta.status = 'concluida'
         union all select max(greatest(coletada_em::timestamptz, criado_em)) from coletas_exames_laboratoriais where tenant_id = $1 and paciente_id = $2
@@ -51,7 +64,7 @@ export async function obterDataUltimoRegistroProntuario(
           where conduta.tenant_id = $1 and conduta.paciente_id = $2
 
         union all select max(criado_em) from planos_alimentares where tenant_id = $1 and paciente_id = $2
-        union all select max(greatest(coalesce(versao.publicada_em, case when versao.atualizado_em > versao.criado_em then versao.atualizado_em end), escolha.criado_em)) from plano_alimentar_versoes versao
+        union all select max(greatest(coalesce(versao.publicada_em, case when versao.atualizado_em > versao.criado_em then versao.atualizado_em end), versao.revisada_em, escolha.criado_em)) from plano_alimentar_versoes versao
           inner join planos_alimentares plano on plano.tenant_id = versao.tenant_id and plano.id = versao.plano_id
           left join plano_alimentar_escolhas_paciente escolha
             on escolha.tenant_id = versao.tenant_id and escolha.versao_id = versao.id
@@ -75,7 +88,7 @@ export async function obterDataUltimoRegistroProntuario(
           where tenant_id = $1 and paciente_id = $2 and categoria in ('exame', 'documento', 'foto', 'diario')
       ) registros
     `,
-    [tenantId, pacienteId]
+    [tenantId, pacienteId, LIMITE_CONCLUSAO_SEM_DATA]
   );
   const ultimo = linhas[0]?.ultimo ? new Date(linhas[0].ultimo) : null;
   return ultimo && ultimo.getTime() > 0 ? ultimo : null;

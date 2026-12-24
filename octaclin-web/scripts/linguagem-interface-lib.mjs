@@ -103,6 +103,8 @@ export const termosInterface = new Map([
   ['orientacao', 'orientação'],
   ['orientacoes', 'orientações'],
   ['pagina', 'página'],
+  ['parametro', 'parâmetro'],
+  ['parametros', 'parâmetros'],
   ['pendencia', 'pendência'],
   ['pendencias', 'pendências'],
   ['permissao', 'permissão'],

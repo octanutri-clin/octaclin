@@ -415,9 +415,9 @@ export class ServicoMobile {
     const bucket = arquivo.bucket;
     const chavePendente = arquivo.chaveObjeto;
     const { id: tentativaId, chave: chaveConfirmada } = tentativa;
-    // Verdadeiro enquanto uma escrita remota pode chegar ao storage depois de a chamada falhar (tempo esgotado).
-    let escritaIncerta = true;
-    const descartarCopia = () => this.descartarCopia(tenantId, tentativaId, bucket, chaveConfirmada, !escritaIncerta);
+    // R4-742-02/07: apaga já a cópia não publicada. Falha aqui não muda a resposta, e sucesso não encerra o registro da
+    // tentativa: uma escrita ainda em trânsito pode chegar depois. `ProcessadorCopiasAnexo` confere e encerra.
+    const descartarCopia = () => this.armazenamento.excluirTodasAsVersoes(bucket, chaveConfirmada).catch(() => undefined);
     const metadadosEsperados = {
       tenantid: tenantId,
       pacienteid: arquivo.pacienteId,
@@ -430,7 +430,6 @@ export class ServicoMobile {
     let motivoRejeicao = 'validacao_conteudo';
     try {
       await this.armazenamento.promoverObjeto(bucket, chavePendente, chaveConfirmada);
-      escritaIncerta = false;
       inspecao = await this.armazenamento.inspecionarObjeto(bucket, chaveConfirmada, arquivo.tipo, metadadosEsperados);
 
       if (arquivo.tipo === 'imagem') {
@@ -440,9 +439,7 @@ export class ServicoMobile {
         if (!sanitizado.equals(inspecao.conteudo)) {
           // R4-688-06: reler a ficha antes de regravar o objeto (sem lock durante o storage).
           await this.exigirFichaAceitaEscritaAgora(tenantId, arquivo.pacienteId, usuario);
-          escritaIncerta = true;
           await this.armazenamento.substituirObjeto(bucket, chaveConfirmada, sanitizado, inspecao.mimeType, metadadosEsperados);
-          escritaIncerta = false;
           inspecao = {
             conteudo: sanitizado,
             mimeType: inspecao.mimeType,
@@ -540,25 +537,6 @@ export class ServicoMobile {
       // ter valido sem a resposta chegar; apagar destruiria o anexo publicado. A conferência decide pelo registro.
       if (erro instanceof HttpException) await descartarCopia();
       throw erro;
-    }
-  }
-
-  /**
-   * R4-742-02: apaga a cópia não publicada com exclusão comprovada e só então encerra o registro da tentativa. Falha
-   * aqui não muda a resposta ao usuário: o registro continua aberto e a conferência repete.
-   */
-  private async descartarCopia(tenantId: string, tentativaId: string, bucket: string, chave: string, encerrar: boolean): Promise<void> {
-    try {
-      await this.armazenamento.excluirObjetoVerificado(bucket, chave);
-      if (!encerrar) return;
-      await this.executorTenant.executar(tenantId, (gerenciador) =>
-        gerenciador.getRepository(OutboxEventoOrm).update(
-          { id: tentativaId, tenantId, status: 'pendente' },
-          { status: 'processado', processadoEm: new Date() }
-        )
-      );
-    } catch {
-      // A conferência cuida.
     }
   }
 
