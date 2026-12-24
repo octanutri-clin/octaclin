@@ -2876,6 +2876,28 @@ test.describe('prontuario do paciente', () => {
     await expect(page.getByText('IMC registrado')).toBeVisible();
   });
 
+  test('exporta a ficha completa pelo prontuário depois de confirmar a senha', async ({ page }) => {
+    await prepararProntuarioMockado(page);
+    await page.route('**/api/auth/reautenticar', (route) => route.fulfill({ json: { confirmado: true, expiraEmSegundos: 300 } }));
+    await page.route('**/api/pacientes/paciente-1/exportacao', (route) => route.fulfill({ status: 200, contentType: 'application/zip', body: Buffer.from('PK-sintetico') }));
+    await page.goto('/pacientes/paciente-1');
+    await page.getByRole('navigation', { name: 'Ações rápidas do paciente' }).getByRole('button', { name: 'Exportar ficha' }).click();
+    const dialogo = page.getByRole('dialog', { name: 'Exportar ficha completa' });
+    await dialogo.getByLabel('Confirme sua senha').fill('senha-sintetica');
+    const download = page.waitForEvent('download');
+    await dialogo.getByRole('button', { name: 'Exportar ficha' }).click();
+    expect((await download).suggestedFilename()).toBe('ficha-paciente.zip');
+    await expect(page.getByText(/foi baixada como ficha-paciente\.zip/)).toBeVisible();
+    await assertSemOverflowHorizontal(page);
+  });
+
+  test('colaborador não vê a exportação da ficha', async ({ page }) => {
+    await prepararProntuarioMockado(page, { papel: 'Collaborator' });
+    await page.goto('/pacientes/paciente-1');
+    await expect(page.getByRole('navigation', { name: 'Ações rápidas do paciente' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Exportar ficha' })).toHaveCount(0);
+  });
+
   test('não solicita a leitura clínica quando falta permissão de questionários', async ({ page }) => {
     const prontuario = await prepararProntuarioMockado(page, { permissoesRemovidas: ['questionarios.ler'] });
     await page.goto('/pacientes/paciente-1');

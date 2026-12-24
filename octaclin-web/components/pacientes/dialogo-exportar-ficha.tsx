@@ -1,0 +1,113 @@
+'use client';
+
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { reautenticar } from '@/lib/auth-api';
+import { CampoSenha } from '@/components/auth/campo-senha';
+import { Botao } from '@/components/ui/botao';
+import { Rotulo } from '@/components/ui/campo';
+import { Modal } from '@/components/ui/modal';
+
+const ERRO = 'Não foi possível exportar a ficha. Nada foi baixado. Tente novamente.';
+
+interface Props {
+  paciente: { id: string; nome: string } | null;
+  aoFechar: () => void;
+  aoConcluir: (mensagem: string) => void;
+}
+
+/** Quem pode ver o botão. O backend confere de novo: papel, carteira e senha. */
+export function podeExportarFicha(papel: string | null | undefined, permissoes: string[]) {
+  return (papel === 'Professional' || papel === 'SuperAdmin') && permissoes.includes('pacientes.gerenciar');
+}
+
+async function baixar(pacienteId: string, signal: AbortSignal) {
+  const resposta = await fetch(`/api/pacientes/${encodeURIComponent(pacienteId)}/exportacao`, { method: 'POST', cache: 'no-store', signal });
+  if (!resposta.ok) {
+    const corpo = (await resposta.json().catch(() => null)) as { mensagem?: unknown } | null;
+    throw new Error(typeof corpo?.mensagem === 'string' ? corpo.mensagem : ERRO);
+  }
+  // Se a conexão cair no meio, `blob()` falha: o navegador nunca salva um arquivo cortado.
+  const arquivo = await resposta.blob().catch(() => { throw new Error('O download foi interrompido e nada foi salvo. Tente novamente.'); });
+  signal.throwIfAborted();
+  const url = URL.createObjectURL(arquivo);
+  const link = document.createElement('a');
+  try {
+    link.href = url;
+    link.download = 'ficha-paciente.zip';
+    document.body.appendChild(link);
+    link.click();
+  } finally {
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function DialogoExportarFicha({ paciente, aoFechar, aoConcluir }: Props) {
+  const [senha, setSenha] = useState('');
+  const [erro, setErro] = useState<string>();
+  const [preparando, setPreparando] = useState(false);
+  const emVoo = useRef<AbortController | null>(null);
+  const botaoCancelar = useRef<HTMLButtonElement>(null);
+  useEffect(() => () => emVoo.current?.abort(), []);
+  // O campo de senha some durante a espera; sem isto, o foco do teclado sairia do diálogo.
+  useEffect(() => { if (preparando) botaoCancelar.current?.focus(); }, [preparando]);
+
+  function fechar() {
+    emVoo.current?.abort();
+    emVoo.current = null;
+    setSenha('');
+    setErro(undefined);
+    setPreparando(false);
+    aoFechar();
+  }
+
+  async function enviar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    if (!paciente || emVoo.current) return;
+    const controle = new AbortController();
+    emVoo.current = controle;
+    setErro(undefined);
+    setPreparando(true);
+    try {
+      await reautenticar(senha);
+      controle.signal.throwIfAborted();
+      await baixar(paciente.id, controle.signal);
+      fechar();
+      aoConcluir(`A ficha de ${paciente.nome} foi baixada como ficha-paciente.zip. Entregue só ao paciente ou a quem ele autorizou.`);
+    } catch (falha) {
+      if (controle.signal.aborted) return;
+      emVoo.current = null;
+      setPreparando(false);
+      setErro(falha instanceof TypeError ? 'A conexão falhou e nada foi baixado. Tente novamente.' : falha instanceof Error ? falha.message : ERRO);
+    }
+  }
+
+  return (
+    <Modal
+      aberto={paciente !== null}
+      // Durante a espera, um clique fora ou Esc não descarta a exportação; só o botão de cancelar.
+      aoFechar={() => { if (!preparando) fechar(); }}
+      titulo="Exportar ficha completa"
+      descricao={paciente ? `Baixe a ficha de ${paciente.nome} em um arquivo ZIP, com PDF, dados e anexos.` : undefined}
+    >
+      <form className="grid gap-4" onSubmit={enviar}>
+        <p className="text-sm text-texto-suave">
+          Entra só o que já foi salvo. Se algo não puder ser incluído, o arquivo LEIA-ME, dentro do ZIP, diz o que faltou.
+        </p>
+        {preparando ? (
+          <p role="status" className="text-sm text-tinta">Preparando o arquivo. Pode levar alguns minutos; mantenha esta página aberta.</p>
+        ) : (
+          <div className="grid gap-1.5">
+            <Rotulo htmlFor="senha-exportar-ficha">Confirme sua senha</Rotulo>
+            <CampoSenha id="senha-exportar-ficha" value={senha} onChange={(evento) => setSenha(evento.target.value)} autoComplete="current-password" required autoFocus />
+          </div>
+        )}
+        {erro ? <div role="alert" className="text-sm text-perigo">{erro}</div> : null}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Botao ref={botaoCancelar} type="button" variante="secundario" onClick={fechar}>{preparando ? 'Cancelar exportação' : 'Cancelar'}</Botao>
+          <Botao type="submit" variante="primario" carregando={preparando}>{preparando ? 'Preparando' : 'Exportar ficha'}</Botao>
+        </div>
+      </form>
+    </Modal>
+  );
+}

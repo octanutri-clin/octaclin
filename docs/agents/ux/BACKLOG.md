@@ -252,3 +252,11 @@ caminho até o cadastro sem perder cenários (NUX-05 da A); marcador de "refeiç
 (NUX-B-02); expansores de ajuda parecidos (NUX-B-05); "Desconhecido" + "Diferença indisponível" (NUX-B-07). Um subagente do
 runtime (nutricionista) em cada etapa: não independente, sem pessoas. Paciente N/A.
 [A](reports/FOOD06-L5-REFERENCIAS-CENARIOS-A-2026-12-08/consolidado.md), [B](reports/FOOD06-L5-REFERENCIAS-CENARIOS-B-2026-12-08/consolidado.md).
+
+## FOOD06 CV-03 — exportar a ficha completa, revisões A e B, 2026-12-24
+
+Botão no prontuário e na lista de arquivados, com senha e download do ZIP. Sem P0. Aplicados: NUX-01 (P1, arquivados), NUX-02,
+NUX-03, NUX-04, PUX-01, PUX-02 e NUX-B-01 (P1, nome cortado no celular). BACKLOG: distinguir arquivos de duas exportações sem expor o nome do paciente (NUX-05), orientar
+a clínica a entregar só o PDF quando preferir (PUX-03) e anunciar ao leitor de tela o aviso verde de sucesso do prontuário e da
+lista de pacientes. Simulações sequenciais pelo agente principal, não independentes.
+[A e B](reports/FOOD06-CV03-EXPORTAR-FICHA-AB-2026-12-24/consolidado.md).
