@@ -105,6 +105,8 @@ recomendação jurídica.
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
 | `arquivos_midia` (coluna `chave_objeto`, binário no storage), `logs_diario_rapido`, `sincronizacoes_mobile` | mantém, inclusive o objeto no storage | O binário não é apagado. Mobile segue NO-GO, mas pode haver dado de piloto. Purga de storage é efeito externo (CV-04) |
+| `comandos_ia318` | apaga (decisão 13) | Pedidos feitos à IA; decidido em 2026-12-24 |
+| `proveniencias_ia318` | mantém | Origem da evolução; segue o prontuário (decisão 13) |
 | `ai_sentiment_analysis`, `food_recognition_cache` | apaga (D3) | Dado derivado por IA a partir de conteúdo do paciente: apagar no `DELETED`? |
 
 ### 9. Regras de automação e auditoria

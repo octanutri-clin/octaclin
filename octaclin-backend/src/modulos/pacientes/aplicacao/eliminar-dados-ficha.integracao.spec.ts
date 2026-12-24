@@ -126,6 +126,10 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       await owner.query(`insert into acompanhamento_tarefas(tenant_id,paciente_id,profissional_id,titulo_criptografado,categoria,prioridade,status) values($1,$2,$3,$4,'meta','media','aberta')`, [t, paciente, c.usuarioId, bytes('tarefa')]);
       await owner.query(`insert into ai_sentiment_analysis(tenant_id,paciente_id,modelo,ansiedade_score,frustracao_score,motivacao_score,confusao_score) values($1,$2,'sintetico',1,1,1,1)`, [t, paciente]);
       await owner.query(`insert into food_recognition_cache(tenant_id,paciente_id,arquivo_midia_id,provedor,imagem_hash,alimentos_detectados) values($1,$2,$3,'sintetico',$4,'[]')`, [t, paciente, midia, randomUUID()]);
+      // Pedidos à IA: a confirmação aponta para a geração.
+      const geracao = randomUUID();
+      await owner.query(`insert into comandos_ia318(tenant_id,usuario_id,chave,paciente_id,acao,estado,fingerprint_criptografado) values($1,$2,$3,$4,'gerar','retornado',$5)`, [t, c.usuarioId, geracao, paciente, bytes('pedido')]);
+      await owner.query(`insert into comandos_ia318(tenant_id,usuario_id,chave,paciente_id,acao,estado,fingerprint_criptografado,geracao_chave) values($1,$2,$3,$4,'confirmar','confirmado',$5,$6)`, [t, c.usuarioId, randomUUID(), paciente, bytes('pedido'), geracao]);
       // D4
       await owner.query(`insert into notificacoes(tenant_id,usuario_id,tipo,paciente_id,recurso_tipo,recurso_id) values($1,$2,'mensagem_recebida',$3,'sintetico',$4)`, [t, c.usuarioId, paciente, randomUUID()]);
       await owner.query(`insert into envios_material_paciente(tenant_id,paciente_id,material_id,enviado_por_usuario_id,observacao_criptografada,status) values($1,$2,$3,$4,$5,'enviado')`, [t, paciente, material, c.usuarioId, bytes('observacao')]);
@@ -192,7 +196,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
 
   const APAGADAS = [
     'pacientes_perfis', 'prioridades_acompanhamento_paciente', 'prioridades_acompanhamento_historico', 'acompanhamento_tarefas',
-    'ai_sentiment_analysis', 'food_recognition_cache', 'notificacoes', 'envios_material_paciente', 'preferencias_compartilhamento_receita',
+    'ai_sentiment_analysis', 'comandos_ia318', 'food_recognition_cache', 'notificacoes', 'envios_material_paciente', 'preferencias_compartilhamento_receita',
     'subscriptions_push_paciente', 'compartilhamentos_receita_nutricional', 'paciente_badges', 'consentimentos_conquistas',
     'participacoes_desafio', 'curtidas_comunidade', 'acompanhantes'
   ];
@@ -236,6 +240,23 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect(await retrato(vizinha.id)).toEqual(vizinhaAntes);
     expect(await um('select fingerprint_criptografado as f, resultado_criptografado as r, expirado_em is not null as e from comandos_gamificacao where usuario_id=$1', [alvo.contaId])).toEqual({ f: null, r: null, e: true });
     expect(await um('select count(*)::int as n from comandos_gamificacao where tenant_id=$1 and expirado_em is null', [clinicaB.tenantId])).toEqual({ n: 2 });
+  });
+
+  it('pedido à IA sai; a evolução confirmada e a origem dela ficam com o prontuário', async () => {
+    const { id } = await criarPaciente(clinicaA);
+    const t = clinicaA.tenantId;
+    const evolucao = (await um(`insert into evolucoes_clinicas(tenant_id,paciente_id,autor_usuario_id,titulo_criptografado,conteudo_criptografado,criado_em,atualizado_em) values($1,$2,$3,$4,$4,'2001-01-01','2001-01-01') returning id`,
+      [t, id, clinicaA.usuarioId, bytes('evolucao')])).id;
+    await owner.query('insert into proveniencias_ia318(tenant_id,paciente_id,evolucao_id,snapshot_criptografado) values($1,$2,$3,$4)', [t, id, evolucao, bytes('origem')]);
+    const geracao = randomUUID();
+    await owner.query(`insert into comandos_ia318(tenant_id,usuario_id,chave,paciente_id,acao,estado,fingerprint_criptografado) values($1,$2,$3,$4,'gerar','retornado',$5)`, [t, clinicaA.usuarioId, geracao, id, bytes('pedido')]);
+    await owner.query(`insert into comandos_ia318(tenant_id,usuario_id,chave,paciente_id,acao,estado,fingerprint_criptografado,geracao_chave,resultado_id) values($1,$2,$3,$4,'confirmar','confirmado',$5,$6,$7)`,
+      [t, clinicaA.usuarioId, randomUUID(), id, bytes('pedido'), geracao, evolucao]);
+
+    await eliminar(clinicaA, id);
+
+    expect((await um('select status_ciclo_vida from pacientes where id=$1', [id])).status_ciclo_vida).toBe('DELETED');
+    expect([await contar('comandos_ia318', id), await contar('evolucoes_clinicas', id), await contar('proveniencias_ia318', id)]).toEqual([0, 1, 1]);
   });
 
   it('D6: a mensagem perde texto, destino e rastro do provedor e guarda data, canal, status e destino mascarado', async () => {
