@@ -1248,6 +1248,15 @@ describe('ServicoOperacoes', () => {
     );
   });
 
+  it('CV-03 P1: a guarda do prontuario cita o CFN e a Lei 13.787, nunca o CFM', async () => {
+    const { servico } = criarServico();
+    const { politicas } = await servico.obterRetencaoDados('tenant-1');
+    const clinicas = politicas.filter((politica) => politica.diasRetencao === 7300);
+    expect(clinicas).toHaveLength(4);
+    for (const politica of clinicas) expect(politica.baseLegal).toBe('Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)');
+    expect(JSON.stringify(politicas)).not.toContain('CFM');
+  });
+
   it('deve consolidar politicas de retencao com itens vencidos por tipo de dado', async () => {
     const { servico } = criarServico();
 

@@ -534,7 +534,8 @@ export class ServicoPacientes {
         paciente.statusCicloVida = 'RETENTION_HELD';
         paciente.retentionReason = 'prontuario_clinico_20_anos';
         paciente.retentionUntil = retentionUntil;
-        paciente.legalBasis = 'cfm_guarda_prontuario';
+        // Resolução CFN nº 594/2017 e Lei nº 13.787/2018 (política de retenção v1).
+        paciente.legalBasis = 'cfn_594_2017_lei_13787_2018';
         await repositorio.save(paciente);
         await revogarVinculosDoPaciente(gerenciador, tenantId, pacienteId, usuario.usuarioId, 'eliminacao');
         if (conta) {

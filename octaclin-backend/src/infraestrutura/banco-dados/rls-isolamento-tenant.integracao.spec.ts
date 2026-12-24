@@ -4530,7 +4530,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       `insert into pacientes(tenant_id,profissional_responsavel_id,nome_criptografado,contato_criptografado,data_nascimento,
          referencia_externa,status_ciclo_vida,retention_reason,retention_until,legal_basis,deletion_requested_at)
        values ($1,$2,$3,$4,'1990-01-01',$5,'RETENTION_HELD','prontuario_clinico_20_anos','2020-01-01T00:00:00Z',
-         'cfm_guarda_prontuario','2001-01-01T00:00:00Z') returning id`,
+         'cfn_594_2017_lei_13787_2018','2001-01-01T00:00:00Z') returning id`,
       [tenantA,profissionalIdTenantA,Buffer.from('cv01-nome-sintetico'),Buffer.from('cv01-contato-sintetico'),`cv01-${sufixo}-${randomUUID()}`]);
     const id = (await inserir('alvo')).rows[0].id;
     const vizinho = (await inserir('vizinho')).rows[0].id;
