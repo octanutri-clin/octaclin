@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import {
   validarConfiguracaoBackup,
   validarConfiguracaoRestore,
 } from "./backup-producao.mjs";
+import { decidirTipoBackup } from "./backup-catalogo.mjs";
 
 function urlPostgres(role, host, banco) {
   return [
@@ -240,13 +241,13 @@ assert.match(scriptBanco, /--exclude-extension=timescaledb/);
 assert.match(workflow, /OCTACLIN_BACKUP_MODO: \$\{\{ vars\.OCTACLIN_BACKUP_MODO \|\| 'completo' \}\}/);
 assert.doesNotMatch(workflow, /pg_dump/, "O dump passa sempre pelo script ensaiado.");
 for (const chamada of [
-  /backup-banco\.sh impressao\b/, /backup-banco\.sh gerar /, /backup-banco\.sh restaurar-parcial /,
-  /backup-banco\.sh impressao-restore/, /backup-catalogo\.mjs planejar /, /backup-catalogo\.mjs metadados /,
+  /backup-banco\.sh impressao\b/, /backup-publicar\.sh/, /backup-banco\.sh restaurar-completo /, /backup-banco\.sh restaurar-parcial /,
+  /backup-banco\.sh impressao-restore/, /backup-catalogo\.mjs planejar /,
   /backup-catalogo\.mjs conferir-copias /, /backup-catalogo\.mjs localizar-parcial/, /backup-catalogo\.mjs conferir-parciais/,
 ]) assert.match(workflow, chamada);
 {
   const posicao = (texto) => { const i = workflow.indexOf(texto); assert(i > 0, texto); return i; };
-  assert(posicao("Enviar para bucket privado B2") < posicao("Ensaiar restore do parcial"), "O ensaio nunca antecede o envio.");
+  assert(posicao("enviar para bucket privado B2") < posicao("Ensaiar restore do parcial"), "O ensaio nunca antecede o envio.");
   assert(posicao("Validar destino de restore") < posicao("Ensaiar restore do parcial"));
   assert(posicao("Ensaiar restore do parcial") < posicao("Baixar, conferir e restaurar objeto"), "O banco dedicado termina com o completo.");
   const etapa = (nome) => workflow.slice(posicao(`- name: ${nome}`), workflow.indexOf("\n\n", posicao(`- name: ${nome}`)));
@@ -258,35 +259,123 @@ for (const chamada of [
   assert.match(etapa("Conferir pendencias"), /steps\.ensaio_parcial\.outcome/, "A falha tolerada precisa ser cobrada no fim.");
   assert.match(etapa("Conferir pendencias"), /metadadosInvalidos == 0/);
   assert.match(etapa("Planejar tipo"), /LOCK_DIAS: \$\{\{ steps\.armazenamento\.outputs\.object_lock_dias \}\}/);
-  // Todo pg_restore do workflow descarta o diagnostico nativo, que pode conter valores de linha (R4-749-07).
-  for (const nome of ["Validar estrutura e checksum", "Baixar, conferir e restaurar objeto"]) {
-    assert.match(etapa(nome), /pg_restore[\s\S]*>\/dev\/null 2>&1/, nome);
-  }
+  // Todo restore passa pelo script, que prova a identidade do destino e esconde o diagnostico nativo (R4-749-07 e 10).
+  assert.doesNotMatch(workflow, /pg_restore/);
+  assert.match(etapa("Baixar, conferir e restaurar objeto"), /"\$TIPO" != "completo"[\s\S]*aws s3 cp/, "Parcial nao restaura sozinho (R4-749-12).");
 }
-assert.match(workflow, /--sse AES256/);
+const scriptPublicar = readFileSync(new URL("./backup-publicar.sh", import.meta.url), "utf8");
+assert.match(scriptPublicar, /aws s3 cp [^\n]*--sse AES256/);
+assert.match(scriptPublicar, /pg_restore --list [^\n]*>\/dev\/null 2>&1/);
+assert.doesNotMatch(scriptPublicar, /pg_dump/, "O dump passa sempre pelo script ensaiado.");
 assert.match(workflow, /if: always\(\)/);
 assert.doesNotMatch(workflow, /upload-artifact/);
 assert.doesNotMatch(workflow, /neondb_owner.*OCTACLIN_BACKUP_DATABASE_URL/);
 const trechoDecisaoRestore = workflow.match(/- name: Decidir restore recorrente\n[\s\S]*?run: \|\n([\s\S]+?)\n\n/)[1];
 const dirRestore = mkdtempSync(join(tmpdir(), "decisao-restore-"));
 try {
-  for (const [evento, disparar, dia, esperado] of [
-    ["workflow_dispatch", "false", 7, "false"],
-    ["workflow_dispatch", "true", 1, "true"],
-    ["schedule", "false", 7, "true"],
-    ["schedule", "false", 1, "false"],
+  // 2027-01-10 e domingo. O relogio do runner nao decide (R4-749-12): 02:59 UTC de segunda ainda e domingo aqui.
+  for (const [evento, disparar, snapshot, esperado] of [
+    ["workflow_dispatch", "false", "2027-01-10T12:00:00Z", "false"],
+    ["workflow_dispatch", "true", "2027-01-11T12:00:00Z", "true"],
+    ["schedule", "false", "2027-01-10T03:00:00Z", "true"],
+    ["schedule", "false", "2027-01-11T02:59:59Z", "true"],
+    ["schedule", "false", "2027-01-10T02:59:59Z", "false"],
+    ["schedule", "false", "2027-01-11T03:00:00Z", "false"],
   ]) {
     const saida = join(dirRestore, "saida");
     writeFileSync(saida, "");
-    const r = spawnSync("bash", ["-c", `date() { echo ${dia}; }\n${trechoDecisaoRestore}`], {
+    const r = spawnSync("bash", ["-c", trechoDecisaoRestore], {
       encoding: "utf8",
-      env: { PATH: process.env.PATH, GITHUB_OUTPUT: saida, GITHUB_EVENT_NAME: evento, FORCAR_RESTORE: disparar },
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: saida, GITHUB_EVENT_NAME: evento, FORCAR_RESTORE: disparar, SNAPSHOT_AT: snapshot },
     });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(readFileSync(saida, "utf8").trim(), `executar=${esperado}`);
+    assert.equal(readFileSync(saida, "utf8").trim(), `executar=${esperado}`, snapshot);
+    // O plano e o restore nunca discordam sobre o domingo.
+    const plano = decidirTipoBackup({ modo: "economico", restoreManual: disparar === "true", impressao: "indisponivel", snapshotEm: snapshot });
+    if (evento === "schedule") assert.equal(plano.motivo === "domingo", esperado === "true", snapshot);
   }
 } finally {
   rmSync(dirRestore, { recursive: true, force: true });
+}
+{
+  // Publicacao da rodada com docker e aws falsos: o prazo efetivo do parcial decide se ele fica (R4-749-01).
+  const dir = mkdtempSync(join(tmpdir(), "publicar-"));
+  const A = "a".repeat(64);
+  const base = "weekly/2027/octaclin-postgres-20270103T031700Z.dump";
+  const arquivo = "octaclin-postgres-20270106T031700Z.dump";
+  const falso = (nome, corpo) => { writeFileSync(join(dir, nome), `#!/usr/bin/env bash\n${corpo}\n`); chmodSync(join(dir, nome), 0o755); };
+  falso("docker", `case "$*" in
+    *"backup-banco.sh gerar "*)
+      set -- "\${@: -3}"; tipo="$1"; [ -z "$GERA" ] || tipo="$GERA"
+      echo "gerar $1" >> "$PASTA/chamadas"; echo "dump $tipo" > "$BACKUP_DIR/$BACKUP_FILE"
+      manifesto=indisponivel; [ "$tipo" = completo ] || manifesto=$IMPRESSAO
+      printf 'tipo=%s\\nimpressao=%s\\nmanifesto=%s\\nbytes_texto=%s\\n' "$tipo" "$IMPRESSAO" "$manifesto" 10 ;;
+    *"pg_restore --list"*) [ -z "$INDICE_RUIM" ] ;;
+    *) exit 9 ;;
+  esac`);
+  falso("aws", `valor() { while [ "$1" != "$OPCAO" ]; do shift; done; echo "$2"; }
+  case "$1 $2" in
+    "s3 cp") echo "enviar $4" >> "$PASTA/chamadas" ;;
+    "s3api head-object")
+      if [ "$(OPCAO=--key valor "$@")" = "${base}" ]; then echo '{"VersionId":"v1","LastModified":"2027-01-03T03:20:00Z"}'; else
+      printf '{"VersionId":"p1","LastModified":"2027-01-06T03:20:00Z"%s}' "$LOCK"; fi ;;
+    *) exit 9 ;;
+  esac`);
+  const publicar = (extra = {}) => {
+    const saida = join(dir, "saida");
+    writeFileSync(saida, "");
+    writeFileSync(join(dir, "chamadas"), "");
+    const r = spawnSync("bash", [new URL("./backup-publicar.sh", import.meta.url).pathname], {
+      encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, PASTA: dir, BACKUP_DIR: dir, BACKUP_FILE: arquivo, GITHUB_OUTPUT: saida,
+        SNAPSHOT_AT: "2027-01-06T03:17:00Z", TIPO: "parcial", IMPRESSAO: A, OCTACLIN_BACKUP_MODO: "economico", LOCK_DIAS: "0",
+        B2_BACKUP_BUCKET: "bucket-sintetico", B2_BACKUP_ENDPOINT: "https://s3.us-east-005.backblazeb2.com",
+        COMPLETO: base, COMPLETO_SHA256: A, COMPLETO_VERSAO: "v1", COMPLETO_DESDE: "2027-01-03T03:17:00.000Z",
+        LOCK: "", GERA: "", INDICE_RUIM: "", ...extra },
+    });
+    const linhas = readFileSync(saida, "utf8").trim().split("\n").filter(Boolean);
+    return { status: r.status, erro: r.stderr, saida: Object.fromEntries(linhas.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])),
+      chamadas: readFileSync(join(dir, "chamadas"), "utf8").trim().split("\n") };
+  };
+  try {
+    const diario = `daily/2027/01/${arquivo}`;
+    const envio = (chave) => [`enviar s3://bucket-sintetico/${chave}`, `enviar s3://bucket-sintetico/${chave}.sha256`];
+    const normal = publicar();
+    assert.equal(normal.status, 0, normal.erro);
+    assert.deepEqual(normal.chamadas, ["gerar parcial", ...envio(diario)]);
+    assert.equal(normal.saida.tipo, "parcial");
+    assert.equal(normal.saida.substituido, "false");
+    assert.equal(normal.saida.daily_key, diario);
+    assert.match(normal.saida.metadados, /,completoversao=v1,/);
+
+    const substituido = ["gerar parcial", ...envio(diario), "gerar completo", ...envio(diario), ...envio(`weekly/2027/${arquivo}`)];
+    for (const [nome, extra] of [
+      ["bloqueio aumentou depois do plano", { LOCK: ',"ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2027-02-02T03:20:00Z"' }],
+      ["bloqueio esperado sem leitura", { LOCK_DIAS: "7" }],
+      ["prazo do bucket desconhecido", { LOCK_DIAS: "" }],
+    ]) {
+      const r = publicar(extra);
+      assert.equal(r.status, 0, r.erro);
+      assert.deepEqual(r.chamadas, substituido, nome);
+      assert.equal(r.saida.tipo, "completo", nome);
+      assert.equal(r.saida.substituido, "true", nome);
+      assert.equal(r.saida.copia, "duravel", nome);
+      assert.doesNotMatch(r.saida.metadados, /completoversao/, nome);
+    }
+    // Modo completo: publica uma vez, sem consultar retencao de parcial nem gravar copia semanal extra.
+    const completo = publicar({ TIPO: "completo", OCTACLIN_BACKUP_MODO: "completo" });
+    assert.deepEqual(completo.chamadas, ["gerar completo", ...envio(diario)]);
+    assert.equal(completo.saida.copia, "padrao");
+    // Dump ilegivel nao e enviado nem publica saida.
+    const ruim = publicar({ INDICE_RUIM: "1" });
+    assert.equal(ruim.status, 1);
+    assert.deepEqual(ruim.chamadas, ["gerar parcial"]);
+    assert.deepEqual(ruim.saida, {});
+    assert.equal(publicar({ GERA: "parcial", LOCK_DIAS: "" }).status, 1, "A troca precisa mesmo gerar um completo.");
+    assert(existsSync(join(dir, `${arquivo}.sha256`)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 const sqlManifesto = readFileSync(
   new URL("./manifesto-restore-producao.sql", import.meta.url),

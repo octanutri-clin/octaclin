@@ -7,7 +7,8 @@
 #   backup-banco.sh gerar completo|parcial <impressao> <dump>   # DATABASE_URL; imprime tipo, impressao, manifesto e bytes_texto
 #   backup-banco.sh restaurar-parcial <parcial> <completo> <impressao> <manifesto>
 #       # APAGA e refaz o banco dedicado em uma unica transacao. Exige RESTORE_DATABASE_URL, RESTORE_DATABASE_EXPECTED,
-#       # RESTORE_ROLE_EXPECTED, OCTACLIN_BACKUP_DATABASE_EXPECTED e a marca do banco (limpar-restore-dedicado.sql).
+#       # RESTORE_ROLE_EXPECTED, OCTACLIN_BACKUP_DATABASE_EXPECTED e a marca do banco (identidade-restore-dedicado.sql).
+#   backup-banco.sh restaurar-completo <completo>               # idem; sem transacao unica, porque nao guarda o estado anterior
 #
 # O parcial tem tudo, menos as linhas do catalogo publico de alimentos. Sozinho, ele nao restaura.
 # Diagnostico nativo do PostgreSQL pode trazer valores de linha: ele nunca sai daqui, so a etapa e o SQLSTATE.
@@ -48,12 +49,19 @@ impressao() { ler_hash "impressao do catalogo" "$1" impressao-catalogo.sql; }
 
 # Mantem uma transacao aberta e exporta o snapshot dela. A sessao termina junto com este script.
 abrir_snapshot() {
-  local valor
+  local valor resultado=0
   coproc SESSAO { consultar "$DATABASE_URL" 2>/dev/null; }
+  # Se o psql ja terminou, o Bash apaga SESSAO: descritor ausente ou fechado e so snapshot indisponivel (R4-749-11).
+  # As copias mantem a sessao aberta ate o fim do script.
+  { exec {ENTRADA_SESSAO}>&"${SESSAO[1]:-x}" {SAIDA_SESSAO}<&"${SESSAO[0]:-x}"; } 2>/dev/null || return 1
+  # Escrever para um processo encerrado mataria o script com SIGPIPE.
+  trap '' PIPE
   # O provedor derruba transacao ociosa; esta espera o dump inteiro.
   printf '%s\n' "set idle_in_transaction_session_timeout = 0;" "begin isolation level repeatable read, read only;" \
-    "select pg_export_snapshot();" >&"${SESSAO[1]}" 2>/dev/null || return 1
-  IFS= read -r -t 60 valor <&"${SESSAO[0]}" || return 1
+    "select pg_export_snapshot();" >&"$ENTRADA_SESSAO" 2>/dev/null || resultado=1
+  trap - PIPE
+  [ "$resultado" = 0 ] || return 1
+  IFS= read -r -t 60 valor <&"$SAIDA_SESSAO" || return 1
   [[ "$valor" =~ ^[0-9A-Fa-f-]+$ ]] || return 1
   SNAPSHOT="$valor"
 }
@@ -108,26 +116,41 @@ gerar() {
   printf 'tipo=%s\nimpressao=%s\nmanifesto=%s\nbytes_texto=%s\n' "$tipo" "$atual" "$manifesto" "$bytes"
 }
 
-restaurar_parcial() {
-  local parcial="$1" completo="$2" catalogo="$3" manifesto="$4"
+exigir_destino() {
   : "${RESTORE_DATABASE_URL:?RESTORE_DATABASE_URL ausente}"
   : "${RESTORE_DATABASE_EXPECTED:?RESTORE_DATABASE_EXPECTED ausente}"
   : "${RESTORE_ROLE_EXPECTED:?RESTORE_ROLE_EXPECTED ausente}"
   : "${OCTACLIN_BACKUP_DATABASE_EXPECTED:?OCTACLIN_BACKUP_DATABASE_EXPECTED ausente}"
-  [[ "$catalogo" =~ ^[0-9a-f]{64}$ && "$manifesto" =~ ^[0-9a-f]{64}$ ]] || falhar "Impressao ou manifesto do parcial invalido."
   [ "$RESTORE_DATABASE_URL" != "${DATABASE_URL:-}" ] || falhar "O restore nao pode usar o banco de origem."
+}
+extrair() { etapa "leitura de $1" pg_restore --no-owner --no-acl --file="$TMP/$1.sql" "${@:2}" || falhar "Dump ilegivel."; }
+no_destino() {
+  consultar "$RESTORE_DATABASE_URL" --set "esperado=$RESTORE_DATABASE_EXPECTED" --set "role_esperada=$RESTORE_ROLE_EXPECTED" \
+    --set "proibido=$OCTACLIN_BACKUP_DATABASE_EXPECTED" "$@"
+}
+
+# A prova de identidade e o primeiro comando da mesma conexao que apaga e restaura (R4-749-10).
+restaurar_completo() {
+  exigir_destino
+  contem_catalogo "$1" || falhar "O dump nao contem o catalogo: parcial nao restaura sozinho."
+  extrair completo --clean --if-exists "$1"
+  etapa "restore completo" no_destino --file "$DIR/identidade-restore-dedicado.sql" --file "$TMP/completo.sql" >/dev/null \
+    || falhar "Restore do completo recusado ou incompleto."
+}
+
+restaurar_parcial() {
+  local parcial="$1" completo="$2" catalogo="$3" manifesto="$4"
+  exigir_destino
+  [[ "$catalogo" =~ ^[0-9a-f]{64}$ && "$manifesto" =~ ^[0-9a-f]{64}$ ]] || falhar "Impressao ou manifesto do parcial invalido."
   if contem_catalogo "$parcial"; then falhar "O primeiro arquivo nao e um parcial."; fi
   contem_catalogo "$completo" || falhar "O segundo arquivo nao contem o catalogo."
   # Primeiro materializa tudo: um dump ilegivel falha antes de o banco ser tocado.
-  extrair() { etapa "leitura de $1" pg_restore --no-owner --no-acl --file="$TMP/$1.sql" "${@:2}" || falhar "Dump ilegivel."; }
   extrair estrutura --section=pre-data "$parcial"
   extrair catalogo --data-only --schema=public --table="$CATALOGO" "$completo"
   extrair dados --section=data "$parcial"
   extrair indices --section=post-data "$parcial"
   OCTACLIN_ARQUIVO_MANIFESTO="$TMP/manifesto" OCTACLIN_ARQUIVO_CONFERENCIA="$TMP/conferencia" \
-    etapa "restore combinado" consultar "$RESTORE_DATABASE_URL" --single-transaction \
-    --set "esperado=$RESTORE_DATABASE_EXPECTED" --set "role_esperada=$RESTORE_ROLE_EXPECTED" \
-    --set "proibido=$OCTACLIN_BACKUP_DATABASE_EXPECTED" \
+    etapa "restore combinado" no_destino --single-transaction \
     --set "catalogo_esperado=$catalogo" --set "manifesto_esperado=$manifesto" \
     --file "$DIR/limpar-restore-dedicado.sql" --file "$TMP/estrutura.sql" --file "$TMP/catalogo.sql" \
     --file "$TMP/dados.sql" --file "$TMP/indices.sql" --file "$DIR/conferir-restore-parcial.sql" >/dev/null \
@@ -139,5 +162,6 @@ case "${1:-}:$#" in
   impressao-restore:1) impressao "${RESTORE_DATABASE_URL:?RESTORE_DATABASE_URL ausente}" ;;
   gerar:4) : "${DATABASE_URL:?DATABASE_URL ausente}"; gerar "$2" "$3" "$4" ;;
   restaurar-parcial:5) restaurar_parcial "$2" "$3" "$4" "$5" ;;
-  *) falhar "Uso: backup-banco.sh impressao|impressao-restore|gerar|restaurar-parcial" ;;
+  restaurar-completo:2) restaurar_completo "$2" ;;
+  *) falhar "Uso: backup-banco.sh impressao|impressao-restore|gerar|restaurar-parcial|restaurar-completo" ;;
 esac

@@ -91,6 +91,19 @@ for caso in sem-snapshot sem-sessao; do
   igual "$(campo "$W/n" tipo):$(campo "$W/n" impressao)" completo:indisponivel "$caso"
 done
 
+# R4-749-11: o psql da sessao termina e o Bash recolhe os descritores antes de o script usa-los.
+atraso() { printf "set -T\ntrap 'case \"\$BASH_COMMAND\" in %s) sleep 1 ;; esac' DEBUG\n" "$2" > "$W/$1"; }
+atraso atraso.sh '*SESSAO\[*'
+BASH_ENV="$W/atraso.sh" BIN_FALSO="$W/sem-snapshot" banco gerar parcial "$antes" "$W/precoce.dump" > "$W/n" 2>/dev/null \
+  || falha "a sessao encerrada cedo impediu o completo"
+igual "$(campo "$W/n" tipo):$(campo "$W/n" impressao)" completo:indisponivel "sessao encerrada cedo"
+# O psql termina depois de os descritores serem copiados: escrever para ele nao pode derrubar o script.
+atraso atraso-escrita.sh 'printf*ENTRADA_SESSAO*'
+falso morre-depois psql 'case "$*" in *--file*) exec "$(PATH="${PATH#*:}" command -v psql)" "$@" ;; esac; sleep 0.3; exit 1'
+BASH_ENV="$W/atraso-escrita.sh" BIN_FALSO="$W/morre-depois" banco gerar parcial "$antes" "$W/fechada.dump" > "$W/n" 2>/dev/null \
+  || falha "escrever para a sessao encerrada impediu o completo"
+igual "$(campo "$W/n" tipo):$(campo "$W/n" impressao)" completo:indisponivel "escrita para sessao encerrada"
+
 # Catalogo alterado depois do planejamento: vira completo na mesma rodada, com a impressao do proprio snapshot.
 renomear 'Alimento sintetico 1' Alterado
 depois="$(banco impressao)"
@@ -125,7 +138,7 @@ recusa() {
   local nome="$1"; shift
   if "$@" >"$W/saida" 2>"$W/erro"; then falha "aceitou: $nome"; fi
   # Lista fechada: nada do diagnostico nativo pode aparecer (R4-749-07).
-  if grep -vE '^(Falha na etapa: [a-z ]+( \(SQLSTATE [0-9A-Z]{5}\))?\.|Restore do parcial recusado ou incompleto; o banco dedicado ficou como estava\.|O (primeiro|segundo) arquivo [a-z ]+\.|O restore nao pode usar o banco de origem\.|.*: line [0-9]+: (RESTORE_|OCTACLIN_)[A-Z_]+: [A-Z_]+ ausente)$' <(cat "$W/erro" "$W/saida") >/dev/null; then
+  if grep -vE '^(Falha na etapa: [a-z ]+( \(SQLSTATE [0-9A-Z]{5}\))?\.|Restore do parcial recusado ou incompleto; o banco dedicado ficou como estava\.|O (primeiro|segundo) arquivo [a-z ]+\.|Restore do completo recusado ou incompleto\.|O dump nao contem o catalogo: parcial nao restaura sozinho\.|O restore nao pode usar o banco de origem\.|.*: line [0-9]+: (RESTORE_|OCTACLIN_)[A-Z_]+: [A-Z_]+ ausente)$' <(cat "$W/erro" "$W/saida") >/dev/null; then
     falha "diagnostico alem da etapa: $nome"
   fi
   igual "$(sql octaclin_ensaio_destino "select (select count(*) from sentinela)||':'||(select count(*) from itens)")" 0:70 "estado anterior perdido: $nome"
@@ -150,7 +163,19 @@ recusa "origem sem marca" com DATABASE_URL= "RESTORE_DATABASE_URL=$DATABASE_URL"
 grep -q OC000 "$W/erro" || falha "a recusa da origem nao veio da guarda"
 sql postgres "comment on database octaclin_ensaio_destino is null"
 recusa "destino sem marca" restaurar
+# R4-749-10: o completo passa pela mesma prova, na propria conexao que limpa e restaura.
+recusa "completo em destino sem marca" banco restaurar-completo "$W/completo.dump"
+grep -q OC000 "$W/erro" || falha "a recusa do completo nao veio da guarda"
 sql postgres "comment on database octaclin_ensaio_destino is 'octaclin:restore-dedicado'"
+
+recusa "completo em outro banco esperado" com RESTORE_DATABASE_EXPECTED=outro -- banco restaurar-completo "$W/completo.dump"
+recusa "completo com outra role esperada" com RESTORE_ROLE_EXPECTED=outra -- banco restaurar-completo "$W/completo.dump"
+recusa "completo em destino proibido" com OCTACLIN_BACKUP_DATABASE_EXPECTED=octaclin_ensaio_destino -- banco restaurar-completo "$W/completo.dump"
+recusa "completo sem role esperada" com RESTORE_ROLE_EXPECTED= -- banco restaurar-completo "$W/completo.dump"
+recusa "completo na origem" com DATABASE_URL= "RESTORE_DATABASE_URL=$DATABASE_URL" RESTORE_DATABASE_EXPECTED=octaclin_ensaio_origem OCTACLIN_BACKUP_DATABASE_EXPECTED=outro -- banco restaurar-completo "$W/completo.dump"
+# R4-749-12: um parcial nunca e restaurado sozinho.
+recusa "parcial como completo" banco restaurar-completo "$W/parcial.dump"
+grep -q 'parcial nao restaura sozinho' "$W/erro" || falha "o parcial chegou ao banco dedicado"
 
 # R4-749-07: a falha no meio do restore desfaz tudo e nao mostra valor de linha.
 falso linha pg_restore '"$real_restore" "$@" || exit; for a in "$@"; do case "$a" in --file=*/dados.sql) sed -i "s/^1\t00000000-0000-4000-9000-000000000001\tSintetico/x&VALOR-CLINICO-SINTETICO/" "${a#--file=}" ;; esac; done'
@@ -159,6 +184,11 @@ grep -q 'SQLSTATE 22P02' "$W/erro" || falha "a falha de linha nao foi exercitada
 ! grep -qE 'SINTETICO|CONTEXT|DETAIL|COPY|postgresql:' "$W/erro" "$W/saida" || falha "diagnostico com conteudo de linha"
 restaurar
 igual "$(sql octaclin_ensaio_destino "select count(*) from pg_class where relname='sentinela'")" 0 "a limpeza nao cobriu tabela extra"
+
+# O completo sozinho, sobre o banco ja preenchido: volta aos 50 itens do proprio dump.
+banco restaurar-completo "$W/completo.dump"
+igual "$(sql octaclin_ensaio_destino "select (select count(*) from itens)||':'||(select count(*) from alimentos_composicao)")" 50:300 "restore do completo"
+igual "$(banco impressao-restore)" "$antes" "impressao do completo restaurado"
 
 # Sem a tabela, a impressao falha, mas o backup completo continua possivel.
 sql octaclin_ensaio_origem 'alter table alimentos_composicao rename to outro_nome'

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 import { calcularDestinosBackup } from './backup-producao.mjs';
 import {
-  conferirCopias, conferirParciais, criarLeitorB2, decidirTipoBackup, localizarCompleto, localizarParcial,
+  conferirCopias, conferirJanela, conferirParciais, criarLeitorB2, decidirTipoBackup, localizarCompleto, localizarParcial,
   metadadosBackup, planejarBackup,
 } from './backup-catalogo.mjs';
 
@@ -41,6 +41,7 @@ function bucket(objetos, { falhar, bytes = {}, semCifra = [], ocultas = [], grav
     if (!objetos[chave] || (args.includes('--version-id') && valor('--version-id') !== versao(chave))) throw new Error('404');
     if (args[1] === 'head-object') {
       return JSON.stringify({ Metadata: objetos[chave], VersionId: versao(chave),
+        LastModified: gravadas[chave] ?? objetos[chave].capturadoem,
         ServerSideEncryption: semCifra.includes(chave) ? undefined : 'AES256', ...locks[chave] });
     }
     assert.equal(args[1], 'get-object');
@@ -103,6 +104,47 @@ test('o parcial nunca pode durar mais que o completo, contando o Object Lock (R4
   }
 });
 
+test('a retencao efetiva do parcial publicado precisa caber na vida da base (R4-749-01)', async () => {
+  const chave = diario('06');
+  const base = { chave: semanal('03'), versao: versao(semanal('03')), desde: capturado('03') };
+  const objetos = { [semanal('03')]: completo('03'), [chave]: parcial('06', '03') };
+  const lock = (ate, modo = 'COMPLIANCE') => ({ [chave]: { ObjectLockMode: modo, ObjectLockRetainUntilDate: ate } });
+  const conferir = (opcoes = {}, pedido = {}) => conferirJanela(leitor(pedido.objetos ?? objetos, opcoes),
+    { chaves: [chave], base, lockDias: 0, ...pedido });
+  // Base de 03/01 vale ate 30/01; a versao nao corrente e a cadencia somam 3 dias.
+  assert.deepEqual(await conferir(), { coberta: true });
+  assert.deepEqual(await conferir({ locks: lock('2027-01-27T03:17:00Z') }), { coberta: true });
+  assert.deepEqual(await conferir({ locks: lock('2027-01-27T03:17:00+00:00', 'GOVERNANCE') }), { coberta: true });
+  // O bloqueio padrao subiu de 0 para 27 dias entre o plano e o envio.
+  assert.deepEqual(await conferir({ locks: lock('2027-02-02T03:17:00Z') }), { coberta: false });
+  assert.deepEqual(await conferir({ locks: lock('2027-01-27T03:17:01Z', 'GOVERNANCE') }), { coberta: false });
+  // Gravacao muito depois do plano tambem conta: sem bloqueio, valem os 8 dias da regra diaria.
+  assert.deepEqual(await conferir({ gravadas: { [chave]: '2027-01-19T03:17:01Z' } }), { coberta: false });
+  // O que nao pode ser lido nao esta comprovado.
+  assert.deepEqual(await conferir({ locks: lock('invalida') }), { coberta: false });
+  assert.deepEqual(await conferir({ locks: lock(undefined) }), { coberta: false });
+  assert.deepEqual(await conferir({}, { lockDias: 7 }), { coberta: false });
+  assert.deepEqual(await conferir({}, { lockDias: undefined }), { coberta: false });
+  assert.deepEqual(await conferir({}, { chaves: [] }), { coberta: false });
+  assert.deepEqual(await conferir({ falhar: (a) => a[1] === 'head-object' }), { coberta: false });
+  assert.deepEqual(await conferir({}, { objetos: { [chave]: parcial('06', '03') } }), { coberta: false });
+  assert.deepEqual(await conferir({}, { base: { ...base, versao: 'outra' } }), { coberta: false });
+});
+
+test('parcial substituido por completo na mesma chave nao vira pendencia (R4-749-01)', async () => {
+  const itens = (atual) => [
+    { chave: diario('06'), versao: 'nova', atual: true, meta: atual },
+    { chave: diario('06'), versao: 'velha', atual: false, meta: parcial('06', '03') },
+  ];
+  const falso = (lista) => ({
+    versoes: async (prefixo) => lista.filter(({ chave }) => chave.startsWith(prefixo)),
+    cabecalho: async (item) => item,
+  });
+  assert.deepEqual(await conferirParciais(falso(itens(completo('06')))), { parciais: 0, semCompleto: 0, metadadosInvalidos: 0 });
+  assert.equal(await localizarParcial(falso(itens(completo('06')))), null);
+  assert.equal((await conferirParciais(falso(itens(parcial('06', '03'))))).semCompleto, 2);
+});
+
 test('domingo e dia 1 seguem o fuso das pastas de destino', () => {
   // 02:00 UTC de segunda ainda e domingo em Sao Paulo.
   assert.equal(decidirTipoBackup({ ...quarta, snapshotEm: '2027-01-11T02:00:00Z' }).motivo, 'domingo');
@@ -152,7 +194,7 @@ test('o plano so baixa a base quando ela pode evitar um completo', async () => {
   const { referencia: _, ...pedido } = quarta;
   const planejar = (mudanca = {}) => planejarBackup({ ...pedido, ...mudanca }, leitor(objetos, { chamadas }));
   assert.deepEqual(await planejar(), { tipo: 'parcial', motivo: 'catalogo_igual', completo: semanal('03'),
-    completo_sha256: SHA, completo_versao: versao(semanal('03')) });
+    completo_sha256: SHA, completo_versao: versao(semanal('03')), completo_desde: '2027-01-03T03:17:00.000Z' });
   chamadas.length = 0;
   for (const mudanca of [{ modo: 'completo' }, { snapshotEm: capturado('10') }, { impressao: 'indisponivel' }]) {
     const plano = await planejar(mudanca);

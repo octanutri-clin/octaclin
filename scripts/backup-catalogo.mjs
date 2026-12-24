@@ -22,11 +22,12 @@ const CHAVE_DIARIA = new RegExp(String.raw`^daily/\d{4}/\d{2}/${DUMP}$`);
 const regras = JSON.parse(readFileSync(new URL('../.github/backblaze-backup-lifecycle.json', import.meta.url), 'utf8')).Rules;
 const regra = (prefixo) => regras.find(({ Filter, Expiration }) => Filter.Prefix === prefixo && Expiration?.Days);
 // O completo so tem garantia ate a expiracao. O parcial pode durar o pior caso de backup-retencao-b2.sh:
-// max(expiracao, Object Lock) + versao nao corrente + 2 dias de cadencia. O dia extra cobre a duracao da rodada.
+// max(expiracao, Object Lock) + versao nao corrente + 2 dias de cadencia. O plano soma 1 dia pela duracao da rodada.
+const CADENCIA_DIAS = 2;
 const VIDA_MINIMA_COMPLETO_DIAS = regra('weekly/').Expiration.Days;
 function vidaMaximaParcialDias(lockDias) {
   const { Expiration, NoncurrentVersionExpiration } = regra('daily/');
-  return Math.max(Expiration.Days, lockDias) + NoncurrentVersionExpiration.NoncurrentDays + 3;
+  return Math.max(Expiration.Days, lockDias) + NoncurrentVersionExpiration.NoncurrentDays + CADENCIA_DIAS + 1;
 }
 
 export function decidirTipoBackup({ modo, restoreManual, impressao, snapshotEm, referencia, lockDias }) {
@@ -107,8 +108,10 @@ export function criarLeitorB2({ env = process.env, aws = awsCli } = {}) {
         .sort((a, b) => instante(b.chave).localeCompare(instante(a.chave)));
     },
     async cabecalho(item) {
-      const { Metadata, ServerSideEncryption, VersionId } = JSON.parse(await aws(['s3api', 'head-object', ...objeto(item)]));
-      return { meta: ServerSideEncryption === 'AES256' ? Metadata ?? {} : {}, versao: VersionId };
+      const { Metadata, ServerSideEncryption, VersionId, LastModified, ObjectLockMode, ObjectLockRetainUntilDate } =
+        JSON.parse(await aws(['s3api', 'head-object', ...objeto(item)]));
+      return { meta: ServerSideEncryption === 'AES256' ? Metadata ?? {} : {}, versao: VersionId, gravadaEm: LastModified,
+        lock: ObjectLockMode || ObjectLockRetainUntilDate ? { modo: ObjectLockMode, ate: ObjectLockRetainUntilDate } : null };
     },
     // Hash dos bytes baixados: o valor declarado em metadado ou sidecar nao prova o conteudo.
     async conteudoSha256(item) {
@@ -151,7 +154,27 @@ export async function planejarBackup(pedido, leitor) {
     plano = decidirTipoBackup({ ...pedido, referencia });
   }
   const base = plano.tipo === 'parcial' ? referencia : null;
-  return { ...plano, completo: base?.chave ?? '', completo_sha256: base?.sha256 ?? '', completo_versao: base?.versao ?? '' };
+  return { ...plano, completo: base?.chave ?? '', completo_sha256: base?.sha256 ?? '', completo_versao: base?.versao ?? '',
+    completo_desde: base?.desde ?? '' };
+}
+
+// Refaz a conta do plano com o prazo efetivo de cada versao publicada (R4-749-01). O que nao for lido nao esta coberto.
+export async function conferirJanela(leitor, { chaves, base, lockDias }) {
+  const { Expiration, NoncurrentVersionExpiration } = regra('daily/');
+  try {
+    await leitor.cabecalho(base);
+    const fimBase = Date.parse(base.desde) + VIDA_MINIMA_COMPLETO_DIAS * DIA_MS;
+    for (const chave of chaves) {
+      const { gravadaEm, lock } = await leitor.cabecalho({ chave });
+      if (lock ? !['COMPLIANCE', 'GOVERNANCE'].includes(lock.modo) : lockDias !== 0) return { coberta: false };
+      const fim = Math.max(Date.parse(gravadaEm) + Expiration.Days * DIA_MS, lock ? Date.parse(lock.ate) : 0)
+        + (NoncurrentVersionExpiration.NoncurrentDays + CADENCIA_DIAS) * DIA_MS;
+      if (!(fim <= fimBase)) return { coberta: false };
+    }
+    return { coberta: chaves.length > 0 };
+  } catch {
+    return { coberta: false };
+  }
 }
 
 async function inventariar(leitor) {
@@ -168,7 +191,9 @@ async function inventariar(leitor) {
   // O codigo que grava `tipo` grava em toda copia: sem ele, so e legado o que veio antes da primeira copia tipada.
   const tipados = [...semanais, ...diarios].filter(({ meta }) => meta.tipo).map(({ chave }) => instante(chave)).sort();
   const invalido = ({ classe, chave }) => classe === 'invalido' || (classe === 'legado' && instante(chave) > (tipados[0] ?? '~'));
-  const parciais = diarios.filter(({ classe }) => classe === 'parcial').map(({ chave, versao, atual, meta }) => ({
+  // Parcial trocado por completo na mesma chave e mesma rodada: so espera expirar, ninguem depende dele.
+  const trocados = new Set(diarios.filter(({ atual, classe }) => atual && classe === 'completo').map(({ chave }) => chave));
+  const parciais = diarios.filter(({ classe, chave }) => classe === 'parcial' && !trocados.has(chave)).map(({ chave, versao, atual, meta }) => ({
     chave, versao, atual, sha256: meta.sha256, catalogo: meta.catalogo, manifesto: meta.manifesto,
     completo: meta.completo, completoVersao: meta.completoversao, completoSha256: meta.completosha256,
     integro: semanais.some((base) => base.classe === 'completo' && base.chave === meta.completo
@@ -207,9 +232,9 @@ export async function conferirCopias(leitor, { chaves, metadados, economico }) {
 
 async function executarCli([comando, ...argumentos], env = process.env) {
   const leitor = criarLeitorB2({ env });
+  const lockDias = /^\d+$/.test(env.LOCK_DIAS ?? '') ? Number(env.LOCK_DIAS) : undefined;
   if (comando === 'planejar') {
     const [impressao, snapshotEm] = argumentos;
-    const lockDias = /^\d+$/.test(env.LOCK_DIAS ?? '') ? Number(env.LOCK_DIAS) : undefined;
     return planejarBackup({ modo: env.OCTACLIN_BACKUP_MODO, restoreManual: env.RESTORE_MANUAL === 'true', impressao, snapshotEm, lockDias }, leitor);
   }
   if (comando === 'metadados') {
@@ -220,9 +245,13 @@ async function executarCli([comando, ...argumentos], env = process.env) {
     const [chaves, metadados] = argumentos;
     return conferirCopias(leitor, { chaves: JSON.parse(chaves), metadados, economico: env.OCTACLIN_BACKUP_MODO === 'economico' });
   }
+  if (comando === 'conferir-janela') {
+    const [chaves, chave, versao, desde] = argumentos;
+    return conferirJanela(leitor, { chaves: JSON.parse(chaves), base: { chave, versao, desde }, lockDias });
+  }
   if (comando === 'localizar-parcial') return localizarParcial(leitor);
   if (comando === 'conferir-parciais') return conferirParciais(leitor);
-  throw new Error('Comando esperado: planejar, metadados, conferir-copias, localizar-parcial ou conferir-parciais.');
+  throw new Error('Comando esperado: planejar, metadados, conferir-janela, conferir-copias, localizar-parcial ou conferir-parciais.');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
