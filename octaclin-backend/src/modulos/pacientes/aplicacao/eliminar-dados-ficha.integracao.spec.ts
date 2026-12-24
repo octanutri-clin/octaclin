@@ -587,6 +587,8 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       const hash = randomUUID().replace(/-/g, '').repeat(2);
       const telefone = `55119${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
       await mensagem(clinicaA, alvo.id, { status: 'enviado', payload: { destino: telefone } });
+      // O vínculo da mensagem recebida exige envio anterior a ela.
+      await owner.query("update mensagens_notificacao set enviado_em='2023-11-01' where paciente_id=$1 and payload->>'destino'=$2", [alvo.id, telefone]);
       const canalEmail = await id(`insert into canais_notificacao(tenant_id,tipo,nome,configuracao) values($1,'email','E-mail sintetico','{}') returning id`, [t]);
       const token = `${t}.${randomUUID()}`;
       await owner.query(`update convites_paciente_acesso set token_hash=$2, email_criptografado=$3, usuario_id=null where paciente_id=$1`,
@@ -646,7 +648,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       }],
       ['mensagem recebida no WhatsApp', (r) => executor.executar(clinicaA.tenantId, (m) => (new ServicoWebhookWhatsapp(runtime, executor, cripto) as unknown as {
         registrarMensagemNoTenant: (...a: unknown[]) => Promise<boolean>;
-      }).registrarMensagemNoTenant(m, clinicaA.tenantId, { id: clinicaA.canalId }, { phoneNumberId: '1', mensagem: { id: `wamid.${randomUUID()}`, from: r.extra.telefone, type: 'text', text: { body: 'texto recebido' }, timestamp: '1700000000' } }))],
+      }).registrarMensagemNoTenant(m, clinicaA.tenantId, { canalId: clinicaA.canalId, canaisEquivalentes: [clinicaA.canalId] }, { phoneNumberId: '1', mensagem: { id: `wamid.${randomUUID()}`, from: r.extra.telefone, type: 'text', text: { body: 'texto recebido' }, timestamp: '1700000000' } }))],
       ['recálculo de prioridade', (r) => executor.executar(clinicaA.tenantId, (m) => (new ServicoRecalculoPrioridadeAcompanhamento(executor, cripto) as unknown as {
         recalcularPaciente: (...a: unknown[]) => Promise<boolean>;
       }).recalcularPaciente(m, clinicaA.tenantId, r.alvo.id, new Date()))]
@@ -684,8 +686,8 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
         (select count(*)::int from pacientes where id=$1 and usuario_id is not null) as contas`, [r.alvo.id])).toEqual({ mensagens: 0, convites: 0, posts: 0, membros: 0, contas: 0 });
     });
 
-    // Revogar convite é ação protetiva; mensagem recebida do paciente continua chegando; mensagem de sistema é cancelada no envio.
-    const PERMITIDAS_EM_ANDAMENTO = ['revogação de convite', 'mensagem recebida no WhatsApp', 'mensagem de sistema'];
+    // Revogar convite é ação protetiva; mensagem de sistema é cancelada no envio.
+    const PERMITIDAS_EM_ANDAMENTO = ['revogação de convite', 'mensagem de sistema'];
     it.each(rotas.filter(([nome]) => !PERMITIDAS_EM_ANDAMENTO.includes(nome)))('%s não grava em ficha em DELETION_PENDING', async (nome, escrever) => {
       const r = await preparar();
       await owner.query(`update pacientes set status_ciclo_vida='DELETION_PENDING' where id=$1`, [r.alvo.id]);
