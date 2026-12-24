@@ -168,7 +168,8 @@ function criarServico(dados: DadosFake = {}, usarIfNoneMatch = true) {
     promoverObjeto: jest.fn(async () => undefined),
     substituirObjeto: jest.fn(async (..._args: [string, string, Buffer, string, Record<string, string>]) => undefined),
     excluirObjeto: jest.fn(async () => undefined),
-    excluirObjetoVerificado: jest.fn(async () => undefined)
+    excluirObjetoVerificado: jest.fn(async () => undefined),
+    excluirTodasAsVersoes: jest.fn(async () => undefined)
   };
   const portalCliente = {
     checarLimite: jest.fn(async () => ({ permitido: true, restante: null }))
@@ -645,7 +646,7 @@ describe('ServicoMobile', () => {
     // A rejeicao limpa os dois lados: o objeto pendente e a copia que ja
     // tinha sido promovida antes da inspecao reprovar.
     expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', arquivo.chaveObjeto);
-    expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', chaveConfirmada);
+    expect(armazenamento.excluirTodasAsVersoes).toHaveBeenCalledWith('bucket', chaveConfirmada);
     expect(repositorios.arquivo.save).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'excluido', metadados: expect.objectContaining({ motivoRejeicao: 'validacao_conteudo' }) })
     );
@@ -685,7 +686,7 @@ describe('ServicoMobile', () => {
       'Conteudo rejeitado pela inspecao antimalware.'
     );
 
-    expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', chaveDaTentativa('confirmados/tenant-1/paciente-1/documento/arquivo-1'));
+    expect(armazenamento.excluirTodasAsVersoes).toHaveBeenCalledWith('bucket', chaveDaTentativa('confirmados/tenant-1/paciente-1/documento/arquivo-1'));
     expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', arquivo.chaveObjeto);
     expect(repositorios.arquivo.save).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'excluido', metadados: expect.objectContaining({ motivoRejeicao: 'antimalware' }) })
@@ -965,7 +966,7 @@ describe('ServicoMobile', () => {
       await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)).rejects.toThrow(MENSAGEM_BLOQUEIO);
       expect(armazenamento.substituirObjeto).not.toHaveBeenCalled();
       const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
-      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destino);
+      expect(armazenamento.excluirTodasAsVersoes).toHaveBeenCalledWith('bucket', destino);
       expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', 'pendentes/foto');
       expect(repositorios.arquivo.save).not.toHaveBeenCalled();
     });
@@ -1069,8 +1070,8 @@ describe('ServicoMobile', () => {
       await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-1', usuarioPaciente)).resolves.toMatchObject({ status: 'confirmado' });
       const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
       expect(destino).not.toBe(chaveVencedora);
-      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destino);
-      for (const excluir of [armazenamento.excluirObjeto, armazenamento.excluirObjetoVerificado]) expect(excluir).not.toHaveBeenCalledWith('bucket', chaveVencedora);
+      expect(armazenamento.excluirTodasAsVersoes).toHaveBeenCalledWith('bucket', destino);
+      for (const excluir of [armazenamento.excluirObjeto, armazenamento.excluirObjetoVerificado, armazenamento.excluirTodasAsVersoes]) expect(excluir).not.toHaveBeenCalledWith('bucket', chaveVencedora);
     });
 
     it('R4-688-11: recusa tardia de ciclo de vida apaga so a copia da propria tentativa', async () => {
@@ -1082,7 +1083,7 @@ describe('ServicoMobile', () => {
       await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-foto-1', usuarioSuperAdmin)).rejects.toThrow(MENSAGEM_BLOQUEIO);
       const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
       expect(destino).toMatch(/^confirmados\/tenant-1\/paciente-1\/imagem\/arquivo-foto-1\/[0-9a-f-]{36}$/);
-      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destino);
+      expect(armazenamento.excluirTodasAsVersoes).toHaveBeenCalledWith('bucket', destino);
     });
 
     // ---- Segunda re-revisão R4 (467e4516): R4-688-12 a 15 ----
@@ -1120,8 +1121,8 @@ describe('ServicoMobile', () => {
       const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
       expect(repositorios.arquivo.save).not.toHaveBeenCalled();
       expect(arquivo.chaveObjeto).toBe(chaveVencedora);
-      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destino);
-      for (const excluir of [armazenamento.excluirObjeto, armazenamento.excluirObjetoVerificado]) expect(excluir).not.toHaveBeenCalledWith('bucket', chaveVencedora);
+      expect(armazenamento.excluirTodasAsVersoes).toHaveBeenCalledWith('bucket', destino);
+      for (const excluir of [armazenamento.excluirObjeto, armazenamento.excluirObjetoVerificado, armazenamento.excluirTodasAsVersoes]) expect(excluir).not.toHaveBeenCalledWith('bucket', chaveVencedora);
       expect(leuComTrava(repositorios.arquivo, 'pessimistic_write')).toBe(true);
     });
 
@@ -1208,7 +1209,7 @@ describe('ServicoMobile', () => {
 
       await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow('Conteudo rejeitado');
       const destino = (armazenamento.promoverObjeto.mock.calls[0] as unknown[])[2];
-      expect(armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destino);
+      expect(armazenamento.excluirTodasAsVersoes).toHaveBeenCalledWith('bucket', destino);
       expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', 'pendentes/doc');
       expect(repositorios.arquivo.save).not.toHaveBeenCalled();
       expect(dados.arquivos[0].status).toBe('pendente');
@@ -1226,7 +1227,7 @@ describe('ServicoMobile', () => {
 
       await expect(servico.confirmarUploadMidia('tenant-1', 'arquivo-doc-1', usuarioSuperAdmin)).rejects.toThrow('Conteudo rejeitado');
       expect(armazenamento.excluirObjeto).not.toHaveBeenCalledWith('bucket', 'pendentes/doc');
-      for (const excluir of [armazenamento.excluirObjeto, armazenamento.excluirObjetoVerificado]) expect(excluir).not.toHaveBeenCalledWith('bucket', chaveVencedora);
+      for (const excluir of [armazenamento.excluirObjeto, armazenamento.excluirObjetoVerificado, armazenamento.excluirTodasAsVersoes]) expect(excluir).not.toHaveBeenCalledWith('bucket', chaveVencedora);
       expect(repositorios.arquivo.save).not.toHaveBeenCalled();
       expect(arquivo.status).toBe('confirmado');
     });
@@ -1248,7 +1249,7 @@ describe('ServicoMobile', () => {
         expect.objectContaining({ status: 'excluido', metadados: expect.objectContaining({ motivoRejeicao: 'antimalware' }) })
       );
       expect(armazenamento.excluirObjeto).toHaveBeenCalledWith('bucket', 'pendentes/doc');
-      expect(armazenamento.excluirObjetoVerificado.mock.invocationCallOrder[0]).toBeLessThan(armazenamento.excluirObjeto.mock.invocationCallOrder[0]);
+      expect(armazenamento.excluirTodasAsVersoes.mock.invocationCallOrder[0]).toBeLessThan(armazenamento.excluirObjeto.mock.invocationCallOrder[0]);
     });
 
     // ---- Terceira re-revisão R4 (e93a12f4): R4-688-16 e 17 ----
@@ -1404,10 +1405,10 @@ describe('ServicoMobile', () => {
         });
         await expect(confirmar(f)).resolves.toMatchObject({ status: 'confirmado' });
         expect(f.eventos).toMatchObject([{ status: 'processado', processadoEm: expect.any(Date) }]);
-        expect(f.armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+        expect(f.armazenamento.excluirTodasAsVersoes).not.toHaveBeenCalled();
       });
 
-      it.each(['recusa', 'replay'])('R4-742-02: cópia não adotada (%s): encerra só quando a exclusão é comprovada', async (caso) => {
+      it.each(['recusa', 'replay'])('R4-742-02: cópia não adotada (%s): R4-742-07: apaga a cópia, mas o registro segue com a conferência', async (caso) => {
         for (const falhaStorage of [false, true]) {
           const arquivo = pendente();
           const f = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [arquivo] });
@@ -1415,11 +1416,11 @@ describe('ServicoMobile', () => {
             if (caso === 'recusa') throw new Error('Conteudo rejeitado');
             Object.assign(arquivo, { status: 'confirmado', chaveObjeto: 'confirmados/vencedora' });
           });
-          if (falhaStorage) f.armazenamento.excluirObjetoVerificado.mockRejectedValue(new Error('storage indisponivel'));
+          if (falhaStorage) f.armazenamento.excluirTodasAsVersoes.mockRejectedValue(new Error('storage indisponivel'));
           if (caso === 'recusa') await expect(confirmar(f)).rejects.toThrow('Conteudo rejeitado');
           else await expect(confirmar(f)).resolves.toMatchObject({ status: 'confirmado' });
-          expect(f.armazenamento.excluirObjetoVerificado).toHaveBeenCalledWith('bucket', destinoDe(f));
-          expect(f.eventos).toMatchObject([{ status: falhaStorage ? 'pendente' : 'processado' }]);
+          expect(f.armazenamento.excluirTodasAsVersoes).toHaveBeenCalledWith('bucket', destinoDe(f));
+          expect(f.eventos).toMatchObject([{ status: 'pendente' }]);
         }
       });
 
@@ -1434,7 +1435,7 @@ describe('ServicoMobile', () => {
         const f = criarServico({ pacientes: fichaEm('ACTIVE'), arquivos: [pendente()] });
         f.repositorios.arquivo.save.mockRejectedValueOnce(new Error('conexao perdida'));
         await expect(confirmar(f)).rejects.toThrow('conexao perdida');
-        expect(f.armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
+        expect(f.armazenamento.excluirTodasAsVersoes).not.toHaveBeenCalled();
       });
 
       it('R4-742-02: tentativa já recolhida pela conferência não é publicada', async () => {

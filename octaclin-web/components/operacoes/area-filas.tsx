@@ -6,7 +6,6 @@ import {
   chaveSolicitacaoAssinatura,
   classeStatusAssinatura,
   formatarData,
-  resumirPayload,
   rotuloPlano,
   rotuloStatusAssinatura
 } from './formatadores-operacoes';
@@ -164,7 +163,9 @@ export function AreaFilas({ controlador }: { controlador: PainelOperacoesControl
                       </span>
                     </div>
                     <p className="mt-1 text-sm text-texto-suave">{falha.erro ?? 'Erro não informado'}</p>
-                    <p className="mt-1 break-all text-xs text-texto-suave">{resumirPayload(falha.payload)}</p>
+                    {falha.mensagemId ? (
+                      <p className="mt-1 break-all text-xs text-texto-suave">mensagem {falha.mensagemId}</p>
+                    ) : null}
                     <p className="mt-1 text-xs text-texto-suave">{formatarData(falha.criadoEm)}</p>
                   </div>
                   <Botao onClick={() => reprocessar(falha.id)} disabled={reprocessandoId === falha.id}>
