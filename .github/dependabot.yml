@@ -49,8 +49,11 @@ updates:
           - minor
           - patch
         exclude-patterns:
+          - "@types/pdfkit"
           - "class-transformer"
           - "class-validator"
+          - "fflate"
+          - "pdfkit"
           - "reflect-metadata"
     # NestJS 12 e ESM-only e o backend e CommonJS: @nestjs/jwt 12 quebrou o Jest
     # ("Must use import to load ES Module") nas PRs #463/#464, e @nestjs/config 12
