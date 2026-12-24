@@ -1,12 +1,13 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { dispararParaRegra } from '../../modulos/automacoes/aplicacao/disparar-gatilho-automacao';
-import { ProcessadorAutomacoes } from '../../modulos/automacoes/aplicacao/processador-automacoes';
 import { ExecucaoRegraOrm } from '../../modulos/automacoes/infraestrutura/execucao-regra.orm';
 import { RegraAutomacaoOrm } from '../../modulos/automacoes/infraestrutura/regra-automacao.orm';
+import { ServicoOperacoes } from '../../modulos/operacoes/aplicacao/servico-operacoes';
 import { TenantOrm } from '../../modulos/tenancy/infraestrutura/tenant.orm';
 import { ExecutorTenant } from '../banco-dados/executor-tenant';
 import { OutboxEventoOrm } from './outbox-evento.orm';
@@ -60,6 +61,8 @@ suite('CV-03 D9: purga da fila de eventos em PostgreSQL descartável', () => {
     await evento(ativo, 'processado', ha(30));
     await evento(suspenso, 'processado', ha(45));
     await evento(ativo, 'processado', null, ha(31));
+    // R4-752-01: relógio do banco adiantado em relação ao do worker; o prazo conta do processamento.
+    await evento(ativo, 'processado', ha(30), ha(30, 1));
     const ficam = [
       await evento(ativo, 'processado', ha(30, 1)),
       await evento(ativo, 'pendente', null), await evento(ativo, 'processando', null), await evento(ativo, 'falhou', null)
@@ -99,21 +102,74 @@ suite('CV-03 D9: purga da fila de eventos em PostgreSQL descartável', () => {
     expect(await restantes()).toEqual([emUso]);
   });
 
-  it('o gatilho repetido depois da purga não executa a automação de novo', async () => {
+  it('a contagem de vencidos do painel é a mesma da purga', async () => {
+    await evento(ativo, 'processado', ha(30));
+    await evento(ativo, 'processado', null, ha(31));
+    await evento(ativo, 'processado', ha(30), ha(30, 1));
+    await evento(ativo, 'processado', ha(30, 1));
+    await evento(ativo, 'processado', null, ha(30, 1));
+    await evento(ativo, 'processado', ha(29), ha(90));
+    await evento(suspenso, 'processado', ha(45));
+    const contar = (ServicoOperacoes.prototype as unknown as {
+      contarItensVencidosRetencao: (m: unknown, t: string, p: string, c: Date) => Promise<number>
+    }).contarItensVencidosRetencao;
+    const vencidos = () => executor.executar(ativo, (m) => contar(m, ativo, 'outbox_processado', ha(30)));
+    expect(await vencidos()).toBe(3);
+    await new ProcessadorPurgaOutbox(runtime, executor).purgar(agora);
+    expect(await vencidos()).toBe(0);
+    expect(await restantes()).toHaveLength(3);
+  });
+
+  it('a contagem de falhas vencidas do painel é a mesma da purga', async () => {
+    await evento(ativo, 'falhou', null, ha(90));
+    await evento(ativo, 'falhou', ha(1), ha(91));
+    await evento(ativo, 'falhou', null, ha(90, 1));
+    await evento(ativo, 'falhou', null, ha(120), 'auditoria.pendente');
+    const contar = (ServicoOperacoes.prototype as unknown as {
+      contarItensVencidosRetencao: (m: unknown, t: string, p: string, c: Date) => Promise<number>
+    }).contarItensVencidosRetencao;
+    const vencidos = () => executor.executar(ativo, (m) => contar(m, ativo, 'outbox_falho', ha(90)));
+    expect(await vencidos()).toBe(2);
+    await expect(new ProcessadorPurgaOutbox(runtime, executor).purgar(agora)).resolves.toMatchObject({ eventosApagados: 2, completa: true });
+    expect(await vencidos()).toBe(0);
+    expect(await restantes()).toHaveLength(2);
+  });
+
+  it('informa clínicas, falhas e linhas apagadas, e sobe o aviso quando a rodada fica incompleta', async () => {
+    await evento(ativo, 'processado', ha(40));
+    await evento(suspenso, 'processado', ha(40));
+    const purga = new ProcessadorPurgaOutbox(runtime, executor);
+    const erro = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    const real = executor.executar.bind(executor);
+    const executar = jest.spyOn(executor, 'executar').mockImplementation(((t: string, f: never) =>
+      t === suspenso ? Promise.reject(new Error(`falha sintetica ${suspenso}`)) : real(t, f)) as never);
+    await expect(purga.purgar(agora)).resolves.toEqual({ clinicas: 2, clinicasComErro: 1, eventosApagados: 1, completa: false });
+    await purga.purgar(agora);
+    expect(erro.mock.calls.map(([m]) => m)).toEqual([expect.stringContaining('rodadas incompletas seguidas: 1'), expect.stringContaining('rodadas incompletas seguidas: 2')]);
+    expect(erro.mock.calls.flat().join(' ')).not.toContain(suspenso);
+    executar.mockRestore();
+    await expect(purga.purgar(agora)).resolves.toEqual({ clinicas: 2, clinicasComErro: 0, eventosApagados: 1, completa: true });
+    expect(erro).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining('clinicas: 2'));
+    const semBanco = new ProcessadorPurgaOutbox({ getRepository: () => { throw new Error('sem banco'); } } as never, executor);
+    await expect(semBanco.purgar(agora)).resolves.toEqual({ clinicas: 0, clinicasComErro: 0, eventosApagados: 0, completa: false });
+    expect(erro).toHaveBeenCalledTimes(3);
+    erro.mockRestore(); log.mockRestore();
+  });
+
+  it.each(['pendente', 'processando', 'executado', 'ignorado', 'falhou'])('o gatilho repetido depois da purga não reabre a execução %s', async (status) => {
     const regra = { id: randomUUID() } as RegraAutomacaoOrm;
-    const disparar = () => executor.executar(ativo, (m) => dispararParaRegra(m, ativo, regra, { origemTipo: 'checkin', origemId: 'o1' } as never));
+    const disparar = () => executor.executar(ativo, (m) => dispararParaRegra(m, ativo, regra, { origemTipo: 'checkin', origemId: status } as never));
     const { execucaoId, jobId } = await disparar();
-    await owner.query(`update execucoes_regra set status='sucesso' where id=$1`, [execucaoId]);
+    await owner.query(`update execucoes_regra set status=$2 where id=$1`, [execucaoId, status]);
     await owner.query(`update outbox_eventos set status='processado', processado_em=$1, criado_em=$1`, [ha(40)]);
     await new ProcessadorPurgaOutbox(runtime, executor).purgar(agora);
     expect(await restantes()).toEqual([]);
 
     expect(await disparar()).toMatchObject({ execucaoId, jobId });
-    expect(await restantes()).toHaveLength(1);
-    const despachar = jest.fn();
-    await new ProcessadorAutomacoes(executor, { executar: despachar } as never)
-      .process({ data: { tenantId: ativo, execucaoId, contexto: {} }, attemptsMade: 0, opts: { attempts: 3 } } as never);
-    expect(despachar).not.toHaveBeenCalled();
-    expect((await owner.query('select status from execucoes_regra where id=$1', [execucaoId])).rows).toEqual([{ status: 'sucesso' }]);
+    // Sem linha nova na fila, nada é publicado e a execução antiga não é reivindicada.
+    expect(await restantes()).toEqual([]);
+    expect((await owner.query('select status from execucoes_regra where id=$1', [execucaoId])).rows).toEqual([{ status }]);
   });
 });

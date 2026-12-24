@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { Between, EntityManager, FindOptionsWhere, In, LessThanOrEqual, MoreThanOrEqual, Not } from 'typeorm';
+import { Between, EntityManager, FindOptionsWhere, In, IsNull, LessThanOrEqual, MoreThanOrEqual, Not } from 'typeorm';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { obterTotalFalhasAuditoria, TIPO_OUTBOX_AUDITORIA } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
@@ -1630,9 +1630,14 @@ export class ServicoOperacoes {
     }
 
     if (politicaId === 'outbox_processado') {
-      return gerenciador
-        .getRepository(OutboxEventoOrm)
-        .count({ where: { tenantId, status: 'processado', processadoEm: LessThanOrEqual(corteEm) } });
+      // R4-752-02: mesmo critério da purga; evento antigo sem data de processamento conta pela criação.
+      const vencido = LessThanOrEqual(corteEm);
+      return gerenciador.getRepository(OutboxEventoOrm).count({
+        where: [
+          { tenantId, status: 'processado', processadoEm: vencido },
+          { tenantId, status: 'processado', processadoEm: IsNull(), criadoEm: vencido }
+        ]
+      });
     }
 
     if (politicaId === 'outbox_falho') {
