@@ -35,6 +35,7 @@ const argumentosJest = [
   '--runInBand',
   'src/infraestrutura/banco-dados/rls-isolamento-tenant.integracao.spec.ts',
   'src/modulos/gamificacao/aplicacao/piloto-gamificacao.integracao.spec.ts',
+  'src/modulos/automacoes/aplicacao/servico-lembretes-agenda.integracao.spec.ts',
   'src/modulos/comunicacoes/aplicacao/servico-comunicacoes.postgres.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/copia-pergunta.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/exportacao-respostas.integracao.spec.ts',
