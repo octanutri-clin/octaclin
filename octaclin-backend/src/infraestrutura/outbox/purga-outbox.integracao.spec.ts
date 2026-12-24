@@ -51,9 +51,9 @@ suite('CV-03 D9: purga da fila de eventos em PostgreSQL descartável', () => {
   afterAll(async () => { await runtime?.destroy(); await owner?.end(); await container?.stop(); }, 30000);
   beforeEach(() => owner.query('delete from outbox_eventos'));
 
-  const evento = async (tenant: string, status: string, processadoEm: Date | null, criadoEm = ha(90)) => (await owner.query(
-    `insert into outbox_eventos(tenant_id,tipo,payload,status,processado_em,criado_em) values($1,'notificacao.enviar','{"mensagemId":"x"}',$2,$3,$4) returning id`,
-    [tenant, status, processadoEm, criadoEm])).rows[0].id as string;
+  const evento = async (tenant: string, status: string, processadoEm: Date | null, criadoEm = ha(60), tipo = 'notificacao.enviar') => (await owner.query(
+    `insert into outbox_eventos(tenant_id,tipo,payload,status,processado_em,criado_em) values($1,$5,'{"mensagemId":"x"}',$2,$3,$4) returning id`,
+    [tenant, status, processadoEm, criadoEm, tipo])).rows[0].id as string;
   const restantes = async () => (await owner.query('select id from outbox_eventos')).rows.map((l) => l.id).sort();
 
   it('apaga só o processado há 30 dias ou mais, em toda clínica, inclusive suspensa', async () => {
@@ -63,6 +63,18 @@ suite('CV-03 D9: purga da fila de eventos em PostgreSQL descartável', () => {
     const ficam = [
       await evento(ativo, 'processado', ha(30, 1)),
       await evento(ativo, 'pendente', null), await evento(ativo, 'processando', null), await evento(ativo, 'falhou', null)
+    ];
+    await new ProcessadorPurgaOutbox(runtime, executor).purgar(agora);
+    expect(await restantes()).toEqual(ficam.sort());
+  });
+
+  it('apaga o que falhou há 90 dias ou mais, menos o registro de auditoria', async () => {
+    await evento(ativo, 'falhou', null, ha(90));
+    await evento(suspenso, 'falhou', null, ha(200));
+    const ficam = [
+      await evento(ativo, 'falhou', null, ha(90, 1)),
+      await evento(ativo, 'falhou', null, ha(400), 'auditoria.pendente'),
+      await evento(ativo, 'pendente', null, ha(400)), await evento(ativo, 'processando', null, ha(400))
     ];
     await new ProcessadorPurgaOutbox(runtime, executor).purgar(agora);
     expect(await restantes()).toEqual(ficam.sort());

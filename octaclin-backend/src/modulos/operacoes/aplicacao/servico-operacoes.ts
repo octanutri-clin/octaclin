@@ -1,15 +1,15 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { Between, EntityManager, FindOptionsWhere, In, LessThanOrEqual, MoreThanOrEqual } from 'typeorm';
+import { Between, EntityManager, FindOptionsWhere, In, LessThanOrEqual, MoreThanOrEqual, Not } from 'typeorm';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
-import { obterTotalFalhasAuditoria } from '../../../infraestrutura/auditoria/servico-auditoria';
+import { obterTotalFalhasAuditoria, TIPO_OUTBOX_AUDITORIA } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
 import { obterTotalNegativasAutorizacao } from '../../auth/apresentacao/auditoria-autorizacao';
 import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
 import { cifrarDetalhesSolicitacaoLgpd, lerDetalhesSolicitacaoLgpd } from '../../../infraestrutura/lgpd/detalhes-solicitacao-lgpd';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
-import { DIAS_RETENCAO_OUTBOX_PROCESSADO } from '../../../infraestrutura/outbox/processador-purga-outbox';
+import { DIAS_RETENCAO_OUTBOX_FALHO, DIAS_RETENCAO_OUTBOX_PROCESSADO } from '../../../infraestrutura/outbox/processador-purga-outbox';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import {
   lerConsultaSemGravar,
@@ -1481,7 +1481,17 @@ export class ServicoOperacoes {
         diasRetencao: DIAS_RETENCAO_OUTBOX_PROCESSADO,
         acao: 'excluir',
         baseLegal: 'Minimizacao operacional',
-        descricao: 'Eventos ja processados sao apagados todo dia, 30 dias depois do processamento. Pendentes e falhos ficam.'
+        descricao: 'Eventos ja processados sao apagados todo dia, 30 dias depois do processamento. Pendentes ficam.'
+      },
+      {
+        id: 'outbox_falho',
+        rotulo: 'Outbox com falha',
+        entidade: 'outbox_eventos',
+        campoData: 'criadoEm',
+        diasRetencao: DIAS_RETENCAO_OUTBOX_FALHO,
+        acao: 'excluir',
+        baseLegal: 'Minimizacao operacional',
+        descricao: 'Eventos que falharam sao apagados todo dia, 90 dias depois de criados. Registro de auditoria que falhou fica.'
       },
       {
         id: 'sincronizacao_mobile',
@@ -1623,6 +1633,12 @@ export class ServicoOperacoes {
       return gerenciador
         .getRepository(OutboxEventoOrm)
         .count({ where: { tenantId, status: 'processado', processadoEm: LessThanOrEqual(corteEm) } });
+    }
+
+    if (politicaId === 'outbox_falho') {
+      return gerenciador.getRepository(OutboxEventoOrm).count({
+        where: { tenantId, status: 'falhou', tipo: Not(TIPO_OUTBOX_AUDITORIA), criadoEm: LessThanOrEqual(corteEm) }
+      });
     }
 
     if (politicaId === 'sincronizacao_mobile') {

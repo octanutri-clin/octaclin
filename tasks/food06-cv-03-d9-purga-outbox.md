@@ -13,7 +13,9 @@ eliminação dela. A lista de retenção de Operações dizia 180 dias, mas era 
 - Uma vez por dia (06:23 no horário do servidor), `ProcessadorPurgaOutbox` apaga os eventos `processado` com 30 dias ou
   mais, em lotes de 1000 por transação.
 - Evento sem data de processamento usa a data de criação.
-- `pendente`, `processando` e `falhou` **ficam**: ainda são trabalho ou aparecem no painel para reprocessar.
+- O `falhou` sai **90 dias** depois de criado (decisão de 2026-12-24). Até lá, aparece no painel para reprocessar.
+- Auditoria que falhou (`auditoria.pendente`) **fica**: é a única cópia daquele registro, cujo prazo é o da auditoria.
+- `pendente` e `processando` **ficam**: ainda são trabalho.
 - Clínica suspensa também entra. Falha em uma clínica não para as outras; a rodada seguinte retoma.
 - A rotina só roda no processo que executa os processadores, e cada lote passa pela RLS da clínica.
 - A lista de retenção de Operações passa a dizer 30 dias, contados do processamento.
@@ -31,9 +33,11 @@ volta**, exceto por backup anterior.
 
 O painel de Operações passa a contar como "processados" só os últimos 30 dias, aproximadamente.
 
-## Limite
+## Limites
 
-Evento `falhou` não tem prazo. Ele pode citar uma ficha já eliminada até alguém reprocessar. Dar prazo a ele é decisão nova.
+- Evento que falhou, foi reprocessado depois de 90 dias e falhou de novo sai na rodada seguinte.
+- Gatilho de automação que nunca executou pode executar se o mesmo gatilho se repetir depois da limpeza. É a primeira
+  execução, não uma repetição.
 
 ## Validação
 

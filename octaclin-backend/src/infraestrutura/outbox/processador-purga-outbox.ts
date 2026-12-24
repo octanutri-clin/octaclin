@@ -2,16 +2,20 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { DataSource, MoreThan } from 'typeorm';
 import { TenantOrm } from '../../modulos/tenancy/infraestrutura/tenant.orm';
+import { TIPO_OUTBOX_AUDITORIA } from '../auditoria/servico-auditoria';
 import { ExecutorTenant } from '../banco-dados/executor-tenant';
 
 /** CV-03 D9 (decisão do proprietário): evento da fila sai 30 dias depois de processado. */
 export const DIAS_RETENCAO_OUTBOX_PROCESSADO = 30;
+/** Decisão do proprietário de 2026-12-24: evento que falhou sai 90 dias depois de criado. */
+export const DIAS_RETENCAO_OUTBOX_FALHO = 90;
+const DIA_MS = 24 * 60 * 60 * 1000;
 const LOTE = 1000;
 const TENANTS_POR_PAGINA = 100;
 
 /**
- * Só `processado` sai. Pendente, em processamento e falho ainda são trabalho ou aparecem no painel de Operações para
- * reprocessar. Evento apagado não reabre efeito: a repetição é barrada por `execucoes_regra` (automação) e por
+ * Sai o `processado` e o `falhou` vencidos; pendente e em processamento ainda são trabalho. A auditoria que falhou fica:
+ * é a única cópia daquele registro, que tem prazo próprio. Evento apagado não reabre efeito: a repetição é barrada por `execucoes_regra` (automação) e por
  * `mensagens_notificacao.chave_idempotencia` (avisos), não por esta tabela.
  *
  * Toda clínica entra, inclusive suspensa. `skip locked` permite duas instâncias na mesma rodada; o que sobrar sai no
@@ -29,14 +33,15 @@ export class ProcessadorPurgaOutbox {
   }
 
   async purgar(agora: Date): Promise<void> {
-    const corte = new Date(agora.getTime() - DIAS_RETENCAO_OUTBOX_PROCESSADO * 24 * 60 * 60 * 1000);
+    const corteProcessado = new Date(agora.getTime() - DIAS_RETENCAO_OUTBOX_PROCESSADO * DIA_MS);
+    const corteFalho = new Date(agora.getTime() - DIAS_RETENCAO_OUTBOX_FALHO * DIA_MS);
     try {
       let cursor: string | undefined;
       for (;;) {
         const tenants = await this.fonteDados.getRepository(TenantOrm).find({
           select: { id: true }, where: cursor ? { id: MoreThan(cursor) } : {}, order: { id: 'ASC' }, take: TENANTS_POR_PAGINA
         });
-        for (const { id } of tenants) await this.purgarTenant(id, corte);
+        for (const { id } of tenants) await this.purgarTenant(id, corteProcessado, corteFalho);
         if (tenants.length < TENANTS_POR_PAGINA) return;
         cursor = tenants[tenants.length - 1].id;
       }
@@ -45,7 +50,7 @@ export class ProcessadorPurgaOutbox {
     }
   }
 
-  private async purgarTenant(tenantId: string, corte: Date): Promise<void> {
+  private async purgarTenant(tenantId: string, corteProcessado: Date, corteFalho: Date): Promise<void> {
     try {
       let apagados: number;
       do {
@@ -54,9 +59,11 @@ export class ProcessadorPurgaOutbox {
           const [, total] = await gerenciador.query<[unknown[], number]>(
             `delete from outbox_eventos where tenant_id = $1 and id in (
                select id from outbox_eventos
-               where tenant_id = $1 and status = 'processado' and criado_em <= $2 and coalesce(processado_em, criado_em) <= $2
+               where tenant_id = $1 and (
+                 (status = 'processado' and criado_em <= $2 and coalesce(processado_em, criado_em) <= $2)
+                 or (status = 'falhou' and criado_em <= $4 and tipo <> $5))
                order by criado_em limit $3 for update skip locked)`,
-            [tenantId, corte, LOTE]
+            [tenantId, corteProcessado, LOTE, corteFalho, TIPO_OUTBOX_AUDITORIA]
           );
           return total;
         });
