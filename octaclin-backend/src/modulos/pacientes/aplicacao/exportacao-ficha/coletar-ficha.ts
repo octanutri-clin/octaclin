@@ -128,7 +128,7 @@ export async function coletarFicha(
 
   const secoes: Record<string, Registro[]> = {};
   // Sempre a mesma frase, haja ou não restrição registrada: a cópia não revela o que quem pediu não pode ver.
-  if (!comRestricoes) pendencias.push('As restrições alimentares não foram incluídas: só o profissional responsável, com a autorização de restrições, pode exportá-las.');
+  if (!comRestricoes) pendencias.push('As restrições alimentares não foram incluídas: peça a exportação ao administrador da clínica.');
   for (const [chave, secao] of Object.entries(SECOES)) {
     if (secao.exigeAutorizacaoRestricoes && !comRestricoes) continue;
     secoes[chave] = (await carregar(secao, [pacienteId])).get(pacienteId) ?? [];
