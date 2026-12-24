@@ -9,6 +9,7 @@ import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento
 import { cifrarDetalhesSolicitacaoLgpd, lerDetalhesSolicitacaoLgpd } from '../../../infraestrutura/lgpd/detalhes-solicitacao-lgpd';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
+import { DIAS_RETENCAO_OUTBOX_PROCESSADO } from '../../../infraestrutura/outbox/processador-purga-outbox';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import {
   lerConsultaSemGravar,
@@ -52,7 +53,7 @@ import { TenantConfiguracaoOrm } from '../../tenancy/infraestrutura/tenant-confi
 
 const CHAVE_PLANO_SAAS = 'plano_saas';
 const CHAVE_INTERESSE_ASSINATURA = 'assinatura_interesse';
-const VERSAO_RETENCAO_DADOS = '2026-10';
+const VERSAO_RETENCAO_DADOS = '2026-12';
 const MINUTOS_OUTBOX_ATRASADO = 15;
 
 /**
@@ -1476,11 +1477,11 @@ export class ServicoOperacoes {
         id: 'outbox_processado',
         rotulo: 'Outbox processado',
         entidade: 'outbox_eventos',
-        campoData: 'criadoEm',
-        diasRetencao: 180,
+        campoData: 'processadoEm',
+        diasRetencao: DIAS_RETENCAO_OUTBOX_PROCESSADO,
         acao: 'excluir',
         baseLegal: 'Minimizacao operacional',
-        descricao: 'Eventos de entrega ja processados podem sair da base operacional apos 180 dias.'
+        descricao: 'Eventos ja processados sao apagados todo dia, 30 dias depois do processamento. Pendentes e falhos ficam.'
       },
       {
         id: 'sincronizacao_mobile',
@@ -1621,7 +1622,7 @@ export class ServicoOperacoes {
     if (politicaId === 'outbox_processado') {
       return gerenciador
         .getRepository(OutboxEventoOrm)
-        .count({ where: { tenantId, status: 'processado', criadoEm: LessThanOrEqual(corteEm) } });
+        .count({ where: { tenantId, status: 'processado', processadoEm: LessThanOrEqual(corteEm) } });
     }
 
     if (politicaId === 'sincronizacao_mobile') {
