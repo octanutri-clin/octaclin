@@ -153,6 +153,7 @@ describe('ServicoWebhookWhatsapp', () => {
     const executorTenant = {
       executar: jest.fn(async (_tenantId, operacao) =>
         operacao({
+          query: jest.fn(async () => []),
           getRepository: jest.fn((entidade) => {
             if (entidade === MensagemNotificacaoOrm) return repositorioMensagens;
             if (entidade === CanalNotificacaoOrm) return repositorioCanais;

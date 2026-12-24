@@ -13,6 +13,7 @@ import { ProcessadorNotificacoes } from '../../comunicacoes/aplicacao/processado
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
 import { ServicoWebhookWhatsapp } from '../../comunicacoes/aplicacao/servico-webhook-whatsapp';
 import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
+import { PacienteOrm } from '../infraestrutura/paciente.orm';
 import { ServicoCirculosPiloto } from '../../gamificacao/aplicacao/servico-circulos-piloto';
 import { ServicoGamificacao } from '../../gamificacao/aplicacao/servico-gamificacao';
 import { ServicoRetencaoPiloto } from '../../gamificacao/aplicacao/servico-retencao-piloto';
@@ -481,6 +482,44 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect(linha.payload).toEqual({ conteudoEliminado: true, direcao: 'recebida', destinoMascarado: `***${contato.slice(-4)}` });
     expect(linha.chave).toEqual(expect.any(String));
     expect(linha.chave).not.toContain(entrada.mensagem.id);
+  });
+
+  it.each([['com ficha, eliminada entre as duas', true], ['sem ficha', false]])('R4-750-05: duas entregas simultâneas da mesma mensagem gravam uma só (%s)', async (_caso, comFicha) => {
+    const alvo = await criarPaciente(clinicaA);
+    const contato = `5511${String(Date.now()).slice(-9)}`;
+    if (comFicha) await owner.query('update pacientes set contato_criptografado=$2 where id=$1', [alvo.id, new CriptografiaDadosSensiveis().criptografar(contato)]);
+    const entrada = { mensagem: { id: `wamid.${randomUUID()}`, from: contato, type: 'text', timestamp: '1700000000', text: { body: 'texto sintetico' } } };
+    const entregar = (por: unknown) => (new ServicoWebhookWhatsapp(runtime, por as ExecutorTenant, new CriptografiaDadosSensiveis()) as unknown as {
+      registrarMensagemEmAlgumTenant: (t: { id: string }[], e: unknown) => Promise<boolean>
+    }).registrarMensagemEmAlgumTenant([{ id: clinicaA.tenantId }], entrada);
+    const total = async () => (await um('select count(*)::int as n from mensagens_notificacao')).n as number;
+    const antes = await total();
+
+    let passou!: () => void, seguir!: () => void;
+    const segundaPassou = new Promise<void>((resolver) => { passou = resolver; });
+    const liberada = new Promise<void>((resolver) => { seguir = resolver; });
+    // A segunda entrega para depois de conferir que a mensagem não existe e antes de procurar a ficha.
+    const pausada = { executar: (t: string, operacao: (m: unknown) => Promise<unknown>) => executor.executar(t, (m) => operacao(new Proxy(m, {
+      get: (gerenciador, chave) => chave !== 'getRepository' ? Reflect.get(gerenciador, chave) : (entidade: never) => {
+        const repositorio = gerenciador.getRepository(entidade) as unknown as { find: (o: unknown) => Promise<unknown> };
+        if ((entidade as unknown) !== PacienteOrm) return repositorio;
+        return { find: async (opcoes: unknown) => { passou(); await liberada; return repositorio.find(opcoes); } };
+      }
+    }))) };
+    let segunda!: Promise<boolean>;
+    // A primeira grava, e a segunda chega antes do commit dela.
+    const primeira = { executar: (t: string, operacao: (m: unknown) => Promise<unknown>) => executor.executar(t, async (m) => {
+      const resultado = await operacao(m);
+      segunda = entregar(pausada);
+      await Promise.race([segundaPassou, esperarBloqueio()]);
+      return resultado;
+    }) };
+
+    await expect(entregar(primeira)).resolves.toBe(true);
+    if (comFicha) await eliminar(clinicaA, alvo.id);
+    seguir();
+    await expect(segunda).resolves.toBe(false);
+    expect(await total()).toBe(antes + 1);
   });
 
   it('mensagem recebida gravada em duplicidade, na mesma ficha ou em outra, não trava a eliminação', async () => {

@@ -214,12 +214,16 @@ export class ServicoWebhookWhatsapp {
     const idExterno = entrada.mensagem.id;
     if (!idExterno || !entrada.mensagem.from) return 'repetida';
 
+    const chaveEliminada = this.criptografia.gerarChaveMensagemRecebida(tenantId, idExterno);
+    // R4-750-05: uma entrega por vez. A trava vai até o commit; a conferência abaixo já vê a mensagem que a outra gravou,
+    // com ou sem ficha, ou a chave cega dela, se a eliminação passou no meio.
+    await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [chaveEliminada]);
     const existente = await repositorioMensagens
       .createQueryBuilder('mensagem')
       // R4-750-01: a mensagem de ficha eliminada não tem mais o id do provedor, só a chave cega dele.
       .where("(mensagem.payload #>> '{idExterno}' = :idExterno or mensagem.chaveIdempotencia = :chaveEliminada)", {
         idExterno,
-        chaveEliminada: this.criptografia.gerarChaveMensagemRecebida(tenantId, idExterno)
+        chaveEliminada
       })
       .getOne();
     if (existente) return 'repetida';
