@@ -10,7 +10,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { validarDestinoWebhook } from './seguranca-destino-webhook';
 import { WebhookAssinaturaOrm } from '../infraestrutura/webhook-assinatura.orm';
 import { WebhookEntregaOrm } from '../infraestrutura/webhook-entrega.orm';
-import { podeEntregarWebhook } from './escopo-webhook-profissional';
+import { decidirEntregaWebhook, MOTIVO_DESCARTE_FICHA_INDISPONIVEL, payloadSemDadosDaFicha } from './escopo-webhook-profissional';
 
 const MAXIMO_TENTATIVAS = 6;
 const ATRASOS_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 3_600_000, 8 * 3_600_000, 24 * 3_600_000];
@@ -18,6 +18,8 @@ const LEASE_PROCESSAMENTO_MS = 10 * 60_000;
 
 interface EntregaReivindicada {
   entrega: WebhookEntregaOrm;
+  tentativas: number;
+  reivindicadaEm: Date;
   url: string;
   segredo: string;
 }
@@ -82,10 +84,10 @@ export class ProcessadorWebhooks {
         'X-OctaClin-Signature': `v1=${assinatura}`
       });
       if (statusHttp < 200 || statusHttp >= 300) throw Object.assign(new Error(`HTTP ${statusHttp}`), { statusHttp });
-      await this.finalizar(tenantId, reivindicada.entrega.id, { entregue: true, statusHttp });
+      await this.finalizar(tenantId, reivindicada, { entregue: true, statusHttp });
     } catch (erro) {
       const statusHttp = this.statusHttpDoErro(erro);
-      await this.finalizar(tenantId, reivindicada.entrega.id, {
+      await this.finalizar(tenantId, reivindicada, {
         entregue: false,
         statusHttp,
         erro: this.mensagemSegura(erro)
@@ -97,34 +99,44 @@ export class ProcessadorWebhooks {
   private async reivindicar(tenantId: string, entregaId: string): Promise<EntregaReivindicada | null> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(WebhookEntregaOrm);
-      const entrega = await repositorio.findOne({ where: { id: entregaId, tenantId, status: 'pendente' } });
-      if (!entrega || entrega.proximaTentativaEm > new Date()) return null;
-      const resultado = await repositorio.update(
-        { id: entrega.id, tenantId, status: 'pendente' },
-        { status: 'processando', tentativas: entrega.tentativas + 1 }
-      );
-      if (!resultado.affected) return null;
-      entrega.status = 'processando';
-      entrega.tentativas += 1;
+      const pendente = { id: entregaId, tenantId, status: 'pendente' as const };
+      const entrega = await repositorio.findOne({ where: pendente, lock: { mode: 'for_no_key_update' } });
+      const reivindicadaEm = new Date();
+      if (!entrega || entrega.proximaTentativaEm > reivindicadaEm) return null;
+      const tentativas = entrega.tentativas + 1;
       const assinatura = await gerenciador.getRepository(WebhookAssinaturaOrm).findOne({
         where: { id: entrega.assinaturaId, tenantId, ativo: true }
       });
-      if (!assinatura) {
-        entrega.status = 'falhou';
-        entrega.ultimoErro = 'Assinatura de webhook desativada.';
-        await repositorio.save(entrega);
+      const decisao = entrega.payload['descartada'] === true ? 'ficha_indisponivel'
+        : assinatura ? await decidirEntregaWebhook(gerenciador, tenantId, assinatura, entrega.evento, entrega.payload['dados'])
+        : 'negada';
+      if (decisao === 'ficha_indisponivel') {
+        // A expressão usa a linha atual e preserva a unicidade ao remover a referência direta.
+        await repositorio.update(pendente, {
+          status: 'falhou',
+          tentativas,
+          ultimoErro: MOTIVO_DESCARTE_FICHA_INDISPONIVEL,
+          recursoId: null,
+          chaveDedupDescarte: () => 'coalesce(chave_dedup_descarte, sha256(uuid_send(recurso_id)))',
+          payload: payloadSemDadosDaFicha(entrega.payload)
+        });
         return null;
       }
-      if (!await podeEntregarWebhook(
-        gerenciador, tenantId, assinatura, entrega.evento, entrega.payload['dados']
-      )) {
-        entrega.status = 'falhou';
-        entrega.ultimoErro = 'A entrega perdeu autorização ou o paciente saiu da carteira.';
-        await repositorio.save(entrega);
+      if (!assinatura || decisao !== 'permitida') {
+        await repositorio.update(pendente, {
+          status: 'falhou', tentativas,
+          ultimoErro: assinatura ? 'A entrega perdeu autorização ou o paciente saiu da carteira.' : 'Assinatura de webhook desativada.'
+        });
         return null;
       }
+
+      // Persiste a mesma precisão que o finalizador usará para reconhecer esta reivindicação.
+      const resultado = await repositorio.update(pendente, { status: 'processando', tentativas, atualizadoEm: reivindicadaEm });
+      if (resultado.affected !== 1) return null;
       return {
         entrega,
+        tentativas,
+        reivindicadaEm,
         url: assinatura.url,
         segredo: this.criptografia.descriptografar(assinatura.segredoCriptografado)
       };
@@ -133,24 +145,23 @@ export class ProcessadorWebhooks {
 
   private async finalizar(
     tenantId: string,
-    entregaId: string,
+    reivindicada: EntregaReivindicada,
     resultado: { entregue: boolean; statusHttp?: number; erro?: string }
   ): Promise<void> {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const repositorio = gerenciador.getRepository(WebhookEntregaOrm);
-      const entrega = await repositorio.findOne({ where: { id: entregaId, tenantId, status: 'processando' } });
-      if (!entrega) return;
-      entrega.ultimoStatusHttp = resultado.statusHttp;
-      if (resultado.entregue) {
-        entrega.status = 'entregue';
-        entrega.entregueEm = new Date();
-        entrega.ultimoErro = undefined;
-      } else {
-        entrega.ultimoErro = resultado.erro;
-        entrega.status = entrega.tentativas >= MAXIMO_TENTATIVAS ? 'falhou' : 'pendente';
-        entrega.proximaTentativaEm = new Date(Date.now() + ATRASOS_MS[Math.min(entrega.tentativas - 1, ATRASOS_MS.length - 1)]);
-      }
-      await repositorio.save(entrega);
+      const agora = new Date();
+      const tentativas = reivindicada.tentativas;
+      const estado = resultado.entregue
+        ? { status: 'entregue' as const, entregueEm: agora, ultimoErro: null }
+        : {
+            status: tentativas >= MAXIMO_TENTATIVAS ? 'falhou' as const : 'pendente' as const,
+            ultimoErro: resultado.erro,
+            proximaTentativaEm: new Date(agora.getTime() + ATRASOS_MS[Math.min(tentativas - 1, ATRASOS_MS.length - 1)])
+          };
+      await gerenciador.getRepository(WebhookEntregaOrm).update(
+        { id: reivindicada.entrega.id, tenantId, status: 'processando', atualizadoEm: reivindicada.reivindicadaEm },
+        { ...estado, ultimoStatusHttp: resultado.statusHttp ?? null }
+      );
     });
   }
 
