@@ -392,8 +392,12 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       await expect(servico().responderEquipe(tenantId, como(atual), conversa, 'Resposta sintética')).resolves.toMatchObject({ status: 'aguardando_paciente' });
     });
 
-    /** Troca a ficha para o novo responsável, e o paciente escreve, imediatamente antes da busca indicada. */
-    const servicoComTrocaAntesDe = (alvo: unknown) => {
+    const trocarResponsavel = async () => {
+      await outra.query('update pacientes set profissional_responsavel_id = $2 where id = $1', [fichas.ACTIVE.id, atual.id]);
+      await outra.query("update conversas_portal_paciente set status = 'aguardando_clinica', profissional_responsavel_id = $2 where id = $1", [conversa, atual.id]);
+    };
+    /** Muda a ficha (por padrão, para o novo responsável) e grava uma mensagem imediatamente antes da busca indicada. */
+    const servicoComTrocaAntesDe = (alvo: unknown, mudar = trocarResponsavel, autor = 'paciente', texto = 'Mensagem ao novo responsável') => {
       let trocada = false;
       return new ServicoConversaPortalPaciente({ executar: (tenant: string, operacao: (gerenciador: unknown) => Promise<unknown>, isolamento?: 'REPEATABLE READ') =>
         executor.executar(tenant, (gerenciador) => operacao({
@@ -404,10 +408,9 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
               if (entidade === alvo && !trocada) {
                 trocada = true;
                 await outra.query('begin');
-                await outra.query('update pacientes set profissional_responsavel_id = $2 where id = $1', [fichas.ACTIVE.id, atual.id]);
-                await outra.query("update conversas_portal_paciente set status = 'aguardando_clinica', profissional_responsavel_id = $2 where id = $1", [conversa, atual.id]);
+                await mudar();
                 await outra.query(`insert into mensagens_portal_paciente (id, tenant_id, conversa_id, autor_usuario_id, autor_tipo, conteudo_criptografado, criado_em)
-                  values (gen_random_uuid(), $1, $2, $3, 'paciente', $4, now())`, [tenantId, conversa, fichas.ACTIVE.usuarioId, criptografia.criptografar('Mensagem ao novo responsável')]);
+                  values (gen_random_uuid(), $1, $2, $3, $4, $5, now())`, [tenantId, conversa, fichas.ACTIVE.usuarioId, autor, criptografia.criptografar(texto)]);
                 await outra.query('commit');
               }
               return repositorio[metodo](opcoes);
@@ -430,6 +433,18 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       expect(itens).toMatchObject([{ id: conversa, profissionalResponsavelId: anterior.id }]);
       await expect(fila(anterior)).resolves.toEqual([]);
     });
+
+    it.each([['conversa', ConversaPortalPacienteOrm], ['mensagens', MensagemPortalPacienteOrm]])(
+      'R4-745-02: arquivamento antes de ler a %s não entrega ao paciente mensagem escrita depois dele', async (_nome, alvo) => {
+        await fonte.getRepository(MensagemPortalPacienteOrm).save({ id: randomUUID(), tenantId, conversaId: conversa, autorUsuarioId: anterior.usuarioId, autorTipo: 'equipe',
+          conteudoCriptografado: criptografia.criptografar('Mensagem antiga'), criadoEm: new Date(Date.now() - 60_000) } as never);
+        const arquivar = async () => { await outra.query('update pacientes set arquivado_em = now() where id = $1', [fichas.ACTIVE.id]); };
+        const ler = (quem: ServicoConversaPortalPaciente) => quem.obterConversaPaciente(tenantId, fichas.ACTIVE.usuarioId);
+        const antes = await ler(servico());
+        await expect(ler(servicoComTrocaAntesDe(alvo, arquivar, 'equipe', 'Mensagem após arquivar'))).resolves.toEqual(antes);
+        expect(antes?.mensagens).toMatchObject([{ texto: 'Mensagem antiga' }]);
+        await expect(ler(servico())).rejects.toMatchObject({ status: 403 });
+      });
 
     it('resposta do anterior que disputa com a troca espera e é recusada', async () => {
       await outra.query('begin');

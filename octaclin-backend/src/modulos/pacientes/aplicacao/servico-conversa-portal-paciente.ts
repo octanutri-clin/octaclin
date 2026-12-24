@@ -17,8 +17,9 @@ const MAXIMO_MENSAGENS_JANELA = 5;
 const JANELA_ENVIO_MINUTOS = 10;
 
 /**
- * R4-745-01: carteira, ficha e mensagens da equipe saem do mesmo instante. Em READ COMMITTED, uma troca de responsável
- * entre as consultas entregaria ao anterior a mensagem escrita ao novo.
+ * Quem só lê vê autorização, ficha e mensagens do mesmo instante. Em READ COMMITTED, uma mudança entre as consultas
+ * entregaria conteúdo que o leitor nunca pôde ver: a mensagem ao novo responsável (R4-745-01) ou, ao paciente, a escrita
+ * depois do arquivamento da ficha (R4-745-02).
  */
 const LEITURA_CONSISTENTE = 'REPEATABLE READ' as const;
 
@@ -67,7 +68,7 @@ export class ServicoConversaPortalPaciente {
       });
       if (!conversa) return null;
       return this.mapearConversa(gerenciador, conversa);
-    });
+    }, LEITURA_CONSISTENTE);
   }
 
   async enviarMensagemPaciente(tenantId: string, usuarioId: string, texto: string): Promise<ConversaPortalPacienteDto> {

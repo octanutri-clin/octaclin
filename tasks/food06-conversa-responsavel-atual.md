@@ -19,6 +19,8 @@ continuava lendo e respondendo, e o novo não via a conversa, até o paciente es
 - Fila e detalhe da equipe leem carteira, ficha e mensagens de um instante só (`REPEATABLE READ`). Achado R4-745-01 da
   revisão independente de 2026-12-23: sem isso, uma troca no meio da leitura entregava ao profissional anterior a
   mensagem escrita ao novo.
+- A leitura do paciente usa a mesma visão única. Achado R4-745-02 da revisão independente de 2026-12-24: um arquivamento
+  no meio da leitura entregava mensagem escrita depois dele. A exportação LGPD já trava a ficha antes de ler.
 - SuperAdmin e Collaborator continuam com a visão da clínica inteira.
 
 A coluna copiada continua gravada, mas não decide mais acesso. Não há migration nem correção de dados: conversas antigas
