@@ -291,4 +291,20 @@ describe('ServicoArmazenamentoObjetos - operacoes reais contra S3 (fake em memor
       await expect(servico.excluirObjetoVerificado('bucket-teste', 'confirmados/x')).rejects.toThrow();
     });
   });
+
+  describe('lerObjeto', () => {
+    it('devolve o conteudo inteiro, e recusa ausente ou acima do limite do envio', async () => {
+      const servico = new ServicoArmazenamentoObjetos();
+      const corpo = (tamanho: number | undefined, conteudo?: Buffer) => enviar.mockResolvedValueOnce({
+        ContentLength: tamanho, Body: conteudo && { transformToByteArray: async () => conteudo }
+      } as never);
+      corpo(5, Buffer.from('teste'));
+      expect((await servico.lerObjeto('bucket-teste', 'confirmados/x')).toString()).toBe('teste');
+      expect((enviar.mock.lastCall?.[0] as unknown as { input: unknown }).input).toEqual({ Bucket: 'bucket-teste', Key: 'confirmados/x' });
+      corpo(0);
+      await expect(servico.lerObjeto('bucket-teste', 'confirmados/x')).rejects.toThrow('Objeto ausente');
+      corpo(26 * 1024 * 1024, Buffer.from('x'));
+      await expect(servico.lerObjeto('bucket-teste', 'confirmados/x')).rejects.toThrow('acima do limite');
+    });
+  });
 });

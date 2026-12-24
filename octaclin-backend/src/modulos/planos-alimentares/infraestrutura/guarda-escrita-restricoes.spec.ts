@@ -40,6 +40,8 @@ const INFRAESTRUTURA: Record<string, string> = {
   'modulos/planos-alimentares/aplicacao/servico-leitura-restricao.listar.spec.ts': 'teste unitário sintético da listagem e da avaliação (P3-0a)',
   'modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao.spec.ts': 'teste unitário sintético das solicitações (P2c)',
   'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.pedidos.spec.ts': 'teste unitário sintético do portal do paciente (P2d-3b)',
+  'modulos/pacientes/aplicacao/exportacao-ficha/catalogo.ts': 'lista de tabelas da exportação da ficha; quem lê é coletar-ficha.ts',
+  'modulos/pacientes/aplicacao/exportacao-ficha/exportacao-ficha.integracao.spec.ts': 'prova da exportação em PostgreSQL descartável',
   'modulos/planos-alimentares/dominio/conteudo-restricao.ts': 'comentário que nomeia as colunas protegidas'
 };
 /** Serviços que podem acessar as tabelas. Entram só por revisão (P2 em diante). */
@@ -51,7 +53,8 @@ const CONSUMIDORES: Record<string, string> = {
   'modulos/planos-alimentares/aplicacao/servico-leitura-restricao.ts': 'leitura clínica autorizada, auditada e decifrada pelo codec',
   'modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao.ts': 'análise e decisão de pedidos do paciente com autorização e codec (P2c)',
   'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts': 'portal do paciente: resumo, pedidos e cancelamento pelo autor, com autorização do portal e codec (P2d-3b)',
-  'modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts': 'pendências da carteira do titular com a concessão: só contagem e data, sem coluna cifrada de restrição (P3-9)'
+  'modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts': 'pendências da carteira do titular com a concessão: só contagem e data, sem coluna cifrada de restrição (P3-9)',
+  'modulos/pacientes/aplicacao/exportacao-ficha/coletar-ficha.ts': 'exportação da ficha: só com autorizarRestricaoClinica, decifrada pelo codec (CV-03, decisão 3)'
 };
 /** Consumidores que só contam linhas: dispensados do codec, mas não podem citar nenhuma coluna cifrada das tabelas de restrições. */
 const CONSUMIDORES_SEM_CONTEUDO = ['modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts'];
@@ -91,7 +94,7 @@ describe('FOOD06 R4: guarda de acesso às tabelas de restrições', () => {
   it('as exceções existem de fato e a lista de consumidores é nominal', () => {
     const citamRel = new Set(citam.map(f => f.rel));
     for (const e of Object.keys(INFRAESTRUTURA)) expect(citamRel.has(e)).toBe(true);
-    expect(Object.keys(CONSUMIDORES)).toEqual(['modulos/planos-alimentares/aplicacao/servico-confirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-registro-pendencia-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-reconfirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/integridade-avaliacao-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-leitura-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts']);
+    expect(Object.keys(CONSUMIDORES)).toEqual(['modulos/planos-alimentares/aplicacao/servico-confirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-registro-pendencia-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-reconfirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/integridade-avaliacao-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-leitura-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts', 'modulos/pacientes/aplicacao/exportacao-ficha/coletar-ficha.ts']);
     for (const c of Object.keys(CONSUMIDORES)) expect(citamRel.has(c)).toBe(true);
     expect(todos.filter(f => ORM(f.rel))).toHaveLength(7);
   });

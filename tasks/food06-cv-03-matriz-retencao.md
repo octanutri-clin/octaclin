@@ -183,6 +183,13 @@ Nenhuma das diferenças abaixo foi corrigida nesta PR. Cada uma vira PR própria
 | P7 | O runbook documenta a retenção configurada em cada provedor | Não há essa tabela por provedor | Documento operacional, com evidência de cada provedor |
 | P8 | Exclusão da conta separada da eliminação do prontuário | PR #717 (desativa a conta na eliminação e na retenção) aguarda revisão independente | Coerente com a política |
 
+## Exportação completa antes da eliminação (decisão 3, 2026-12-24)
+
+`POST /pacientes/:id/exportacao` entrega um ZIP com `ficha.pdf`, `dados.json`, `anexos/` e `LEIA-ME.txt`. A clínica baixa
+e entrega; o sistema não envia por e-mail. O que sai e o que fica de fora, com motivo, está em
+`octaclin-backend/src/modulos/pacientes/aplicacao/exportacao-ficha/catalogo.ts`; o teste reprova tabela ou coluna sem
+decisão. Exigir a exportação antes de eliminar (decisão 2) é outra fatia.
+
 ## Próximo passo
 
 1. O proprietário e o ATV-2 respondem a coluna "Pergunta", começando pela lacuna 1.

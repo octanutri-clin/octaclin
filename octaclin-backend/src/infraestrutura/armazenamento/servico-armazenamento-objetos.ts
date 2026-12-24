@@ -121,6 +121,14 @@ export class ServicoArmazenamentoObjetos {
     }), { expiresIn: EXPIRACAO_URL_SEGUNDOS });
   }
 
+  /** Lê um objeto inteiro para a memória, com o mesmo teto do envio. */
+  async lerObjeto(bucket: string, chaveObjeto: string): Promise<Buffer> {
+    const { cliente } = this.obterConfiguracao();
+    const resposta = await cliente.send(new GetObjectCommand({ Bucket: bucket, Key: chaveObjeto }));
+    if (!resposta.Body || (resposta.ContentLength ?? 0) > LIMITE_ARQUIVO_BYTES) throw new Error('Objeto ausente ou acima do limite.');
+    return Buffer.from(await resposta.Body.transformToByteArray());
+  }
+
   async promoverObjeto(bucket: string, chaveOrigem: string, chaveDestino: string): Promise<void> {
     const { cliente } = this.obterConfiguracao();
     const origem = `${bucket}/${chaveOrigem.split('/').map(encodeURIComponent).join('/')}`;
