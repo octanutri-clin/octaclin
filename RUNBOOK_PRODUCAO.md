@@ -559,13 +559,21 @@ lifecycle continua so no prefixo `pendentes/`.
 **Copia nao publicada (R4-742-02):** antes de copiar para `confirmados/`, a
 confirmacao grava uma linha em `outbox_eventos` (`midia.copia.conferir`) com a
 chave da tentativa. Publicar encerra a linha na mesma transacao; recusar apaga
-a copia com HEAD de prova e encerra a linha. O que sobrar (storage fora,
-processo encerrado, resultado incerto) e conferido a cada 5 minutos por
-`ProcessadorCopiasAnexo`, a partir de 10 minutos de idade: chave publicada
-fica, copia sem dono e apagada. Falha vira `falhou`
-(`exclusao_nao_confirmada`), aparece nas falhas de comunicacao da central
-operacional e e repetida a cada hora. O payload contem identificadores: nao o
-copie para fora.
+a copia na hora, mas deixa a linha aberta. `ProcessadorCopiasAnexo` roda a cada
+5 minutos e confere a partir de 10 minutos de idade: chave publicada fica,
+copia sem dono e apagada. Como o storage pode concluir uma escrita depois de o
+cliente desistir dela, a conferencia se repete a cada hora ate 24 horas e so
+entao encerra a linha (R4-742-07). Nesse periodo ela fica `processando` e nao
+conta no alerta de outbox parado.
+
+A remocao apaga todas as versoes da chave e so vale quando a listagem volta
+vazia (R4-742-10): em bucket versionado, DELETE sem versao apenas esconde o
+arquivo. A credencial S3 precisa poder listar e apagar versoes; sem isso, a
+linha vira `falhou` (`exclusao_nao_confirmada`), aparece na central operacional
+e e repetida a cada hora. Reprocessar pela central antecipa a conferencia e
+nunca volta a linha para `pendente`, estado que permite publicar (R4-742-09).
+As respostas de Operacoes nao trazem o payload, que contem identificadores: nao
+o copie para fora (R4-742-08).
 
 **Download:** exige `status === 'confirmado'` e a mesma cadeia de
 autorizacao por tenant/carteira/paciente da Fase 200, inalterada.

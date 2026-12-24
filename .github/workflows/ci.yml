@@ -111,6 +111,10 @@ jobs:
       # controlador e opt-in (nao ha APP_GUARD global); sem isto, um
       # controlador novo sem guarda passava pelo CI em silencio.
       - run: pnpm test:guardas-controladores
+      # Gate da CV-03 (D15): toda entidade com paciente_id precisa estar na
+      # matriz de retencao; sem ele, uma tabela nova fica fora da decisao de
+      # retencao e da eliminacao LGPD sem sinal no CI.
+      - run: pnpm test:matriz-retencao
       - run: pnpm test:workflows-seguros
       # Validador da documentacao canonica (fase atual do checklist/status e
       # scripts pnpm citados nos documentos ativos). Rodava so no preflight
