@@ -104,8 +104,24 @@ Modalidade: simulações sequenciais pelo agente principal, não independentes, 
 | R4-742-05 | Baixar, confirmar (app e formulário) e excluir respondem "Anexo nao encontrado." também para ficha eliminada; os testes comparam a resposta inteira. |
 | R4-742-06 | Decisão de 2026-12-22 registrada neste plano e na seção de experiência. |
 
-Limites: a conferência só percorre tenants ativos, como os demais processadores. Uma escrita remota que chegue ao
-storage mais de 10 minutos depois da tentativa não é vista por ela.
+Limite: a conferência só percorre tenants ativos, como os demais processadores.
+
+## Revisão independente de 2026-12-24 (Codex, `8644b4a7`: reprovado, 4 P2)
+
+R4-742-01 a 06 encerrados pelo revisor. Achados novos:
+
+| Achado | Correção |
+| --- | --- |
+| R4-742-07 | A requisição apaga a cópia recusada, mas não encerra mais o registro. A conferência se repete a cada hora até 24 h, para alcançar uma escrita que o storage conclua com atraso. A espera fica fora do alerta de outbox parado. |
+| R4-742-08 | Lista, lista paginada e reprocesso de Operações devolvem só id, tipo, status, tentativas, erro, datas e id da mensagem. Bucket, chave e demais campos do payload ficam no servidor. |
+| R4-742-09 | Reprocessar uma conferência leva a linha a `processando` com `reivindicadoEm` nulo ("conferir já"), nunca a `pendente`, que voltaria a permitir a publicação. |
+| R4-742-10 | `excluirTodasAsVersoes` lista e apaga cada versão e cada marcador da chave exclusiva e só conclui com a listagem vazia. Vale apenas para cópia nunca publicada. |
+
+Limites: escrita concluída pelo storage mais de 24 h depois da tentativa não é vista. A credencial de produção não foi
+testada para listar e apagar versões; sem a permissão, o caso aparece como falha em Operações, sem perda da chave.
+
+Experiência (simulações sequenciais pelo agente principal, não independentes): em Operações, a falha deixa de mostrar o
+JSON técnico e mantém tipo, erro, tentativas, data e, quando existe, o id da mensagem. Paciente: N/A, nada muda para ele.
 
 ## Rollback
 

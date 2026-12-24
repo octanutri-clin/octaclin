@@ -3372,7 +3372,7 @@ const falhasOutboxFixture = [
     tipo: 'agenda.consulta.criada',
     tentativas: 3,
     erro: 'Tempo esgotado sintético no consumidor.',
-    payload: { consultaId: 'consulta-sintetica-1' },
+    mensagemId: 'mensagem-sintetica-1',
     criadoEm: '2026-08-20T12:00:00.000Z'
   }
 ];
