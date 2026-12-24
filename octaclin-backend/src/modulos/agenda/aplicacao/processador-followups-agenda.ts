@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Brackets, DataSource, In, LessThan, MoreThan, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
-import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
+import { executarPorItem, executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
 import { canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao, PreferenciasComunicacaoPaciente } from '../../comunicacoes/dominio/preferencias-comunicacao';
@@ -111,7 +111,9 @@ export class ProcessadorFollowupsAgenda {
       for (const item of encontrados) await repo.update({ id: item.id, tenantId }, { status: 'processando', reivindicadoEm: agora });
       return encontrados.map((item) => item.id);
     });
-    for (const id of ids) {
+    // R4-741-09: se o registro da falha também falhar, a ocorrência é retomada quando a reivindicação vencer; as
+    // seguintes, já reivindicadas, são processadas agora.
+    await executarPorItem(this.logger, 'Follow-ups de agenda', ids, async (id) => {
       try {
         await this.processarOcorrencia(tenantId, id, agora);
       } catch {
@@ -128,7 +130,7 @@ export class ProcessadorFollowupsAgenda {
         });
         this.logger.warn(`Falha tecnica em follow-up de agenda; tentativa registrada no tenant.`);
       }
-    }
+    });
   }
 
   private async processarOcorrencia(tenantId: string, id: string, agora: Date): Promise<void> {

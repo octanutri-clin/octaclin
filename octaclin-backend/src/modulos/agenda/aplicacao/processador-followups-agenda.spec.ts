@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { OcorrenciaFollowupAgendaOrm } from '../infraestrutura/ocorrencia-followup-agenda.orm';
 import { PoliticaFollowupAgendaOrm } from '../infraestrutura/politica-followup-agenda.orm';
@@ -64,6 +65,24 @@ describe('CV-04 fatia 2: follow-up respeita o ciclo de vida da ficha', () => {
     await processador.processarTenant('tenant-1', agora);
     expect(item).toMatchObject({ status: 'suprimida', motivo: 'ficha_indisponivel' });
     expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
+  });
+
+  it('R4-741-09: se nem a falha puder ser registrada, o lote continua com a ocorrência seguinte', async () => {
+    const { processador, agora, query, item, repoOcorrencia, comunicacoes } = cenario();
+    const quebrada = { ...item, id: 'ocorrencia-quebrada' };
+    query.getMany.mockResolvedValue([quebrada, item]);
+    // Banco fora para esta ocorrência: falha o processamento e também o registro da falha.
+    (repoOcorrencia.findOne as jest.Mock).mockImplementation(async ({ where }: { where: { id: string } }) => {
+      if (where.id === quebrada.id) throw new Error('conteudo protegido');
+      return item;
+    });
+    const aviso = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    await processador.processarTenant('tenant-1', agora);
+    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
+    expect(item.status).toBe('enfileirada');
+    expect(aviso).toHaveBeenCalled();
+    expect(JSON.stringify(aviso.mock.calls)).not.toMatch(/protegido|ocorrencia-quebrada/);
+    aviso.mockRestore();
   });
 
   it('ficha bloqueada durante a criação da mensagem: suprime a ocorrência em vez de falhar', async () => {
