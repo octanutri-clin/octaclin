@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { DataSource, LessThan } from 'typeorm';
+import { DataSource, IsNull, LessThan } from 'typeorm';
 import { ServicoArmazenamentoObjetos } from '../../../infraestrutura/armazenamento/servico-armazenamento-objetos';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
@@ -12,6 +12,11 @@ export const EVENTO_CONFERIR_COPIA = 'midia.copia.conferir';
 /** Bem acima do tempo de uma confirmação e abaixo do alerta operacional de 15 minutos. */
 const ESPERA_CONFERENCIA_MS = 10 * 60_000;
 const ESPERA_NOVA_TENTATIVA_MS = 60 * 60_000;
+/**
+ * R4-742-07: uma escrita que o cliente deu por perdida ainda pode ser concluída pelo storage depois de uma remoção
+ * bem-sucedida. A tentativa não publicada é conferida de novo até esta idade, muito acima do tempo de uma cópia.
+ */
+const HORIZONTE_ESCRITA_TARDIA_MS = 24 * 60 * 60_000;
 const LIMITE_POR_RODADA = 20;
 
 /**
@@ -19,7 +24,8 @@ const LIMITE_POR_RODADA = 20;
  * comprovar a remoção (storage fora, processo encerrado, resultado incerto).
  *
  * `pendente` pertence à requisição; reivindicada (`processando`), a tentativa não pode mais ser publicada, porque a
- * confirmação só grava se encerrar a linha ainda `pendente`, na mesma transação.
+ * confirmação só grava se encerrar a linha ainda `pendente`, na mesma transação. Por isso ela nunca volta a `pendente`,
+ * nem pelo reprocesso de Operações (R4-742-09): `processando` com `reivindicadoEm` nulo é "conferir já".
  */
 @Injectable()
 export class ProcessadorCopiasAnexo {
@@ -38,16 +44,19 @@ export class ProcessadorCopiasAnexo {
 
   async processarTenant(tenantId: string, agora = new Date()): Promise<void> {
     const parada = new Date(agora.getTime() - ESPERA_CONFERENCIA_MS);
+    const ultimaConferencia = LessThan(new Date(agora.getTime() - ESPERA_NOVA_TENTATIVA_MS));
     const reivindicados = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(OutboxEventoOrm);
       const filtro = { tenantId, tipo: EVENTO_CONFERIR_COPIA };
       const eventos = await repositorio.find({
         where: [
           { ...filtro, status: 'pendente', criadoEm: LessThan(parada) },
-          { ...filtro, status: 'processando', reivindicadoEm: LessThan(parada) },
-          { ...filtro, status: 'falhou', reivindicadoEm: LessThan(new Date(agora.getTime() - ESPERA_NOVA_TENTATIVA_MS)) }
+          { ...filtro, status: 'processando', reivindicadoEm: IsNull() },
+          { ...filtro, status: 'processando', reivindicadoEm: ultimaConferencia },
+          { ...filtro, status: 'falhou', reivindicadoEm: ultimaConferencia }
         ],
-        order: { criadoEm: 'ASC' },
+        // Quem nunca foi conferido vem antes: as repetições não ocupam o limite dos novos.
+        order: { reivindicadoEm: { direction: 'ASC', nulls: 'FIRST' }, criadoEm: 'ASC' },
         take: LIMITE_POR_RODADA,
         lock: { mode: 'pessimistic_write', onLocked: 'skip_locked' }
       });
@@ -60,6 +69,7 @@ export class ProcessadorCopiasAnexo {
   private async conferir(tenantId: string, evento: OutboxEventoOrm, agora: Date): Promise<void> {
     const { bucket, chaveObjeto } = evento.payload as { bucket?: unknown; chaveObjeto?: unknown };
     let erro: string | undefined;
+    let concluido = true;
     if (typeof bucket !== 'string' || typeof chaveObjeto !== 'string' || !chaveObjeto.startsWith(`confirmados/${tenantId}/`)) {
       erro = 'payload_invalido';
     } else {
@@ -67,14 +77,16 @@ export class ProcessadorCopiasAnexo {
         gerenciador.getRepository(ArquivoMidiaOrm).exists({ where: { tenantId, bucket, chaveObjeto } })
       );
       if (!publicada) {
-        await this.armazenamento.excluirObjetoVerificado(bucket, chaveObjeto).catch(() => { erro = 'exclusao_nao_confirmada'; });
+        await this.armazenamento.excluirTodasAsVersoes(bucket, chaveObjeto).catch(() => { erro = 'exclusao_nao_confirmada'; });
+        concluido = agora.getTime() - evento.criadoEm.getTime() >= HORIZONTE_ESCRITA_TARDIA_MS;
       }
     }
     // O aviso não leva a chave: ela contém os identificadores da ficha e do anexo.
     if (erro) this.logger.warn(`Copia de anexo nao conferida (${erro}).`);
     await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(OutboxEventoOrm).update(
       { id: evento.id, tenantId, status: 'processando' },
-      erro ? { status: 'falhou', erro } : { status: 'processado', processadoEm: agora, erro: null as never }
+      erro ? { status: 'falhou', erro }
+        : concluido ? { status: 'processado', processadoEm: agora, erro: null as never } : { erro: null as never }
     ));
   }
 }

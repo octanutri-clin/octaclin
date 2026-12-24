@@ -15,6 +15,7 @@ import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional
 import { AcompanhanteOrm } from '../../mobile/infraestrutura/acompanhante.orm';
 import { ArquivoMidiaOrm } from '../../mobile/infraestrutura/arquivo-midia.orm';
 import { LogDiarioRapidoOrm } from '../../mobile/infraestrutura/log-diario-rapido.orm';
+import { ServicoOperacoes } from '../../operacoes/aplicacao/servico-operacoes';
 import { ServicoQuestionarios } from '../../questionarios/aplicacao/servico-questionarios';
 import { EnvioQuestionarioOrm } from '../../questionarios/infraestrutura/envio-questionario.orm';
 import { RespostaCheckinOrm } from '../../questionarios/infraestrutura/resposta-checkin.orm';
@@ -106,7 +107,8 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
         return { tamanhoBytes: 10, mimeType: 'application/pdf', hashConteudo: 'hash-sintetico', conteudo: Buffer.from('%PDF-1.7') };
       },
       excluirObjeto: async (_bucket: string, chave: string) => { objetos.delete(chave); },
-      excluirObjetoVerificado: async (_bucket: string, chave: string) => {
+      excluirObjetoVerificado: async (_bucket: string, chave: string) => { objetos.delete(chave); await duranteExclusao(); },
+      excluirTodasAsVersoes: async (_bucket: string, chave: string) => {
         if (falhaExclusao) throw new Error('storage indisponivel');
         objetos.delete(chave);
         await duranteExclusao();
@@ -242,7 +244,38 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     await conferir(80);
     expect(objetos).not.toContain(orfa);
     expect(objetos).toContain(chaveObjeto);
+    expect(await eventos.countBy({ tenantId, status: 'processado' })).toBe(1);
+
+    // R4-742-07: a escrita que o storage só concluiu depois da primeira remoção também sai.
+    objetos.add(orfa);
+    await conferir(100); // dentro do intervalo entre conferências
+    expect(objetos).toContain(orfa);
+    await conferir(150);
+    expect(objetos).not.toContain(orfa);
+    expect(await eventos.countBy({ tenantId, status: 'processando' })).toBe(1);
+    await conferir(25 * 60);
     expect(await eventos.countBy({ tenantId, status: 'processado' })).toBe(2);
+    expect(objetos).toContain(chaveObjeto);
+  });
+
+  it('R4-742-09: reprocessar em Operações repete a conferência já, sem reabrir a publicação', async () => {
+    const eventos = fonte.getRepository(OutboxEventoOrm);
+    const processador = new ProcessadorCopiasAnexo({} as never, executor, armazenamentoFalso() as never);
+    const id = await criarAnexo();
+    falhaExclusao = true;
+    duranteAntimalware = async () => {
+      // A conferência recolhe a tentativa, falha, e a operação manda reprocessar enquanto a confirmação ainda roda.
+      await processador.processarTenant(tenantId, new Date(Date.now() + 11 * 60_000));
+      const { id: eventoId, status } = await eventos.findOneByOrFail({ tenantId });
+      expect(status).toBe('falhou');
+      await new ServicoOperacoes(executor, {} as never, {} as never, {} as never, {} as never).reprocessarOutbox(tenantId, eventoId);
+    };
+    await expect(mobile().confirmarUploadMidia(tenantId, id, superAdmin())).rejects.toMatchObject({ status: 409 });
+    expect(await anexoGravado(id)).toMatchObject({ status: 'pendente', chaveObjeto: PENDENTE });
+    falhaExclusao = false;
+    await processador.processarTenant(tenantId, new Date(Date.now() + 12 * 60_000));
+    expect([...objetos]).toEqual([PENDENTE]);
+    expect(await eventos.findOneByOrFail({ tenantId })).toMatchObject({ status: 'processando', tentativas: 2 });
   });
 
   it('R4-742-02: tentativa parada que a conferência recolheu não publica a chave apagada', async () => {
