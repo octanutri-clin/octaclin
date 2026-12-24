@@ -31,13 +31,14 @@ function montar(anexos: leitura.Anexo[] = [], lerObjeto: jest.Mock = jest.fn()) 
     secoes: { cadastro: [{ id: pacienteId, nome: 'Paciente Sintético' }], evolucoes: [{ criado_em: new Date(), conteudo: 'IMC ≥ 30 → β-caroteno 😀' }] }
   }));
   const gravadas: Array<Record<string, unknown>> = [];
+  const findOne = jest.fn(async (_opcoes: { where: Record<string, unknown> }) => ({ id: pacienteId }));
   const gerenciador = {
     query: jest.fn(async () => []),
-    getRepository: () => ({ findOne: jest.fn(async () => ({ id: pacienteId })), create: (d: unknown) => d, save: async (d: Record<string, unknown>) => { gravadas.push(d); return d; } })
+    getRepository: () => ({ findOne, create: (d: unknown) => d, save: async (d: Record<string, unknown>) => { gravadas.push(d); return d; } })
   };
   const auditoria = { registrar: jest.fn(async () => undefined) };
   const servico = new ServicoExportacaoFicha({ executar: async (_t: string, op: (g: unknown) => unknown) => op(gerenciador) } as never, {} as never, { lerObjeto } as never, auditoria as never, {} as never);
-  return { servico, auditoria, gravadas };
+  return { servico, auditoria, gravadas, findOne };
 }
 async function juntar(zip: AsyncIterable<Uint8Array>) { const partes: Uint8Array[] = []; for await (const p of zip) partes.push(p); return unzipSync(Buffer.concat(partes)); }
 const texto = (b: Uint8Array) => Buffer.from(b).toString('utf8');
@@ -69,6 +70,12 @@ describe('exportação da ficha', () => {
     expect(texto(arquivos['LEIA-ME.txt'])).toContain('O anexo 1 (foto, 2026-03-01) não pôde ser lido');
     expect(texto(arquivos['LEIA-ME.txt'])).not.toContain('chave secreta');
     expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ metadados: expect.objectContaining({ totalAnexosFaltantes: 1 }) }));
+  });
+
+  it('procura a ficha só na clínica de quem pediu, mesmo sem contar com o RLS', async () => {
+    const { servico, findOne } = montar();
+    await juntar(await servico.exportar(usuario, pacienteId, {}));
+    expect(findOne.mock.calls[0][0].where).toMatchObject({ id: pacienteId, tenantId: usuario.tenantId });
   });
 
   it.each(['Collaborator', 'Client', 'Patient'] as const)('recusa o papel %s', async (papel) => {
