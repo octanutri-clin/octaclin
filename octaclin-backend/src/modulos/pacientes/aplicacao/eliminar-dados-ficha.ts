@@ -11,13 +11,13 @@ import type { EntityManager } from 'typeorm';
  */
 export async function eliminarDadosForaDoProntuario(
   gerenciador: EntityManager,
-  alvo: { tenantId: string; pacienteId: string; contaEliminadaId?: string; marcadorCifrado: Buffer }
+  alvo: { tenantId: string; pacienteId: string; contaEliminadaId?: string; marcadorCifrado: Buffer; chaveMensagemRecebida: (idExterno: string) => string }
 ): Promise<void> {
   const { tenantId, pacienteId } = alvo;
   const daFicha = [tenantId, pacienteId];
 
   // Primeiro as mensagens: um envio em andamento segura a linha e, se falhar, ainda grava uma notificação da ficha.
-  await limparMensagens(gerenciador, daFicha);
+  await limparMensagens(gerenciador, daFicha, alvo.chaveMensagemRecebida);
 
   await gerenciador.query(
     `delete from entregas_compartilhamento_receita e using compartilhamentos_receita_nutricional c
@@ -62,11 +62,23 @@ export async function eliminarDadosForaDoProntuario(
  * D6: sai o conteúdo; ficam data, canal, status e destino mascarado, como prova de envio. O payload é refeito por
  * allowlist: o id do WhatsApp (`wamid`) carrega o telefone codificado, e o texto do erro pode citar o destino.
  * Sem o id externo, um recibo tardio do provedor também não encontra mais a mensagem.
+ *
+ * R4-750-01: a mensagem recebida guarda no lugar do id uma chave cega, que o webhook consulta para recusar a reentrega.
  */
-async function limparMensagens(gerenciador: EntityManager, daFicha: string[]): Promise<void> {
-  await gerenciador.query(
-    'select id from mensagens_notificacao where tenant_id = $1 and paciente_id = $2 order by id for update',
+async function limparMensagens(gerenciador: EntityManager, daFicha: string[], chaveMensagemRecebida: (idExterno: string) => string): Promise<void> {
+  const mensagens = await gerenciador.query<Array<{ id: string; id_externo: string | null }>>(
+    `select id, payload->>'idExterno' as id_externo from mensagens_notificacao
+     where tenant_id = $1 and paciente_id = $2 order by id for update`,
     daFicha
+  );
+  const recebidas = mensagens.filter((mensagem) => mensagem.id_externo);
+  // Uma chave por id externo: o índice único de (tenant, chave) recusaria a segunda.
+  await gerenciador.query(
+    `update mensagens_notificacao m set chave_idempotencia = nova.chave
+     from (select distinct on (chave) id, chave from unnest($3::uuid[], $4::text[]) as lista(id, chave) order by chave, id) nova
+     where m.tenant_id = $1 and m.paciente_id = $2 and m.id = nova.id and m.chave_idempotencia is null
+       and not exists (select 1 from mensagens_notificacao outra where outra.tenant_id = $1 and outra.chave_idempotencia = nova.chave)`,
+    [...daFicha, recebidas.map((mensagem) => mensagem.id), recebidas.map((mensagem) => chaveMensagemRecebida(mensagem.id_externo!))]
   );
   await gerenciador.query(
     `update mensagens_notificacao m
@@ -103,7 +115,7 @@ async function limparMensagens(gerenciador: EntityManager, daFicha: string[]): P
  * retenção do piloto (`ServicoRetencaoPiloto`) quando a denúncia ou o comentário vencer.
  *
  * As denúncias que ele fez e as feitas contra ele ficam como trilha de moderação, sem evidência nem decisão. Exceção
- * legal vigente (`hold_ate`) mantém só a evidência daquela denúncia, como já faz a rotina de retenção.
+ * legal vigente (`hold_ate`) mantém só a evidência daquela denúncia e os dados da própria exceção; a decisão sai (R4-750-02).
  */
 async function limparComunidade(gerenciador: EntityManager, daFicha: string[]): Promise<void> {
   const autorDoPost = (alias: string) => `exists (select 1 from posts_comunidade p
@@ -119,9 +131,12 @@ async function limparComunidade(gerenciador: EntityManager, daFicha: string[]): 
     `delete from curtidas_comunidade c where c.tenant_id = $1
        and (c.paciente_id = $2 or ${autorDoPost('c')} or ${autorDoComentario('c')})`,
     `update denuncias_comunidade d
-     set evidencia_criptografada = null, decisao_criptografada = null,
-         hold_justificativa_criptografada = null, hold_autor_usuario_id = null, hold_ate = null
-     where d.tenant_id = $1 and (d.paciente_id = $2 or ${autorDoConteudo('d')}) and (d.hold_ate is null or d.hold_ate <= now())`,
+     set decisao_criptografada = null,
+         evidencia_criptografada = case when d.hold_ate > now() then d.evidencia_criptografada end,
+         hold_justificativa_criptografada = case when d.hold_ate > now() then d.hold_justificativa_criptografada end,
+         hold_autor_usuario_id = case when d.hold_ate > now() then d.hold_autor_usuario_id end,
+         hold_ate = case when d.hold_ate > now() then d.hold_ate end
+     where d.tenant_id = $1 and (d.paciente_id = $2 or ${autorDoConteudo('d')})`,
     // O gatilho das versões só libera a exclusão com o prazo vencido.
     `update revisoes_publicacao r set eliminar_em = now() where r.tenant_id = $1 and ${autorDoConteudo('r')}`,
     `delete from revisoes_publicacao r where r.tenant_id = $1 and ${autorDoConteudo('r')}`,

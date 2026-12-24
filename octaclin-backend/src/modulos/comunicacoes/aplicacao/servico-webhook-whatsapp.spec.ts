@@ -88,7 +88,8 @@ describe('ServicoWebhookWhatsapp', () => {
 
     const criptografia = {
       criptografar: jest.fn((valor: string) => Buffer.from(valor, 'utf8')),
-      descriptografar: jest.fn((valor: Buffer) => valor.toString())
+      descriptografar: jest.fn((valor: Buffer) => valor.toString()),
+      gerarChaveMensagemRecebida: jest.fn((tenantId: string, id: string) => `chave:${tenantId}:${id}`)
     };
 
     const repositorioUsuarios = {

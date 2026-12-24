@@ -26,7 +26,8 @@ Além do texto das decisões:
 
 - **Post ou comentário ainda citado** por uma denúncia ou pelo comentário de outra pessoa fica como linha vazia, sem
   texto e sem nome, porque a chave estrangeira impede o `DELETE`. A rotina de retenção do piloto a remove depois.
-- **Exceção legal vigente** (`hold_ate` no futuro) preserva a evidência daquela denúncia, como a rotina de retenção já faz.
+- **Exceção legal vigente** (`hold_ate` no futuro) preserva a evidência daquela denúncia e os dados da própria exceção.
+  A decisão da moderação sai mesmo assim (R4-750-02).
 - **Recibos do piloto** (`comandos_gamificacao`) da conta eliminada perdem a cópia cifrada do texto.
 
 ## Rotas que regravariam o dado
@@ -44,6 +45,14 @@ Robôs (automação, lembretes, recálculo diário) ignoram a ficha indisponíve
 funciona em `DELETION_PENDING`, e mensagem recebida de ficha `DELETED` entra como contato desconhecido.
 
 Quem altera uma mensagem já existente (envio, recibo do WhatsApp, reprocessamento) passa a travar a linha ao ler.
+
+**Mensagem recebida que o WhatsApp entrega de novo (R4-750-01):** a eliminação troca o id do provedor, que traz o telefone
+codificado, por uma chave cega (HMAC, com o tenant no cálculo) em `chave_idempotencia`. O webhook consulta o id e a chave.
+A repetida também para na clínica em que já existe; antes, seguia para a próxima clínica do mesmo número.
+
+**Falha já limpa (R4-750-03):** sai da central de Operações, e o reprocessamento responde 404 sem mudar a linha.
+
+**Envio de material em lote (R4-750-04):** trava as fichas em ordem de id, como a reconciliação de tarefas.
 
 **Trava da ficha na eliminação:** passou de `FOR UPDATE` para `FOR NO KEY UPDATE`. Continua bloqueando toda escrita
 guardada, mas não a conferência de chave estrangeira. Com a trava antiga, um envio que falha e a eliminação esperariam
@@ -84,6 +93,8 @@ as outras rotas da ficha já devolvem.
 - **Fichas já `DELETED`** antes desta mudança não são limpas: a aplicação recusa eliminar de novo. A contagem de
   2026-12-10 deu zero em staging e produção; repetir a contagem do CV-01 antes do deploy.
 - Mensagem recebida no WhatsApp sem ficha associada (`paciente_id` nulo) não é alcançada.
+- Trocar `CRIPTOGRAFIA_CHAVE_INDICE_HMAC` (ou a chave principal, sem a dedicada) desfaz a chave cega: uma reentrega depois
+  disso não seria reconhecida.
 - A denúncia mantém o id da ficha eliminada, que já não tem nome.
 - Recibos do piloto em nome de profissional seguem o prazo próprio de 90 dias.
 - Tabelas com `paciente_id` criadas só por migration (`anotacoes_voz`, `eventos_timeline`, `metricas_temporais`,

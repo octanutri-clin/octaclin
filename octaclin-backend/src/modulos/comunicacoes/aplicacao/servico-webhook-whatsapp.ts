@@ -165,13 +165,14 @@ export class ServicoWebhookWhatsapp {
     entrada: MensagemRecebidaWebhookWhatsapp
   ): Promise<boolean> {
     for (const tenant of tenants) {
-      const criada = await this.executorTenant.executar(tenant.id, async (gerenciador) => {
+      const resultado = await this.executorTenant.executar(tenant.id, async (gerenciador) => {
         const canal = await this.obterCanalWhatsapp(gerenciador.getRepository(CanalNotificacaoOrm), tenant.id, entrada.phoneNumberId);
-        if (!canal) return false;
+        if (!canal) return 'sem_canal' as const;
 
         return this.registrarMensagemNoTenant(gerenciador, tenant.id, canal, entrada);
       });
-      if (criada) return true;
+      // R4-750-01: a repetida para aqui. Seguir adiante gravaria a mesma mensagem em outra clínica do mesmo número.
+      if (resultado !== 'sem_canal') return resultado === 'criada';
     }
 
     return false;
@@ -200,18 +201,22 @@ export class ServicoWebhookWhatsapp {
     tenantId: string,
     canal: CanalNotificacaoOrm,
     entrada: MensagemRecebidaWebhookWhatsapp
-  ): Promise<boolean> {
+  ): Promise<'criada' | 'repetida'> {
     const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
     const repositorioPacientes = gerenciador.getRepository(PacienteOrm);
     const repositorioConsultas = gerenciador.getRepository(AgendaConsultaOrm);
     const idExterno = entrada.mensagem.id;
-    if (!idExterno || !entrada.mensagem.from) return false;
+    if (!idExterno || !entrada.mensagem.from) return 'repetida';
 
     const existente = await repositorioMensagens
       .createQueryBuilder('mensagem')
-      .where("mensagem.payload #>> '{idExterno}' = :idExterno", { idExterno })
+      // R4-750-01: a mensagem de ficha eliminada não tem mais o id do provedor, só a chave cega dele.
+      .where("(mensagem.payload #>> '{idExterno}' = :idExterno or mensagem.chaveIdempotencia = :chaveEliminada)", {
+        idExterno,
+        chaveEliminada: this.criptografia.gerarChaveMensagemRecebida(tenantId, idExterno)
+      })
       .getOne();
-    if (existente) return false;
+    if (existente) return 'repetida';
 
     const envioAnterior = await this.encontrarEnvioAnteriorWhatsapp(repositorioMensagens, tenantId, entrada.mensagem.from);
     let pacienteId =
@@ -257,7 +262,7 @@ export class ServicoWebhookWhatsapp {
     });
     await this.registrarConfirmacaoConsulta(repositorioConsultas, tenantId, entrada, envioAnterior, criadaEm);
 
-    return true;
+    return 'criada';
   }
 
   private async encontrarPacientePorContato(

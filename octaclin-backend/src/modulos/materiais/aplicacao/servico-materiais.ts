@@ -92,7 +92,8 @@ export class ServicoMateriais {
       });
       if (!material) throw new NotFoundException('Material nao encontrado.');
 
-      for (const pacienteId of dados.pacienteIds) {
+      // R4-750-04: trava em ordem de id, como a reconciliação de tarefas; ordens diferentes causariam deadlock.
+      for (const pacienteId of [...dados.pacienteIds].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1))) {
         await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
       }
 
