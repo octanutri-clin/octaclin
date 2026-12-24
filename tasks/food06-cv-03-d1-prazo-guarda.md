@@ -16,7 +16,7 @@ A consulta saiu de `servico-pacientes.ts` para `ultimo-registro-prontuario.ts`. 
 | Família nova | Data que conta |
 | --- | --- |
 | Condutas | criação da conduta; em cada versão, a publicação ou a última edição do rascunho |
-| Planos | criação do plano; em cada versão, a publicação ou a última edição do rascunho; troca escolhida pelo paciente e análises registradas |
+| Planos | criação do plano; em cada versão, a publicação, a revisão humana ou a última edição do rascunho; troca escolhida pelo paciente e análises registradas |
 | Restrições | restrição, avaliação, revisões e reconfirmações; pedido do paciente, pela criação e pela decisão |
 | Gestação | registro da gestação, referências e aceite do termo |
 | Questionários e check-in | resposta (criação ou finalização, a mais nova) |
@@ -28,7 +28,8 @@ concluída contam pela data mais nova entre o evento e o lançamento. Digitar ho
 mais 20 anos. A Lei nº 13.787/2018 e a política contam a partir do último registro; esta leitura não é parecer jurídico.
 
 **Consulta concluída depois:** conta também a data em que o desfecho foi lançado (`payload.historico`). Conclusão antiga
-sem essa data usa a última alteração da consulta, o limite mais tardio possível.
+sem data válida usa um limite fixo, 2026-12-24: o código que data todo desfecho é anterior a ele. Registrar pagamento não
+muda esse limite.
 
 A política v1 diz que alteração administrativa não reinicia o prazo. Por isso:
 
@@ -63,6 +64,15 @@ gravada durante a eliminação ficaria fora do cálculo. Esta branch está empil
 | R4-744-03 | O desfecho lançado conta pela própria data, com alternativa explícita para consultas antigas. |
 | R4-744-04 | Gestação, pedido de restrição, rascunho clonado e descarte de rascunho não estendem mais a guarda. |
 
+## Revisão independente de 2026-12-24 (Codex, `bafeb801`: reprovado, 2 P2)
+
+R4-744-01 a 03 encerrados pelo revisor.
+
+| Achado | Correção |
+| --- | --- |
+| R4-744-04 (parte restante) | Consulta legada usa limite fixo no lugar de `atualizado_em`. Revisar o rascunho do plano é tratado como ato clínico, porque a nutricionista atesta o conteúdo, e conta pela data explícita `revisada_em`. |
+| R4-744-05 | Mês, dia do mês (com ano bissexto) e horário são conferidos antes da conversão. Evento inválido é ignorado e não esconde outro válido. A validação usa só funções presentes desde antes do PostgreSQL 15 (CI). |
+
 ## Efeito em fichas existentes
 
 O prazo é recalculado a cada nova solicitação; nada roda sozinho. Uma ficha `RETENTION_HELD` pode passar a ter
@@ -76,9 +86,9 @@ Aplicar a 1083 antes do deploy deste código.
 
 ## Testes
 
-- **PostgreSQL (`ultimo-registro-prontuario.postgres.integracao.spec.ts`, 56 casos):** cada fonte, sozinha, segura a
+- **PostgreSQL (`ultimo-registro-prontuario.postgres.integracao.spec.ts`, 70 casos):** cada fonte, sozinha, segura a
   ficha; nenhuma vaza para outra ficha ou outro tenant; mudança administrativa não reinicia o prazo;
-  desfecho e arquivamento passam pelos serviços reais. As tabelas vêm
+  desfecho, pagamento e arquivamento passam pelos serviços reais. As tabelas vêm
   das entidades e a conexão é a do dono, então não prova RLS.
 - **RLS (`rls-isolamento-tenant.integracao.spec.ts`):** no esquema real e com a role de runtime, conduta,
   diário, anexo e consulta concluída agora levam a `RETENTION_HELD` e preservam a ficha. O caso CV-01 existente segue provando `DELETED` sem registro. A suíte completa

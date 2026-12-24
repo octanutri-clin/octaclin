@@ -3,6 +3,7 @@ import { AvisoLogicoMensagensNotificacao1720000001089 } from './migracoes/172000
 import { EstadoGoogleConsulta1720000001090 } from './migracoes/1720000001090-EstadoGoogleConsulta';
 import { LimparDadosFichaEliminada1720000001093 } from './migracoes/1720000001093-LimparDadosFichaEliminada';
 import { MotivoRevogacaoAcessoAlterado1720000001091 } from './migracoes/1720000001091-MotivoRevogacaoAcessoAlterado';
+import { DeduplicacaoDescarteWebhook1720000001092 } from './migracoes/1720000001092-DeduplicacaoDescarteWebhook';
 import { IndicesConsultaRespostasQuestionario1720000001087 } from './migracoes/1720000001087-IndicesConsultaRespostasQuestionario';
 import { ConcessaoPermissaoUsuarioOrm } from '../../modulos/auth/infraestrutura/concessao-permissao-usuario.orm';
 import { ConcessoesPermissaoUsuario1720000001084 } from './migracoes/1720000001084-ConcessoesPermissaoUsuario';
@@ -527,6 +528,7 @@ export function criarOpcoesTypeOrm(): TypeOrmModuleOptions & DataSourceOptions {
         AvisoLogicoMensagensNotificacao1720000001089,
         EstadoGoogleConsulta1720000001090,
         MotivoRevogacaoAcessoAlterado1720000001091,
+        DeduplicacaoDescarteWebhook1720000001092,
         LimparDadosFichaEliminada1720000001093
       ],
     migrationsRun: executarMigracoesNoBoot(),

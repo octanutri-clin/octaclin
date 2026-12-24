@@ -8,6 +8,7 @@ import {
   zerarTotalNegativasAutorizacaoParaTeste
 } from '../../auth/apresentacao/auditoria-autorizacao';
 import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
+import { Not } from 'typeorm';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { MENSAGEM_ESCRITA_FICHA_BLOQUEADA } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
@@ -554,8 +555,57 @@ describe('ServicoOperacoes', () => {
 
     const evento = await servico.reprocessarOutbox('tenant-1', 'evento-1');
 
-    expect(evento).toEqual(expect.objectContaining({ status: 'pendente', erro: undefined, processadoEm: undefined }));
-    expect(repositorios.outbox.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'evento-1', status: 'pendente' }));
+    expect(evento).toMatchObject({ id: 'evento-1', status: 'pendente' });
+    expect(repositorios.outbox.save).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'evento-1', status: 'pendente', erro: undefined, processadoEm: undefined
+    }));
+  });
+
+  describe('conferência de cópia de anexo (R4-742-08/09)', () => {
+    const CHAVE = 'confirmados/tenant-1/paciente-sintetico/documento/anexo-sintetico/tentativa';
+    const eventoDeCopia = () => ({
+      id: 'evento-1', tenantId: 'tenant-1', tipo: 'midia.copia.conferir', status: 'falhou', tentativas: 2, erro: 'exclusao_nao_confirmada',
+      payload: { arquivoId: 'anexo-sintetico', bucket: 'bucket-sintetico', chaveObjeto: CHAVE }, reivindicadoEm: new Date(), criadoEm: new Date()
+    });
+
+    it('listas e reprocesso devolvem só os campos operacionais, sem payload, bucket ou chave', async () => {
+      const { servico, repositorios } = criarServico();
+      repositorios.outbox.find.mockResolvedValue([eventoDeCopia()]);
+      repositorios.outbox.findAndCount.mockResolvedValue([[eventoDeCopia()], 1]);
+      repositorios.outbox.findOne.mockResolvedValue(eventoDeCopia());
+      const itens = [
+        ...(await servico.listarFalhasOutbox('tenant-1')),
+        ...(await servico.listarFalhasOutboxPaginado('tenant-1')).itens,
+        await servico.reprocessarOutbox('tenant-1', 'evento-1')
+      ];
+      expect(itens).toHaveLength(3);
+      for (const item of itens) {
+        expect(Object.keys(item).sort()).toEqual(['criadoEm', 'erro', 'id', 'mensagemId', 'processadoEm', 'status', 'tentativas', 'tipo']);
+        expect(JSON.stringify(item)).not.toMatch(/sintetico|confirmados/);
+      }
+    });
+
+    it('conferência aguardando o prazo não vira alerta de outbox parado', async () => {
+      const { servico, repositorios } = criarServico();
+      await servico.listarAlertasOperacionais('tenant-1');
+      expect(repositorios.outbox.count).toHaveBeenCalledWith({
+        where: expect.objectContaining({ status: 'processando', tipo: Not('midia.copia.conferir') })
+      });
+    });
+
+    it('a lista preserva o id da mensagem dos demais eventos', async () => {
+      const { servico } = criarServico();
+      const [item] = await servico.listarFalhasOutbox('tenant-1');
+      expect(item).toMatchObject({ id: 'evento-1', mensagemId: expect.any(String) });
+    });
+
+    it.each(['outbox', 'central'])('reprocessar pela %s devolve à conferência e nunca a pendente, que liberaria a publicação', async (origem) => {
+      const { servico, repositorios } = criarServico();
+      repositorios.outbox.findOne.mockResolvedValue(eventoDeCopia());
+      if (origem === 'outbox') await servico.reprocessarOutbox('tenant-1', 'evento-1');
+      else await servico.reprocessarFalhaComunicacao('tenant-1', 'outbox:evento-1');
+      expect(repositorios.outbox.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'evento-1', status: 'processando', reivindicadoEm: null }));
+    });
   });
 
   it('deve rejeitar reprocessamento de evento inexistente', async () => {

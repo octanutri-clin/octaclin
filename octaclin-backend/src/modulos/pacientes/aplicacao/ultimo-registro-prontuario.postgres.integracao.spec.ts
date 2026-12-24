@@ -7,6 +7,7 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { ServicoAgenda } from '../../agenda/aplicacao/servico-agenda';
+import { ServicoFinanceiroAgenda } from '../../agenda/aplicacao/servico-financeiro-agenda';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { ExecucaoRegraOrm } from '../../automacoes/infraestrutura/execucao-regra.orm';
 import { RegraAutomacaoOrm } from '../../automacoes/infraestrutura/regra-automacao.orm';
@@ -45,7 +46,7 @@ import { EvolucaoFotograficaOrm } from '../infraestrutura/evolucao-fotografica.o
 import { GestacaoPacienteOrm } from '../infraestrutura/gestacao-paciente.orm';
 import { PacienteOrm } from '../infraestrutura/paciente.orm';
 import { ReferenciaGestacaoOrm } from '../infraestrutura/referencia-gestacao.orm';
-import { obterDataUltimoRegistroProntuario } from './ultimo-registro-prontuario';
+import { LIMITE_CONCLUSAO_SEM_DATA, obterDataUltimoRegistroProntuario } from './ultimo-registro-prontuario';
 
 /**
  * CV-03 D1: cada família do prontuário, sozinha, precisa segurar a ficha. As tabelas vêm das entidades, sem as
@@ -62,13 +63,18 @@ const ENTIDADES = [
 ];
 const ANTIGA = '2001-03-10T12:00:00.000Z';
 const RECENTE = '2026-03-10T00:00:00.000Z';
+const comDesfecho = (...registradoEm: unknown[]) => JSON.stringify({
+  historico: registradoEm.map((data) => ({ acao: 'desfecho_registrado', status: 'concluida', registradoEm: data }))
+});
+/** Conclusão datada e antiga: isola as demais datas da consulta. */
+const DESFECHO_ANTIGO = comDesfecho(ANTIGA);
 
 /** Tabela, coluna que carrega a data recente e colunas extras. As demais datas da linha ficam antigas. */
 const FONTES: Array<[tabela: string, coluna: string, extras?: Record<string, string>]> = [
   ['evolucoes_clinicas', 'criado_em'],
   ['avaliacoes_antropometricas', 'avaliada_em'],
   ['documentos_emitidos', 'emitido_em'],
-  ['agenda_consultas', 'inicio_em', { status: 'concluida' }],
+  ['agenda_consultas', 'inicio_em', { status: 'concluida', payload: DESFECHO_ANTIGO }],
   ['coletas_exames_laboratoriais', 'coletada_em'],
   ['evolucoes_fotograficas', 'capturada_em'],
   ['condutas_terapeuticas', 'criado_em'],
@@ -182,7 +188,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     ['solicitacoes_restricoes_pacientes', { estado: 'cancelada', atualizado_em: RECENTE }],
     ['logs_diario_rapido', { registrado_em: ANTIGA, revisado_em: RECENTE }],
     ['agenda_consultas', { status: 'concluida', inicio_em: ANTIGA, atualizado_em: RECENTE,
-      payload: JSON.stringify({ historico: [{ acao: 'desfecho_registrado', status: 'concluida', registradoEm: ANTIGA }] }) }]
+      payload: DESFECHO_ANTIGO }]
   ])('mudança administrativa em %s não reinicia o prazo (política v1)', async (tabela, campos) => {
     await inserir(tabela, { paciente_id: pacienteId, ...campos });
     await expect(ultimo()).resolves.toEqual(new Date(ANTIGA));
@@ -191,7 +197,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
   it.each([
     ['avaliacoes_antropometricas', 'avaliada_em', {}],
     ['documentos_emitidos', 'emitido_em', {}],
-    ['agenda_consultas', 'inicio_em', { status: 'concluida' }],
+    ['agenda_consultas', 'inicio_em', { status: 'concluida', payload: DESFECHO_ANTIGO }],
     ['coletas_exames_laboratoriais', 'coletada_em', {}],
     ['evolucoes_fotograficas', 'capturada_em', {}]
   ])('%s antigo lançado agora segura a ficha pela data do lançamento', async (tabela, coluna, extras) => {
@@ -263,12 +269,48 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect((await ultimo())?.getTime()).toBeGreaterThanOrEqual(antes);
   });
 
-  it('R4-744-03: consulta concluída legada, sem desfecho datado, conta pela última alteração', async () => {
-    for (const payload of ['{}', '{"historico":"invalido"}', '{"historico":[{"acao":"desfecho_registrado","status":"concluida","registradoEm":"ontem"}]}']) {
-      pacienteId = randomUUID();
-      await inserir('agenda_consultas', { paciente_id: pacienteId, status: 'concluida', inicio_em: ANTIGA, payload, atualizado_em: RECENTE });
-      await expect(ultimo()).resolves.toEqual(recente());
-    }
+  it.each([
+    ['sem histórico', '{}'],
+    ['histórico inválido', '{"historico":"invalido"}'],
+    ['data sem formato', comDesfecho('ontem')],
+    ['data nula ou de outro tipo', comDesfecho(null, 5, { a: 1 })],
+    ['30 de fevereiro', comDesfecho('2026-02-30T10:00:00.000Z')],
+    ['29 de fevereiro em ano comum', comDesfecho('2100-02-29T10:00:00.000Z')],
+    ['31 de abril', comDesfecho('2026-04-31T10:00:00.000Z')],
+    ['mês 13', comDesfecho('2026-13-01T10:00:00.000Z')],
+    ['dia zero', comDesfecho('2026-01-00T10:00:00.000Z')],
+    ['hora 25', comDesfecho('2026-01-01T25:00:00.000Z')],
+    ['minuto 60', comDesfecho('2026-01-01T10:60:00.000Z')],
+    ['ano zero', comDesfecho('0000-01-01T10:00:00.000Z')]
+  ])('R4-744-04/05: consulta concluída sem desfecho datado válido (%s) usa o limite fixo do legado', async (_nome, payload) => {
+    await inserir('agenda_consultas', { paciente_id: pacienteId, status: 'concluida', inicio_em: ANTIGA, payload });
+    await expect(ultimo()).resolves.toEqual(LIMITE_CONCLUSAO_SEM_DATA);
+  });
+
+  it('R4-744-05: desfecho inválido não esconde o válido, inclusive em 29 de fevereiro de ano bissexto', async () => {
+    await inserir('agenda_consultas', { paciente_id: pacienteId, status: 'concluida', inicio_em: ANTIGA,
+      payload: comDesfecho('2026-02-30T10:00:00.000Z', '2024-02-29T10:00:00.000Z', ANTIGA) });
+    await expect(ultimo()).resolves.toEqual(new Date('2024-02-29T10:00:00.000Z'));
+  });
+
+  it('R4-744-04: registrar pagamento em consulta legada não muda o prazo', async () => {
+    const { usuarioId, profissionalId } = await criarFichaComProfissional();
+    const consulta = await inserir('agenda_consultas', { paciente_id: pacienteId, profissional_id: profissionalId, status: 'concluida',
+      titulo: 'Consulta sintética', inicio_em: ANTIGA, fim_em: ANTIGA, payload: '{}' });
+    const antes = await ultimo();
+    const agenda = new ServicoAgenda(executor, criptografia, {} as never, {} as never, {} as never, {} as never);
+    await new ServicoFinanceiroAgenda(executor, criptografia, agenda).registrarPagamento(tenantId, consulta,
+      { statusPagamento: 'pago', valorCentavos: 100, formaPagamento: 'pix' } as never, profissional(usuarioId));
+    const [gravada] = await fonte.query('select status_pagamento, atualizado_em from agenda_consultas where id = $1', [consulta]);
+    expect(gravada.status_pagamento).toBe('pago');
+    expect(gravada.atualizado_em.getTime()).toBeGreaterThan(LIMITE_CONCLUSAO_SEM_DATA.getTime());
+    await expect(ultimo()).resolves.toEqual(antes);
+  });
+
+  it('R4-744-04: revisão humana do rascunho conta pela data em que a nutricionista revisou', async () => {
+    const plano = await inserir('planos_alimentares', { paciente_id: pacienteId });
+    await inserir('plano_alimentar_versoes', { plano_id: plano, revisada_em: RECENTE });
+    await expect(ultimo()).resolves.toEqual(recente());
   });
 
   it('R4-744-02: a eliminação que chega durante a conclusão do formulário espera e enxerga a resposta', async () => {

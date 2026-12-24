@@ -291,4 +291,62 @@ describe('ServicoArmazenamentoObjetos - operacoes reais contra S3 (fake em memor
       await expect(servico.excluirObjetoVerificado('bucket-teste', 'confirmados/x')).rejects.toThrow();
     });
   });
+
+  describe('excluirTodasAsVersoes (R4-742-10)', () => {
+    /** Bucket com versionamento, como o Backblaze: DELETE sem versão só acrescenta um marcador. */
+    function criarBucketVersionado(tamanhoPagina = 2) {
+      let sequencia = 0;
+      const versoes: Array<{ Key: string; VersionId: string; marcador: boolean }> = [];
+      const gravar = (Key: string, marcador = false) => versoes.unshift({ Key, VersionId: `v${++sequencia}`, marcador });
+      const send = jest.fn(async (comando: { constructor: { name: string }; input: Record<string, string | undefined> }) => {
+        const { Key, VersionId, Prefix } = comando.input;
+        if (comando.constructor.name === 'ListObjectVersionsCommand') {
+          const achadas = versoes.filter((versao) => versao.Key.startsWith(Prefix!)).sort((a, b) => a.Key.localeCompare(b.Key));
+          const pagina = achadas.slice(0, tamanhoPagina);
+          return { IsTruncated: achadas.length > pagina.length, Versions: pagina.filter((v) => !v.marcador), DeleteMarkers: pagina.filter((v) => v.marcador) };
+        }
+        if (comando.constructor.name === 'DeleteObjectCommand') {
+          if (!VersionId) gravar(Key!, true);
+          else versoes.splice(versoes.findIndex((versao) => versao.VersionId === VersionId), 1);
+          return {};
+        }
+        throw new Error(`Comando S3 nao suportado: ${comando.constructor.name}`);
+      });
+      return { versoes, gravar, send };
+    }
+
+    it('apaga conteúdo anterior e marcadores da chave, página a página, sem tocar outra chave', async () => {
+      const versionado = criarBucketVersionado();
+      for (const marcador of [false, false, true, false, true]) versionado.gravar('confirmados/x/1', marcador);
+      versionado.gravar('confirmados/x/10');
+      enviar.mockImplementation(versionado.send as never);
+      await new ServicoArmazenamentoObjetos().excluirTodasAsVersoes('bucket-teste', 'confirmados/x/1');
+      expect(versionado.versoes.map((versao) => versao.Key)).toEqual(['confirmados/x/10']);
+    });
+
+    it('chave sem nenhuma versão conclui sem criar marcador', async () => {
+      const versionado = criarBucketVersionado();
+      enviar.mockImplementation(versionado.send as never);
+      await new ServicoArmazenamentoObjetos().excluirTodasAsVersoes('bucket-teste', 'confirmados/x/1');
+      expect(versionado.versoes).toEqual([]);
+    });
+
+    it.each(['ListObjectVersionsCommand', 'DeleteObjectCommand'])('falha em %s não é tratada como remoção', async (comando) => {
+      const versionado = criarBucketVersionado();
+      versionado.gravar('confirmados/x/1');
+      enviar.mockImplementation((async (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === comando) throw criarErroAwsSimulado('AccessDenied', 403);
+        return versionado.send(cmd as never);
+      }) as never);
+      await expect(new ServicoArmazenamentoObjetos().excluirTodasAsVersoes('bucket-teste', 'confirmados/x/1')).rejects.toThrow('AccessDenied');
+    });
+
+    it('provedor que aceita o DELETE e mantém a versão não é dado como removido', async () => {
+      const versionado = criarBucketVersionado();
+      versionado.gravar('confirmados/x/1');
+      enviar.mockImplementation((async (cmd: { constructor: { name: string } }) =>
+        cmd.constructor.name === 'DeleteObjectCommand' ? {} : versionado.send(cmd as never)) as never);
+      await expect(new ServicoArmazenamentoObjetos().excluirTodasAsVersoes('bucket-teste', 'confirmados/x/1')).rejects.toThrow('nao pode ser confirmada');
+    });
+  });
 });
