@@ -1,6 +1,44 @@
 # OctaClin - Status atual do projeto
 
-**FOOD06 — vigente (2026-12-06): M12 cenários e lacunas.**
+**FOOD06 — vigente (2026-12-22): ciclo de vida e eliminação da ficha.**
+
+Observado em `main` e nas PRs em 2026-12-22. Merge não prova deploy nem estado de produção.
+
+- **Restrições clínicas e M12:** código integrado, inclusive a tela da alternativa composta (#648) e as lacunas L1 a L5 da
+  reauditoria. A flag `restricoes.clinicas` continua desligada e a ativação segue bloqueada por ATV-1..9.
+- **Regra do ciclo de vida:** ficha em `DELETION_PENDING` recusa novas escritas (409) e mantém leitura; ficha `DELETED` responde
+  como registro inexistente. Hoje nenhum fluxo põe a ficha em `DELETION_PENDING`.
+
+| Frente | Em `main` | Em PR aberta |
+| --- | --- | --- |
+| CV-01 eliminação grava nulo e limpa resíduos | #680, #681 | Conta do portal desativada na eliminação: #717 |
+| CV-02 módulos síncronos | CV-02a (#684); lotes 1 a 3 (#688, #691, #711, #735) | Lote 4, portal e formulário público: #742 |
+| CV-03 retenção | Matriz (#715) | Política v1 (#722), gate da matriz (#723), backups em até 30 dias (#724), prazo de 20 anos sobre todo o prontuário (D1, #744) |
+| CV-04 entregas assíncronas | Plano (#715) | Fatia 1 (#718) e fatia 2 (#741) |
+
+- **Revisão independente:** #717, #718 e #724 têm parecer favorável; depois dele só receberam `main`. Pendente na #741, na #742, na #744 e na #745.
+- **Migrations fora de banda** (quem aplica é o proprietário, com role owner):
+  - 1087 a 1089: aplicadas em staging e produção ([registro](tasks/registro-migracoes-1087-1089.md)).
+  - 1083 a 1086: ver o [plano por ambiente](tasks/food06-atv8-plano-por-ambiente.md). A #744 exige a 1083 aplicada antes do deploy.
+  - 1090 (agenda, #709): sem registro de aplicação no repositório. Precisa estar aplicada antes do deploy desse código.
+  - 1091 (#717) e 1092 (#718): ainda em PR. Cada uma é aplicada antes do merge da sua PR.
+- **Backups:** a regra de 30 dias no bucket ainda não foi aplicada. Depende do merge da #724.
+- **Mobile:** segue NO-GO para distribuição.
+- **Próximo:** merge das PRs revisadas, nesta ordem: #720, #722, #723, #724, #717, #718. Em paralelo, revisão da
+  #741, da #742, da #744 e da #745 (empilhada na #742: a conversa do portal segue o responsável atual da ficha).
+- **Decisões do proprietário (2026-12-22):** encerrar conversa de ficha em eliminação continua bloqueado; registro antigo
+  lançado hoje conta pela data do lançamento no prazo de 20 anos (#744).
+
+Referências: [critérios](tasks/food06-pendencias-por-criterio.md), [ciclo de vida por módulo](tasks/food06-cv-02b-ciclo-vida-modulos.md),
+[retenção](tasks/food06-cv-03-matriz-retencao.md), [entregas assíncronas](tasks/food06-cv-04-entregas-assincronas.md).
+
+Fases canônicas (conferidas por `scripts/validar-fase-atual.ps1`):
+
+- Fase 320 concluida: NO-GO para ingestão/uso da TBCA; catálogo TACO/USDA/IBGE.
+- Fase 321 em andamento: frente FOOD06 descrita acima (ciclo de vida e eliminação
+  da ficha).
+
+**FOOD06 — histórico (2026-12-06): M12 cenários e lacunas.**
 
 - **Restrições clínicas:** P1 a P4 integradas atrás da flag `restricoes.clinicas`, que está desligada. Inclui o painel no
   editor e a conferência humana obrigatória ao publicar (#636, #640, #641, #644). O sistema não compara alimentos com restrições
@@ -12,12 +50,6 @@
 - **Ativação:** bloqueada por ATV-1..9. Sem migration, deploy ou ativação.
 
 Referências: [critérios](tasks/food06-pendencias-por-criterio.md).
-
-Fases canônicas (conferidas por `scripts/validar-fase-atual.ps1`):
-
-- Fase 320 concluida: NO-GO para ingestão/uso da TBCA; catálogo TACO/USDA/IBGE.
-- Fase 321 em andamento: frente FOOD06 descrita acima (restrições, M12 e ciclo de
-  vida da ficha).
 
 **FOOD06 — histórico: seleção M11 integrada à prévia M04, PR #455 Draft.**
 Consulta preenche proposta em gramas, sem alterar plano antes da confirmação.

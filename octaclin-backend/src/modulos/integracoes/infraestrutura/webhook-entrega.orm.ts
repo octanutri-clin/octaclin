@@ -21,7 +21,11 @@ export class WebhookEntregaOrm {
   recursoTipo: string;
 
   @Column({ name: 'recurso_id', type: 'uuid', nullable: true })
-  recursoId?: string;
+  recursoId?: string | null;
+
+  /** Derivado protegido para unicidade interna. Ausente das projeções, dos logs e dos envios. */
+  @Column({ name: 'chave_dedup_descarte', type: 'bytea', nullable: true, select: false })
+  chaveDedupDescarte?: Buffer;
 
   @Column({ type: 'jsonb' })
   payload: Record<string, unknown>;
@@ -36,13 +40,13 @@ export class WebhookEntregaOrm {
   proximaTentativaEm: Date;
 
   @Column({ name: 'ultimo_status_http', type: 'integer', nullable: true })
-  ultimoStatusHttp?: number;
+  ultimoStatusHttp?: number | null;
 
   @Column({ name: 'ultimo_erro', type: 'varchar', length: 500, nullable: true })
-  ultimoErro?: string;
+  ultimoErro?: string | null;
 
   @Column({ name: 'entregue_em', type: 'timestamptz', nullable: true })
-  entregueEm?: Date;
+  entregueEm?: Date | null;
 
   @CreateDateColumn({ name: 'criado_em', type: 'timestamptz' })
   criadoEm: Date;

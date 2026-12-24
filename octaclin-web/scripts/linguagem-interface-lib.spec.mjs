@@ -72,3 +72,12 @@ test('corrige alternativas de atributos visiveis sem tocar a condicao', () => {
   assert.match(corrigido, /visao === 'semana'/);
   assert.match(corrigido, /'Próxima semana' : 'Próximo período'/);
 });
+
+test('acentua parametro e parametros em rotulos visiveis', () => {
+  const codigo = `export const Tela = () => <label htmlFor="template-parametros">Parametros do corpo</label>`;
+  assert.equal(auditarCodigoInterface(codigo, 'teste.tsx').length, 1);
+  const corrigido = corrigirCodigoInterface(codigo, 'teste.tsx');
+  assert.match(corrigido, />Parâmetros do corpo</);
+  assert.match(corrigido, /htmlFor="template-parametros"/);
+  assert.match(corrigirCodigoInterface(`setErro('Parametro ausente')`, 'teste.tsx'), /'Parâmetro ausente'/);
+});
