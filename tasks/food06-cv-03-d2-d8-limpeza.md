@@ -42,7 +42,7 @@ antes de gravar e recusam `DELETION_PENDING` (409) e `DELETED` (404):
 - IA (análise, reconhecimento e revisões), conferida de novo depois da chamada externa.
 
 Robôs (automação, lembretes, recálculo diário) ignoram a ficha indisponível. Ação protetiva e recebimento continuam: revogar convite
-funciona em `DELETION_PENDING`, e mensagem recebida de ficha `DELETED` entra como contato desconhecido.
+funciona em `DELETION_PENDING`, e mensagem recebida de ficha em eliminação ou `DELETED` entra como contato desconhecido (regra da `main`, #718).
 
 Quem altera uma mensagem já existente (envio, recibo do WhatsApp, reprocessamento) passa a travar a linha ao ler.
 
