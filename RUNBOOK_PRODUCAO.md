@@ -1020,6 +1020,10 @@ ransomware, usar tambem `RUNBOOK_RECUPERACAO_RANSOMWARE.md`. Retencao
 versionada nao deve ser descrita como WORM enquanto o gate de Object Lock
 COMPLIANCE permanecer `nao_comprovada`.
 
+O prazo que cada provedor guarda os dados, e o que ainda esta fora da politica,
+ficam em `docs/governance/RETENCAO_POR_PROVEDOR.md`. Copia criada antes de uma
+migration (snapshot ou branch) nao expira sozinha: defina a data para apagar.
+
 Antes de go-live e antes de migrations sensiveis:
 
 1. Gerar backup com `powershell -ExecutionPolicy Bypass -File .\validar-backup-restore.ps1`.
