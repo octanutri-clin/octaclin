@@ -16,7 +16,7 @@ export interface TabelaExportada {
   /** Coluna que aponta a linha-mãe. Padrão: `paciente_id`. */
   ligacao?: string;
   ordem?: string;
-  /** Só com a mesma autorização da leitura na tela (`autorizarRestricaoClinica`). Sem ela, a cópia avisa que não levou. */
+  /** Administrador, ou profissional com a autorização da tela (`autorizarRestricaoClinica`). Sem ela, a cópia avisa que não levou. */
   exigeAutorizacaoRestricoes?: true;
   filhas?: Record<string, TabelaExportada>;
 }

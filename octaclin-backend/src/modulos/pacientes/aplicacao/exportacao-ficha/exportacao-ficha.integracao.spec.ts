@@ -178,7 +178,7 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
     else await expect(servico.exportar(como(a), p, {})).rejects.toMatchObject({ status: 404 });
   });
 
-  it('restrições seguem a regra da tela: sem a autorização própria, a cópia avisa e não leva', async () => {
+  it('restrições do profissional seguem a regra da tela: sem a autorização própria, a cópia avisa e não leva', async () => {
     const semAutorizacao = { ...a, ...(await criarProfissional(a.tenantId, 'Sem autorização')) };
     const inserirRestricao = async (c: Clinica, extra: Record<string, unknown> = {}) => {
       const p = await ficha(c, extra);
@@ -188,7 +188,6 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
     const minha = await inserirRestricao(a);
     expect((await exportar(como(a), minha)).dados.secoes.avaliacoesRestricoes).toHaveLength(1);
     for (const [quem, p] of [
-      [como(a, 'SuperAdmin'), minha],
       [como(semAutorizacao), await inserirRestricao(semAutorizacao)],
       // A regra da tela também não alcança ficha arquivada.
       [como(a), await inserirRestricao(a, { status_ciclo_vida: 'ARCHIVED', arquivado_em: new Date() })]
@@ -197,6 +196,18 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
       expect(Object.keys(dados.secoes).filter((k) => /restric|reconfirm/i.test(k))).toEqual([]);
       expect(dados.pendencias).toEqual([expect.stringMatching(/^As restrições alimentares não foram incluídas/)]);
     }
+  });
+
+  // Decisão do proprietário, 2026-12-24: vale só na exportação; a tela continua negando ao administrador.
+  it.each(['ACTIVE', 'ARCHIVED', 'DELETION_PENDING'])('administrador da clínica leva as restrições da ficha %s, com trilha', async (status) => {
+    const p = await ficha(a, status === 'ACTIVE' ? {} : { status_ciclo_vida: status, arquivado_em: new Date() });
+    await inserir('avaliacoes_restricoes_pacientes', { tenant_id: a.tenantId, paciente_id: p, situacao: 'nao_informado', revisao: 1 });
+    const { usuarioId: admin } = await criarProfissional(a.tenantId, 'Administração'); // usuário sem a concessão de restrições
+    const { dados } = await exportar(como(a, 'SuperAdmin', admin), p);
+    expect(dados.secoes.avaliacoesRestricoes).toHaveLength(1);
+    expect(dados.pendencias).toEqual([]);
+    const [trilha] = await owner.query("select metadados from user_action_logs where recurso_id=$1 and acao='pacientes.exportacao_ficha.iniciar'", [p]);
+    expect(trilha.metadados).toMatchObject({ comRestricoes: true });
   });
 
   it('foto de série sai só dentro do prazo de acesso e com a série ativa', async () => {

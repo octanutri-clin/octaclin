@@ -58,7 +58,9 @@ export class ServicoExportacaoFicha {
           select: { id: true }
         });
         if (!existe) throw new NotFoundException('Paciente nao encontrado.');
-        const comRestricoes = await autorizarRestricaoClinica(gerenciador, this.concessoes, usuario, pacienteId, 'leitura')
+        // Decisão do proprietário (2026-12-24): o administrador leva as restrições na exportação, inclusive de ficha arquivada.
+        // O profissional segue a regra da tela.
+        const comRestricoes = usuario.papel === 'SuperAdmin' || await autorizarRestricaoClinica(gerenciador, this.concessoes, usuario, pacienteId, 'leitura')
           .then(() => true, (erro: unknown) => { if (erro instanceof ForbiddenException) return false; throw erro; });
         // Na mesma transação: sem trilha, não há exportação.
         await registrarAuditoriaNaTransacao(gerenciador, {
