@@ -119,8 +119,8 @@ function criarServico(
   const paciente = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' };
   const repositorios: Record<string, any> = {
     outbox: {
-      count: jest.fn(async ({ where }: { where: { status: string } }) => {
-        if ('processadoEm' in where) return 4;
+      count: jest.fn(async ({ where }: { where: { status: string } | unknown[] }) => {
+        if (Array.isArray(where)) return 4;
         if ('criadoEm' in where) {
           if (where.status === 'pendente') return 4;
           if (where.status === 'processando') return 0;
