@@ -15,7 +15,8 @@ O rótulo é informativo: nenhum código decide por ele, e nenhuma tela o mostra
 ## Ordem e rollback
 
 - **Aplicar a 1094 depois do deploy**, fora de banda, com a role owner: o código anterior ainda grava o rótulo antigo.
-  Se ela rodar antes, confira se sobrou algum. O comando é inofensivo se repetido.
+  O runbook de produção traz o passo a passo dessa exceção e a correção, caso ela rode antes
+  (`RUNBOOK_PRODUCAO.md`, "Excecao: a migration 1094 vem depois do deploy").
 - A role precisa enxergar todas as clínicas (`BYPASSRLS`). Sem isso, a migration falha e nada muda.
 - Conferência, com a role owner (o resultado esperado é zero):
 

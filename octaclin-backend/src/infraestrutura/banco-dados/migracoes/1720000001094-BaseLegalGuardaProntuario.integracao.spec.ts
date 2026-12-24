@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
@@ -82,9 +84,20 @@ suite('CV-03 P1 1094: base legal da guarda em PostgreSQL descartável', () => {
       where attrelid='pacientes'::regclass and attname='legal_basis'`)).rows[0].c).toContain(NOVO);
   });
 
+  it('aplicada cedo: a correção do runbook alcança o rótulo que uma instância antiga gravou depois', async () => {
+    const runbook = readFileSync(join(__dirname, '../../../../../RUNBOOK_PRODUCAO.md'), 'utf8');
+    const correcao = /begin; set local row_security = off;\r?\nupdate pacientes[\s\S]+?\r?\ncommit;/.exec(runbook)?.[0];
+    expect(correcao).toBeDefined();
+    await owner.query('update pacientes set legal_basis=$2 where id=$1', [criadas.guardaB, ANTIGO]);
+    const antes = await retrato();
+    await owner.query(correcao!);
+    expect(await retrato()).toEqual(antes.map((l) => ({ ...l, legal_basis: l.legal_basis === ANTIGO ? NOVO : l.legal_basis })));
+    expect(await rotulo('guardaB')).toBe(NOVO);
+  });
+
   it('o rollback devolve o rótulo antigo sem tocar nas outras bases', async () => {
     await aplicar('down');
-    expect([await rotulo('guardaA'), await rotulo('guardaB'), await rotulo('eliminada'), await rotulo('ativa')])
-      .toEqual([ANTIGO, ANTIGO, 'lgpd_art_18_v_eliminacao', null]);
+    expect([await rotulo('guardaA'), await rotulo('guardaB'), await rotulo('nova'), await rotulo('eliminada'), await rotulo('ativa')])
+      .toEqual([ANTIGO, ANTIGO, ANTIGO, 'lgpd_art_18_v_eliminacao', null]);
   });
 });
