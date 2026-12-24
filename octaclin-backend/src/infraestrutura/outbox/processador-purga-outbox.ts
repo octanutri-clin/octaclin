@@ -9,6 +9,11 @@ import { ExecutorTenant } from '../banco-dados/executor-tenant';
 export const DIAS_RETENCAO_OUTBOX_PROCESSADO = 30;
 /** Decisão do proprietário de 2026-12-24: evento que falhou sai 90 dias depois de criado. */
 export const DIAS_RETENCAO_OUTBOX_FALHO = 90;
+/**
+ * O que falhou e não sai por prazo, porque o evento é a única cópia do que falta resolver: o registro de auditoria e a
+ * chave da cópia de anexo que ainda está no armazenamento (R4-754-01; `EVENTO_CONFERIR_COPIA`, da #742).
+ */
+export const TIPOS_FALHOS_SEM_PRAZO = [TIPO_OUTBOX_AUDITORIA, 'midia.copia.conferir'];
 const DIA_MS = 24 * 60 * 60 * 1000;
 const LOTE = 1000;
 const TENANTS_POR_PAGINA = 100;
@@ -22,8 +27,8 @@ export interface ResultadoPurgaOutbox {
 }
 
 /**
- * Sai o `processado` e o `falhou` vencidos; pendente e em processamento ainda são trabalho. A auditoria que falhou fica:
- * é a única cópia daquele registro, que tem prazo próprio. Evento apagado não reabre efeito: o gatilho repetido só entra
+ * Sai o `processado` e o `falhou` vencidos; pendente e em processamento ainda são trabalho. `TIPOS_FALHOS_SEM_PRAZO`
+ * ficam. Evento apagado não reabre efeito: o gatilho repetido só entra
  * na fila com execução nova (`dispararParaRegra`), e os avisos são barrados por `mensagens_notificacao.chave_idempotencia`.
  *
  * Toda clínica entra, inclusive suspensa. `skip locked` permite duas instâncias na mesma rodada; o que sobrar sai no
@@ -79,9 +84,9 @@ export class ProcessadorPurgaOutbox {
                select id from outbox_eventos
                where tenant_id = $1 and (
                  (status = 'processado' and coalesce(processado_em, criado_em) <= $2)
-                 or (status = 'falhou' and criado_em <= $4 and tipo <> $5))
+                 or (status = 'falhou' and criado_em <= $4 and tipo <> all($5)))
                order by criado_em limit $3 for update skip locked)`,
-            [tenantId, corteProcessado, LOTE, corteFalho, TIPO_OUTBOX_AUDITORIA]
+            [tenantId, corteProcessado, LOTE, corteFalho, TIPOS_FALHOS_SEM_PRAZO]
           );
           return total;
         });

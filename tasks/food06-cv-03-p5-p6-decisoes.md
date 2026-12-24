@@ -34,7 +34,7 @@ Os itens marcados com ⚖️ têm efeito legal: podem ser desenvolvidos, mas a *
 
 | # | Decisão | Situação |
 | --- | --- | --- |
-| 12 | Evento da fila que falhou sai depois de 90 dias. | Feito em `tasks/food06-cv-03-d9-purga-outbox.md`. A auditoria que falhou ficou de fora: ela tem prazo próprio e o evento é a única cópia. |
+| 12 | Evento da fila que falhou sai depois de 90 dias. | Feito em `tasks/food06-cv-03-d9-purga-outbox.md`. A auditoria que falhou ficou de fora: ela tem prazo próprio e o evento é a única cópia. A conferência de cópia de anexo que falhou também: só o evento guarda a chave do arquivo que falta apagar. |
 | 13 | Pedidos feitos à IA (`comandos_ia318`) saem na eliminação da ficha. A origem da evolução (`proveniencias_ia318`) segue o prontuário. | PR própria |
 | 14 | E-mails em "Enviados" do Gmail saem depois de 30 dias. | Ação do proprietário, com passo a passo |
 | 15 | Versão antiga de anexo excluído fica 30 dias na Backblaze e depois sai. | Ação do proprietário, com passo a passo |

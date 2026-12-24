@@ -2,14 +2,14 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Between, EntityManager, FindOptionsWhere, In, IsNull, LessThanOrEqual, MoreThanOrEqual, Not } from 'typeorm';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
-import { obterTotalFalhasAuditoria, TIPO_OUTBOX_AUDITORIA } from '../../../infraestrutura/auditoria/servico-auditoria';
+import { obterTotalFalhasAuditoria } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
 import { obterTotalNegativasAutorizacao } from '../../auth/apresentacao/auditoria-autorizacao';
 import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
 import { cifrarDetalhesSolicitacaoLgpd, lerDetalhesSolicitacaoLgpd } from '../../../infraestrutura/lgpd/detalhes-solicitacao-lgpd';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
-import { DIAS_RETENCAO_OUTBOX_FALHO, DIAS_RETENCAO_OUTBOX_PROCESSADO } from '../../../infraestrutura/outbox/processador-purga-outbox';
+import { DIAS_RETENCAO_OUTBOX_FALHO, DIAS_RETENCAO_OUTBOX_PROCESSADO, TIPOS_FALHOS_SEM_PRAZO } from '../../../infraestrutura/outbox/processador-purga-outbox';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import {
   lerConsultaSemGravar,
@@ -433,7 +433,8 @@ export class ServicoOperacoes {
   async reprocessarOutbox(tenantId: string, eventoId: string): Promise<OutboxEventoOrm> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(OutboxEventoOrm);
-      const evento = await repositorio.findOne({ where: { id: eventoId, tenantId, status: 'falhou' } });
+      // R4-754-02: sob trava, a purga pula esta linha; se ela apagou antes, a releitura não acha nada e responde 404.
+      const evento = await repositorio.findOne({ where: { id: eventoId, tenantId, status: 'falhou' }, lock: { mode: 'pessimistic_write' } });
       if (!evento) throw new NotFoundException('Evento de outbox falho nao encontrado.');
 
       evento.status = 'pendente';
@@ -1491,7 +1492,7 @@ export class ServicoOperacoes {
         diasRetencao: DIAS_RETENCAO_OUTBOX_FALHO,
         acao: 'excluir',
         baseLegal: 'Minimizacao operacional',
-        descricao: 'Eventos que falharam sao apagados todo dia, 90 dias depois de criados. Registro de auditoria que falhou fica.'
+        descricao: 'Eventos que falharam sao apagados todo dia, 90 dias depois de criados. Registro de auditoria e conferencia de copia de anexo que falharam ficam.'
       },
       {
         id: 'sincronizacao_mobile',
@@ -1642,7 +1643,7 @@ export class ServicoOperacoes {
 
     if (politicaId === 'outbox_falho') {
       return gerenciador.getRepository(OutboxEventoOrm).count({
-        where: { tenantId, status: 'falhou', tipo: Not(TIPO_OUTBOX_AUDITORIA), criadoEm: LessThanOrEqual(corteEm) }
+        where: { tenantId, status: 'falhou', tipo: Not(In(TIPOS_FALHOS_SEM_PRAZO)), criadoEm: LessThanOrEqual(corteEm) }
       });
     }
 
