@@ -60,6 +60,7 @@ recomendação jurídica.
 | `condutas_terapeuticas` (e versões), `planos_alimentares` (e versões), `registros_analises_factuais` | mantém | Estes registros fazem parte do prontuário para efeito de guarda? Se sim, deveriam entrar em `obterDataUltimoRegistroClinico`. Hoje um plano recente não impede a eliminação |
 | `restricoes_pacientes`, `restricoes_pacientes_revisoes`, `avaliacoes_restricoes_pacientes`, `avaliacoes_restricoes_revisoes`, `solicitacoes_restricoes_pacientes`, `reconfirmacoes_restricoes` | mantém | Idem. Há matriz própria em `docs/governance/MATRIZ_TRATAMENTO_LGPD_RESTRICOES.md`: alinhar as duas |
 | `gestacoes_pacientes`, `referencias_gestacao`, `consentimentos_gestacao` | mantém | Idem, com dado sensível de gestação |
+| `consentimentos_evolucao_fotografica` | mantém | Prova do consentimento para as fotos clínicas. Segue a guarda das `evolucoes_fotograficas` (prontuário) ou tem prazo próprio? Incluída em 2026-12-17 pelo gate da D15 |
 | `pacientes_perfis` (perfil cadastral) | mantém | Cadastro ou prontuário? Sem guarda própria, é candidato natural a apagar junto com a ficha |
 | `respostas_checkin`, `envios_questionario`, `agendamentos_questionario` | mantém | Respostas de questionário clínico são prontuário? |
 | `prioridades_acompanhamento_paciente`, `prioridades_acompanhamento_historico`, `acompanhamento_tarefas` | mantém | Dado derivado e operacional: manter tem finalidade depois do `DELETED`? |
@@ -179,7 +180,7 @@ Nenhuma das diferenças abaixo foi corrigida nesta PR. Cada uma vira PR própria
 | P4 | Auditoria append-only por 5 anos; logs de acesso por 6 meses | Append-only já existe (migration `1720000001038`). Não há expiração nem separação entre auditoria geral e log de acesso | Purga exige caminho privilegiado fora do runtime |
 | P5 | Prontuário elegível após 20 anos, eliminação autorizada pelo controlador, exportação prévia e legal hold | `DELETED` só pseudonimiza a ficha e apaga as conversas do portal; as famílias clínicas ficam (matriz acima). Não há legal hold nem exportação antes da eliminação | Fluxo novo (R4) |
 | P6 | Agenda: 12 meses. Financeiro: 6 anos, só com campos mínimos | Não existe expiração de agenda nem de financeiro | Fluxo novo (R4) |
-| P7 | O runbook documenta a retenção configurada em cada provedor | Não há essa tabela por provedor | Documento operacional, com evidência de cada provedor |
+| P7 | O runbook documenta a retenção configurada em cada provedor | `docs/governance/RETENCAO_POR_PROVEDOR.md` | Documentado; as lacunas e o que falta confirmar estão lá |
 | P8 | Exclusão da conta separada da eliminação do prontuário | PR #717 (desativa a conta na eliminação e na retenção) aguarda revisão independente | Coerente com a política |
 
 As escolhas de P5 e P6, de 2026-12-24, estão em `tasks/food06-cv-03-p5-p6-decisoes.md`.
@@ -193,10 +194,12 @@ As escolhas de P5 e P6, de 2026-12-24, estão em `tasks/food06-cv-03-p5-p6-decis
 
 ## Como este inventário foi feito
 
-- As tabelas com `paciente_id` vêm dos arquivos `*.orm.ts` do backend que declaram `pacienteId` (53 entidades em
+- As tabelas com `paciente_id` vêm dos arquivos `*.orm.ts` do backend que declaram a coluna (53 entidades em
   `origin/main` na data acima), mais tabelas e locais sem a coluna (`outbox_eventos`, `user_action_logs`, storage,
   Google, provedores).
 - A coluna "Hoje" foi lida em `solicitarEliminacaoDadosLgpd` e na migration `1720000001058-CriarRespostaPortalPaciente`
   (cascata das mensagens do portal).
-- Uma tabela nova com `paciente_id` precisa entrar nesta matriz. Isso ainda não é verificado por gate. Um gate desse
-  tipo seria um controle proporcional para depois.
+- Uma tabela nova com `paciente_id` precisa entrar nesta matriz. O gate `pnpm test:matriz-retencao`
+  (`scripts/validar-matriz-retencao.mjs`, decisão D15) reprova o CI quando uma entidade TypeORM com a coluna
+  `paciente_id` não está citada aqui entre crases. Na primeira execução ele achou `consentimentos_evolucao_fotografica`,
+  que faltava. Limite: tabela criada só por migration, sem entidade, não é vista.
