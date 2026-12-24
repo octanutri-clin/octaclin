@@ -23,6 +23,15 @@ const EVENTO_FOLLOWUP = 'agenda.consulta.followup';
 const VALIDADE_REIVINDICACAO_MS = 5 * 60_000;
 const SQL_OCORRENCIA_DE_FICHA_ACEITA = `exists (select 1 from agenda_consultas consulta_ficha where consulta_ficha.tenant_id = :tenantId and consulta_ficha.id = ocorrencia.consulta_id and ${sqlFichaAceitaEscrita('consulta_ficha.paciente_id')})`;
 
+/**
+ * R4-741-07: identidade da reivindicação. O timeout da rodada não cancela a tarefa, então um worker lento pode voltar
+ * depois que a ocorrência foi encerrada ou reivindicada de novo. Toda leitura e transição dele exige o instante que ele
+ * mesmo gravou; sem isso, nada é alterado.
+ */
+function posseDaOcorrencia(tenantId: string, id: string, reivindicadoEm: Date) {
+  return { id, tenantId, status: 'processando' as const, reivindicadoEm };
+}
+
 @Injectable()
 export class ProcessadorFollowupsAgenda {
   private readonly logger = new Logger(ProcessadorFollowupsAgenda.name);
@@ -108,10 +117,10 @@ export class ProcessadorFollowupsAgenda {
       } catch {
         await this.executorTenant.executar(tenantId, async (gerenciador) => {
           const repo = gerenciador.getRepository(OcorrenciaFollowupAgendaOrm);
-          const item = await repo.findOne({ where: { tenantId, id, status: 'processando' } });
+          const item = await repo.findOne({ where: posseDaOcorrencia(tenantId, id, agora) });
           if (item) {
             const tentativas = (item.tentativas ?? 0) + 1;
-            await repo.update({ tenantId, id }, {
+            await repo.update(posseDaOcorrencia(tenantId, id, agora), {
               status: tentativas >= 5 ? 'falhou' : 'pendente',
               tentativas, motivo: 'falha_tecnica', disponivelEm: new Date(agora.getTime() + 5 * 60000)
             });
@@ -123,13 +132,14 @@ export class ProcessadorFollowupsAgenda {
   }
 
   private async processarOcorrencia(tenantId: string, id: string, agora: Date): Promise<void> {
+    const posse = posseDaOcorrencia(tenantId, id, agora);
     const contexto = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repo = gerenciador.getRepository(OcorrenciaFollowupAgendaOrm);
-      const item = await repo.findOne({ where: { id, tenantId, status: 'processando' } });
+      const item = await repo.findOne({ where: posse });
       if (!item) return undefined;
       const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: item.consultaId, tenantId } });
       const suprimir = async (motivo: string) => {
-        await repo.update({ id, tenantId }, { status: 'suprimida', motivo });
+        await repo.update(posse, { status: 'suprimida', motivo });
         return undefined;
       };
       if (!consulta || !['agendada', 'reagendada'].includes(consulta.status) || consulta.inicioEm <= agora || consulta.inicioEm.getTime() !== item.inicioConsultaEm.getTime()) return suprimir('consulta_alterada');
@@ -151,7 +161,7 @@ export class ProcessadorFollowupsAgenda {
       if (!dentroHorarioPermitido(agora, preferencias.horarioPermitido)) {
         const proximo = proximaJanelaPermitida(agora, consulta.inicioEm, preferencias.horarioPermitido);
         if (!proximo) return suprimir('janela_sem_tempo');
-        await repo.update({ id, tenantId }, { status: 'pendente', disponivelEm: proximo, motivo: 'janela_adiada' });
+        await repo.update(posse, { status: 'pendente', disponivelEm: proximo, motivo: 'janela_adiada' });
         return undefined;
       }
       const proximas = await repo.find({ where: {
@@ -163,7 +173,7 @@ export class ProcessadorFollowupsAgenda {
       if (anterior?.reivindicadoEm) {
         const proximo = new Date(anterior.reivindicadoEm.getTime() + 30 * 60000);
         if (proximo >= consulta.inicioEm) return suprimir('intervalo_minimo');
-        await repo.update({ id, tenantId }, { status: 'pendente', disponivelEm: proximo, motivo: 'intervalo_adiado' });
+        await repo.update(posse, { status: 'pendente', disponivelEm: proximo, motivo: 'intervalo_adiado' });
         return undefined;
       }
       return { item, consulta, preferencias };
@@ -181,7 +191,7 @@ export class ProcessadorFollowupsAgenda {
     const canal = escolhido?.canal;
     const template = escolhido?.template;
     if (!canal || !template) {
-      await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update({ id, tenantId }, { status: 'suprimida', motivo: !canal ? 'canal_indisponivel' : 'template_indisponivel' }));
+      await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update(posse, { status: 'suprimida', motivo: !canal ? 'canal_indisponivel' : 'template_indisponivel' }));
       return;
     }
     const tipo = canal.tipo as 'email' | 'whatsapp';
@@ -200,11 +210,16 @@ export class ProcessadorFollowupsAgenda {
       assunto: 'Lembrete de consulta - OctaClin', texto, observacao: texto,
       ...(tipo === 'whatsapp' ? { idioma: template.conteudo?.idioma ?? 'pt_BR', components: [{ type: 'body', parameters: parametros.map((parametro) => ({ type: 'text', text: valores[parametro] ?? '' })) }] } : {})
     };
+    // R4-741-07: a mensagem só nasce se a reivindicação ainda for desta rodada. Se ela mudar de dono depois daqui, a
+    // chave de idempotência impede a segunda mensagem e a última milha confere o estado da ocorrência.
+    const aindaMinha = await this.executorTenant.executar(tenantId, (gerenciador) =>
+      gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).findOne({ select: { id: true }, where: posse }));
+    if (!aindaMinha) return;
     const mensagem = await this.comunicacoes.dispararMensagemSistema(tenantId, {
       pacienteId: consulta.pacienteId, canalId: canal.id, templateId: template.id,
       chaveIdempotencia: item.chaveIdempotencia, payload
     });
-    await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update({ id, tenantId, status: 'processando' }, mensagem
+    await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update(posse, mensagem
       ? { status: mensagem.status === 'enviado' ? 'enviada' : 'enfileirada', mensagemId: mensagem.id }
       : { status: 'suprimida', motivo: 'ficha_indisponivel' }));
   }

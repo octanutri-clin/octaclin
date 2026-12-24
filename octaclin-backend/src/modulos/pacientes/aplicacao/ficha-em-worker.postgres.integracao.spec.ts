@@ -1,8 +1,9 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -24,6 +25,7 @@ import { estadoFichaAceitaEscrita } from './ficha-em-worker';
 
 let tenantDaRodada = '';
 jest.mock('../../../infraestrutura/processamento/rodada-por-tenant', () => ({
+  ...jest.requireActual('../../../infraestrutura/processamento/rodada-por-tenant'),
   executarPorTenantAtivo: jest.fn(async (_fonte, _logger, _nome, executar) => executar(tenantDaRodada))
 }));
 
@@ -319,6 +321,130 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     await expect(ler(comMensagem.id)).resolves.toMatchObject({ status: 'enfileirada', mensagemId });
     await expect(ler(recente.id)).resolves.toMatchObject({ status: 'processando' });
     expect(await fonte.getRepository(MensagemNotificacaoOrm).count({ where: { tenantId } })).toBe(1);
+  }, 15000);
+
+  /** Agenda uma única consulta para o lembrete legado e devolve o serviço com um gancho entre o envio e o registro. */
+  async function lembreteLegado(depoisDoEnvio: (consultaId: string) => Promise<unknown>) {
+    const agora = new Date();
+    const consultaId = randomUUID();
+    const repo = fonte.getRepository(AgendaConsultaOrm);
+    await repo.save({ id: consultaId, tenantId, pacienteId: fichas.ACTIVE, titulo: 'Consulta sintética', status: 'agendada',
+      inicioEm: new Date(agora.getTime() + DIA), fimEm: new Date(agora.getTime() + DIA + 3600_000) } as never);
+    await fonte.getRepository(TemplateMensagemOrm).update({ tenantId }, { conteudo: { evento: 'agenda.consulta.lembrete' } });
+    const canal = comunicacoes();
+    const disparar = canal.dispararMensagemSistema.bind(canal);
+    jest.spyOn(canal, 'publicarEventoNotificacao').mockResolvedValue(undefined as never);
+    const envio = jest.spyOn(canal, 'dispararMensagemSistema').mockImplementation(async (tenant, dados) => {
+      const mensagem = await disparar(tenant, dados);
+      await depoisDoEnvio(consultaId);
+      return mensagem;
+    });
+    return { agora, consultaId, envio, ler: () => repo.findOneByOrFail({ id: consultaId }), servico: new ServicoLembretesAgenda(executor, canal, criptografia) };
+  }
+
+  it('R4-741-06: consulta cancelada ou remarcada pela equipe durante o lembrete não volta ao estado antigo', async () => {
+    const novoInicio = new Date(Date.now() + 9 * DIA);
+    for (const alteracao of [
+      { status: 'cancelada' as const, payload: { motivo: 'sintético' } },
+      { status: 'agendada' as const, inicioEm: novoInicio, fimEm: new Date(novoInicio.getTime() + 3600_000), payload: { historico: ['remarcada'] } }
+    ]) {
+      const { agora, consultaId, ler, servico } = await lembreteLegado((id) => fonte.getRepository(AgendaConsultaOrm).update({ id }, alteracao));
+      await expect(servico.processarLembretesConsulta(tenantId, agora)).resolves.toEqual({ consultasAvaliadas: 1, lembretesProcessados: 0, lembretesIgnorados: 1 });
+      const gravada = await ler();
+      expect(gravada).toMatchObject(alteracao);
+      expect(gravada.notificacoes?.lembrete24h).toBeUndefined();
+      await fonte.getRepository(AgendaConsultaOrm).delete({ id: consultaId });
+    }
+  }, 15000);
+
+  it('R4-741-06: o registro do lembrete preserva o que a equipe gravou na mesma consulta', async () => {
+    const { agora, ler, servico } = await lembreteLegado((id) => fonte.getRepository(AgendaConsultaOrm).update({ id }, {
+      titulo: 'Título novo', payload: { anotacao: 'da equipe' }, notificacoes: { confirmacaoPaciente: { status: 'confirmada' } }
+    }));
+    await expect(servico.processarLembretesConsulta(tenantId, agora)).resolves.toMatchObject({ lembretesProcessados: 1 });
+    await expect(ler()).resolves.toMatchObject({
+      titulo: 'Título novo', status: 'agendada',
+      payload: { anotacao: 'da equipe', automacoes: [{ tipo: 'agenda.consulta.lembrete', status: 'processado' }] },
+      notificacoes: { confirmacaoPaciente: { status: 'confirmada' }, lembrete24h: { status: 'processado' } }
+    });
+  }, 15000);
+
+  it('R4-741-06: cancelamento confirmado depois da seleção do lote impede o envio', async () => {
+    const { agora, consultaId, envio, servico } = await lembreteLegado(async () => undefined);
+    const interno = servico as unknown as { comunicacoes: ServicoComunicacoes };
+    const listar = interno.comunicacoes.listarCanais.bind(interno.comunicacoes);
+    jest.spyOn(interno.comunicacoes, 'listarCanais').mockImplementation(async (tenant) => {
+      await fonte.getRepository(AgendaConsultaOrm).update({ id: consultaId }, { status: 'cancelada' });
+      return listar(tenant);
+    });
+    await expect(servico.processarLembretesConsulta(tenantId, agora)).resolves.toMatchObject({ lembretesProcessados: 0, lembretesIgnorados: 1 });
+    expect(envio).not.toHaveBeenCalled();
+  }, 15000);
+
+  /** Ocorrência pronta para envio, e um gancho que roda quando o worker lê os canais, já com a reivindicação feita. */
+  async function followupComPausa(durante: (id: string, repo: Repository<OcorrenciaFollowupAgendaOrm>) => Promise<unknown>) {
+    const { consultas, repo } = await followupReconciliado();
+    const { id } = await repo.findOneByOrFail({ tenantId, consultaId: consultas.ACTIVE });
+    await repo.update({ id }, { disponivelEm: new Date(Date.now() - 10 * 60_000) });
+    await fonte.getRepository(TemplateMensagemOrm).update({ tenantId }, { conteudo: { evento: 'agenda.consulta.lembrete' } });
+    const canal = comunicacoes();
+    const listar = canal.listarCanais.bind(canal);
+    jest.spyOn(canal, 'listarCanais').mockImplementation(async (tenant) => { await durante(id, repo); return listar(tenant); });
+    const processador = new ProcessadorFollowupsAgenda({} as never, executor, new ServicoFollowupsAgenda(executor, criptografia), canal, criptografia);
+    return { canal, processador, ler: () => repo.findOneByOrFail({ id }) };
+  }
+
+  it('R4-741-07: worker lento não reabre nem envia a ocorrência que a varredura encerrou', async () => {
+    const encerrar = (id: string, repo: Repository<OcorrenciaFollowupAgendaOrm>) => repo.update({ id }, { status: 'suprimida', motivo: 'ficha_indisponivel' });
+    for (const falhar of [false, true]) {
+      const { canal, processador, ler } = await followupComPausa(encerrar);
+      if (falhar) jest.spyOn(canal, 'listarTemplates').mockRejectedValue(new Error('falha sintética'));
+      await processador.processarTenant(tenantId);
+      await expect(ler()).resolves.toMatchObject({ status: 'suprimida', motivo: 'ficha_indisponivel', tentativas: 0 });
+      expect(await fonte.getRepository(MensagemNotificacaoOrm).count({ where: { tenantId } })).toBe(0);
+      await fonte.getRepository(OcorrenciaFollowupAgendaOrm).delete({ tenantId });
+      await fonte.getRepository(PoliticaFollowupAgendaOrm).delete({ tenantId });
+      await fonte.getRepository(AgendaConsultaOrm).delete({ tenantId });
+    }
+  }, 15000);
+
+  it.each([['com sucesso', false, false], ['com falha', true, false], ['sem canal', false, true]])(
+    'R4-741-07: reivindicação refeita por outro worker não é alterada pelo antigo que termina %s', async (_caso, falhar, semCanal) => {
+      const nova = new Date(Date.now() + 1);
+      const { canal, processador, ler } = await followupComPausa((id, repo) => repo.update({ id }, { status: 'processando', reivindicadoEm: nova }));
+      if (falhar) jest.spyOn(canal, 'listarTemplates').mockRejectedValue(new Error('falha sintética'));
+      if (semCanal) await fonte.getRepository(CanalNotificacaoOrm).update({ tenantId }, { ativo: false });
+      await processador.processarTenant(tenantId, new Date(nova.getTime() - 60_000));
+      await expect(ler()).resolves.toMatchObject({ status: 'processando', reivindicadoEm: nova, tentativas: 0, mensagemId: null });
+      expect(await fonte.getRepository(MensagemNotificacaoOrm).count({ where: { tenantId } })).toBe(0);
+    }, 15000);
+
+  it('R4-741-08: um envio de material defeituoso não impede os seguintes', async () => {
+    const criar = async (estado: string, atraso: number) => {
+      const id = randomUUID();
+      await fonte.getRepository(EnvioMaterialPacienteOrm).save({ id, tenantId, pacienteId: fichas[estado], materialId: randomUUID(),
+        status: 'enviado', proximoLembreteEm: new Date(Date.now() - atraso), enviadoPorUsuarioId: randomUUID() } as never);
+      return id;
+    };
+    const defeituoso = await criar('ACTIVE', 9000);
+    const bom = await criar('ARCHIVED', 1000);
+    // A restrição faz o banco recusar só o primeiro candidato, já dentro da transação dele.
+    await outra.query(`alter table outbox_eventos add constraint ck_defeito_sintetico check (payload ->> 'envioId' <> '${defeituoso}')`);
+    const aviso = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      await new ProcessadorLembretesMateriais({} as never, executor).agendarPendentes();
+      const textos = aviso.mock.calls.map((chamada) => String(chamada[0])).join('\n');
+      expect(textos).toContain('1 de 2');
+      expect(textos).not.toContain(defeituoso);
+      expect(textos).not.toContain(fichas.ACTIVE);
+    } finally {
+      aviso.mockRestore();
+      await outra.query('alter table outbox_eventos drop constraint ck_defeito_sintetico');
+    }
+    const eventos = await fonte.getRepository(OutboxEventoOrm).find({ where: { tenantId } });
+    expect(eventos.map((evento) => (evento.payload as { envioId: string }).envioId)).toEqual([bom]);
+    // O rollback do candidato defeituoso não adia o prazo: ele volta na próxima rodada.
+    expect((await fonte.getRepository(EnvioMaterialPacienteOrm).findOneByOrFail({ id: defeituoso })).proximoLembreteEm!.getTime()).toBeLessThan(Date.now());
   }, 15000);
 
   /** Só segue quando o banco mostra uma sessão esperando a conexão que segura a ficha. */

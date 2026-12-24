@@ -73,6 +73,20 @@ Corrige a tabela do plano, que listava estes pontos como abertos:
 Efeito aceito da R4-741-01: se a eliminação começar entre o envio e o registro, o recall enviado fica sem execução. Se
 ela for desfeita, o teto de frequência não enxerga esse contato.
 
+## Revisão independente de 2026-12-24 (Codex, `b7ddd236`: reprovado, 1 P2 e 2 P3)
+
+R4-741-01 a 05 foram fechados. Os três novos foram reproduzidos em PostgreSQL antes da correção:
+
+| Achado | Correção |
+| --- | --- |
+| R4-741-06 | Lembrete legado: a consulta é relida antes do envio e de novo no registro, em `FOR UPDATE`, depois da ficha. Se foi cancelada, remarcada ou já tem lembrete, nada é gravado. O registro altera só `notificacoes` e `payload`, a partir do valor atual. |
+| R4-741-07 | Toda leitura e transição do follow-up exige estado `processando` e o `reivindicado_em` que o próprio worker gravou. A posse é conferida de novo antes de criar a mensagem. |
+| R4-741-08 | `executarPorItem` isola cada candidato. Vale também para os outros dois laços com o mesmo defeito: lembrete legado e reconciliação de follow-ups. O aviso leva só a contagem, a classe do erro e o SQLSTATE. |
+
+Limites aceitos: se a equipe cancelar depois que a mensagem do lembrete legado já foi criada, ela ainda sai, como antes;
+o motor novo confere a consulta na última milha. Se a reivindicação mudar de dono entre a conferência e a criação, a
+chave de idempotência impede a segunda mensagem.
+
 ## Limites
 
 - Mensagens, tarefas e ocorrências que já existiam quando a ficha entrou em eliminação não são apagadas aqui. A última

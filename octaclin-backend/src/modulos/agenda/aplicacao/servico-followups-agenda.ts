@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EntityManager, IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { executarPorItem } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
@@ -20,6 +21,8 @@ export interface SalvarPoliticaFollowup {
 
 @Injectable()
 export class ServicoFollowupsAgenda {
+  private readonly logger = new Logger(ServicoFollowupsAgenda.name);
+
   constructor(private readonly executorTenant: ExecutorTenant, private readonly criptografia: CriptografiaDadosSensiveis) {}
 
   async obterPadrao(tenantId: string) {
@@ -175,7 +178,8 @@ export class ServicoFollowupsAgenda {
     let reconciliadas = 0;
     // R4-741-03: ficha, consulta e só então ocorrências, a mesma ordem da rota de exceção. Uma transação por consulta,
     // para não segurar várias consultas ao mesmo tempo. A busca acima não vale como prova: tudo é relido sob lock.
-    for (const { id, pacienteId } of candidatas) {
+    // R4-741-08: a consulta que falha não impede as seguintes nem o envio das ocorrências já prontas da clínica.
+    await executarPorItem(this.logger, 'Reconciliacao de follow-ups', candidatas, async ({ id, pacienteId }) => {
       reconciliadas += await this.executorTenant.executar(tenantId, async (gerenciador) => {
         if (!(await travarFichaEmWorker(gerenciador, tenantId, pacienteId))) return 0;
         const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
@@ -185,7 +189,7 @@ export class ServicoFollowupsAgenda {
         await this.reconciliarConsultaNaTransacao(gerenciador, tenantId, consulta);
         return 1;
       });
-    }
+    });
     return reconciliadas;
   }
 

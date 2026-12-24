@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException, Logger } from '@nestjs/common';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { MENSAGEM_ESCRITA_FICHA_BLOQUEADA } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
@@ -119,5 +119,15 @@ describe('CV-04 fatia 2: reconciliação em lote respeita o ciclo de vida da fic
     expect(values).toHaveBeenCalledTimes(1);
     expect(repoPaciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
     expect(query.andWhere).toHaveBeenCalledWith(expect.stringContaining('status_ciclo_vida in'));
+  });
+
+  it('R4-741-08: consulta que falha não impede a reconciliação das seguintes', async () => {
+    const { servico, query, consulta, repoPaciente } = lote('ACTIVE');
+    query.getMany.mockResolvedValue([{ ...consulta, id: 'consulta-defeituosa' }, consulta] as never);
+    repoPaciente.findOne.mockRejectedValueOnce(new Error('falha sintética'));
+    const aviso = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    await expect(servico.reconciliarPendentes('tenant-a')).resolves.toBe(1);
+    expect(aviso).toHaveBeenCalledWith('Reconciliacao de follow-ups: 1 de 2 itens falharam nesta rodada (Error).');
+    aviso.mockRestore();
   });
 });

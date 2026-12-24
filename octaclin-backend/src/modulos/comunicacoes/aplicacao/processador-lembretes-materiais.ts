@@ -3,7 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { DataSource, IsNull, LessThanOrEqual } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
-import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
+import { executarPorItem, executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { EnvioMaterialPacienteOrm } from '../../materiais/infraestrutura/envio-material-paciente.orm';
 import { pacienteComFichaAceitaEscrita, travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { INTERVALO_LEMBRETE_MATERIAL_MS } from '../../materiais/dominio/lembrete-material';
@@ -38,8 +38,9 @@ export class ProcessadorLembretesMateriais {
         );
         // R4-741-02: ficha antes do envio, uma transação curta por candidato. A busca acima não reserva nada: ficha e
         // envio são relidos sob lock na mesma transação que adia o prazo e grava a saída.
-        for (const { id, pacienteId } of candidatos) {
-          await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        // R4-741-08: o candidato que falha sofre rollback sozinho e volta na próxima rodada; os demais seguem.
+        await executarPorItem(this.logger, 'Lembretes de materiais', candidatos, ({ id, pacienteId }) =>
+          this.executorTenant.executar(tenantId, async (gerenciador) => {
             if (!(await travarFichaEmWorker(gerenciador, tenantId, pacienteId))) return;
             const repositorioEnvios = gerenciador.getRepository(EnvioMaterialPacienteOrm);
             const envio = await repositorioEnvios.findOne({
@@ -57,8 +58,8 @@ export class ProcessadorLembretesMateriais {
               status: 'pendente',
               payload: { envioId: envio.id, chaveIdempotencia }
             }));
-          });
-        }
+          })
+        );
       },
       { timeoutMs: 25_000 }
     );
