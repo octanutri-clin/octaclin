@@ -19,7 +19,8 @@ const profissionalLogado: UsuarioAutenticado = { ...colaborador, papel: 'Profess
 
 const criptografia = {
   criptografar: jest.fn((valor: string) => Buffer.from(valor, 'utf8')),
-  descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8'))
+  descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8')),
+  gerarCodigoPagador: jest.fn((tenantId: string, pacienteId: string) => `codigo:${tenantId}:${pacienteId}`)
 };
 
 function consulta(sobrescrever: Partial<AgendaConsultaOrm> = {}): AgendaConsultaOrm {
@@ -147,6 +148,7 @@ function montarServico(opcoes: {
       criptografia as never,
       servicoAgenda as never
     ),
+    executorTenant,
     salvarConsulta,
     salvarPacote,
     buscasPaciente,
@@ -323,6 +325,12 @@ describe('ServicoFinanceiroAgenda', () => {
   });
 
   describe('recebimentos do periodo', () => {
+    it('lê consultas e registros financeiros na mesma foto do banco', async () => {
+      const { servico, executorTenant } = montarServico();
+      await servico.resumoRecebimentos('tenant-1', { inicioEm: '2026-08-01T00:00:00Z', fimEm: '2026-08-31T00:00:00Z' }, colaborador);
+      expect(executorTenant.executar).toHaveBeenCalledWith('tenant-1', expect.any(Function), 'REPEATABLE READ');
+    });
+
     it('deve fechar o periodo com recebido, pendente e quebra por profissional', async () => {
       const { servico } = montarServico({
         consultas: [
