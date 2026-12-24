@@ -7,6 +7,7 @@ import { RegistrosFinanceiros1720000001096 } from '../../../infraestrutura/banco
 import { criarOpcoesTypeOrm } from '../../../infraestrutura/banco-dados/opcoes-typeorm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { ServicoPacientes } from '../../pacientes/aplicacao/servico-pacientes';
 import { ERRO_EVENTO_GOOGLE_INCERTO } from './escrita-google';
 import { TABELAS_CLINICAS_DA_CONSULTA } from './limpar-agenda-ficha';
 import { ProcessadorLimpezaAgenda } from './processador-limpeza-agenda';
@@ -325,6 +326,123 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     const resumo = await financeiro.resumoRecebimentos(a.tenantId, { inicioEm: '2025-06-01T00:00:00.000Z', fimEm: '2025-06-30T00:00:00.000Z' },
       { tenantId: a.tenantId, usuarioId: a.usuarioId, papel: 'Client', emailHash: '', permissoes: [] } as UsuarioAutenticado);
     expect(resumo).toMatchObject({ pacotesRecebidoCentavos: 50000, consultas: 0, recebidoCentavos: 0 });
+  });
+
+  describe('eliminação da ficha (DELETED)', () => {
+    const doPacote = { forma_pagamento: 'pacote' };
+    const futura = { inicio_em: new Date('2030-01-10T13:00:00Z'), fim_em: new Date('2030-01-10T14:00:00Z') };
+    const gestor = (c: Clinica) => ({ tenantId: c.tenantId, usuarioId: c.usuarioId, papel: 'Client', emailHash: '', permissoes: [] }) as UsuarioAutenticado;
+    const eliminar = (c: Clinica, id: string) =>
+      new ServicoPacientes(executor, new CriptografiaDadosSensiveis(), {} as never).solicitarEliminacaoDadosLgpd(c.tenantId, id, gestor(c));
+
+    it('apaga agenda e pacotes, inclusive o que ainda não aconteceu, e copia o dinheiro antes', async () => {
+      const p = await ficha(a, null), colega = await ficha(a, null);
+      const ativo = await pacote(a, p, { valor_total_centavos: 90000, forma_pagamento: 'pix', status_pagamento: 'pago', pago_em: consultaEm, titulo: 'Pacote privado', criado_em: consultaEm });
+      await pacote(a, p, { valor_total_centavos: 700, cancelado_em: consultaEm, criado_em: consultaEm });
+      await pacote(a, p);
+      await consulta(a, p, 'agendada', futura);
+      await consulta(a, p, 'agendada', pago);
+      await consulta(a, p, 'cancelada', { recorrencia_id: await serie(a, p) });
+      const falta = await consulta(a, p, 'falta', { ...doPacote, pacote_id: ativo });
+      await solicitacao(a, { decidida_em: consultaEm, decidida_por_usuario_id: a.usuarioId, status: 'aprovada', paciente_id: p, consulta_id: falta });
+      const doColega = [await consulta(a, colega, 'cancelada'), await pacote(a, colega), await serie(a, colega)];
+
+      await expect(eliminar(a, p)).resolves.toMatchObject({ status: 'DELETED' });
+
+      for (const tabela of ['agenda_consultas', 'pacotes_sessao', 'agenda_recorrencias', 'agenda_solicitacoes']) expect([tabela, await ids(tabela, p)]).toEqual([tabela, []]);
+      expect([...await ids('agenda_consultas', colega), ...await ids('pacotes_sessao', colega), ...await ids('agenda_recorrencias', colega)]).toEqual(doColega);
+      const copias = await registros(a);
+      const codigo = new CriptografiaDadosSensiveis().gerarCodigoPagador(a.tenantId, p);
+      expect(copias).toHaveLength(3);
+      expect(copias).toEqual(expect.arrayContaining([
+        { origem: 'pacote', situacao: 'ativo', referencia_em: consultaEm, profissional_id: a.profissionalId, codigo_pagador: codigo,
+          valor_centavos: 90000, forma_pagamento: 'pix', status_pagamento: 'pago', pago_em: consultaEm },
+        expect.objectContaining({ origem: 'pacote', situacao: 'cancelado', valor_centavos: 700, status_pagamento: 'pendente' }),
+        expect.objectContaining({ origem: 'consulta', situacao: 'agendada', valor_centavos: 18000, status_pagamento: 'pago' })
+      ]));
+      const cru = JSON.stringify(await owner.query('select * from registros_financeiros'));
+      expect(cru).not.toContain(p);
+      expect(cru).not.toContain('privado');
+    });
+
+    it('o relatório de recebimentos dá os mesmos valores antes e depois', async () => {
+      const p = await ficha(a, null);
+      await consulta(a, p, 'falta', pago);
+      await consulta(a, p, 'agendada', { valor_centavos: 7000 });
+      await pacote(a, p, { valor_total_centavos: 90000, forma_pagamento: 'pix', status_pagamento: 'pago', pago_em: consultaEm, criado_em: consultaEm });
+      await pacote(a, p, { valor_total_centavos: 400, criado_em: consultaEm });
+      await pacote(a, p, { valor_total_centavos: 700, cancelado_em: consultaEm, criado_em: consultaEm });
+      const ler = () => new ServicoFinanceiroAgenda(executor, new CriptografiaDadosSensiveis(), {} as never)
+        .resumoRecebimentos(a.tenantId, { inicioEm: '2025-06-01T00:00:00.000Z', fimEm: '2025-06-30T23:59:59.999Z' }, gestor(a));
+      const antes = await ler();
+      expect(antes).toMatchObject({ recebidoCentavos: 18000, pendenteCentavos: 7000, pacotesRecebidoCentavos: 90000, pacotesPendenteCentavos: 400 });
+      await eliminar(a, p);
+      expect(await ler()).toEqual(antes);
+    });
+
+    it('mantém a consulta com evento possível no Google e a do prontuário, sem o pacote nem a série', async () => {
+      const p = await ficha(a, null);
+      const antiga = new Date('1999-03-01T13:00:00Z');
+      const datas = { criado_em: antiga, payload: JSON.stringify({ historico: [{ acao: 'desfecho_registrado', status: 'concluida', registradoEm: antiga.toISOString() }] }) };
+      const usado = await pacote(a, p);
+      const grupo = await serie(a, p);
+      const naAgenda = await consulta(a, p, 'agendada', { ...futura, ...doPacote, pacote_id: usado, recorrencia_id: grupo, google_calendar_id: 'cal', google_event_id: 'evt' });
+      const concluida = await consulta(a, p, 'concluida', { ...datas, ...doPacote, pacote_id: usado, inicio_em: antiga, fim_em: new Date(antiga.getTime() + 60_000) });
+      const ligada = await consulta(a, p, 'falta');
+      await evolucao(a, p, ligada, antiga);
+
+      await expect(eliminar(a, p)).resolves.toMatchObject({ status: 'DELETED' });
+
+      expect(await ids('agenda_consultas', p)).toEqual([naAgenda, concluida, ligada].sort());
+      expect(await owner.query('select 1 from agenda_consultas where paciente_id=$1 and (pacote_id is not null or recorrencia_id is not null)', [p])).toEqual([]);
+      expect(await ids('pacotes_sessao', p)).toEqual([]);
+      expect(await ids('agenda_recorrencias', p)).toEqual([]);
+    });
+
+    it('com prontuário em guarda (RETENTION_HELD), agenda e pacotes ficam', async () => {
+      const p = await ficha(a, null);
+      await evolucao(a, p, null, new Date());
+      await consulta(a, p, 'cancelada', pago);
+      await pacote(a, p);
+      await serie(a, p);
+      await expect(eliminar(a, p)).resolves.toMatchObject({ status: 'RETENTION_HELD' });
+      for (const tabela of ['agenda_consultas', 'pacotes_sessao', 'agenda_recorrencias']) expect([tabela, await ids(tabela, p)]).toEqual([tabela, [expect.any(String)]]);
+      expect(await registros(a)).toEqual([]);
+    });
+
+    it('falha ao apagar o pacote desfaz a eliminação inteira, sem cópia sobrando', async () => {
+      const p = await ficha(a, null);
+      await consulta(a, p, 'falta', pago);
+      await pacote(a, p, { valor_total_centavos: 100 });
+      await owner.query(`create function falhar_pacote() returns trigger language plpgsql as $$ begin raise exception 'pacote sintetico'; end; $$;
+        create trigger falhar_pacote before delete on pacotes_sessao for each row execute function falhar_pacote()`);
+      try { await expect(eliminar(a, p)).rejects.toThrow('pacote sintetico'); }
+      finally { await owner.query('drop trigger falhar_pacote on pacotes_sessao; drop function falhar_pacote()'); }
+      expect(await ids('agenda_consultas', p)).toHaveLength(1);
+      expect(await ids('pacotes_sessao', p)).toHaveLength(1);
+      expect(await registros(a)).toEqual([]);
+      expect(await um('select status_ciclo_vida from pacientes where id=$1', [p])).toEqual({ status_ciclo_vida: 'ACTIVE' });
+    });
+
+    it('cancelar o pacote durante a eliminação espera e responde 404, sem recriar a linha', async () => {
+      const p = await ficha(a, null);
+      const id = await pacote(a, p, { valor_total_centavos: 100 });
+      const financeiro = new ServicoFinanceiroAgenda(executor, new CriptografiaDadosSensiveis(), {} as never);
+      let cancelamento: Promise<unknown> | undefined;
+      const instrumentado = {
+        executar: (tenant: string, operacao: (g: unknown) => Promise<unknown>, isolamento?: never) => executor.executar(tenant, async (g) => {
+          const resultado = await operacao(g);
+          cancelamento = financeiro.cancelarPacote(a.tenantId, id, gestor(a));
+          cancelamento.catch(() => undefined);
+          await new Promise((r) => setTimeout(r, 300));
+          return resultado;
+        }, isolamento)
+      };
+      await new ServicoPacientes(instrumentado as never, new CriptografiaDadosSensiveis(), {} as never).solicitarEliminacaoDadosLgpd(a.tenantId, p, gestor(a));
+      await expect(cancelamento).rejects.toMatchObject({ status: 404 });
+      expect(await ids('pacotes_sessao', p)).toEqual([]);
+      expect(await registros(a)).toEqual([expect.objectContaining({ origem: 'pacote', situacao: 'ativo', valor_centavos: 100 })]);
+    });
   });
 
   it('a lista de tabelas clínicas cobre toda chave que aponta para a consulta', async () => {

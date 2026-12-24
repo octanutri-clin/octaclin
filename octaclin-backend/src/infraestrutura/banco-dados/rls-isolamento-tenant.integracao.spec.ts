@@ -42,6 +42,8 @@ import { ProtegerRetencaoAvaliacoes1720000001069 } from './migracoes/17200000010
 import { PerfilCadastroPacienteOrm } from '../../modulos/pacientes/infraestrutura/perfil-cadastro-paciente.orm';
 import { PacienteOrm } from '../../modulos/pacientes/infraestrutura/paciente.orm';
 import { AgendaConsultaOrm } from '../../modulos/agenda/infraestrutura/agenda-consulta.orm';
+import { PacoteSessaoOrm } from '../../modulos/agenda/infraestrutura/pacote-sessao.orm';
+import { RegistroFinanceiroOrm } from '../../modulos/agenda/infraestrutura/registro-financeiro.orm';
 import { AvaliacaoAntropometricaOrm } from '../../modulos/pacientes/infraestrutura/avaliacao-antropometrica.orm';
 import { ConsentimentoGestacaoOrm } from '../../modulos/pacientes/infraestrutura/consentimento-gestacao.orm';
 import { ReferenciaGestacaoOrm } from '../../modulos/pacientes/infraestrutura/referencia-gestacao.orm';
@@ -323,7 +325,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
         PerfilCadastroPacienteOrm,
         PacienteOrm,
         // CV-02a: listar pacientes projeta a proxima consulta (agenda_consultas).
-        AgendaConsultaOrm,
+        AgendaConsultaOrm, PacoteSessaoOrm, RegistroFinanceiroOrm,
         // CV-02b (lote 1): prontuário clínico (exames, fotos e consentimento, documentos).
         ColetaExameLaboratorialOrm,
         MarcadorExameLaboratorialOrm,

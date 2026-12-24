@@ -70,7 +70,7 @@ recomendação jurídica.
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| `agenda_consultas` (não concluídas), `agenda_recorrencias`, `agenda_solicitacoes`, `pacotes_sessao` | mantém | Valor, pagamento e pacote têm guarda fiscal ou contábil própria, independente do prontuário? Consultas futuras e eventos no Google são tratados na CV-04 |
+| `agenda_consultas` (não concluídas), `agenda_recorrencias`, `agenda_solicitacoes`, `pacotes_sessao` | apaga; o pagamento vai antes para `registros_financeiros` (decisão 9) | Nenhuma. Ficam a consulta que ainda pode ter evento no Google (CV-04) e a ligada ao prontuário, sem pacote e sem série |
 | `registros_financeiros` (sem `paciente_id`; migration 1096) | não é tocado: sobrevive à ficha | Nenhuma. 6 anos (decisão 11, em outra fatia) |
 
 **Decisões 7 a 10 (2026-12-24).** A agenda sai 12 meses depois do arquivamento da ficha, sem esperar a eliminação:
@@ -85,7 +85,7 @@ O que a rotina mantém, mesmo vencido:
 - consulta em aberto paga, ou com registro clínico do paciente no mesmo dia: pode ter acontecido;
 - falta em pacote não cancelado: é a prova da sessão consumida;
 - consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04);
-- `pacotes_sessao`: saem com a ficha, em outra fatia.
+- `pacotes_sessao`: saem com a ficha, em `eliminarAgendaDaFicha`.
 
 ### 4. Comunicações e notificações
 
