@@ -70,6 +70,21 @@ recomendação jurídica.
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
 | `agenda_consultas` (não concluídas), `agenda_recorrencias`, `agenda_solicitacoes`, `pacotes_sessao` | mantém | Valor, pagamento e pacote têm guarda fiscal ou contábil própria, independente do prontuário? Consultas futuras e eventos no Google são tratados na CV-04 |
+| `registros_financeiros` (sem `paciente_id`; migration 1096) | não é tocado: sobrevive à ficha | Nenhuma. 6 anos (decisão 11, em outra fatia) |
+
+**Decisões 7 a 10 (2026-12-24).** A agenda sai 12 meses depois do arquivamento da ficha, sem esperar a eliminação:
+canceladas, faltas, consultas em aberto já passadas, séries e pedidos de horário. Antes de apagar, data, valor, forma e
+situação vão para `registros_financeiros`, com um código no lugar do pagador. Rotina `ProcessadorLimpezaAgenda`,
+**desligada** até o contador confirmar o registro financeiro (decisão 10).
+
+O que a rotina mantém, mesmo vencido:
+
+- consulta concluída (segue o prontuário) e consulta futura;
+- consulta com qualquer registro clínico ligado a ela;
+- consulta em aberto paga, ou com registro clínico do paciente no mesmo dia: pode ter acontecido;
+- falta em pacote não cancelado: é a prova da sessão consumida;
+- consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04);
+- `pacotes_sessao`: saem com a ficha, em outra fatia.
 
 ### 4. Comunicações e notificações
 

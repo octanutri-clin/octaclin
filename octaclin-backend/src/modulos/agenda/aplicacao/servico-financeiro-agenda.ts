@@ -13,10 +13,12 @@ import {
   calcularConsumoPacote,
   entraNoFaturamento,
   pacoteVencido,
-  somarRecebimentos
+  somarRecebimentos,
+  StatusPagamentoConsulta
 } from '../dominio/financeiro-consulta';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { PacoteSessaoOrm } from '../infraestrutura/pacote-sessao.orm';
+import { RegistroFinanceiroOrm } from '../infraestrutura/registro-financeiro.orm';
 import {
   ConsultaAgendaRespostaDto,
   ConsultarRecebimentosDto,
@@ -32,6 +34,19 @@ import { ServicoAgenda } from './servico-agenda';
 
 /** Periodo maximo consultavel de uma vez. Fecha o mes, o trimestre e o ano. */
 const DIAS_MAXIMOS_PERIODO = 400;
+
+interface EscopoRecebimentos {
+  tenantId: string;
+  profissionalId?: string;
+  pacienteId?: string;
+}
+
+interface LinhaRecebimento {
+  profissionalId?: string;
+  status: string;
+  statusPagamento: StatusPagamentoConsulta;
+  valorCentavos: number;
+}
 
 /**
  * Financeiro da consulta: registro de pagamento, visao de recebimentos e pacote
@@ -136,73 +151,24 @@ export class ServicoFinanceiroAgenda {
       const profissionalIdEscopo = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const profissionalId = profissionalIdEscopo ?? filtro.profissionalId;
 
-      const consultas = await gerenciador.getRepository(AgendaConsultaOrm).find({
-        where: {
-          tenantId,
-          inicioEm: Between(inicioEm, fimEm),
-          ...(profissionalId ? { profissionalId } : {}),
-          ...(filtro.pacienteId ? { pacienteId: filtro.pacienteId } : {})
-        },
-        order: { inicioEm: 'ASC' },
-        take: 5000
-      });
-
-      const totais = somarRecebimentos(
-        consultas.map((consulta) => ({
-          status: consulta.status,
-          statusPagamento: consulta.statusPagamento ?? 'pendente',
-          valorCentavos: consulta.valorCentavos ?? 0
-        }))
-      );
-      const performance = calcularIndicadoresPerformance(
-        consultas.map((consulta) => ({
-          status: consulta.status,
-          statusPagamento: consulta.statusPagamento ?? 'pendente',
-          valorCentavos: consulta.valorCentavos ?? 0
-        }))
-      );
+      const escopo = {
+        tenantId,
+        ...(profissionalId ? { profissionalId } : {}),
+        ...(filtro.pacienteId ? { pacienteId: filtro.pacienteId } : {})
+      };
+      const linhas = await this.linhasDeConsulta(gerenciador, escopo, inicioEm, fimEm);
+      const totais = somarRecebimentos(linhas);
+      const performance = calcularIndicadoresPerformance(linhas);
 
       const duracaoInclusivaMs = fimEm.getTime() - inicioEm.getTime() + 1;
       const fimPeriodoAnterior = new Date(inicioEm.getTime() - 1);
       const inicioPeriodoAnterior = new Date(inicioEm.getTime() - duracaoInclusivaMs);
-      const consultasPeriodoAnterior = await gerenciador.getRepository(AgendaConsultaOrm).find({
-        where: {
-          tenantId,
-          inicioEm: Between(inicioPeriodoAnterior, fimPeriodoAnterior),
-          ...(profissionalId ? { profissionalId } : {}),
-          ...(filtro.pacienteId ? { pacienteId: filtro.pacienteId } : {})
-        },
-        order: { inicioEm: 'ASC' },
-        take: 5000
-      });
-      const linhasPeriodoAnterior = consultasPeriodoAnterior.map((consulta) => ({
-        status: consulta.status,
-        statusPagamento: consulta.statusPagamento ?? 'pendente',
-        valorCentavos: consulta.valorCentavos ?? 0
-      }));
+      const linhasPeriodoAnterior = await this.linhasDeConsulta(gerenciador, escopo, inicioPeriodoAnterior, fimPeriodoAnterior);
       const totaisPeriodoAnterior = somarRecebimentos(linhasPeriodoAnterior);
       const performancePeriodoAnterior = calcularIndicadoresPerformance(linhasPeriodoAnterior);
 
-      const pacotes = await gerenciador.getRepository(PacoteSessaoOrm).find({
-        where: {
-          tenantId,
-          criadoEm: Between(inicioEm, fimEm),
-          canceladoEm: IsNull(),
-          ...(profissionalId ? { profissionalId } : {}),
-          ...(filtro.pacienteId ? { pacienteId: filtro.pacienteId } : {})
-        },
-        take: 2000
-      });
-      const pacotesPeriodoAnterior = await gerenciador.getRepository(PacoteSessaoOrm).find({
-        where: {
-          tenantId,
-          criadoEm: Between(inicioPeriodoAnterior, fimPeriodoAnterior),
-          canceladoEm: IsNull(),
-          ...(profissionalId ? { profissionalId } : {}),
-          ...(filtro.pacienteId ? { pacienteId: filtro.pacienteId } : {})
-        },
-        take: 2000
-      });
+      const pacotes = await this.linhasDePacote(gerenciador, escopo, inicioEm, fimEm);
+      const pacotesPeriodoAnterior = await this.linhasDePacote(gerenciador, escopo, inicioPeriodoAnterior, fimPeriodoAnterior);
 
       return {
         inicioEm: inicioEm.toISOString(),
@@ -219,9 +185,10 @@ export class ServicoFinanceiroAgenda {
           pacotesPendenteCentavos: this.somarPacotes(pacotesPeriodoAnterior, 'pendente'),
           performance: performancePeriodoAnterior
         },
-        porProfissional: await this.quebrarPorProfissional(gerenciador, tenantId, consultas)
+        porProfissional: await this.quebrarPorProfissional(gerenciador, tenantId, linhas)
       };
-    });
+      // Uma foto so: a limpeza da agenda move a linha da consulta para o registro financeiro entre uma leitura e outra.
+    }, 'REPEATABLE READ');
   }
 
   /**
@@ -404,10 +371,73 @@ export class ServicoFinanceiroAgenda {
     });
   }
 
-  private somarPacotes(pacotes: PacoteSessaoOrm[], status: 'pago' | 'pendente'): number {
+  /**
+   * Consultas do periodo e, junto, o que ficou das consultas ja apagadas pela limpeza da agenda (CV-03 P6): o dinheiro
+   * recebido num mes nao muda porque a consulta saiu do banco.
+   */
+  private async linhasDeConsulta(
+    gerenciador: EntityManager, escopo: EscopoRecebimentos, inicioEm: Date, fimEm: Date
+  ): Promise<LinhaRecebimento[]> {
+    const consultas = await gerenciador.getRepository(AgendaConsultaOrm).find({
+      where: { ...escopo, inicioEm: Between(inicioEm, fimEm) },
+      order: { inicioEm: 'ASC' },
+      take: 5000
+    });
+    const registros = await this.registrosFinanceiros(gerenciador, escopo, 'consulta', inicioEm, fimEm);
+    return [
+      ...consultas.map((consulta) => ({
+        profissionalId: consulta.profissionalId ?? undefined,
+        status: consulta.status as string,
+        statusPagamento: consulta.statusPagamento ?? 'pendente',
+        valorCentavos: consulta.valorCentavos ?? 0
+      })),
+      ...registros.map((registro) => ({
+        profissionalId: registro.profissionalId ?? undefined,
+        status: registro.situacao,
+        statusPagamento: registro.statusPagamento,
+        valorCentavos: registro.valorCentavos
+      }))
+    ];
+  }
+
+  private async linhasDePacote(
+    gerenciador: EntityManager, escopo: EscopoRecebimentos, inicioEm: Date, fimEm: Date
+  ): Promise<Array<Pick<LinhaRecebimento, 'statusPagamento' | 'valorCentavos'>>> {
+    const pacotes = await gerenciador.getRepository(PacoteSessaoOrm).find({
+      where: { ...escopo, criadoEm: Between(inicioEm, fimEm), canceladoEm: IsNull() },
+      take: 2000
+    });
+    const registros = await this.registrosFinanceiros(gerenciador, escopo, 'pacote', inicioEm, fimEm);
+    return [
+      ...pacotes.map((pacote) => ({
+        statusPagamento: pacote.statusPagamento ?? 'pendente', valorCentavos: pacote.valorTotalCentavos ?? 0
+      })),
+      ...registros.filter((registro) => registro.situacao !== 'cancelado')
+    ];
+  }
+
+  /** O registro nao conhece a ficha: o filtro por paciente recalcula o codigo do pagador. */
+  private registrosFinanceiros(
+    gerenciador: EntityManager, { tenantId, profissionalId, pacienteId }: EscopoRecebimentos,
+    origem: 'consulta' | 'pacote', inicioEm: Date, fimEm: Date
+  ): Promise<RegistroFinanceiroOrm[]> {
+    return gerenciador.getRepository(RegistroFinanceiroOrm).find({
+      where: {
+        tenantId,
+        origem,
+        referenciaEm: Between(inicioEm, fimEm),
+        ...(profissionalId ? { profissionalId } : {}),
+        ...(pacienteId ? { codigoPagador: this.criptografia.gerarCodigoPagador(tenantId, pacienteId) } : {})
+      },
+      order: { referenciaEm: 'ASC' },
+      take: 5000
+    });
+  }
+
+  private somarPacotes(pacotes: Array<Pick<LinhaRecebimento, 'statusPagamento' | 'valorCentavos'>>, status: 'pago' | 'pendente'): number {
     return pacotes
-      .filter((pacote) => (pacote.statusPagamento ?? 'pendente') === status)
-      .reduce((total, pacote) => total + (pacote.valorTotalCentavos ?? 0), 0);
+      .filter((pacote) => pacote.statusPagamento === status)
+      .reduce((total, pacote) => total + pacote.valorCentavos, 0);
   }
 
   /**
@@ -418,9 +448,9 @@ export class ServicoFinanceiroAgenda {
   private async quebrarPorProfissional(
     gerenciador: EntityManager,
     tenantId: string,
-    consultas: AgendaConsultaOrm[]
+    consultas: LinhaRecebimento[]
   ): Promise<LinhaRecebimentoProfissionalDto[]> {
-    const porProfissional = new Map<string, AgendaConsultaOrm[]>();
+    const porProfissional = new Map<string, LinhaRecebimento[]>();
     for (const consulta of consultas) {
       const chave = consulta.profissionalId ?? '';
       porProfissional.set(chave, [...(porProfissional.get(chave) ?? []), consulta]);
@@ -442,12 +472,7 @@ export class ServicoFinanceiroAgenda {
 
     return [...porProfissional.entries()]
       .map(([profissionalId, linhas]) => {
-        const linhasFaturamento = linhas.map((consulta) => ({
-          status: consulta.status,
-          statusPagamento: consulta.statusPagamento ?? 'pendente',
-          valorCentavos: consulta.valorCentavos ?? 0
-        }));
-        const totais = somarRecebimentos(linhasFaturamento);
+        const totais = somarRecebimentos(linhas);
         return {
           profissionalId: profissionalId || undefined,
           profissionalNome: profissionalId ? (nomes.get(profissionalId) ?? 'Profissional') : 'Sem profissional',
@@ -458,7 +483,7 @@ export class ServicoFinanceiroAgenda {
           // Mesmas formulas do consolidado (Fase 263): gestor enxerga
           // comparecimento/falta/cancelamento/ticket medio por profissional,
           // nao so o dinheiro.
-          performance: calcularIndicadoresPerformance(linhasFaturamento)
+          performance: calcularIndicadoresPerformance(linhas)
         };
       })
       .filter((linha) => linha.consultas > 0)

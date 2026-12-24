@@ -17,6 +17,7 @@ import { ControladorAgenda } from './apresentacao/controlador-agenda';
 import { ControladorFinanceiroAgenda } from './apresentacao/controlador-financeiro-agenda';
 import { ServicoFinanceiroAgenda } from './aplicacao/servico-financeiro-agenda';
 import { PacoteSessaoOrm } from './infraestrutura/pacote-sessao.orm';
+import { RegistroFinanceiroOrm } from './infraestrutura/registro-financeiro.orm';
 import { ControladorAgendamentoPublico } from './apresentacao/controlador-agendamento-publico';
 import { ControladorGoogleAgenda } from './apresentacao/controlador-google-agenda';
 import { ServicoAgendamentoPublico } from './aplicacao/servico-agendamento-publico';
@@ -24,6 +25,7 @@ import { ServicoAgenda } from './aplicacao/servico-agenda';
 import { ServicoFollowupsAgenda } from './aplicacao/servico-followups-agenda';
 import { ProcessadorFollowupsAgenda } from './aplicacao/processador-followups-agenda';
 import { ProcessadorReagendamentoAposFalta } from './aplicacao/processador-reagendamento-apos-falta';
+import { ProcessadorLimpezaAgenda } from './aplicacao/processador-limpeza-agenda';
 import { ServicoExpedientes } from './aplicacao/servico-expedientes';
 import { ServicoTiposAtendimento } from './aplicacao/servico-tipos-atendimento';
 import { REDIS_OAUTH_STATE_GOOGLE, ServicoConexaoGoogleCalendar } from './aplicacao/servico-conexao-google-calendar';
@@ -45,7 +47,7 @@ import { GoogleCanalWatchOrm } from './infraestrutura/google-canal-watch.orm';
 import { ProfissionalGoogleConexaoOrm } from './infraestrutura/profissional-google-conexao.orm';
 
 const processadores = deveExecutarProcessadores()
-  ? [ProcessadorSincronizacaoGoogleCalendar, ProcessadorRenovacaoGoogleCalendar, ProcessadorFollowupsAgenda, ProcessadorReagendamentoAposFalta]
+  ? [ProcessadorSincronizacaoGoogleCalendar, ProcessadorRenovacaoGoogleCalendar, ProcessadorFollowupsAgenda, ProcessadorReagendamentoAposFalta, ProcessadorLimpezaAgenda]
   : [];
 
 @Module({
@@ -66,7 +68,8 @@ const processadores = deveExecutarProcessadores()
       ExpedienteProfissionalOrm,
       TipoAtendimentoOrm,
       AgendaRecorrenciaOrm,
-      PacoteSessaoOrm
+      PacoteSessaoOrm,
+      RegistroFinanceiroOrm
     ]),
     BullModule.registerQueue({ name: FILA_SINCRONIZACAO_GOOGLE }),
     ModuloAuth,
