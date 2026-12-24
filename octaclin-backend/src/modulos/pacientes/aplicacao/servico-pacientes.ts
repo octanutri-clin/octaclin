@@ -607,7 +607,8 @@ export class ServicoPacientes {
         tenantId,
         pacienteId,
         contaEliminadaId,
-        marcadorCifrado: this.criptografia.criptografar('[dados eliminados por solicitacao LGPD]')
+        marcadorCifrado: this.criptografia.criptografar('[dados eliminados por solicitacao LGPD]'),
+        chaveMensagemRecebida: (idExterno) => this.criptografia.gerarChaveMensagemRecebida(tenantId, idExterno)
       });
 
       const repositorioTombstone = gerenciador.getRepository(TombstoneExclusaoLgpdOrm);

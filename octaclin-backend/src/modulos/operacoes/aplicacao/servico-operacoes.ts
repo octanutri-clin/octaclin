@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { Between, EntityManager, FindOptionsWhere, In, LessThanOrEqual, MoreThanOrEqual } from 'typeorm';
+import { Between, EntityManager, FindOptionsWhere, In, JsonContains, LessThanOrEqual, MoreThanOrEqual, Not } from 'typeorm';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { obterTotalFalhasAuditoria } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
@@ -851,7 +851,13 @@ export class ServicoOperacoes {
     const intervalo = this.normalizarIntervalo(filtros.inicio, filtros.fim);
     const [mensagens, outbox, consultas] = await Promise.all([
       gerenciador.getRepository(MensagemNotificacaoOrm).find({
-        where: { tenantId, status: 'falhou', ...(intervalo ? { criadoEm: intervalo } : {}) },
+        // R4-750-03: mensagem de ficha eliminada é só histórico; não há o que reenviar.
+        where: {
+          tenantId,
+          status: 'falhou',
+          payload: Not(JsonContains({ conteudoEliminado: true })),
+          ...(intervalo ? { criadoEm: intervalo } : {})
+        },
         order: { criadoEm: 'DESC' },
         take: 500
       }),
@@ -1207,7 +1213,7 @@ export class ServicoOperacoes {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
       const mensagem = await repositorio.findOne({ where: { id: mensagemId, tenantId, status: 'falhou' }, lock: { mode: 'pessimistic_write' } });
-      if (!mensagem) throw new NotFoundException('Mensagem falha nao encontrada.');
+      if (!mensagem || mensagem.payload?.conteudoEliminado) throw new NotFoundException('Mensagem falha nao encontrada.');
 
       mensagem.status = 'pendente';
       mensagem.erro = undefined;

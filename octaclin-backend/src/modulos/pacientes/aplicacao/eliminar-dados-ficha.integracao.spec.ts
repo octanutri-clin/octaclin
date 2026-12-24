@@ -313,8 +313,8 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
   it('D7: exceção legal vigente preserva só a evidência da denúncia', async () => {
     const alvo = await semear(clinicaA, true);
     await eliminar(clinicaA, alvo.id);
-    const retida = await um('select evidencia_criptografada as e, hold_justificativa_criptografada as j from denuncias_comunidade where comentario_id=$1', [alvo.comentarioId]);
-    expect(retida).toEqual({ e: bytes('evidencia'), j: bytes('justificativa') });
+    const retida = await um('select evidencia_criptografada as e, hold_justificativa_criptografada as j, hold_ate is not null as h, decisao_criptografada as d from denuncias_comunidade where comentario_id=$1', [alvo.comentarioId]);
+    expect(retida).toEqual({ e: bytes('evidencia'), j: bytes('justificativa'), h: true, d: null });
     expect(await um('select conteudo_criptografado as c from comentarios_comunidade where id=$1', [alvo.comentarioId])).toEqual({ c: null });
   });
 
@@ -455,6 +455,65 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       executorTenant: intercalado, comunicacoes: { retomarEventoNotificacao: async () => 'retomada' }
     }) as { reprocessarMensagemFalha: (t: string, id: string) => Promise<unknown> }).reprocessarMensagemFalha(clinicaA.tenantId, id));
     expect(await conteudoDaMensagem(id)).toEqual({ payload: { conteudoEliminado: true, destinoMascarado: 'a***@b***.test' }, conteudo: null, erro: 'ficha_indisponivel' });
+  });
+
+  it('mensagem recebida que o WhatsApp entrega de novo depois da eliminação não volta, nem em outra clínica do mesmo número', async () => {
+    const alvo = await criarPaciente(clinicaA);
+    const contato = `5511${String(Date.now()).slice(-9)}`;
+    await owner.query('update pacientes set contato_criptografado=$2 where id=$1', [alvo.id, new CriptografiaDadosSensiveis().criptografar(contato)]);
+    const webhook = new ServicoWebhookWhatsapp(runtime, executor, new CriptografiaDadosSensiveis());
+    const entrada = { mensagem: { id: `wamid.${randomUUID()}`, from: contato, type: 'text', timestamp: '1700000000', text: { body: 'texto sintetico' } } };
+    // As duas clínicas têm canal ativo sem número próprio: compartilham o número da plataforma.
+    const entregar = () => (webhook as unknown as { registrarMensagemEmAlgumTenant: (t: { id: string }[], e: unknown) => Promise<boolean> })
+      .registrarMensagemEmAlgumTenant([{ id: clinicaA.tenantId }, { id: clinicaB.tenantId }], entrada);
+    const total = async () => (await um('select count(*)::int as n from mensagens_notificacao')).n as number;
+
+    await expect(entregar()).resolves.toBe(true);
+    expect(await contar('mensagens_notificacao', alvo.id)).toBe(1);
+    const antes = await total();
+    await expect(entregar()).resolves.toBe(false);
+    expect(await total()).toBe(antes);
+
+    await eliminar(clinicaA, alvo.id);
+    await expect(entregar()).resolves.toBe(false);
+    expect(await total()).toBe(antes);
+    const linha = await um('select payload, chave_idempotencia as chave from mensagens_notificacao where paciente_id=$1', [alvo.id]);
+    expect(linha.payload).toEqual({ conteudoEliminado: true, direcao: 'recebida', destinoMascarado: `***${contato.slice(-4)}` });
+    expect(linha.chave).toEqual(expect.any(String));
+    expect(linha.chave).not.toContain(entrada.mensagem.id);
+  });
+
+  it('mensagem recebida gravada em duplicidade, na mesma ficha ou em outra, não trava a eliminação', async () => {
+    const fichas = [await criarPaciente(clinicaA), await criarPaciente(clinicaA)];
+    const idExterno = `wamid.${randomUUID()}`;
+    for (const { id } of [fichas[0], fichas[0], fichas[1]]) {
+      await owner.query(`insert into mensagens_notificacao(tenant_id,paciente_id,canal_id,status,payload) values($1,$2,$3,'recebido',$4)`,
+        [clinicaA.tenantId, id, clinicaA.canalId, { direcao: 'recebida', idExterno }]);
+    }
+    for (const { id } of fichas) await eliminar(clinicaA, id);
+    const linhas = await owner.query('select payload, chave_idempotencia as chave from mensagens_notificacao where paciente_id = any($1)', [fichas.map(({ id }) => id)]);
+    expect(linhas.map((linha: { payload: unknown }) => linha.payload)).toEqual(Array(3).fill({ conteudoEliminado: true, direcao: 'recebida' }));
+    expect(linhas.filter((linha: { chave: string | null }) => linha.chave)).toHaveLength(1);
+  });
+
+  it('falha já higienizada sai da central e não pode ser reprocessada', async () => {
+    const alvo = await semear(clinicaA);
+    const id = await mensagem(clinicaA, alvo.id, { status: 'falhou', payload: { destino: 'a@b.test' }, erro: 'falha' });
+    const visivel = await mensagem(clinicaA, alvo.colega, { status: 'falhou', payload: { destino: 'c@d.test' }, erro: 'falha' });
+    await eliminar(clinicaA, alvo.id);
+    const antes = await um('select to_jsonb(m) as linha from mensagens_notificacao m where id=$1', [id]);
+    const retomarEventoNotificacao = jest.fn();
+    const central = Object.assign(Object.create(ServicoOperacoes.prototype), { executorTenant: executor, comunicacoes: { retomarEventoNotificacao } }) as {
+      reprocessarMensagemFalha: (t: string, id: string) => Promise<unknown>;
+      carregarFalhasComunicacao: (m: unknown, t: string, f: unknown) => Promise<Array<{ referenciaId: string }>>;
+    };
+    await expect(central.reprocessarMensagemFalha(clinicaA.tenantId, id)).rejects.toThrow('Mensagem falha nao encontrada.');
+    expect(retomarEventoNotificacao).not.toHaveBeenCalled();
+    expect(await um('select to_jsonb(m) as linha from mensagens_notificacao m where id=$1', [id])).toEqual(antes);
+    const falhas = await executor.executar(clinicaA.tenantId, (m) => central.carregarFalhasComunicacao(m, clinicaA.tenantId, {}));
+    const referencias = falhas.map((falha) => falha.referenciaId);
+    expect(referencias).toContain(visivel);
+    expect(referencias).not.toContain(id);
   });
 
   it('recibo tardio do provedor, lido antes da limpeza, não devolve o destino à mensagem', async () => {
@@ -607,7 +666,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
         escrita = escrever(r).then(() => 'gravou', (erro: Error) => erro.message);
         await esperarBloqueio();
         await eliminacao.query(`update pacientes set status_ciclo_vida='DELETED', contato_criptografado=null where id=$1`, [r.alvo.id]);
-        await eliminarDadosForaDoProntuario(eliminacao.manager, { tenantId: clinicaA.tenantId, pacienteId: r.alvo.id, marcadorCifrado: bytes('marcador') });
+        await eliminarDadosForaDoProntuario(eliminacao.manager, { tenantId: clinicaA.tenantId, pacienteId: r.alvo.id, marcadorCifrado: bytes('marcador'), chaveMensagemRecebida: (id) => id });
         await eliminacao.commitTransaction();
         await escrita;
       } finally {

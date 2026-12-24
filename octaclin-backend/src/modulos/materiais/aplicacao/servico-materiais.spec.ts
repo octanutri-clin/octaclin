@@ -59,6 +59,19 @@ describe('ServicoMateriais', () => {
     expect(salvos.every((envio) => envio.proximoLembreteEm instanceof Date)).toBe(true);
     expect(salvos.every((envio) => (envio.proximoLembreteEm as Date).getTime() - (envio.enviadoEm as Date).getTime() === 72 * 60 * 60 * 1000)).toBe(true);
   });
+  it('trava as fichas do lote em ordem de id e preserva a ordem do pedido nos envios', async () => {
+    const travadas: string[] = [];
+    const salvos: Array<{ pacienteId: string }> = [];
+    const repositorios = new Map<unknown, unknown>([
+      [PacienteOrm, { findOne: jest.fn(async ({ where }: { where: { id: string } }) => { travadas.push(where.id); return { id: where.id, statusCicloVida: 'ACTIVE' }; }) }],
+      [MaterialEducativoOrm, { findOne: jest.fn(async () => ({ id: 'm1', tenantId: 'tenant-1', ativo: true })) }],
+      [EnvioMaterialPacienteOrm, { create: jest.fn((dados) => dados), save: jest.fn(async (dados) => { salvos.push(...dados); return dados; }) }]
+    ]);
+    const servico = new ServicoMateriais({ executar: jest.fn((_tenantId, fn) => fn({ getRepository: (entity: unknown) => repositorios.get(entity) })) } as never, {} as never);
+    await servico.enviarMaterialLote('tenant-1', usuarioColaborador.usuarioId, { materialId: 'm1', pacienteIds: ['c3', 'A1', 'b2'] }, usuarioColaborador);
+    expect(travadas).toEqual(['A1', 'b2', 'c3']);
+    expect(salvos.map((envio) => envio.pacienteId)).toEqual(['c3', 'A1', 'b2']);
+  });
   it('deve criar material reutilizavel e enviar ao paciente no contexto do tenant', async () => {
     const materiaisSalvos: Record<string, unknown>[] = [];
     const enviosSalvos: Record<string, unknown>[] = [];
