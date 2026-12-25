@@ -93,7 +93,8 @@ O que a rotina mantém, mesmo vencido:
 - consulta com qualquer registro clínico ligado a ela;
 - consulta em aberto paga, ou com registro clínico do paciente no mesmo dia: pode ter acontecido. Contam evolução, nota
   de voz, documento, antropometria, exame, foto, conduta e plano (criação, revisão ou publicação), análise, restrição e
-  gestação, mesmo sem apontar para a consulta (R4-756-03);
+  gestação, mesmo sem apontar para a consulta (R4-756-03). Contam também a decisão sobre pedido de restrição, a ativação
+  do plano, a leitura do diário ou do questionário pelo profissional e o anexo de exame ou documento (R4-756-04);
 - falta em pacote não cancelado: é a prova da sessão consumida;
 - consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). Sem vínculo gravado, a
   consulta só sai se toda escrita no Google teve resposta desde a criação (`google_escritas_respondidas`, migration 1096)

@@ -17,9 +17,10 @@ export const TABELAS_CLINICAS_DA_CONSULTA = [
 
 /**
  * Registro clínico que o profissional fez, sem precisar apontar a consulta (R4-756-03): origem e datas que contam.
+ * Toda tabela da ficha está aqui ou tem motivo declarado na suíte de integração (R4-756-04).
  * `timestamptz` vira o dia no fuso da consulta; a versão chega à ficha pelo registro que ela versiona.
  */
-const PROVAS_DO_DIA: ReadonlyArray<{ origem: string; instantes?: readonly string[]; dias?: readonly string[] }> = [
+export const PROVAS_DO_DIA: ReadonlyArray<{ origem: string; instantes?: readonly string[]; dias?: readonly string[] }> = [
   { origem: 'evolucoes_clinicas r', instantes: ['r.criado_em'] },
   { origem: 'anotacoes_voz r', instantes: ['r.criado_em'] },
   { origem: 'documentos_emitidos r', instantes: ['r.emitido_em'] },
@@ -34,10 +35,21 @@ const PROVAS_DO_DIA: ReadonlyArray<{ origem: string; instantes?: readonly string
     origem: 'planos_alimentares r join plano_alimentar_versoes v on v.tenant_id = r.tenant_id and v.plano_id = r.id',
     instantes: ['v.criado_em', 'v.revisada_em', 'v.publicada_em']
   },
+  {
+    origem: 'planos_alimentares r join plano_alimentar_ativacao_eventos e on e.tenant_id = r.tenant_id and e.plano_id = r.id',
+    instantes: ['e.criado_em']
+  },
+  // Escritos pelo paciente: conta a leitura do profissional, não o envio.
+  { origem: 'logs_diario_rapido r', instantes: ['r.revisado_em'] },
+  { origem: 'envios_questionario r', instantes: ['r.revisado_em'] },
+  // O anexo não diz quem enviou; na dúvida, a consulta fica.
+  { origem: "(select * from arquivos_midia where categoria in ('exame', 'documento')) r", instantes: ['r.confirmado_em'] },
   { origem: 'registros_analises_factuais r', instantes: ['r.criado_em'] },
   { origem: 'restricoes_pacientes_revisoes r', instantes: ['r.criado_em'] },
   { origem: 'avaliacoes_restricoes_revisoes r', instantes: ['r.criado_em'] },
   { origem: 'reconfirmacoes_restricoes r', instantes: ['r.atestado_em'] },
+  // Decisão que mantém todos os itens não cria revisão da restrição (R4-756-04).
+  { origem: 'solicitacoes_restricoes_pacientes r', instantes: ['r.decidido_em'] },
   { origem: 'gestacoes_pacientes r', instantes: ['r.criado_em'] },
   { origem: 'referencias_gestacao r', instantes: ['r.criado_em'] }
 ];

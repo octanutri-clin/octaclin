@@ -11,7 +11,7 @@ import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado'
 import { ServicoPacientes } from '../../pacientes/aplicacao/servico-pacientes';
 import { alocarSeqEscritaGoogle, ERRO_EVENTO_GOOGLE_INCERTO } from './escrita-google';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
-import { limparAgendaDaFicha, TABELAS_CLINICAS_DA_CONSULTA } from './limpar-agenda-ficha';
+import { limparAgendaDaFicha, PROVAS_DO_DIA, TABELAS_CLINICAS_DA_CONSULTA } from './limpar-agenda-ficha';
 import { ProcessadorLimpezaAgenda } from './processador-limpeza-agenda';
 import { ServicoAgendamentoPublico } from './servico-agendamento-publico';
 import { ServicoFinanceiroAgenda } from './servico-financeiro-agenda';
@@ -276,7 +276,9 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     ['condutas_terapeuticas_versoes', 'criado_em'], ['condutas_terapeuticas_versoes', 'revisada_em'], ['condutas_terapeuticas_versoes', 'publicada_em'],
     ['plano_alimentar_versoes', 'criado_em'], ['plano_alimentar_versoes', 'revisada_em'], ['plano_alimentar_versoes', 'publicada_em'],
     ['registros_analises_factuais', 'criado_em'], ['restricoes_pacientes_revisoes', 'criado_em'], ['avaliacoes_restricoes_revisoes', 'criado_em'],
-    ['reconfirmacoes_restricoes', 'atestado_em'], ['gestacoes_pacientes', 'criado_em'], ['referencias_gestacao', 'criado_em']
+    ['reconfirmacoes_restricoes', 'atestado_em'], ['gestacoes_pacientes', 'criado_em'], ['referencias_gestacao', 'criado_em'],
+    ['solicitacoes_restricoes_pacientes', 'decidido_em'], ['logs_diario_rapido', 'revisado_em'], ['envios_questionario', 'revisado_em'],
+    ['plano_alimentar_ativacao_eventos', 'criado_em'], ['arquivos_midia', 'confirmado_em']
   ])('R4-756-03: %s com %s no dia segura a consulta em aberto, mesmo sem apontar para ela', async (tabela, coluna) => {
     const p = await ficha(a);
     // 22h de 01/09 em São Paulo.
@@ -288,13 +290,15 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     const fixos: Record<string, unknown> = {
       tenant_id: a.tenantId, paciente_id: p, numero: 1, situacao: 'nao_informado', evento: 'criacao', meio: 'presencial'
     };
+    const criadaEm = async (nome: string) => (await q.query(`select 1 from information_schema.columns
+      where table_schema='public' and table_name=$1 and column_name='criado_em'`, [nome])).length ? { criado_em: outroDia } : {};
     /** Só a data importa: preenche as colunas obrigatórias, sem gatilhos nem chaves. A transação é desfeita no fim. */
     const inserir = async (nome: string, extra: Record<string, unknown>): Promise<string> => {
       const obrigatorias: Array<{ c: string; t: string }> = await q.query(`select column_name as c, data_type as t from information_schema.columns
         where table_schema='public' and table_name=$1 and is_nullable='NO' and column_default is null`, [nome]);
-      const valor = (t: string) => t === 'uuid' ? randomUUID() : t === 'bytea' ? Buffer.alloc(32, 1) : t === 'integer' ? 1 : /^(timestamp|date)/.test(t) ? outroDia : 'sintetico';
-      const tipo = nome === 'condutas_terapeuticas' ? 'orientacao' : 'relatorio_alta';
-      const linha: Record<string, unknown> = { ...Object.fromEntries(obrigatorias.map(({ c, t }) => [c, c === 'tipo' ? tipo : fixos[c] ?? valor(t)])), criado_em: outroDia, ...extra };
+      const valor = (t: string) => t === 'uuid' ? randomUUID() : t === 'bytea' ? Buffer.alloc(32, 1) : /^(integer|bigint)$/.test(t) ? 1 : t === 'boolean' ? true : /^(timestamp|date)/.test(t) ? outroDia : 'sintetico';
+      const tipo = { condutas_terapeuticas: 'orientacao', solicitacoes_restricoes_pacientes: 'inclusao', arquivos_midia: 'documento' }[nome] ?? 'relatorio_alta';
+      const linha: Record<string, unknown> = { ...Object.fromEntries(obrigatorias.map(({ c, t }) => [c, c === 'tipo' ? tipo : fixos[c] ?? valor(t)])), ...await criadaEm(nome), ...extra };
       const colunas = Object.keys(linha);
       return (await q.query(`insert into ${nome}(${colunas.join(',')}) values(${colunas.map((_, n) => `$${n + 1}`).join(',')}) returning id`, Object.values(linha)))[0].id;
     };
@@ -302,7 +306,7 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
       await q.startTransaction();
       await q.query("set local session_replication_role = 'replica'");
       const vinculo = tabela === 'condutas_terapeuticas_versoes' ? { conduta_terapeutica_id: await inserir('condutas_terapeuticas', {}) }
-        : tabela === 'plano_alimentar_versoes' ? { plano_id: await inserir('planos_alimentares', {}) } : {};
+        : ['plano_alimentar_versoes', 'plano_alimentar_ativacao_eventos'].includes(tabela) ? { plano_id: await inserir('planos_alimentares', {}) } : {};
       const soData = ['avaliada_em', 'coletada_em', 'capturada_em'].includes(coluna);
       // O plano revisado e o publicado exigem os dados da revisão.
       const revisada = { revisada_em: outroDia, revisada_por_usuario_id: randomUUID() };
@@ -311,7 +315,10 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         calculo_snapshot_criptografado: bytes('x'), totais_snapshot_criptografado: bytes('x'), hash_conteudo: 'a'.repeat(64)
       };
       const doPlano = tabela !== 'plano_alimentar_versoes' ? {} : coluna === 'revisada_em' ? revisada : coluna === 'publicada_em' ? publicada : {};
-      await inserir(tabela, { ...vinculo, ...doPlano, [coluna]: soData ? '2025-09-01' : new Date('2025-09-01T18:00:00Z') });
+      const decidida = tabela === 'solicitacoes_restricoes_pacientes' ? {
+        estado: 'recusada', decidido_por_usuario_id: randomUUID(), explicacao_paciente_criptografada: Buffer.alloc(32, 1), desfecho_criptografado: Buffer.alloc(32, 1)
+      } : tabela === 'logs_diario_rapido' ? { revisado_por_usuario_id: randomUUID() } : {};
+      await inserir(tabela, { ...vinculo, ...doPlano, ...decidida, [coluna]: soData ? '2025-09-01' : new Date('2025-09-01T18:00:00Z') });
       await limparAgendaDaFicha(q.manager, new CriptografiaDadosSensiveis(), a.tenantId, p, agora);
       expect(await q.query('select id from agenda_consultas where paciente_id=$1', [p])).toEqual([{ id: aberta }]);
     } finally {
@@ -712,6 +719,46 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     const chaves = await owner.query(`select conrelid::regclass::text as tabela from pg_constraint
       where contype='f' and confrelid='agenda_consultas'::regclass and confdeltype <> 'c' order by 1`);
     expect(chaves.map((l: { tabela: string }) => l.tabela)).toEqual([...TABELAS_CLINICAS_DA_CONSULTA, 'agenda_solicitacoes'].sort());
+  });
+
+  it('R4-756-04: toda tabela com data ligada à ficha é prova do dia ou tem motivo declarado para não ser', async () => {
+    const semProva: Record<string, string[]> = {
+      'agenda, mensagens e cobrança: não provam atendimento': [
+        'agenda_consultas', 'agenda_recorrencias', 'agenda_solicitacoes', 'ocorrencias_followup_agenda', 'politicas_followup_agenda', 'pacotes_sessao',
+        'conversas_portal_paciente', 'mensagens_portal_paciente', 'mensagens_notificacao', 'notificacoes', 'execucoes_regra'
+      ],
+      'escrito pelo paciente; a leitura pelo profissional conta onde existe': ['respostas_checkin', 'resposta_valores', 'evolucoes_fotograficas_arquivos'],
+      'estado atual: cada ato do profissional está na revisão, na versão ou no evento': [
+        'restricoes_pacientes', 'avaliacoes_restricoes_pacientes', 'plano_alimentar_refeicao_estados'
+      ],
+      'filho da linha que já é prova': ['marcadores_exames_laboratoriais'],
+      'envio e acompanhamento, inclusive programados': [
+        'acompanhamento_tarefas', 'agendamentos_questionario', 'envios_material_paciente', 'compartilhamentos_receita_nutricional',
+        'entregas_compartilhamento_receita', 'preferencias_compartilhamento_receita', 'paciente_badges'
+      ],
+      'acesso, consentimento e cadastro': [
+        'acompanhantes', 'consentimentos_conquistas', 'consentimentos_evolucao_fotografica', 'consentimentos_gestacao', 'convites_paciente_acesso',
+        'pacientes_perfis', 'sincronizacoes_mobile', 'subscriptions_push_paciente', 'vinculos_representacao_paciente'
+      ],
+      'comunidade': [
+        'comentarios_comunidade', 'curtidas_comunidade', 'denuncias_comunidade', 'membros_circulo', 'moderacoes_post', 'posts_comunidade', 'revisoes_publicacao'
+      ],
+      'calculado ou gerado pelo sistema; o que o profissional aceita vira registro próprio': [
+        'ai_sentiment_analysis', 'comandos_ia318', 'eventos_timeline', 'food_recognition_cache', 'metricas_temporais',
+        'prioridades_acompanhamento_historico', 'prioridades_acompanhamento_paciente', 'proveniencias_ia318', 'transcricoes_midia'
+      ]
+    };
+    const provas = PROVAS_DO_DIA.flatMap(({ origem }) => [...origem.matchAll(/(?:^|from |join )([a-z_]+)/g)].map(([, tabela]) => tabela));
+    const existentes: Array<{ tabela: string }> = await owner.query(`with da_ficha as (
+        select c.table_name::text as tabela from information_schema.columns c join information_schema.tables t using (table_schema, table_name)
+        where c.table_schema = 'public' and c.column_name = 'paciente_id' and t.table_type = 'BASE TABLE'),
+      ligadas as (select tabela from da_ficha union select f.conrelid::regclass::text from pg_constraint f
+        where f.contype = 'f' and f.confrelid::regclass::text in (select tabela from da_ficha))
+      select tabela from ligadas where exists (select 1 from information_schema.columns c where c.table_schema = 'public'
+        and c.table_name = tabela and (c.data_type = 'date' or c.data_type like 'timestamp%')) order by 1`);
+    const declaradas = [...new Set([...provas, ...Object.values(semProva).flat()])];
+    expect(existentes.map(({ tabela }) => tabela).filter((tabela) => !declaradas.includes(tabela))).toEqual([]);
+    expect(Object.values(semProva).flat().filter((tabela) => provas.includes(tabela))).toEqual([]);
   });
 
   it('a migration volta atrás só com a tabela vazia', async () => {
