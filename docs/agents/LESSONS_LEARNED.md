@@ -364,3 +364,13 @@ para merge" quando a revisão cruzada está pendente. Correção: revisão indep
 `bb4e0a1b..0b2f5903` junto da próxima rodada do Codex; achado vira PR nova, sem reverter às cegas. Como evitar: PR R4
 com revisão independente pendente fica em Draft mesmo com CI verde, e a mensagem de "pronta" ao proprietário diz
 "aguardando revisão independente". Controle: manual (Draft e aviso no corpo da PR). Status do controle: manual.
+
+## 2026-12-23 — Alertas de produção existiam e não avisavam
+
+Problema: a cota do banco de produção acabou no fim de outubro, novembro e dezembro, e ninguém foi avisado. Causa: (1) o passo
+que abre a issue de backup roda sem checkout; o `gh` não descobre o repositório e falha com `not a git repository`, então o
+alerta falhava justamente quando o backup falhava; (2) o monitor de saúde exigia situação geral `ok`, impossível enquanto o
+ClamAV não está configurado, e ficou vermelho em todas as execuções lidas desde 17/11, com a mesma issue aberta desde 12/09.
+Correção: `GH_REPO` nos workflows de alerta e exceção nominal para a degradação aceita. Como evitar: provar o caminho de falha do
+alerta, não só o de sucesso; tratar alerta aberto há dias como defeito do alerta. Controle: `test:monitor-producao` e
+`test:verificar-seguranca-producao` no job `governanca`. Status do controle: automated.
