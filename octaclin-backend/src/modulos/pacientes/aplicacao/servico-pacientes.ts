@@ -80,6 +80,7 @@ import { cancelarTarefaRevisaoPerfil, lerDataRevisaoPerfil, reatribuirTarefaRevi
 import { PrioridadeAcompanhamentoHistoricoOrm } from '../infraestrutura/prioridade-acompanhamento-historico.orm';
 import { PrioridadeAcompanhamentoPacienteOrm } from '../infraestrutura/prioridade-acompanhamento-paciente.orm';
 import { condicaoFaixaEfetivaPrioridade, consultarPrioridadesOperacionais, PrioridadeOperacional } from './projecao-prioridade-acompanhamento';
+import { obterDataUltimoRegistroProntuario } from './ultimo-registro-prontuario';
 import { TombstoneExclusaoLgpdOrm } from '../../../infraestrutura/lgpd/tombstone-exclusao-lgpd.orm';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { RefreshTokenOrm } from '../../auth/infraestrutura/refresh-token.orm';
@@ -674,25 +675,7 @@ export class ServicoPacientes {
     tenantId: string,
     pacienteId: string
   ): Promise<Date | null> {
-    const linhas = await gerenciador.query<Array<{ ultimo: string | null }>>(
-      `
-        select greatest(
-          coalesce((select max(criado_em) from evolucoes_clinicas where tenant_id = $1 and paciente_id = $2), 'epoch'),
-          coalesce((select max(avaliada_em) from avaliacoes_antropometricas where tenant_id = $1 and paciente_id = $2), 'epoch'),
-          coalesce((select max(emitido_em) from documentos_emitidos where tenant_id = $1 and paciente_id = $2), 'epoch'),
-          coalesce((select max(inicio_em) from agenda_consultas where tenant_id = $1 and paciente_id = $2 and status = 'concluida'), 'epoch'),
-          coalesce((select max(coletada_em) from coletas_exames_laboratoriais where tenant_id = $1 and paciente_id = $2), 'epoch'),
-          coalesce((select max(capturada_em) from evolucoes_fotograficas where tenant_id = $1 and paciente_id = $2), 'epoch')
-          ,coalesce((select max(mensagem.criado_em) from mensagens_portal_paciente mensagem
-            inner join conversas_portal_paciente conversa
-              on conversa.tenant_id = mensagem.tenant_id and conversa.id = mensagem.conversa_id
-            where conversa.tenant_id = $1 and conversa.paciente_id = $2), 'epoch')
-        ) as ultimo
-      `,
-      [tenantId, pacienteId]
-    );
-    const ultimo = linhas[0]?.ultimo ? new Date(linhas[0].ultimo) : null;
-    return ultimo && ultimo.getTime() > 0 ? ultimo : null;
+    return obterDataUltimoRegistroProntuario(gerenciador, tenantId, pacienteId);
   }
 
   private mapearResposta(
