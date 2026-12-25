@@ -50,6 +50,9 @@ Quem altera uma mensagem já existente (envio, recibo do WhatsApp, reprocessamen
 codificado, por uma chave cega (HMAC, com o tenant no cálculo) em `chave_idempotencia`. O webhook consulta o id e a chave.
 A repetida também para na clínica em que já existe; antes, seguia para a próxima clínica do mesmo número.
 
+**Entregas simultâneas da mesma mensagem (R4-750-05):** uma por vez, por clínica e id do provedor. A segunda espera a primeira
+terminar e então confere: vê a mensagem gravada ou, se a ficha já foi eliminada, a chave cega dela. Não grava de novo.
+
 **Falha já limpa (R4-750-03):** sai da central de Operações, e o reprocessamento responde 404 sem mudar a linha.
 
 **Envio de material em lote (R4-750-04):** trava as fichas em ordem de id, como a reconciliação de tarefas.

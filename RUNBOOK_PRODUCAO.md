@@ -1075,6 +1075,10 @@ ransomware, usar tambem `RUNBOOK_RECUPERACAO_RANSOMWARE.md`. Retencao
 versionada nao deve ser descrita como WORM enquanto o gate de Object Lock
 COMPLIANCE permanecer `nao_comprovada`.
 
+O prazo que cada provedor guarda os dados, e o que ainda esta fora da politica,
+ficam em `docs/governance/RETENCAO_POR_PROVEDOR.md`. Copia criada antes de uma
+migration (snapshot ou branch) nao expira sozinha: defina a data para apagar.
+
 Antes de go-live e antes de migrations sensiveis:
 
 1. Gerar backup com `powershell -ExecutionPolicy Bypass -File .\validar-backup-restore.ps1`.
@@ -1752,6 +1756,7 @@ O workflow `Monitor producao` verifica a cada 30 minutos, quando habilitado:
 
 - `/health/pronto`, incluindo banco e migrations;
 - `/health/detalhado`, incluindo Redis, email, WhatsApp e Google Calendar;
+  qualquer check em `falha`, ou degradado fora da lista de excecoes, gera alerta;
 - `/login`, sem autenticar, para confirmar que a web entrega a identidade
   OctaClin.
 
@@ -1759,6 +1764,12 @@ Falha persistente abre a issue `[Alerta producao] Saude externa indisponivel`.
 O workflow tambem acompanha `Backup producao` e usa a issue
 `[Alerta producao] Backup automatico falhou`. As issues sao deduplicadas e
 fechadas pelo proprio workflow na recuperacao.
+
+Unica excecao: `antimalware` em `degradado` (ClamAV nao configurado, risco
+aceito) nao abre alerta. O nome sai em `degradacoesAceitas` no resultado da
+execucao. ClamAV configurado e fora do ar responde `falha` e continua alertando.
+Issue de alerta aberta ha dias precisa de investigacao: enquanto ela existir, uma
+queda nova nao cria outra.
 
 Execucao manual:
 

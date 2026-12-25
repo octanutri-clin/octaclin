@@ -17,6 +17,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Sem checkout o gh nao descobre o repositorio sozinho.
+  GH_REPO: ${{ github.repository }}
   GH_TOKEN: ${{ github.token }}
   OCTACLIN_MONITOR_BACKEND_URL: ${{ vars.OCTACLIN_MONITOR_BACKEND_URL }}
   OCTACLIN_MONITOR_WEB_URL: ${{ vars.OCTACLIN_MONITOR_WEB_URL }}
