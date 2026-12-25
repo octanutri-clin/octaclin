@@ -82,7 +82,7 @@ export class ServicoRegistrosAnaliseFactual {
   return this.executor.executar(tenantId,async g=>{
    await this.carteira(g,tenantId,pacienteId,usuario);const r=await this.obterRegistro(g,tenantId,pacienteId,id);
    // Referências usam só a versão e o contexto gravados no registro (T3b), depois da carteira.
-   const registro=decifrarRegistroAnalise(this.crypto,r),projecao=projetarRegistroFactual(r,registro,incluirReferencias);
+   const registro=this.decifrarRegistro(r),projecao=projetarRegistroFactual(r,registro,incluirReferencias);
    if(!incluirFontesDoRelatorio)return projecao;
    // Relatório é o ponto em que o dado sai do sistema (impressão): auditado como as
    // exportações, na mesma transação e sem conteúdo clínico (revisão R4 da #455).
@@ -154,7 +154,7 @@ export class ServicoRegistrosAnaliseFactual {
   const tenantId=uuid(tenant),pacienteId=uuid(paciente),id=uuid(registroId);this.autorizar(tenantId,usuario,false);
   return this.executor.executar(tenantId,async g=>{
    await this.carteira(g,tenantId,pacienteId,usuario);
-   return decifrarRegistroAnalise(this.crypto,await this.obterRegistro(g,tenantId,pacienteId,id));
+   return this.decifrarRegistro(await this.obterRegistro(g,tenantId,pacienteId,id));
   });
  }
  async comparar(tenant:string,paciente:string,usuario:UsuarioAutenticado,antesId:string,depoisId:string):Promise<ComparacaoVersoesFactuais>{
@@ -167,7 +167,7 @@ export class ServicoRegistrosAnaliseFactual {
    await this.carteira(g,tenantId,pacienteId,usuario);
    // Autorizar os DOIS recursos antes de abrir qualquer conteúdo. Sem nested tx.
    const antes=await this.obterRegistro(g,tenantId,pacienteId,a),depois=await this.obterRegistro(g,tenantId,pacienteId,b);
-   const registroAntes=decifrarRegistroAnalise(this.crypto,antes),registroDepois=decifrarRegistroAnalise(this.crypto,depois);
+   const registroAntes=this.decifrarRegistro(antes),registroDepois=this.decifrarRegistro(depois);
    return projetar(antes,depois,compararVersoesFactuais(registroAntes.versao,registroDepois.versao),registroAntes,registroDepois);
   });
  }
@@ -176,6 +176,7 @@ export class ServicoRegistrosAnaliseFactual {
   if(!r)throw new NotFoundException('Registro indisponível.');
   return r;
  }
+ private decifrarRegistro(r:RegistroAnaliseFactualOrm):RegistroAnaliseFactual{return decifrarRegistroAnalise(this.crypto,r);}
  private autorizar(tenantId:string,u:UsuarioAutenticado,escrita:boolean):void {
   if(u.papel!=='Professional'||uuid(u.tenantId)!==tenantId||!u.permissoes.includes('planos_alimentares.ler')||
    (escrita&&!u.permissoes.includes('planos_alimentares.gerenciar')))throw new ForbiddenException('Operação não autorizada.');
@@ -254,7 +255,7 @@ export class ServicoRegistrosAnaliseFactual {
     const porId=new Map(conteudos.map(c=>[c.id,c.conteudoCriptografado]));
     for(const r of consultados){const c=porId.get(r.id);if(!Buffer.isBuffer(c))throw new UnprocessableEntityException('Registro do histórico indisponível.');r.conteudoCriptografado=c;}
    }
-   const registros=itens.map(r=>decifrarRegistroAnalise(this.crypto,r)),maisAntigoConsultado=temMais?decifrarRegistroAnalise(this.crypto,consultados[limite]):undefined;
+   const registros=itens.map(r=>this.decifrarRegistro(r)),maisAntigoConsultado=temMais?this.decifrarRegistro(consultados[limite]):undefined;
    const resumos=registros.map((r,i)=>projetarResumoHistoricoFactual(itens[i],r,compararBasesHistoricas(r,registros[i+1]??maisAntigoConsultado),incluirContexto,incluirOrigem,incluirReferencias));
    const ultimo=itens.at(-1),ultimoRaw=resultado.raw.at(limite-1) as {cursor_criado_em?:unknown}|undefined;
    if(temMais&&ultimo&&(typeof ultimoRaw?.cursor_criado_em!=='string'))throw new UnprocessableEntityException('Cursor do histórico indisponível.');
