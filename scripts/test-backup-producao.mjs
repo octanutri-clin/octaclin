@@ -322,7 +322,7 @@ try {
       case "$chave" in *.sha256) lock="$LOCK" ;; *) lock="\${LOCK_DUMP:-$LOCK}" ;; esac
       printf '{"VersionId":"p1","LastModified":"2027-01-06T03:20:00Z"%s}' "$lock"; fi ;;
     "s3api list-object-versions")
-      printf '{"Versions":[{"Key":"${base}","VersionId":"v1","IsLatest":%s,"LastModified":"2027-01-03T03:20:00Z"}]}' "\${BASE_ATUAL:-true}" ;;
+      printf '{"IsTruncated":false,"Versions":[{"Key":"${base}","VersionId":"v1","IsLatest":%s,"LastModified":"2027-01-03T03:20:00Z"}]}' "\${BASE_ATUAL:-true}" ;;
     *) exit 9 ;;
   esac`);
   const publicar = (extra = {}) => {

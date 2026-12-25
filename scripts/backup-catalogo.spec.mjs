@@ -26,7 +26,7 @@ const parcial = (dia, base, extra = {}) => ({
 });
 
 // `ocultas`: versoes nao correntes, ainda recuperaveis. `bytes`: conteudo diferente do declarado.
-function bucket(objetos, { falhar, bytes = {}, semCifra = [], ocultas = [], gravadas = {}, chamadas = [], locks = {} } = {}) {
+function bucket(objetos, { falhar, bytes = {}, semCifra = [], ocultas = [], gravadas = {}, chamadas = [], locks = {}, porPagina = 1000, mudarPagina = (p) => p } = {}) {
   return async (args) => {
     chamadas.push(args);
     if (falhar?.(args)) throw new Error('Falha sintetica.');
@@ -35,7 +35,14 @@ function bucket(objetos, { falhar, bytes = {}, semCifra = [], ocultas = [], grav
       const Versions = Object.keys(objetos).filter((Key) => Key.startsWith(valor('--prefix')))
         .flatMap((Key) => [Key, `${Key}.sha256`].map((k) => ({
           Key: k, VersionId: versao(k), IsLatest: !ocultas.includes(Key), LastModified: gravadas[Key] ?? objetos[Key].capturadoem })));
-      return JSON.stringify(Versions.length ? { Versions } : {});
+      // Como o CLI: sem `--no-paginate`, junta as paginas e nao diz se a lista ficou incompleta.
+      if (!args.includes('--no-paginate')) return JSON.stringify(Versions.length ? { Versions } : {});
+      const inicio = args.includes('--key-marker')
+        ? Versions.findIndex(({ Key, VersionId }) => Key === valor('--key-marker') && VersionId === valor('--version-id-marker')) + 1 : 0;
+      const pagina = Versions.slice(inicio, inicio + porPagina);
+      const falta = inicio + porPagina < Versions.length;
+      return JSON.stringify(mudarPagina({ IsTruncated: falta, ...(pagina.length ? { Versions: pagina } : {}),
+        ...(falta ? { NextKeyMarker: pagina.at(-1).Key, NextVersionIdMarker: pagina.at(-1).VersionId } : {}) }, inicio));
     }
     const chave = valor('--key');
     if (!objetos[chave] || (args.includes('--version-id') && valor('--version-id') !== versao(chave))) throw new Error('404');
@@ -57,6 +64,38 @@ const quarta = {
   modo: 'economico', restoreManual: false, impressao: A, snapshotEm: capturado('06'), lockDias: 0,
   referencia: { chave: semanal('03'), sha256: SHA, catalogo: A, desde: capturado('03') },
 };
+
+test('a lista de versoes vai ate a ultima pagina (R4-749-14)', async () => {
+  const chamadas = [];
+  const objetos = { [semanal('03')]: completo('03'), [diario('04')]: parcial('04', '03'), [diario('05')]: parcial('05', '03') };
+  const lista = await leitor(objetos, { porPagina: 1, chamadas }).versoes('daily/', /\.dump$/);
+  assert.deepEqual(lista.map(({ chave }) => chave), [diario('05'), diario('04')]);
+  assert.equal(chamadas.length, 4);
+  assert.deepEqual(await leitor(objetos).versoes('monthly/', /\.dump$/), []);
+});
+
+test('lista cortada sem dizer como continuar nao passa por inteira (R4-749-14)', async () => {
+  const objetos = { [semanal('03')]: completo('03'), [diario('04')]: parcial('04', '03') };
+  const sem = (...campos) => (p) => Object.fromEntries(Object.entries(p).filter(([c]) => !campos.includes(c)));
+  const casos = {
+    'sem os dois marcadores': sem('NextKeyMarker', 'NextVersionIdMarker'),
+    'sem a chave': sem('NextKeyMarker'),
+    'sem a versao': sem('NextVersionIdMarker'),
+    'sem dizer se terminou': sem('IsTruncated'),
+    'marcador que nao anda': (p) => ({ ...p, IsTruncated: true, NextKeyMarker: 'daily/x', NextVersionIdMarker: 'v' }),
+    'segunda pagina cortada': (p, inicio) => (inicio ? { ...p, IsTruncated: true } : p),
+  };
+  for (const [caso, mudarPagina] of Object.entries(casos)) {
+    await assert.rejects(() => leitor(objetos, { porPagina: 1, mudarPagina }).versoes('daily/', /\.dump$/), /incompleta/, caso);
+  }
+  // Quem depende da lista erra para o lado seguro: rodada completa, janela nao coberta e conferencia que falha.
+  const cortado = leitor(objetos, { porPagina: 1, mudarPagina: casos['sem os dois marcadores'] });
+  assert.equal((await planejarBackup({ ...quarta, referencia: undefined }, cortado)).tipo, 'completo');
+  const base = { chave: semanal('03'), versao: versao(semanal('03')), desde: capturado('03') };
+  assert.deepEqual(await conferirJanela(cortado, { chaves: [diario('04')], base, lockDias: 0 }), { coberta: false });
+  await assert.rejects(() => conferirParciais(cortado), /incompleta/);
+  await assert.rejects(() => localizarParcial(cortado), /incompleta/);
+});
 
 test('so faz parcial quando existe completo recente com o mesmo catalogo', () => {
   assert.deepEqual(decidirTipoBackup(quarta), { tipo: 'parcial', motivo: 'catalogo_igual' });

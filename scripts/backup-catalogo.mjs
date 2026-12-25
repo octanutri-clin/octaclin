@@ -102,8 +102,18 @@ export function criarLeitorB2({ env = process.env, aws = awsCli } = {}) {
   return {
     // Todas as versoes recuperaveis, inclusive as ocultas. Mais nova primeiro: o instante no nome ordena.
     async versoes(prefixo, formato) {
-      const { Versions } = JSON.parse((await aws(['s3api', 'list-object-versions', '--prefix', prefixo, ...alvo])) || '{}');
-      return (Versions ?? []).filter(({ Key }) => formato.test(Key))
+      // Pagina a pagina: a juncao automatica do CLI descarta o aviso de lista cortada (R4-749-14).
+      const versoes = [];
+      for (let marcador = []; marcador;) {
+        const pagina = JSON.parse((await aws(['s3api', 'list-object-versions', '--no-paginate', '--prefix', prefixo, ...marcador, ...alvo])) || '{}');
+        versoes.push(...(pagina.Versions ?? []));
+        const proximo = pagina.IsTruncated === false ? null : ['--key-marker', pagina.NextKeyMarker, '--version-id-marker', pagina.NextVersionIdMarker];
+        if (proximo && (pagina.IsTruncated !== true || !proximo[1] || !proximo[3] || isDeepStrictEqual(proximo, marcador))) {
+          throw new Error('Lista de versoes do bucket incompleta.');
+        }
+        marcador = proximo;
+      }
+      return versoes.filter(({ Key }) => formato.test(Key))
         .map(({ Key, VersionId, IsLatest, LastModified }) => ({ chave: Key, versao: VersionId, atual: IsLatest === true, gravadaEm: LastModified }))
         .sort((a, b) => instante(b.chave).localeCompare(instante(a.chave)));
     },
