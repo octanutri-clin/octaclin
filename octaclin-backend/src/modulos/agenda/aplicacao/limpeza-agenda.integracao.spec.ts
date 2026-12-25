@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { DataSource, DataSourceOptions } from 'typeorm';
+import { NotFoundException } from '@nestjs/common';
+import { DataSource, DataSourceOptions, EntityManager } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { RegistrosFinanceiros1720000001096 } from '../../../infraestrutura/banco-dados/migracoes/1720000001096-RegistrosFinanceiros';
@@ -12,6 +13,7 @@ import { alocarSeqEscritaGoogle, ERRO_EVENTO_GOOGLE_INCERTO } from './escrita-go
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { limparAgendaDaFicha, TABELAS_CLINICAS_DA_CONSULTA } from './limpar-agenda-ficha';
 import { ProcessadorLimpezaAgenda } from './processador-limpeza-agenda';
+import { ServicoAgendamentoPublico } from './servico-agendamento-publico';
 import { ServicoFinanceiroAgenda } from './servico-financeiro-agenda';
 
 const suite = process.env.RLS_TESTCONTAINERS === 'true' ? describe : describe.skip;
@@ -462,6 +464,87 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     const gestor = (c: Clinica) => ({ tenantId: c.tenantId, usuarioId: c.usuarioId, papel: 'Client', emailHash: '', permissoes: [] }) as UsuarioAutenticado;
     const eliminar = (c: Clinica, id: string) =>
       new ServicoPacientes(executor, new CriptografiaDadosSensiveis(), {} as never).solicitarEliminacaoDadosLgpd(c.tenantId, id, gestor(c));
+    const ligar = (valor?: string) => {
+      if (valor === undefined) delete process.env.OCTACLIN_LIMPEZA_AGENDA_HABILITADA;
+      else process.env.OCTACLIN_LIMPEZA_AGENDA_HABILITADA = valor;
+    };
+    beforeEach(() => ligar('true'));
+    afterAll(() => ligar());
+
+    it.each([undefined, 'false', '1'])('R4-758-02: com a chave em %p a eliminação não copia pagamento nem apaga agenda; ligada, a rotina termina', async (valor) => {
+      ligar(valor);
+      const p = await ficha(a, null), ativa = await ficha(a, null);
+      const pacoteId = await pacote(a, p, { valor_total_centavos: 90000, forma_pagamento: 'pix', status_pagamento: 'pago', pago_em: consultaEm, criado_em: consultaEm });
+      const consultas = [await consulta(a, p, 'agendada', futura), await consulta(a, p, 'falta', pago)].sort();
+      const daAtiva = await consulta(a, ativa, 'falta', pago);
+      await solicitacao(a, { decidida_em: consultaEm, decidida_por_usuario_id: a.usuarioId, status: 'aprovada', paciente_id: p, consulta_id: consultas[0] });
+
+      await expect(eliminar(a, p)).resolves.toMatchObject({ status: 'DELETED' });
+      expect(await registros(a)).toEqual([]);
+      expect([await ids('agenda_consultas', p), await ids('pacotes_sessao', p)]).toEqual([consultas, [pacoteId]]);
+      // O pedido traz nome e contato e não tem dinheiro: sai já.
+      expect(await ids('agenda_solicitacoes', p)).toEqual([]);
+
+      ligar('true');
+      await expect(processador.limpar(agora)).resolves.toMatchObject({ fichasEliminadas: 1, fichas: 0, completa: true });
+      expect([await ids('agenda_consultas', p), await ids('pacotes_sessao', p)]).toEqual([[], []]);
+      expect(await registros(a)).toHaveLength(2);
+      expect(await ids('agenda_consultas', ativa)).toEqual([daAtiva]);
+      await expect(processador.limpar(agora)).resolves.toMatchObject({ fichasEliminadas: 0 });
+      expect(await registros(a)).toHaveLength(2);
+    });
+
+    describe('R4-758-01: ficha eliminada enquanto o pedido público é aprovado', () => {
+      const contato = () => new CriptografiaDadosSensiveis().criptografar(JSON.stringify({ email: 'pessoa@example.test' }));
+      const nome = () => new CriptografiaDadosSensiveis().criptografar('Pessoa Sintetica');
+      const pedido = () => solicitacao(a, {
+        ...futura, status: 'pendente', expira_em: new Date('2030-01-09T13:00:00Z'), nome_criptografado: nome(), contato_criptografado: contato()
+      });
+      const aprovar = (p: string, id: string, depoisDeCriar: () => Promise<unknown>, exec = executor) => {
+        const servicoAgenda = {
+          criarConsulta: async () => { const nova = await consulta(a, p, 'agendada', futura); await depoisDeCriar(); return { id: nova }; },
+          cancelarConsulta: jest.fn(async () => { throw new NotFoundException('Consulta nao encontrada.'); })
+        };
+        const servico = new ServicoAgendamentoPublico(exec, runtime, new CriptografiaDadosSensiveis(), {} as never, servicoAgenda as never);
+        return servico.aprovarSolicitacao(a.tenantId, id, { pacienteId: p }, gestor(a));
+      };
+      const situacao = (id: string) => um('select status, paciente_id, consulta_id from agenda_solicitacoes where id=$1', [id]);
+
+      it.each(['true', undefined])('com a chave em %p, o pedido sai com a ficha e a resposta é 404', async (valor) => {
+        ligar(valor);
+        const p = await ficha(a, null), id = await pedido();
+        await expect(aprovar(p, id, () => eliminar(a, p))).rejects.toBeInstanceOf(NotFoundException);
+        expect(await situacao(id)).toBeUndefined();
+      });
+
+      it('eliminação que começa durante a associação espera e leva o pedido já associado', async () => {
+        const p = await ficha(a, null), id = await pedido();
+        let eliminacao: Promise<unknown> | undefined, chamadas = 0;
+        const pausado = {
+          executar: (tenant: string, operacao: (g: EntityManager) => Promise<unknown>, nivel?: never) => executor.executar(tenant, async (g) => {
+            const resultado = await operacao(g);
+            // 1ª reserva, 2ª disponibilidade, 3ª associação: a ficha ainda está travada por ela.
+            chamadas += 1;
+            if (chamadas === 3) {
+              eliminacao = eliminar(a, p);
+              const parou = await Promise.race([eliminacao.then(() => 'passou'), new Promise((r) => setTimeout(() => r('esperou'), 400))]);
+              expect(parou).toBe('esperou');
+            }
+            return resultado;
+          }, nivel)
+        };
+        await expect(aprovar(p, id, async () => undefined, pausado as never)).resolves.toMatchObject({ status: 'aprovada' });
+        await expect(eliminacao).resolves.toMatchObject({ status: 'DELETED' });
+        expect(await situacao(id)).toBeUndefined();
+        expect(await ids('agenda_consultas', p)).toEqual([]);
+      });
+
+      it('ficha ativa: a aprovação associa o pedido como antes', async () => {
+        const p = await ficha(a, null), id = await pedido();
+        await expect(aprovar(p, id, async () => undefined)).resolves.toMatchObject({ status: 'aprovada' });
+        expect(await situacao(id)).toMatchObject({ status: 'aprovada', paciente_id: p });
+      });
+    });
 
     it('apaga agenda e pacotes, inclusive o que ainda não aconteceu, e copia o dinheiro antes', async () => {
       const p = await ficha(a, null), colega = await ficha(a, null);
