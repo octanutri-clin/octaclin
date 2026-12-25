@@ -9,7 +9,7 @@ import { travarConsultaComFicha } from '../../agenda/aplicacao/ficha-da-consulta
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
-import { ProcessadorCopiasAnexo } from '../../mobile/aplicacao/processador-copias-anexo';
+import { EVENTO_CONFERIR_COPIA, ProcessadorCopiasAnexo } from '../../mobile/aplicacao/processador-copias-anexo';
 import { ServicoMobile } from '../../mobile/aplicacao/servico-mobile';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { AcompanhanteOrm } from '../../mobile/infraestrutura/acompanhante.orm';
@@ -276,6 +276,50 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     await processador.processarTenant(tenantId, new Date(Date.now() + 12 * 60_000));
     expect([...objetos]).toEqual([PENDENTE]);
     expect(await eventos.findOneByOrFail({ tenantId })).toMatchObject({ status: 'processando', tentativas: 2 });
+  });
+
+  it.each([['falha', 'sucesso'], ['sucesso', 'falha']])('R4-742-11: conferência atrasada que termina em %s não decide pela nova, que termina em %s', async (atrasada, nova) => {
+    const eventos = fonte.getRepository(OutboxEventoOrm);
+    const id = randomUUID();
+    await eventos.save({ id, tenantId, tipo: EVENTO_CONFERIR_COPIA, status: 'pendente', payload: { bucket: 'balde', chaveObjeto: `confirmados/${tenantId}/sintetica` } } as never);
+    const terminar = (resultado: string) => { if (resultado === 'falha') throw new Error('storage fora'); };
+    let liberar!: () => void, chegou!: () => void;
+    const noStorage = new Promise<void>((resolver) => { chegou = resolver; });
+    const excluirTodasAsVersoes = jest.fn()
+      .mockImplementationOnce(async () => { chegou(); await new Promise<void>((resolver) => { liberar = resolver; }); terminar(atrasada); })
+      .mockImplementationOnce(async () => terminar(nova));
+    const processador = new ProcessadorCopiasAnexo({} as never, executor, { excluirTodasAsVersoes } as never);
+    const em = (horas: number) => new Date(Date.now() + horas * 3_600_000);
+    const primeira = processador.processarTenant(tenantId, em(25));
+    await noStorage;
+    await processador.processarTenant(tenantId, em(26.5)); // a primeira passou de uma hora: outra rodada assume e termina antes
+    const esperado = { status: nova === 'falha' ? 'falhou' : 'processado', erro: nova === 'falha' ? 'exclusao_nao_confirmada' : null, tentativas: 2 };
+    expect(await eventos.findOneByOrFail({ id })).toMatchObject(esperado);
+    liberar();
+    await primeira;
+    expect(await eventos.findOneByOrFail({ id })).toMatchObject(esperado);
+  });
+
+  it('R4-742-11: a conferência atrasada não conclui enquanto a nova ainda apaga as versões', async () => {
+    const eventos = fonte.getRepository(OutboxEventoOrm);
+    const id = randomUUID();
+    await eventos.save({ id, tenantId, tipo: EVENTO_CONFERIR_COPIA, status: 'pendente', payload: { bucket: 'balde', chaveObjeto: `confirmados/${tenantId}/sintetica` } } as never);
+    const liberar: Array<(ok: boolean) => void> = [];
+    const excluirTodasAsVersoes = jest.fn(() => new Promise<void>((resolver, rejeitar) => { liberar.push((ok) => ok ? resolver() : rejeitar(new Error('storage fora'))); }));
+    const processador = new ProcessadorCopiasAnexo({} as never, executor, { excluirTodasAsVersoes } as never);
+    const rodada = async (horas: number, chamadas: number) => {
+      const fim = processador.processarTenant(tenantId, new Date(Date.now() + horas * 3_600_000));
+      while (excluirTodasAsVersoes.mock.calls.length < chamadas) await new Promise((resolver) => setTimeout(resolver, 10));
+      return { fim };
+    };
+    const primeira = await rodada(25, 1);
+    const segunda = await rodada(26.5, 2);
+    liberar[0](false);
+    await primeira.fim;
+    expect(await eventos.findOneByOrFail({ id })).toMatchObject({ status: 'processando' });
+    liberar[1](true);
+    await segunda.fim;
+    expect(await eventos.findOneByOrFail({ id })).toMatchObject({ status: 'processado', erro: null });
   });
 
   it('R4-742-02: tentativa parada que a conferência recolheu não publica a chave apagada', async () => {

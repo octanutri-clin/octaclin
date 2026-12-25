@@ -75,7 +75,7 @@ export interface EntradaMensagemAutomacao {
 
 export type ResultadoMensagemAutomacao =
   | { status: 'enfileirada'; mensagemId: string }
-  | { status: 'ignorada'; motivo: 'opt_out' | 'fora_horario_permitido' | 'limite_frequencia' | 'origem_indisponivel' }
+  | { status: 'ignorada'; motivo: 'opt_out' | 'fora_horario_permitido' | 'limite_frequencia' | 'origem_indisponivel' | 'ficha_indisponivel' }
   | {
       status: 'indisponivel';
       motivo:
@@ -99,7 +99,7 @@ type OpcoesEscopoFicha = {
   repeticaoNoEscopo?: boolean;
 };
 
-/** R4-691-40: sinal interno de `dispararAvisoAgenda`; nunca sai do serviço. */
+/** R4-691-40: sinal interno de `dispararMensagemSistema`; nunca sai do serviço. */
 class FichaIndisponivelParaAviso extends Error {}
 
 /** R4-703-08: prazo da espera pelo Redis enquanto a linha da mensagem está travada. */
@@ -265,6 +265,7 @@ export class ServicoComunicacoes {
 
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
         where: { id: envio.pacienteId, tenantId },
+        // CV-04 fatia 2: o aviso do portal nasce aqui, já `enviado`, sem passar pelo processador de notificações.
         lock: { mode: 'pessimistic_read' }
       });
       if (!paciente || paciente.arquivadoEm || !fichaAceitaEscrita(paciente.statusCicloVida)) return [];
@@ -713,32 +714,21 @@ export class ServicoComunicacoes {
    * Uso exclusivo de fluxos internos que ja validaram o recurso de origem
    * (agenda, documentos e automacoes). Endpoints HTTP nunca devem chamar este
    * metodo, porque ele opera no escopo integral do tenant.
+   *
+   * CV-04 fatia 2 (estende o R4-691-40 a todo chamador de sistema): a ficha e lida sem DELETED e travada em FOR SHARE
+   * na transacao que grava a mensagem e a outbox, ate o commit. Ficha que nao aceita escrita (DELETION_PENDING, DELETED
+   * ou ausente) devolve `null`, sem gravar nada: para quem chama e "nada a enviar", nao erro.
+   * R4-701-01: o `null` e o FOR SHARE valem para a tentativa de criacao. Com `chaveIdempotencia` ja usada, a mensagem
+   * existente volta antes de ler a ficha (tambem na recuperacao de conflito de unicidade), sem gravar nada. O
+   * processador de notificacoes rele a ficha antes do envio.
    */
   async dispararMensagemSistema(
     tenantId: string,
     dados: DispararMensagemDto,
     opcoes: { reenvioExplicito?: boolean } = {}
-  ): Promise<MensagemNotificacaoOrm> {
-    // R4-691-39: só o reprocessamento explícito da agenda marca a mensagem; o worker não a suprime por entrega anterior.
-    return this.dispararMensagemNoEscopo(tenantId, dados, undefined, { reenvioExplicito: opcoes.reenvioExplicito === true });
-  }
-
-  /**
-   * R4-691-40: avisos da agenda (agendamento, cancelamento e reprocessamento). Mesmo caminho de
-   * `dispararMensagemSistema`, mas a ficha é lida sem DELETED e travada em FOR SHARE na transação que grava a
-   * mensagem e a outbox, até o commit. Ficha que não aceita escrita (DELETION_PENDING, DELETED ou ausente) devolve
-   * `null`, sem gravar nada: para a agenda é "nada a avisar" (`ficha_indisponivel`), não erro. A releitura da ficha
-   * antes de publicar continua com a agenda.
-   * R4-701-01: o `null` e o FOR SHARE valem para a tentativa de criação. Com `chaveIdempotencia` já usada, a mensagem
-   * existente volta antes de ler a ficha (também na recuperação de conflito de unicidade), sem gravar nada. Mensagem
-   * devolvida não autoriza publicar: quem chama confere a ficha de novo antes de publicar, como a agenda faz.
-   */
-  async dispararAvisoAgenda(
-    tenantId: string,
-    dados: DispararMensagemDto,
-    opcoes: { reenvioExplicito?: boolean } = {}
   ): Promise<MensagemNotificacaoOrm | null> {
     try {
+      // R4-691-39: só o reprocessamento explícito da agenda marca a mensagem; o worker não a suprime por entrega anterior.
       return await this.dispararMensagemNoEscopo(tenantId, dados, undefined, {
         reenvioExplicito: opcoes.reenvioExplicito === true,
         exigirFichaAceitaEscrita: true,
@@ -748,6 +738,19 @@ export class ServicoComunicacoes {
       if (erro instanceof FichaIndisponivelParaAviso) return null;
       throw erro;
     }
+  }
+
+  /**
+   * R4-691-40: avisos da agenda (agendamento, cancelamento e reprocessamento). Mesmo caminho e mesma garantia de
+   * `dispararMensagemSistema`; `null` é "nada a avisar" (`ficha_indisponivel`). Mensagem devolvida não autoriza
+   * publicar: a agenda confere a ficha de novo antes de publicar (R4-701-01).
+   */
+  async dispararAvisoAgenda(
+    tenantId: string,
+    dados: DispararMensagemDto,
+    opcoes: { reenvioExplicito?: boolean } = {}
+  ): Promise<MensagemNotificacaoOrm | null> {
+    return this.dispararMensagemSistema(tenantId, dados, opcoes);
   }
 
   /**
@@ -781,6 +784,7 @@ export class ServicoComunicacoes {
       const [paciente, canal, template] = await Promise.all([
         gerenciador.getRepository(PacienteOrm).findOne({
           where: { id: dados.pacienteId, tenantId },
+          // CV-04 fatia 2: a ficha fica travada até o commit da mensagem e da outbox.
           lock: { mode: 'pessimistic_read' }
         }),
         gerenciador.getRepository(CanalNotificacaoOrm).findOne({
@@ -791,7 +795,8 @@ export class ServicoComunicacoes {
         })
       ]);
 
-      if (!paciente || !fichaAceitaEscrita(paciente.statusCicloVida)) return { status: 'indisponivel', motivo: 'paciente_indisponivel' };
+      if (!paciente) return { status: 'indisponivel', motivo: 'paciente_indisponivel' };
+      if (!fichaAceitaEscrita(paciente.statusCicloVida)) return { status: 'ignorada', motivo: 'ficha_indisponivel' };
       if (!canal || (canal.tipo !== 'email' && canal.tipo !== 'whatsapp')) {
         return { status: 'indisponivel', motivo: 'canal_indisponivel' };
       }

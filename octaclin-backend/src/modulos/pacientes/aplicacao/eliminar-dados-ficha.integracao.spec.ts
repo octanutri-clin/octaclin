@@ -777,9 +777,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       ['mensagem recebida no WhatsApp', (r) => executor.executar(clinicaA.tenantId, (m) => (new ServicoWebhookWhatsapp(runtime, executor, cripto) as unknown as {
         registrarMensagemNoTenant: (...a: unknown[]) => Promise<boolean>;
       }).registrarMensagemNoTenant(m, clinicaA.tenantId, { canalId: clinicaA.canalId, canaisEquivalentes: [clinicaA.canalId] }, { phoneNumberId: '1', mensagem: { id: `wamid.${randomUUID()}`, from: r.extra.telefone, type: 'text', text: { body: 'texto recebido' }, timestamp: '1700000000' } }))],
-      ['recálculo de prioridade', (r) => executor.executar(clinicaA.tenantId, (m) => (new ServicoRecalculoPrioridadeAcompanhamento(executor, cripto) as unknown as {
-        recalcularPaciente: (...a: unknown[]) => Promise<boolean>;
-      }).recalcularPaciente(m, clinicaA.tenantId, r.alvo.id, new Date()))]
+      ['recálculo de prioridade', () => new ServicoRecalculoPrioridadeAcompanhamento(executor, cripto).recalcularTenant(clinicaA.tenantId)]
     ];
 
     it.each(rotas)('%s não deixa dado na ficha eliminada', async (_nome, escrever) => {

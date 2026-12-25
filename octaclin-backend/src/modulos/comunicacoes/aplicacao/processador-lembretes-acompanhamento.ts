@@ -1,14 +1,14 @@
 import { Cron } from '@nestjs/schedule';
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { interpretarConfiguracaoLembretes } from '../../clientes/aplicacao/servico-lembretes-acompanhamento';
+import { travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { TenantConfiguracaoOrm } from '../../tenancy/infraestrutura/tenant-configuracao.orm';
 import { aplicarConteudoMensagem } from './cripto-conteudo-mensagem';
-import { travarFichaSeAceitaEscrita } from '../../pacientes/aplicacao/escopo-paciente';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { chaveLembretePlano, chaveLembreteTarefa, cicloLembretePlano, tarefaElegivelParaLembrete } from '../dominio/lembretes-acompanhamento';
 
@@ -90,8 +90,7 @@ export class ProcessadorLembretesAcompanhamento {
           for (const plano of planos) {
             const ciclo = cicloLembretePlano(plano.publicadaEm, config.plano.ativadoEm, config.plano.intervaloDias, agora);
             if (ciclo === null || ciclo !== Number(plano.ciclo)) continue;
-            if (!(await travarFichaSeAceitaEscrita(gerenciador, tenantId, plano.pacienteId))) continue;
-            await this.registrar(mensagens, outbox, tenantId, plano.pacienteId,
+            await this.registrar(gerenciador, mensagens, outbox, tenantId, plano.pacienteId,
               chaveLembretePlano(plano.versaoId, ciclo), 'plano', plano.versaoId,
               'Seu plano alimentar está disponível',
               'Seu plano alimentar continua disponível no portal. Acesse a seção Plano alimentar para consultá-lo.');
@@ -105,8 +104,7 @@ export class ProcessadorLembretesAcompanhamento {
           for (const tarefa of tarefas) {
             if (!tarefaElegivelParaLembrete(tarefa.criadoEm, tarefa.vencimentoEm, tarefa.status,
               config.tarefas.ativadoEm, config.tarefas.antecedenciaHoras, agora)) continue;
-            if (!(await travarFichaSeAceitaEscrita(gerenciador, tenantId, tarefa.pacienteId))) continue;
-            await this.registrar(mensagens, outbox, tenantId, tarefa.pacienteId,
+            await this.registrar(gerenciador, mensagens, outbox, tenantId, tarefa.pacienteId,
               chaveLembreteTarefa(tarefa.tarefaId, tarefa.vencimentoEm), 'tarefa', tarefa.tarefaId,
               'Você tem uma tarefa de acompanhamento',
               'Uma tarefa de acompanhamento está próxima do vencimento. Acesse a seção Tarefas no portal.');
@@ -117,6 +115,7 @@ export class ProcessadorLembretesAcompanhamento {
   }
 
   private async registrar(
+    gerenciador: EntityManager,
     mensagens: Repository<MensagemNotificacaoOrm>,
     outbox: Repository<OutboxEventoOrm>,
     tenantId: string, pacienteId: string, chave: string, tipo: 'plano' | 'tarefa', recursoId: string,
@@ -125,6 +124,8 @@ export class ProcessadorLembretesAcompanhamento {
     const chavePortal = `${chave}:portal`;
     const existente = await mensagens.findOne({ select: { id: true }, where: { tenantId, chaveIdempotencia: chavePortal } });
     if (existente) return;
+    // CV-04 fatia 2: a busca filtra a ficha sem lock; a gravação relê sob FOR SHARE.
+    if (!(await travarFichaEmWorker(gerenciador, tenantId, pacienteId))) return;
     const aviso = mensagens.create({ tenantId, pacienteId, status: 'enviado', enviadoEm: new Date(), categoria: 'administrativo',
       chaveIdempotencia: chavePortal, payload: {} } as Partial<MensagemNotificacaoOrm>);
     aplicarConteudoMensagem(aviso, { canal: 'portal', evento: `lembrete_${tipo}_portal`, assunto, texto }, this.criptografia);

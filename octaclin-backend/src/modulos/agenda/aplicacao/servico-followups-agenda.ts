@@ -1,11 +1,13 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EntityManager, IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { executarPorItem } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { calcularEtapas, EtapaFollowup, MAX_FOLLOWUPS_CONSULTA, PADRAO_FOLLOWUPS, proximaJanelaPermitida, selecionarSemColisao, validarEtapas } from '../dominio/calendario-followups';
 import { dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao } from '../../comunicacoes/dominio/preferencias-comunicacao';
+import { sqlFichaAceitaEscrita, travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { travarConsultaComFicha } from './ficha-da-consulta';
@@ -19,6 +21,8 @@ export interface SalvarPoliticaFollowup {
 
 @Injectable()
 export class ServicoFollowupsAgenda {
+  private readonly logger = new Logger(ServicoFollowupsAgenda.name);
+
   constructor(private readonly executorTenant: ExecutorTenant, private readonly criptografia: CriptografiaDadosSensiveis) {}
 
   async obterPadrao(tenantId: string) {
@@ -161,17 +165,32 @@ export class ServicoFollowupsAgenda {
 
   /** Cursor implicito pelo par (politica_id, versao) da consulta. Lote finito por tenant. */
   async reconciliarPendentes(tenantId: string, limite = 50): Promise<number> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const candidatas = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const padrao = await gerenciador.getRepository(PoliticaFollowupAgendaOrm).findOne({ where: { tenantId, consultaId: IsNull() } });
-      if (!padrao) return 0;
-      const consultas = await gerenciador.getRepository(AgendaConsultaOrm).createQueryBuilder('consulta')
+      if (!padrao) return [];
+      return gerenciador.getRepository(AgendaConsultaOrm).createQueryBuilder('consulta')
         .leftJoin(PoliticaFollowupAgendaOrm, 'excecao', 'excecao.tenant_id = consulta.tenant_id and excecao.consulta_id = consulta.id')
         .where('consulta.tenant_id = :tenantId and consulta.status in (:...status) and consulta.inicio_em > now()', { tenantId, status: ['agendada', 'reagendada'] })
         .andWhere('(consulta.followup_politica_id is distinct from coalesce(excecao.id, :padraoId) or consulta.followup_versao is distinct from coalesce(excecao.versao, :padraoVersao))', { padraoId: padrao.id, padraoVersao: padrao.versao })
+        .andWhere(sqlFichaAceitaEscrita('consulta.paciente_id'))
         .orderBy('consulta.inicio_em', 'ASC').take(limite).getMany();
-      for (const consulta of consultas) await this.reconciliarConsultaNaTransacao(gerenciador, tenantId, consulta);
-      return consultas.length;
     });
+    let reconciliadas = 0;
+    // R4-741-03: ficha, consulta e só então ocorrências, a mesma ordem da rota de exceção. Uma transação por consulta,
+    // para não segurar várias consultas ao mesmo tempo. A busca acima não vale como prova: tudo é relido sob lock.
+    // R4-741-08: a consulta que falha não impede as seguintes nem o envio das ocorrências já prontas da clínica.
+    await executarPorItem(this.logger, 'Reconciliacao de follow-ups', candidatas, async ({ id, pacienteId }) => {
+      reconciliadas += await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        if (!(await travarFichaEmWorker(gerenciador, tenantId, pacienteId))) return 0;
+        const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+          where: { id, tenantId, pacienteId }, lock: { mode: 'pessimistic_write' }
+        });
+        if (!consulta || !['agendada', 'reagendada'].includes(consulta.status) || consulta.inicioEm <= new Date()) return 0;
+        await this.reconciliarConsultaNaTransacao(gerenciador, tenantId, consulta);
+        return 1;
+      });
+    });
+    return reconciliadas;
   }
 
   private validarPolitica(dados: SalvarPoliticaFollowup): EtapaFollowup[] {

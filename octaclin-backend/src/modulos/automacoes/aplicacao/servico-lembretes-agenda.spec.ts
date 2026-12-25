@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { PoliticaFollowupAgendaOrm } from '../../agenda/infraestrutura/politica-followup-agenda.orm';
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
@@ -9,20 +10,19 @@ function criarRepositorioConsultas(dados: Record<string, unknown>) {
   return {
     find: jest.fn(async () => dados.consultas ?? []),
     findOne: jest.fn(async ({ where }: { where: { id: string } }) =>
-      ((dados.consultas as Array<{ id: string }> | undefined) ?? []).find(({ id }) => id === where.id) ?? null
-    ),
-    update: jest.fn(async () => ({ affected: 1 }))
+      ((dados.consultas as Array<{ id: string }> | undefined) ?? []).find((consulta) => consulta.id === where.id) ?? null),
+    update: jest.fn(async (_filtro: Record<string, unknown>, _alteracoes: Record<string, unknown>) => ({ affected: 1 }))
   };
 }
 
 function criarServico(dados: Record<string, unknown> = {}) {
   const repositorioConsultas = criarRepositorioConsultas(dados);
   const repositorioPacientes = {
-    findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
-      ((dados.pacientes as Record<string, unknown>[] | undefined) ?? []).find((paciente) =>
-        Object.entries(where).every(([chave, valor]) => paciente[chave] === valor)
-      ) ?? null
-    )
+    findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
+      const paciente = ((dados.pacientes as Record<string, unknown>[] | undefined) ?? []).find((item) =>
+        Object.entries(where).every(([chave, valor]) => item[chave] === valor));
+      return { id: where.id, statusCicloVida: 'ACTIVE', ...paciente };
+    })
   };
   const gerenciador = {
     getRepository: jest.fn((entidade: { name: string }) => {
@@ -67,7 +67,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
         }
       ]
     ),
-    dispararMensagemSistema: jest.fn(async (_tenantId: string, entrada: { canalId: string }) => ({
+    dispararMensagemSistema: jest.fn(async (_tenantId: string, entrada: { canalId: string }): Promise<{ id: string } | null> => ({
       id: entrada.canalId === 'canal-email' ? 'mensagem-email' : 'mensagem-whatsapp'
     })),
     publicarEventoNotificacao: jest.fn(async () => undefined)
@@ -330,5 +330,45 @@ describe('ServicoLembretesAgenda', () => {
         })
       })
     );
+  });
+});
+
+describe('CV-04 fatia 2: lembrete legado respeita o ciclo de vida da ficha', () => {
+  const AGORA = new Date('2026-07-22T12:00:00.000Z');
+  const consulta = () => ({
+    id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', titulo: 'Consulta sintética',
+    inicioEm: new Date('2026-07-23T12:00:00.000Z'), fimEm: new Date('2026-07-23T13:00:00.000Z'), timezone: 'America/Sao_Paulo',
+    status: 'agendada', notificacoes: {}, payload: { emailContato: 'paciente@example.com' }
+  });
+
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO', undefined])('ficha %s: não envia e não grava na consulta', async (statusCicloVida) => {
+    const { servico, comunicacoes, repositorioConsultas } = criarServico({
+      consultas: [consulta()], pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida }]
+    });
+    comunicacoes.dispararMensagemSistema.mockResolvedValue(null);
+    await expect(servico.processarLembretesConsulta('tenant-1', AGORA)).resolves.toEqual({
+      consultasAvaliadas: 1, lembretesProcessados: 0, lembretesIgnorados: 1
+    });
+    expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
+    expect(repositorioConsultas.update).not.toHaveBeenCalled();
+  });
+
+  it('a busca exclui no banco consultas de ficha bloqueada, para não ocupar o lote', async () => {
+    const { servico, repositorioConsultas } = criarServico({ consultas: [] });
+    await servico.processarLembretesConsulta('tenant-1', AGORA);
+    const where = (repositorioConsultas.find.mock.calls as unknown as [{ where: { pacienteId: { type: string } } }][])[0][0].where;
+    expect(where.pacienteId.type).toBe('raw');
+  });
+
+  it('R4-741-08: contato ilegível de um paciente não impede o lembrete da consulta seguinte', async () => {
+    const { servico, comunicacoes } = criarServico({
+      consultas: [{ ...consulta(), id: 'consulta-0', pacienteId: 'paciente-0' }, consulta()],
+      pacientes: [{ id: 'paciente-0', tenantId: 'tenant-1', contatoCriptografado: { toString: () => { throw new Error('conteúdo ilegível'); } } }]
+    });
+    const aviso = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    await expect(servico.processarLembretesConsulta('tenant-1', AGORA)).resolves.toMatchObject({ consultasAvaliadas: 2, lembretesProcessados: 1 });
+    expect(aviso).toHaveBeenCalledWith('Lembretes de agenda: 1 de 2 itens falharam nesta rodada (Error).');
+    aviso.mockRestore();
+    expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
   });
 });

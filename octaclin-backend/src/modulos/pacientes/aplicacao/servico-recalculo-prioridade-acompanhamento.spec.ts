@@ -39,7 +39,8 @@ interface Cenario {
 }
 
 function montarServico(cenario: Cenario = {}) {
-  const pacientes = cenario.pacientes ?? [{ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null }];
+  const pacientes = (cenario.pacientes ?? [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null }])
+    .map((paciente) => ({ statusCicloVida: 'ACTIVE', ...paciente }) as Record<string, unknown>);
   const consultasPorPaciente = cenario.consultasPorPaciente ?? {};
   const diarioPorPaciente = cenario.diarioPorPaciente ?? {};
   const prioridadesAtuais = new Map<string, Record<string, unknown>>(
@@ -156,7 +157,8 @@ function montarServico(cenario: Cenario = {}) {
         into: (entidade: unknown) => typeof builder;
         values: (valores: Record<string, unknown>) => typeof builder;
         orIgnore: () => typeof builder;
-        execute: () => Promise<{ identifiers: unknown[] }>;
+        returning: () => typeof builder;
+        execute: () => Promise<{ identifiers: unknown[]; raw: unknown[] }>;
       } = {
         insert: jest.fn(() => builder),
         into: jest.fn((entidade: unknown) => {
@@ -170,13 +172,15 @@ function montarServico(cenario: Cenario = {}) {
           return builder;
         }),
         orIgnore: jest.fn(() => builder),
+        returning: jest.fn(() => builder),
         execute: jest.fn(async () => {
           const id = String(valoresAtuais.id);
-          if (!idsInseridos.has(id)) {
+          const nova = !idsInseridos.has(id);
+          if (nova) {
             idsInseridos.add(id);
             alvo!.push({ ...valoresAtuais });
           }
-          return { identifiers: [] };
+          return { identifiers: [], raw: nova ? [{ id }] : [] };
         })
       };
       return builder;
@@ -208,8 +212,8 @@ describe('ServicoRecalculoPrioridadeAcompanhamento', () => {
   it('recalcula todos os pacientes ativos do tenant explicito, sem tocar em outro tenant', async () => {
     const { servico, executorTenant, repositorioPacientes } = montarServico({
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null },
-        { id: 'paciente-2', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null },
+        { id: 'paciente-2', tenantId: 'tenant-1', arquivadoEm: null }
       ]
     });
 
@@ -226,7 +230,7 @@ describe('ServicoRecalculoPrioridadeAcompanhamento', () => {
 
   it('grava o estado atual e um evento de historico na primeira vez que calcula o paciente', async () => {
     const { servico, prioridadesSalvas, historicoSalvo } = montarServico({
-      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null }],
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null }],
       consultasPorPaciente: {
         'paciente-1': [
           { id: 'consulta-1', pacienteId: 'paciente-1', status: 'falta', inicioEm: diasAtras(1) },
@@ -251,7 +255,7 @@ describe('ServicoRecalculoPrioridadeAcompanhamento', () => {
 
   it('e idempotente por paciente, versao da formula e janela: nao duplica o historico ao rodar de novo no mesmo dia', async () => {
     const { servico, historicoSalvo, prioridadesSalvas } = montarServico({
-      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null }],
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null }],
       historicoExistente: [
         {
           tenantId: 'tenant-1',
@@ -276,7 +280,7 @@ describe('ServicoRecalculoPrioridadeAcompanhamento', () => {
 
   it('registra novo evento de historico no dia seguinte, mesmo com a mesma versao da formula', async () => {
     const { servico, historicoSalvo } = montarServico({
-      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null }],
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null }],
       historicoExistente: [
         {
           tenantId: 'tenant-1',
@@ -299,7 +303,7 @@ describe('ServicoRecalculoPrioridadeAcompanhamento', () => {
     const overrideCriadoEm = diasAtras(3);
     const overrideExpiraEm = new Date(AGORA.getTime() + 30 * DIA_MS);
     const { servico, prioridadesSalvas } = montarServico({
-      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null }],
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null }],
       prioridadeAtualPorPaciente: {
         'paciente-1': {
           id: 'prioridade-1',
@@ -336,8 +340,8 @@ describe('ServicoRecalculoPrioridadeAcompanhamento', () => {
   it('uma falha em um paciente preserva o ultimo valor valido e nao interrompe os demais', async () => {
     const { servico, executorTenant, prioridadesSalvas, repositorioPrioridadeAtual } = montarServico({
       pacientes: [
-        { id: 'paciente-com-falha', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null },
-        { id: 'paciente-ok', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null }
+        { id: 'paciente-com-falha', tenantId: 'tenant-1', arquivadoEm: null },
+        { id: 'paciente-ok', tenantId: 'tenant-1', arquivadoEm: null }
       ],
       // consultaId vazio faz o calculador de dominio (265.1) rejeitar a
       // entrada com excecao -- simula um dado corrompido chegando ao job.
@@ -426,7 +430,7 @@ describe('ServicoRecalculoPrioridadeAcompanhamento', () => {
 
   it('sem sinal algum, mantem score zero e fatores vazios (formulario_vencido nao existe mais na formula 1.1.0)', async () => {
     const { servico, prioridadesSalvas } = montarServico({
-      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null }]
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null }]
     });
 
     await servico.recalcularTenant('tenant-1', AGORA);
@@ -437,7 +441,7 @@ describe('ServicoRecalculoPrioridadeAcompanhamento', () => {
 
   it('calcula adesao baixa a partir do registro de habitos mais recente decifrado', async () => {
     const { servico, prioridadesSalvas } = montarServico({
-      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null }],
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null }],
       diarioPorPaciente: {
         'paciente-1': {
           id: 'diario-1',
@@ -457,7 +461,7 @@ describe('ServicoRecalculoPrioridadeAcompanhamento', () => {
 
   it('nao derruba o paciente quando o registro de habitos esta ilegivel: so ignora esse sinal', async () => {
     const { servico, prioridadesSalvas } = montarServico({
-      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null }],
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null }],
       diarioPorPaciente: {
         'paciente-1': {
           id: 'diario-1',
@@ -479,7 +483,7 @@ describe('ServicoRecalculoPrioridadeAcompanhamento', () => {
 
 describe('ServicoRecalculoPrioridadeAcompanhamento - gatilho paciente.risco_alto (Fase 267.2)', () => {
   const AGORA_DIA_SEGUINTE = new Date(AGORA.getTime() + DIA_MS);
-  const pacienteComProfissional = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', arquivadoEm: null, profissionalResponsavelId: 'profissional-1' };
+  const pacienteComProfissional = { id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null, profissionalResponsavelId: 'profissional-1' };
   const regraRiscoAlto = {
     id: 'regra-risco-alto-1',
     tenantId: 'tenant-1',
@@ -683,5 +687,28 @@ describe('ServicoRecalculoPrioridadeAcompanhamento - gatilho paciente.risco_alto
     expect(repositorioOutbox.save).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'pendente', erro: expect.stringContaining('fila indisponivel') })
     );
+  });
+});
+
+describe('CV-04 fatia 2: recálculo respeita o ciclo de vida da ficha', () => {
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO', undefined])('ficha %s depois da seleção: não grava prioridade, histórico nem gatilho', async (statusCicloVida) => {
+    const { servico, prioridadesSalvas, historicoSalvo, execucoesRegra } = montarServico({
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null, statusCicloVida }]
+    });
+    await expect(servico.recalcularTenant('tenant-1', AGORA)).resolves.toMatchObject({
+      pacientesAtualizados: 0, pacientesInalterados: 0, pacientesComFalha: 0
+    });
+    expect(prioridadesSalvas).toEqual([]);
+    expect(historicoSalvo).toEqual([]);
+    expect(execucoesRegra).toEqual([]);
+  });
+
+  it('seleciona só fichas que aceitam escrita e trava cada uma em FOR SHARE antes de gravar', async () => {
+    const { servico, repositorioPacientes, prioridadesSalvas } = montarServico();
+    await servico.recalcularTenant('tenant-1', AGORA);
+    const opcoes = repositorioPacientes.find.mock.calls[0][0] as { where: { statusCicloVida: { value: string[] } } };
+    expect(opcoes.where.statusCicloVida.value).toEqual(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD']);
+    expect(repositorioPacientes.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+    expect(prioridadesSalvas).toHaveLength(1);
   });
 });
