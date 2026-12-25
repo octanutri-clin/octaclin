@@ -1,7 +1,8 @@
 import 'reflect-metadata';
 import { getMetadataArgsStorage } from 'typeorm';
 import { criarOpcoesTypeOrm } from '../../../../infraestrutura/banco-dados/opcoes-typeorm';
-import { SECOES, TABELAS_FORA, TabelaExportada, colunasDe } from './catalogo';
+import { CAMPOS_CIFRADOS } from '../../../planos-alimentares/infraestrutura/codec-conteudo-restricao';
+import { FORMATOS, SECOES, TABELAS_FORA, TabelaExportada, colunasDe } from './catalogo';
 
 const todas = (secoes: Record<string, TabelaExportada>): TabelaExportada[] =>
   Object.values(secoes).flatMap((secao) => [secao, ...todas(secao.filhas ?? {})]);
@@ -28,9 +29,29 @@ describe('catálogo da exportação da ficha', () => {
     expect([...decididas].sort()).toEqual((colunasPorTabela.get(tabela) ?? []).filter((c) => c !== 'tenant_id').sort());
   });
 
+  it('toda coluna cifrada diz se guarda texto livre ou estrutura (R4-759-02)', () => {
+    const cifradas = exportadas.flatMap((e) => [...colunasDe(e.pdf), ...colunasDe(e.dados)].filter((c) => c.includes('criptografad')).map((c) => `${e.tabela}.${c}`));
+    expect(Object.keys(FORMATOS).filter((c) => !cifradas.includes(c))).toEqual([]);
+    // Coluna nova cai aqui: se for texto livre, entra nesta lista; se for estrutura do sistema, entra em FORMATOS.
+    expect(cifradas.filter((c) => !(c in FORMATOS) && !(c in CAMPOS_CIFRADOS)).sort()).toEqual([
+      'acompanhantes.nome_criptografado', 'agenda_consultas.motivo_cancelamento_criptografado', 'agenda_solicitacoes.nome_criptografado',
+      'agenda_solicitacoes.observacao_criptografada', 'arquivos_midia.nome_original_criptografado',
+      'avaliacoes_antropometricas.observacoes_criptografadas', 'coletas_exames_laboratoriais.laboratorio_criptografado',
+      'coletas_exames_laboratoriais.observacoes_criptografadas', 'condutas_terapeuticas_versoes.conteudo_criptografado',
+      'condutas_terapeuticas_versoes.titulo_criptografado', 'consentimentos_evolucao_fotografica.evidencia_criptografada',
+      'documentos_emitidos.corpo_criptografado', 'documentos_emitidos.motivo_cancelamento_criptografado',
+      'envios_material_paciente.observacao_criptografada', 'evolucoes_clinicas.conteudo_criptografado', 'evolucoes_clinicas.titulo_criptografado',
+      'evolucoes_fotograficas.observacoes_criptografadas', 'evolucoes_fotograficas.protocolo_criptografado',
+      'mensagens_portal_paciente.conteudo_criptografado', 'pacientes.nome_criptografado', 'plano_alimentar_itens.descricao_criptografada',
+      'plano_alimentar_refeicoes.nome_criptografado', 'plano_alimentar_refeicoes.orientacoes_criptografadas',
+      'plano_alimentar_substituicoes.descricao_criptografada', 'plano_alimentar_versoes.objetivos_criptografados',
+      'plano_alimentar_versoes.observacoes_criptografadas', 'planos_alimentares.titulo_criptografado'
+    ]);
+  });
+
   it('nunca exporta segredo, hash de busca, chave técnica nem endereço de armazenamento', () => {
     const saem = exportadas.flatMap((e) => [...colunasDe(e.pdf), ...colunasDe(e.dados)].map((c) => `${e.tabela}.${c}`));
-    const proibidas = saem.filter((c) => /token|senha|pin|hash|chave|bucket|payload|metadados|idempotencia|google|erro$|endpoint/.test(c));
+    const proibidas = saem.filter((c) => /token|senha|pin|hash|chave|bucket|payload|metadados|idempotencia|google|erro$|endpoint|link_|criacao_criptografada/.test(c));
     expect(proibidas).toEqual(['arquivos_midia.hash_conteudo']);
   });
 });

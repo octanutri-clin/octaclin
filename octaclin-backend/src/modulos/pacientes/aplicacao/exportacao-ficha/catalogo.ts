@@ -23,6 +23,42 @@ export interface TabelaExportada {
 
 export const colunasDe = (lista?: string): string[] => (lista ? lista.split(' ') : []);
 
+/**
+ * Colunas cifradas que guardam estrutura, e não texto livre. A que não está aqui sai exatamente como foi escrita, mesmo
+ * que o texto pareça JSON (R4-759-02). As das restrições têm codec próprio.
+ * - `estrutura`: montada pelo sistema; perde os controles de formato (`_*` e `schemaVersao`).
+ * - `valores`: montada com o que a pessoa preencheu; nenhuma chave some. Contato antigo é texto e sai como texto.
+ * - `envelope`: `{ escopo, dados }` do piloto de comunidade; sai só `dados`, que é texto livre.
+ * - `analise`: registro protegido; sai só o conteúdo da análise, sem o vínculo técnico.
+ */
+export type Formato = 'estrutura' | 'valores' | 'envelope' | 'analise';
+export const FORMATOS: Record<string, Formato> = {
+  'pacientes.contato_criptografado': 'valores',
+  'pacientes_perfis.identificacao_criptografada': 'estrutura',
+  'pacientes_perfis.contato_criptografado': 'estrutura',
+  'pacientes_perfis.operacao_criptografada': 'estrutura',
+  'pacientes_perfis.fiscal_criptografado': 'estrutura',
+  'avaliacoes_antropometricas.medidas_criptografadas': 'estrutura',
+  'avaliacoes_antropometricas.resultado_criptografado': 'estrutura',
+  'marcadores_exames_laboratoriais.resultado_criptografado': 'estrutura',
+  'documentos_emitidos.cabecalho_criptografado': 'estrutura',
+  'plano_alimentar_versoes.calculo_snapshot_criptografado': 'estrutura',
+  'plano_alimentar_versoes.totais_snapshot_criptografado': 'estrutura',
+  'plano_alimentar_versoes.alimentos_personalizados_snapshot_criptografado': 'estrutura',
+  'plano_alimentar_versoes.medidas_caseiras_snapshot_criptografado': 'estrutura',
+  'plano_alimentar_itens.composicao_snapshot_criptografada': 'estrutura',
+  'plano_alimentar_substituicoes.composicao_snapshot_criptografada': 'estrutura',
+  'registros_analises_factuais.conteudo_criptografado': 'analise',
+  'referencias_gestacao.contexto_criptografado': 'estrutura',
+  'logs_diario_rapido.valor_criptografado': 'valores',
+  'agenda_solicitacoes.contato_criptografado': 'valores',
+  'mensagens_notificacao.conteudo_criptografado': 'valores',
+  'compartilhamentos_receita_nutricional.snapshot_criptografado': 'estrutura',
+  'acompanhantes.contato_criptografado': 'valores',
+  'posts_comunidade.conteudo_criptografado': 'envelope',
+  'comentarios_comunidade.conteudo_criptografado': 'envelope'
+};
+
 export const SECOES: Record<string, TabelaExportada> = {
   cadastro: {
     tabela: 'pacientes', titulo: 'Cadastro', ligacao: 'id',
@@ -147,8 +183,8 @@ export const SECOES: Record<string, TabelaExportada> = {
   },
   gestacoes: {
     tabela: 'gestacoes_pacientes', titulo: 'Gestações',
-    pdf: 'criado_em status autor_usuario_id criacao_criptografada', dados: 'id versao compartilhada compartilhada_em atualizado_em',
-    fora: 'paciente_id chave_criacao geracao_compartilhamento compartilhada_por_usuario_id'
+    pdf: 'criado_em status autor_usuario_id', dados: 'id versao compartilhada compartilhada_em atualizado_em',
+    fora: 'paciente_id chave_criacao criacao_criptografada geracao_compartilhamento compartilhada_por_usuario_id'
   },
   referenciasGestacao: {
     tabela: 'referencias_gestacao', titulo: 'Referências das gestações', ordem: 'gestacao_id, numero',
@@ -187,8 +223,8 @@ export const SECOES: Record<string, TabelaExportada> = {
   consultas: {
     tabela: 'agenda_consultas', titulo: 'Consultas', ordem: 'inicio_em, id',
     pdf: 'inicio_em fim_em titulo status modalidade local profissional_id observacoes motivo_cancelamento_criptografado valor_centavos forma_pagamento status_pagamento pago_em',
-    dados: 'id timezone link_teleconsulta pacote_id recorrencia_id criado_em atualizado_em',
-    fora: 'paciente_id referencia_externa google_calendar_id google_event_id google_event_html_link google_resumo google_resumo_seq google_escrita_seq '
+    dados: 'id timezone pacote_id recorrencia_id criado_em atualizado_em',
+    fora: 'paciente_id link_teleconsulta referencia_externa google_calendar_id google_event_id google_event_html_link google_resumo google_resumo_seq google_escrita_seq '
       + 'notificacoes followup_politica_id followup_versao payload'
   },
   recorrencias: {

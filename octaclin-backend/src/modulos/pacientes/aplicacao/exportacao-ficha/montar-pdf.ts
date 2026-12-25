@@ -61,7 +61,7 @@ const vazio = (v: unknown): boolean => v === null || v === undefined || v === ''
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const interno = (v: unknown): boolean => typeof v === 'string' && UUID.test(v);
 
-export async function montarPdf(ficha: FichaColetada, opcoes: { geradoEm: Date; timezone: string; nomePaciente: string }): Promise<Buffer> {
+export async function montarPdf(ficha: FichaColetada, opcoes: { geradoEm: Date; timezone: string; nomePaciente: string; sinal?: AbortSignal }): Promise<Buffer> {
   const { timezone } = opcoes;
   fontes ??= { texto: abrir('IBMPlexSans-Regular.woff'), forte: abrir('IBMPlexSans-SemiBold.woff') };
   const doc = new PDFDocument({
@@ -121,6 +121,7 @@ export async function montarPdf(ficha: FichaColetada, opcoes: { geradoEm: Date; 
     for (const [i, linha] of linhas.entries()) {
       // Ficha longa leva segundos de cálculo: entre um registro e outro, o servidor atende os demais pedidos.
       await darVez();
+      opcoes.sinal?.throwIfAborted();
       if (i) doc.moveDown(0.7);
       for (const chave of new Set(colunasDe(secao.pdf).map(chaveDe))) {
         const coluna = colunasDe(secao.pdf).find((c) => chaveDe(c) === chave && /_centavos$/.test(c)) ?? chave;
