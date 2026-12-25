@@ -202,7 +202,7 @@ Nenhuma das diferenças abaixo foi corrigida nesta PR. Cada uma vira PR própria
 | P4 | Auditoria append-only por 5 anos; logs de acesso por 6 meses | Append-only já existe (migration `1720000001038`). Não há expiração nem separação entre auditoria geral e log de acesso | Purga exige caminho privilegiado fora do runtime |
 | P5 | Prontuário elegível após 20 anos, eliminação autorizada pelo controlador, exportação prévia e legal hold | `DELETED` só pseudonimiza a ficha e apaga as conversas do portal; as famílias clínicas ficam (matriz acima). Não há legal hold nem exportação antes da eliminação | Fluxo novo (R4) |
 | P6 | Agenda: 12 meses. Financeiro: 6 anos, só com campos mínimos | Não existe expiração de agenda nem de financeiro | Fluxo novo (R4) |
-| P7 | O runbook documenta a retenção configurada em cada provedor | Não há essa tabela por provedor | Documento operacional, com evidência de cada provedor |
+| P7 | O runbook documenta a retenção configurada em cada provedor | `docs/governance/RETENCAO_POR_PROVEDOR.md` | Documentado; as lacunas e o que falta confirmar estão lá |
 | P8 | Exclusão da conta separada da eliminação do prontuário | PR #717 (desativa a conta na eliminação e na retenção) aguarda revisão independente | Coerente com a política |
 
 ## Próximo passo

@@ -30,22 +30,51 @@ export function validarHealthPronto(payload) {
   );
 }
 
-export function validarHealthDetalhado(payload) {
+const CHECKS_OBRIGATORIOS = Object.freeze([
+  "backend",
+  "banco",
+  "migracoes",
+  "redis",
+  "email",
+  "whatsapp",
+  "googleCalendar",
+]);
+
+// Risco aceito e registrado: sem CLAMAV_HOST o backend responde "degradado"
+// permanentemente. Contar isso como queda deixou o alerta aberto por meses, sem
+// avisar das quedas reais. ClamAV configurado e fora do ar responde "falha".
+const DEGRADACOES_ACEITAS = Object.freeze(["antimalware"]);
+
+function checksDe(payload) {
   const checks = payload?.checks;
-  return (
-    payload?.status === "ok" &&
-    checks &&
-    typeof checks === "object" &&
-    [
-      "backend",
-      "banco",
-      "migracoes",
-      "redis",
-      "email",
-      "whatsapp",
-      "googleCalendar",
-    ].every((nome) => checks[nome]?.status === "ok")
+  return checks && typeof checks === "object" ? checks : {};
+}
+
+/** Nomes dos checks que exigem alerta. So nomes: o corpo do health nao vai ao log. */
+export function listarProblemas(payload) {
+  const checks = checksDe(payload);
+  const nomes = new Set([...CHECKS_OBRIGATORIOS, ...Object.keys(checks)]);
+  const problemas = [...nomes].filter((nome) => {
+    const status = checks[nome]?.status;
+    return !(
+      status === "ok" ||
+      (status === "degradado" && DEGRADACOES_ACEITAS.includes(nome))
+    );
+  });
+  if (!problemas.length && !["ok", "degradado"].includes(payload?.status))
+    return ["geral"];
+  return problemas;
+}
+
+export function listarDegradacoesAceitas(payload) {
+  const checks = checksDe(payload);
+  return DEGRADACOES_ACEITAS.filter(
+    (nome) => checks[nome]?.status === "degradado",
   );
+}
+
+export function validarHealthDetalhado(payload) {
+  return listarProblemas(payload).length === 0;
 }
 
 async function requisitar(
@@ -95,8 +124,11 @@ export async function monitorarProducao(env = process.env, opcoes = {}) {
 
   const detalhado = await requisitar(`${backend}/health/detalhado`, opcoes);
   const detalhadoPayload = await detalhado.resposta.json();
-  if (!validarHealthDetalhado(detalhadoPayload))
-    throw new Error("Health detalhado retornou dependencia nao saudavel.");
+  const problemas = listarProblemas(detalhadoPayload);
+  if (problemas.length)
+    throw new Error(
+      `Health detalhado retornou dependencia nao saudavel: ${problemas.join(", ")}.`,
+    );
 
   const login = await requisitar(`${web}/login`, opcoes);
   const html = await login.resposta.text();
@@ -105,6 +137,7 @@ export async function monitorarProducao(env = process.env, opcoes = {}) {
 
   return {
     status: "ok",
+    degradacoesAceitas: listarDegradacoesAceitas(detalhadoPayload),
     checks: {
       readiness: {
         status: "ok",
