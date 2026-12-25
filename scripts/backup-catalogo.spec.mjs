@@ -168,6 +168,42 @@ test('parcial encoberto por um completo na mesma chave continua no inventario (R
   assert.equal(await localizarParcial(falso(base, novo, velho)), null);
 });
 
+test('base que deixou de ser corrente so cobre o parcial pelo proprio bloqueio (R4-749-13)', async () => {
+  // Regravar a chave semanal deixa a versao antiga recuperavel, mas a regra do bucket a apaga depois de um dia.
+  const velha = { chave: semanal('03'), versao: versao(semanal('03')), atual: false, gravadaEm: capturado('03'), meta: completo('03') };
+  const nova = { ...velha, versao: 'nova', atual: true };
+  const filho = { chave: diario('06'), versao: 'p', atual: true, gravadaEm: capturado('06'), meta: parcial('06', '03') };
+  const falso = (...lista) => ({
+    versoes: async (prefixo) => lista.filter(({ chave }) => chave.startsWith(prefixo)),
+    cabecalho: async ({ chave, versao: v }) => ({ lock: null, ...lista.find((i) => i.chave === chave && (!v || i.versao === v)) }),
+  });
+  const presa = (ate, modo = 'COMPLIANCE') => ({ ...velha, lock: { modo, ate } });
+  // O parcial de 06/01 pode ser recuperado ate 17/01.
+  const casos = [
+    [[nova, velha], false],
+    [[velha], false],
+    [[nova, presa('2027-01-17T03:17:00Z')], true],
+    [[nova, presa('2027-01-17T03:17:00Z', 'GOVERNANCE')], true],
+    [[nova, presa('2027-01-17T03:16:59Z')], false],
+    [[nova, presa('2027-01-17T03:17:00Z', 'outro')], false],
+    [[nova, presa(undefined)], false],
+    [[{ ...velha, atual: true }], true],
+  ];
+  const base = { chave: velha.chave, versao: velha.versao, desde: capturado('03') };
+  for (const [semanais, coberta] of casos) {
+    const bucketFalso = falso(...semanais, filho);
+    assert.deepEqual(await conferirParciais(bucketFalso),
+      { parciais: 1, semCompleto: 0, semJanela: coberta ? 0 : 1, metadadosInvalidos: 0 }, JSON.stringify(semanais));
+    assert.deepEqual(await conferirJanela(bucketFalso, { chaves: [filho.chave], base, lockDias: 0 }), { coberta }, JSON.stringify(semanais));
+  }
+  // Pela listagem do bucket, com a base oculta por outra versao ou por marcador de exclusao.
+  const objetos = { [semanal('03')]: completo('03'), [diario('06')]: parcial('06', '03') };
+  const pedido = { chaves: [diario('06')], base, lockDias: 0 };
+  assert.deepEqual(await conferirJanela(leitor(objetos), pedido), { coberta: true });
+  assert.deepEqual(await conferirJanela(leitor(objetos, { ocultas: [semanal('03')] }), pedido), { coberta: false });
+  assert.deepEqual(await conferirJanela(leitor(objetos, { falhar: (a) => a[1] === 'list-object-versions' }), pedido), { coberta: false });
+});
+
 test('domingo e dia 1 seguem o fuso das pastas de destino', () => {
   // 02:00 UTC de segunda ainda e domingo em Sao Paulo.
   assert.equal(decidirTipoBackup({ ...quarta, snapshotEm: '2027-01-11T02:00:00Z' }).motivo, 'domingo');
@@ -248,9 +284,9 @@ test('o parcial so serve com a versao exata do completo de que depende', async (
   assert.equal(await localizarParcial(leitor({ [diario('06')]: completo('06') })), null);
   await assert.rejects(() => localizarParcial(leitor(semBase)), /sem o completo/);
 
-  // Oculto ainda e recuperavel: o parcial continua contado, e o completo oculto ainda serve.
+  // Oculto ainda e recuperavel: o parcial continua contado. O completo oculto ainda restaura, mas nao cobre o prazo (R4-749-13).
   assert.deepEqual(await conferirParciais(leitor(semBase, { ocultas: [diario('04')] })), { ...ok, semCompleto: 2 });
-  assert.deepEqual(await conferirParciais(leitor(objetos, { ocultas: [semanal('03')] })), ok);
+  assert.deepEqual(await conferirParciais(leitor(objetos, { ocultas: [semanal('03')] })), { ...ok, semJanela: 2 });
   assert.equal((await localizarParcial(leitor(objetos, { ocultas: [diario('05')] }))).chave, diario('04'));
 
   for (const defeito of [{ completosha256: B }, { catalogo: B }, { completoversao: 'outra' }]) {

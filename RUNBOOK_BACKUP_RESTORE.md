@@ -157,7 +157,9 @@ parcial nao e enviado e a rodada publica um completo. O resumo informa a troca.
 O prazo do parcial gravado e conferido de novo. Se o bucket mudar entre a sonda e o
 envio, o completo do dia sai na mesma chave, mas a versao parcial continua por baixo
 ate expirar. Toda rodada economica inventaria todas as versoes, inclusive as
-ocultas, e a ultima etapa falha quando um parcial pode durar mais que a base. Nesse
+ocultas, e a ultima etapa falha quando um parcial pode durar mais que a base. A base
+so conta com os 27 dias enquanto for a versao corrente da chave em `weekly/`. Se a chave
+for regravada ou excluida, vale so o Object Lock daquela versao. Nesse
 alerta: use o completo do dia; se nao houver, rode `Backup producao` com
 `restore_test=true` para gravar um. Nao estenda o bloqueio da base, que passaria do teto de 30
 dias. O alerta se repete ate a versao parcial expirar.

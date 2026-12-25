@@ -158,7 +158,13 @@ export async function planejarBackup(pedido, leitor) {
     completo_desde: base?.desde ?? '' };
 }
 
-const fimDaBase = (desdeMs) => desdeMs + VIDA_MINIMA_COMPLETO_DIAS * DIA_MS;
+const MODOS_LOCK = ['COMPLIANCE', 'GOVERNANCE'];
+// A regra de 27 dias so vale para a versao corrente. Regravada a chave, a antiga sai em um dia: so o bloqueio dela
+// garante alguma coisa, e o que nao for legivel vira NaN, que nunca cobre (R4-749-13).
+function fimDaBase({ atual, lock }, desdeMs) {
+  if (atual) return desdeMs + VIDA_MINIMA_COMPLETO_DIAS * DIA_MS;
+  return MODOS_LOCK.includes(lock?.modo) ? Date.parse(lock.ate) : NaN;
+}
 // Ultimo instante em que a versao gravada ainda pode ser recuperada, pelo prazo efetivo dela.
 function fimDoParcial(gravadaEm, lock) {
   const { Expiration, NoncurrentVersionExpiration } = regra('daily/');
@@ -170,11 +176,13 @@ function fimDoParcial(gravadaEm, lock) {
 // `folgaDias`: a sonda e gravada antes do parcial, que pode terminar de subir bem depois dela.
 export async function conferirJanela(leitor, { chaves, base, lockDias, folgaDias = 0 }) {
   try {
-    await leitor.cabecalho(base);
-    const limite = fimDaBase(Date.parse(base.desde)) - folgaDias * DIA_MS;
+    const { lock: lockBase } = await leitor.cabecalho(base);
+    const versoes = await leitor.versoes('weekly/', CHAVE_SEMANAL);
+    const atual = versoes.some((item) => item.chave === base.chave && item.versao === base.versao && item.atual);
+    const limite = fimDaBase({ atual, lock: lockBase }, Date.parse(base.desde)) - folgaDias * DIA_MS;
     for (const chave of chaves) {
       const { gravadaEm, lock } = await leitor.cabecalho({ chave });
-      if (lock ? !['COMPLIANCE', 'GOVERNANCE'].includes(lock.modo) : lockDias !== 0) return { coberta: false };
+      if (lock ? !MODOS_LOCK.includes(lock.modo) : lockDias !== 0) return { coberta: false };
       if (!(fimDoParcial(gravadaEm, lock) <= limite)) return { coberta: false };
     }
     return { coberta: chaves.length > 0 };
@@ -205,7 +213,7 @@ async function inventariar(leitor) {
     return {
       chave, versao, atual, sha256: meta.sha256, catalogo: meta.catalogo, manifesto: meta.manifesto,
       completo: meta.completo, completoVersao: meta.completoversao, completoSha256: meta.completosha256,
-      integro: Boolean(base), coberto: fimDoParcial(gravadaEm, lock) <= fimDaBase(desde),
+      integro: Boolean(base), coberto: fimDoParcial(gravadaEm, lock) <= (base ? fimDaBase(base, desde) : NaN),
     };
   });
   return { parciais, invalidos: [...semanais, ...diarios].filter(invalido) };

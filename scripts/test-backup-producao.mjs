@@ -321,6 +321,8 @@ try {
       chave="$(OPCAO=--key valor "$@")"; echo "ler $chave" >> "$PASTA/chamadas"
       case "$chave" in *.sha256) lock="$LOCK" ;; *) lock="\${LOCK_DUMP:-$LOCK}" ;; esac
       printf '{"VersionId":"p1","LastModified":"2027-01-06T03:20:00Z"%s}' "$lock"; fi ;;
+    "s3api list-object-versions")
+      printf '{"Versions":[{"Key":"${base}","VersionId":"v1","IsLatest":%s,"LastModified":"2027-01-03T03:20:00Z"}]}' "\${BASE_ATUAL:-true}" ;;
     *) exit 9 ;;
   esac`);
   const publicar = (extra = {}) => {
@@ -359,6 +361,7 @@ try {
       ["bloqueio aumentou depois do plano", { LOCK: longo }],
       ["bloqueio esperado sem leitura", { LOCK_DIAS: "7" }],
       ["prazo do bucket desconhecido", { LOCK_DIAS: "" }],
+      ["base regravada depois do plano (R4-749-13)", { BASE_ATUAL: "false" }],
       // O bloqueio mudou entre a sonda e o dump: o completo do dia sai, e o inventario acusa o parcial que ficou por baixo.
       ["bloqueio aumentou depois da sonda", { LOCK_DUMP: longo }, [dump, `ler ${diario}`]],
     ]) {
