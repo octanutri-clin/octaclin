@@ -4,6 +4,7 @@ import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { PacoteSessaoOrm } from '../infraestrutura/pacote-sessao.orm';
 import { RegistroFinanceiroOrm } from '../infraestrutura/registro-financeiro.orm';
 import { envioGoogleIncerto, resumoGoogleDaConsulta } from './escrita-google';
+import { MOTIVO_EVENTO_GOOGLE_CANCELADO } from './servico-google-calendar';
 
 /** Tabelas do prontuário que apontam a consulta: com uma linha delas, a consulta aconteceu. */
 export const TABELAS_CLINICAS_DA_CONSULTA = [
@@ -13,6 +14,33 @@ export const TABELAS_CLINICAS_DA_CONSULTA = [
   'documentos_emitidos',
   'evolucoes_clinicas'
 ] as const;
+
+/**
+ * Registro clínico que o profissional fez, sem precisar apontar a consulta (R4-756-03): origem e datas que contam.
+ * `timestamptz` vira o dia no fuso da consulta; a versão chega à ficha pelo registro que ela versiona.
+ */
+const PROVAS_DO_DIA: ReadonlyArray<{ origem: string; instantes?: readonly string[]; dias?: readonly string[] }> = [
+  { origem: 'evolucoes_clinicas r', instantes: ['r.criado_em'] },
+  { origem: 'anotacoes_voz r', instantes: ['r.criado_em'] },
+  { origem: 'documentos_emitidos r', instantes: ['r.emitido_em'] },
+  { origem: 'avaliacoes_antropometricas r', instantes: ['r.criado_em'], dias: ['r.avaliada_em'] },
+  { origem: 'coletas_exames_laboratoriais r', instantes: ['r.criado_em'], dias: ['r.coletada_em'] },
+  { origem: 'evolucoes_fotograficas r', instantes: ['r.criado_em'], dias: ['r.capturada_em'] },
+  {
+    origem: 'condutas_terapeuticas r join condutas_terapeuticas_versoes v on v.tenant_id = r.tenant_id and v.conduta_terapeutica_id = r.id',
+    instantes: ['v.criado_em', 'v.revisada_em', 'v.publicada_em']
+  },
+  {
+    origem: 'planos_alimentares r join plano_alimentar_versoes v on v.tenant_id = r.tenant_id and v.plano_id = r.id',
+    instantes: ['v.criado_em', 'v.revisada_em', 'v.publicada_em']
+  },
+  { origem: 'registros_analises_factuais r', instantes: ['r.criado_em'] },
+  { origem: 'restricoes_pacientes_revisoes r', instantes: ['r.criado_em'] },
+  { origem: 'avaliacoes_restricoes_revisoes r', instantes: ['r.criado_em'] },
+  { origem: 'reconfirmacoes_restricoes r', instantes: ['r.atestado_em'] },
+  { origem: 'gestacoes_pacientes r', instantes: ['r.criado_em'] },
+  { origem: 'referencias_gestacao r', instantes: ['r.criado_em'] }
+];
 
 const EM_ABERTO = ['agendada', 'reagendada'];
 const APAGAVEIS = ['cancelada', 'falta', ...EM_ABERTO];
@@ -175,15 +203,16 @@ async function consultasPresas(
 ): Promise<Set<string>> {
   const ligadas = TABELAS_CLINICAS_DA_CONSULTA
     .map((tabela) => `exists (select 1 from ${tabela} x where x.tenant_id = $1 and x.consulta_id = c.id)`).join(' or ');
+  const noMesmoDia = PROVAS_DO_DIA.map(({ origem, instantes = [], dias = [] }) => {
+    const datas = [...instantes.map((coluna) => `(${coluna} at time zone c.timezone)::date`), ...dias];
+    return `exists (select 1 from ${origem} where r.tenant_id = $1 and r.paciente_id = $2
+        and (c.inicio_em at time zone c.timezone)::date in (${datas.join(', ')}))`;
+  }).join(' or ');
   const linhas = await gerenciador.query<Array<{ id: string }>>(`
     select c.id from agenda_consultas c
     where c.tenant_id = $1 and c.paciente_id = $2 and c.status <> 'concluida' and (
       ${ligadas}
-      or (c.status in ('agendada', 'reagendada') and (c.inicio_em at time zone c.timezone)::date in (
-        select (criado_em at time zone c.timezone)::date from evolucoes_clinicas where tenant_id = $1 and paciente_id = $2
-        union all select (emitido_em at time zone c.timezone)::date from documentos_emitidos where tenant_id = $1 and paciente_id = $2
-        union all select avaliada_em from avaliacoes_antropometricas where tenant_id = $1 and paciente_id = $2
-        union all select coletada_em from coletas_exames_laboratoriais where tenant_id = $1 and paciente_id = $2))
+      or (c.status in ('agendada', 'reagendada') and (${noMesmoDia}))
       or ($3 and c.status = 'falta' and exists (
         select 1 from pacotes_sessao p where p.tenant_id = $1 and p.id = c.pacote_id and p.cancelado_em is null)))`,
   [tenantId, pacienteId, faltaDePacotePrende]);
@@ -192,15 +221,17 @@ async function consultasPresas(
 
 /**
  * Sem a linha da consulta ninguém mais acharia o evento no Google. Só passa quando nada pode estar lá: última escrita
- * respondida e, com vínculo, cancelamento confirmado. O resto espera a remoção dos eventos (CV-04).
+ * respondida e, com vínculo, cancelamento confirmado. Sem vínculo, o vazio não é prova (R4-756-01): exige que toda escrita
+ * tenha tido resposta desde a criação, ou que o próprio Google tenha dito que o evento foi excluído. O resto, inclusive a
+ * consulta anterior à migration 1096, espera a remoção dos eventos (CV-04).
  */
 function semEventoNoGoogle(consulta: AgendaConsultaOrm): boolean {
   if ((consulta.googleEscritaSeq ?? '0') !== (consulta.googleResumoSeq ?? '0')) return false;
+  const respondida = (consulta.googleResumoSeq ?? '0') !== '0';
   const resumo = resumoGoogleDaConsulta(consulta);
-  if (consulta.googleEventId) {
-    return consulta.status === 'cancelada' && consulta.googleResumoSeq !== '0' && resumo?.sincronizado === true;
-  }
+  if (!respondida || !resumo) return false;
+  if (consulta.googleEventId) return consulta.status === 'cancelada' && resumo.sincronizado === true;
   if (envioGoogleIncerto(consulta)) return false;
-  // Falha anterior à numeração das escritas: não dá para saber se o evento chegou a ser criado.
-  return !(consulta.googleResumoSeq === '0' && resumo && !resumo.sincronizado && resumo.motivo === 'falha_google_calendar');
+  return consulta.googleEscritasRespondidas === true
+    || (!resumo.sincronizado && resumo.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO);
 }

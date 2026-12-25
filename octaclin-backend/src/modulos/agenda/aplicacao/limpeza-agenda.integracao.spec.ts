@@ -8,8 +8,9 @@ import { criarOpcoesTypeOrm } from '../../../infraestrutura/banco-dados/opcoes-t
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { ServicoPacientes } from '../../pacientes/aplicacao/servico-pacientes';
-import { ERRO_EVENTO_GOOGLE_INCERTO } from './escrita-google';
-import { TABELAS_CLINICAS_DA_CONSULTA } from './limpar-agenda-ficha';
+import { alocarSeqEscritaGoogle, ERRO_EVENTO_GOOGLE_INCERTO } from './escrita-google';
+import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
+import { limparAgendaDaFicha, TABELAS_CLINICAS_DA_CONSULTA } from './limpar-agenda-ficha';
 import { ProcessadorLimpezaAgenda } from './processador-limpeza-agenda';
 import { ServicoFinanceiroAgenda } from './servico-financeiro-agenda';
 
@@ -68,13 +69,16 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     `insert into pacientes(tenant_id,profissional_responsavel_id,nome_criptografado,arquivado_em,status_ciclo_vida) values($1,$2,$3,$4,$5) returning id`,
     [c.tenantId, c.profissionalId, bytes('paciente-sintetico'), arquivadoEm, status])).id as string;
 
+  /** Criada com a numeração das escritas, numa clínica sem Google: a resposta da criação ficou gravada. */
+  const semGoogle = { google_escritas_respondidas: true, google_escrita_seq: 1, google_resumo_seq: 1, google_resumo: JSON.stringify({ sincronizado: false, motivo: 'configuracao_ausente' }) };
+  const antiga = { google_escritas_respondidas: false, google_escrita_seq: 0, google_resumo_seq: 0, google_resumo: null };
   let minuto = 0;
   async function consulta(c: Clinica, pacienteId: string, status: string, extra: Record<string, unknown> = {}): Promise<string> {
     // Horários diferentes: o banco recusa duas consultas abertas do profissional no mesmo horário.
     const inicio = new Date(consultaEm.getTime() + (minuto += 1) * 60_000);
     const linha = {
       tenant_id: c.tenantId, paciente_id: pacienteId, profissional_id: c.profissionalId, titulo: 'Consulta sintetica',
-      inicio_em: inicio, fim_em: new Date(inicio.getTime() + 60_000), status, ...extra
+      inicio_em: inicio, fim_em: new Date(inicio.getTime() + 60_000), status, ...semGoogle, ...extra
     };
     const colunas = Object.keys(linha);
     return (await um(`insert into agenda_consultas(${colunas.join(',')}) values(${colunas.map((_, i) => `$${i + 1}`).join(',')}) returning id`,
@@ -191,20 +195,127 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     await consulta(a, p, 'cancelada', { ...evento, ...resumo({ sincronizado: true }, 2, 2) });
     await consulta(a, p, 'falta', resumo({ sincronizado: false, motivo: 'evento_google_cancelado' }, 1, 1));
     const ficam = [
-      await consulta(a, p, 'cancelada', evento),
+      await consulta(a, p, 'cancelada', { ...antiga, ...evento }),
       await consulta(a, p, 'cancelada', { ...evento, ...resumo({ sincronizado: true }, 1, 2) }),
       await consulta(a, p, 'cancelada', { ...evento, ...resumo({ sincronizado: false, motivo: 'falha_google_calendar' }, 2, 2) }),
       await consulta(a, p, 'falta', { ...evento, ...resumo({ sincronizado: true }, 1, 1) }),
       // Envio sem resposta: o evento pode existir mesmo sem vínculo gravado.
       await consulta(a, p, 'falta', resumo({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: '2025-06-10T13:00:00Z' }, 1, 1)),
       // Escrita alocada e resultado nunca gravado.
-      await consulta(a, p, 'cancelada', { google_escrita_seq: 1 }),
+      await consulta(a, p, 'cancelada', { google_escrita_seq: 1, google_resumo_seq: 0, google_resumo: null }),
       // Falha antiga, de antes da numeração das escritas.
-      await consulta(a, p, 'falta', { notificacoes: JSON.stringify({ googleCalendar: { sincronizado: false, motivo: 'falha_google_calendar' } }) })
+      await consulta(a, p, 'falta', { ...antiga, notificacoes: JSON.stringify({ googleCalendar: { sincronizado: false, motivo: 'falha_google_calendar' } }) })
     ];
     const resultado = await processador.limpar(agora);
     expect(await ids('agenda_consultas', p)).toEqual(ficam.sort());
     expect(resultado).toMatchObject({ consultasApagadas: 2, consultasMantidas: 7 });
+  });
+
+  it('R4-756-01: consulta anterior à numeração só sai com prova do próprio Google', async () => {
+    const p = await ficha(a);
+    const resumo = (valor: object, seq: number) => ({ google_resumo: JSON.stringify(valor), google_resumo_seq: seq, google_escrita_seq: seq });
+    // O Google respondeu que o evento de id fixo da consulta foi excluído.
+    await consulta(a, p, 'falta', { ...antiga, ...resumo({ sincronizado: false, motivo: 'evento_google_cancelado' }, 1) });
+    const ficam = [
+      // Sem id e sem resumo: a criação pode ter chegado ao Google e a resposta nunca ter sido gravada.
+      await consulta(a, p, 'cancelada', antiga),
+      await consulta(a, p, 'falta', antiga),
+      await consulta(a, p, 'agendada', antiga),
+      await consulta(a, p, 'falta', { ...antiga, notificacoes: JSON.stringify({ googleCalendar: { sincronizado: false, motivo: 'configuracao_ausente' } }) }),
+      // Cancelada depois, pela versão nova: "ausente" só diz que não havia id gravado.
+      await consulta(a, p, 'cancelada', { ...antiga, ...resumo({ sincronizado: false, motivo: 'evento_google_ausente' }, 1) }),
+      await consulta(a, p, 'cancelada', { ...antiga, ...resumo({ sincronizado: false, motivo: 'configuracao_ausente' }, 2) })
+    ];
+    await expect(processador.limpar(agora)).resolves.toMatchObject({ consultasApagadas: 1, consultasMantidas: 6 });
+    expect(await ids('agenda_consultas', p)).toEqual(ficam.sort());
+  });
+
+  it('R4-756-01: criação interrompida seguida de cancelamento não vira prova de ausência', async () => {
+    const p = await ficha(a);
+    // O servidor caiu depois do envio: escrita 1 sem resposta. O cancelamento, sem id gravado, conclui "ausente".
+    const interrompida = await consulta(a, p, 'cancelada', { google_escrita_seq: 1, google_resumo_seq: 0, google_resumo: null });
+    const respondida = await consulta(a, p, 'cancelada');
+    for (const id of [interrompida, respondida]) {
+      const seq = await executor.executar(a.tenantId, (g) => alocarSeqEscritaGoogle(g, a.tenantId, id));
+      expect(seq).toBe('2');
+      await owner.query(`update agenda_consultas set google_resumo=$2, google_resumo_seq=2 where id=$1`,
+        [id, JSON.stringify({ sincronizado: false, motivo: 'evento_google_ausente' })]);
+    }
+    await expect(processador.limpar(agora)).resolves.toMatchObject({ consultasApagadas: 1, consultasMantidas: 1 });
+    expect(await ids('agenda_consultas', p)).toEqual([interrompida]);
+  });
+
+  it('R4-756-01: a consulta criada pela agenda nasce com a marca, e gravar a entidade velha não a devolve', async () => {
+    const p = await ficha(a);
+    const marca = (id: string) => um('select google_escritas_respondidas as r from agenda_consultas where id=$1', [id]);
+    const salva = await executor.executar(a.tenantId, (g) => g.getRepository(AgendaConsultaOrm).save({
+      tenantId: a.tenantId, pacienteId: p, profissionalId: a.profissionalId, titulo: 'x', inicioEm: consultaEm,
+      fimEm: new Date(consultaEm.getTime() + 60_000), status: 'agendada', googleEscritasRespondidas: true
+    } as Partial<AgendaConsultaOrm>));
+    expect(await marca(salva.id as string)).toEqual({ r: true });
+    const velha = await executor.executar(a.tenantId, (g) => g.getRepository(AgendaConsultaOrm).findOneByOrFail({ id: salva.id }));
+    // Duas escritas seguidas, sem resposta da primeira.
+    for (let n = 0; n < 2; n += 1) await executor.executar(a.tenantId, (g) => alocarSeqEscritaGoogle(g, a.tenantId, salva.id as string));
+    await executor.executar(a.tenantId, (g) => g.getRepository(AgendaConsultaOrm).save({ ...velha, status: 'cancelada' }));
+    expect(await marca(salva.id as string)).toEqual({ r: false });
+  });
+
+  it('R4-756-01: a coluna nasce falsa: linha que já existia, ou criada pela versão anterior, não conta como provada', async () => {
+    const p = await ficha(a);
+    const { id } = await um(`insert into agenda_consultas(tenant_id,paciente_id,titulo,inicio_em,fim_em,status) values($1,$2,'x',$3,$4,'falta') returning id`,
+      [a.tenantId, p, consultaEm, new Date(consultaEm.getTime() + 60_000)]);
+    expect(await um('select google_escritas_respondidas as n from agenda_consultas where id=$1', [id])).toEqual({ n: false });
+  });
+
+  it.each([
+    ['evolucoes_clinicas', 'criado_em'], ['anotacoes_voz', 'criado_em'], ['avaliacoes_antropometricas', 'criado_em'],
+    ['coletas_exames_laboratoriais', 'criado_em'], ['documentos_emitidos', 'emitido_em'], ['avaliacoes_antropometricas', 'avaliada_em'],
+    ['coletas_exames_laboratoriais', 'coletada_em'], ['evolucoes_fotograficas', 'capturada_em'], ['evolucoes_fotograficas', 'criado_em'],
+    ['condutas_terapeuticas_versoes', 'criado_em'], ['condutas_terapeuticas_versoes', 'revisada_em'], ['condutas_terapeuticas_versoes', 'publicada_em'],
+    ['plano_alimentar_versoes', 'criado_em'], ['plano_alimentar_versoes', 'revisada_em'], ['plano_alimentar_versoes', 'publicada_em'],
+    ['registros_analises_factuais', 'criado_em'], ['restricoes_pacientes_revisoes', 'criado_em'], ['avaliacoes_restricoes_revisoes', 'criado_em'],
+    ['reconfirmacoes_restricoes', 'atestado_em'], ['gestacoes_pacientes', 'criado_em'], ['referencias_gestacao', 'criado_em']
+  ])('R4-756-03: %s com %s no dia segura a consulta em aberto, mesmo sem apontar para ela', async (tabela, coluna) => {
+    const p = await ficha(a);
+    // 22h de 01/09 em São Paulo.
+    const aberta = await consulta(a, p, 'agendada', { inicio_em: new Date('2025-09-02T01:00:00Z'), fim_em: new Date('2025-09-02T02:00:00Z') });
+    await consulta(a, p, 'agendada', { inicio_em: new Date('2025-09-03T13:00:00Z'), fim_em: new Date('2025-09-03T14:00:00Z') });
+    const outroDia = new Date('2025-08-01T13:00:00Z');
+    const q = owner.createQueryRunner();
+    await q.connect();
+    const fixos: Record<string, unknown> = {
+      tenant_id: a.tenantId, paciente_id: p, numero: 1, situacao: 'nao_informado', evento: 'criacao', meio: 'presencial'
+    };
+    /** Só a data importa: preenche as colunas obrigatórias, sem gatilhos nem chaves. A transação é desfeita no fim. */
+    const inserir = async (nome: string, extra: Record<string, unknown>): Promise<string> => {
+      const obrigatorias: Array<{ c: string; t: string }> = await q.query(`select column_name as c, data_type as t from information_schema.columns
+        where table_schema='public' and table_name=$1 and is_nullable='NO' and column_default is null`, [nome]);
+      const valor = (t: string) => t === 'uuid' ? randomUUID() : t === 'bytea' ? Buffer.alloc(32, 1) : t === 'integer' ? 1 : /^(timestamp|date)/.test(t) ? outroDia : 'sintetico';
+      const tipo = nome === 'condutas_terapeuticas' ? 'orientacao' : 'relatorio_alta';
+      const linha: Record<string, unknown> = { ...Object.fromEntries(obrigatorias.map(({ c, t }) => [c, c === 'tipo' ? tipo : fixos[c] ?? valor(t)])), criado_em: outroDia, ...extra };
+      const colunas = Object.keys(linha);
+      return (await q.query(`insert into ${nome}(${colunas.join(',')}) values(${colunas.map((_, n) => `$${n + 1}`).join(',')}) returning id`, Object.values(linha)))[0].id;
+    };
+    try {
+      await q.startTransaction();
+      await q.query("set local session_replication_role = 'replica'");
+      const vinculo = tabela === 'condutas_terapeuticas_versoes' ? { conduta_terapeutica_id: await inserir('condutas_terapeuticas', {}) }
+        : tabela === 'plano_alimentar_versoes' ? { plano_id: await inserir('planos_alimentares', {}) } : {};
+      const soData = ['avaliada_em', 'coletada_em', 'capturada_em'].includes(coluna);
+      // O plano revisado e o publicado exigem os dados da revisão.
+      const revisada = { revisada_em: outroDia, revisada_por_usuario_id: randomUUID() };
+      const publicada = {
+        ...revisada, objetivos_criptografados: bytes('x'), formula_codigo: 'x', formula_versao: '1', motor_calculo_versao: '1',
+        calculo_snapshot_criptografado: bytes('x'), totais_snapshot_criptografado: bytes('x'), hash_conteudo: 'a'.repeat(64)
+      };
+      const doPlano = tabela !== 'plano_alimentar_versoes' ? {} : coluna === 'revisada_em' ? revisada : coluna === 'publicada_em' ? publicada : {};
+      await inserir(tabela, { ...vinculo, ...doPlano, [coluna]: soData ? '2025-09-01' : new Date('2025-09-01T18:00:00Z') });
+      await limparAgendaDaFicha(q.manager, new CriptografiaDadosSensiveis(), a.tenantId, p, agora);
+      expect(await q.query('select id from agenda_consultas where paciente_id=$1', [p])).toEqual([{ id: aberta }]);
+    } finally {
+      await q.rollbackTransaction();
+      await q.release();
+    }
   });
 
   it('apaga séries e pedidos; a concluída perde só o vínculo com a série', async () => {
@@ -314,6 +425,23 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     expect(antes[1].comparacaoPeriodoAnterior.recebidoCentavos).toBeGreaterThan(0);
     await processador.limpar(agora);
     expect(await ids('agenda_consultas', p)).toHaveLength(1);
+    expect(await ler()).toEqual(antes);
+  });
+
+  it('R4-756-02: o total não é cortado em mês cheio e não muda quando a consulta vira registro financeiro', async () => {
+    const p = await ficha(a);
+    await owner.query(`insert into agenda_consultas(tenant_id,paciente_id,profissional_id,titulo,inicio_em,fim_em,status,valor_centavos,forma_pagamento,status_pagamento,pago_em,
+        google_escritas_respondidas,google_escrita_seq,google_resumo_seq,google_resumo)
+      select $1,$2,$3,'x',$4::timestamptz + n * interval '1 minute',$4::timestamptz + (n + 1) * interval '1 minute','falta',100,'pix','pago',$4,true,1,1,$5
+      from generate_series(1, 5200) n`, [a.tenantId, p, a.profissionalId, consultaEm, semGoogle.google_resumo]);
+    await owner.query(`insert into pacotes_sessao(tenant_id,paciente_id,profissional_id,titulo,sessoes_contratadas,valor_total_centavos,forma_pagamento,status_pagamento,pago_em,criado_em)
+      select $1,$2,$3,'x',1,100,'pix','pago',$4,$4 from generate_series(1, 2100)`, [a.tenantId, p, a.profissionalId, consultaEm]);
+    const financeiro = new ServicoFinanceiroAgenda(executor, new CriptografiaDadosSensiveis(), {} as never);
+    const gestor = { tenantId: a.tenantId, usuarioId: a.usuarioId, papel: 'Client', emailHash: '', permissoes: [] } as UsuarioAutenticado;
+    const ler = () => financeiro.resumoRecebimentos(a.tenantId, { inicioEm: '2025-06-01T00:00:00.000Z', fimEm: '2025-06-30T00:00:00.000Z' }, gestor);
+    const antes = await ler();
+    expect(antes).toMatchObject({ consultas: 5200, recebidoCentavos: 520_000, pacotesRecebidoCentavos: 210_000, porProfissional: [{ consultas: 5200 }] });
+    await expect(processador.limpar(agora)).resolves.toMatchObject({ consultasApagadas: 5200, registrosFinanceiros: 5200 });
     expect(await ler()).toEqual(antes);
   });
 

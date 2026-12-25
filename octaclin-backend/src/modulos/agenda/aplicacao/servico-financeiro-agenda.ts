@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Between, EntityManager, IsNull, Not } from 'typeorm';
+import { EntityManager, IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -18,7 +18,6 @@ import {
 } from '../dominio/financeiro-consulta';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { PacoteSessaoOrm } from '../infraestrutura/pacote-sessao.orm';
-import { RegistroFinanceiroOrm } from '../infraestrutura/registro-financeiro.orm';
 import {
   ConsultaAgendaRespostaDto,
   ConsultarRecebimentosDto,
@@ -46,6 +45,7 @@ interface LinhaRecebimento {
   status: string;
   statusPagamento: StatusPagamentoConsulta;
   valorCentavos: number;
+  quantidade: number;
 }
 
 /**
@@ -373,65 +373,56 @@ export class ServicoFinanceiroAgenda {
 
   /**
    * Consultas do periodo e, junto, o que ficou das consultas ja apagadas pela limpeza da agenda (CV-03 P6): o dinheiro
-   * recebido num mes nao muda porque a consulta saiu do banco.
+   * recebido num mes nao muda porque a consulta saiu do banco. O banco soma tudo (R4-756-02): com um limite de linhas
+   * por origem, o total mudaria quando uma consulta passasse de uma para a outra.
    */
   private async linhasDeConsulta(
     gerenciador: EntityManager, escopo: EscopoRecebimentos, inicioEm: Date, fimEm: Date
   ): Promise<LinhaRecebimento[]> {
-    const consultas = await gerenciador.getRepository(AgendaConsultaOrm).find({
-      where: { ...escopo, inicioEm: Between(inicioEm, fimEm) },
-      order: { inicioEm: 'ASC' },
-      take: 5000
-    });
-    const registros = await this.registrosFinanceiros(gerenciador, escopo, 'consulta', inicioEm, fimEm);
-    return [
-      ...consultas.map((consulta) => ({
-        profissionalId: consulta.profissionalId ?? undefined,
-        status: consulta.status as string,
-        statusPagamento: consulta.statusPagamento ?? 'pendente',
-        valorCentavos: consulta.valorCentavos ?? 0
-      })),
-      ...registros.map((registro) => ({
-        profissionalId: registro.profissionalId ?? undefined,
-        status: registro.situacao,
-        statusPagamento: registro.statusPagamento,
-        valorCentavos: registro.valorCentavos
-      }))
-    ];
+    const linhas = await gerenciador.query<Array<LinhaRecebimento & { valorCentavos: string }>>(
+      `select profissional_id as "profissionalId", status, status_pagamento as "statusPagamento",
+         count(*)::int as quantidade, sum(valor_centavos) as "valorCentavos"
+       from (
+         select profissional_id, status, status_pagamento, valor_centavos from agenda_consultas
+         where tenant_id = $1 and inicio_em between $2 and $3
+           and ($4::uuid is null or profissional_id = $4) and ($5::uuid is null or paciente_id = $5)
+         union all
+         select profissional_id, situacao, status_pagamento, valor_centavos from registros_financeiros
+         where tenant_id = $1 and origem = 'consulta' and referencia_em between $2 and $3
+           and ($4::uuid is null or profissional_id = $4) and ($6::text is null or codigo_pagador = $6)
+       ) linhas group by 1, 2, 3 order by 1, 2, 3`,
+      this.filtrosDeRecebimento(escopo, inicioEm, fimEm)
+    );
+    return linhas.map((linha) => ({
+      ...linha, profissionalId: linha.profissionalId ?? undefined, valorCentavos: Number(linha.valorCentavos)
+    }));
   }
 
   private async linhasDePacote(
     gerenciador: EntityManager, escopo: EscopoRecebimentos, inicioEm: Date, fimEm: Date
   ): Promise<Array<Pick<LinhaRecebimento, 'statusPagamento' | 'valorCentavos'>>> {
-    const pacotes = await gerenciador.getRepository(PacoteSessaoOrm).find({
-      where: { ...escopo, criadoEm: Between(inicioEm, fimEm), canceladoEm: IsNull() },
-      take: 2000
-    });
-    const registros = await this.registrosFinanceiros(gerenciador, escopo, 'pacote', inicioEm, fimEm);
-    return [
-      ...pacotes.map((pacote) => ({
-        statusPagamento: pacote.statusPagamento ?? 'pendente', valorCentavos: pacote.valorTotalCentavos ?? 0
-      })),
-      ...registros.filter((registro) => registro.situacao !== 'cancelado')
-    ];
+    const linhas = await gerenciador.query<Array<{ statusPagamento: StatusPagamentoConsulta; valorCentavos: string }>>(
+      `select status_pagamento as "statusPagamento", sum(valor_centavos) as "valorCentavos"
+       from (
+         select status_pagamento, valor_total_centavos as valor_centavos from pacotes_sessao
+         where tenant_id = $1 and criado_em between $2 and $3 and cancelado_em is null
+           and ($4::uuid is null or profissional_id = $4) and ($5::uuid is null or paciente_id = $5)
+         union all
+         select status_pagamento, valor_centavos from registros_financeiros
+         where tenant_id = $1 and origem = 'pacote' and situacao <> 'cancelado' and referencia_em between $2 and $3
+           and ($4::uuid is null or profissional_id = $4) and ($6::text is null or codigo_pagador = $6)
+       ) linhas group by 1`,
+      this.filtrosDeRecebimento(escopo, inicioEm, fimEm)
+    );
+    return linhas.map((linha) => ({ ...linha, valorCentavos: Number(linha.valorCentavos) }));
   }
 
-  /** O registro nao conhece a ficha: o filtro por paciente recalcula o codigo do pagador. */
-  private registrosFinanceiros(
-    gerenciador: EntityManager, { tenantId, profissionalId, pacienteId }: EscopoRecebimentos,
-    origem: 'consulta' | 'pacote', inicioEm: Date, fimEm: Date
-  ): Promise<RegistroFinanceiroOrm[]> {
-    return gerenciador.getRepository(RegistroFinanceiroOrm).find({
-      where: {
-        tenantId,
-        origem,
-        referenciaEm: Between(inicioEm, fimEm),
-        ...(profissionalId ? { profissionalId } : {}),
-        ...(pacienteId ? { codigoPagador: this.criptografia.gerarCodigoPagador(tenantId, pacienteId) } : {})
-      },
-      order: { referenciaEm: 'ASC' },
-      take: 5000
-    });
+  /** O registro financeiro nao conhece a ficha: o filtro por paciente recalcula o codigo do pagador ($6). */
+  private filtrosDeRecebimento({ tenantId, profissionalId, pacienteId }: EscopoRecebimentos, inicioEm: Date, fimEm: Date): unknown[] {
+    return [
+      tenantId, inicioEm, fimEm, profissionalId ?? null, pacienteId ?? null,
+      pacienteId ? this.criptografia.gerarCodigoPagador(tenantId, pacienteId) : null
+    ];
   }
 
   private somarPacotes(pacotes: Array<Pick<LinhaRecebimento, 'statusPagamento' | 'valorCentavos'>>, status: 'pago' | 'pendente'): number {
