@@ -24,6 +24,7 @@ import {
   RecusarSolicitacaoAgendamentoDto,
   RotacionarLinkPublicoAgendaDto
 } from './dtos';
+import { exigirPacienteAgendavel } from './exigir-paciente-agendavel';
 import { ServicoAgenda } from './servico-agenda';
 
 const POLITICA_PUBLICA_CONSULTA = {
@@ -416,6 +417,10 @@ export class ServicoAgendamentoPublico {
   ): Promise<SolicitacaoAgendaAutenticada> {
     const contexto = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const now = new Date(Date.now());
+      // R4-758-04: a reserva só existe com a ficha provada (carteira, ativa, sem arquivar). É essa prova que permite,
+      // mais adiante, apagar o pedido se a ficha for eliminada no meio. O banco não guarda a ficha durante a reserva.
+      const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
+      await exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalId);
       const solicitacao = await this.claimSolicitacaoParaAprovacao(gerenciador, tenantId, solicitacaoId, usuario, now);
       return {
         solicitacao,
@@ -772,8 +777,9 @@ export class ServicoAgendamentoPublico {
   }
 
   /**
-   * A aprovação falhou: o pedido volta à fila. Se a ficha escolhida foi eliminada no meio (R4-758-03), ele ainda não
-   * aponta para ela e a eliminação não o viu: sai aqui, com o nome e o contato. O lock espera a eliminação em andamento.
+   * A aprovação falhou: o pedido volta à fila. Se a ficha escolhida, provada na reserva (R4-758-04), foi eliminada no
+   * meio (R4-758-03), ele ainda não aponta para ela e a eliminação não o viu: sai aqui, com o nome e o contato. O lock
+   * espera a eliminação em andamento.
    */
   private async devolverSolicitacaoAposFalha(
     tenantId: string,

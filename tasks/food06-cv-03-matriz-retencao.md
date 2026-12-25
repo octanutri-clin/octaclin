@@ -86,6 +86,8 @@ pagamento. A primeira rodada depois de ligar termina as fichas já eliminadas. P
 Pedido público aprovado enquanto a ficha é eliminada (R4-758-01): a associação trava a ficha. Se ela já saiu, o pedido sai
 também, porque guarda nome e contato de quem pediu a exclusão, e a aprovação responde 404. O mesmo vale quando a
 eliminação chega antes de a consulta existir (R4-758-03); em qualquer outra falha o pedido volta à fila.
+O pedido só é reservado com uma ficha que o usuário pode escolher: da carteira dele, ativa e sem arquivar (R4-758-04).
+Ficha recusada nessa conferência, inclusive uma já eliminada, não reserva nem apaga o pedido.
 
 O que a rotina mantém, mesmo vencido:
 

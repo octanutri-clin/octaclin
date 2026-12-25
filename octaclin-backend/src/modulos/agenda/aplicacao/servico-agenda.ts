@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
-import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import {
   EstadoFichaParaEfeitos,
   fichaAceitaEfeitosExternos,
@@ -58,6 +58,7 @@ import {
   RemarcarConsultaAgendaDto,
   ResultadoNotificacaoAgenda
 } from './dtos';
+import { exigirPacienteAgendavel } from './exigir-paciente-agendavel';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import {
   alocarSeqEscritaGoogle,
@@ -571,32 +572,6 @@ export class ServicoAgenda {
   }
 
   /**
-   * CV-02a: escopo de escrita da agenda sobre a ficha. Carteira primeiro (404 uniforme, DELETED incluída);
-   * depois 409 em DELETION_PENDING. O lock compartilhado serializa com a eliminação (FOR UPDATE) até o
-   * commit da transação que chama.
-   */
-  private async exigirPacienteAgendavel(
-    gerenciador: EntityManager,
-    tenantId: string,
-    pacienteId: string,
-    profissionalIdDoUsuario: string | undefined
-  ): Promise<PacienteOrm> {
-    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: {
-        id: pacienteId,
-        tenantId,
-        arquivadoEm: IsNull(),
-        statusCicloVida: Not('DELETED'),
-        ...(profissionalIdDoUsuario ? { profissionalResponsavelId: profissionalIdDoUsuario } : {})
-      },
-      lock: { mode: 'pessimistic_read' }
-    });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-    exigirFichaAceitaEscrita(paciente.statusCicloVida);
-    return paciente;
-  }
-
-  /**
    * CV-02a (R4-684-06): a consulta já foi gravada com a ficha travada, mas as integrações rodam depois
    * do commit. Antes de despachar, a ficha é relida; se ela entrou em eliminação, nada externo sai.
    * A janela entre esta leitura e a chamada externa é residual e fica com a eliminação (cancelar
@@ -678,7 +653,7 @@ export class ServicoAgenda {
     const recorrencia = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       // CV-02a (R4-684-02): a série só nasce para ficha agendável, na mesma transação e sob o mesmo lock.
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      await this.exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
+      await exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
       const repositorio = gerenciador.getRepository(AgendaRecorrenciaOrm);
       return repositorio.save(
         repositorio.create({
@@ -1464,7 +1439,7 @@ export class ServicoAgenda {
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      const paciente = await this.exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
+      const paciente = await exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
 
       const profissionalId = profissionalIdDoUsuario ?? dados.profissionalId ?? paciente.profissionalResponsavelId;
       const profissional = profissionalId

@@ -583,10 +583,11 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
       });
 
       /** A consulta não chega a existir: a criação falha depois de `antes`, como a agenda faz com a ficha eliminada. */
-      const aprovarSemCriar = (paciente: string, id: string, antes: () => Promise<unknown>, erro: Error = new NotFoundException('Paciente nao encontrado.')) => {
+      const aprovarSemCriar = (paciente: string, id: string, antes: () => Promise<unknown>, erro: Error = new NotFoundException('Paciente nao encontrado.'),
+        usuario = gestor(a)) => {
         const servicoAgenda = { criarConsulta: async () => { await antes(); throw erro; }, cancelarConsulta: jest.fn() };
         const servico = new ServicoAgendamentoPublico(executor, runtime, new CriptografiaDadosSensiveis(), {} as never, servicoAgenda as never);
-        return servico.aprovarSolicitacao(a.tenantId, id, { pacienteId: paciente }, gestor(a));
+        return servico.aprovarSolicitacao(a.tenantId, id, { pacienteId: paciente }, usuario);
       };
 
       it('R4-758-03: ficha eliminada entre a reserva e a criação leva o pedido, só o da mesma reivindicação', async () => {
@@ -609,9 +610,10 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         const eliminacao = owner.createQueryRunner();
         await eliminacao.connect();
         try {
-          await eliminacao.startTransaction();
-          await eliminacao.query(`update pacientes set status_ciclo_vida='DELETED' where id=$1`, [p]);
-          const aprovacao = aprovarSemCriar(p, id, async () => undefined).catch((erro: unknown) => erro);
+          const aprovacao = aprovarSemCriar(p, id, async () => {
+            await eliminacao.startTransaction();
+            await eliminacao.query(`update pacientes set status_ciclo_vida='DELETED' where id=$1`, [p]);
+          }).catch((erro: unknown) => erro);
           await expect(Promise.race([aprovacao, new Promise((r) => setTimeout(() => r('esperou'), 400))])).resolves.toBe('esperou');
           await eliminacao.commitTransaction();
           expect(await aprovacao).toBeInstanceOf(NotFoundException);
@@ -622,16 +624,44 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         expect(await situacao(id)).toBeUndefined();
       });
 
-      it('R4-758-03: outra falha devolve o pedido: ficha ativa, em eliminação, inexistente ou de outra clínica', async () => {
-        const deFora = await ficha(b, null);
-        await eliminar(b, deFora);
-        for (const [paciente, erro] of [
-          [await ficha(a, null), new Error('falha sintetica')], [await ficha(a, limite, 'DELETION_PENDING'), undefined], [randomUUID(), undefined], [deFora, undefined]
-        ] as Array<[string, Error | undefined]>) {
-          const id = await pedido();
-          await expect(aprovarSemCriar(paciente, id, async () => undefined, erro)).rejects.toBeInstanceOf(erro ? Error : NotFoundException);
-          expect(await situacao(id)).toEqual({ status: 'pendente', paciente_id: null, consulta_id: null });
+      it('R4-758-03: ficha ativa e outra falha: o pedido volta à fila', async () => {
+        const id = await pedido();
+        await expect(aprovarSemCriar(await ficha(a, null), id, async () => undefined, new Error('falha sintetica'))).rejects.toThrow('falha sintetica');
+        expect(await situacao(id)).toEqual({ status: 'pendente', paciente_id: null, consulta_id: null });
+      });
+
+      it('R4-758-04: ficha que o usuário não pode escolher não reserva nem apaga o pedido', async () => {
+        const usuarioId = (await um(`insert into usuarios(tenant_id,email_hash,email_criptografado,senha_hash,role) values($1,$2,$3,'sintetica','Professional') returning id`,
+          [a.tenantId, randomUUID(), bytes('email-sintetico')])).id;
+        const colega = { ...a, usuarioId, profissionalId: (await um('insert into profissionais(tenant_id,usuario_id,nome_criptografado) values($1,$2,$3) returning id',
+          [a.tenantId, usuarioId, nome()])).id };
+        const profissional = { ...gestor(a), papel: 'Professional' } as UsuarioAutenticado;
+        const eliminada = async (c: Clinica) => { const p = await ficha(c, null); await eliminar(c, p); return p; };
+        const casos: Array<[string, string, UsuarioAutenticado]> = [
+          ['eliminada, de outra carteira', await eliminada(colega), profissional],
+          ['ativa, de outra carteira', await ficha(colega, null), profissional],
+          ['da carteira, já eliminada antes do pedido ser aprovado', await eliminada(a), profissional],
+          ['já eliminada, escolhida pela gestão', await eliminada(a), gestor(a)],
+          ['de outra clínica', await eliminada(b), gestor(a)],
+          ['arquivada', await ficha(a), gestor(a)],
+          ['em eliminação', await ficha(a, null, 'DELETION_PENDING'), gestor(a)],
+          ['inexistente', randomUUID(), gestor(a)]
+        ];
+        for (const [caso, paciente, usuario] of casos) {
+          const id = await pedido(), criar = jest.fn();
+          await expect(aprovarSemCriar(paciente, id, criar, undefined, usuario)).rejects.toMatchObject({ status: caso === 'em eliminação' ? 409 : 404 });
+          expect([caso, criar.mock.calls.length, await situacao(id)]).toEqual([caso, 0, { status: 'pendente', paciente_id: null, consulta_id: null }]);
         }
+      });
+
+      it('R4-758-04: reserva abandonada só é retomada com uma ficha que o usuário pode escolher', async () => {
+        const id = await pedido(), p = await ficha(a, null);
+        await owner.query(`update agenda_solicitacoes set status='processando', decidida_em=now() - interval '1 hour', decidida_por_usuario_id=$2 where id=$1`, [id, a.usuarioId]);
+        await eliminar(a, p);
+        await expect(aprovarSemCriar(p, id, async () => undefined)).rejects.toBeInstanceOf(NotFoundException);
+        expect(await situacao(id)).toMatchObject({ status: 'processando' });
+        const outra = await ficha(a, null);
+        await expect(aprovar(outra, id, async () => undefined)).resolves.toMatchObject({ status: 'aprovada', pacienteId: outra });
       });
 
       it('ficha ativa: a aprovação associa o pedido como antes', async () => {
