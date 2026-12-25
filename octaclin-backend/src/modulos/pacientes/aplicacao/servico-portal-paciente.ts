@@ -1,4 +1,4 @@
-import { exigirFichaAceitaEscritaClinica } from './ciclo-vida-escrita-clinica';
+import { exigirFichaAceitaEscrita, exigirFichaAceitaEscritaClinica } from './ciclo-vida-escrita-clinica';
 import { resumirNutrientesItensEfetivos, ResumoNutricionalPlano } from '../../planos-alimentares/dominio/resumo-nutricional-plano';
 import { ListarPlanosAtivosPortalDto } from './dtos-planos-portal';
 import { lerEstadosRefeicoes } from '../../planos-alimentares/infraestrutura/estados-refeicoes';
@@ -991,11 +991,7 @@ export class ServicoPortalPaciente {
   ): Promise<CheckinRapidoPortalPaciente> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorioPacientes = gerenciador.getRepository(PacienteOrm);
-      const paciente = await repositorioPacientes.findOne({
-        where: { tenantId, usuarioId, arquivadoEm: IsNull() },
-        lock: { mode: 'pessimistic_write' }
-      });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      const paciente = await this.travarFichaDoUsuario(gerenciador, tenantId, usuarioId, 'pessimistic_write');
       if (dados.pacienteIdEsperado && dados.pacienteIdEsperado !== paciente.id) {
         throw new ForbiddenException('A operacao offline pertence a outra sessao de paciente.');
       }
@@ -1012,6 +1008,8 @@ export class ServicoPortalPaciente {
           if (diarioExistente) return this.mapearCheckinRapido(diarioExistente);
         }
       }
+      // Depois da repetição idempotente, que só devolve o registro anterior.
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
 
       const registradoEm = new Date();
       const valor = {
@@ -1076,10 +1074,8 @@ export class ServicoPortalPaciente {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       await bloquearContextoPiloto317(gerenciador, tenantId);
       const repositorio = gerenciador.getRepository(PacienteOrm);
-      const paciente = await repositorio.findOne({
-        where: { tenantId, usuarioId, arquivadoEm: IsNull() }
-      });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      const paciente = await this.travarFichaDoUsuario(gerenciador, tenantId, usuarioId, 'pessimistic_write');
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
 
       if (dados.nome?.trim()) paciente.nomeCriptografado = this.criptografia.criptografar(dados.nome.trim());
       const nascimentoAnterior = paciente.dataNascimento;
@@ -1139,10 +1135,8 @@ export class ServicoPortalPaciente {
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorioPacientes = gerenciador.getRepository(PacienteOrm);
-      const paciente = await repositorioPacientes.findOne({
-        where: { tenantId, usuarioId, arquivadoEm: IsNull() }
-      });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      const paciente = await this.travarFichaDoUsuario(gerenciador, tenantId, usuarioId, 'pessimistic_write');
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
 
       if (dados.prefereEmail !== undefined || dados.prefereWhatsapp !== undefined) {
         const contatoAtual = this.obterContatoPaciente(paciente);
@@ -1220,6 +1214,7 @@ export class ServicoPortalPaciente {
       dados.formulariosRespondidos.map((formulario) => this.obterFormularioRespondido(tenantId, usuarioId, formulario.respostaId))
     );
     const respostasPortal = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      await this.travarFichaDoUsuario(gerenciador, tenantId, usuarioId);
       const conversa = await gerenciador.getRepository(ConversaPortalPacienteOrm).findOne({
         where: { tenantId, pacienteId: dados.paciente.id }
       });
@@ -1284,10 +1279,8 @@ export class ServicoPortalPaciente {
     dados: RegistrarSolicitacaoLgpdPortalDto
   ): Promise<SolicitacaoLgpdPaciente> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: { tenantId, usuarioId, arquivadoEm: IsNull() }
-      });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      // Direito do titular: continua em DELETION_PENDING; só a ficha eliminada nega.
+      const paciente = await this.travarFichaDoUsuario(gerenciador, tenantId, usuarioId);
 
       const criadoEm = new Date();
       const protocolo = `LGPD-${randomUUID()}`;
@@ -1328,10 +1321,8 @@ export class ServicoPortalPaciente {
    */
   async concluirTarefa(tenantId: string, usuarioId: string, tarefaId: string): Promise<TarefaAcompanhamentoPaciente> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: { tenantId, usuarioId, arquivadoEm: IsNull() }
-      });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      const paciente = await this.travarFichaDoUsuario(gerenciador, tenantId, usuarioId);
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
 
       const repositorio = gerenciador.getRepository(AcompanhamentoTarefaOrm);
       const tarefa = await repositorio.findOne({
@@ -1372,10 +1363,7 @@ export class ServicoPortalPaciente {
     envioId: string
   ): Promise<MaterialVisualizadoPortalPaciente> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: { tenantId, usuarioId, arquivadoEm: IsNull() }
-      });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      const paciente = await this.travarFichaDoUsuario(gerenciador, tenantId, usuarioId);
 
       const repositorio = gerenciador.getRepository(EnvioMaterialPacienteOrm);
       const envio = await repositorio.findOne({
@@ -1384,6 +1372,7 @@ export class ServicoPortalPaciente {
       if (!envio) throw new NotFoundException('Material nao encontrado para este paciente.');
 
       if (!envio.visualizadoEm) {
+        exigirFichaAceitaEscrita(paciente.statusCicloVida);
         envio.visualizadoEm = new Date();
         if (envio.status === 'enviado') envio.status = 'visualizado';
         await repositorio.save(envio);
@@ -1399,10 +1388,7 @@ export class ServicoPortalPaciente {
     respostaId: string
   ): Promise<DetalheFormularioRespondidoPaciente> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-        where: { tenantId, usuarioId, arquivadoEm: IsNull() }
-      });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      const paciente = await this.travarFichaDoUsuario(gerenciador, tenantId, usuarioId);
 
       const resposta = await gerenciador.getRepository(RespostaCheckinOrm).findOne({
         where: { id: respostaId, tenantId, pacienteId: paciente.id }
@@ -1584,6 +1570,25 @@ export class ServicoPortalPaciente {
         ultimoCheckinEm: paciente.ultimoCheckinEm
       }
     };
+  }
+
+  /**
+   * CV-02b lote 4: ficha do usuário do portal, relida sob trava na transação que lê ou grava. DELETED dá a mesma
+   * negação de usuário sem ficha. Quem altera a própria ficha pede `pessimistic_write`: além de não disputar a
+   * promoção da trava, o `save` nunca regrava um estado lido antes da eliminação.
+   */
+  private async travarFichaDoUsuario(
+    gerenciador: EntityManager,
+    tenantId: string,
+    usuarioId: string,
+    modo: 'pessimistic_read' | 'pessimistic_write' = 'pessimistic_read'
+  ): Promise<PacienteOrm> {
+    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      where: { tenantId, usuarioId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') },
+      lock: { mode: modo }
+    });
+    if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+    return paciente;
   }
 
   private async listarConsentimentosPaciente(

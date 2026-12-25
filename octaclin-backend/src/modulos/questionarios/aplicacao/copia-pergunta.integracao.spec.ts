@@ -311,7 +311,11 @@ suite('QST-P05 — PostgreSQL descartável, runtime e FORCE RLS', () => {
   });
 
   it.each(['biblioteca', 'fallback-rascunho'])('leitor %s espera edição de opções e recebe uma definição coerente', async (leitor) => {
-    if (leitor === 'fallback-rascunho') await admin.query('UPDATE envios_questionario SET snapshot_estrutura=NULL WHERE id=$1', [envioId]);
+    if (leitor === 'fallback-rascunho') {
+      await admin.query('UPDATE envios_questionario SET snapshot_estrutura=NULL WHERE id=$1', [envioId]);
+      // Desde a CV-02b lote 4 o formulário público confere a ficha do envio.
+      await admin.query('INSERT INTO pacientes(id,tenant_id,profissional_responsavel_id) SELECT paciente_id,tenant_id,$2 FROM envios_questionario WHERE id=$1', [envioId, profissionalId]);
+    }
     await admin.query(`CREATE FUNCTION pausar_opcao() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
       PERFORM pg_advisory_xact_lock(20261121,571); RETURN NEW; END $$;
       CREATE TRIGGER pausa_opcao BEFORE INSERT ON opcoes_pergunta FOR EACH ROW EXECUTE FUNCTION pausar_opcao();`);

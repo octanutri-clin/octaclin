@@ -34,6 +34,7 @@ import {
   resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
 } from '../../agenda/aplicacao/escrita-google';
+import { EVENTO_CONFERIR_COPIA } from '../../mobile/aplicacao/processador-copias-anexo';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
 import {
   CredenciaisGoogleCalendar,
@@ -163,6 +164,17 @@ export interface FiltrosOutboxOperacional {
   fim?: string;
   limite?: number;
   pagina?: number;
+}
+
+export interface FalhaOutboxOperacional {
+  id: string;
+  tipo: string;
+  status: OutboxEventoOrm['status'];
+  tentativas: number;
+  erro?: string;
+  mensagemId?: string;
+  criadoEm: Date;
+  processadoEm?: Date;
 }
 
 export type OrigemFalhaComunicacao = 'mensagem' | 'outbox' | 'google_calendar';
@@ -401,20 +413,21 @@ export class ServicoOperacoes {
     });
   }
 
-  async listarFalhasOutbox(tenantId: string, limite = 50): Promise<OutboxEventoOrm[]> {
-    return this.executorTenant.executar(tenantId, (gerenciador) =>
-      gerenciador.getRepository(OutboxEventoOrm).find({
+  async listarFalhasOutbox(tenantId: string, limite = 50): Promise<FalhaOutboxOperacional[]> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const eventos = await gerenciador.getRepository(OutboxEventoOrm).find({
         where: { tenantId, status: 'falhou' },
         order: { criadoEm: 'DESC' },
         take: this.normalizarLimite(limite)
-      })
-    );
+      });
+      return eventos.map((evento) => this.resumirEventoOutbox(evento));
+    });
   }
 
   async listarFalhasOutboxPaginado(
     tenantId: string,
     filtros: FiltrosOutboxOperacional = {}
-  ): Promise<ResultadoPaginado<OutboxEventoOrm>> {
+  ): Promise<ResultadoPaginado<FalhaOutboxOperacional>> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const where = this.criarWhereOutbox(tenantId, filtros);
       const limite = this.normalizarLimite(filtros.limite ?? 50);
@@ -426,18 +439,30 @@ export class ServicoOperacoes {
         skip: (pagina - 1) * limite
       });
 
-      return { itens, total, pagina, limite };
+      return { itens: itens.map((evento) => this.resumirEventoOutbox(evento)), total, pagina, limite };
     });
   }
 
-  async reprocessarOutbox(tenantId: string, eventoId: string): Promise<OutboxEventoOrm> {
+  async reprocessarOutbox(tenantId: string, eventoId: string): Promise<FalhaOutboxOperacional> {
+    return this.resumirEventoOutbox(await this.reabrirEventoOutbox(tenantId, eventoId));
+  }
+
+  /** R4-742-08: o payload fica no servidor, porque pode levar chave de storage e identificadores da ficha. */
+  private resumirEventoOutbox(evento: OutboxEventoOrm): FalhaOutboxOperacional {
+    const { id, tipo, status, tentativas, erro, criadoEm, processadoEm } = evento;
+    return { id, tipo, status, tentativas, erro, criadoEm, processadoEm, mensagemId: this.textoPayload(evento.payload, 'mensagemId') };
+  }
+
+  private async reabrirEventoOutbox(tenantId: string, eventoId: string): Promise<OutboxEventoOrm> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(OutboxEventoOrm);
       // R4-754-02: sob trava, a purga pula esta linha; se ela apagou antes, a releitura não acha nada e responde 404.
       const evento = await repositorio.findOne({ where: { id: eventoId, tenantId, status: 'falhou' }, lock: { mode: 'pessimistic_write' } });
       if (!evento) throw new NotFoundException('Evento de outbox falho nao encontrado.');
 
-      evento.status = 'pendente';
+      // R4-742-09: na conferência de cópia, `pendente` autoriza publicar a chave. O reprocesso só antecipa a conferência.
+      if (evento.tipo === EVENTO_CONFERIR_COPIA) Object.assign(evento, { status: 'processando', reivindicadoEm: null });
+      else evento.status = 'pendente';
       evento.erro = undefined;
       evento.processadoEm = undefined;
       return repositorio.save(evento);
@@ -492,7 +517,8 @@ export class ServicoOperacoes {
       const outbox = gerenciador.getRepository(OutboxEventoOrm);
       const [pendentesAtrasados, processandoAtrasados, falhasComunicacao] = await Promise.all([
         outbox.count({ where: { tenantId, status: 'pendente', criadoEm: LessThanOrEqual(corteOutbox) } }),
-        outbox.count({ where: { tenantId, status: 'processando', criadoEm: LessThanOrEqual(corteOutbox) } }),
+        // A conferência de cópia espera 24 h em `processando` de propósito; quando não dá certo, vira `falhou`.
+        outbox.count({ where: { tenantId, status: 'processando', tipo: Not(EVENTO_CONFERIR_COPIA), criadoEm: LessThanOrEqual(corteOutbox) } }),
         this.carregarFalhasComunicacao(gerenciador, tenantId, {})
       ]);
 
@@ -790,7 +816,7 @@ export class ServicoOperacoes {
         evento.status,
         String(evento.tentativas),
         evento.erro ?? '',
-        typeof evento.payload?.mensagemId === 'string' ? evento.payload.mensagemId : ''
+        evento.mensagemId ?? ''
       ])
     );
   }
@@ -819,7 +845,7 @@ export class ServicoOperacoes {
   async reprocessarFalhaComunicacao(tenantId: string, id: string): Promise<FalhaComunicacaoOperacional> {
     const [origem, referenciaId] = id.split(':');
     if (origem === 'mensagem') return this.reprocessarMensagemFalha(tenantId, referenciaId);
-    if (origem === 'outbox') return this.mapearFalhaOutbox(await this.reprocessarOutbox(tenantId, referenciaId));
+    if (origem === 'outbox') return this.mapearFalhaOutbox(await this.reabrirEventoOutbox(tenantId, referenciaId));
     if (origem === 'google_calendar') return this.reprocessarGoogleCalendar(tenantId, referenciaId);
     throw new NotFoundException('Falha de comunicacao nao encontrada.');
   }

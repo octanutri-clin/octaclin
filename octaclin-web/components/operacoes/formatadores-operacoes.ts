@@ -3,7 +3,6 @@ import {
   AuditoriaOperacional,
   DadosOperacionais,
   FalhaComunicacaoOperacional,
-  OutboxFalha,
   SolicitacaoAssinaturaOperacional,
   SolicitacaoLgpdOperacional,
   StatusSolicitacaoLgpd
@@ -17,11 +16,6 @@ export function formatarData(valor?: string) {
     dateStyle: 'short',
     timeStyle: 'short'
   }).format(data);
-}
-
-export function resumirPayload(payload: OutboxFalha['payload']) {
-  const mensagemId = payload?.mensagemId;
-  return typeof mensagemId === 'string' ? `mensagem ${mensagemId}` : JSON.stringify(payload);
 }
 
 export function rotuloOrigemFalha(origem: FalhaComunicacaoOperacional['origem']) {
