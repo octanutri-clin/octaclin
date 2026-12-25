@@ -1,5 +1,6 @@
 import { EntityManager, JsonContains } from 'typeorm';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
+import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { identificadorDeterministico } from '../dominio/identificador-deterministico';
 import { TipoGatilhoAutomacao } from '../dominio/gatilhos-automacao';
@@ -38,7 +39,8 @@ export interface DisparoGatilhoAutomacao {
  *
  * Somente regras ativas do tenant, do profissional responsavel pelo
  * paciente, casam com o evento. Paciente sem profissional responsavel (nao
- * deveria ocorrer, mas e defendido aqui) nao dispara nada.
+ * deveria ocorrer, mas e defendido aqui) nao dispara nada. CV-04 fatia 2: a ficha e travada em FOR SHARE ate o
+ * commit do chamador, e ficha que nao aceita escrita tambem nao dispara nada.
  */
 export async function dispararGatilhoAutomacao(
   gerenciador: EntityManager,
@@ -46,10 +48,11 @@ export async function dispararGatilhoAutomacao(
   evento: EventoGatilhoAutomacao
 ): Promise<DisparoGatilhoAutomacao[]> {
   const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-    select: { id: true, profissionalResponsavelId: true },
-    where: { id: evento.pacienteId, tenantId }
+    select: { id: true, profissionalResponsavelId: true, statusCicloVida: true },
+    where: { id: evento.pacienteId, tenantId },
+    lock: { mode: 'pessimistic_read' }
   });
-  if (!paciente?.profissionalResponsavelId) return [];
+  if (!paciente?.profissionalResponsavelId || !fichaAceitaEscrita(paciente.statusCicloVida)) return [];
 
   const regras = await gerenciador.getRepository(RegraAutomacaoOrm).find({
     where: {
@@ -78,7 +81,8 @@ export async function dispararGatilhoAutomacao(
  * chamador ja selecionou o candidato PARA ESTA regra especifica, entao
  * repetir o casamento generico por tenant/profissional/tipo de
  * `dispararGatilhoAutomacao` disparia indevidamente outras regras do mesmo
- * profissional e tipo que usem limiares diferentes.
+ * profissional e tipo que usem limiares diferentes. Quem chama tambem ja
+ * travou a ficha e conferiu que ela aceita escrita (CV-04 fatia 2).
  */
 export async function dispararParaRegra(
   gerenciador: EntityManager,

@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
-import { Between, IsNull } from 'typeorm';
+import { Injectable, Logger } from '@nestjs/common';
+import { Between, EntityManager, IsNull } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { executarPorItem } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { normalizarLinkTeleconsulta, normalizarModalidadeConsulta } from '../../agenda/dominio/teleconsulta';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
@@ -15,6 +16,7 @@ import {
 } from '../../comunicacoes/dominio/preferencias-comunicacao';
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
+import { pacienteComFichaAceitaEscrita, travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 
 const EVENTO_LEMBRETE_CONSULTA = 'agenda.consulta.lembrete';
@@ -36,6 +38,8 @@ interface ResultadoProcessamentoLembretes {
 
 @Injectable()
 export class ServicoLembretesAgenda {
+  private readonly logger = new Logger(ServicoLembretesAgenda.name);
+
   constructor(
     private readonly executorTenant: ExecutorTenant,
     private readonly comunicacoes: ServicoComunicacoes,
@@ -56,13 +60,15 @@ export class ServicoLembretesAgenda {
     let lembretesProcessados = 0;
     let lembretesIgnorados = 0;
 
-    for (const consulta of consultas) {
-      if (this.lembreteJaProcessado(consulta)) {
+    // R4-741-08: contato ilegível ou erro numa consulta não impede o lembrete das seguintes.
+    await executarPorItem(this.logger, 'Lembretes de agenda', consultas, async (selecionada) => {
+      // R4-741-06: o lote pode ter demorado; a consulta é relida antes do envio e de novo, sob lock, no registro.
+      const contexto = await this.relerParaEnvio(tenantId, selecionada);
+      if (!contexto) {
         lembretesIgnorados += 1;
-        continue;
+        return;
       }
-
-      const preferencias = await this.obterPreferenciasPaciente(tenantId, consulta.pacienteId);
+      const { consulta, preferencias } = contexto;
       let email: ResultadoCanalLembrete;
       let whatsapp: ResultadoCanalLembrete;
       let motivo: string | undefined;
@@ -91,9 +97,9 @@ export class ServicoLembretesAgenda {
         whatsapp
       };
 
-      await this.registrarLembrete(tenantId, consulta.id, registro, agora);
-      lembretesProcessados += 1;
-    }
+      if (await this.registrarLembrete(tenantId, consulta, registro, agora)) lembretesProcessados += 1;
+      else lembretesIgnorados += 1;
+    });
 
     return {
       consultasAvaliadas: consultas.length,
@@ -111,12 +117,28 @@ export class ServicoLembretesAgenda {
         where: {
           tenantId,
           status: 'agendada',
+          pacienteId: pacienteComFichaAceitaEscrita(tenantId),
           inicioEm: Between(inicioJanela, fimJanela)
         },
         order: { inicioEm: 'ASC' },
         take: 100
       })
     );
+  }
+
+  /** A consulta lida agora ainda é a que foi selecionada: agendada, no mesmo horário e sem lembrete processado. */
+  private segueElegivel(atual: AgendaConsultaOrm | null, selecionada: AgendaConsultaOrm): atual is AgendaConsultaOrm {
+    return atual?.status === 'agendada' && atual.inicioEm.getTime() === selecionada.inicioEm.getTime() && !this.lembreteJaProcessado(atual);
+  }
+
+  private relerParaEnvio(tenantId: string, selecionada: AgendaConsultaOrm) {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+        where: { id: selecionada.id, tenantId, pacienteId: selecionada.pacienteId }
+      });
+      if (!this.segueElegivel(consulta, selecionada)) return undefined;
+      return { consulta, preferencias: await this.obterPreferenciasPaciente(gerenciador, tenantId, consulta.pacienteId) };
+    });
   }
 
   private lembreteJaProcessado(consulta: AgendaConsultaOrm) {
@@ -157,6 +179,7 @@ export class ServicoLembretesAgenda {
         chaveIdempotencia: `agenda-followup:${consulta.id}:${consulta.inicioEm.getTime()}:${consulta.inicioEm.getTime() - 86400000}`,
         payload: this.montarPayload(tipo, template, consulta, destino)
       });
+      if (!mensagem) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
       await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id);
       return { status: 'pendente', mensagemId: mensagem.id };
     } catch (erro) {
@@ -237,23 +260,39 @@ export class ServicoLembretesAgenda {
     ];
   }
 
-  /**
-   * O envio demora, e a consulta pode ter sido cancelada, remarcada ou apagada desde a leitura. Relê sob lock e grava só
-   * o rastro do lembrete: `save` da linha antiga desfaria a mudança ou recriaria a consulta apagada.
-   */
-  private registrarLembrete(tenantId: string, consultaId: string, registro: Record<string, unknown>, agora: Date) {
+  /** `false`: a ficha nao aceita escrita; a consulta fica como estava (CV-04 fatia 2). */
+  private registrarLembrete(
+    tenantId: string,
+    consulta: AgendaConsultaOrm,
+    registro: Record<string, unknown>,
+    agora: Date
+  ): Promise<boolean> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      if (!(await travarFichaEmWorker(gerenciador, tenantId, consulta.pacienteId))) return false;
+      // R4-741-06: ficha e só então a consulta, relida sob lock. Só as duas colunas do lembrete são gravadas, a partir
+      // do valor atual: horário, estado e demais campos pertencem à equipe.
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const atual = await repositorio.findOne({ where: { id: consultaId, tenantId }, lock: { mode: 'pessimistic_write' } });
-      if (!atual) return;
-      const automacoes = Array.isArray(atual.payload?.automacoes) ? atual.payload.automacoes : [];
-      await repositorio.update({ id: consultaId, tenantId }, {
-        notificacoes: { ...atual.notificacoes, lembrete24h: registro },
-        payload: {
-          ...atual.payload,
-          automacoes: [...automacoes, { tipo: EVENTO_LEMBRETE_CONSULTA, status: registro.status, processadoEm: agora.toISOString() }]
-        }
+      const atual = await repositorio.findOne({
+        where: { id: consulta.id, tenantId, pacienteId: consulta.pacienteId }, lock: { mode: 'pessimistic_write' }
       });
+      if (!this.segueElegivel(atual, consulta)) return false;
+      const notificacoes = {
+        ...(atual.notificacoes ?? {}),
+        lembrete24h: registro
+      };
+      const payload = {
+        ...(atual.payload ?? {}),
+        automacoes: [
+          ...(Array.isArray(atual.payload?.automacoes) ? atual.payload.automacoes : []),
+          {
+            tipo: EVENTO_LEMBRETE_CONSULTA,
+            status: registro.status,
+            processadoEm: agora.toISOString()
+          }
+        ]
+      };
+      await repositorio.update({ id: atual.id, tenantId }, { notificacoes, payload } as never);
+      return true;
     });
   }
 
@@ -271,12 +310,10 @@ export class ServicoLembretesAgenda {
     return valor && typeof valor === 'object' && !Array.isArray(valor) ? (valor as Record<string, unknown>) : {};
   }
 
-  private async obterPreferenciasPaciente(tenantId: string, pacienteId: string): Promise<PreferenciasComunicacaoPaciente> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { tenantId, id: pacienteId } });
-      if (!paciente?.contatoCriptografado) return preferenciasComunicacaoPadrao();
-      return interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado));
-    });
+  private async obterPreferenciasPaciente(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<PreferenciasComunicacaoPaciente> {
+    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { tenantId, id: pacienteId } });
+    if (!paciente?.contatoCriptografado) return preferenciasComunicacaoPadrao();
+    return interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado));
   }
 
   private formatarData(data: Date, timezone = 'America/Sao_Paulo') {
