@@ -94,7 +94,10 @@ O que a rotina mantém, mesmo vencido:
 - consulta em aberto paga, ou com registro clínico do paciente no mesmo dia: pode ter acontecido. Contam evolução, nota
   de voz, documento, antropometria, exame, foto, conduta e plano (criação, revisão ou publicação), análise, restrição e
   gestação, mesmo sem apontar para a consulta (R4-756-03). Contam também a decisão sobre pedido de restrição, a ativação
-  do plano, a leitura do diário ou do questionário pelo profissional e o anexo de exame ou documento (R4-756-04);
+  do plano, a leitura do diário ou do questionário pelo profissional e o anexo de exame ou documento (R4-756-04).
+  Registro editado depois de criado: o banco guarda só a última edição, então qualquer dia entre a criação e ela conta
+  (R4-756-05). Erra para o lado de manter: um rascunho editado por meses segura as consultas em aberto desses meses.
+  Também contam excluir, arquivar, descartar, cancelar ou enviar o registro no dia;
 - falta em pacote não cancelado: é a prova da sessão consumida;
 - consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). Sem vínculo gravado, a
   consulta só sai se toda escrita no Google teve resposta desde a criação (`google_escritas_respondidas`, migration 1096)

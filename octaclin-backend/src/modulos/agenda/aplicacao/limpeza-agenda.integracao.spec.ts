@@ -104,7 +104,7 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     return (await um(`insert into agenda_solicitacoes(${colunas.join(',')}) values(${colunas.map((_, i) => `$${i + 1}`).join(',')}) returning id`, Object.values(linha))).id as string;
   };
   const evolucao = (c: Clinica, pacienteId: string, consultaId: string | null, criadoEm = consultaEm) => owner.query(
-    `insert into evolucoes_clinicas(tenant_id,paciente_id,autor_usuario_id,conteudo_criptografado,consulta_id,criado_em) values($1,$2,$3,$4,$5,$6)`,
+    `insert into evolucoes_clinicas(tenant_id,paciente_id,autor_usuario_id,conteudo_criptografado,consulta_id,criado_em,atualizado_em) values($1,$2,$3,$4,$5,$6,$6)`,
     [c.tenantId, pacienteId, c.usuarioId, bytes('evolucao'), consultaId, criadoEm]);
   const ids = async (tabela: string, pacienteId: string) =>
     (await owner.query(`select id from ${tabela} where paciente_id=$1`, [pacienteId])).map((l: { id: string }) => l.id).sort();
@@ -278,20 +278,31 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     ['registros_analises_factuais', 'criado_em'], ['restricoes_pacientes_revisoes', 'criado_em'], ['avaliacoes_restricoes_revisoes', 'criado_em'],
     ['reconfirmacoes_restricoes', 'atestado_em'], ['gestacoes_pacientes', 'criado_em'], ['referencias_gestacao', 'criado_em'],
     ['solicitacoes_restricoes_pacientes', 'decidido_em'], ['logs_diario_rapido', 'revisado_em'], ['envios_questionario', 'revisado_em'],
-    ['plano_alimentar_ativacao_eventos', 'criado_em'], ['arquivos_midia', 'confirmado_em']
+    ['plano_alimentar_ativacao_eventos', 'criado_em'], ['arquivos_midia', 'confirmado_em'],
+    // R4-756-05: ato sobre um registro que já existia.
+    ['evolucoes_clinicas', 'atualizado_em'], ['avaliacoes_antropometricas', 'atualizado_em'], ['avaliacoes_antropometricas', 'excluida_em'],
+    ['condutas_terapeuticas_versoes', 'atualizado_em'], ['condutas_terapeuticas_versoes', 'descartada_em'], ['condutas_terapeuticas', 'arquivada_em'],
+    ['plano_alimentar_versoes', 'atualizado_em'], ['plano_alimentar_versoes', 'descartada_em'], ['planos_alimentares', 'arquivado_em'],
+    ['solicitacoes_restricoes_pacientes', 'atualizado_em'], ['gestacoes_pacientes', 'atualizado_em'], ['gestacoes_pacientes', 'compartilhada_em'],
+    ['documentos_emitidos', 'cancelado_em'], ['documentos_emitidos', 'enviado_em'], ['evolucoes_fotograficas', 'excluida_em'],
+    ['coletas_exames_laboratoriais', 'recebida_em'], ['coletas_exames_laboratoriais', 'excluida_em'],
+    ['marcadores_exames_laboratoriais', 'criado_em'], ['marcadores_exames_laboratoriais', 'excluido_em']
   ])('R4-756-03: %s com %s no dia segura a consulta em aberto, mesmo sem apontar para ela', async (tabela, coluna) => {
     const p = await ficha(a);
     // 22h de 01/09 em São Paulo.
     const aberta = await consulta(a, p, 'agendada', { inicio_em: new Date('2025-09-02T01:00:00Z'), fim_em: new Date('2025-09-02T02:00:00Z') });
     await consulta(a, p, 'agendada', { inicio_em: new Date('2025-09-03T13:00:00Z'), fim_em: new Date('2025-09-03T14:00:00Z') });
+    // O banco guarda só a última edição: o dia entre a criação e ela também pode ter tido atendimento.
+    const noMeio = await consulta(a, p, 'agendada', { inicio_em: new Date('2025-08-15T13:00:00Z'), fim_em: new Date('2025-08-15T14:00:00Z') });
+    const cobrePeriodo = ['atualizado_em', 'publicada_em', 'descartada_em', 'decidido_em'].includes(coluna);
     const outroDia = new Date('2025-08-01T13:00:00Z');
     const q = owner.createQueryRunner();
     await q.connect();
     const fixos: Record<string, unknown> = {
       tenant_id: a.tenantId, paciente_id: p, numero: 1, situacao: 'nao_informado', evento: 'criacao', meio: 'presencial'
     };
-    const criadaEm = async (nome: string) => (await q.query(`select 1 from information_schema.columns
-      where table_schema='public' and table_name=$1 and column_name='criado_em'`, [nome])).length ? { criado_em: outroDia } : {};
+    const criadaEm = async (nome: string) => Object.fromEntries((await q.query(`select column_name as c from information_schema.columns
+      where table_schema='public' and table_name=$1 and column_name in ('criado_em', 'atualizado_em')`, [nome])).map(({ c }: { c: string }) => [c, outroDia]));
     /** Só a data importa: preenche as colunas obrigatórias, sem gatilhos nem chaves. A transação é desfeita no fim. */
     const inserir = async (nome: string, extra: Record<string, unknown>): Promise<string> => {
       const obrigatorias: Array<{ c: string; t: string }> = await q.query(`select column_name as c, data_type as t from information_schema.columns
@@ -306,7 +317,8 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
       await q.startTransaction();
       await q.query("set local session_replication_role = 'replica'");
       const vinculo = tabela === 'condutas_terapeuticas_versoes' ? { conduta_terapeutica_id: await inserir('condutas_terapeuticas', {}) }
-        : ['plano_alimentar_versoes', 'plano_alimentar_ativacao_eventos'].includes(tabela) ? { plano_id: await inserir('planos_alimentares', {}) } : {};
+        : ['plano_alimentar_versoes', 'plano_alimentar_ativacao_eventos'].includes(tabela) ? { plano_id: await inserir('planos_alimentares', {}) }
+          : tabela === 'marcadores_exames_laboratoriais' ? { coleta_id: await inserir('coletas_exames_laboratoriais', {}) } : {};
       const soData = ['avaliada_em', 'coletada_em', 'capturada_em'].includes(coluna);
       // O plano revisado e o publicado exigem os dados da revisão.
       const revisada = { revisada_em: outroDia, revisada_por_usuario_id: randomUUID() };
@@ -314,13 +326,37 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         ...revisada, objetivos_criptografados: bytes('x'), formula_codigo: 'x', formula_versao: '1', motor_calculo_versao: '1',
         calculo_snapshot_criptografado: bytes('x'), totais_snapshot_criptografado: bytes('x'), hash_conteudo: 'a'.repeat(64)
       };
+      // Publicada, a versão não é mais editada: mexer nela depois não estende o período.
+      const noDia = new Date('2025-09-01T18:00:00Z');
+      const mexida = coluna === 'publicada_em' ? { atualizado_em: new Date('2025-09-20T13:00:00Z') }
+        : coluna === 'criado_em' && 'atualizado_em' in await criadaEm(tabela) ? { atualizado_em: noDia } : {};
       const doPlano = tabela !== 'plano_alimentar_versoes' ? {} : coluna === 'revisada_em' ? revisada : coluna === 'publicada_em' ? publicada : {};
-      const decidida = tabela === 'solicitacoes_restricoes_pacientes' ? {
-        estado: 'recusada', decidido_por_usuario_id: randomUUID(), explicacao_paciente_criptografada: Buffer.alloc(32, 1), desfecho_criptografado: Buffer.alloc(32, 1)
+      const decidida = tabela === 'solicitacoes_restricoes_pacientes' && coluna === 'atualizado_em' ? { estado: 'em_analise', revisao: 2 }
+        : tabela === 'solicitacoes_restricoes_pacientes' ? {
+        estado: 'recusada', revisao: 3, decidido_por_usuario_id: randomUUID(), explicacao_paciente_criptografada: Buffer.alloc(32, 1), desfecho_criptografado: Buffer.alloc(32, 1)
       } : tabela === 'logs_diario_rapido' ? { revisado_por_usuario_id: randomUUID() } : {};
-      await inserir(tabela, { ...vinculo, ...doPlano, ...decidida, [coluna]: soData ? '2025-09-01' : new Date('2025-09-01T18:00:00Z') });
+      await inserir(tabela, { ...vinculo, ...mexida, ...doPlano, ...decidida, [coluna]: soData ? '2025-09-01' : noDia });
       await limparAgendaDaFicha(q.manager, new CriptografiaDadosSensiveis(), a.tenantId, p, agora);
-      expect(await q.query('select id from agenda_consultas where paciente_id=$1', [p])).toEqual([{ id: aberta }]);
+      expect(await q.query('select id from agenda_consultas where paciente_id=$1 order by inicio_em', [p])).toEqual(
+        [...(cobrePeriodo ? [noMeio] : []), aberta].map((id) => ({ id })));
+    } finally {
+      await q.rollbackTransaction();
+      await q.release();
+    }
+  });
+
+  it('R4-756-05: pedido do paciente que ninguém analisou não segura a consulta', async () => {
+    const p = await ficha(a);
+    await consulta(a, p, 'agendada', { inicio_em: new Date('2025-09-01T13:00:00Z'), fim_em: new Date('2025-09-01T14:00:00Z') });
+    const q = owner.createQueryRunner();
+    await q.connect();
+    try {
+      await q.startTransaction();
+      await q.query("set local session_replication_role = 'replica'");
+      await q.query(`insert into solicitacoes_restricoes_pacientes(tenant_id,paciente_id,tipo,estado,revisao,conteudo_criptografado,autor_usuario_id,chave_criacao,criado_em,atualizado_em)
+        values($1,$2,'inclusao','criada',1,$3,$4,$5,$6,$6)`, [a.tenantId, p, Buffer.alloc(32, 1), a.usuarioId, randomUUID(), new Date('2025-09-01T18:00:00Z')]);
+      await limparAgendaDaFicha(q.manager, new CriptografiaDadosSensiveis(), a.tenantId, p, agora);
+      expect(await q.query('select id from agenda_consultas where paciente_id=$1', [p])).toEqual([]);
     } finally {
       await q.rollbackTransaction();
       await q.release();
@@ -721,20 +757,31 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     expect(chaves.map((l: { tabela: string }) => l.tabela)).toEqual([...TABELAS_CLINICAS_DA_CONSULTA, 'agenda_solicitacoes'].sort());
   });
 
-  it('R4-756-04: toda tabela com data ligada à ficha é prova do dia ou tem motivo declarado para não ser', async () => {
+  it('R4-756-04 e 05: toda data ligada à ficha, a qualquer distância, é prova do dia ou tem motivo declarado para não ser', async () => {
+    // Tabela sozinha vale para todas as datas dela; `tabela.coluna`, só para a data.
     const semProva: Record<string, string[]> = {
       'agenda, mensagens e cobrança: não provam atendimento': [
         'agenda_consultas', 'agenda_recorrencias', 'agenda_solicitacoes', 'ocorrencias_followup_agenda', 'politicas_followup_agenda', 'pacotes_sessao',
         'conversas_portal_paciente', 'mensagens_portal_paciente', 'mensagens_notificacao', 'notificacoes', 'execucoes_regra'
       ],
-      'escrito pelo paciente; a leitura pelo profissional conta onde existe': ['respostas_checkin', 'resposta_valores', 'evolucoes_fotograficas_arquivos'],
-      'estado atual: cada ato do profissional está na revisão, na versão ou no evento': [
-        'restricoes_pacientes', 'avaliacoes_restricoes_pacientes', 'plano_alimentar_refeicao_estados'
+      'escrito pelo paciente; a leitura pelo profissional conta onde existe': [
+        'respostas_checkin', 'evolucoes_fotograficas_arquivos', 'plano_alimentar_escolhas_paciente', 'logs_diario_rapido.registrado_em',
+        'envios_questionario.respondido_em', 'envios_questionario.rascunho_atualizado_em'
       ],
-      'filho da linha que já é prova': ['marcadores_exames_laboratoriais'],
+      'estado atual: cada ato do profissional está na revisão, na versão ou no evento': [
+        'restricoes_pacientes', 'avaliacoes_restricoes_pacientes', 'planos_alimentares.criado_em', 'planos_alimentares.atualizado_em',
+        'condutas_terapeuticas.criado_em', 'condutas_terapeuticas.atualizado_em'
+      ],
+      'salvo junto com a versão do plano, que já conta': ['plano_alimentar_refeicoes', 'plano_alimentar_itens', 'plano_alimentar_substituicoes'],
+      'prazo ou validade, não um ato': [
+        'avaliacoes_restricoes_revisoes.vence_em', 'reconfirmacoes_restricoes.vence_em', 'condutas_terapeuticas_versoes.validade_inicio',
+        'condutas_terapeuticas_versoes.validade_fim', 'envios_questionario.expira_em'
+      ],
+      'mesmo ato de outra data que já conta': ['documentos_emitidos.criado_em', 'reconfirmacoes_restricoes.criado_em'],
+      'reserva do envio, e exclusão que o paciente ou a rotina também fazem': ['arquivos_midia.criado_em', 'arquivos_midia.excluido_em'],
       'envio e acompanhamento, inclusive programados': [
         'acompanhamento_tarefas', 'agendamentos_questionario', 'envios_material_paciente', 'compartilhamentos_receita_nutricional',
-        'entregas_compartilhamento_receita', 'preferencias_compartilhamento_receita', 'paciente_badges'
+        'entregas_compartilhamento_receita', 'preferencias_compartilhamento_receita', 'paciente_badges', 'envios_questionario.enviado_em'
       ],
       'acesso, consentimento e cadastro': [
         'acompanhantes', 'consentimentos_conquistas', 'consentimentos_evolucao_fotografica', 'consentimentos_gestacao', 'convites_paciente_acesso',
@@ -748,17 +795,23 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         'prioridades_acompanhamento_historico', 'prioridades_acompanhamento_paciente', 'proveniencias_ia318', 'transcricoes_midia'
       ]
     };
-    const provas = PROVAS_DO_DIA.flatMap(({ origem }) => [...origem.matchAll(/(?:^|from |join )([a-z_]+)/g)].map(([, tabela]) => tabela));
-    const existentes: Array<{ tabela: string }> = await owner.query(`with da_ficha as (
+    const provas = PROVAS_DO_DIA.flatMap(({ origem, instantes = [], dias = [], periodos = [] }) => {
+      const apelidos = new Map([...origem.matchAll(/(?:^|join |from )([a-z_]+)(?: where .*\))? ([a-z])\b/g)].map(([, tabela, apelido]) => [apelido, tabela]));
+      return [...instantes, ...dias, ...periodos.flat()].flatMap((sql) =>
+        [...sql.matchAll(/\b([a-z])\.([a-z_]+_em)\b/g)].map(([, apelido, coluna]) => `${apelidos.get(apelido)}.${coluna}`));
+    });
+    const existentes: Array<{ tabela: string; coluna: string }> = await owner.query(`with recursive ligadas as (
         select c.table_name::text as tabela from information_schema.columns c join information_schema.tables t using (table_schema, table_name)
-        where c.table_schema = 'public' and c.column_name = 'paciente_id' and t.table_type = 'BASE TABLE'),
-      ligadas as (select tabela from da_ficha union select f.conrelid::regclass::text from pg_constraint f
-        where f.contype = 'f' and f.confrelid::regclass::text in (select tabela from da_ficha))
-      select tabela from ligadas where exists (select 1 from information_schema.columns c where c.table_schema = 'public'
-        and c.table_name = tabela and (c.data_type = 'date' or c.data_type like 'timestamp%')) order by 1`);
-    const declaradas = [...new Set([...provas, ...Object.values(semProva).flat()])];
-    expect(existentes.map(({ tabela }) => tabela).filter((tabela) => !declaradas.includes(tabela))).toEqual([]);
-    expect(Object.values(semProva).flat().filter((tabela) => provas.includes(tabela))).toEqual([]);
+        where c.table_schema = 'public' and c.column_name = 'paciente_id' and t.table_type = 'BASE TABLE'
+        union select f.conrelid::regclass::text from pg_constraint f join ligadas l on f.confrelid = to_regclass(l.tabela) where f.contype = 'f')
+      select l.tabela, c.column_name::text as coluna from ligadas l join information_schema.columns c on c.table_schema = 'public' and c.table_name = l.tabela
+      where c.data_type = 'date' or c.data_type like 'timestamp%' order by 1, 2`);
+    const motivos = Object.values(semProva).flat();
+    const datas = existentes.map(({ tabela, coluna }) => `${tabela}.${coluna}`);
+    expect(datas.filter((data) => !provas.includes(data) && !motivos.includes(data) && !motivos.includes(data.split('.')[0]))).toEqual([]);
+    // Nada declarado dos dois lados, nem o que o banco não tem.
+    expect(motivos.filter((motivo) => provas.includes(motivo) || provas.some((prova) => prova.split('.')[0] === motivo))).toEqual([]);
+    expect([...motivos, ...provas].filter((nome) => !datas.some((data) => data === nome || data.split('.')[0] === nome))).toEqual([]);
   });
 
   it('a migration volta atrás só com a tabela vazia', async () => {

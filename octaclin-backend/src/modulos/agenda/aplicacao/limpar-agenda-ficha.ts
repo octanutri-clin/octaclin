@@ -15,25 +15,42 @@ export const TABELAS_CLINICAS_DA_CONSULTA = [
   'evolucoes_clinicas'
 ] as const;
 
+/** Publicada ou descartada, a versão não é mais editada. */
+const EDICAO_DA_VERSAO = ['v.criado_em', 'coalesce(v.publicada_em, v.descartada_em, v.atualizado_em)'] as const;
+
 /**
  * Registro clínico que o profissional fez, sem precisar apontar a consulta (R4-756-03): origem e datas que contam.
- * Toda tabela da ficha está aqui ou tem motivo declarado na suíte de integração (R4-756-04).
+ * Toda data ligada à ficha está aqui ou tem motivo declarado na suíte de integração (R4-756-04 e 05).
  * `timestamptz` vira o dia no fuso da consulta; a versão chega à ficha pelo registro que ela versiona.
+ *
+ * `periodos`: o banco guarda só a última edição, que cobre as anteriores. Qualquer dia entre a criação e ela pode ter
+ * tido atendimento, então a consulta fica (R4-756-05).
  */
-export const PROVAS_DO_DIA: ReadonlyArray<{ origem: string; instantes?: readonly string[]; dias?: readonly string[] }> = [
-  { origem: 'evolucoes_clinicas r', instantes: ['r.criado_em'] },
+export const PROVAS_DO_DIA: ReadonlyArray<{
+  origem: string; instantes?: readonly string[]; dias?: readonly string[]; periodos?: ReadonlyArray<readonly [string, string]>;
+}> = [
+  { origem: 'evolucoes_clinicas r', periodos: [['r.criado_em', 'r.atualizado_em']] },
   { origem: 'anotacoes_voz r', instantes: ['r.criado_em'] },
-  { origem: 'documentos_emitidos r', instantes: ['r.emitido_em'] },
-  { origem: 'avaliacoes_antropometricas r', instantes: ['r.criado_em'], dias: ['r.avaliada_em'] },
-  { origem: 'coletas_exames_laboratoriais r', instantes: ['r.criado_em'], dias: ['r.coletada_em'] },
-  { origem: 'evolucoes_fotograficas r', instantes: ['r.criado_em'], dias: ['r.capturada_em'] },
+  { origem: 'documentos_emitidos r', instantes: ['r.emitido_em', 'r.enviado_em', 'r.cancelado_em'] },
+  {
+    origem: 'avaliacoes_antropometricas r',
+    instantes: ['r.excluida_em'], dias: ['r.avaliada_em'], periodos: [['r.criado_em', 'r.atualizado_em']]
+  },
+  { origem: 'coletas_exames_laboratoriais r', instantes: ['r.criado_em', 'r.excluida_em'], dias: ['r.coletada_em', 'r.recebida_em'] },
+  {
+    origem: 'coletas_exames_laboratoriais r join marcadores_exames_laboratoriais m on m.tenant_id = r.tenant_id and m.coleta_id = r.id',
+    instantes: ['m.criado_em', 'm.excluido_em']
+  },
+  { origem: 'evolucoes_fotograficas r', instantes: ['r.criado_em', 'r.excluida_em'], dias: ['r.capturada_em'] },
+  { origem: 'condutas_terapeuticas r', instantes: ['r.arquivada_em'] },
   {
     origem: 'condutas_terapeuticas r join condutas_terapeuticas_versoes v on v.tenant_id = r.tenant_id and v.conduta_terapeutica_id = r.id',
-    instantes: ['v.criado_em', 'v.revisada_em', 'v.publicada_em']
+    instantes: ['v.revisada_em', 'v.descartada_em'], periodos: [EDICAO_DA_VERSAO]
   },
+  { origem: 'planos_alimentares r', instantes: ['r.arquivado_em'] },
   {
     origem: 'planos_alimentares r join plano_alimentar_versoes v on v.tenant_id = r.tenant_id and v.plano_id = r.id',
-    instantes: ['v.criado_em', 'v.revisada_em', 'v.publicada_em']
+    instantes: ['v.revisada_em', 'v.descartada_em'], periodos: [EDICAO_DA_VERSAO]
   },
   {
     origem: 'planos_alimentares r join plano_alimentar_ativacao_eventos e on e.tenant_id = r.tenant_id and e.plano_id = r.id',
@@ -48,9 +65,13 @@ export const PROVAS_DO_DIA: ReadonlyArray<{ origem: string; instantes?: readonly
   { origem: 'restricoes_pacientes_revisoes r', instantes: ['r.criado_em'] },
   { origem: 'avaliacoes_restricoes_revisoes r', instantes: ['r.criado_em'] },
   { origem: 'reconfirmacoes_restricoes r', instantes: ['r.atestado_em'] },
-  // Decisão que mantém todos os itens não cria revisão da restrição (R4-756-04).
-  { origem: 'solicitacoes_restricoes_pacientes r', instantes: ['r.decidido_em'] },
-  { origem: 'gestacoes_pacientes r', instantes: ['r.criado_em'] },
+  // Decisão que mantém todos os itens não cria revisão da restrição (R4-756-04). O início da análise não tem data própria:
+  // está entre o pedido e o último movimento. Pedido intocado não conta, porque é só do paciente.
+  {
+    origem: 'solicitacoes_restricoes_pacientes r', instantes: ['r.decidido_em'],
+    periodos: [['r.criado_em', 'case when r.revisao > 1 then coalesce(r.decidido_em, r.atualizado_em) end']]
+  },
+  { origem: 'gestacoes_pacientes r', instantes: ['r.compartilhada_em'], periodos: [['r.criado_em', 'r.atualizado_em']] },
   { origem: 'referencias_gestacao r', instantes: ['r.criado_em'] }
 ];
 
@@ -235,7 +256,8 @@ async function apagar(gerenciador: EntityManager, sql: string, parametros: unkno
 /**
  * Consultas que não podem sair:
  * - ligadas a um registro do prontuário;
- * - em aberto, com registro clínico do paciente no mesmo dia (a clínica atendeu e não marcou como concluída);
+ * - em aberto, com registro clínico do paciente no mesmo dia, ou que podia estar sendo editado nele (a clínica atendeu e
+ *   não marcou como concluída);
  * - falta em pacote não cancelado: ela é a prova da sessão consumida.
  */
 async function consultasPresas(
@@ -243,10 +265,13 @@ async function consultasPresas(
 ): Promise<Set<string>> {
   const ligadas = TABELAS_CLINICAS_DA_CONSULTA
     .map((tabela) => `exists (select 1 from ${tabela} x where x.tenant_id = $1 and x.consulta_id = c.id)`).join(' or ');
-  const noMesmoDia = PROVAS_DO_DIA.map(({ origem, instantes = [], dias = [] }) => {
-    const datas = [...instantes.map((coluna) => `(${coluna} at time zone c.timezone)::date`), ...dias];
+  const diaDaConsulta = '(c.inicio_em at time zone c.timezone)::date';
+  const dia = (instante: string) => `(${instante} at time zone c.timezone)::date`;
+  const noMesmoDia = PROVAS_DO_DIA.map(({ origem, instantes = [], dias = [], periodos = [] }) => {
+    const datas = [...instantes.map(dia), ...dias].map((data) => `${diaDaConsulta} = ${data}`);
+    const intervalos = periodos.map(([inicio, fim]) => `${diaDaConsulta} between ${dia(inicio)} and ${dia(fim)}`);
     return `exists (select 1 from ${origem} where r.tenant_id = $1 and r.paciente_id = $2
-        and (c.inicio_em at time zone c.timezone)::date in (${datas.join(', ')}))`;
+        and (${[...datas, ...intervalos].join(' or ')}))`;
   }).join(' or ');
   const linhas = await gerenciador.query<Array<{ id: string }>>(`
     select c.id from agenda_consultas c
