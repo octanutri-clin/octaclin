@@ -23,7 +23,8 @@ interface QueryBuilderFake {
   into: (entidade: unknown) => QueryBuilderFake;
   values: (valores: Record<string, unknown>) => QueryBuilderFake;
   orIgnore: () => QueryBuilderFake;
-  execute: () => Promise<{ identifiers: unknown[] }>;
+  returning: () => QueryBuilderFake;
+  execute: () => Promise<{ identifiers: unknown[]; raw: unknown[] }>;
 }
 
 function criarAmbiente(
@@ -62,13 +63,13 @@ function criarAmbiente(
           return builder;
         }),
         orIgnore: jest.fn(() => builder),
+        returning: jest.fn(() => builder),
         execute: jest.fn(async () => {
           const id = String(valoresAtuais.id);
-          if (!idsExistentes.has(id)) {
-            idsExistentes.add(id);
-            insercoes.push({ entidade: entidadeAlvo, valores: valoresAtuais });
-          }
-          return { identifiers: [] };
+          if (idsExistentes.has(id)) return { identifiers: [], raw: [] };
+          idsExistentes.add(id);
+          insercoes.push({ entidade: entidadeAlvo, valores: valoresAtuais });
+          return { identifiers: [], raw: [{ id }] };
         })
       };
       return builder;

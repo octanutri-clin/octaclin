@@ -46,7 +46,8 @@ interface QueryBuilderFake {
   into: (entidade: unknown) => QueryBuilderFake;
   values: (valores: Record<string, unknown>) => QueryBuilderFake;
   orIgnore: () => QueryBuilderFake;
-  execute: () => Promise<{ identifiers: unknown[] }>;
+  returning: () => QueryBuilderFake;
+  execute: () => Promise<{ identifiers: unknown[]; raw: unknown[] }>;
 }
 
 function criarServico(dados: Cenario = {}) {
@@ -123,13 +124,15 @@ function criarServico(dados: Cenario = {}) {
           return builder;
         }),
         orIgnore: jest.fn(() => builder),
+        returning: jest.fn(() => builder),
         execute: jest.fn(async () => {
           const id = String(valoresAtuais.id);
-          if (!idsInseridos.has(id)) {
+          const nova = !idsInseridos.has(id);
+          if (nova) {
             idsInseridos.add(id);
             if (alvo === 'execucao') execucoes.push({ ...valoresAtuais });
           }
-          return { identifiers: [] };
+          return { identifiers: [], raw: nova ? [{ id }] : [] };
         })
       };
       return builder;

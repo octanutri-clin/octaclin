@@ -92,7 +92,7 @@ export async function dispararParaRegra(
   const outboxId = identificadorDeterministico('outbox-gatilho-automacao', chave);
   const jobId = `execucao-regra-${execucaoId}`;
 
-  await gerenciador
+  const insercao = await gerenciador
     .createQueryBuilder()
     .insert()
     .into(ExecucaoRegraOrm)
@@ -105,7 +105,11 @@ export async function dispararParaRegra(
       resultado: { contexto }
     })
     .orIgnore()
+    .returning('id')
     .execute();
+  // R4-752-03: gatilho repetido não volta à fila. A linha da fila é apagada depois de 30 dias e, recriada, reabriria com
+  // contexto antigo uma execução que ficou pendente.
+  if (!insercao.raw.length) return { execucaoId, jobId, contexto };
 
   await gerenciador
     .createQueryBuilder()

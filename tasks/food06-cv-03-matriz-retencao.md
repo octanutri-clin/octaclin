@@ -78,7 +78,7 @@ recomendação jurídica.
 | `mensagens_notificacao` (e-mail, WhatsApp, notas internas; conteúdo cifrado) | mantém | A CV-02b lote 3 já tira da listagem. Apagar o conteúdo e manter só o rastro de entrega (destino mascarado, status) atende a prestação de contas? |
 | `notificacoes` (sino interno) | mantém | Decisão de 2026-12-17: fica sem nome e sem `pacienteId` na leitura. Apagar no `DELETED`? |
 | `envios_material_paciente` | mantém | Idem |
-| `outbox_eventos` (payload JSON, sem `paciente_id` em coluna) | mantém | O payload pode conter o id e dados da ficha. Precisa de purga por idade ou por ficha? |
+| `outbox_eventos` (payload JSON, sem `paciente_id` em coluna) | mantém; o processado sai após 30 dias (D9) | O payload pode conter o id e dados da ficha. Precisa de purga por idade ou por ficha? |
 
 ### 5. Receitas compartilhadas
 
