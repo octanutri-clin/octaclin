@@ -2657,3 +2657,40 @@ describe('ServicoComunicacoes - conferência antes de republicar aviso de consul
     expect(lida.payload).not.toHaveProperty('revisaoTemplate');
   });
 });
+
+describe('CV-04 fatia 2: criação de mensagem por worker respeita o ciclo de vida da ficha', () => {
+  const contato = Buffer.from('cripto:{"email":"paciente@example.com","preferencias":{"email":true,"whatsapp":true,"canalPreferido":"qualquer","horarioPermitido":{"inicio":"00:00","fim":"23:59","timezone":"UTC"}}}');
+  const base = (statusCicloVida: string | undefined) => ({
+    canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+    template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true, codigoExterno: 'octaclin_inicial_material_nao_visualizado' },
+    paciente: { statusCicloVida, id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null, contatoCriptografado: contato },
+    envio: { id: 'envio-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', status: 'enviado', visualizadoEm: null }
+  });
+  const entrada = { pacienteId: 'paciente-1', canalId: 'canal-1', templateId: 'template-1', payload: { destino: 'paciente@example.com' } };
+  const travouFicha = (repositorios: ReturnType<typeof criarServico>['repositorios']) =>
+    repositorios.paciente.findOne.mock.calls.some(([opcoes]) => opcoes.lock?.mode === 'pessimistic_read');
+
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO', undefined])('ficha %s: nenhum caminho de sistema grava mensagem nem outbox', async (estado) => {
+    const { servico, repositorios } = criarServico(base(estado));
+    await expect(servico.dispararMensagemSistema('tenant-1', entrada)).resolves.toBeNull();
+    await expect(servico.enfileirarMensagemAutomacao('tenant-1', {
+      ...entrada, intervaloMinimoHoras: 0, chaveIdempotencia: 'automacao:1'
+    })).resolves.toEqual({ status: 'ignorada', motivo: 'ficha_indisponivel' });
+    await servico.processarLembreteMaterialNaoVisualizado('tenant-1', { envioId: 'envio-1', chaveIdempotencia: 'material:1' });
+    expect(repositorios.mensagem.save).not.toHaveBeenCalled();
+    expect(repositorios.outbox.save).not.toHaveBeenCalled();
+  });
+
+  it.each(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD'])('ficha %s: grava com a ficha travada em FOR SHARE', async (estado) => {
+    for (const operar of [
+      (s: ServicoComunicacoes) => s.dispararMensagemSistema('tenant-1', entrada),
+      (s: ServicoComunicacoes) => s.enfileirarMensagemAutomacao('tenant-1', { ...entrada, intervaloMinimoHoras: 0, chaveIdempotencia: 'automacao:1' }),
+      (s: ServicoComunicacoes) => s.processarLembreteMaterialNaoVisualizado('tenant-1', { envioId: 'envio-1', chaveIdempotencia: 'material:1' })
+    ]) {
+      const { servico, repositorios } = criarServico(base(estado));
+      await operar(servico);
+      expect(repositorios.mensagem.save).toHaveBeenCalled();
+      expect(travouFicha(repositorios)).toBe(true);
+    }
+  });
+});

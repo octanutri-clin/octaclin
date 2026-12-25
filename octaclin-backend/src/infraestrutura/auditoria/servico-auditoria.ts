@@ -46,7 +46,7 @@ interface PayloadOutboxAuditoria extends LinhaTrilha {
   metadados: Record<string, unknown>;
 }
 
-const TIPO_OUTBOX_AUDITORIA = 'auditoria.pendente';
+export const TIPO_OUTBOX_AUDITORIA = 'auditoria.pendente';
 const LIMITE_TENTATIVAS_OUTBOX = 5;
 
 /** Escrita que participa de uma transacao ja aberta; ver {@link registrarAuditoriaNaTransacao}. */

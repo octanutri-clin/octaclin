@@ -130,6 +130,33 @@ suite('QST10-09: comandos e gerações autorizadas em PostgreSQL', () => {
     await admin.query('update usuarios set ativo=false where id=$1',[usuarioId]);
     expect(await gerar()).toBe(0);expect(await envios()).toHaveLength(0);
   });
+  it.each(['DELETION_PENDING','DELETED'])('R4-741-05: ficha %s não gera, não ocupa o lote e mantém a autorização',async(estado)=>{
+    await admin.query('update agendamentos_questionario set autorizado_por_usuario_id=$1',[usuarioId]);
+    const bloqueada=randomUUID();
+    await admin.query('insert into pacientes(id,tenant_id,profissional_responsavel_id,status_ciclo_vida) values($1,$2,$3,$4)',[bloqueada,tenant,profissionalId,estado]);
+    await admin.query(`insert into agendamentos_questionario(tenant_id,questionario_id,paciente_id,regra_cron,proxima_execucao_em,autorizado_por_usuario_id)
+      select $1,$2,$3,'0 8 * * *',$4,$5 from generate_series(1,100)`,[tenant,questionarioId,bloqueada,new Date('2026-11-01T11:00:00Z'),usuarioId]);
+    expect(await gerar()).toBe(1);
+    expect((await envios()).map(e=>e.paciente_id)).toEqual([pacienteId]);
+    const {rows}=await admin.query('select distinct autorizado_por_usuario_id,revisao from agendamentos_questionario where paciente_id=$1',[bloqueada]);
+    expect(rows).toEqual([{autorizado_por_usuario_id:usuarioId,revisao:1}]);
+  });
+  it('R4-741-05: ficha que entra em eliminação durante a geração não perde a autorização',async()=>{
+    await admin.query('update agendamentos_questionario set autorizado_por_usuario_id=$1',[usuarioId]);
+    await admin.query('begin');
+    await admin.query("update pacientes set status_ciclo_vida='DELETION_PENDING' where id=$1",[pacienteId]);
+    const geracao=gerar();
+    const {rows:[{pid}]}=await admin.query('select pg_backend_pid() as pid');
+    let esperando=0;
+    for(let i=0;i<200&&!esperando;i++){
+      esperando=(await admin.query('select count(*)::int as n from pg_stat_activity where $1=any(pg_blocking_pids(pid))',[pid])).rows[0].n;
+      if(!esperando)await new Promise(r=>setTimeout(r,20));
+    }
+    await admin.query('commit');
+    expect(esperando).toBeGreaterThan(0);
+    expect(await geracao).toBe(0);expect(await envios()).toHaveLength(0);
+    expect(await registro()).toMatchObject({autorizado_por_usuario_id:usuarioId,revisao:1});
+  });
   it('transferência da carteira bloqueia geração pelo ator anterior',async()=>{
     await admin.query('update agendamentos_questionario set autorizado_por_usuario_id=$1',[usuarioId]);
     await admin.query('update pacientes set profissional_responsavel_id=$1',[randomUUID()]);
