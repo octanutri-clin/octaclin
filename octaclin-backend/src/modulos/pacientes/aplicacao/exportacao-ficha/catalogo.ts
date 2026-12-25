@@ -13,6 +13,8 @@ export interface TabelaExportada {
   dados?: string;
   /** Não saem: segredo, hash, controle interno ou dado de outra pessoa. */
   fora?: string;
+  /** Das que não saem, as que a coleta lê para conferir a linha ou decidir o que sai do conteúdo. */
+  apoio?: string;
   /** Coluna que aponta a linha-mãe. Padrão: `paciente_id`. */
   ligacao?: string;
   ordem?: string;
@@ -29,9 +31,10 @@ export const colunasDe = (lista?: string): string[] => (lista ? lista.split(' ')
  * - `estrutura`: montada pelo sistema; perde os controles de formato (`_*` e `schemaVersao`).
  * - `valores`: montada com o que a pessoa preencheu; nenhuma chave some. Contato antigo é texto e sai como texto.
  * - `envelope`: `{ escopo, dados }` do piloto de comunidade; sai só `dados`, que é texto livre.
- * - `analise`: registro protegido; sai só o conteúdo da análise, sem o vínculo técnico.
+ * - `analise`: registro protegido; sai só o conteúdo da análise, depois da mesma conferência de vínculo que a tela faz.
+ * - `mensagem`: sem as marcas internas; aviso de consulta sai sem o link da sala (`projetarMensagem`).
  */
-export type Formato = 'estrutura' | 'valores' | 'envelope' | 'analise';
+export type Formato = 'estrutura' | 'valores' | 'envelope' | 'analise' | 'mensagem';
 export const FORMATOS: Record<string, Formato> = {
   'pacientes.contato_criptografado': 'valores',
   'pacientes_perfis.identificacao_criptografada': 'estrutura',
@@ -52,7 +55,7 @@ export const FORMATOS: Record<string, Formato> = {
   'referencias_gestacao.contexto_criptografado': 'estrutura',
   'logs_diario_rapido.valor_criptografado': 'valores',
   'agenda_solicitacoes.contato_criptografado': 'valores',
-  'mensagens_notificacao.conteudo_criptografado': 'valores',
+  'mensagens_notificacao.conteudo_criptografado': 'mensagem',
   'compartilhamentos_receita_nutricional.snapshot_criptografado': 'estrutura',
   'acompanhantes.contato_criptografado': 'valores',
   'posts_comunidade.conteudo_criptografado': 'envelope',
@@ -151,7 +154,7 @@ export const SECOES: Record<string, TabelaExportada> = {
   },
   analises: {
     tabela: 'registros_analises_factuais', titulo: 'Análises registradas',
-    pdf: 'criado_em profissional_id conteudo_criptografado', dados: 'id usuario_id', fora: 'paciente_id chave_idempotencia'
+    pdf: 'criado_em profissional_id conteudo_criptografado', dados: 'id usuario_id', fora: 'paciente_id chave_idempotencia', apoio: 'tenant_id paciente_id chave_idempotencia'
   },
   restricoes: {
     tabela: 'restricoes_pacientes', exigeAutorizacaoRestricoes: true, titulo: 'Restrições alimentares',
@@ -254,7 +257,8 @@ export const SECOES: Record<string, TabelaExportada> = {
   mensagens: {
     tabela: 'mensagens_notificacao', titulo: 'Mensagens enviadas pela clínica',
     pdf: 'criado_em categoria status enviado_em conteudo_criptografado', dados: 'id status_entrega_whatsapp status_entrega_atualizado_em',
-    fora: 'paciente_id canal_id template_id payload erro chave_idempotencia aviso_consulta_id chave_aviso_logico reenvio_explicito tentativa_externa_em'
+    fora: 'paciente_id canal_id template_id payload erro chave_idempotencia aviso_consulta_id chave_aviso_logico reenvio_explicito tentativa_externa_em',
+    apoio: 'payload'
   },
   materiais: {
     tabela: 'envios_material_paciente', titulo: 'Materiais enviados',

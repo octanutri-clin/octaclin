@@ -19,8 +19,9 @@ import { PlanoAlimentarRefeicaoOrm } from '../infraestrutura/plano-alimentar-ref
 import { PlanoAlimentarItemOrm } from '../infraestrutura/plano-alimentar-item.orm';
 import { lerEstadosRefeicoes } from '../infraestrutura/estados-refeicoes';
 import { lerEstadoEdicaoPersistida } from './estado-edicao-persistida';
+import { abrirEnvelopeRegistroAnalise, campos, decifrarRegistroAnalise, vinculoRegistroAnalise } from './envelope-registro-analise';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
-import { construirAnaliseFactual, lerRegistroAnaliseFactual, type EntradaConstrutorAnaliseFactual, type RegistroAnaliseFactual } from './construtor-analise-factual';
+import { construirAnaliseFactual, type EntradaConstrutorAnaliseFactual, type RegistroAnaliseFactual } from './construtor-analise-factual';
 import { compararVersoesFactuais, type IdentidadeVersaoFactual, type ComparacaoVersoesFactuais } from '../dominio/comparacao-versoes-factuais';
 export interface ComandoRegistroFactual { chaveIdempotencia:string;origem:Omit<IdentidadeVersaoFactual,'registradaEm'> }
 export interface ComandoRegistroDeVersaoFactual {
@@ -36,13 +37,6 @@ const projetar = (r: MetadadosRegistro): MetadadosRegistro => ({ id: r.id, criad
 function uuid(v: unknown): string {
  if(typeof v !== 'string' || !isUUID(v)) throw new BadRequestException('Identificador inválido.');
  return v.toLowerCase();
-}
-function campos(v: unknown, permitidos: string[]): Record<string,unknown> {
- if(!v || typeof v !== 'object' || Array.isArray(v) || ![Object.prototype,null].includes(Object.getPrototypeOf(v)) ||
-  Reflect.ownKeys(v).some(k => typeof k !== 'string' || !permitidos.includes(k)) ||
-  Object.values(Object.getOwnPropertyDescriptors(v)).some(d => !d.enumerable || !Object.hasOwn(d,'value')))
-  throw new BadRequestException('Comando inválido.');
- return v as Record<string,unknown>;
 }
 function validarComando(v: ComandoRegistroFactual): ComandoRegistroFactual {
  const c=campos(v,['chaveIdempotencia','origem']), o=campos(c.origem,['planoId','versaoId','numero','status','rascunhoRevisao']);
@@ -88,7 +82,7 @@ export class ServicoRegistrosAnaliseFactual {
   return this.executor.executar(tenantId,async g=>{
    await this.carteira(g,tenantId,pacienteId,usuario);const r=await this.obterRegistro(g,tenantId,pacienteId,id);
    // Referências usam só a versão e o contexto gravados no registro (T3b), depois da carteira.
-   const registro=this.decifrarRegistro(r),projecao=projetarRegistroFactual(r,registro,incluirReferencias);
+   const registro=decifrarRegistroAnalise(this.crypto,r),projecao=projetarRegistroFactual(r,registro,incluirReferencias);
    if(!incluirFontesDoRelatorio)return projecao;
    // Relatório é o ponto em que o dado sai do sistema (impressão): auditado como as
    // exportações, na mesma transação e sem conteúdo clínico (revisão R4 da #455).
@@ -160,7 +154,7 @@ export class ServicoRegistrosAnaliseFactual {
   const tenantId=uuid(tenant),pacienteId=uuid(paciente),id=uuid(registroId);this.autorizar(tenantId,usuario,false);
   return this.executor.executar(tenantId,async g=>{
    await this.carteira(g,tenantId,pacienteId,usuario);
-   return this.decifrarRegistro(await this.obterRegistro(g,tenantId,pacienteId,id));
+   return decifrarRegistroAnalise(this.crypto,await this.obterRegistro(g,tenantId,pacienteId,id));
   });
  }
  async comparar(tenant:string,paciente:string,usuario:UsuarioAutenticado,antesId:string,depoisId:string):Promise<ComparacaoVersoesFactuais>{
@@ -173,7 +167,7 @@ export class ServicoRegistrosAnaliseFactual {
    await this.carteira(g,tenantId,pacienteId,usuario);
    // Autorizar os DOIS recursos antes de abrir qualquer conteúdo. Sem nested tx.
    const antes=await this.obterRegistro(g,tenantId,pacienteId,a),depois=await this.obterRegistro(g,tenantId,pacienteId,b);
-   const registroAntes=this.decifrarRegistro(antes),registroDepois=this.decifrarRegistro(depois);
+   const registroAntes=decifrarRegistroAnalise(this.crypto,antes),registroDepois=decifrarRegistroAnalise(this.crypto,depois);
    return projetar(antes,depois,compararVersoesFactuais(registroAntes.versao,registroDepois.versao),registroAntes,registroDepois);
   });
  }
@@ -181,13 +175,6 @@ export class ServicoRegistrosAnaliseFactual {
   const r=await g.getRepository(RegistroAnaliseFactualOrm).findOne({where:{tenantId,pacienteId,id}});
   if(!r)throw new NotFoundException('Registro indisponível.');
   return r;
- }
- private decifrarRegistro(r:RegistroAnaliseFactualOrm):RegistroAnaliseFactual{
-  try{
-   const registro=lerRegistroAnaliseFactual(this.abrirEnvelope(r).conteudo);
-   if(registro.versao.escopo.tenantId!==r.tenantId||registro.versao.escopo.pacienteId!==r.pacienteId)throw new Error();
-   return registro;
-  }catch{throw new UnprocessableEntityException('Registro indisponível para conferência.');}
  }
  private autorizar(tenantId:string,u:UsuarioAutenticado,escrita:boolean):void {
   if(u.papel!=='Professional'||uuid(u.tenantId)!==tenantId||!u.permissoes.includes('planos_alimentares.ler')||
@@ -206,19 +193,6 @@ export class ServicoRegistrosAnaliseFactual {
   if(escrita)exigirFichaAceitaEscritaClinica(paciente.statusCicloVida);
   return profissionalId;
  }
- private vinculo(r:RegistroAnaliseFactualOrm) {
-  return {id:r.id,tenantId:r.tenantId,pacienteId:r.pacienteId,profissionalId:r.profissionalId,usuarioId:r.usuarioId,chaveIdempotencia:r.chaveIdempotencia};
- }
- private abrirEnvelope(r:RegistroAnaliseFactualOrm):{conteudo:string;confirmacaoOrigem?:string} {
-  try {
-   const e=campos(JSON.parse(this.crypto.descriptografar(r.conteudoCriptografado)),['schemaVersao','tipo','vinculo','conteudo','confirmacaoOrigem']);
-   const vinculo=campos(e.vinculo,['id','tenantId','pacienteId','profissionalId','usuarioId','chaveIdempotencia']);
-   if((e.schemaVersao!==1&&e.schemaVersao!==2)||e.tipo!==`food06-registro-protegido-v${e.schemaVersao}`||typeof e.conteudo!=='string'||
-    (e.schemaVersao===1?Object.hasOwn(e,'confirmacaoOrigem'):typeof e.confirmacaoOrigem!=='string'||!e.confirmacaoOrigem||e.confirmacaoOrigem.length>4096)||
-    Object.keys(vinculo).length!==6||Object.entries(this.vinculo(r)).some(([k,v])=>vinculo[k]!==v))throw new Error();
-   return {conteudo:e.conteudo,...(e.schemaVersao===2?{confirmacaoOrigem:e.confirmacaoOrigem as string}:{})};
-  }catch{throw new UnprocessableEntityException('Registro indisponível para conferência.');}
- }
  async registrar(tenant:string,paciente:string,usuario:UsuarioAutenticado,entrada:ComandoRegistroFactual,carregar:CarregarAnaliseFactual,confirmacaoOrigem?:string):Promise<MetadadosRegistro>{
   const tenantId=uuid(tenant),pacienteId=uuid(paciente);this.autorizar(tenantId,usuario,true);
   const comando=validarComando(entrada),usuarioId=uuid(usuario.usuarioId);
@@ -235,7 +209,7 @@ export class ServicoRegistrosAnaliseFactual {
    const anterior=await repo.findOne({where:{tenantId,usuarioId,chaveIdempotencia:comando.chaveIdempotencia}});
    if(anterior){
     if(anterior.pacienteId!==pacienteId||anterior.profissionalId!==profissionalId)throw new ConflictException('Chave já utilizada em outra operação.');
-    const anteriorAberto=this.abrirEnvelope(anterior);
+    const anteriorAberto=abrirEnvelopeRegistroAnalise(this.crypto,anterior);
     if(anteriorAberto.conteudo!==conteudo||anteriorAberto.confirmacaoOrigem!==confirmacaoOrigem)throw new ConflictException('Chave já utilizada com conteúdo diferente.');
     return projetar(anterior);
    }
@@ -243,7 +217,7 @@ export class ServicoRegistrosAnaliseFactual {
    // v1 continua legível. Fonte real usa v2, que vincula também a confirmação
    // operacional, sem expor metadados clínicos ou inventar fatos no cálculo.
    const schemaVersao=confirmacaoOrigem===undefined?1:2;
-   const envelope=JSON.stringify({schemaVersao,tipo:`food06-registro-protegido-v${schemaVersao}`,vinculo:this.vinculo(r),conteudo,...(confirmacaoOrigem===undefined?{}:{confirmacaoOrigem})});
+   const envelope=JSON.stringify({schemaVersao,tipo:`food06-registro-protegido-v${schemaVersao}`,vinculo:vinculoRegistroAnalise(r),conteudo,...(confirmacaoOrigem===undefined?{}:{confirmacaoOrigem})});
    if(Buffer.byteLength(envelope)>LIMITE_CIPHER-1024)throw new BadRequestException('Análise excede o limite de registro.');
    r.conteudoCriptografado=this.crypto.criptografar(envelope);
    await repo.insert(r);
@@ -280,7 +254,7 @@ export class ServicoRegistrosAnaliseFactual {
     const porId=new Map(conteudos.map(c=>[c.id,c.conteudoCriptografado]));
     for(const r of consultados){const c=porId.get(r.id);if(!Buffer.isBuffer(c))throw new UnprocessableEntityException('Registro do histórico indisponível.');r.conteudoCriptografado=c;}
    }
-   const registros=itens.map(r=>this.decifrarRegistro(r)),maisAntigoConsultado=temMais?this.decifrarRegistro(consultados[limite]):undefined;
+   const registros=itens.map(r=>decifrarRegistroAnalise(this.crypto,r)),maisAntigoConsultado=temMais?decifrarRegistroAnalise(this.crypto,consultados[limite]):undefined;
    const resumos=registros.map((r,i)=>projetarResumoHistoricoFactual(itens[i],r,compararBasesHistoricas(r,registros[i+1]??maisAntigoConsultado),incluirContexto,incluirOrigem,incluirReferencias));
    const ultimo=itens.at(-1),ultimoRaw=resultado.raw.at(limite-1) as {cursor_criado_em?:unknown}|undefined;
    if(temMais&&ultimo&&(typeof ultimoRaw?.cursor_criado_em!=='string'))throw new UnprocessableEntityException('Cursor do histórico indisponível.');

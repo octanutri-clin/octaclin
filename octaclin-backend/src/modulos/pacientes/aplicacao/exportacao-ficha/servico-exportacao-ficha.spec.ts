@@ -193,7 +193,7 @@ describe('rota de exportação', () => {
         const pedido = get(url, { method: 'POST' }, (r) => r.once('data', () => { pedido.destroy(); resolve(); }));
         pedido.on('error', (e: NodeJS.ErrnoException) => (e.code === 'ECONNRESET' ? undefined : reject(e)));
       });
-      for (let t = 0; t < 100 && auditoria.registrar.mock.calls.length < i; t += 1) await new Promise((r) => setTimeout(r, 20));
+      for (let t = 0; t < 500 && auditoria.registrar.mock.calls.length < i; t += 1) await new Promise((r) => setTimeout(r, 20));
       expect(auditoria.registrar).toHaveBeenLastCalledWith(expect.objectContaining({ metadados: expect.objectContaining({ completo: false }) }));
     }
     // Quem fecha enquanto a ficha ainda está sendo lida, antes de qualquer resposta: a leitura é avisada e nada é gerado.
@@ -206,9 +206,9 @@ describe('rota de exportação', () => {
     });
     const cedo = get(url, { method: 'POST' });
     cedo.on('error', () => undefined);
-    for (let t = 0; t < 100 && jest.mocked(leitura.coletarFicha).mock.calls.length < 4; t += 1) await new Promise((r) => setTimeout(r, 20));
+    for (let t = 0; t < 500 && jest.mocked(leitura.coletarFicha).mock.calls.length < 4; t += 1) await new Promise((r) => setTimeout(r, 20));
     cedo.destroy();
-    for (let t = 0; t < 100 && !avisada; t += 1) await new Promise((r) => setTimeout(r, 20));
+    for (let t = 0; t < 500 && !avisada; t += 1) await new Promise((r) => setTimeout(r, 20));
     expect(avisada).toBe(true);
     expect(auditoria.registrar).toHaveBeenCalledTimes(3);
     jest.mocked(leitura.coletarFicha).mockImplementation(pronta);
@@ -218,7 +218,7 @@ describe('rota de exportação', () => {
     expect(resposta.headers.get('cache-control')).toBe('private, no-store');
     expect(resposta.headers.get('content-disposition')).toBe('attachment; filename="ficha-paciente.zip"');
     expect(Object.keys(unzipSync(new Uint8Array(await resposta.arrayBuffer())))).toHaveLength(7);
-  });
+  }, 30_000);
 });
 
 describe('PDF', () => {

@@ -49,6 +49,14 @@ describe('catálogo da exportação da ficha', () => {
     ]);
   });
 
+  it('coluna lida só como apoio está declarada como fora, e não sai (R4-759-05/07)', () => {
+    const comApoio = exportadas.filter((e) => e.apoio);
+    expect(comApoio.map((e) => e.tabela).sort()).toEqual(['mensagens_notificacao', 'registros_analises_factuais']);
+    for (const e of comApoio) {
+      for (const coluna of colunasDe(e.apoio)) expect(['tenant_id', ...colunasDe(e.fora)]).toContain(coluna);
+    }
+  });
+
   it('nunca exporta segredo, hash de busca, chave técnica nem endereço de armazenamento', () => {
     const saem = exportadas.flatMap((e) => [...colunasDe(e.pdf), ...colunasDe(e.dados)].map((c) => `${e.tabela}.${c}`));
     const proibidas = saem.filter((c) => /token|senha|pin|hash|chave|bucket|payload|metadados|idempotencia|google|erro$|endpoint|link_|criacao_criptografada/.test(c));

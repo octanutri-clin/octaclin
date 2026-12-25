@@ -24,6 +24,8 @@ export const LIMITE_ANEXOS_BYTES = 2 * 1024 ** 3;
 const SIMULTANEAS = 1;
 /** Consulta parada numa trava do banco seguraria a vaga; a mais longa de uma ficha leva bem menos de um segundo. */
 const PRAZO_CONSULTA_MS = 20_000;
+/** O prazo acima é do servidor. Este é nosso: derruba a conexão se a resposta do banco não chega (R4-759-08). */
+const PRAZO_LEITURA_MS = 2 * 60_000;
 /** Um anexo tem no máximo 25 MB. */
 const PRAZO_ANEXO_MS = 2 * 60_000;
 const EXTENSOES: Record<string, string> = {
@@ -54,6 +56,7 @@ export class ServicoExportacaoFicha {
     this.emAndamento += 1;
     try {
       const geradoEm = new Date();
+      const prazo = AbortSignal.timeout(PRAZO_LEITURA_MS);
       const { ficha, timezone } = await this.executor.executar(usuario.tenantId, async (gerenciador) => {
         sinal?.throwIfAborted();
         await gerenciador.query("select set_config('statement_timeout', $1, true)", [String(PRAZO_CONSULTA_MS)]);
@@ -80,7 +83,7 @@ export class ServicoExportacaoFicha {
         // Saiu durante a leitura: nada foi entregue, e a transação volta inteira.
         sinal?.throwIfAborted();
         return lida;
-      }, 'REPEATABLE READ');
+      }, 'REPEATABLE READ', sinal ? AbortSignal.any([sinal, prazo]) : prazo);
       if (ficha.anexos.reduce((soma, a) => soma + a.tamanho, 0) > LIMITE_ANEXOS_BYTES) {
         throw new PayloadTooLargeException('Os anexos desta ficha passam do limite de uma exportacao.');
       }
