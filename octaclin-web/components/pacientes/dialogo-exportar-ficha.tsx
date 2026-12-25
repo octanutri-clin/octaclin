@@ -28,9 +28,9 @@ async function baixar(pacienteId: string, signal: AbortSignal) {
     const corpo = (await resposta.json().catch(() => null)) as { mensagem?: unknown } | null;
     throw new Error(typeof corpo?.mensagem === 'string' ? corpo.mensagem : ERRO);
   }
-  // Conexão que cai no meio faz `blob()` falhar; corte que chega como fim normal só aparece conferindo o próprio ZIP.
+  // Conexão que cai no meio faz `blob()` falhar; corte ou estrago que chega como fim normal só aparece conferindo o próprio ZIP.
   const arquivo = await resposta.blob().catch(() => { throw new Error(INTERROMPIDO); });
-  if (!(await zipCompleto(arquivo))) throw new Error(INTERROMPIDO);
+  if (!(await zipCompleto(arquivo, signal))) throw new Error(INTERROMPIDO);
   signal.throwIfAborted();
   const url = URL.createObjectURL(arquivo);
   const link = document.createElement('a');

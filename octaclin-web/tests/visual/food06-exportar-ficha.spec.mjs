@@ -87,9 +87,10 @@ test.describe('CV-03 - exportar a ficha completa', () => {
     await expect(dialogo(page).getByRole('button', { name: 'Exportar ficha' })).toBeEnabled();
   });
 
-  // R4-760-01: resposta 200 que termina normalmente, mas com o arquivo cortado ou que não é ZIP.
+  // R4-760-01/03: resposta 200 que termina normalmente, mas com o arquivo cortado, estragado ou que não é ZIP.
   for (const [caso, corpo] of [
-    ['cortado', ZIP_SINTETICO.subarray(0, -30)], ['sem os últimos bytes', ZIP_SINTETICO.subarray(0, -1)], ['vazio', Buffer.alloc(0)], ['que não é ZIP', Buffer.from('PK-sintetico')]
+    ['cortado', ZIP_SINTETICO.subarray(0, -30)], ['sem os últimos bytes', ZIP_SINTETICO.subarray(0, -1)], ['vazio', Buffer.alloc(0)], ['que não é ZIP', Buffer.from('PK-sintetico')],
+    ['com um byte trocado no meio', Buffer.from(ZIP_SINTETICO).fill('X', 45, 46)]
   ]) {
     test(`arquivo ${caso} não é salvo nem anunciado como baixado`, async ({ page }) => {
       await preparar(page);

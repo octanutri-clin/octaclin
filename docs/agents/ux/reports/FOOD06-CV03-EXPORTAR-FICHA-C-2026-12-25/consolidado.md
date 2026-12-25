@@ -13,10 +13,12 @@
 - **NUX-C-01 (P1, defeito comprovado):** um arquivo cortado podia ser salvo e anunciado como baixado. Corrigido: a tela confere o ZIP antes de salvar. Se faltar um pedaço, nada é salvo, a senha continua preenchida e basta tentar de novo.
 - **NUX-C-02 (P2, defeito comprovado):** a mensagem de indisponibilidade dizia que outra ficha estava sendo preparada, mesmo quando o motivo era outro. Agora diz só que a exportação está indisponível no momento.
 
+- **NUX-C-03 (P1, defeito comprovado, R4-760-03):** um arquivo estragado no meio, com o fim intacto, podia ser salvo e anunciado como baixado. Corrigido: a tela confere o conteúdo de cada arquivo do ZIP. A mensagem é a mesma do arquivo cortado, e a espera extra é de segundos (524 MB em 3,2 s no computador de teste, fora do navegador).
+
 ## Paciente
 
 - **PUX-C-01 (P2, defeito comprovado):** um relato escrito em formato parecido com JSON perdia partes na cópia. Corrigido: texto livre sai como foi escrito.
-- O link da sala da teleconsulta não vai mais na cópia. A data, o horário e a modalidade continuam.
+- O link da sala da teleconsulta não vai mais na cópia, nem no texto dos avisos de consulta, onde aparece "[link da sala]". A data, o horário e a modalidade continuam.
 
 ## Consolidação
 
@@ -24,6 +26,7 @@
 | --- | --- | --- |
 | NUX-01 a 04, PUX-01, PUX-02, NUX-B-01 | P1/P2 | Mantidos, com os mesmos testes verdes |
 | NUX-C-01 | P1 | Aplicado: `food06-exportar-ficha.spec.mjs`, quatro formas de arquivo incompleto |
+| NUX-C-03 | P1 | Aplicado: `zip-completo.spec.ts` e `food06-exportar-ficha.spec.mjs` |
 | NUX-C-02 | P2 | Aplicado: `exportacao-ficha-bff.spec.ts` |
 | PUX-C-01 | P2 | Aplicado: `exportacao-ficha.integracao.spec.ts` |
 | NUX-05, PUX-03 | P3 | BACKLOG, sem mudança |
