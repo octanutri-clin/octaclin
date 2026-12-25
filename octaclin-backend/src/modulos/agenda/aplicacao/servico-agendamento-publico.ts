@@ -7,6 +7,7 @@ import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguran
 import { ServicoProtecaoAbuso } from '../../auth/aplicacao/servico-protecao-abuso';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { TenantConfiguracaoOrm } from '../../tenancy/infraestrutura/tenant-configuracao.orm';
 import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
@@ -426,7 +427,7 @@ export class ServicoAgendamentoPublico {
     });
 
     let consultaCriadaId: string | undefined;
-    let associacaoPersistida = false;
+    let pedidoEncerrado = false;
 
     try {
       await this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -450,16 +451,28 @@ export class ServicoAgendamentoPublico {
       );
       consultaCriadaId = consulta.id;
 
-      return await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const aprovada = await this.executorTenant.executar(tenantId, async (gerenciador) => {
         const repositorio = gerenciador.getRepository(AgendaSolicitacaoOrm);
+        const reivindicada = {
+          id: solicitacaoId,
+          tenantId,
+          status: 'processando' as const,
+          decididaPorUsuarioId: usuario.usuarioId,
+          decididaEm: contexto.claimedAt
+        };
+        // R4-758-01: a associacao espera a eliminacao da ficha, e a eliminacao espera a associacao. Ficha ja eliminada
+        // leva o pedido junto: ele guarda o nome e o contato de quem pediu a exclusao, e a consulta pode nem existir.
+        const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+          where: { id: dados.pacienteId, tenantId },
+          select: { id: true, statusCicloVida: true },
+          lock: { mode: 'pessimistic_write' }
+        });
+        if (!ficha || ficha.statusCicloVida === 'DELETED') {
+          await repositorio.delete(reivindicada);
+          return undefined;
+        }
         const affected = await repositorio.update(
-          {
-            id: solicitacaoId,
-            tenantId,
-            status: 'processando',
-            decididaPorUsuarioId: usuario.usuarioId,
-            decididaEm: contexto.claimedAt
-          },
+          reivindicada,
           {
             status: 'aprovada',
             decididaEm: new Date(Date.now()),
@@ -472,14 +485,19 @@ export class ServicoAgendamentoPublico {
         if (!affected.affected) {
           throw new BadRequestException('Solicitacao em processamento.');
         }
-        associacaoPersistida = true;
+        pedidoEncerrado = true;
 
         const salva = await repositorio.findOne({ where: { id: solicitacaoId, tenantId } });
         if (!salva) throw new NotFoundException('Solicitacao nao encontrada.');
         return this.mapearSolicitacaoAutenticada(salva);
       });
+      if (!aprovada) {
+        pedidoEncerrado = true;
+        throw new NotFoundException('Paciente nao encontrado.');
+      }
+      return aprovada;
     } catch (erro) {
-      if (consultaCriadaId && !associacaoPersistida) {
+      if (consultaCriadaId && !pedidoEncerrado) {
         try {
           await this.servicoAgenda.cancelarConsulta(tenantId, consultaCriadaId, {}, usuario);
         } catch {
@@ -487,7 +505,7 @@ export class ServicoAgendamentoPublico {
         }
       }
 
-      if (!associacaoPersistida) {
+      if (!pedidoEncerrado) {
         await this.restaurarSolicitacaoPendenteAposClaim(tenantId, solicitacaoId, usuario, contexto.claimedAt);
       }
       throw erro;

@@ -79,6 +79,13 @@ situação vão para `registros_financeiros`, com um código no lugar do pagador
 do profissional, porque o relatório de recebimentos fecha por profissional: o contador confirma essa coluna junto. Rotina `ProcessadorLimpezaAgenda`,
 **desligada** até o contador confirmar o registro financeiro (decisão 10).
 
+A mesma variável (`OCTACLIN_LIMPEZA_AGENDA_HABILITADA`) libera essa parte na eliminação da ficha (R4-758-02). Desligada, a
+eliminação conclui como hoje: saem os pedidos de horário, e consultas, pacotes e séries ficam inteiros, sem cópia do
+pagamento. A primeira rodada depois de ligar termina as fichas já eliminadas. Publicar o código não ativa nada.
+
+Pedido público aprovado enquanto a ficha é eliminada (R4-758-01): a associação trava a ficha. Se ela já saiu, o pedido sai
+também, porque guarda nome e contato de quem pediu a exclusão, e a aprovação responde 404.
+
 O que a rotina mantém, mesmo vencido:
 
 - consulta concluída (segue o prontuário) e consulta futura;

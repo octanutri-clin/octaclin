@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { ServicoProtecaoAbuso } from '../../auth/aplicacao/servico-protecao-abuso';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
 import { AgendaBloqueioManualOrm } from '../infraestrutura/agenda-bloqueio-manual.orm';
@@ -231,6 +232,7 @@ function criarServico(estado: EstadoFalso = {}) {
       if (entidade === AgendaBloqueioExternoOrm) return repositorios.bloqueio;
       if (entidade === AgendaBloqueioManualOrm) return repositorios.bloqueioManual;
       if (entidade === AgendaSolicitacaoOrm) return repositorios.solicitacao;
+      if (entidade === PacienteOrm) return { findOne: async () => ({ id: 'paciente-1', statusCicloVida: 'ACTIVE' }) };
       if (entidade === TenantConfiguracaoOrm) return repositorios.configuracaoTenant;
       if (entidade === TenantOrm) return repositorios.tenant;
       if (entidade === ExpedienteProfissionalOrm) return repositorios.expediente;

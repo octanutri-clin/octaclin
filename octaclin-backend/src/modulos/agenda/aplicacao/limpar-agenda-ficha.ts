@@ -61,6 +61,19 @@ export const SQL_FICHAS_COM_AGENDA_VENCIDA = `select p.id from pacientes p where
 const SQL_APAGAR_SOLICITACOES_DA_FICHA = `delete from agenda_solicitacoes where tenant_id = $1 and (paciente_id = $2
   or consulta_id in (select id from agenda_consultas where tenant_id = $1 and paciente_id = $2))`;
 
+/** Ficha eliminada com agenda ou pacote para sair: eliminada com a chave desligada, ou retida pelo evento no Google. */
+export const SQL_FICHAS_ELIMINADAS_COM_AGENDA = `select p.id from pacientes p where p.tenant_id = $1 and p.status_ciclo_vida = 'DELETED' and (
+    exists (select 1 from agenda_consultas c where c.tenant_id = $1 and c.paciente_id = p.id and c.status <> 'concluida')
+    or exists (select 1 from pacotes_sessao s where s.tenant_id = $1 and s.paciente_id = p.id)
+    or exists (select 1 from agenda_recorrencias r where r.tenant_id = $1 and r.paciente_id = p.id))
+  order by p.id`;
+
+/**
+ * Decisão 10: apagar consulta ou pacote cria registro financeiro, e isso espera o aval do contador. A mesma chave vale para
+ * a rotina diária e para a eliminação (R4-758-02).
+ */
+export const limpezaAgendaHabilitada = (): boolean => process.env.OCTACLIN_LIMPEZA_AGENDA_HABILITADA === 'true';
+
 export interface ResultadoLimpezaFicha {
   consultasApagadas: number;
   consultasMantidas: number;
@@ -118,6 +131,8 @@ export async function limparAgendaDaFicha(
  * Decisão 9: a ficha chegou a DELETED. Sai a agenda administrativa, inclusive a futura, e saem os pacotes; o dinheiro vai
  * antes para o registro financeiro. Só chamar na transação da eliminação, com a ficha travada. Ficam a concluída e a ligada
  * ao prontuário, que saem com ele, e a que ainda pode ter evento no Google (CV-04), todas sem pacote e sem série.
+ * Com a chave desligada só saem os pedidos de horário, que não têm dinheiro: consultas, pacotes e séries ficam inteiros, e
+ * `terminarAgendaEliminada` conclui depois.
  */
 export async function eliminarAgendaDaFicha(
   gerenciador: EntityManager,
@@ -127,6 +142,7 @@ export async function eliminarAgendaDaFicha(
 ): Promise<void> {
   const daFicha = [tenantId, pacienteId];
   await gerenciador.query(SQL_APAGAR_SOLICITACOES_DA_FICHA, daFicha);
+  if (!limpezaAgendaHabilitada()) return;
 
   const consultas = await gerenciador.getRepository(AgendaConsultaOrm).find({
     where: { tenantId, pacienteId, status: In(APAGAVEIS) }, order: { inicioEm: 'ASC' }, lock: { mode: 'pessimistic_write' }
@@ -150,6 +166,18 @@ export async function eliminarAgendaDaFicha(
   await gerenciador.query(`update agenda_consultas set recorrencia_id = null
     where tenant_id = $1 and recorrencia_id in (select id from agenda_recorrencias where tenant_id = $1 and paciente_id = $2)`, daFicha);
   await gerenciador.query('delete from agenda_recorrencias where tenant_id = $1 and paciente_id = $2', daFicha);
+}
+
+/** Conclui, numa transação só dela, a agenda de uma ficha já DELETED. Falso: a ficha não está eliminada. */
+export async function terminarAgendaEliminada(
+  gerenciador: EntityManager, criptografia: CriptografiaDadosSensiveis, tenantId: string, pacienteId: string
+): Promise<boolean> {
+  const ficha = await gerenciador.query<unknown[]>(
+    `select id from pacientes where tenant_id = $1 and id = $2 and status_ciclo_vida = 'DELETED' for no key update`, [tenantId, pacienteId]
+  );
+  if (!ficha.length) return false;
+  await eliminarAgendaDaFicha(gerenciador, criptografia, tenantId, pacienteId);
+  return true;
 }
 
 type Pagamento = Omit<RegistroFinanceiroOrm, 'id' | 'tenantId' | 'codigoPagador' | 'criadoEm'>;
