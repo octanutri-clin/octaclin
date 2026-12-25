@@ -104,7 +104,7 @@ O que a rotina mantém, mesmo vencido:
 | `mensagens_notificacao` (e-mail, WhatsApp, notas internas; conteúdo cifrado) | mantém | A CV-02b lote 3 já tira da listagem. Apagar o conteúdo e manter só o rastro de entrega (destino mascarado, status) atende a prestação de contas? |
 | `notificacoes` (sino interno) | mantém | Decisão de 2026-12-17: fica sem nome e sem `pacienteId` na leitura. Apagar no `DELETED`? |
 | `envios_material_paciente` | mantém | Idem |
-| `outbox_eventos` (payload JSON, sem `paciente_id` em coluna) | mantém | O payload pode conter o id e dados da ficha. Precisa de purga por idade ou por ficha? |
+| `outbox_eventos` (payload JSON, sem `paciente_id` em coluna) | mantém; o processado sai após 30 dias (D9) e o que falhou, após 90 (exceto auditoria) | O payload pode conter o id e dados da ficha. Precisa de purga por idade ou por ficha? |
 
 ### 5. Receitas compartilhadas
 
@@ -208,6 +208,8 @@ Nenhuma das diferenças abaixo foi corrigida nesta PR. Cada uma vira PR própria
 | P6 | Agenda: 12 meses. Financeiro: 6 anos, só com campos mínimos | Não existe expiração de agenda nem de financeiro | Fluxo novo (R4) |
 | P7 | O runbook documenta a retenção configurada em cada provedor | `docs/governance/RETENCAO_POR_PROVEDOR.md` | Documentado; as lacunas e o que falta confirmar estão lá |
 | P8 | Exclusão da conta separada da eliminação do prontuário | PR #717 (desativa a conta na eliminação e na retenção) aguarda revisão independente | Coerente com a política |
+
+As escolhas de P5 e P6, de 2026-12-24, estão em `tasks/food06-cv-03-p5-p6-decisoes.md`.
 
 ## Próximo passo
 

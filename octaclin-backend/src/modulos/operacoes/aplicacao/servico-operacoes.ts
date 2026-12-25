@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { Between, EntityManager, FindOptionsWhere, In, LessThanOrEqual, MoreThanOrEqual } from 'typeorm';
+import { Between, EntityManager, FindOptionsWhere, In, IsNull, LessThanOrEqual, MoreThanOrEqual, Not } from 'typeorm';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { obterTotalFalhasAuditoria } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
@@ -9,6 +9,7 @@ import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento
 import { cifrarDetalhesSolicitacaoLgpd, lerDetalhesSolicitacaoLgpd } from '../../../infraestrutura/lgpd/detalhes-solicitacao-lgpd';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
+import { DIAS_RETENCAO_OUTBOX_FALHO, DIAS_RETENCAO_OUTBOX_PROCESSADO, TIPOS_FALHOS_SEM_PRAZO } from '../../../infraestrutura/outbox/processador-purga-outbox';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import {
   lerConsultaSemGravar,
@@ -52,7 +53,7 @@ import { TenantConfiguracaoOrm } from '../../tenancy/infraestrutura/tenant-confi
 
 const CHAVE_PLANO_SAAS = 'plano_saas';
 const CHAVE_INTERESSE_ASSINATURA = 'assinatura_interesse';
-const VERSAO_RETENCAO_DADOS = '2026-10';
+const VERSAO_RETENCAO_DADOS = '2026-12';
 const MINUTOS_OUTBOX_ATRASADO = 15;
 
 /**
@@ -432,7 +433,8 @@ export class ServicoOperacoes {
   async reprocessarOutbox(tenantId: string, eventoId: string): Promise<OutboxEventoOrm> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(OutboxEventoOrm);
-      const evento = await repositorio.findOne({ where: { id: eventoId, tenantId, status: 'falhou' } });
+      // R4-754-02: sob trava, a purga pula esta linha; se ela apagou antes, a releitura não acha nada e responde 404.
+      const evento = await repositorio.findOne({ where: { id: eventoId, tenantId, status: 'falhou' }, lock: { mode: 'pessimistic_write' } });
       if (!evento) throw new NotFoundException('Evento de outbox falho nao encontrado.');
 
       evento.status = 'pendente';
@@ -1476,11 +1478,21 @@ export class ServicoOperacoes {
         id: 'outbox_processado',
         rotulo: 'Outbox processado',
         entidade: 'outbox_eventos',
-        campoData: 'criadoEm',
-        diasRetencao: 180,
+        campoData: 'processadoEm',
+        diasRetencao: DIAS_RETENCAO_OUTBOX_PROCESSADO,
         acao: 'excluir',
         baseLegal: 'Minimizacao operacional',
-        descricao: 'Eventos de entrega ja processados podem sair da base operacional apos 180 dias.'
+        descricao: 'Eventos ja processados sao apagados todo dia, 30 dias depois do processamento. Pendentes ficam.'
+      },
+      {
+        id: 'outbox_falho',
+        rotulo: 'Outbox com falha',
+        entidade: 'outbox_eventos',
+        campoData: 'criadoEm',
+        diasRetencao: DIAS_RETENCAO_OUTBOX_FALHO,
+        acao: 'excluir',
+        baseLegal: 'Minimizacao operacional',
+        descricao: 'Eventos que falharam sao apagados todo dia, 90 dias depois de criados. Registro de auditoria e conferencia de copia de anexo que falharam ficam.'
       },
       {
         id: 'sincronizacao_mobile',
@@ -1619,9 +1631,20 @@ export class ServicoOperacoes {
     }
 
     if (politicaId === 'outbox_processado') {
-      return gerenciador
-        .getRepository(OutboxEventoOrm)
-        .count({ where: { tenantId, status: 'processado', criadoEm: LessThanOrEqual(corteEm) } });
+      // R4-752-02: mesmo critério da purga; evento antigo sem data de processamento conta pela criação.
+      const vencido = LessThanOrEqual(corteEm);
+      return gerenciador.getRepository(OutboxEventoOrm).count({
+        where: [
+          { tenantId, status: 'processado', processadoEm: vencido },
+          { tenantId, status: 'processado', processadoEm: IsNull(), criadoEm: vencido }
+        ]
+      });
+    }
+
+    if (politicaId === 'outbox_falho') {
+      return gerenciador.getRepository(OutboxEventoOrm).count({
+        where: { tenantId, status: 'falhou', tipo: Not(In(TIPOS_FALHOS_SEM_PRAZO)), criadoEm: LessThanOrEqual(corteEm) }
+      });
     }
 
     if (politicaId === 'sincronizacao_mobile') {
