@@ -226,7 +226,7 @@ export function PainelNutricional({
             {metasDesatualizadas ? (
               <p className="flex gap-2 text-xs text-texto-suave">
                 <Info aria-hidden="true" size={14} className="mt-0.5 shrink-0" />
-                <span>Metas da última versão salva. Salve o rascunho para recalcular com os parametros atuais.</span>
+                <span>Metas da última versão salva. Salve o rascunho para recalcular com os parâmetros atuais.</span>
               </p>
             ) : null}
           </div>

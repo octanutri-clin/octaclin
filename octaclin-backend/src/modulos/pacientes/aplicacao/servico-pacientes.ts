@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { criarEvolucaoNoContexto } from './criar-evolucao-no-contexto';
 import { revogarVinculosDoPaciente, revogarVinculosPorAlteracaoAcesso } from './servico-vinculos-representacao';
 import { bloquearContextoPiloto317, invalidarContextoPiloto317 } from '../../gamificacao/aplicacao/invalidar-contexto-piloto';
@@ -126,6 +127,9 @@ interface LinhaTimelinePaginada {
   metadados?: Record<string, unknown> | null;
   tituloCriptografado?: Buffer | null;
 }
+
+// Marcador que nunca confere: `ServicoSenhas.verificar` só aceita o formato `pbkdf2$iteracoes$salt$hash`.
+const SENHA_CONTA_ELIMINADA = 'conta-eliminada-lgpd';
 
 @Injectable()
 export class ServicoPacientes {
@@ -474,19 +478,14 @@ export class ServicoPacientes {
   }
 
   /**
-   * Solicitacao de eliminacao de dados (LGPD), distinta de `arquivar`:
-   * arquivar encerra o acompanhamento sem tocar retencao; isto decide se o
-   * dado pode ser eliminado agora ou precisa ficar retido pelo prazo do
-   * prontuario. Nunca e a mesma operacao que "excluir conta de acesso"
-   * (`desativarContaAcesso`) -- uma nao implica a outra.
+   * Decide se os dados da ficha podem ser eliminados ou precisam ficar
+   * guardados pelo prazo do prontuário. Nos dois casos, revoga as representações
+   * da ficha e encerra o acesso da conta Patient vinculada, quando houver.
    *
-   * Com registro assistencial dentro dos 20 anos: fica `RETENTION_HELD`,
-   * preservado, nada e apagado ou reescrito. Sem registro assistencial
-   * (ou fora do prazo de guarda): elimina de verdade agora -- sobrescreve o
-   * identificador criptografado por um marcador de eliminacao (a coluna
-   * continua NOT NULL por desenho, o conteudo original nunca mais existe),
-   * limpa contato e hashes de busca, e grava um tombstone para o restore de
-   * backup nao trazer o dado de volta.
+   * `RETENTION_HELD` preserva o conteúdo da ficha e as credenciais da conta
+   * desativada. Quando o prazo de guarda permite `DELETED`, substitui os
+   * identificadores e as credenciais da conta, limpa os campos da ficha e
+   * grava o tombstone para reaplicar a eliminação após um restore.
    */
   async solicitarEliminacaoDadosLgpd(
     tenantId: string,
@@ -497,15 +496,26 @@ export class ServicoPacientes {
       await bloquearContextoPiloto317(gerenciador, tenantId);
       const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const repositorio = gerenciador.getRepository(PacienteOrm);
-      const paciente = await repositorio.findOne({
-        where: { id: pacienteId, tenantId, ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) },
-        lock: { mode: 'pessimistic_write' }
-      });
+      const where = { id: pacienteId, tenantId, ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) };
+      // O portal trava conta → ficha. Trave apenas a conta Patient e confirme o vínculo sob lock na ficha.
+      const vinculoInicial = await repositorio.findOne({ where, select: { id: true, usuarioId: true } });
+      if (!vinculoInicial) throw new NotFoundException('Paciente nao encontrado.');
+      const conta = vinculoInicial.usuarioId
+        ? await gerenciador.getRepository(UsuarioOrm).findOne({
+          where: { id: vinculoInicial.usuarioId, tenantId, role: 'Patient' },
+          select: { id: true },
+          lock: { mode: 'for_no_key_update' }
+        })
+        : null;
+      const paciente = await repositorio.findOne({ where, lock: { mode: 'pessimistic_write' } });
       if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-      await invalidarContextoPiloto317(gerenciador, tenantId, { pacienteId });
+      if ((paciente.usuarioId ?? null) !== (vinculoInicial.usuarioId ?? null)) {
+        throw new ConflictException('O vinculo da conta mudou. Solicite a eliminacao novamente.');
+      }
       if (paciente.statusCicloVida === 'DELETED') {
         throw new ConflictException('Os dados deste paciente ja foram eliminados.');
       }
+      await invalidarContextoPiloto317(gerenciador, tenantId, { pacienteId });
 
       const agora = new Date();
       const ultimoRegistroClinico = await this.obterDataUltimoRegistroClinico(gerenciador, tenantId, pacienteId);
@@ -521,6 +531,20 @@ export class ServicoPacientes {
         paciente.retentionUntil = retentionUntil;
         paciente.legalBasis = 'cfm_guarda_prontuario';
         await repositorio.save(paciente);
+        await revogarVinculosDoPaciente(gerenciador, tenantId, pacienteId, usuario.usuarioId, 'eliminacao');
+        if (conta) {
+          // Decisão do proprietário (2026-12-17): o titular pediu para sair; a guarda é só obrigação legal. A conta
+          // fica desativada, sem apagar e-mail, e quem representa o paciente perde o acesso junto.
+          const desativada = await gerenciador.getRepository(UsuarioOrm).update(
+            { id: conta.id, tenantId, role: 'Patient' },
+            { ativo: false }
+          );
+          // R4-717-01: só encerra o acesso da conta quando a atualização confirmou uma conta Patient deste tenant.
+          // Ficha ligada por engano a conta da equipe não derruba sessões, tokens nem representações dela.
+          if (desativada.affected === 1) {
+            await this.encerrarAcessoDaConta(gerenciador, tenantId, conta.id, usuario.usuarioId, agora);
+          }
+        }
         return { status: 'RETENTION_HELD', retentionUntil, retentionReason: paciente.retentionReason };
       }
 
@@ -556,6 +580,20 @@ export class ServicoPacientes {
         [tenantId, pacienteId]
       );
       if (limpas !== 1) throw new InternalServerErrorException('Nao foi possivel concluir a eliminacao.');
+      if (conta) {
+        // Decisão do proprietário (2026-12-17): no DELETED a conta do portal é desativada e perde e-mail e senha,
+        // mesmo que represente outros pacientes. Só conta de paciente: nunca desativa conta da equipe.
+        const [, contasEliminadas] = await gerenciador.query<[unknown[], number]>(
+          `update usuarios set ativo = false, email_hash = $3, email_criptografado = $4, senha_hash = $5
+           where tenant_id = $1 and id = $2 and role = 'Patient'`,
+          [tenantId, conta.id, `eliminado:${randomUUID()}`,
+            this.criptografia.criptografar('[conta eliminada por solicitacao LGPD]'), SENHA_CONTA_ELIMINADA]
+        );
+        // R4-717-01: idem ao ramo de retenção; as representações do paciente já foram revogadas acima.
+        if (contasEliminadas === 1) {
+          await this.encerrarAcessoDaConta(gerenciador, tenantId, conta.id, usuario.usuarioId, agora);
+        }
+      }
 
       const repositorioTombstone = gerenciador.getRepository(TombstoneExclusaoLgpdOrm);
       await repositorioTombstone.save(
@@ -606,6 +644,24 @@ export class ServicoPacientes {
         { revogadoEm: agora, motivoRevogacao: 'acesso_alterado' }
       );
     });
+  }
+
+  /** Revoga as representações que a conta exerce, os refresh tokens e as sessões abertas. */
+  private async encerrarAcessoDaConta(
+    gerenciador: EntityManager,
+    tenantId: string,
+    usuarioIdConta: string,
+    atorUsuarioId: string,
+    agora: Date
+  ): Promise<void> {
+    await revogarVinculosPorAlteracaoAcesso(gerenciador, tenantId, usuarioIdConta, atorUsuarioId);
+    await gerenciador.getRepository(SessaoUsuarioOrm).update(
+      { tenantId, usuarioId: usuarioIdConta, revogadoEm: IsNull() },
+      { revogadoEm: agora, motivoRevogacao: 'acesso_alterado' }
+    );
+    await gerenciador.getRepository(RefreshTokenOrm).update(
+      { tenantId, usuarioId: usuarioIdConta, revogadoEm: IsNull() }, { revogadoEm: agora }
+    );
   }
 
   /**

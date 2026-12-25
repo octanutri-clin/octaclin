@@ -6,6 +6,7 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
+import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao, canalAutorizado, dentroHorarioPermitido } from '../../comunicacoes/dominio/preferencias-comunicacao';
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
@@ -46,23 +47,45 @@ export class ProcessadorCompartilhamentoReceitas {
   private async processar(tenantId: string, entregaId: string): Promise<void> {
     const tarefa = await this.executorTenant.executar(tenantId, async (em) => {
       const entregas = em.getRepository(EntregaCompartilhamentoReceitaOrm);
+      const shares = em.getRepository(CompartilhamentoReceitaNutricionalOrm);
+      // R4-718-01: a ficha é travada (FOR SHARE) antes de entrega e compartilhamento, na mesma ordem de `compartilhar`
+      // e da transição de ciclo de vida (ficha antes de share). Assim a ficha não entra em eliminação enquanto este
+      // worker espera o advisory lock e ativa o compartilhamento ou marca o aviso como enviado.
+      const previa = await entregas.findOne({ select: { id: true, compartilhamentoId: true }, where: { tenantId, id: entregaId } });
+      if (!previa) return undefined;
+      const sharePrevio = await shares.findOne({ select: { id: true, pacienteId: true }, where: { tenantId, id: previa.compartilhamentoId } });
+      const ficha = sharePrevio
+        ? await em.getRepository(PacienteOrm).findOne({ select: { id: true, statusCicloVida: true }, where: { tenantId, id: sharePrevio.pacienteId }, lock: { mode: 'pessimistic_read' } })
+        : null;
       const entrega = await entregas.findOne({ where: { tenantId, id: entregaId }, lock: { mode: 'pessimistic_write' } });
       if (!entrega || entrega.status !== 'pendente' || entrega.agendadoPara > new Date()) return undefined;
-      const share = await em.getRepository(CompartilhamentoReceitaNutricionalOrm).findOne({ where: { tenantId, id: entrega.compartilhamentoId }, lock: { mode: 'pessimistic_write' } });
+      const share = await shares.findOne({ where: { tenantId, id: entrega.compartilhamentoId }, lock: { mode: 'pessimistic_write' } });
       if (!share || !['agendado', 'ativo'].includes(share.status)) {
         entrega.status = 'cancelado';
         await entregas.save(entrega);
         return undefined;
       }
+      // Revalidação sob lock: a ficha travada tem de ser a do compartilhamento travado. Se divergir, nada é escrito
+      // e a entrega fica pendente para a próxima rodada, que relê na ordem certa.
+      if (entrega.compartilhamentoId !== previa.compartilhamentoId || share.pacienteId !== sharePrevio?.pacienteId) return undefined;
+      // CV-04 fatia 1: ficha em eliminação, eliminada ou ausente não recebe aviso nem tem o compartilhamento
+      // ativado, em nenhum canal. A ficha segue travada até o commit; o envio externo (push/e-mail/WhatsApp) fica
+      // fora da transação, com a janela residual aceita na CV-02a (opção C).
+      if (!fichaAceitaEscrita(ficha?.statusCicloVida)) {
+        entrega.status = 'suprimido';
+        entrega.erroCodigo = 'ficha_indisponivel';
+        await entregas.save(entrega);
+        return undefined;
+      }
       if (share.status === 'agendado') {
         await em.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`receita-share:${tenantId}:${share.pacienteId}:${share.receitaId}`]);
-        await em.getRepository(CompartilhamentoReceitaNutricionalOrm).update(
+        await shares.update(
           { tenantId, pacienteId: share.pacienteId, receitaId: share.receitaId, status: 'ativo' },
           { status: 'substituido', atualizadoEm: new Date() }
         );
         share.status = 'ativo';
         share.enviadoEm = new Date();
-        await em.getRepository(CompartilhamentoReceitaNutricionalOrm).save(share);
+        await shares.save(share);
       }
       if (entrega.canal === 'portal') {
         entrega.status = 'enviado';

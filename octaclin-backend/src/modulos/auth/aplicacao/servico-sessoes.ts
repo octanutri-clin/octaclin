@@ -3,6 +3,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, IsNull } from 'typeorm';
 import { ServicoAuditoria } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { obterSegredoAcesso } from '../infraestrutura/configuracao-jwt';
 import { RefreshTokenOrm } from '../infraestrutura/refresh-token.orm';
 import { MotivoRevogacaoSessao, SessaoUsuarioOrm } from '../infraestrutura/sessao-usuario.orm';
@@ -222,6 +223,11 @@ export class ServicoSessoes {
     const agora = new Date();
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const conta = await gerenciador.getRepository(UsuarioOrm).findOne({
+        where: { tenantId, id: usuarioId }, select: { id: true }, lock: { mode: 'pessimistic_read' }
+      });
+      if (!conta) return false;
+
       const resultado = await gerenciador.getRepository(SessaoUsuarioOrm).update(
         { tenantId, usuarioId, id: sessaoId, revogadoEm: IsNull() },
         { revogadoEm: agora, motivoRevogacao: motivo }
