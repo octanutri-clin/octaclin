@@ -54,6 +54,7 @@ const argumentosJest = [
   'src/infraestrutura/outbox/purga-outbox.integracao.spec.ts',
   'src/modulos/auth/aplicacao/servico-concessoes-permissao.integracao.spec.ts',
   'src/modulos/agenda/aplicacao/limpeza-agenda.integracao.spec.ts',
+  'src/modulos/pacientes/aplicacao/portal-ciclo-vida.postgres.integracao.spec.ts',
   'src/modulos/planos-alimentares/aplicacao/consulta-teor-catalogo.integracao.spec.ts'
 ];
 const windows = process.platform === 'win32';

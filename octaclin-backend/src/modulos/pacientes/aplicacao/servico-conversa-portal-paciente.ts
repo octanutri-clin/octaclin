@@ -7,6 +7,7 @@ import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { TenantConfiguracaoOrm } from '../../tenancy/infraestrutura/tenant-configuracao.orm';
 import { ConversaPortalPacienteOrm, MensagemPortalPacienteOrm } from '../infraestrutura/conversa-portal-paciente.orm';
 import { PacienteOrm } from '../infraestrutura/paciente.orm';
+import { exigirFichaAceitaEscrita } from './ciclo-vida-escrita-clinica';
 
 const SLA_PADRAO_HORAS = 24;
 const LIMITE_HISTORICO = 100;
@@ -75,6 +76,7 @@ export class ServicoConversaPortalPaciente {
 
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: { id: pacienteId, tenantId } });
       if (!paciente || paciente.statusCicloVida === 'DELETED') throw new ForbiddenException();
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
       const conversas = gerenciador.getRepository(ConversaPortalPacienteOrm);
       let conversa = await conversas.findOne({ where: { tenantId, pacienteId }, lock: { mode: 'pessimistic_write' } });
       const agora = new Date();
@@ -214,10 +216,19 @@ export class ServicoConversaPortalPaciente {
     bloquear = false
   ): Promise<ConversaPortalPacienteOrm> {
     const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-    const conversa = await gerenciador.getRepository(ConversaPortalPacienteOrm).findOne({
-      where: { id: conversaId, tenantId, ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {}) },
-      ...(bloquear ? { lock: { mode: 'pessimistic_write' as const } } : {})
+    const repositorio = gerenciador.getRepository(ConversaPortalPacienteOrm);
+    const where = { id: conversaId, tenantId, ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {}) };
+    // CV-02b lote 4: descobre a ficha sem travar, trava a ficha e só então a conversa (mesma ordem do envio do
+    // paciente e da eliminação, que apaga conversas). DELETED é conversa inexistente.
+    const referencia = await repositorio.findOne({ where });
+    const ficha = referencia && await gerenciador.getRepository(PacienteOrm).findOne({
+      where: { id: referencia.pacienteId, tenantId },
+      ...(bloquear ? { lock: { mode: 'pessimistic_read' as const } } : {})
     });
+    if (!ficha || ficha.statusCicloVida === 'DELETED') throw new NotFoundException('Conversa não encontrada.');
+    if (!bloquear) return referencia;
+    exigirFichaAceitaEscrita(ficha.statusCicloVida);
+    const conversa = await repositorio.findOne({ where, lock: { mode: 'pessimistic_write' } });
     if (!conversa) throw new NotFoundException('Conversa não encontrada.');
     return conversa;
   }

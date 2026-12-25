@@ -16,8 +16,8 @@ A lista da CV-02b é grande. Para manter PRs pequenas e revisáveis, ela sai em 
 | --- | --- | --- |
 | 1 (#688) | Prontuário clínico do módulo pacientes: documentos clínicos, exames, condutas, fotos e consentimento fotográfico | Mergeado |
 | 2 (#691) | Agenda sobre consultas já existentes (reagendar, cancelar, atualizar, financeiro, follow-ups). Detalhes em [`food06-cv-02b-lote2-agenda.md`](food06-cv-02b-lote2-agenda.md) | Mergeado |
-| 3 | Comunicações manuais, notificações internas, compartilhamento de receitas, dashboard clínico. Detalhes em [`food06-cv-02b-lote3-equipe.md`](food06-cv-02b-lote3-equipe.md) | Em revisão |
-| 4 | Portal legado (perfil, check-in, exportação própria) e rotas do portal sobre receitas (decisão de 2026-12-17) | Depois |
+| 3 | Comunicações manuais, notificações internas, compartilhamento de receitas, dashboard clínico. Detalhes em [`food06-cv-02b-lote3-equipe.md`](food06-cv-02b-lote3-equipe.md) | Mergeado |
+| 4 | Portal do paciente, receitas no portal, conversa, gestação, formulário público e anexos. Detalhes em [`food06-cv-02b-lote4-portal.md`](food06-cv-02b-lote4-portal.md) | Em revisão |
 
 Workers ficam na CV-04. Mobile segue NO-GO.
 
@@ -183,7 +183,7 @@ do briefing foram aceitas:
 | R4-688-17 (P2) | Exclusão idempotente e guardas de foto vinham antes da visibilidade da ficha `DELETED` | Visibilidade da ficha primeiro na exclusão, no download e no replay da confirmação | Mídia já excluída em `DELETED` (404) e em `DELETION_PENDING` (sucesso); foto de série excluída em `DELETED` (excluir, baixar e confirmar: 404 uniforme) |
 
 Limite: a disputa exclusão × confirmação tem prova unitária com barreira no storage; um caso PostgreSQL dela fica
-como backlog do lote 4 (mídia), por depender de um fake de storage na suíte de integração.
+no lote 4 (`portal-ciclo-vida.postgres.integracao.spec.ts`), com storage falso.
 
 ## Testes
 
