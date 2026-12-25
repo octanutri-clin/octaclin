@@ -226,14 +226,22 @@ export class ServicoAuth {
     // o proprio escopo de tenant, e chamar de dentro daqui aninharia dois
     // escopos RLS sobre a mesma conexao.
     const emissao = await this.executorTenant.executar(usuario.tenantId, async (gerenciador) => {
+      const conta = await gerenciador.getRepository(UsuarioOrm).findOne({
+        where: { id: usuario.id, tenantId: usuario.tenantId, ativo: true },
+        select: { id: true, tenantId: true, emailHash: true, senhaHash: true, role: true },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!conta || conta.senhaHash !== usuario.senhaHash || conta.emailHash !== usuario.emailHash || conta.role !== usuario.role) {
+        throw new UnauthorizedException('Credenciais invalidas.');
+      }
       const sessao = await this.sessoes.criar(gerenciador, {
-        tenantId: usuario.tenantId,
-        usuarioId: usuario.id,
+        tenantId: conta.tenantId,
+        usuarioId: conta.id,
         expiraEm: this.expiracaoSessao(),
         mfaVerificadoEm: mfaVerificadoEm ?? null
       });
 
-      return { tokens: await this.emitirParTokens(gerenciador, usuario, sessao), sessaoId: sessao.id };
+      return { tokens: await this.emitirParTokens(gerenciador, conta, sessao), sessaoId: sessao.id };
     });
 
     const mfaVerificado = Boolean(mfaVerificadoEm);
@@ -302,10 +310,23 @@ export class ServicoAuth {
   async renovar(dados: RenovarTokenDto): Promise<ParTokens> {
     const claims = await this.verificarToken(dados.refreshToken, TIPO_TOKEN_RENOVACAO);
     const tokenHash = this.hashToken(dados.refreshToken);
-    const agora = new Date();
 
     const desfecho = await this.executorTenant.executar<DesfechoRotacao>(claims.tenantId, async (gerenciador) => {
+      // Mesma ordem da revogação: conta → sessão → refresh. A conta inativa ainda permite detectar reuso.
+      const usuarioAtual = await gerenciador.getRepository(UsuarioOrm).findOne({
+        where: { id: claims.sub, tenantId: claims.tenantId },
+        select: { id: true, tenantId: true, role: true, emailHash: true, ativo: true },
+        lock: { mode: 'pessimistic_read' }
+      });
+      if (!usuarioAtual) return { reuso: false };
+
+      const repositorioSessoes = gerenciador.getRepository(SessaoUsuarioOrm);
+      const sessao = await repositorioSessoes.findOne({
+        where: { tenantId: claims.tenantId, usuarioId: claims.sub, id: claims.sid },
+        lock: { mode: 'pessimistic_write' }
+      });
       const repositorioTokens = gerenciador.getRepository(RefreshTokenOrm);
+      const agora = new Date();
 
       // Consumo de uso unico em uma unica escrita condicional. Duas renovacoes
       // concorrentes do mesmo token disputam a mesma linha: a segunda so volta a
@@ -326,27 +347,18 @@ export class ServicoAuth {
 
       if ((consumo.affected ?? 0) !== 1) {
         const linha = await repositorioTokens.findOne({
-          where: { tenantId: claims.tenantId, usuarioId: claims.sub, tokenHash }
+          where: { tenantId: claims.tenantId, usuarioId: claims.sub, sessaoId: claims.sid, tokenHash }
         });
 
         // Token apenas expirado nao e evidencia de roubo; consumido ou revogado e.
         return { reuso: Boolean(linha && (linha.consumidoEm || linha.revogadoEm)) };
       }
 
-      const repositorioSessoes = gerenciador.getRepository(SessaoUsuarioOrm);
-      const sessao = await repositorioSessoes.findOne({
-        where: { tenantId: claims.tenantId, usuarioId: claims.sub, id: claims.sid }
-      });
-
       if (!sessao || sessao.revogadoEm || sessao.expiraEm.getTime() <= agora.getTime()) {
         return { reuso: false };
       }
 
-      const usuarioAtual = await gerenciador.getRepository(UsuarioOrm).findOne({
-        where: { id: claims.sub, tenantId: claims.tenantId, ativo: true }
-      });
-
-      if (!usuarioAtual) return { reuso: false };
+      if (!usuarioAtual.ativo) return { reuso: false };
 
       if (exigeMfaPorPapel(usuarioAtual.role) && !sessao.mfaVerificadoEm) {
         return { reuso: false, mfaObrigatorio: true };

@@ -6,13 +6,15 @@ import {
   validarSegmentosMeta
 } from '../../../../infraestrutura/seguranca/seguranca-integracoes-externas';
 
+export function resolverPhoneNumberIdWhatsappMeta(configuracao: Record<string, unknown>): string {
+  return String(configuracao.phoneNumberId ?? process.env.META_WHATSAPP_PHONE_NUMBER_ID ?? '');
+}
+
 @Injectable()
 export class AdaptadorWhatsAppMeta implements AdaptadorNotificacao {
   async enviar(contexto: ContextoEnvioNotificacao): Promise<ResultadoEnvioNotificacao> {
     const token = String(process.env.META_WHATSAPP_TOKEN ?? contexto.canal.configuracao.token ?? '');
-    const phoneNumberId = String(
-      contexto.canal.configuracao.phoneNumberId ?? process.env.META_WHATSAPP_PHONE_NUMBER_ID ?? ''
-    );
+    const phoneNumberId = resolverPhoneNumberIdWhatsappMeta(contexto.canal.configuracao);
     const versao = String(contexto.canal.configuracao.apiVersion ?? process.env.META_WHATSAPP_API_VERSION ?? 'v21.0');
     const destino = String(contexto.payload.destino ?? '');
     const template = String(contexto.template.codigoExterno ?? contexto.template.nome);

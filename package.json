@@ -38,6 +38,7 @@
     "test:a11y:matriz": "node --test scripts/test-matriz-acessibilidade.spec.mjs",
     "test:actions-imutaveis": "node --test scripts/validar-actions-imutaveis.spec.mjs",
     "test:guardas-controladores": "node --test scripts/validar-guardas-controladores.spec.mjs",
+    "test:matriz-retencao": "node --test scripts/validar-matriz-retencao.spec.mjs",
     "test:workflows-seguros": "node --test scripts/validar-workflows-sem-injecao.spec.mjs scripts/validar-preflight-fail-closed.spec.mjs",
     "test:triagem-seguranca": "node --test scripts/validar-triagem-seguranca.spec.mjs",
     "test:inventario-security-quality": "node --test scripts/validar-inventario-security-quality.spec.mjs scripts/capturar-inventario-security-quality.spec.mjs scripts/alertar-vencimento-inventario.spec.mjs scripts/resumir-captura-inventario.spec.mjs && node scripts/validar-inventario-security-quality.mjs",
