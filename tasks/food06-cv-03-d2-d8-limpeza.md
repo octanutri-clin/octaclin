@@ -94,6 +94,10 @@ as outras rotas da ficha já devolvem.
 - `proveniencias_ia318` (origem de cada evolução escrita com a IA) **fica** com a evolução: explica como o registro
   clínico foi feito, é protegida contra alteração por gatilho e sai junto com o prontuário (P5).
 - Um pedido em andamento não regrava: o serviço só insere com a ficha ativa e travada, e depois apenas atualiza a linha.
+- A cota (gerações por 15 minutos) e a reserva (uma por vez, até 2 minutos) contam pela auditoria do pedido, gravada na
+  mesma transação e que sobrevive à eliminação. Apagar os comandos não devolve cota nem libera um segundo envio enquanto
+  o fornecedor responde (R4-755-01). Efeito aceito: eliminar a ficha logo depois de uma geração já terminada segura uma
+  nova geração do mesmo usuário por até 2 minutos.
 
 ## Limites conhecidos
 

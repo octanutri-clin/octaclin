@@ -16,7 +16,10 @@ import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensag
 import { ServicoCirculosPiloto } from '../../gamificacao/aplicacao/servico-circulos-piloto';
 import { ServicoGamificacao } from '../../gamificacao/aplicacao/servico-gamificacao';
 import { ServicoRetencaoPiloto } from '../../gamificacao/aplicacao/servico-retencao-piloto';
+import { ContextoRascunhos318 } from '../../ia/aplicacao/contexto-rascunhos318';
 import { ServicoIa } from '../../ia/aplicacao/servico-ia';
+import { ServicoRascunhosClinicosIa } from '../../ia/aplicacao/servico-rascunhos-clinicos';
+import { ConteudoRascunhos318, contextoSessao318 } from '../../ia/dominio/rascunhos-clinicos';
 import { ServicoMateriais } from '../../materiais/aplicacao/servico-materiais';
 import { ServicoOperacoes } from '../../operacoes/aplicacao/servico-operacoes';
 import { eliminarDadosForaDoProntuario } from './eliminar-dados-ficha';
@@ -257,6 +260,71 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
 
     expect((await um('select status_ciclo_vida from pacientes where id=$1', [id])).status_ciclo_vida).toBe('DELETED');
     expect([await contar('comandos_ia318', id), await contar('evolucoes_clinicas', id), await contar('proveniencias_ia318', id)]).toEqual([0, 1, 1]);
+  });
+
+  describe('R4-755-01: eliminar a ficha não devolve a cota nem a reserva da IA', () => {
+    const modelo = { id: 'sintetico', versao: 'v1', nome: 'Sintetico', padrao: true, maxOutputTokens: 512, precoEntradaMilhaoUsd: 0, precoSaidaMilhaoUsd: 0, precoEm: '2026-10-13' };
+    const resposta = { itens: [{ texto: 'Sem consulta anterior.', refs: ['F1'] }], limitacoes: [] };
+    const operacaoAntes = process.env.IA_RASCUNHOS_OPERACAO_APROVADA;
+    const provider = { gerar: jest.fn(async () => resposta) };
+    let clinica: Clinica, gerar: (paciente: string) => Promise<unknown>;
+
+    beforeEach(async () => {
+      process.env.IA_RASCUNHOS_OPERACAO_APROVADA = 'true';
+      clinica = await criarClinica();
+      const cripto = new CriptografiaDadosSensiveis();
+      const base = new ContextoRascunhos318(executor, new ConteudoRascunhos318(cripto), true, [modelo]);
+      const usuario: UsuarioAutenticado = { ...clinica.usuario, permissoes: ['ia.executar', 'pacientes.gerenciar'] };
+      const gestor: UsuarioAutenticado = { tenantId: clinica.tenantId, usuarioId: await criarConta(clinica.tenantId, 'Client'), papel: 'Client', emailHash: '', permissoes: ['cliente.configuracoes.gerenciar'] };
+      await base.configurar(gestor, { contextoSessao: contextoSessao318(gestor), habilitada: true, versaoEsperada: 0 });
+      await base.definirCredencial(usuario, { chave: 'credencial-sintetica', contextoSessao: contextoSessao318(usuario), versaoEsperada: 0 });
+      const ia = new ServicoRascunhosClinicosIa(base, provider as never, cripto);
+      gerar = (paciente) => ia.gerar(usuario, paciente, {
+        contextoSessao: contextoSessao318(usuario), chaveComando: randomUUID(), modeloId: modelo.id, selecoes: [{ tipo: 'preparacao', id: 'resumo' }]
+      }, 'pre_consulta');
+    });
+    afterAll(() => {
+      if (operacaoAntes === undefined) delete process.env.IA_RASCUNHOS_OPERACAO_APROVADA;
+      else process.env.IA_RASCUNHOS_OPERACAO_APROVADA = operacaoAntes;
+    });
+    const passar = async (minutos: number) => {
+      await owner.query('alter table user_action_logs disable trigger trg_trilha_auditoria_append_only');
+      await owner.query(`update user_action_logs set criado_em = criado_em - make_interval(mins => $2) where tenant_id=$1`, [clinica.tenantId, minutos]);
+      await owner.query('alter table user_action_logs enable always trigger trg_trilha_auditoria_append_only');
+      await owner.query(`update comandos_ia318 set criado_em = criado_em - make_interval(mins => $2) where tenant_id=$1`, [clinica.tenantId, minutos]);
+    };
+
+    it('com o fornecedor ainda respondendo, a segunda ficha espera a reserva vencer', async () => {
+      const [primeira, segunda] = [await criarPaciente(clinica), await criarPaciente(clinica)];
+      let chegou!: () => void, responder!: () => void;
+      const noFornecedor = new Promise<void>((resolver) => { chegou = resolver; });
+      provider.gerar.mockImplementationOnce(async () => { chegou(); await new Promise<void>((resolver) => { responder = resolver; }); return resposta; });
+      const emAndamento = gerar(primeira.id).then(() => 'gerou', () => 'recusou');
+      await noFornecedor;
+      // Antes da eliminação a reserva já segura: o pedido em andamento não conta como terminado.
+      await expect(gerar(segunda.id)).rejects.toThrow('Limite');
+      await eliminar(clinica, primeira.id);
+      expect(await contar('comandos_ia318', primeira.id)).toBe(0);
+
+      const chamadas = provider.gerar.mock.calls.length;
+      await expect(gerar(segunda.id)).rejects.toThrow('Limite');
+      expect(provider.gerar.mock.calls.length).toBe(chamadas);
+      responder();
+      expect(await emAndamento).toBe('recusou');
+
+      await passar(3);
+      await expect(gerar(segunda.id)).resolves.toMatchObject({ modalidade: 'pre_consulta' });
+    });
+
+    it('as gerações da ficha eliminada continuam contando na janela de 15 minutos', async () => {
+      const [primeira, segunda] = [await criarPaciente(clinica), await criarPaciente(clinica)];
+      for (let i = 0; i < 5; i += 1) await gerar(primeira.id);
+      await eliminar(clinica, primeira.id);
+      await passar(3);
+      await expect(gerar(segunda.id)).rejects.toThrow('Limite');
+      await passar(13);
+      await expect(gerar(segunda.id)).resolves.toMatchObject({ modalidade: 'pre_consulta' });
+    });
   });
 
   it('D6: a mensagem perde texto, destino e rastro do provedor e guarda data, canal, status e destino mascarado', async () => {
