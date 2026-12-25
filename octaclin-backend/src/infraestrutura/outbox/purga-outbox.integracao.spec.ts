@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
-import { DataSource } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { dispararParaRegra } from '../../modulos/automacoes/aplicacao/disparar-gatilho-automacao';
 import { ExecucaoRegraOrm } from '../../modulos/automacoes/infraestrutura/execucao-regra.orm';
@@ -52,9 +52,9 @@ suite('CV-03 D9: purga da fila de eventos em PostgreSQL descartável', () => {
   afterAll(async () => { await runtime?.destroy(); await owner?.end(); await container?.stop(); }, 30000);
   beforeEach(() => owner.query('delete from outbox_eventos'));
 
-  const evento = async (tenant: string, status: string, processadoEm: Date | null, criadoEm = ha(90)) => (await owner.query(
-    `insert into outbox_eventos(tenant_id,tipo,payload,status,processado_em,criado_em) values($1,'notificacao.enviar','{"mensagemId":"x"}',$2,$3,$4) returning id`,
-    [tenant, status, processadoEm, criadoEm])).rows[0].id as string;
+  const evento = async (tenant: string, status: string, processadoEm: Date | null, criadoEm = ha(60), tipo = 'notificacao.enviar') => (await owner.query(
+    `insert into outbox_eventos(tenant_id,tipo,payload,status,processado_em,criado_em) values($1,$5,'{"mensagemId":"x"}',$2,$3,$4) returning id`,
+    [tenant, status, processadoEm, criadoEm, tipo])).rows[0].id as string;
   const restantes = async () => (await owner.query('select id from outbox_eventos')).rows.map((l) => l.id).sort();
 
   it('apaga só o processado há 30 dias ou mais, em toda clínica, inclusive suspensa', async () => {
@@ -66,6 +66,20 @@ suite('CV-03 D9: purga da fila de eventos em PostgreSQL descartável', () => {
     const ficam = [
       await evento(ativo, 'processado', ha(30, 1)),
       await evento(ativo, 'pendente', null), await evento(ativo, 'processando', null), await evento(ativo, 'falhou', null)
+    ];
+    await new ProcessadorPurgaOutbox(runtime, executor).purgar(agora);
+    expect(await restantes()).toEqual(ficam.sort());
+  });
+
+  it('apaga o que falhou há 90 dias ou mais, menos a auditoria e a conferência de cópia de anexo', async () => {
+    await evento(ativo, 'falhou', null, ha(90));
+    await evento(suspenso, 'falhou', null, ha(200));
+    const ficam = [
+      await evento(ativo, 'falhou', null, ha(90, 1)),
+      await evento(ativo, 'falhou', null, ha(400), 'auditoria.pendente'),
+      // R4-754-01: a chave da cópia que ainda está no armazenamento só existe neste evento.
+      await evento(ativo, 'falhou', null, ha(400), 'midia.copia.conferir'),
+      await evento(ativo, 'pendente', null, ha(400)), await evento(ativo, 'processando', null, ha(400))
     ];
     await new ProcessadorPurgaOutbox(runtime, executor).purgar(agora);
     expect(await restantes()).toEqual(ficam.sort());
@@ -106,6 +120,52 @@ suite('CV-03 D9: purga da fila de eventos em PostgreSQL descartável', () => {
     await new ProcessadorPurgaOutbox(runtime, executor).purgar(agora);
     expect(await vencidos()).toBe(0);
     expect(await restantes()).toHaveLength(3);
+  });
+
+  it('a contagem de falhas vencidas do painel é a mesma da purga', async () => {
+    await evento(ativo, 'falhou', null, ha(90));
+    await evento(ativo, 'falhou', ha(1), ha(91));
+    await evento(ativo, 'falhou', null, ha(90, 1));
+    await evento(ativo, 'falhou', null, ha(120), 'auditoria.pendente');
+    await evento(ativo, 'falhou', null, ha(120), 'midia.copia.conferir');
+    const contar = (ServicoOperacoes.prototype as unknown as {
+      contarItensVencidosRetencao: (m: unknown, t: string, p: string, c: Date) => Promise<number>
+    }).contarItensVencidosRetencao;
+    const vencidos = () => executor.executar(ativo, (m) => contar(m, ativo, 'outbox_falho', ha(90)));
+    expect(await vencidos()).toBe(2);
+    await expect(new ProcessadorPurgaOutbox(runtime, executor).purgar(agora)).resolves.toMatchObject({ eventosApagados: 2, completa: true });
+    expect(await vencidos()).toBe(0);
+    expect(await restantes()).toHaveLength(3);
+  });
+
+  describe('R4-754-02: reprocessar em Operações e purgar ao mesmo tempo', () => {
+    const operacoes = () => new ServicoOperacoes(executor, {} as never, {} as never, {} as never, {} as never);
+
+    it('a purga chegou antes: o reprocesso espera, responde 404 e o evento não volta', async () => {
+      const id = await evento(ativo, 'falhou', null, ha(90));
+      await owner.query('begin');
+      await owner.query('delete from outbox_eventos where id=$1', [id]);
+      const pedido = operacoes().reprocessarOutbox(ativo, id).then(() => 'retomado', (erro: { status?: number }) => erro.status);
+      for (let bloqueados = 0; !bloqueados;) {
+        await new Promise((resolver) => setTimeout(resolver, 20));
+        bloqueados = Number((await owner.query('select count(*) from pg_stat_activity where pg_backend_pid() = any(pg_blocking_pids(pid))')).rows[0].count);
+      }
+      await owner.query('commit');
+      expect(await pedido).toBe(404);
+      expect(await restantes()).toEqual([]);
+    }, 15000);
+
+    it('o reprocesso chegou antes: a purga pula o evento, e ele fica retomado', async () => {
+      const id = await evento(ativo, 'falhou', null, ha(90));
+      const salvar = Repository.prototype.save;
+      const pausa = jest.spyOn(Repository.prototype, 'save').mockImplementationOnce(async function (this: Repository<never>, ...args: never[]) {
+        await expect(new ProcessadorPurgaOutbox(runtime, executor).purgar(agora)).resolves.toMatchObject({ eventosApagados: 0 });
+        return (salvar as (...a: never[]) => Promise<never>).apply(this, args);
+      } as never);
+      await expect(operacoes().reprocessarOutbox(ativo, id)).resolves.toMatchObject({ id, status: 'pendente' });
+      pausa.mockRestore();
+      expect((await owner.query('select id, status from outbox_eventos')).rows).toEqual([{ id, status: 'pendente' }]);
+    });
   });
 
   it('informa clínicas, falhas e linhas apagadas, e sobe o aviso quando a rodada fica incompleta', async () => {

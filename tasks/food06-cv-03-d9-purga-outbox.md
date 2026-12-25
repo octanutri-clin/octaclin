@@ -13,7 +13,12 @@ eliminação dela. A lista de retenção de Operações dizia 180 dias, mas era 
 - Uma vez por dia (06:23 no horário do servidor), `ProcessadorPurgaOutbox` apaga os eventos `processado` com 30 dias ou
   mais, em lotes de 1000 por transação.
 - Evento sem data de processamento usa a data de criação.
-- `pendente`, `processando` e `falhou` **ficam**: ainda são trabalho ou aparecem no painel para reprocessar.
+- O `falhou` sai **90 dias** depois de criado (decisão de 2026-12-24). Até lá, aparece no painel para reprocessar.
+- Auditoria que falhou (`auditoria.pendente`) **fica**: é a única cópia daquele registro, cujo prazo é o da auditoria.
+- Conferência de cópia de anexo que falhou (`midia.copia.conferir`, da #742) também **fica**: o evento é a única referência à
+  cópia que ainda está no armazenamento. Sai quando a conferência terminar, pelo prazo do `processado`.
+- Reprocessar trava o evento: a purga o pula; se ela chegou antes, a resposta é 404 e nada volta.
+- `pendente` e `processando` **ficam**: ainda são trabalho.
 - Clínica suspensa também entra. Falha em uma clínica não para as outras; a rodada seguinte retoma.
 - A rotina só roda no processo que executa os processadores, e cada lote passa pela RLS da clínica.
 - A lista de retenção de Operações passa a dizer 30 dias, contados do processamento, com o mesmo critério da limpeza
@@ -37,16 +42,19 @@ O painel de Operações passa a contar como "processados" só os últimos 30 dia
 
 ## Custo da consulta
 
-O critério usa só a data efetiva (`coalesce(processado_em, criado_em)`). Medido em tabela sintética de 300 mil eventos, 15
+O critério do `processado` usa só a data efetiva (`coalesce(processado_em, criado_em)`). Medido em tabela sintética de 300 mil eventos, 15
 mil na clínica: usa o índice existente `(tenant_id, status, criado_em)`, 12 ms por lote de 1000 e 36 ms quando nada
 venceu. Como a rotina mantém só 30 dias, não foi criado índice novo.
 
-## Limite
+## Limites
 
 Execução que ficou `pendente` por falha antiga não é mais retomada por acaso quando o gatilho se repete. Retomá-la exige
 rotina própria, que não existe hoje e não está nesta PR.
 
-Evento `falhou` não tem prazo. Ele pode citar uma ficha já eliminada até alguém reprocessar. Dar prazo a ele é decisão nova.
+Evento que falhou, foi reprocessado depois de 90 dias e falhou de novo sai na rodada seguinte.
+
+Automação cujo evento falhou e saiu aos 90 dias não executa mais, nem se o mesmo gatilho se repetir: a execução dela
+continua registrada como `pendente`.
 
 ## Validação
 
