@@ -6,6 +6,8 @@ import { UserActionLogOrm } from '../../infraestrutura/auditoria/user-action-log
 import { ServicoAuditoria } from '../../infraestrutura/auditoria/servico-auditoria';
 import { ConsentimentoLgpdOrm } from '../../infraestrutura/lgpd/consentimento-lgpd.orm';
 import { OutboxEventoOrm } from '../../infraestrutura/outbox/outbox-evento.orm';
+import { ProcessadorPurgaOutbox } from '../../infraestrutura/outbox/processador-purga-outbox';
+import { deveExecutarProcessadores } from '../../infraestrutura/processamento/papel-processo';
 import { CriptografiaDadosSensiveis } from '../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { ServicoMenorPrivilegioProviders } from '../../infraestrutura/seguranca/servico-menor-privilegio-providers';
 import { REDIS_OAUTH_STATE_GOOGLE, ServicoConexaoGoogleCalendar } from '../agenda/aplicacao/servico-conexao-google-calendar';
@@ -62,6 +64,7 @@ import { FILA_AUTOMACOES } from '../automacoes/aplicacao/servico-automacoes';
   ],
   controllers: [ControladorOperacoes],
   providers: [
+    ...(deveExecutarProcessadores() ? [ProcessadorPurgaOutbox] : []),
     ServicoOperacoes,
     ServicoRolloutOperacional,
     ServicoCicloVidaTenant,

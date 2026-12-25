@@ -157,7 +157,8 @@ function montarServico(cenario: Cenario = {}) {
         into: (entidade: unknown) => typeof builder;
         values: (valores: Record<string, unknown>) => typeof builder;
         orIgnore: () => typeof builder;
-        execute: () => Promise<{ identifiers: unknown[] }>;
+        returning: () => typeof builder;
+        execute: () => Promise<{ identifiers: unknown[]; raw: unknown[] }>;
       } = {
         insert: jest.fn(() => builder),
         into: jest.fn((entidade: unknown) => {
@@ -171,13 +172,15 @@ function montarServico(cenario: Cenario = {}) {
           return builder;
         }),
         orIgnore: jest.fn(() => builder),
+        returning: jest.fn(() => builder),
         execute: jest.fn(async () => {
           const id = String(valoresAtuais.id);
-          if (!idsInseridos.has(id)) {
+          const nova = !idsInseridos.has(id);
+          if (nova) {
             idsInseridos.add(id);
             alvo!.push({ ...valoresAtuais });
           }
-          return { identifiers: [] };
+          return { identifiers: [], raw: nova ? [{ id }] : [] };
         })
       };
       return builder;
