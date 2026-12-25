@@ -11,7 +11,7 @@ const nested = tailwindRequire('postcss-nested');
 test('Tailwind e postcss-nested usam o parser de seletores corrigido', () => {
   for (const parent of ['tailwindcss', 'postcss-nested']) {
     const dependency = createRequire(tailwindRequire.resolve(parent));
-    assert.equal(dependency('postcss-selector-parser/package.json').version, '7.1.6');
+    assert.equal(dependency('postcss-selector-parser/package.json').version, '7.1.8');
   }
 });
 

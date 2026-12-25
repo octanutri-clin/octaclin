@@ -7,7 +7,8 @@ import { ConflictException } from '@nestjs/common';
  */
 export const MENSAGEM_ESCRITA_CLINICA_BLOQUEADA = 'Ficha em processo de eliminação: novas alterações clínicas estão bloqueadas.';
 
-const ESTADOS_QUE_ACEITAM_ESCRITA_CLINICA = new Set(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD']);
+export const ESTADOS_QUE_ACEITAM_ESCRITA = ['ACTIVE', 'ARCHIVED', 'RETENTION_HELD'] as const;
+const ESTADOS_QUE_ACEITAM_ESCRITA_CLINICA = new Set<string>(ESTADOS_QUE_ACEITAM_ESCRITA);
 
 export type FinalidadeAcessoClinico = 'leitura' | 'escrita_clinica';
 

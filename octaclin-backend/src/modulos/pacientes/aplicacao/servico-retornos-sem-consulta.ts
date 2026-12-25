@@ -9,6 +9,7 @@ import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comuni
 import { EVENTO_RETORNO, impedimentoRetorno } from '../../comunicacoes/dominio/politica-retorno';
 import { TipoCanalDireto, canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao } from '../../comunicacoes/dominio/preferencias-comunicacao';
 import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
+import { fichaAceitaEscrita } from './ciclo-vida-escrita-clinica';
 import { PacienteOrm } from '../infraestrutura/paciente.orm';
 
 export interface ItemRetorno {
@@ -43,7 +44,7 @@ export class ServicoRetornosSemConsulta {
       const historico = await this.historicoConsultas(gerenciador, tenantId, pacientes.map((paciente) => paciente.id));
       return Promise.all(pacienteIds.map(async (pacienteId) => {
         const paciente = mapa.get(pacienteId);
-        if (!paciente) return { pacienteId, elegivel: false, motivo: 'paciente_indisponivel' };
+        if (!paciente || !fichaAceitaEscrita(paciente.statusCicloVida)) return { pacienteId, elegivel: false, motivo: 'paciente_indisponivel' };
         const sugestao = this.sugerirData(historico.get(pacienteId) ?? []);
         const base = { pacienteId, ...sugestao };
         if (paciente.arquivadoEm || ['inativo', 'pausado', 'encerrado', 'fechado'].includes(paciente.statusAdesao)) {
@@ -99,6 +100,10 @@ export class ServicoRetornosSemConsulta {
           chaveIdempotencia: `retorno-lote:${loteId}:${item.pacienteId}`,
           payload: { evento: EVENTO_RETORNO, origem: 'retorno_lote' }
         });
+        if (!mensagem) {
+          resultados.push({ pacienteId: item.pacienteId, status: 'ignorada', motivo: 'paciente_indisponivel' });
+          continue;
+        }
         resultados.push({ pacienteId: item.pacienteId, status: 'enfileirada' });
         try { await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id); } catch { /* outbox duravel */ }
       } catch (erro) {

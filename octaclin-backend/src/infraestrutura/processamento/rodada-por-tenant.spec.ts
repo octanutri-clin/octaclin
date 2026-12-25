@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { executarPorTenantAtivo } from './rodada-por-tenant';
+import { executarPorItem, executarPorTenantAtivo } from './rodada-por-tenant';
 
 function criarFonteDados(tenants: { id: string }[], travas: { obtida?: boolean; consultas?: unknown[][] } = {}) {
   const consultas = travas.consultas ?? [];
@@ -138,5 +138,28 @@ describe('executarPorTenantAtivo', () => {
 
     expect(jest.getTimerCount()).toBe(0);
     jest.useRealTimers();
+  });
+});
+
+describe('executarPorItem (R4-741-08)', () => {
+  it('segue depois da falha e avisa só a contagem e o tipo do erro', async () => {
+    const logger = criarLogger();
+    const visitados: string[] = [];
+    const falhas = await executarPorItem(logger, 'lote teste', ['item-a', 'item-b', 'item-c'], async (item) => {
+      if (item === 'item-b') throw Object.assign(new TypeError('valor protegido da linha'), { code: '23514' });
+      visitados.push(item);
+    });
+    expect(falhas).toBe(1);
+    expect(visitados).toEqual(['item-a', 'item-c']);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith('lote teste: 1 de 3 itens falharam nesta rodada (TypeError, SQLSTATE 23514).');
+  });
+
+  it('código que não é SQLSTATE não vai para o log, e lote sem falha não avisa', async () => {
+    const logger = criarLogger();
+    await executarPorItem(logger, 'lote teste', ['item-a'], async () => { throw { code: 'conteudo protegido' }; });
+    expect(logger.warn).toHaveBeenCalledWith('lote teste: 1 de 1 itens falharam nesta rodada (erro desconhecido).');
+    await executarPorItem(logger, 'lote teste', ['item-a'], async () => undefined);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 });

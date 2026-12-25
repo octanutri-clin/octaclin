@@ -19,6 +19,8 @@ import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-not
 import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
 import { EVENTO_RETORNO, INTERVALO_CONTATO_RETORNO_DIAS } from '../../comunicacoes/dominio/politica-retorno';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
+import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { estadoFichaAceitaEscrita, travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ExecucaoRegraOrm } from '../infraestrutura/execucao-regra.orm';
 import { RegraAutomacaoOrm } from '../infraestrutura/regra-automacao.orm';
@@ -56,7 +58,9 @@ export interface ResultadoProcessamentoRecall {
 type ResultadoEnvioRecall =
   | { status: 'enviado'; canal: TipoCanalDireto; mensagemId: string }
   | { status: 'ignorado'; motivo: string }
-  | { status: 'falhou'; erro: string };
+  | { status: 'falhou'; erro: string }
+  /** CV-04 fatia 2: ficha que nao aceita escrita. Nada foi gravado, nem a execucao da regra. */
+  | { status: 'ficha_indisponivel' };
 
 @Injectable()
 export class ServicoRecallInatividade {
@@ -170,7 +174,7 @@ export class ServicoRecallInatividade {
           else if (envio.status === 'falhou') resultado.recallsFalhados += 1;
           else resultado.pacientesIgnorados += 1;
 
-          await this.registrarExecucao(tenantId, regra, candidato, envio, configuracao);
+          if (envio.status !== 'ficha_indisponivel') await this.registrarExecucao(tenantId, regra, candidato, envio, configuracao);
         } catch (erro) {
           // Chegar aqui significa que ate o registro da execucao falhou. Se o envio tinha
           // acontecido, o paciente fica sem rastro e pode ser recontatado — por isso e error,
@@ -197,7 +201,7 @@ export class ServicoRecallInatividade {
   ) {
     // Escopo duro: a regra so alcanca pacientes do profissional dono dela.
     const pacientes = await gerenciador.getRepository(PacienteOrm).find({
-      where: { tenantId, profissionalResponsavelId: regra.profissionalId, arquivadoEm: IsNull() }
+      where: { tenantId, profissionalResponsavelId: regra.profissionalId, arquivadoEm: IsNull(), statusCicloVida: estadoFichaAceitaEscrita() }
     });
     if (!pacientes.length) return { candidatos: [], excluidos: [] };
 
@@ -317,9 +321,9 @@ export class ServicoRecallInatividade {
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
         where: { tenantId, id: candidato.pacienteId }
       });
-      return paciente ? this.preferenciasDoPaciente(paciente) : null;
+      return paciente && fichaAceitaEscrita(paciente.statusCicloVida) ? this.preferenciasDoPaciente(paciente) : null;
     });
-    if (!leitura) return { status: 'ignorado', motivo: 'paciente_ausente' };
+    if (!leitura) return { status: 'ficha_indisponivel' };
     if (leitura.ilegivel) return { status: 'ignorado', motivo: 'contato_ilegivel' };
     const preferencias = leitura.preferencias;
     if (!dentroHorarioPermitido(agora, preferencias.horarioPermitido)) {
@@ -352,6 +356,7 @@ export class ServicoRecallInatividade {
           ultimaConsultaConcluidaEm: candidato.ultimaConsultaConcluidaEm?.toISOString() ?? null
         }
       });
+      if (!mensagem) return { status: 'ficha_indisponivel' };
       mensagemId = mensagem.id;
     } catch (erro) {
       if (erro instanceof ConflictException) return { status: 'ignorado', motivo: 'condicao_alterada' };
@@ -395,10 +400,12 @@ export class ServicoRecallInatividade {
     tenantId: string,
     regra: RegraAutomacaoOrm,
     candidato: CandidatoRecall,
-    envio: ResultadoEnvioRecall,
+    envio: Exclude<ResultadoEnvioRecall, { status: 'ficha_indisponivel' }>,
     configuracao: ConfiguracaoRecallInatividade
   ) {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      // R4-741-01: a ficha pode ter entrado em eliminação depois do envio, que roda em outra transação.
+      if (!(await travarFichaEmWorker(gerenciador, tenantId, candidato.pacienteId))) return;
       const repositorio = gerenciador.getRepository(ExecucaoRegraOrm);
       await repositorio.save(
         repositorio.create({

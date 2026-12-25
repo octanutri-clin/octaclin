@@ -39,7 +39,8 @@ interface Cenario {
 }
 
 function montarServico(cenario: Cenario = {}) {
-  const pacientes = cenario.pacientes ?? [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null }];
+  const pacientes = (cenario.pacientes ?? [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null }])
+    .map((paciente) => ({ statusCicloVida: 'ACTIVE', ...paciente }) as Record<string, unknown>);
   const consultasPorPaciente = cenario.consultasPorPaciente ?? {};
   const diarioPorPaciente = cenario.diarioPorPaciente ?? {};
   const prioridadesAtuais = new Map<string, Record<string, unknown>>(
@@ -156,7 +157,8 @@ function montarServico(cenario: Cenario = {}) {
         into: (entidade: unknown) => typeof builder;
         values: (valores: Record<string, unknown>) => typeof builder;
         orIgnore: () => typeof builder;
-        execute: () => Promise<{ identifiers: unknown[] }>;
+        returning: () => typeof builder;
+        execute: () => Promise<{ identifiers: unknown[]; raw: unknown[] }>;
       } = {
         insert: jest.fn(() => builder),
         into: jest.fn((entidade: unknown) => {
@@ -170,13 +172,15 @@ function montarServico(cenario: Cenario = {}) {
           return builder;
         }),
         orIgnore: jest.fn(() => builder),
+        returning: jest.fn(() => builder),
         execute: jest.fn(async () => {
           const id = String(valoresAtuais.id);
-          if (!idsInseridos.has(id)) {
+          const nova = !idsInseridos.has(id);
+          if (nova) {
             idsInseridos.add(id);
             alvo!.push({ ...valoresAtuais });
           }
-          return { identifiers: [] };
+          return { identifiers: [], raw: nova ? [{ id }] : [] };
         })
       };
       return builder;
@@ -683,5 +687,28 @@ describe('ServicoRecalculoPrioridadeAcompanhamento - gatilho paciente.risco_alto
     expect(repositorioOutbox.save).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'pendente', erro: expect.stringContaining('fila indisponivel') })
     );
+  });
+});
+
+describe('CV-04 fatia 2: recálculo respeita o ciclo de vida da ficha', () => {
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO', undefined])('ficha %s depois da seleção: não grava prioridade, histórico nem gatilho', async (statusCicloVida) => {
+    const { servico, prioridadesSalvas, historicoSalvo, execucoesRegra } = montarServico({
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', arquivadoEm: null, statusCicloVida }]
+    });
+    await expect(servico.recalcularTenant('tenant-1', AGORA)).resolves.toMatchObject({
+      pacientesAtualizados: 0, pacientesInalterados: 0, pacientesComFalha: 0
+    });
+    expect(prioridadesSalvas).toEqual([]);
+    expect(historicoSalvo).toEqual([]);
+    expect(execucoesRegra).toEqual([]);
+  });
+
+  it('seleciona só fichas que aceitam escrita e trava cada uma em FOR SHARE antes de gravar', async () => {
+    const { servico, repositorioPacientes, prioridadesSalvas } = montarServico();
+    await servico.recalcularTenant('tenant-1', AGORA);
+    const opcoes = repositorioPacientes.find.mock.calls[0][0] as { where: { statusCicloVida: { value: string[] } } };
+    expect(opcoes.where.statusCicloVida.value).toEqual(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD']);
+    expect(repositorioPacientes.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+    expect(prioridadesSalvas).toHaveLength(1);
   });
 });

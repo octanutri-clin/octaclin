@@ -35,7 +35,9 @@ const argumentosJest = [
   '--runInBand',
   'src/infraestrutura/banco-dados/rls-isolamento-tenant.integracao.spec.ts',
   'src/modulos/gamificacao/aplicacao/piloto-gamificacao.integracao.spec.ts',
+  'src/modulos/automacoes/aplicacao/servico-lembretes-agenda.integracao.spec.ts',
   'src/modulos/comunicacoes/aplicacao/servico-comunicacoes.postgres.integracao.spec.ts',
+  'src/modulos/pacientes/aplicacao/ficha-em-worker.postgres.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/copia-pergunta.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/exportacao-respostas.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/controle-agendamentos.integracao.spec.ts',
@@ -50,6 +52,7 @@ const argumentosJest = [
   'src/infraestrutura/banco-dados/migracoes/1720000001084-ConcessoesPermissaoUsuario.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001085-DelegacoesCarteiraEVinculosRepresentacao.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001086-ContaUnicaPaciente.integracao.spec.ts',
+  'src/infraestrutura/outbox/purga-outbox.integracao.spec.ts',
   'src/modulos/auth/aplicacao/servico-concessoes-permissao.integracao.spec.ts',
   'src/modulos/pacientes/aplicacao/portal-ciclo-vida.postgres.integracao.spec.ts',
   'src/modulos/planos-alimentares/aplicacao/consulta-teor-catalogo.integracao.spec.ts'

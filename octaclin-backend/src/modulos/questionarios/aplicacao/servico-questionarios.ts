@@ -1,5 +1,5 @@
 import { revalidarAtorQuestionarios } from './acesso-questionarios';
-import { autorizarContextoAgendamento, projetarAgendamento } from './acesso-agendamento';
+import { autorizarContextoAgendamento, FichaIndisponivelNoAgendamento, projetarAgendamento } from './acesso-agendamento';
 import { AcaoAgendamento, planejarComandoAgendamento } from '../dominio/estado-agendamento';
 import { registrarAuditoriaNaTransacao } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { resumirRespostas } from './resumo-respostas';
@@ -21,6 +21,7 @@ import { ArquivoMidiaOrm } from '../../mobile/infraestrutura/arquivo-midia.orm';
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
 import { registrarEventoWebhook } from '../../integracoes/aplicacao/registrar-evento-webhook';
 import { dispararGatilhoAutomacao } from '../../automacoes/aplicacao/disparar-gatilho-automacao';
+import { pacienteComFichaAceitaEscrita } from '../../pacientes/aplicacao/ficha-em-worker';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
@@ -1562,7 +1563,8 @@ export class ServicoQuestionarios {
       if(expirados.length)await repo.save(expirados);
     });
     const candidatos=await this.executorTenant.executar(tenantId,m=>m.getRepository(AgendamentoQuestionarioOrm).find({
-      where:{tenantId,ativo:true,autorizadoPorUsuarioId:Not(IsNull()),pacienteId:Not(IsNull()),proximaExecucaoEm:LessThanOrEqual(agora)},
+      // R4-741-05: ficha bloqueada sai antes do limite, para não atrasar as elegíveis.
+      where:{tenantId,ativo:true,autorizadoPorUsuarioId:Not(IsNull()),pacienteId:pacienteComFichaAceitaEscrita(tenantId),proximaExecucaoEm:LessThanOrEqual(agora)},
       select:{id:true,questionarioId:true,pacienteId:true,autorizadoPorUsuarioId:true,revisao:true},
       order:{proximaExecucaoEm:'ASC',id:'ASC'},take:100,
     }));
@@ -1595,6 +1597,8 @@ export class ServicoQuestionarios {
           return 1;
         });
       }catch(erro){
+        // Bloqueio da ficha não é perda de autorização: a agenda fica como está.
+        if(erro instanceof FichaIndisponivelNoAgendamento)continue;
         if(erro instanceof UnauthorizedException || erro instanceof ForbiddenException || erro instanceof NotFoundException){
           // Invalidar apenas a autorização atual do candidato exato. Evita que agendas
           // bloqueadas ocupem indefinidamente o lote; uma reconfirmação concorrente vence pelo CAS.
