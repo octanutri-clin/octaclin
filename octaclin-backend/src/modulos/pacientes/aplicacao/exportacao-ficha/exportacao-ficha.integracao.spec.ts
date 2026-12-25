@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { createHash, randomUUID } from 'node:crypto';
+import { AddressInfo, connect, createServer, Socket } from 'node:net';
 import { unzipSync } from 'fflate';
 import { DataSource, DataSourceOptions } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
@@ -9,6 +10,10 @@ import { criarOpcoesTypeOrm } from '../../../../infraestrutura/banco-dados/opcoe
 import { CriptografiaDadosSensiveis } from '../../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { ServicoConcessoesPermissao } from '../../../auth/aplicacao/servico-concessoes-permissao';
 import type { UsuarioAutenticado } from '../../../auth/dominio/usuario-autenticado';
+import { ServicoLembretesAgenda } from '../../../automacoes/aplicacao/servico-lembretes-agenda';
+import { aplicarConteudoMensagem } from '../../../comunicacoes/aplicacao/cripto-conteudo-mensagem';
+import { construirAnaliseFactual } from '../../../planos-alimentares/aplicacao/construtor-analise-factual';
+import { criarSnapshotMicronutrientes } from '../../../planos-alimentares/dominio/micronutrientes';
 import { cifrarCampo } from '../../../planos-alimentares/infraestrutura/codec-conteudo-restricao';
 import { SECOES, TABELAS_FORA } from './catalogo';
 import * as leitura from './coletar-ficha';
@@ -28,7 +33,7 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
   const cifra = (v: unknown) => cripto.criptografar(typeof v === 'string' ? v : JSON.stringify(v));
   const foto = Buffer.from('foto-sintetica');
   let container: StartedTestContainer, owner: DataSource, runtime: DataSource, servico: ServicoExportacaoFicha;
-  let a: Clinica, b: Clinica;
+  let a: Clinica, b: Clinica, opcoesRuntime: DataSourceOptions;
 
   /** Só o que o teste precisa: as chaves estrangeiras que não importam aqui ficam de fora. */
   async function inserir(tabela: string, linha: Record<string, unknown>): Promise<string> {
@@ -55,7 +60,8 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
     await owner.runMigrations();
     await owner.query(`create role exportacao_ficha_runtime with login password 'exportacao_ficha_sintetica' nosuperuser nocreatedb nocreaterole nobypassrls;
       grant usage on schema public to exportacao_ficha_runtime; grant select,insert,update,delete on all tables in schema public to exportacao_ficha_runtime;`);
-    runtime = await new DataSource({ ...opcoes, username: 'exportacao_ficha_runtime', password: 'exportacao_ficha_sintetica' } as DataSourceOptions).initialize();
+    opcoesRuntime = { ...opcoes, username: 'exportacao_ficha_runtime', password: 'exportacao_ficha_sintetica' } as DataSourceOptions;
+    runtime = await new DataSource(opcoesRuntime).initialize();
     const executor = new ExecutorTenant(runtime);
     const armazenamento = { lerObjeto: jest.fn(async (_bucket: string, chave: string) => { if (chave.startsWith('sumiu')) throw new Error('sumiu'); return foto; }) };
     servico = new ServicoExportacaoFicha(executor, cripto, armazenamento as never, new ServicoAuditoria(executor), new ServicoConcessoesPermissao(executor));
@@ -171,6 +177,207 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
       expect(dados.secoes.consultas).toEqual([expect.objectContaining({ status, modalidade: 'online', inicio_em: `${dia}T13:00:00.000Z` })]);
       expect(JSON.stringify(dados)).not.toContain('sala.exemplo');
     });
+
+  describe('mensagens', () => {
+    const SALA = 'https://sala.exemplo.invalid/entrada segura?chave=1';
+    const mensagem = async (p: string, payload: Record<string, unknown>) => {
+      const linha = {} as { payload: Record<string, unknown>; conteudoCriptografado?: Buffer };
+      aplicarConteudoMensagem(linha as never, payload, cripto);
+      return inserir('mensagens_notificacao', {
+        tenant_id: a.tenantId, paciente_id: p, status: 'enviado', categoria: 'administrativo', payload: JSON.stringify(linha.payload), conteudo_criptografado: linha.conteudoCriptografado
+      });
+    };
+    /** O PDF recebe as mesmas seções que vão para `dados.json`. */
+    const saidas = async (p: string) => {
+      const pdf = jest.spyOn(montagem, 'montarPdf');
+      const { dados } = await exportar(como(a), p);
+      const doPdf = pdf.mock.lastCall?.[0] as leitura.FichaColetada;
+      pdf.mockRestore();
+      expect(JSON.parse(JSON.stringify(doPdf.secoes.mensagens))).toEqual(dados.secoes.mensagens);
+      return dados.secoes.mensagens as Array<{ conteudo?: Record<string, unknown> }>;
+    };
+    const lembrete = (tipo: 'email' | 'whatsapp', consulta: Record<string, unknown>) =>
+      (ServicoLembretesAgenda.prototype as unknown as { montarPayload(...args: unknown[]): Record<string, unknown> }).montarPayload.call(
+        Object.create(ServicoLembretesAgenda.prototype), tipo, { conteudo: { parametros: ['nomePaciente', 'linkTeleconsulta', 'textoMensagem'] } }, consulta, 'destino-sintetico');
+    const consulta = {
+      id: randomUUID(), titulo: 'Retorno', inicioEm: new Date('2026-01-10T13:00:00Z'), fimEm: new Date('2026-01-10T14:00:00Z'), timezone: 'America/Sao_Paulo',
+      modalidade: 'online', linkTeleconsulta: SALA, payload: { pacienteNome: 'Paciente Sintético' }
+    };
+
+    it.each(['email', 'whatsapp'] as const)('lembrete real de teleconsulta por %s sai sem o link da sala (R4-759-05)', async (tipo) => {
+      const p = await ficha(a), payload = lembrete(tipo, consulta);
+      expect(JSON.stringify(payload).split('sala.exemplo').length).toBeGreaterThan(3);
+      await mensagem(p, payload);
+      const [linha] = await saidas(p);
+      expect(JSON.stringify(linha)).not.toMatch(/sala\.exemplo|segura\?chave/);
+      expect(linha.conteudo).toMatchObject({ assunto: 'Lembrete de consulta - OctaClin', texto: expect.stringMatching(/agendada para 10\/01\/2026[^]*Entre por este link no horario: \[link da sala\]/) });
+    });
+
+    it('aviso antigo com link que não dá para separar sai só com data, categoria e situação (R4-759-05)', async () => {
+      const p = await ficha(a);
+      await mensagem(p, { consultaId: consulta.id, texto: `Entre por ${SALA}`, observacao: 'x' });
+      const linhas = await saidas(p);
+      expect(linhas).toEqual([expect.objectContaining({ status: 'enviado', categoria: 'administrativo' })]);
+      expect(linhas[0].conteudo).toBeUndefined();
+    });
+
+    it('link repetido no mesmo texto sai de todos os lugares, e o texto fica (R4-759-05)', async () => {
+      const p = await ficha(a);
+      await mensagem(p, { consultaId: consulta.id, linkTeleconsulta: SALA, texto: `Entre: ${SALA}\nSe cair: ${SALA}` });
+      expect((await saidas(p))[0].conteudo).toEqual({ texto: 'Entre: [link da sala]\nSe cair: [link da sala]' });
+    });
+
+    it('marcas internas do aviso não saem, e o resto do conteúdo sai (R4-759-06)', async () => {
+      const p = await ficha(a);
+      await mensagem(p, { consultaId: consulta.id, texto: 'Consulta confirmada', avisoConsulta: 'agendamento', versaoAviso: 'v'.repeat(64), revisaoTemplate: 'r'.repeat(64) });
+      // Mensagem comum: link que a clínica mandou é conteúdo dela e fica.
+      await mensagem(p, { texto: 'Leia https://material.exemplo.invalid/guia', versaoAviso: 'v'.repeat(64) });
+      await inserir('logs_diario_rapido', { tenant_id: a.tenantId, paciente_id: p, tipo: 'humor', registrado_em: new Date(), valor_criptografado: cifra({ versaoAviso: 'do paciente' }) });
+      const linhas = await saidas(p);
+      expect(linhas.map((l) => l.conteudo)).toEqual([expect.objectContaining({ texto: 'Consulta confirmada' }), { texto: 'Leia https://material.exemplo.invalid/guia' }]);
+      expect(JSON.stringify(linhas)).not.toMatch(/versaoAviso|revisaoTemplate|v{64}|r{64}/);
+      expect((await exportar(como(a), p)).dados.secoes.diario[0].valor).toEqual({ versaoAviso: 'do paciente' });
+    });
+  });
+
+  describe('análises registradas (R4-759-07)', () => {
+    const registro = async (p: string, mudar: (envelope: Record<string, any>) => void = () => undefined, versao: 1 | 2 = 2, dono = { tenantId: a.tenantId, pacienteId: p }) => {
+      const id = randomUUID(), chave = randomUUID();
+      const conteudo = JSON.stringify(construirAnaliseFactual({
+        escopo: dono, origem: { planoId: 'plano-sintetico', versaoId: 'versao-sintetica', numero: 1, status: 'publicada', registradaEm: '2026-11-03T12:00:00.000Z' },
+        ativo: true, selecionado: true, refeicoes: [{ identidadeId: 'refeicao', ativa: true, selecionada: true, itens: [{ porcaoGramas: 100, snapshot: {
+          origem: 'manual', nutrientesPor100g: { energiaKcal: 120 }, nutrientesPorcao: { energiaKcal: 120 }, micronutrientes: criarSnapshotMicronutrientes({}, 100, 100)
+        } }] }]
+      }));
+      const envelope: Record<string, any> = {
+        schemaVersao: versao, tipo: `food06-registro-protegido-v${versao}`, conteudo, ...(versao === 2 ? { confirmacaoOrigem: 'confirmacao-interna' } : {}),
+        vinculo: { id, tenantId: a.tenantId, pacienteId: p, profissionalId: a.profissionalId, usuarioId: a.usuarioId, chaveIdempotencia: chave }
+      };
+      mudar(envelope);
+      await inserir('registros_analises_factuais', {
+        id, tenant_id: a.tenantId, paciente_id: p, profissional_id: a.profissionalId, usuario_id: a.usuarioId, chave_idempotencia: chave, conteudo_criptografado: cifra(envelope)
+      });
+    };
+
+    it.each([1, 2] as const)('versão %i válida sai com o conteúdo, sem o vínculo técnico', async (versao) => {
+      const p = await ficha(a);
+      await registro(p, undefined, versao);
+      const { dados } = await exportar(como(a), p);
+      expect(dados.pendencias).toEqual([]);
+      expect(dados.secoes.analises[0].conteudo.analise.calculo.nutrientes.energiaKcal.total).toBe(120);
+      expect(JSON.stringify(dados)).not.toMatch(new RegExp(`confirmacao-interna|chaveIdempotencia|chave_idempotencia|${a.tenantId}`));
+    });
+
+    it.each<[string, (e: Record<string, any>) => void]>([
+      ['de outro paciente', (e) => { e.vinculo.pacienteId = randomUUID(); }],
+      ['de outro registro', (e) => { e.vinculo.id = randomUUID(); }],
+      ['de outra autoria', (e) => { e.vinculo.usuarioId = randomUUID(); }],
+      ['de outro pedido', (e) => { e.vinculo.chaveIdempotencia = randomUUID(); }],
+      ['de tipo desconhecido', (e) => { e.tipo = 'outro'; }],
+      ['de versão trocada', (e) => { e.schemaVersao = 1; }],
+      ['sem a confirmação', (e) => { delete e.confirmacaoOrigem; }],
+      ['de conteúdo alterado', (e) => { e.conteudo = e.conteudo.replace('"total":120', '"total":999'); }]
+    ])('envelope %s vira pendência, e o conteúdo não sai', async (_nome, mudar) => {
+      const p = await ficha(a);
+      await registro(p, mudar);
+      const { dados } = await exportar(como(a), p);
+      expect(dados.secoes.analises[0].conteudo).toBe(ILEGIVEL);
+      expect(dados.pendencias).toEqual(['Não foi possível ler um campo (conteudo) em "Análises registradas".']);
+    });
+
+    it('conteúdo de outra ficha dentro de um envelope certo também não sai', async () => {
+      const p = await ficha(a);
+      await registro(p, undefined, 2, { tenantId: a.tenantId, pacienteId: randomUUID() });
+      expect((await exportar(como(a), p)).dados.secoes.analises[0].conteudo).toBe(ILEGIVEL);
+    });
+  });
+
+  describe('banco que para de responder (R4-759-08)', () => {
+    /** Entre o driver e o banco: quando `parado`, engole o que o banco responde. O servidor não vê erro algum. */
+    const comFio = async (usar: (fio: { parado: boolean }, servicoComFio: ServicoExportacaoFicha, fonte: DataSource) => Promise<void>) => {
+      const fio = { parado: false }, abertos = new Set<Socket>();
+      const { host, port } = opcoesRuntime as { host: string; port: number };
+      const servidor = createServer((cliente) => {
+        const banco = connect(port, host);
+        for (const s of [cliente, banco]) { abertos.add(s); s.on('error', () => undefined); }
+        cliente.on('data', (d) => banco.write(d));
+        banco.on('data', (d) => { if (!fio.parado) cliente.write(d); });
+        cliente.on('close', () => banco.destroy());
+        banco.on('close', () => cliente.destroy());
+      });
+      await new Promise<void>((pronto) => servidor.listen(0, '127.0.0.1', pronto));
+      const fonte = await new DataSource({ ...opcoesRuntime, host: '127.0.0.1', port: (servidor.address() as AddressInfo).port, extra: { max: 1 } } as DataSourceOptions).initialize();
+      try {
+        const executor = new ExecutorTenant(fonte);
+        await usar(fio, new ServicoExportacaoFicha(executor, cripto, { lerObjeto: jest.fn() } as never, new ServicoAuditoria(new ExecutorTenant(runtime)), new ServicoConcessoesPermissao(executor)), fonte);
+      } finally {
+        for (const s of abertos) s.destroy();
+        await fonte.destroy().catch(() => undefined);
+        await new Promise((fim) => servidor.close(fim));
+      }
+    };
+    const depressa = <T>(promessa: Promise<T>) => Promise.race([promessa, new Promise<never>((_r, falhar) => setTimeout(() => falhar(new Error('continuou preso')), 3_000).unref())]);
+    const servir = async (s: ServicoExportacaoFicha, p: string) => { for await (const _ of await s.exportar(como(a), p, {})) { /* consome */ } };
+
+    it('quem sai na abertura da transação solta a vaga, e a conexão parada não volta para uso', async () => {
+      const p = await ficha(a);
+      await comFio(async (fio, comEle) => {
+        const pedido = new AbortController();
+        fio.parado = true;
+        const preso = comEle.exportar(como(a), p, {}, pedido.signal);
+        preso.catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 200));
+        await expect(comEle.exportar(como(a), p, {})).rejects.toThrow('Ja ha uma exportacao em andamento');
+        pedido.abort();
+        await expect(depressa(preso)).rejects.toMatchObject({ status: 503, message: 'A exportacao foi interrompida.' });
+        fio.parado = false;
+        await depressa(servir(comEle, p));
+      });
+    });
+
+    it('no meio da leitura também', async () => {
+      const p = await ficha(a);
+      await comFio(async (fio, comEle) => {
+        const pedido = new AbortController();
+        const original = leitura.coletarFicha;
+        const espiao = jest.spyOn(leitura, 'coletarFicha').mockImplementationOnce(async (...args) => { fio.parado = true; setTimeout(() => pedido.abort(), 200); return original(...args); });
+        await expect(depressa(comEle.exportar(como(a), p, {}, pedido.signal))).rejects.toMatchObject({ status: 503 });
+        espiao.mockRestore();
+        fio.parado = false;
+        await depressa(servir(comEle, p));
+        expect((await owner.query(`select count(*)::int as n from user_action_logs where recurso_id=$1 and acao='pacientes.exportacao_ficha.iniciar'`, [p]))[0].n).toBe(1);
+      });
+    });
+
+    it('sem ninguém cancelar, o prazo da leitura derruba a conexão parada', async () => {
+      const p = await ficha(a);
+      await comFio(async (fio, comEle) => {
+        const original = AbortSignal.timeout.bind(AbortSignal), prazos: number[] = [];
+        const espiao = jest.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => { prazos.push(ms); return original(200); });
+        fio.parado = true;
+        await expect(depressa(comEle.exportar(como(a), p, {}))).rejects.toMatchObject({ status: 503, message: 'Nao foi possivel gerar a exportacao.' });
+        espiao.mockRestore();
+        expect(prazos).toEqual([120_000]);
+        fio.parado = false;
+        await depressa(servir(comEle, p));
+      });
+    });
+
+    it('pedido que já terminou não usa conexão', async () => {
+      await comFio(async (_fio, _servico, fonte) => {
+        const operacao = jest.fn();
+        await expect(new ExecutorTenant(fonte).executar(a.tenantId, operacao, undefined, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+        expect(operacao).not.toHaveBeenCalled();
+        // Conexão boa volta para o conjunto depois de um uso normal com sinal.
+        const pedido = new AbortController();
+        const pid = () => new ExecutorTenant(fonte).executar(a.tenantId, async (g) => (await g.query('select pg_backend_pid() as p'))[0].p, 'REPEATABLE READ', pedido.signal);
+        const primeiro = await pid();
+        expect(await pid()).toBe(primeiro);
+        pedido.abort();
+        expect((await fonte.query('select pg_backend_pid() as p'))[0].p).toBe(primeiro);
+      });
+    });
+  });
 
   it('consulta presa no banco tem prazo: a vaga não espera para sempre (R4-759-03)', async () => {
     const p = await ficha(a);

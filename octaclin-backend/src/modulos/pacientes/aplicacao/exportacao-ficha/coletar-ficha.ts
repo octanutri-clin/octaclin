@@ -1,5 +1,7 @@
 import { EntityManager } from 'typeorm';
 import { CriptografiaDadosSensiveis } from '../../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
+import { CAMPOS_INTERNOS_MENSAGEM } from '../../../comunicacoes/dominio/revisao-mensagem';
+import { decifrarRegistroAnalise } from '../../../planos-alimentares/aplicacao/envelope-registro-analise';
 import { CampoCifrado, CAMPOS_CIFRADOS, decifrarCampo } from '../../../planos-alimentares/infraestrutura/codec-conteudo-restricao';
 import { colunasDe, FORMATOS, Formato, SECOES, TabelaExportada } from './catalogo';
 
@@ -44,7 +46,26 @@ function limpar(valor: unknown): unknown {
   return Object.fromEntries(Object.entries(valor).filter(([k]) => !k.startsWith('_') && k !== 'schemaVersao').map(([k, v]) => [k, limpar(v)]));
 }
 
-function interpretar(texto: string, formato?: Formato): unknown {
+/** Partes do aviso de consulta que se leem. O resto repete o texto no formato do canal, com o link da sala. */
+const PARTES_DO_AVISO = ['assunto', 'texto', 'nomePaciente', 'profissionalNome', 'dataConsulta', 'horaConsulta'];
+
+/**
+ * O link da sala não sai em lugar nenhum da exportação, e o aviso o repete no texto (R4-759-05). Aviso que ainda tem
+ * algum link depois disso sai sem conteúdo: ficam a data, a categoria e a situação.
+ */
+function projetarMensagem(conteudo: Linha, metadados: Linha): unknown {
+  const link = conteudo.linkTeleconsulta;
+  if (!metadados.consultaId && !link && !conteudo.avisoConsulta) {
+    return Object.fromEntries(Object.entries(conteudo).filter(([chave]) => !(CAMPOS_INTERNOS_MENSAGEM as readonly string[]).includes(chave)));
+  }
+  const aviso = Object.fromEntries(PARTES_DO_AVISO.filter((parte) => typeof conteudo[parte] === 'string').map((parte) => {
+    const valor = conteudo[parte] as string;
+    return [parte, typeof link === 'string' && link ? valor.replaceAll(link, '[link da sala]') : valor];
+  }));
+  return /https?:/i.test(JSON.stringify(aviso)) ? undefined : aviso;
+}
+
+function interpretar(texto: string, formato: Formato | undefined, linha: Linha): unknown {
   if (!formato) return texto;
   let valor: unknown;
   try { valor = JSON.parse(texto); } catch { return texto; }
@@ -52,8 +73,17 @@ function interpretar(texto: string, formato?: Formato): unknown {
   if (formato === 'estrutura') return limpar(valor);
   // Contato antigo era texto livre: só o objeto que o sistema monta é aberto.
   if (formato === 'valores') return Array.isArray(valor) ? texto : valor;
-  if (formato === 'envelope') return (valor as { dados?: unknown }).dados ?? texto;
-  return limpar(JSON.parse((valor as { conteudo: string }).conteudo));
+  if (formato === 'mensagem') return projetarMensagem(valor as Linha, (linha.payload as Linha | null) ?? {});
+  return (valor as { dados?: unknown }).dados ?? texto;
+}
+
+/** Mesma conferência da tela: envelope de outra linha, versão ou tipo não abre (R4-759-07). */
+function lerAnalise(criptografia: CriptografiaDadosSensiveis, linha: Linha, conteudoCriptografado: Buffer): unknown {
+  const { versao: { escopo: _escopo, ...versao }, ...registro } = decifrarRegistroAnalise(criptografia, {
+    id: linha.id as string, tenantId: linha.tenant_id as string, pacienteId: linha.paciente_id as string, profissionalId: linha.profissional_id as string,
+    usuarioId: linha.usuario_id as string, chaveIdempotencia: linha.chave_idempotencia as string, conteudoCriptografado
+  });
+  return limpar({ ...registro, versao });
 }
 
 export async function coletarFicha(
@@ -86,9 +116,10 @@ export async function coletarFicha(
     if (!Buffer.isBuffer(valor)) return valor;
     try {
       const campo = `${secao.tabela}.${coluna}`;
+      if (FORMATOS[campo] === 'analise') return lerAnalise(criptografia, linha, valor);
       return campo in CAMPOS_CIFRADOS
         ? limpar(decifrarCampo(criptografia, campo as CampoCifrado, valor, { tenantId, pacienteId, ...registroCifrado(secao.tabela, coluna, linha) }))
-        : interpretar(criptografia.descriptografar(valor), FORMATOS[campo]);
+        : interpretar(criptografia.descriptografar(valor), FORMATOS[campo], linha);
     } catch {
       pendencias.push(`Não foi possível ler um campo (${chaveDe(coluna).replace(/_/g, ' ')}) em "${secao.titulo}".`);
       return ILEGIVEL;
@@ -102,7 +133,7 @@ export async function coletarFicha(
     if (!maes.length) return porMae;
     // Nomes de tabela e coluna vêm só do catálogo, que é constante do código.
     const linhas = await buscar(
-      `select ${[...new Set([ligacao, ...colunas])].map((c) => (dias.has(`${secao.tabela}.${c}`) ? `${c}::text as ${c}` : c)).join(', ')} from ${secao.tabela}
+      `select ${[...new Set([ligacao, ...colunas, ...colunasDe(secao.apoio)])].map((c) => (dias.has(`${secao.tabela}.${c}`) ? `${c}::text as ${c}` : c)).join(', ')} from ${secao.tabela}
         where tenant_id = $1 and ${ligacao} = any($2::uuid[]) order by ${secao.ordem ?? 'criado_em, id'}`, [tenantId, maes]);
     for (const coluna of colunas.filter((c) => c in NOMES)) {
       const { tabela, campo } = NOMES[coluna];

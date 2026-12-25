@@ -106,6 +106,10 @@ function criarRepositorioFake(
   }
 
   function corresponde(valorItem: unknown, valorConsulta: unknown): boolean {
+    // Único Raw usado aqui: a ficha do agendamento aceita escrita. O SQL é provado em PostgreSQL.
+    if(valorConsulta && typeof valorConsulta==='object' && '_type' in valorConsulta && valorConsulta._type==='raw') {
+      return (dados.pacientes ?? []).some((p: Record<string, unknown>) => p.id===valorItem && ['ACTIVE','ARCHIVED','RETENTION_HELD'].includes(String(p.statusCicloVida ?? 'ACTIVE')));
+    }
     if(valorConsulta && typeof valorConsulta==='object' && '_type' in valorConsulta && valorConsulta._type==='not') {
       return !corresponde(valorItem,(valorConsulta as {_value?:unknown})._value);
     }
@@ -218,7 +222,8 @@ function criarServico(dados: Record<string, any>) {
         into: (entidade: unknown) => typeof builder;
         values: (valores: Record<string, unknown>) => typeof builder;
         orIgnore: () => typeof builder;
-        execute: () => Promise<{ identifiers: unknown[] }>;
+        returning: () => typeof builder;
+        execute: () => Promise<{ identifiers: unknown[]; raw: unknown[] }>;
       } = {
         insert: jest.fn(() => builder),
         into: jest.fn((entidade: unknown) => {
@@ -232,9 +237,11 @@ function criarServico(dados: Record<string, any>) {
           return builder;
         }),
         orIgnore: jest.fn(() => builder),
+        returning: jest.fn(() => builder),
         execute: jest.fn(async () => {
-          if (!alvo!.some((item) => item.id === valoresAtuais.id)) alvo!.push({ ...valoresAtuais });
-          return { identifiers: [] };
+          const nova = !alvo!.some((item) => item.id === valoresAtuais.id);
+          if (nova) alvo!.push({ ...valoresAtuais });
+          return { identifiers: [], raw: nova ? [{ id: valoresAtuais.id }] : [] };
         })
       };
       return builder;
@@ -968,7 +975,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {
@@ -1011,7 +1018,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {
@@ -1042,7 +1049,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {
@@ -1072,7 +1079,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {

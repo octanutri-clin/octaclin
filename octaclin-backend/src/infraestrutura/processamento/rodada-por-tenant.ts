@@ -75,6 +75,39 @@ export async function executarPorTenantAtivo(
 }
 
 /**
+ * R4-741-08: aplica `operacao` a cada item do lote de um tenant, um de cada vez, sem deixar o erro de um item parar os
+ * seguintes. Cada operacao abre a propria transacao, entao o rollback fica no item que falhou.
+ *
+ * O aviso leva so a contagem e o tipo do primeiro erro: a mensagem do banco pode repetir valores da linha.
+ */
+export async function executarPorItem<T>(
+  logger: Logger,
+  rotulo: string,
+  itens: readonly T[],
+  operacao: (item: T) => Promise<void>
+): Promise<number> {
+  let falhas = 0;
+  let primeiroErro = '';
+  for (const item of itens) {
+    try {
+      await operacao(item);
+    } catch (erro) {
+      falhas += 1;
+      primeiroErro ||= descreverErroSemConteudo(erro);
+    }
+  }
+  if (falhas) logger.warn(`${rotulo}: ${falhas} de ${itens.length} itens falharam nesta rodada (${primeiroErro}).`);
+  return falhas;
+}
+
+/** Classe do erro e, quando for do banco, o SQLSTATE. Nunca a mensagem. */
+function descreverErroSemConteudo(erro: unknown): string {
+  const nome = erro instanceof Error ? erro.constructor.name : 'erro desconhecido';
+  const codigo = (erro as { code?: unknown } | null)?.code;
+  return typeof codigo === 'string' && /^[0-9A-Z]{5}$/.test(codigo) ? `${nome}, SQLSTATE ${codigo}` : nome;
+}
+
+/**
  * Trava de rodada, exigida pelo aceite da Fase 201: duas instancias concorrentes
  * produzem no maximo um efeito externo por evento.
  *

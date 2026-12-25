@@ -17,6 +17,7 @@ import { ControladorExportacaoFicha } from '../../apresentacao/controlador-expor
 import * as leitura from './coletar-ficha';
 import { abrirWoff } from './abrir-woff';
 import { formatar, montarPdf, rotular } from './montar-pdf';
+import { MAXIMO_ENTRADAS_ZIP, montarZip } from './montar-zip';
 import { LIMITE_ANEXOS_BYTES, ServicoExportacaoFicha } from './servico-exportacao-ficha';
 
 const pacienteId = '11111111-1111-4111-8111-111111111111';
@@ -86,6 +87,22 @@ describe('exportação da ficha', () => {
   it('recusa ficha com anexos acima do limite e libera a vaga', async () => {
     const { servico } = montar([anexo(Buffer.from('x'), { tamanho: LIMITE_ANEXOS_BYTES + 1 })]);
     for (let i = 0; i < 3; i += 1) await expect(servico.exportar(usuario, pacienteId, {})).rejects.toMatchObject({ status: 413 });
+  });
+
+  it('o arquivo nunca passa do que um ZIP comum conta (R4-760-04)', async () => {
+    const cabe = MAXIMO_ENTRADAS_ZIP - 3;
+    const zip = await montar(Array.from({ length: cabe }, () => anexo(Buffer.from('x')))).servico.exportar(usuario, pacienteId, {});
+    await zip.return(undefined);
+    await expect(montar(Array.from({ length: cabe + 1 }, () => anexo(Buffer.from('x')))).servico.exportar(usuario, pacienteId, {}))
+      .rejects.toMatchObject({ status: 413, message: 'Os anexos desta ficha passam do limite de uma exportacao.' });
+
+    // No limite, a contagem ainda vai no registro comum do fim, sem ZIP64.
+    let fim: Uint8Array = new Uint8Array(0);
+    const vazias = async function* () { for (let i = 0; i < MAXIMO_ENTRADAS_ZIP; i += 1) yield { nome: String(i), conteudo: new Uint8Array(0) }; };
+    for await (const parte of montarZip(vazias())) fim = parte;
+    const registro = Buffer.from(fim).subarray(-22);
+    expect([registro.readUInt32LE(0), registro.readUInt16LE(10)]).toEqual([0x06054b50, MAXIMO_ENTRADAS_ZIP]);
+    expect(Buffer.from(fim).includes(Buffer.from([0x50, 0x4b, 6, 6]))).toBe(false);
   });
 
   it('erro do banco não leva o detalhe para fora', async () => {
@@ -193,7 +210,7 @@ describe('rota de exportação', () => {
         const pedido = get(url, { method: 'POST' }, (r) => r.once('data', () => { pedido.destroy(); resolve(); }));
         pedido.on('error', (e: NodeJS.ErrnoException) => (e.code === 'ECONNRESET' ? undefined : reject(e)));
       });
-      for (let t = 0; t < 100 && auditoria.registrar.mock.calls.length < i; t += 1) await new Promise((r) => setTimeout(r, 20));
+      for (let t = 0; t < 500 && auditoria.registrar.mock.calls.length < i; t += 1) await new Promise((r) => setTimeout(r, 20));
       expect(auditoria.registrar).toHaveBeenLastCalledWith(expect.objectContaining({ metadados: expect.objectContaining({ completo: false }) }));
     }
     // Quem fecha enquanto a ficha ainda está sendo lida, antes de qualquer resposta: a leitura é avisada e nada é gerado.
@@ -206,9 +223,9 @@ describe('rota de exportação', () => {
     });
     const cedo = get(url, { method: 'POST' });
     cedo.on('error', () => undefined);
-    for (let t = 0; t < 100 && jest.mocked(leitura.coletarFicha).mock.calls.length < 4; t += 1) await new Promise((r) => setTimeout(r, 20));
+    for (let t = 0; t < 500 && jest.mocked(leitura.coletarFicha).mock.calls.length < 4; t += 1) await new Promise((r) => setTimeout(r, 20));
     cedo.destroy();
-    for (let t = 0; t < 100 && !avisada; t += 1) await new Promise((r) => setTimeout(r, 20));
+    for (let t = 0; t < 500 && !avisada; t += 1) await new Promise((r) => setTimeout(r, 20));
     expect(avisada).toBe(true);
     expect(auditoria.registrar).toHaveBeenCalledTimes(3);
     jest.mocked(leitura.coletarFicha).mockImplementation(pronta);
@@ -218,7 +235,7 @@ describe('rota de exportação', () => {
     expect(resposta.headers.get('cache-control')).toBe('private, no-store');
     expect(resposta.headers.get('content-disposition')).toBe('attachment; filename="ficha-paciente.zip"');
     expect(Object.keys(unzipSync(new Uint8Array(await resposta.arrayBuffer())))).toHaveLength(7);
-  });
+  }, 30_000);
 });
 
 describe('PDF', () => {

@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException, Logger } from '@nestjs/common';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { MENSAGEM_ESCRITA_FICHA_BLOQUEADA } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
@@ -92,5 +92,42 @@ describe('ServicoFollowupsAgenda', () => {
         expect.objectContaining({ consultaId: 'consulta-a' })
       );
     });
+  });
+});
+
+describe('CV-04 fatia 2: reconciliação em lote respeita o ciclo de vida da ficha', () => {
+  function lote(statusCicloVida: string) {
+    const montado = cenario({ statusCicloVida });
+    montado.consulta.inicioEm = new Date(Date.now() + 5 * 86_400_000);
+    const query = { leftJoin: jest.fn().mockReturnThis(), where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(), take: jest.fn().mockReturnThis(), getMany: jest.fn(async () => [montado.consulta]) };
+    Object.assign(montado.repoConsulta, { createQueryBuilder: jest.fn(() => query) });
+    return { ...montado, query };
+  }
+
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO'])('ficha %s: não cria ocorrência nem altera a consulta', async (estado) => {
+    const { servico, values, repoConsulta, repoOcorrencia } = lote(estado);
+    await expect(servico.reconciliarPendentes('tenant-a')).resolves.toBe(0);
+    expect(values).not.toHaveBeenCalled();
+    expect(repoOcorrencia.update).not.toHaveBeenCalled();
+    expect(repoConsulta.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD'])('ficha %s: reconcilia com a ficha travada em FOR SHARE', async (estado) => {
+    const { servico, values, repoPaciente, query } = lote(estado);
+    await expect(servico.reconciliarPendentes('tenant-a')).resolves.toBe(1);
+    expect(values).toHaveBeenCalledTimes(1);
+    expect(repoPaciente.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+    expect(query.andWhere).toHaveBeenCalledWith(expect.stringContaining('status_ciclo_vida in'));
+  });
+
+  it('R4-741-08: consulta que falha não impede a reconciliação das seguintes', async () => {
+    const { servico, query, consulta, repoPaciente } = lote('ACTIVE');
+    query.getMany.mockResolvedValue([{ ...consulta, id: 'consulta-defeituosa' }, consulta] as never);
+    repoPaciente.findOne.mockRejectedValueOnce(new Error('falha sintética'));
+    const aviso = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    await expect(servico.reconciliarPendentes('tenant-a')).resolves.toBe(1);
+    expect(aviso).toHaveBeenCalledWith('Reconciliacao de follow-ups: 1 de 2 itens falharam nesta rodada (Error).');
+    aviso.mockRestore();
   });
 });

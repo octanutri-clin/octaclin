@@ -119,10 +119,12 @@ function criarServico(
   const paciente = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' };
   const repositorios: Record<string, any> = {
     outbox: {
-      count: jest.fn(async ({ where }: { where: { status: string } }) => {
+      count: jest.fn(async ({ where }: { where: { status: string } | unknown[] }) => {
+        if (Array.isArray(where)) return 4;
         if ('criadoEm' in where) {
           if (where.status === 'pendente') return 4;
           if (where.status === 'processando') return 0;
+          if (where.status === 'falhou' && 'tipo' in where) return 6;
           return 4;
         }
         const mapa: Record<string, number> = { pendente: 2, processando: 1, processado: 10, falhou: 3 };
@@ -1253,7 +1255,7 @@ describe('ServicoOperacoes', () => {
 
     await expect(servico.obterRetencaoDados('tenant-1')).resolves.toEqual(
       expect.objectContaining({
-        versao: '2026-10',
+        versao: '2026-12',
         politicas: expect.arrayContaining([
           expect.objectContaining({
             id: 'auditoria_operacional',
@@ -1263,7 +1265,7 @@ describe('ServicoOperacoes', () => {
           }),
           expect.objectContaining({
             id: 'outbox_processado',
-            diasRetencao: 180,
+            diasRetencao: 30,
             acao: 'excluir'
           }),
           expect.objectContaining({
@@ -1304,10 +1306,11 @@ describe('ServicoOperacoes', () => {
           })
         ]),
         resumo: expect.objectContaining({
-          totalVencidos: 39,
+          totalVencidos: 45,
           itens: expect.arrayContaining([
             expect.objectContaining({ politicaId: 'auditoria_operacional', vencidos: 7 }),
             expect.objectContaining({ politicaId: 'outbox_processado', vencidos: 4 }),
+            expect.objectContaining({ politicaId: 'outbox_falho', vencidos: 6 }),
             expect.objectContaining({ politicaId: 'sincronizacao_mobile', vencidos: 3 }),
             expect.objectContaining({ politicaId: 'mensagens_notificacao_administrativas', vencidos: 2 }),
             expect.objectContaining({ politicaId: 'mensagens_notificacao_clinicas', vencidos: 2 }),
@@ -1331,7 +1334,7 @@ describe('ServicoOperacoes', () => {
       expect.objectContaining({
         protocolo: expect.stringMatching(/^RET-/),
         status: 'programada',
-        totalItensVencidos: 39
+        totalItensVencidos: 45
       })
     );
     expect(repositorios.consentimentos.save).toHaveBeenCalledWith(
@@ -1339,11 +1342,11 @@ describe('ServicoOperacoes', () => {
         tenantId: 'tenant-1',
         usuarioId: 'usuario-admin-1',
         tipo: 'retencao_dados_programada',
-        versao: '2026-10',
+        versao: '2026-12',
         metadados: expect.objectContaining({
           origem: 'operacoes',
           acao: 'planejamento_retencao',
-          totalItensVencidos: 39,
+          totalItensVencidos: 45,
           politicas: expect.arrayContaining(['auditoria_operacional', 'outbox_processado'])
         })
       })
