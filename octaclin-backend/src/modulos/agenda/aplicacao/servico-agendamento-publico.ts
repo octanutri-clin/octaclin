@@ -506,7 +506,7 @@ export class ServicoAgendamentoPublico {
       }
 
       if (!pedidoEncerrado) {
-        await this.restaurarSolicitacaoPendenteAposClaim(tenantId, solicitacaoId, usuario, contexto.claimedAt);
+        await this.devolverSolicitacaoAposFalha(tenantId, solicitacaoId, dados.pacienteId, usuario, contexto.claimedAt);
       }
       throw erro;
     }
@@ -771,22 +771,37 @@ export class ServicoAgendamentoPublico {
     throw new BadRequestException('Solicitacao ja decidida.');
   }
 
-  private async restaurarSolicitacaoPendenteAposClaim(
+  /**
+   * A aprovação falhou: o pedido volta à fila. Se a ficha escolhida foi eliminada no meio (R4-758-03), ele ainda não
+   * aponta para ela e a eliminação não o viu: sai aqui, com o nome e o contato. O lock espera a eliminação em andamento.
+   */
+  private async devolverSolicitacaoAposFalha(
     tenantId: string,
     solicitacaoId: string,
+    pacienteId: string,
     usuario: UsuarioAutenticado,
     claimedAt: Date
   ): Promise<void> {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaSolicitacaoOrm);
+      const reivindicada = {
+        id: solicitacaoId,
+        tenantId,
+        status: 'processando' as const,
+        decididaPorUsuarioId: usuario.usuarioId,
+        decididaEm: claimedAt
+      };
+      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+        where: { id: pacienteId, tenantId },
+        select: { id: true, statusCicloVida: true },
+        lock: { mode: 'pessimistic_write' }
+      });
+      if (ficha?.statusCicloVida === 'DELETED') {
+        await repositorio.delete(reivindicada);
+        return;
+      }
       await repositorio.update(
-        {
-          id: solicitacaoId,
-          tenantId,
-          status: 'processando',
-          decididaPorUsuarioId: usuario.usuarioId,
-          decididaEm: claimedAt
-        },
+        reivindicada,
         {
           status: 'pendente',
           decididaEm: null,
