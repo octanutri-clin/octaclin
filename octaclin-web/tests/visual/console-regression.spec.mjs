@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { detalheGestacao, episodioId } from './fixtures-gestacoes.mjs';
+import { ZIP_SINTETICO } from './zip-sintetico.mjs';
 import { expect, test } from '@playwright/test';
 
 const credenciais = {
@@ -2879,7 +2880,7 @@ test.describe('prontuario do paciente', () => {
   test('exporta a ficha completa pelo prontuário depois de confirmar a senha', async ({ page }) => {
     await prepararProntuarioMockado(page);
     await page.route('**/api/auth/reautenticar', (route) => route.fulfill({ json: { confirmado: true, expiraEmSegundos: 300 } }));
-    await page.route('**/api/pacientes/paciente-1/exportacao', (route) => route.fulfill({ status: 200, contentType: 'application/zip', body: Buffer.from('PK-sintetico') }));
+    await page.route('**/api/pacientes/paciente-1/exportacao', (route) => route.fulfill({ status: 200, contentType: 'application/zip', body: ZIP_SINTETICO }));
     await page.goto('/pacientes/paciente-1');
     await page.getByRole('navigation', { name: 'Ações rápidas do paciente' }).getByRole('button', { name: 'Exportar ficha' }).click();
     const dialogo = page.getByRole('dialog', { name: 'Exportar ficha completa' });

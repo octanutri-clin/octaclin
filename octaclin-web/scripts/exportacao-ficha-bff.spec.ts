@@ -96,6 +96,8 @@ test('erro do backend vira mensagem própria, sem repassar o texto recebido', as
       const { mensagem } = await resposta.json() as { mensagem: string };
       assert.match(mensagem, texto);
       assert.doesNotMatch(mensagem, /SQL/);
+      // O 503 não diz o motivo: ele também vem de falha do banco (R4-760-02).
+      assert.doesNotMatch(mensagem, /outra ficha|iniciando/);
     });
   }
   await comBackend(() => zip('{}', 'application/json'), async () => assert.equal((await exportar()).status, 502));

@@ -5,7 +5,7 @@ import { origemMutacaoPermitida } from '@/lib/server/seguranca-bff';
 const PRIVADOS = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GERAL = 'Não foi possível exportar a ficha. Nada foi baixado. Tente novamente.';
-// O texto do backend não é repassado. O 503 cobre os dois motivos porque o BFF não consegue separá-los.
+// O texto do backend não é repassado. O 503 vem de vaga ocupada, sistema iniciando ou falha do banco, e o BFF não os separa.
 const MENSAGENS: Record<number, string> = {
   400: GERAL,
   401: 'Sua sessão terminou. Entre novamente para exportar a ficha.',
@@ -13,7 +13,7 @@ const MENSAGENS: Record<number, string> = {
   404: 'Esta ficha não foi encontrada na sua lista de pacientes.',
   413: 'Os anexos desta ficha passam do limite de uma exportação. Fale com o suporte.',
   429: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.',
-  503: 'O sistema está iniciando ou preparando outra ficha. Tente de novo em alguns minutos.'
+  503: 'A exportação está indisponível no momento. Tente de novo em alguns minutos.'
 };
 const falhar = (status: number) => NextResponse.json({ mensagem: MENSAGENS[status] ?? GERAL }, { status: MENSAGENS[status] ? status : 502, headers: PRIVADOS });
 

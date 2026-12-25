@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { ZIP_SINTETICO } from './zip-sintetico.mjs';
 
 const webUrl = process.env.E2E_WEB_URL ?? 'http://localhost:3000';
 const PERMISSOES = ['console.acessar', 'pacientes.listar', 'pacientes.ler', 'pacientes.gerenciar', 'profissionais.ler'];
@@ -35,7 +36,7 @@ test.describe('CV-03 - exportar a ficha completa', () => {
     const espera = new Promise((resolver) => { liberar = resolver; });
     await page.route('**/api/pacientes/paciente-9/exportacao', async (r) => {
       await espera;
-      await r.fulfill({ status: 200, contentType: 'application/zip', body: Buffer.from('PK-sintetico') });
+      await r.fulfill({ status: 200, contentType: 'application/zip', body: ZIP_SINTETICO });
     });
     await abrirLixeira(page);
     await page.getByRole('button', { name: 'Exportar ficha de Ana Sintética' }).click();
@@ -72,7 +73,7 @@ test.describe('CV-03 - exportar a ficha completa', () => {
     await preparar(page);
     let confirma = false; let pedidos = 0;
     await page.route('**/api/auth/reautenticar', (r) => r.fulfill(confirma ? json({ confirmado: true, expiraEmSegundos: 300 }) : json({ mensagem: 'Senha incorreta.' }, 401)));
-    await page.route('**/api/pacientes/paciente-9/exportacao', (r) => { pedidos += 1; return r.fulfill(json({ mensagem: 'O sistema está iniciando ou preparando outra ficha. Tente de novo em alguns minutos.' }, 503)); });
+    await page.route('**/api/pacientes/paciente-9/exportacao', (r) => { pedidos += 1; return r.fulfill(json({ mensagem: 'A exportação está indisponível no momento. Tente de novo em alguns minutos.' }, 503)); });
     await abrirLixeira(page);
     await page.getByRole('button', { name: 'Exportar ficha de Ana Sintética' }).click();
     await dialogo(page).getByLabel('Confirme sua senha').fill('senha-sintetica');
@@ -81,10 +82,31 @@ test.describe('CV-03 - exportar a ficha completa', () => {
     expect(pedidos).toBe(0);
     confirma = true;
     await dialogo(page).getByRole('button', { name: 'Exportar ficha' }).click();
-    await expect(dialogo(page).getByRole('alert')).toContainText('preparando outra ficha');
+    await expect(dialogo(page).getByRole('alert')).toContainText('indisponível no momento');
     expect(pedidos).toBe(1);
     await expect(dialogo(page).getByRole('button', { name: 'Exportar ficha' })).toBeEnabled();
   });
+
+  // R4-760-01: resposta 200 que termina normalmente, mas com o arquivo cortado ou que não é ZIP.
+  for (const [caso, corpo] of [
+    ['cortado', ZIP_SINTETICO.subarray(0, -30)], ['sem os últimos bytes', ZIP_SINTETICO.subarray(0, -1)], ['vazio', Buffer.alloc(0)], ['que não é ZIP', Buffer.from('PK-sintetico')]
+  ]) {
+    test(`arquivo ${caso} não é salvo nem anunciado como baixado`, async ({ page }) => {
+      await preparar(page);
+      let baixou = false;
+      page.on('download', () => { baixou = true; });
+      await page.route('**/api/auth/reautenticar', (r) => r.fulfill(json({ confirmado: true, expiraEmSegundos: 300 })));
+      await page.route('**/api/pacientes/paciente-9/exportacao', (r) => r.fulfill({ status: 200, contentType: 'application/zip', body: corpo }));
+      await abrirLixeira(page);
+      await page.getByRole('button', { name: 'Exportar ficha de Ana Sintética' }).click();
+      await dialogo(page).getByLabel('Confirme sua senha').fill('senha-sintetica');
+      await dialogo(page).getByRole('button', { name: 'Exportar ficha' }).click();
+      await expect(dialogo(page).getByRole('alert')).toContainText('nada foi salvo');
+      await expect(dialogo(page).getByRole('button', { name: 'Exportar ficha' })).toBeEnabled();
+      await expect(page.getByText('foi baixada')).toHaveCount(0);
+      expect(baixou).toBe(false);
+    });
+  }
 
   test('cancelar durante a espera interrompe o pedido e não baixa nada', async ({ page }) => {
     await preparar(page);

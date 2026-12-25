@@ -2,12 +2,14 @@
 
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { reautenticar } from '@/lib/auth-api';
+import { zipCompleto } from '@/lib/zip-completo';
 import { CampoSenha } from '@/components/auth/campo-senha';
 import { Botao } from '@/components/ui/botao';
 import { Rotulo } from '@/components/ui/campo';
 import { Modal } from '@/components/ui/modal';
 
 const ERRO = 'Não foi possível exportar a ficha. Nada foi baixado. Tente novamente.';
+const INTERROMPIDO = 'O download foi interrompido e nada foi salvo. Tente novamente.';
 
 interface Props {
   paciente: { id: string; nome: string } | null;
@@ -26,8 +28,9 @@ async function baixar(pacienteId: string, signal: AbortSignal) {
     const corpo = (await resposta.json().catch(() => null)) as { mensagem?: unknown } | null;
     throw new Error(typeof corpo?.mensagem === 'string' ? corpo.mensagem : ERRO);
   }
-  // Se a conexão cair no meio, `blob()` falha: o navegador nunca salva um arquivo cortado.
-  const arquivo = await resposta.blob().catch(() => { throw new Error('O download foi interrompido e nada foi salvo. Tente novamente.'); });
+  // Conexão que cai no meio faz `blob()` falhar; corte que chega como fim normal só aparece conferindo o próprio ZIP.
+  const arquivo = await resposta.blob().catch(() => { throw new Error(INTERROMPIDO); });
+  if (!(await zipCompleto(arquivo))) throw new Error(INTERROMPIDO);
   signal.throwIfAborted();
   const url = URL.createObjectURL(arquivo);
   const link = document.createElement('a');

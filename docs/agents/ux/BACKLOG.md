@@ -259,4 +259,5 @@ Botão no prontuário e na lista de arquivados, com senha e download do ZIP. Sem
 NUX-03, NUX-04, PUX-01, PUX-02 e NUX-B-01 (P1, nome cortado no celular). BACKLOG: distinguir arquivos de duas exportações sem expor o nome do paciente (NUX-05), orientar
 a clínica a entregar só o PDF quando preferir (PUX-03) e anunciar ao leitor de tela o aviso verde de sucesso do prontuário e da
 lista de pacientes. Simulações sequenciais pelo agente principal, não independentes.
-[A e B](reports/FOOD06-CV03-EXPORTAR-FICHA-AB-2026-12-24/consolidado.md).
+C (2026-12-25): sem P0/P1 aberto; aplicados NUX-C-01 (arquivo cortado não é salvo), NUX-C-02 e PUX-C-01.
+[A e B](reports/FOOD06-CV03-EXPORTAR-FICHA-AB-2026-12-24/consolidado.md), [C](reports/FOOD06-CV03-EXPORTAR-FICHA-C-2026-12-25/consolidado.md).

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { get } from 'node:http';
 import { ExecutionContext, INestApplication, Logger } from '@nestjs/common';
@@ -105,6 +106,67 @@ describe('exportação da ficha', () => {
   });
 });
 
+describe('exportação interrompida (R4-759-03)', () => {
+  afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); });
+  /** Armazenamento que nunca responde: só o cancelamento encerra a leitura. */
+  const parado = () => jest.fn((_b: string, _c: string, sinal: AbortSignal) => new Promise<Buffer>((_r, rejeitar) => {
+    if (sinal.aborted) rejeitar(sinal.reason as Error);
+    sinal.addEventListener('abort', () => rejeitar(sinal.reason as Error), { once: true });
+  }));
+
+  it('quem sai enquanto o anexo carrega devolve a vaga, sem ler o próximo e com trilha incompleta', async () => {
+    const lerObjeto = parado();
+    const { servico, auditoria } = montar([anexo(Buffer.from('x')), anexo(Buffer.from('y'))], lerObjeto);
+    const pedido = new AbortController();
+    const zip = await servico.exportar(usuario, pacienteId, {}, pedido.signal);
+    const lendo = zip.next();
+    await new Promise((r) => setImmediate(r));
+    expect(lerObjeto).toHaveBeenCalledTimes(1);
+    pedido.abort();
+    await expect(lendo).rejects.toMatchObject({ name: 'AbortError' });
+    expect(lerObjeto).toHaveBeenCalledTimes(1);
+    expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ metadados: expect.objectContaining({ completo: false }) }));
+    await (await servico.exportar(usuario, pacienteId, {}, new AbortController().signal)).return(undefined);
+  });
+
+  it('anexo que não responde no prazo dele vira aviso, e o resto sai', async () => {
+    const { servico } = montar([anexo(Buffer.from('x'))], parado());
+    jest.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(new Error('prazo')));
+    const arquivos = await juntar(await servico.exportar(usuario, pacienteId, {}, new AbortController().signal));
+    expect(texto(arquivos['LEIA-ME.txt'])).toContain('O anexo 1 (foto, 2026-03-01) não pôde ser lido');
+  });
+
+  it('quem sai durante a leitura da ficha encerra ali: nada é gerado, e o log não chama de falha', async () => {
+    const { servico, auditoria } = montar();
+    const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const pedido = new AbortController();
+    const pronta = jest.mocked(leitura.coletarFicha).getMockImplementation()!;
+    jest.mocked(leitura.coletarFicha).mockImplementationOnce(async (...a) => { pedido.abort(); return pronta(...a); });
+    await expect(servico.exportar(usuario, pacienteId, {}, pedido.signal)).rejects.toMatchObject({ status: 503 });
+    expect(auditoria.registrar).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+    await juntar(await servico.exportar(usuario, pacienteId, {}, new AbortController().signal));
+  });
+
+  it('a leitura da ficha para entre uma consulta e outra', async () => {
+    const pedido = new AbortController();
+    const query = jest.fn(async () => { if (query.mock.calls.length === 2) pedido.abort(); return []; });
+    await expect(leitura.coletarFicha({ query } as never, {} as never, 't', pacienteId, true, pedido.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
+  it('o prazo conta desde o pedido, e não só do primeiro byte', async () => {
+    jest.useFakeTimers();
+    let sinal: AbortSignal | undefined;
+    const servico = { exportar: jest.fn((_u: unknown, _p: unknown, _o: unknown, s: AbortSignal) => { sinal = s; return new Promise(() => undefined); }) };
+    void new ControladorExportacaoFicha(servico as never).exportar(usuario, { headers: {} } as never, new EventEmitter() as never, pacienteId);
+    jest.advanceTimersByTime(30 * 60_000 - 1);
+    expect(sinal?.aborted).toBe(false);
+    jest.advanceTimersByTime(1);
+    expect(sinal?.aborted).toBe(true);
+  });
+});
+
 describe('rota de exportação', () => {
   let app: INestApplication;
   afterEach(async () => { jest.restoreAllMocks(); await app?.close(); });
@@ -134,18 +196,21 @@ describe('rota de exportação', () => {
       for (let t = 0; t < 100 && auditoria.registrar.mock.calls.length < i; t += 1) await new Promise((r) => setTimeout(r, 20));
       expect(auditoria.registrar).toHaveBeenLastCalledWith(expect.objectContaining({ metadados: expect.objectContaining({ completo: false }) }));
     }
-    // Quem fecha enquanto a ficha ainda está sendo lida, antes de qualquer resposta.
+    // Quem fecha enquanto a ficha ainda está sendo lida, antes de qualquer resposta: a leitura é avisada e nada é gerado.
     const pronta = jest.mocked(leitura.coletarFicha).getMockImplementation()!;
-    let liberar: () => void = () => undefined;
-    jest.mocked(leitura.coletarFicha).mockImplementation(async (...a) => { await new Promise<void>((r) => { liberar = r; }); return pronta(...a); });
+    let avisada = false;
+    jest.mocked(leitura.coletarFicha).mockImplementation(async (...a) => {
+      await new Promise<void>((r) => a[5]!.addEventListener('abort', () => r(), { once: true }));
+      avisada = true;
+      return pronta(...a);
+    });
     const cedo = get(url, { method: 'POST' });
     cedo.on('error', () => undefined);
     for (let t = 0; t < 100 && jest.mocked(leitura.coletarFicha).mock.calls.length < 4; t += 1) await new Promise((r) => setTimeout(r, 20));
     cedo.destroy();
-    await new Promise((r) => setTimeout(r, 100));
-    liberar();
-    for (let t = 0; t < 100 && auditoria.registrar.mock.calls.length < 4; t += 1) await new Promise((r) => setTimeout(r, 20));
-    expect(auditoria.registrar).toHaveBeenCalledTimes(4);
+    for (let t = 0; t < 100 && !avisada; t += 1) await new Promise((r) => setTimeout(r, 20));
+    expect(avisada).toBe(true);
+    expect(auditoria.registrar).toHaveBeenCalledTimes(3);
     jest.mocked(leitura.coletarFicha).mockImplementation(pronta);
 
     const resposta = await fetch(url, { method: 'POST' });

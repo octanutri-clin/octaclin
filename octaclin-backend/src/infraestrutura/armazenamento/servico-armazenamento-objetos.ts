@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { addAbortSignal, Readable } from 'node:stream';
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -121,10 +122,11 @@ export class ServicoArmazenamentoObjetos {
     }), { expiresIn: EXPIRACAO_URL_SEGUNDOS });
   }
 
-  /** Lê um objeto inteiro para a memória, com o mesmo teto do envio. */
-  async lerObjeto(bucket: string, chaveObjeto: string): Promise<Buffer> {
+  /** Lê um objeto inteiro para a memória, com o mesmo teto do envio. `sinal` encerra o pedido e o corpo no meio. */
+  async lerObjeto(bucket: string, chaveObjeto: string, sinal?: AbortSignal): Promise<Buffer> {
     const { cliente } = this.obterConfiguracao();
-    const resposta = await cliente.send(new GetObjectCommand({ Bucket: bucket, Key: chaveObjeto }));
+    const resposta = await cliente.send(new GetObjectCommand({ Bucket: bucket, Key: chaveObjeto }), { abortSignal: sinal });
+    if (sinal && resposta.Body instanceof Readable) addAbortSignal(sinal, resposta.Body);
     if (!resposta.Body || (resposta.ContentLength ?? 0) > LIMITE_ARQUIVO_BYTES) throw new Error('Objeto ausente ou acima do limite.');
     return Buffer.from(await resposta.Body.transformToByteArray());
   }

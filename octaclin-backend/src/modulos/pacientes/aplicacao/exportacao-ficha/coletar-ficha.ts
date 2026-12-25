@@ -1,7 +1,7 @@
 import { EntityManager } from 'typeorm';
 import { CriptografiaDadosSensiveis } from '../../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { CampoCifrado, CAMPOS_CIFRADOS, decifrarCampo } from '../../../planos-alimentares/infraestrutura/codec-conteudo-restricao';
-import { colunasDe, SECOES, TabelaExportada } from './catalogo';
+import { colunasDe, FORMATOS, Formato, SECOES, TabelaExportada } from './catalogo';
 
 type Linha = Record<string, unknown>;
 export type Registro = Record<string, unknown>;
@@ -37,28 +37,31 @@ function registroCifrado(tabela: string, coluna: string, linha: Linha): { regist
   return { registroId: linha.id as string, revisao: fixa ?? Number(linha.revisao) };
 }
 
-/** Tira o que é controle do formato gravado: chaves com `_` e a versão do esquema. */
+/** Tira o que é controle do formato gravado: chaves com `_` e a versão do esquema. Só para estrutura declarada. */
 function limpar(valor: unknown): unknown {
   if (Array.isArray(valor)) return valor.map(limpar);
   if (!valor || typeof valor !== 'object' || valor instanceof Date) return valor;
   return Object.fromEntries(Object.entries(valor).filter(([k]) => !k.startsWith('_') && k !== 'schemaVersao').map(([k, v]) => [k, limpar(v)]));
 }
 
-function interpretar(texto: string): unknown {
-  if (!/^\s*[[{"]/.test(texto)) return texto;
-  try {
-    const valor = JSON.parse(texto) as unknown;
-    // Conteúdo do piloto de comunidade: `{ escopo, dados }`.
-    if (valor && typeof valor === 'object' && Object.keys(valor).sort().join() === 'dados,escopo') return limpar((valor as { dados: unknown }).dados);
-    return limpar(valor);
-  } catch { return texto; }
+function interpretar(texto: string, formato?: Formato): unknown {
+  if (!formato) return texto;
+  let valor: unknown;
+  try { valor = JSON.parse(texto); } catch { return texto; }
+  if (!valor || typeof valor !== 'object') return texto;
+  if (formato === 'estrutura') return limpar(valor);
+  // Contato antigo era texto livre: só o objeto que o sistema monta é aberto.
+  if (formato === 'valores') return Array.isArray(valor) ? texto : valor;
+  if (formato === 'envelope') return (valor as { dados?: unknown }).dados ?? texto;
+  return limpar(JSON.parse((valor as { conteudo: string }).conteudo));
 }
 
 export async function coletarFicha(
-  gerenciador: EntityManager, criptografia: CriptografiaDadosSensiveis, tenantId: string, pacienteId: string, comRestricoes: boolean
+  gerenciador: EntityManager, criptografia: CriptografiaDadosSensiveis, tenantId: string, pacienteId: string, comRestricoes: boolean, sinal?: AbortSignal
 ): Promise<FichaColetada> {
   const pendencias: string[] = [];
-  const buscar = (sql: string, parametros: unknown[]) => gerenciador.query(sql, parametros) as Promise<Linha[]>;
+  // Quem pediu já saiu: para na próxima consulta, em vez de ler a ficha toda com a vaga presa.
+  const buscar = async (sql: string, parametros: unknown[]) => { sinal?.throwIfAborted(); return gerenciador.query(sql, parametros) as Promise<Linha[]>; };
 
   // Coluna `date` chegaria como meia-noite UTC e viraria o dia anterior no fuso da clínica: sai como texto.
   const dias = new Set((await buscar(
@@ -80,12 +83,12 @@ export async function coletarFicha(
     const valor = linha[coluna];
     if (valor === null || valor === undefined) return undefined;
     if (ehPessoa(coluna)) return nomes.get(valor as string) ?? 'Equipe da clínica';
-    if (!Buffer.isBuffer(valor)) return limpar(valor);
+    if (!Buffer.isBuffer(valor)) return valor;
     try {
       const campo = `${secao.tabela}.${coluna}`;
       return campo in CAMPOS_CIFRADOS
         ? limpar(decifrarCampo(criptografia, campo as CampoCifrado, valor, { tenantId, pacienteId, ...registroCifrado(secao.tabela, coluna, linha) }))
-        : interpretar(criptografia.descriptografar(valor));
+        : interpretar(criptografia.descriptografar(valor), FORMATOS[campo]);
     } catch {
       pendencias.push(`Não foi possível ler um campo (${chaveDe(coluna).replace(/_/g, ' ')}) em "${secao.titulo}".`);
       return ILEGIVEL;

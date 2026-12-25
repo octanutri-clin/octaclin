@@ -11,7 +11,9 @@ import { ServicoConcessoesPermissao } from '../../../auth/aplicacao/servico-conc
 import type { UsuarioAutenticado } from '../../../auth/dominio/usuario-autenticado';
 import { cifrarCampo } from '../../../planos-alimentares/infraestrutura/codec-conteudo-restricao';
 import { SECOES, TABELAS_FORA } from './catalogo';
+import * as leitura from './coletar-ficha';
 import { coletarFicha, ILEGIVEL } from './coletar-ficha';
+import * as montagem from './montar-pdf';
 import { ServicoExportacaoFicha } from './servico-exportacao-ficha';
 
 const suite = process.env.RLS_TESTCONTAINERS === 'true' ? describe : describe.skip;
@@ -130,6 +132,58 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
     const trilha = await owner.query('select acao, metadados from user_action_logs where recurso_id=$1 order by criado_em', [p]);
     expect(trilha.map((t: { acao: string }) => t.acao)).toEqual(['pacientes.exportacao_ficha.iniciar', 'pacientes.exportacao_ficha.concluir']);
     expect(trilha[1].metadados).toMatchObject({ completo: true, totalAnexos: 1, totalAnexosFaltantes: 1, totalPendencias: 2 });
+  });
+
+  it('texto livre que parece JSON sai igual ao que foi escrito (R4-759-02)', async () => {
+    const p = await ficha(a, { contato_criptografado: cifra('["ramal", 12]') });
+    const doPaciente = { tenant_id: a.tenantId, paciente_id: p };
+    const textos = ['{ "_dor": 7, "schemaVersao": 2,  "relato": "piora" }', '{"escopo":"joelho","dados":"visível"}', '"entre aspas"', '[{"_nota":1}]'];
+    for (const [i, texto] of textos.entries()) {
+      await inserir('evolucoes_clinicas', { ...doPaciente, autor_usuario_id: a.usuarioId, criado_em: new Date(Date.UTC(2026, 0, i + 1)), conteudo_criptografado: cifra(texto) });
+    }
+    // Estrutura gravada pelo sistema com valores de quem preencheu: só os controles do sistema saem.
+    await inserir('logs_diario_rapido', { ...doPaciente, tipo: 'humor', registrado_em: new Date(), valor_criptografado: cifra({ _campo: 'do paciente', observacoes: '{"_x":1}' }) });
+    await inserir('posts_comunidade', { ...doPaciente, circulo_id: randomUUID(), autor_usuario_id: a.usuarioId, conteudo: '', conteudo_criptografado: cifra({ escopo: 'interno', dados: '{"escopo":"meu","dados":"texto"}' }) });
+    const { dados } = await exportar(como(a), p);
+    expect(dados.secoes.evolucoes.map((e: { conteudo: string }) => e.conteudo)).toEqual(textos);
+    expect(dados.secoes.cadastro[0].contato).toBe('["ramal", 12]');
+    expect(dados.secoes.diario[0].valor).toEqual({ _campo: 'do paciente', observacoes: '{"_x":1}' });
+    expect(dados.secoes.publicacoes[0].conteudo).toBe('{"escopo":"meu","dados":"texto"}');
+  });
+
+  it('gestação sai sem a impressão digital do pedido, no PDF e nos dados (R4-759-01)', async () => {
+    const p = await ficha(a);
+    await inserir('gestacoes_pacientes', { tenant_id: a.tenantId, paciente_id: p, status: 'ativa', autor_usuario_id: a.usuarioId, chave_criacao: randomUUID(), criacao_criptografada: cifra({ fingerprint: 'impressao-interna' }) });
+    const pdf = jest.spyOn(montagem, 'montarPdf');
+    const { dados } = await exportar(como(a), p);
+    expect(dados.secoes.gestacoes).toHaveLength(1);
+    for (const saida of [dados, pdf.mock.lastCall?.[0]]) expect(JSON.stringify(saida)).not.toMatch(/impressao-interna|fingerprint/);
+  });
+
+  it.each([['futura', 'agendada', '2999-01-10'], ['concluída', 'concluida', '2026-01-10'], ['cancelada', 'cancelada', '2026-01-10']])(
+    'consulta %s sai sem o link da sala (R4-759-04)', async (_nome, status, dia) => {
+      const p = await ficha(a);
+      await inserir('agenda_consultas', {
+        tenant_id: a.tenantId, paciente_id: p, profissional_id: a.profissionalId, titulo: 'Retorno', status, modalidade: 'online',
+        link_teleconsulta: 'https://sala.exemplo.invalid/entrada', inicio_em: new Date(`${dia}T13:00:00Z`), fim_em: new Date(`${dia}T14:00:00Z`)
+      });
+      const { dados } = await exportar(como(a), p);
+      expect(dados.secoes.consultas).toEqual([expect.objectContaining({ status, modalidade: 'online', inicio_em: `${dia}T13:00:00.000Z` })]);
+      expect(JSON.stringify(dados)).not.toContain('sala.exemplo');
+    });
+
+  it('consulta presa no banco tem prazo: a vaga não espera para sempre (R4-759-03)', async () => {
+    const p = await ficha(a);
+    const limites: string[] = [];
+    const original = leitura.coletarFicha;
+    const espiao = jest.spyOn(leitura, 'coletarFicha').mockImplementation(async (g, ...resto) => {
+      limites.push((await g.query('show statement_timeout'))[0].statement_timeout);
+      return original(g, ...resto);
+    });
+    await exportar(como(a), p);
+    espiao.mockRestore();
+    expect(limites).toEqual(['20s']);
+    expect((await runtime.query('show statement_timeout'))[0].statement_timeout).toBe('0');
   });
 
   it('nenhuma tabela do banco com paciente_id fica sem decisão, nem as criadas só por migration', async () => {
