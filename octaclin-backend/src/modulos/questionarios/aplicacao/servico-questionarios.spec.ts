@@ -165,6 +165,8 @@ function criarRepositorioFake(
 }
 
 function criarServico(dados: Record<string, any>) {
+  // Como no banco (coluna NOT NULL, default ACTIVE).
+  for (const paciente of dados.pacientes ?? []) if (paciente.statusCicloVida === undefined) paciente.statusCicloVida = 'ACTIVE';
   const repositorios = {
     usuario: criarRepositorioFake('usuario', {usuarios:dados.usuarios??[]}),
     sessao: criarRepositorioFake('sessao', {sessaos:dados.sessoes??[]}),
@@ -802,6 +804,7 @@ describe('ServicoQuestionarios', () => {
         }
       ],
       opcaos: [],
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1' }],
       envios: [
         {
           id: 'envio-1',
@@ -831,7 +834,6 @@ describe('ServicoQuestionarios', () => {
       ],
       respostaCheckins: [],
       respostaValors: [],
-      pacientes: []
     });
 
     const formulario = await servico.obterFormularioPaciente(servico.gerarTokenFormularioPaciente('tenant-1', 'envio-1'));
@@ -1111,7 +1113,7 @@ describe('ServicoQuestionarios', () => {
         id: 'resposta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1',
         envioQuestionarioId: 'envio-1', finalizadoEm: respondidoEm
       }],
-      respostaValors: [], pacientes: [], arquivoMidias: []
+      respostaValors: [], pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1' }], arquivoMidias: []
     });
     const token = servico.gerarTokenFormularioPaciente('tenant-1', 'envio-1');
 
@@ -1170,7 +1172,7 @@ describe('ServicoQuestionarios', () => {
       }],
       opcaos: [],
       envios: [{ id: 'envio-1', tenantId: 'tenant-1', questionarioId: 'q1', pacienteId: 'paciente-1', status: 'enviado', rascunhoVersao: 0 }],
-      respostaCheckins: [], respostaValors: [], pacientes: []
+      respostaCheckins: [], respostaValors: [], pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1' }]
     });
     const token = servico.gerarTokenFormularioPaciente('tenant-1', 'envio-1');
     const apiRascunho = servico as unknown as {
@@ -1202,7 +1204,7 @@ describe('ServicoQuestionarios', () => {
       }],
       opcaos: [],
       envios: [{ id: 'envio-1', tenantId: 'tenant-1', questionarioId: 'q1', pacienteId: 'paciente-1', status: 'enviado', rascunhoVersao: 1 }],
-      respostaCheckins: [], respostaValors: [], pacientes: []
+      respostaCheckins: [], respostaValors: [], pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1' }]
     });
     const token = servico.gerarTokenFormularioPaciente('tenant-1', 'envio-1');
     const apiRascunho = servico as unknown as {
@@ -1917,4 +1919,41 @@ describe('QST10-07 presença histórica não é qualidade da submissão', () => 
     expect(JSON.stringify(dados)).toBe(antes);
   });
 
+  describe('CV-02b lote 4: formulário público respeita o ciclo de vida da ficha', () => {
+    const montar = (statusCicloVida: string, status = 'enviado') => {
+      const f = criarServico({
+        categorias: [], questionarios: [{ id: 'q1', tenantId: 'tenant-1', titulo: 'Check-in' }], perguntas: [], opcaos: [],
+        envios: [{ id: 'envio-1', tenantId: 'tenant-1', questionarioId: 'q1', pacienteId: 'paciente-1', status, rascunhoVersao: 0 }],
+        respostaCheckins: status === 'respondido' ? [{ id: 'r-1', tenantId: 'tenant-1', envioQuestionarioId: 'envio-1', finalizadoEm: new Date() }] : [],
+        respostaValors: [], pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida, ultimoCheckinEm: null }]
+      });
+      return { ...f, token: f.servico.gerarTokenFormularioPaciente('tenant-1', 'envio-1') };
+    };
+    const rascunho = { respostas: [], versaoBase: 0 } as never;
+
+    it('DELETION_PENDING: abre o formulário, mas rascunho e envio dão 409 sem gravar', async () => {
+      const f = montar('DELETION_PENDING');
+      const bloqueio = { status: 409, message: 'Ficha em processo de eliminação: novas alterações estão bloqueadas.' };
+      await expect(f.servico.obterFormularioPaciente(f.token)).resolves.toMatchObject({ envioId: 'envio-1' });
+      await expect(f.servico.salvarRascunhoFormularioPaciente(f.token, rascunho)).rejects.toMatchObject(bloqueio);
+      await expect(f.servico.finalizarFormularioPaciente(f.token, { respostas: [] })).rejects.toMatchObject(bloqueio);
+      expect(f.dados.envios[0]).toMatchObject({ status: 'enviado', rascunhoVersao: 0 });
+      expect(f.dados.respostaCheckins).toHaveLength(0);
+      expect(f.dados.pacientes[0].ultimoCheckinEm).toBeNull();
+    });
+    it('DELETION_PENDING: repetir um envio já concluído devolve o resultado anterior', async () => {
+      const f = montar('DELETION_PENDING', 'respondido');
+      await expect(f.servico.finalizarFormularioPaciente(f.token, { respostas: [] })).resolves.toMatchObject({ respostaCheckinId: 'r-1' });
+    });
+    it('DELETED: todas as rotas do token dão o 404 de envio inexistente, inclusive a repetição', async () => {
+      const ausente = { status: 404, message: 'Envio de questionario nao encontrado.' };
+      const f = montar('DELETED');
+      await expect(f.servico.obterFormularioPaciente(f.token)).rejects.toMatchObject(ausente);
+      await expect(f.servico.obterContextoFormularioPaciente(f.token)).rejects.toMatchObject(ausente);
+      await expect(f.servico.salvarRascunhoFormularioPaciente(f.token, rascunho)).rejects.toMatchObject(ausente);
+      await expect(f.servico.finalizarFormularioPaciente(f.token, { respostas: [] })).rejects.toMatchObject(ausente);
+      const respondido = montar('DELETED', 'respondido');
+      await expect(respondido.servico.finalizarFormularioPaciente(respondido.token, { respostas: [] })).rejects.toMatchObject(ausente);
+    });
+  });
 });

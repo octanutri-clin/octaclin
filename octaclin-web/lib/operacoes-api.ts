@@ -92,9 +92,8 @@ export interface ResultadoAlertasOperacionais {
 
 export interface OutboxFalha {
   id: string;
-  tenantId: string;
   tipo: string;
-  payload: Record<string, unknown>;
+  mensagemId?: string;
   status: 'falhou';
   tentativas: number;
   erro?: string;

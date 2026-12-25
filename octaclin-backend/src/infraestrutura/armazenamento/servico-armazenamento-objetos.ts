@@ -1,12 +1,13 @@
 import { createHash } from 'crypto';
 import { addAbortSignal, Readable } from 'node:stream';
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectVersionsCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { TipoMidiaMobile } from '../../modulos/mobile/dominio/validacao-midia';
 
 const LIMITE_ARQUIVO_BYTES = 25 * 1024 * 1024;
 const EXPIRACAO_URL_SEGUNDOS = 300;
+const LIMITE_PAGINAS_VERSOES = 10;
 
 const MIME_POR_TIPO: Record<TipoMidiaMobile, ReadonlySet<string>> = {
   imagem: new Set(['image/jpeg', 'image/png', 'image/webp']),
@@ -156,6 +157,29 @@ export class ServicoArmazenamentoObjetos {
     if (!(await this.objetoAusente(cliente, bucket, chaveObjeto))) {
       throw new Error('Exclusao fisica do objeto nao pode ser confirmada.');
     }
+  }
+
+  /**
+   * R4-742-10: apaga de fato todas as versoes de uma chave exclusiva. Em bucket versionado (caso do Backblaze), o
+   * DELETE sem versao so acrescenta um marcador: o HEAD responde 404, mas o conteudo continua recuperavel. So retorna
+   * quando a listagem nao mostra mais nenhuma versao nem marcador da chave.
+   *
+   * Usar apenas em copia nunca publicada: anexo publicado passa por `excluirObjetoVerificado`, que preserva as versoes
+   * antigas pelo prazo de retencao do bucket.
+   */
+  async excluirTodasAsVersoes(bucket: string, chaveObjeto: string): Promise<void> {
+    const { cliente } = this.obterConfiguracao();
+    for (let pagina = 0; pagina < LIMITE_PAGINAS_VERSOES; pagina += 1) {
+      // O prefixo ordena a propria chave antes das que apenas comecam por ela.
+      const { Versions = [], DeleteMarkers = [] } = await cliente.send(new ListObjectVersionsCommand({ Bucket: bucket, Prefix: chaveObjeto }));
+      const versoes = [...Versions, ...DeleteMarkers].filter((versao) => versao.Key === chaveObjeto);
+      if (!versoes.length) return;
+      for (const { VersionId } of versoes) {
+        if (!VersionId) throw new Error('Versao do objeto sem identificador.');
+        await cliente.send(new DeleteObjectCommand({ Bucket: bucket, Key: chaveObjeto, VersionId }));
+      }
+    }
+    throw new Error('Exclusao das versoes do objeto nao pode ser confirmada.');
   }
 
   private async objetoAusente(cliente: S3Client, bucket: string, chaveObjeto: string): Promise<boolean> {

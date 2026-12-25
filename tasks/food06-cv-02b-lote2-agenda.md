@@ -475,7 +475,8 @@ cancelamento do Professional travava consulta → ficha.
 - **Reprocessar um cancelamento em `DELETION_PENDING`** responde 409, como as demais escritas. Se a remoção do
   evento no Google falhou no cancelamento, ela fica para a eliminação (CV-04).
 - **Teste PostgreSQL da ordem de lock e da corrida com a eliminação:** não incluído. Não há daemon Docker neste
-  ambiente, e a eliminação de hoje não trava consultas. Fica no backlog do lote 4, junto com o do lote 1.
+  ambiente, e a eliminação de hoje não trava consultas. Incluído no lote 4
+  (`portal-ciclo-vida.postgres.integracao.spec.ts`).
 
 ## Validações
 
