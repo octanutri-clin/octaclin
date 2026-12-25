@@ -13,10 +13,12 @@ import { autorizarRestricaoClinica } from '../../../planos-alimentares/aplicacao
 import { PacienteOrm } from '../../infraestrutura/paciente.orm';
 import { Anexo, coletarFicha, FichaColetada, ILEGIVEL } from './coletar-ficha';
 import { montarPdf } from './montar-pdf';
-import { EntradaZip, montarZip } from './montar-zip';
+import { EntradaZip, MAXIMO_ENTRADAS_ZIP, montarZip } from './montar-zip';
 
 /** `fflate` não grava ZIP64 (4 GB); abaixo disso, 2 GB já cobre 80 anexos do tamanho máximo. */
 export const LIMITE_ANEXOS_BYTES = 2 * 1024 ** 3;
+/** `ficha.pdf`, `dados.json` e `LEIA-ME.txt`. */
+const ARQUIVOS_FIXOS = 3;
 /**
  * Uma por vez: ficha muito longa (1.500 registros) ocupa uns 200 MB enquanto o PDF é montado.
  * ponytail: vale por instância; com mais de uma, trocar por trava no banco.
@@ -84,7 +86,7 @@ export class ServicoExportacaoFicha {
         sinal?.throwIfAborted();
         return lida;
       }, 'REPEATABLE READ', sinal ? AbortSignal.any([sinal, prazo]) : prazo);
-      if (ficha.anexos.reduce((soma, a) => soma + a.tamanho, 0) > LIMITE_ANEXOS_BYTES) {
+      if (ficha.anexos.length + ARQUIVOS_FIXOS > MAXIMO_ENTRADAS_ZIP || ficha.anexos.reduce((soma, a) => soma + a.tamanho, 0) > LIMITE_ANEXOS_BYTES) {
         throw new PayloadTooLargeException('Os anexos desta ficha passam do limite de uma exportacao.');
       }
       const zip = this.gerar(usuario, pacienteId, origem, ficha, timezone, geradoEm, sinal);

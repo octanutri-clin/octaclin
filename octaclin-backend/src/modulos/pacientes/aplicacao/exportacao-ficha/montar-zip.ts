@@ -1,10 +1,13 @@
 import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
 
+/** Acima disto (ou de 4 GB) o arquivo vira ZIP64, que nem todo programa abre e que a tela não confere (R4-760-04). */
+export const MAXIMO_ENTRADAS_ZIP = 65_534;
+
 export interface EntradaZip { nome: string; conteudo: Uint8Array; comprimir?: boolean }
 
 /**
  * ZIP em fluxo: só um arquivo na memória por vez, no ritmo de quem baixa.
- * ponytail: `fflate` não grava ZIP64; quem chama limita o total bem abaixo de 4 GB.
+ * Quem chama fica abaixo de `MAXIMO_ENTRADAS_ZIP` arquivos e de 4 GB.
  */
 export async function* montarZip(entradas: AsyncIterable<EntradaZip>): AsyncGenerator<Uint8Array> {
   const prontos: Uint8Array[] = [];
