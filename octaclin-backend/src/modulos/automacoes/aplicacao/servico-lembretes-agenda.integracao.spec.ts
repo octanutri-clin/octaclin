@@ -61,7 +61,8 @@ suite('Lembrete de consulta que muda durante o envio (PostgreSQL descartável)',
     };
     const resultado = await new ServicoLembretesAgenda(new ExecutorTenant(runtime), comunicacoes as never, new CriptografiaDadosSensiveis())
       .processarLembretesConsulta(tenantId, agora);
-    expect(resultado).toMatchObject({ consultasAvaliadas: 1, lembretesProcessados: 1 });
+    // R4-741-06: a consulta mudou, e o rastro não é gravado; marcar "processado" calaria o lembrete do novo horário.
+    expect(resultado).toMatchObject({ consultasAvaliadas: 1, lembretesProcessados: 0, lembretesIgnorados: 1 });
     return consultaId;
   }
 
@@ -73,10 +74,9 @@ suite('Lembrete de consulta que muda durante o envio (PostgreSQL descartável)',
       inicio_em: new Date('2026-08-01T12:00:00.000Z'),
       payload: {
         emailContato: 'paciente@exemplo.test',
-        historico: [{ acao: 'cancelada' }],
-        automacoes: [{ tipo: 'agenda.consulta.lembrete', status: 'processado', processadoEm: agora.toISOString() }]
+        historico: [{ acao: 'cancelada' }]
       },
-      notificacoes: { cancelamento: { status: 'pendente' }, lembrete24h: expect.objectContaining({ status: 'processado' }) }
+      notificacoes: { cancelamento: { status: 'pendente' } }
     });
   });
 
