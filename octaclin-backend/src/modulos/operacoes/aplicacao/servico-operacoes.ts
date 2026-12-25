@@ -9,7 +9,7 @@ import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento
 import { cifrarDetalhesSolicitacaoLgpd, lerDetalhesSolicitacaoLgpd } from '../../../infraestrutura/lgpd/detalhes-solicitacao-lgpd';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
-import { DIAS_RETENCAO_OUTBOX_PROCESSADO } from '../../../infraestrutura/outbox/processador-purga-outbox';
+import { DIAS_RETENCAO_OUTBOX_FALHO, DIAS_RETENCAO_OUTBOX_PROCESSADO, TIPOS_FALHOS_SEM_PRAZO } from '../../../infraestrutura/outbox/processador-purga-outbox';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import {
   lerConsultaSemGravar,
@@ -456,7 +456,8 @@ export class ServicoOperacoes {
   private async reabrirEventoOutbox(tenantId: string, eventoId: string): Promise<OutboxEventoOrm> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(OutboxEventoOrm);
-      const evento = await repositorio.findOne({ where: { id: eventoId, tenantId, status: 'falhou' } });
+      // R4-754-02: sob trava, a purga pula esta linha; se ela apagou antes, a releitura não acha nada e responde 404.
+      const evento = await repositorio.findOne({ where: { id: eventoId, tenantId, status: 'falhou' }, lock: { mode: 'pessimistic_write' } });
       if (!evento) throw new NotFoundException('Evento de outbox falho nao encontrado.');
 
       // R4-742-09: na conferência de cópia, `pendente` autoriza publicar a chave. O reprocesso só antecipa a conferência.
@@ -1507,7 +1508,17 @@ export class ServicoOperacoes {
         diasRetencao: DIAS_RETENCAO_OUTBOX_PROCESSADO,
         acao: 'excluir',
         baseLegal: 'Minimizacao operacional',
-        descricao: 'Eventos ja processados sao apagados todo dia, 30 dias depois do processamento. Pendentes e falhos ficam.'
+        descricao: 'Eventos ja processados sao apagados todo dia, 30 dias depois do processamento. Pendentes ficam.'
+      },
+      {
+        id: 'outbox_falho',
+        rotulo: 'Outbox com falha',
+        entidade: 'outbox_eventos',
+        campoData: 'criadoEm',
+        diasRetencao: DIAS_RETENCAO_OUTBOX_FALHO,
+        acao: 'excluir',
+        baseLegal: 'Minimizacao operacional',
+        descricao: 'Eventos que falharam sao apagados todo dia, 90 dias depois de criados. Registro de auditoria e conferencia de copia de anexo que falharam ficam.'
       },
       {
         id: 'sincronizacao_mobile',
@@ -1653,6 +1664,12 @@ export class ServicoOperacoes {
           { tenantId, status: 'processado', processadoEm: vencido },
           { tenantId, status: 'processado', processadoEm: IsNull(), criadoEm: vencido }
         ]
+      });
+    }
+
+    if (politicaId === 'outbox_falho') {
+      return gerenciador.getRepository(OutboxEventoOrm).count({
+        where: { tenantId, status: 'falhou', tipo: Not(In(TIPOS_FALHOS_SEM_PRAZO)), criadoEm: LessThanOrEqual(corteEm) }
       });
     }
 

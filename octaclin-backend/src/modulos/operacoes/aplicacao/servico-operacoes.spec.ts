@@ -125,6 +125,7 @@ function criarServico(
         if ('criadoEm' in where) {
           if (where.status === 'pendente') return 4;
           if (where.status === 'processando') return 0;
+          if (where.status === 'falhou' && 'tipo' in where) return 6;
           return 4;
         }
         const mapa: Record<string, number> = { pendente: 2, processando: 1, processado: 10, falhou: 3 };
@@ -1355,10 +1356,11 @@ describe('ServicoOperacoes', () => {
           })
         ]),
         resumo: expect.objectContaining({
-          totalVencidos: 39,
+          totalVencidos: 45,
           itens: expect.arrayContaining([
             expect.objectContaining({ politicaId: 'auditoria_operacional', vencidos: 7 }),
             expect.objectContaining({ politicaId: 'outbox_processado', vencidos: 4 }),
+            expect.objectContaining({ politicaId: 'outbox_falho', vencidos: 6 }),
             expect.objectContaining({ politicaId: 'sincronizacao_mobile', vencidos: 3 }),
             expect.objectContaining({ politicaId: 'mensagens_notificacao_administrativas', vencidos: 2 }),
             expect.objectContaining({ politicaId: 'mensagens_notificacao_clinicas', vencidos: 2 }),
@@ -1382,7 +1384,7 @@ describe('ServicoOperacoes', () => {
       expect.objectContaining({
         protocolo: expect.stringMatching(/^RET-/),
         status: 'programada',
-        totalItensVencidos: 39
+        totalItensVencidos: 45
       })
     );
     expect(repositorios.consentimentos.save).toHaveBeenCalledWith(
@@ -1394,7 +1396,7 @@ describe('ServicoOperacoes', () => {
         metadados: expect.objectContaining({
           origem: 'operacoes',
           acao: 'planejamento_retencao',
-          totalItensVencidos: 39,
+          totalItensVencidos: 45,
           politicas: expect.arrayContaining(['auditoria_operacional', 'outbox_processado'])
         })
       })

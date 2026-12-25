@@ -2,10 +2,19 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { DataSource, MoreThan } from 'typeorm';
 import { TenantOrm } from '../../modulos/tenancy/infraestrutura/tenant.orm';
+import { TIPO_OUTBOX_AUDITORIA } from '../auditoria/servico-auditoria';
 import { ExecutorTenant } from '../banco-dados/executor-tenant';
 
 /** CV-03 D9 (decisão do proprietário): evento da fila sai 30 dias depois de processado. */
 export const DIAS_RETENCAO_OUTBOX_PROCESSADO = 30;
+/** Decisão do proprietário de 2026-12-24: evento que falhou sai 90 dias depois de criado. */
+export const DIAS_RETENCAO_OUTBOX_FALHO = 90;
+/**
+ * O que falhou e não sai por prazo, porque o evento é a única cópia do que falta resolver: o registro de auditoria e a
+ * chave da cópia de anexo que ainda está no armazenamento (R4-754-01; `EVENTO_CONFERIR_COPIA`, da #742).
+ */
+export const TIPOS_FALHOS_SEM_PRAZO = [TIPO_OUTBOX_AUDITORIA, 'midia.copia.conferir'];
+const DIA_MS = 24 * 60 * 60 * 1000;
 const LOTE = 1000;
 const TENANTS_POR_PAGINA = 100;
 
@@ -18,9 +27,9 @@ export interface ResultadoPurgaOutbox {
 }
 
 /**
- * Só `processado` sai. Pendente, em processamento e falho ainda são trabalho ou aparecem no painel de Operações para
- * reprocessar. Evento apagado não reabre efeito: o gatilho repetido só entra na fila com execução nova
- * (`dispararParaRegra`), e os avisos são barrados por `mensagens_notificacao.chave_idempotencia`.
+ * Sai o `processado` e o `falhou` vencidos; pendente e em processamento ainda são trabalho. `TIPOS_FALHOS_SEM_PRAZO`
+ * ficam. Evento apagado não reabre efeito: o gatilho repetido só entra
+ * na fila com execução nova (`dispararParaRegra`), e os avisos são barrados por `mensagens_notificacao.chave_idempotencia`.
  *
  * Toda clínica entra, inclusive suspensa. `skip locked` permite duas instâncias na mesma rodada; o que sobrar sai no
  * dia seguinte.
@@ -39,7 +48,8 @@ export class ProcessadorPurgaOutbox {
   }
 
   async purgar(agora: Date): Promise<ResultadoPurgaOutbox> {
-    const corte = new Date(agora.getTime() - DIAS_RETENCAO_OUTBOX_PROCESSADO * 24 * 60 * 60 * 1000);
+    const corteProcessado = new Date(agora.getTime() - DIAS_RETENCAO_OUTBOX_PROCESSADO * DIA_MS);
+    const corteFalho = new Date(agora.getTime() - DIAS_RETENCAO_OUTBOX_FALHO * DIA_MS);
     const resultado: ResultadoPurgaOutbox = { clinicas: 0, clinicasComErro: 0, eventosApagados: 0, completa: false };
     try {
       let cursor: string | undefined;
@@ -47,7 +57,7 @@ export class ProcessadorPurgaOutbox {
         const tenants = await this.fonteDados.getRepository(TenantOrm).find({
           select: { id: true }, where: cursor ? { id: MoreThan(cursor) } : {}, order: { id: 'ASC' }, take: TENANTS_POR_PAGINA
         });
-        for (const { id } of tenants) await this.purgarTenant(id, corte, resultado);
+        for (const { id } of tenants) await this.purgarTenant(id, corteProcessado, corteFalho, resultado);
         cursor = tenants.length === TENANTS_POR_PAGINA ? tenants[tenants.length - 1].id : undefined;
       } while (cursor);
       resultado.completa = resultado.clinicasComErro === 0;
@@ -61,7 +71,7 @@ export class ProcessadorPurgaOutbox {
     return resultado;
   }
 
-  private async purgarTenant(tenantId: string, corte: Date, resultado: ResultadoPurgaOutbox): Promise<void> {
+  private async purgarTenant(tenantId: string, corteProcessado: Date, corteFalho: Date, resultado: ResultadoPurgaOutbox): Promise<void> {
     resultado.clinicas += 1;
     try {
       let apagados: number;
@@ -72,9 +82,11 @@ export class ProcessadorPurgaOutbox {
           const [, total] = await gerenciador.query<[unknown[], number]>(
             `delete from outbox_eventos where tenant_id = $1 and id in (
                select id from outbox_eventos
-               where tenant_id = $1 and status = 'processado' and coalesce(processado_em, criado_em) <= $2
+               where tenant_id = $1 and (
+                 (status = 'processado' and coalesce(processado_em, criado_em) <= $2)
+                 or (status = 'falhou' and criado_em <= $4 and tipo <> all($5)))
                order by criado_em limit $3 for update skip locked)`,
-            [tenantId, corte, LOTE]
+            [tenantId, corteProcessado, LOTE, corteFalho, TIPOS_FALHOS_SEM_PRAZO]
           );
           return total;
         });
