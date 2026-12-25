@@ -119,7 +119,8 @@ function criarServico(
   const paciente = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' };
   const repositorios: Record<string, any> = {
     outbox: {
-      count: jest.fn(async ({ where }: { where: { status: string } }) => {
+      count: jest.fn(async ({ where }: { where: { status: string } | unknown[] }) => {
+        if (Array.isArray(where)) return 4;
         if ('criadoEm' in where) {
           if (where.status === 'pendente') return 4;
           if (where.status === 'processando') return 0;
@@ -1253,7 +1254,7 @@ describe('ServicoOperacoes', () => {
 
     await expect(servico.obterRetencaoDados('tenant-1')).resolves.toEqual(
       expect.objectContaining({
-        versao: '2026-10',
+        versao: '2026-12',
         politicas: expect.arrayContaining([
           expect.objectContaining({
             id: 'auditoria_operacional',
@@ -1263,7 +1264,7 @@ describe('ServicoOperacoes', () => {
           }),
           expect.objectContaining({
             id: 'outbox_processado',
-            diasRetencao: 180,
+            diasRetencao: 30,
             acao: 'excluir'
           }),
           expect.objectContaining({
@@ -1339,7 +1340,7 @@ describe('ServicoOperacoes', () => {
         tenantId: 'tenant-1',
         usuarioId: 'usuario-admin-1',
         tipo: 'retencao_dados_programada',
-        versao: '2026-10',
+        versao: '2026-12',
         metadados: expect.objectContaining({
           origem: 'operacoes',
           acao: 'planejamento_retencao',

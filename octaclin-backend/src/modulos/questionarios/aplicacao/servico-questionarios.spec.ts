@@ -218,7 +218,8 @@ function criarServico(dados: Record<string, any>) {
         into: (entidade: unknown) => typeof builder;
         values: (valores: Record<string, unknown>) => typeof builder;
         orIgnore: () => typeof builder;
-        execute: () => Promise<{ identifiers: unknown[] }>;
+        returning: () => typeof builder;
+        execute: () => Promise<{ identifiers: unknown[]; raw: unknown[] }>;
       } = {
         insert: jest.fn(() => builder),
         into: jest.fn((entidade: unknown) => {
@@ -232,9 +233,11 @@ function criarServico(dados: Record<string, any>) {
           return builder;
         }),
         orIgnore: jest.fn(() => builder),
+        returning: jest.fn(() => builder),
         execute: jest.fn(async () => {
-          if (!alvo!.some((item) => item.id === valoresAtuais.id)) alvo!.push({ ...valoresAtuais });
-          return { identifiers: [] };
+          const nova = !alvo!.some((item) => item.id === valoresAtuais.id);
+          if (nova) alvo!.push({ ...valoresAtuais });
+          return { identifiers: [], raw: nova ? [{ id: valoresAtuais.id }] : [] };
         })
       };
       return builder;
