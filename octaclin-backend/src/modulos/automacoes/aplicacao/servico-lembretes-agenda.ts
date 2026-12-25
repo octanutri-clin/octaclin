@@ -91,7 +91,7 @@ export class ServicoLembretesAgenda {
         whatsapp
       };
 
-      await this.registrarLembrete(tenantId, consulta, registro, agora);
+      await this.registrarLembrete(tenantId, consulta.id, registro, agora);
       lembretesProcessados += 1;
     }
 
@@ -237,31 +237,23 @@ export class ServicoLembretesAgenda {
     ];
   }
 
-  private registrarLembrete(
-    tenantId: string,
-    consulta: AgendaConsultaOrm,
-    registro: Record<string, unknown>,
-    agora: Date
-  ) {
+  /**
+   * O envio demora, e a consulta pode ter sido cancelada, remarcada ou apagada desde a leitura. Relê sob lock e grava só
+   * o rastro do lembrete: `save` da linha antiga desfaria a mudança ou recriaria a consulta apagada.
+   */
+  private registrarLembrete(tenantId: string, consultaId: string, registro: Record<string, unknown>, agora: Date) {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const notificacoes = {
-        ...(consulta.notificacoes ?? {}),
-        lembrete24h: registro
-      };
-      const payload = {
-        ...(consulta.payload ?? {}),
-        automacoes: [
-          ...(Array.isArray(consulta.payload?.automacoes) ? consulta.payload.automacoes : []),
-          {
-            tipo: EVENTO_LEMBRETE_CONSULTA,
-            status: registro.status,
-            processadoEm: agora.toISOString()
-          }
-        ]
-      };
-      consulta.notificacoes = notificacoes;
-      consulta.payload = payload;
-      await gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
+      const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
+      const atual = await repositorio.findOne({ where: { id: consultaId, tenantId }, lock: { mode: 'pessimistic_write' } });
+      if (!atual) return;
+      const automacoes = Array.isArray(atual.payload?.automacoes) ? atual.payload.automacoes : [];
+      await repositorio.update({ id: consultaId, tenantId }, {
+        notificacoes: { ...atual.notificacoes, lembrete24h: registro },
+        payload: {
+          ...atual.payload,
+          automacoes: [...automacoes, { tipo: EVENTO_LEMBRETE_CONSULTA, status: registro.status, processadoEm: agora.toISOString() }]
+        }
+      });
     });
   }
 

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
+  listarDegradacoesAceitas,
+  listarProblemas,
   monitorarProducao,
   validarBaseUrl,
   validarHealthDetalhado,
@@ -49,6 +51,45 @@ assert.equal(
   false,
 );
 
+// ClamAV ausente e risco aceito e registrado: deixa a saude geral "degradado"
+// para sempre. Se isso contar como queda, o alerta fica aberto e nao avisa mais.
+const comDegradacao = (nome, status = "degradado") => ({
+  ...detalhado,
+  status,
+  checks: {
+    ...detalhado.checks,
+    antimalware: { status: "ok" },
+    ia: { status: "ok" },
+    [nome]: { status },
+  },
+});
+assert.equal(validarHealthDetalhado(comDegradacao("antimalware")), true);
+assert.deepEqual(listarProblemas(comDegradacao("antimalware")), []);
+assert.deepEqual(listarDegradacoesAceitas(comDegradacao("antimalware")), [
+  "antimalware",
+]);
+assert.deepEqual(listarDegradacoesAceitas(detalhado), []);
+assert.deepEqual(listarProblemas(comDegradacao("antimalware", "falha")), [
+  "antimalware",
+]);
+for (const nome of ["redis", "email", "whatsapp", "googleCalendar"]) {
+  assert.deepEqual(listarProblemas(comDegradacao(nome)), [nome]);
+}
+assert.deepEqual(listarProblemas(comDegradacao("checkNovo", "falha")), [
+  "checkNovo",
+]);
+assert.deepEqual(listarProblemas({ ...detalhado, status: "falha" }), ["geral"]);
+assert.deepEqual(
+  listarProblemas({
+    ...detalhado,
+    checks: { ...detalhado.checks, redis: undefined },
+  }),
+  ["redis"],
+);
+for (const invalido of [undefined, null, {}, { status: "ok" }, "ok"]) {
+  assert.equal(validarHealthDetalhado(invalido), false);
+}
+
 const chamadas = [];
 const fetchImpl = async (url) => {
   chamadas.push(url);
@@ -71,6 +112,34 @@ assert.deepEqual(chamadas, [
   "https://backend.onrender.com/health/detalhado",
   "https://web.onrender.com/login",
 ]);
+
+const responderCom = (payload) => async (url) => {
+  if (url.endsWith("/health/pronto"))
+    return new Response(JSON.stringify(pronto), { status: 200 });
+  if (url.endsWith("/health/detalhado"))
+    return new Response(JSON.stringify(payload), { status: 200 });
+  return new Response("<title>OctaClin</title>", { status: 200 });
+};
+const ambiente = {
+  OCTACLIN_MONITOR_BACKEND_URL: "https://backend.onrender.com",
+  OCTACLIN_MONITOR_WEB_URL: "https://web.onrender.com",
+};
+const degradado = await monitorarProducao(ambiente, {
+  fetchImpl: responderCom(comDegradacao("antimalware")),
+  tentativas: 1,
+});
+assert.deepEqual(degradado.degradacoesAceitas, ["antimalware"]);
+await assert.rejects(
+  () =>
+    monitorarProducao(ambiente, {
+      fetchImpl: responderCom({
+        ...comDegradacao("redis", "falha"),
+        "<b>corpo</b>": "nao pode aparecer",
+      }),
+      tentativas: 1,
+    }),
+  { message: "Health detalhado retornou dependencia nao saudavel: redis." },
+);
 
 let tentativas = 0;
 await assert.rejects(
@@ -101,5 +170,23 @@ const workflow = await readFile(
 assert.match(workflow, /OCTACLIN_MONITOR_AUTOMATICO_HABILITADO == 'true'/);
 assert.match(workflow, /permissions:\s+contents: read\s+issues: write/);
 assert.doesNotMatch(workflow, /pull-requests: write|actions: write/);
+
+// Sem checkout, o gh nao descobre o repositorio e falha ("not a git
+// repository"). Foi assim que nenhuma falha de backup abriu alerta.
+for (const nome of [
+  "monitor-producao.yml",
+  "verificacao-seguranca-producao.yml",
+]) {
+  const texto = await readFile(
+    new URL(`../.github/workflows/${nome}`, import.meta.url),
+    "utf8",
+  );
+  const [cabecalho] = texto.split(/^jobs:/m);
+  assert.match(
+    cabecalho,
+    /^env:\n(?: {2}.*\n)*? {2}GH_REPO: \$\{\{ github\.repository \}\}$/m,
+    `${nome} deve informar o repositorio ao gh.`,
+  );
+}
 
 console.log("Contrato do monitor externo de producao validado.");

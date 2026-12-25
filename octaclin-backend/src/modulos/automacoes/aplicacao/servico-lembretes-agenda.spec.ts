@@ -8,7 +8,10 @@ import { ServicoLembretesAgenda } from './servico-lembretes-agenda';
 function criarRepositorioConsultas(dados: Record<string, unknown>) {
   return {
     find: jest.fn(async () => dados.consultas ?? []),
-    save: jest.fn(async (entrada: Record<string, unknown>) => entrada)
+    findOne: jest.fn(async ({ where }: { where: { id: string } }) =>
+      ((dados.consultas as Array<{ id: string }> | undefined) ?? []).find(({ id }) => id === where.id) ?? null
+    ),
+    update: jest.fn(async () => ({ affected: 1 }))
   };
 }
 
@@ -125,9 +128,9 @@ describe('ServicoLembretesAgenda', () => {
     );
     expect(comunicacoes.dispararMensagemSistema).toHaveBeenCalledTimes(1);
     expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-email');
-    expect(repositorioConsultas.save).toHaveBeenCalledWith(
+    expect(repositorioConsultas.update).toHaveBeenCalledWith(
+      { id: 'consulta-1', tenantId: 'tenant-1' },
       expect.objectContaining({
-        id: 'consulta-1',
         notificacoes: expect.objectContaining({
           lembrete24h: expect.objectContaining({
             status: 'processado',
@@ -224,7 +227,7 @@ describe('ServicoLembretesAgenda', () => {
 
     expect(resultado).toEqual({ consultasAvaliadas: 1, lembretesProcessados: 0, lembretesIgnorados: 1 });
     expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
-    expect(repositorioConsultas.save).not.toHaveBeenCalled();
+    expect(repositorioConsultas.update).not.toHaveBeenCalled();
   });
 
   it('deve respeitar canal preferido do paciente quando houver contato disponivel', async () => {
@@ -267,7 +270,8 @@ describe('ServicoLembretesAgenda', () => {
         payload: expect.objectContaining({ destino: '5511992362080' })
       })
     );
-    expect(repositorioConsultas.save).toHaveBeenCalledWith(
+    expect(repositorioConsultas.update).toHaveBeenCalledWith(
+      { id: 'consulta-1', tenantId: 'tenant-1' },
       expect.objectContaining({
         notificacoes: expect.objectContaining({
           lembrete24h: expect.objectContaining({
@@ -313,7 +317,8 @@ describe('ServicoLembretesAgenda', () => {
 
     expect(resultado).toEqual({ consultasAvaliadas: 1, lembretesProcessados: 1, lembretesIgnorados: 0 });
     expect(comunicacoes.dispararMensagemSistema).not.toHaveBeenCalled();
-    expect(repositorioConsultas.save).toHaveBeenCalledWith(
+    expect(repositorioConsultas.update).toHaveBeenCalledWith(
+      { id: 'consulta-1', tenantId: 'tenant-1' },
       expect.objectContaining({
         notificacoes: expect.objectContaining({
           lembrete24h: expect.objectContaining({
