@@ -42,7 +42,7 @@ function criarDespachante() {
     ),
     createQueryBuilder: jest.fn(() => queryBuilder)
   };
-  const repositorioPacientes = { findOne: jest.fn().mockResolvedValue({ id: entrada.pacienteId }) };
+  const repositorioPacientes = { findOne: jest.fn().mockResolvedValue({ id: entrada.pacienteId, statusCicloVida: 'ACTIVE' }) };
   const repositorioProfissionais = {
     findOne: jest.fn().mockResolvedValue({ id: entrada.profissionalId, usuarioId: usuarioProfissionalId })
   };
@@ -176,8 +176,9 @@ describe('DespachanteAcoesAutomacao', () => {
       }
     });
     expect(repositorioPacientes.findOne).toHaveBeenCalledWith({
-      select: { id: true },
-      where: { id: entrada.pacienteId, tenantId: entrada.tenantId }
+      select: { id: true, statusCicloVida: true },
+      where: { id: entrada.pacienteId, tenantId: entrada.tenantId },
+      lock: { mode: 'pessimistic_read' }
     });
     expect(repositorioProfissionais.findOne).toHaveBeenCalledWith({
       select: { id: true, usuarioId: true },
@@ -306,5 +307,36 @@ describe('DespachanteAcoesAutomacao', () => {
     const { despachante } = criarDespachante();
 
     await expect(despachante.executar(entrada)).rejects.toThrow('banco indisponivel');
+  });
+});
+
+describe('CV-04 fatia 2: ação de automação respeita o ciclo de vida da ficha', () => {
+  beforeEach(() => registrarNotificacaoMock.mockReset().mockResolvedValue(1));
+
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO', undefined])('ficha %s: tarefa e notificação são ignoradas sem gravar', async (statusCicloVida) => {
+    const { despachante, repositorioPacientes, executarInsert } = criarDespachante();
+    repositorioPacientes.findOne.mockResolvedValue({ id: entrada.pacienteId, statusCicloVida });
+    await expect(despachante.executar({ ...entrada, acao: acaoCriarTarefa })).resolves.toEqual({ status: 'ignorada' });
+    await expect(despachante.executar(entrada)).resolves.toEqual({ status: 'ignorada' });
+    expect(executarInsert).not.toHaveBeenCalled();
+    expect(registrarNotificacaoMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD'])('ficha %s: grava tarefa e notificação com a ficha travada em FOR SHARE', async (statusCicloVida) => {
+    const { despachante, repositorioPacientes, executarInsert } = criarDespachante();
+    repositorioPacientes.findOne.mockResolvedValue({ id: entrada.pacienteId, statusCicloVida });
+    await expect(despachante.executar({ ...entrada, acao: acaoCriarTarefa })).resolves.toEqual({ status: 'executada' });
+    await expect(despachante.executar(entrada)).resolves.toEqual({ status: 'executada' });
+    expect(executarInsert).toHaveBeenCalledTimes(1);
+    expect(registrarNotificacaoMock).toHaveBeenCalledTimes(1);
+    for (const [opcoes] of repositorioPacientes.findOne.mock.calls) {
+      expect(opcoes).toMatchObject({ where: { id: entrada.pacienteId, tenantId: entrada.tenantId }, lock: { mode: 'pessimistic_read' } });
+    }
+  });
+
+  it('sem paciente (regra geral) a notificação continua', async () => {
+    const { despachante, repositorioPacientes } = criarDespachante();
+    await expect(despachante.executar({ ...entrada, pacienteId: undefined })).resolves.toEqual({ status: 'executada' });
+    expect(repositorioPacientes.findOne).not.toHaveBeenCalled();
   });
 });

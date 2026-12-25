@@ -1,13 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { DataSource, In, IsNull, MoreThan } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, MoreThan } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
 import { aceitaAlgumCanal, canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao } from '../../comunicacoes/dominio/preferencias-comunicacao';
+import { sqlFichaAceitaEscrita } from '../../pacientes/aplicacao/ficha-em-worker';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
+import { travarConsultaComFicha } from './ficha-da-consulta';
 import { EVENTO_REAGENDAMENTO_APOS_FALTA, lerReagendamentoAposFalta, prazoReagendamentoVencido, ReagendamentoAposFalta } from '../dominio/reagendamento-apos-falta';
 
 @Injectable()
@@ -35,6 +37,7 @@ export class ProcessadorReagendamentoAposFalta {
         .where('consulta.tenant_id = :tenantId and consulta.status = :status', { tenantId, status: 'falta' })
         .andWhere("consulta.payload -> 'reagendamentoAposFalta' ->> 'estado' = 'aprovado'")
         .andWhere("(consulta.payload -> 'reagendamentoAposFalta' ->> 'proximaTentativaEm' is null or consulta.payload -> 'reagendamentoAposFalta' ->> 'proximaTentativaEm' <= :agoraIso)", { agoraIso: agora.toISOString() })
+        .andWhere(sqlFichaAceitaEscrita('consulta.paciente_id'))
         .orderBy('consulta.atualizado_em', 'ASC').take(30).getMany();
       return consultas.map((consulta) => consulta.id);
     });
@@ -45,7 +48,7 @@ export class ProcessadorReagendamentoAposFalta {
         try {
           await this.executorTenant.executar(tenantId, async (gerenciador) => {
             const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-            const atual = await repositorio.findOne({ where: { id, tenantId, status: 'falta' }, lock: { mode: 'pessimistic_write' } });
+            const atual = await this.travarFalta(gerenciador, tenantId, id);
             const decisao = lerReagendamentoAposFalta(atual?.payload);
             if (atual && decisao?.estado === 'aprovado') {
               await repositorio.update({ id, tenantId }, {
@@ -59,10 +62,19 @@ export class ProcessadorReagendamentoAposFalta {
     }
   }
 
+  /**
+   * CV-04 fatia 2: toda escrita deste worker passa por aqui. Trava a ficha e depois a consulta; ficha que nao aceita
+   * escrita ou consulta que saiu de `falta` devolve `undefined`, e nada e gravado.
+   */
+  private async travarFalta(gerenciador: EntityManager, tenantId: string, consultaId: string): Promise<AgendaConsultaOrm | undefined> {
+    const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, { finalidade: 'escrita', ignorarFichaBloqueada: true });
+    return consulta?.status === 'falta' ? consulta : undefined;
+  }
+
   private async processarConsulta(tenantId: string, consultaId: string, agora: Date): Promise<void> {
     const contexto = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const consulta = await repositorio.findOne({ where: { id: consultaId, tenantId, status: 'falta' } });
+      const consulta = await this.travarFalta(gerenciador, tenantId, consultaId);
       const estado = lerReagendamentoAposFalta(consulta?.payload);
       if (!consulta || estado?.estado !== 'aprovado') return undefined;
       const atualizar = async (novo: ReagendamentoAposFalta) => {
@@ -123,7 +135,7 @@ export class ProcessadorReagendamentoAposFalta {
     if (!escolhido?.canal || !escolhido.template) {
       await this.executorTenant.executar(tenantId, async (gerenciador) => {
         const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-        const atual = await repositorio.findOne({ where: { id: consultaId, tenantId, status: 'falta' }, lock: { mode: 'pessimistic_write' } });
+        const atual = await this.travarFalta(gerenciador, tenantId, consultaId);
         const decisao = lerReagendamentoAposFalta(atual?.payload);
         if (atual && decisao?.estado === 'aprovado') {
           await repositorio.update({ id: consultaId, tenantId }, {
@@ -156,9 +168,10 @@ export class ProcessadorReagendamentoAposFalta {
         } : {})
       }
     });
+    if (!mensagem) return; // Ficha bloqueada entre a leitura e a criacao: nada foi gravado.
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const atual = await repositorio.findOne({ where: { id: consultaId, tenantId, status: 'falta' }, lock: { mode: 'pessimistic_write' } });
+      const atual = await this.travarFalta(gerenciador, tenantId, consultaId);
       const decisaoAtual = lerReagendamentoAposFalta(atual?.payload);
       if (atual && decisaoAtual?.estado === 'aprovado') {
         await repositorio.update({ id: consultaId, tenantId }, {

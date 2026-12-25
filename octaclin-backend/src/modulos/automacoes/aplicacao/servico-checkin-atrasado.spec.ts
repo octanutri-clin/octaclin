@@ -31,6 +31,7 @@ function paciente(sobrescritas: Record<string, unknown> = {}) {
     ultimoCheckinEm: null,
     criadoEm: diasAtras(400),
     arquivadoEm: null,
+    statusCicloVida: 'ACTIVE',
     ...sobrescritas
   };
 }
@@ -79,7 +80,9 @@ function criarServico(dados: Cenario = {}) {
             item.profissionalResponsavelId === where.profissionalResponsavelId &&
             !item.arquivadoEm
         )
-    )
+    ),
+    findOne: jest.fn(async ({ where }: { where: { id: string; tenantId: string } }) =>
+      pacientes.find((item) => item.id === where.id && item.tenantId === where.tenantId) ?? null)
   };
   const repositorioExecucoes = {
     find: jest.fn(
@@ -145,7 +148,7 @@ function criarServico(dados: Cenario = {}) {
 
   const servico = new ServicoCheckinAtrasado(executorTenant as never);
 
-  return { servico, execucoes, repositorioRegras, repositorioPacientes, repositorioExecucoes };
+  return { servico, execucoes, gerenciador, repositorioRegras, repositorioPacientes, repositorioExecucoes };
 }
 
 describe('ServicoCheckinAtrasado.simular', () => {
@@ -299,5 +302,24 @@ describe('ServicoCheckinAtrasado.processarRodada', () => {
     expect(resultado.regrasComErro).toBe(1);
     expect(resultado.pacientesDisparados).toBe(1);
     expect(execucoes.some((item) => item.regraId === 'regra-ok' && item.status === 'pendente')).toBe(true);
+  });
+});
+
+describe('CV-04 fatia 2: check-in atrasado respeita o ciclo de vida da ficha', () => {
+  it.each(['DELETION_PENDING', 'DELETED', 'ESTADO_DESCONHECIDO', undefined])('ficha %s depois da seleção: não cria execução e conta como ignorada', async (statusCicloVida) => {
+    // O fake devolve a ficha na seleção mesmo bloqueada: simula a eliminação entre a seleção e o disparo.
+    const { servico, gerenciador } = criarServico({ pacientes: [paciente({ statusCicloVida })] });
+    await expect(servico.processarRodada('tenant-1', AGORA)).resolves.toMatchObject({
+      pacientesDisparados: 0, pacientesIgnorados: 1, pacientesComErro: 0
+    });
+    expect(gerenciador.createQueryBuilder).not.toHaveBeenCalled();
+  });
+
+  it('a seleção só pede fichas que aceitam escrita', async () => {
+    const { servico, repositorioPacientes } = criarServico();
+    await expect(servico.processarRodada('tenant-1', AGORA)).resolves.toMatchObject({ pacientesDisparados: 1 });
+    const where = repositorioPacientes.find.mock.calls[0][0].where as unknown as { statusCicloVida: { value: string[] } };
+    expect(where.statusCicloVida.value).toEqual(['ACTIVE', 'ARCHIVED', 'RETENTION_HELD']);
+    expect(repositorioPacientes.findOne).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
   });
 });

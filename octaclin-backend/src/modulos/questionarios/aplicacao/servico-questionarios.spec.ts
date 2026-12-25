@@ -106,6 +106,10 @@ function criarRepositorioFake(
   }
 
   function corresponde(valorItem: unknown, valorConsulta: unknown): boolean {
+    // Único Raw usado aqui: a ficha do agendamento aceita escrita. O SQL é provado em PostgreSQL.
+    if(valorConsulta && typeof valorConsulta==='object' && '_type' in valorConsulta && valorConsulta._type==='raw') {
+      return (dados.pacientes ?? []).some((p: Record<string, unknown>) => p.id===valorItem && ['ACTIVE','ARCHIVED','RETENTION_HELD'].includes(String(p.statusCicloVida ?? 'ACTIVE')));
+    }
     if(valorConsulta && typeof valorConsulta==='object' && '_type' in valorConsulta && valorConsulta._type==='not') {
       return !corresponde(valorItem,(valorConsulta as {_value?:unknown})._value);
     }
@@ -973,7 +977,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {
@@ -1016,7 +1020,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {
@@ -1047,7 +1051,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {
@@ -1077,7 +1081,7 @@ describe('ServicoQuestionarios', () => {
       respostaCheckins: [],
       respostaValors: [],
       pacientes: [
-        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', ultimoCheckinEm: null }
+        { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1', statusCicloVida: 'ACTIVE', ultimoCheckinEm: null }
       ],
       regrasAutomacao: [
         {
