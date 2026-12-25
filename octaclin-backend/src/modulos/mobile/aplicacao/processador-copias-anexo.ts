@@ -84,7 +84,8 @@ export class ProcessadorCopiasAnexo {
     // O aviso não leva a chave: ela contém os identificadores da ficha e do anexo.
     if (erro) this.logger.warn(`Copia de anexo nao conferida (${erro}).`);
     await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(OutboxEventoOrm).update(
-      { id: evento.id, tenantId, status: 'processando' },
+      // R4-742-11: só a reivindicação desta rodada conclui; outra pode ter assumido depois de uma hora.
+      { id: evento.id, tenantId, status: 'processando', reivindicadoEm: agora },
       erro ? { status: 'falhou', erro }
         : concluido ? { status: 'processado', processadoEm: agora, erro: null as never } : { erro: null as never }
     ));

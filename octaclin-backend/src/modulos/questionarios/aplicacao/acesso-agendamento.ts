@@ -9,6 +9,11 @@ import { QuestionarioOrm } from '../infraestrutura/questionario.orm';
 import { AgendamentoQuestionarioOrm } from '../infraestrutura/agendamento-questionario.orm';
 import { estadoAgendamento } from '../dominio/estado-agendamento';
 
+/** R4-741-05: o ator continua autorizado; é a ficha que não aceita escrita. Para o HTTP, é o mesmo 404 dos demais casos. */
+export class FichaIndisponivelNoAgendamento extends NotFoundException {
+  constructor() { super('Agendamento não disponível.'); }
+}
+
 /** Ordem compartilhada: questionário → identidade → sessão (HTTP) → profissional → paciente → agenda.
  * Cada transação processa uma agenda; não acumular locks entre candidatos do worker.
  * Identificadores candidatos não concedem acesso. Conteúdo só é lido depois desta validação.
@@ -30,7 +35,8 @@ export async function autorizarContextoAgendamento(
     where:{id:pacienteId,tenantId,arquivadoEm:IsNull(),...(profissionalId ? {profissionalResponsavelId:profissionalId} : {})},
     select:{id:true,statusCicloVida:true},lock:{mode:'pessimistic_read'},
   });
-  if (!paciente || ['DELETED','DELETION_PENDING'].includes(paciente.statusCicloVida ?? '')) throw new NotFoundException('Agendamento não disponível.');
+  if (!paciente) throw new NotFoundException('Agendamento não disponível.');
+  if (['DELETED','DELETION_PENDING'].includes(paciente.statusCicloVida ?? '')) throw new FichaIndisponivelNoAgendamento();
   if (sessaoExpiraEm && sessaoExpiraEm.getTime() <= Date.now()) throw new UnauthorizedException('Sessão encerrada.');
 }
 

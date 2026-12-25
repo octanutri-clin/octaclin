@@ -3,6 +3,7 @@ import { EntityManager, In, IsNull } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { estadoFichaAceitaEscrita, travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import {
   CandidatoCheckinAtrasado,
@@ -140,8 +141,8 @@ export class ServicoCheckinAtrasado {
 
       for (const candidato of selecao.candidatos) {
         try {
-          await this.dispararCandidato(tenantId, regra, candidato, agora);
-          resultado.pacientesDisparados += 1;
+          if (await this.dispararCandidato(tenantId, regra, candidato, agora)) resultado.pacientesDisparados += 1;
+          else resultado.pacientesIgnorados += 1;
         } catch (erro) {
           resultado.pacientesComErro += 1;
           this.logger.error(
@@ -156,21 +157,24 @@ export class ServicoCheckinAtrasado {
     return resultado;
   }
 
+  /** `false`: a ficha deixou de aceitar escrita entre a selecao e o disparo; nada foi gravado. */
   private dispararCandidato(
     tenantId: string,
     regra: RegraAutomacaoOrm,
     candidato: CandidatoCheckinAtrasado,
     agora: Date
-  ): Promise<unknown> {
-    return this.executorTenant.executar(tenantId, (gerenciador) =>
-      dispararParaRegra(gerenciador, tenantId, regra, {
+  ): Promise<boolean> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      if (!(await travarFichaEmWorker(gerenciador, tenantId, candidato.pacienteId))) return false;
+      await dispararParaRegra(gerenciador, tenantId, regra, {
         tipo: GATILHO_CHECKIN_ATRASADO,
         pacienteId: candidato.pacienteId,
         origemTipo: 'checkin_atrasado_rodada',
         origemId: `${candidato.pacienteId}:${diaUtcChave(agora)}`,
         contexto: { evento: GATILHO_CHECKIN_ATRASADO }
-      })
-    );
+      });
+      return true;
+    });
   }
 
   private async selecionar(
@@ -183,7 +187,7 @@ export class ServicoCheckinAtrasado {
     // Escopo duro: a regra so alcanca pacientes ativos (nao arquivados) do profissional dono dela.
     const pacientes = await gerenciador.getRepository(PacienteOrm).find({
       select: { id: true, ultimoCheckinEm: true, criadoEm: true },
-      where: { tenantId, profissionalResponsavelId: regra.profissionalId, arquivadoEm: IsNull() }
+      where: { tenantId, profissionalResponsavelId: regra.profissionalId, arquivadoEm: IsNull(), statusCicloVida: estadoFichaAceitaEscrita() }
     });
     if (!pacientes.length) return { candidatos: [], excluidos: [] };
 

@@ -3,7 +3,7 @@ import { EntityManager, IsNull, Not } from 'typeorm';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../infraestrutura/paciente.orm';
-import { exigirFichaAceitaEscrita, fichaAceitaEscrita, FinalidadeAcessoFicha } from './ciclo-vida-escrita-clinica';
+import { exigirFichaAceitaEscrita, FinalidadeAcessoFicha } from './ciclo-vida-escrita-clinica';
 
 /**
  * Escopo da ficha para a equipe. CV-02a: DELETED some para qualquer finalidade (404 uniforme, como
@@ -35,18 +35,4 @@ export async function garantirEscopoPaciente(
   if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
   if (finalidade === 'escrita') exigirFichaAceitaEscrita(paciente.statusCicloVida);
   return paciente;
-}
-
-/**
- * CV-03: robôs que criam dado da ficha (sem usuário, sem carteira) conferem o ciclo de vida sob FOR SHARE, até o
- * commit. Sem a trava, a eliminação poderia terminar no meio e a linha nova sobraria numa ficha DELETED.
- * Chamar antes de travar qualquer mensagem da ficha: a eliminação trava a ficha primeiro e as mensagens depois.
- */
-export async function travarFichaSeAceitaEscrita(m: EntityManager, tenantId: string, pacienteId: string): Promise<boolean> {
-  const ficha = await m.getRepository(PacienteOrm).findOne({
-    select: { id: true, statusCicloVida: true },
-    where: { id: pacienteId, tenantId },
-    lock: { mode: 'pessimistic_read' }
-  });
-  return fichaAceitaEscrita(ficha?.statusCicloVida);
 }

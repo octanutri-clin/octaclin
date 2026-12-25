@@ -11,8 +11,8 @@ import {
   calcularPrioridadeAcompanhamento,
   entrouEmAltaPrioridade
 } from '../dominio/prioridade-acompanhamento';
+import { estadoFichaAceitaEscrita, travarFichaEmWorker } from './ficha-em-worker';
 import { PacienteOrm } from '../infraestrutura/paciente.orm';
-import { travarFichaSeAceitaEscrita } from './escopo-paciente';
 import { PrioridadeAcompanhamentoHistoricoOrm } from '../infraestrutura/prioridade-acompanhamento-historico.orm';
 import { PrioridadeAcompanhamentoPacienteOrm } from '../infraestrutura/prioridade-acompanhamento-paciente.orm';
 
@@ -58,7 +58,7 @@ export class ServicoRecalculoPrioridadeAcompanhamento {
     const pacientes = await this.executorTenant.executar(tenantId, async (gerenciador) =>
       gerenciador
         .getRepository(PacienteOrm)
-        .find({ select: { id: true }, where: { tenantId, arquivadoEm: IsNull() } })
+        .find({ select: { id: true }, where: { tenantId, arquivadoEm: IsNull(), statusCicloVida: estadoFichaAceitaEscrita() } })
     );
 
     const resultado: ResultadoRecalculoPrioridadeTenant = {
@@ -75,9 +75,12 @@ export class ServicoRecalculoPrioridadeAcompanhamento {
         // impede que esse estado contamine os pacientes seguintes. A trava
         // de rodada por tenant continua mantida pelo processador enquanto
         // este metodo executa.
-        const gravouHistoricoNovo = await this.executorTenant.executar(tenantId, (gerenciador) =>
-          this.recalcularPaciente(gerenciador, tenantId, paciente.id, agora)
-        );
+        const gravouHistoricoNovo = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+          // CV-04 fatia 2: a ficha pode ter saido de circulacao depois da selecao. Nada e gravado nem contado.
+          if (!(await travarFichaEmWorker(gerenciador, tenantId, paciente.id))) return undefined;
+          return this.recalcularPaciente(gerenciador, tenantId, paciente.id, agora);
+        });
+        if (gravouHistoricoNovo === undefined) continue;
         if (gravouHistoricoNovo) resultado.pacientesAtualizados += 1;
         else resultado.pacientesInalterados += 1;
       } catch (erro) {
@@ -103,8 +106,6 @@ export class ServicoRecalculoPrioridadeAcompanhamento {
     pacienteId: string,
     agora: Date
   ): Promise<boolean> {
-    // A lista de pacientes foi lida em outra transacao; ficha em eliminacao ou DELETED nao ganha calculo novo.
-    if (!(await travarFichaSeAceitaEscrita(gerenciador, tenantId, pacienteId))) return false;
     const janelaFaltasInicio = new Date(agora.getTime() - JANELA_FALTAS_DIAS * 24 * 60 * 60 * 1000);
     const repositorioConsultas = gerenciador.getRepository(AgendaConsultaOrm);
 

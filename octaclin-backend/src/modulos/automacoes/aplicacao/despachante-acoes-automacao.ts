@@ -4,8 +4,8 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
+import { travarFichaEmWorker } from '../../pacientes/aplicacao/ficha-em-worker';
 import { AcompanhamentoTarefaOrm } from '../../pacientes/infraestrutura/acompanhamento-tarefa.orm';
-import { travarFichaSeAceitaEscrita } from '../../pacientes/aplicacao/escopo-paciente';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { AcaoAutomacao, TipoAcaoAutomacao } from '../dominio/acoes-automacao';
@@ -70,8 +70,8 @@ export class DespachanteAcoesAutomacao {
   async executar(entrada: EntradaExecucaoAcaoAutomacao): Promise<SaidaExecucaoAcaoAutomacao> {
     if (entrada.acao.tipo === 'notificar_profissional') {
       return this.executorTenant.executar(entrada.tenantId, async (gerenciador) => {
-        if (entrada.pacienteId && !(await travarFichaSeAceitaEscrita(gerenciador, entrada.tenantId, entrada.pacienteId))) {
-          throw new DestinoAcaoAutomacaoInvalido('destino_indisponivel');
+        if (entrada.pacienteId && !(await travarFichaEmWorker(gerenciador, entrada.tenantId, entrada.pacienteId))) {
+          return { status: 'ignorada' };
         }
         await registrarNotificacao(gerenciador, entrada.tenantId, {
           tipo: 'automacao_executada',
@@ -85,8 +85,8 @@ export class DespachanteAcoesAutomacao {
     }
 
     if (entrada.acao.tipo === 'criar_tarefa') {
-      const acao = entrada.acao;
-      if (!entrada.pacienteId) throw new DestinoAcaoAutomacaoInvalido('paciente_obrigatorio');
+      const { acao, pacienteId } = entrada;
+      if (!pacienteId) throw new DestinoAcaoAutomacaoInvalido('paciente_obrigatorio');
       const tarefaId = identificadorDeterministico('tarefa-automacao', entrada.chaveIdempotencia);
 
       return this.executorTenant.executar(entrada.tenantId, async (gerenciador) => {
@@ -97,7 +97,7 @@ export class DespachanteAcoesAutomacao {
         });
         if (existente) return { status: 'executada' };
 
-        const fichaDisponivel = await travarFichaSeAceitaEscrita(gerenciador, entrada.tenantId, entrada.pacienteId!);
+        if (!(await travarFichaEmWorker(gerenciador, entrada.tenantId, pacienteId))) return { status: 'ignorada' };
         const profissional = await gerenciador.getRepository(ProfissionalOrm).findOne({
           select: { id: true, usuarioId: true },
           where: { id: entrada.profissionalId, tenantId: entrada.tenantId, arquivadoEm: IsNull() }
@@ -108,7 +108,7 @@ export class DespachanteAcoesAutomacao {
               where: { id: profissional.usuarioId, tenantId: entrada.tenantId, ativo: true }
             })
           : null;
-        if (!fichaDisponivel || !profissional || !usuario) {
+        if (!profissional || !usuario) {
           throw new DestinoAcaoAutomacaoInvalido('destino_indisponivel');
         }
 
@@ -120,7 +120,7 @@ export class DespachanteAcoesAutomacao {
           .values({
             id: tarefaId,
             tenantId: entrada.tenantId,
-            pacienteId: entrada.pacienteId,
+            pacienteId,
             profissionalId: usuario.id,
             tituloCriptografado: this.criptografia.criptografar(acao.titulo),
             categoria: 'tarefa',
