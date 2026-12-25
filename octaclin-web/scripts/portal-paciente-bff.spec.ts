@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { MENSAGEM_FICHA_EM_EXCLUSAO } from '../lib/ficha-em-exclusao';
+import { ErroFormularioPublico, mensagemSeguraOuGenerica } from '../lib/formularios-publicos-api';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -129,6 +131,21 @@ test('portal do paciente: mensagem de negócio conhecida vira texto próprio só
     // Corpo de erro grande ou não JSON não é repassado.
     global.fetch = (async () => new Response('CANARIO_PRIVADO'.repeat(1000), { status: 409 })) as typeof fetch;
     await conferirErro('perfil', await atualizarPerfil(corpo('PATCH') as never), 409, MENSAGENS_ERRO_PORTAL[409]);
+  } finally { restaurarFetch(original); __clearCookies(); }
+});
+
+test('portal do paciente: ficha em eliminação explica o bloqueio, sem pedir para tentar de novo', async () => {
+  const original = global.fetch;
+  __setCookies(cookiesSessaoValida());
+  try {
+    for (const message of ['Ficha em processo de eliminação: novas alterações estão bloqueadas.', 'Ficha em processo de eliminação: novas alterações clínicas estão bloqueadas.']) {
+      global.fetch = (async () => Response.json({ message }, { status: 409 })) as typeof fetch;
+      await conferirErro('perfil', await atualizarPerfil(corpo('PATCH') as never), 409,
+        MENSAGEM_FICHA_EM_EXCLUSAO);
+      // Formulário público: a tela mostra a mensagem 4xx do backend, menos esta.
+      assert.equal(mensagemSeguraOuGenerica(new ErroFormularioPublico(message, 409), 'genérica'), MENSAGEM_FICHA_EM_EXCLUSAO);
+    }
+    assert.equal(mensagemSeguraOuGenerica(new ErroFormularioPublico('Formulario expirado.', 400), 'genérica'), 'Formulario expirado.');
   } finally { restaurarFetch(original); __clearCookies(); }
 });
 

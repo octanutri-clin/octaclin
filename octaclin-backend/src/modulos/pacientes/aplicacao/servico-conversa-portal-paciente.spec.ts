@@ -19,7 +19,8 @@ function montarServico(configuracao?: Record<string, unknown>) {
   const mensagens: Record<string, any>[] = [];
   const repository = (itens: Record<string, any>[], prefixo: string) => ({
     findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
-      itens.find((item) => Object.entries(where).every(([chave, valor]) => item[chave] === valor)) ?? null
+      itens.find((item) => Object.entries(where).every(([chave, valor]) =>
+        (valor as { _type?: string } | null)?._type === 'isNull' ? item[chave] == null : item[chave] === valor)) ?? null
     ),
     find: jest.fn(async ({ where, order, skip, take }: {
       where: Record<string, unknown>;
@@ -234,5 +235,46 @@ describe('ServicoConversaPortalPaciente', () => {
     expect(resposta.mensagens.map((mensagem) => mensagem.autor)).toEqual(['paciente', 'equipe']);
     expect(mensagens).toHaveLength(2);
     expect(conversas[0].prazoRespostaEm).toBeUndefined();
+  });
+
+  describe('CV-02b lote 4: ciclo de vida da ficha', () => {
+    const BLOQUEIO = { status: 409, message: 'Ficha em processo de eliminação: novas alterações estão bloqueadas.' };
+    async function comConversa(statusCicloVida: string) {
+      const f = montarServico();
+      const conversa = await f.servico.enviarMensagemPaciente('tenant-a', pacienteAutenticado.usuarioId, 'Dúvida');
+      f.paciente.statusCicloVida = statusCicloVida;
+      return { ...f, conversa };
+    }
+
+    it('DELETION_PENDING: paciente e equipe não escrevem; a leitura continua', async () => {
+      const f = await comConversa('DELETION_PENDING');
+      await expect(f.servico.enviarMensagemPaciente('tenant-a', pacienteAutenticado.usuarioId, 'Nova')).rejects.toMatchObject(BLOQUEIO);
+      await expect(f.servico.responderEquipe('tenant-a', superAdmin, f.conversa.id, 'Resposta')).rejects.toMatchObject(BLOQUEIO);
+      await expect(f.servico.encerrarConversa('tenant-a', superAdmin, f.conversa.id)).rejects.toMatchObject(BLOQUEIO);
+      expect(f.mensagens).toHaveLength(1);
+      expect(f.conversas[0].status).toBe('aguardando_clinica');
+      await expect(f.servico.obterConversaPaciente('tenant-a', pacienteAutenticado.usuarioId)).resolves.toMatchObject({ id: f.conversa.id });
+      await expect(f.servico.obterConversaEquipe('tenant-a', superAdmin, f.conversa.id)).resolves.toMatchObject({ id: f.conversa.id });
+    });
+    it('DELETED: a equipe recebe o 404 de conversa inexistente e nada é gravado', async () => {
+      const f = await comConversa('DELETED');
+      const ausente = { status: 404, message: 'Conversa não encontrada.' };
+      await expect(f.servico.obterConversaEquipe('tenant-a', superAdmin, f.conversa.id)).rejects.toMatchObject(ausente);
+      await expect(f.servico.responderEquipe('tenant-a', superAdmin, f.conversa.id, 'Resposta')).rejects.toMatchObject(ausente);
+      await expect(f.servico.encerrarConversa('tenant-a', superAdmin, f.conversa.id)).rejects.toMatchObject(ausente);
+      await expect(f.servico.enviarMensagemPaciente('tenant-a', pacienteAutenticado.usuarioId, 'Nova')).rejects.toBeInstanceOf(ForbiddenException);
+      expect(f.mensagens).toHaveLength(1);
+    });
+    it('responder trava a ficha antes da conversa', async () => {
+      const f = await comConversa('ACTIVE');
+      const ordem: string[] = [];
+      for (const [nome, entidade] of [['ficha', PacienteOrm], ['conversa', ConversaPortalPacienteOrm]] as const) {
+        const repo = f.gerenciador.getRepository(entidade);
+        const original = repo.findOne;
+        repo.findOne = jest.fn(async (opcoes: { lock?: unknown }) => { if (opcoes.lock) ordem.push(nome); return original(opcoes); });
+      }
+      await f.servico.responderEquipe('tenant-a', superAdmin, f.conversa.id, 'Resposta');
+      expect(ordem).toEqual(['ficha', 'conversa']);
+    });
   });
 });

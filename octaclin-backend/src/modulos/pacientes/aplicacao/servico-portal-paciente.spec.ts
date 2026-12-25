@@ -2594,4 +2594,69 @@ describe('ServicoPortalPaciente', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
+
+  describe('CV-02b lote 4: o portal respeita o ciclo de vida da ficha', () => {
+    const T = 'tenant-1', U = 'usuario-1';
+    const montar = (statusCicloVida: string) => criarServico({
+      pacientes: [{ id: 'paciente-1', tenantId: T, usuarioId: U, profissionalResponsavelId: 'profissional-1', statusCicloVida, nomeCriptografado: Buffer.from('cripto:Sintético') }],
+      tarefas: [{ id: 'tarefa-1', tenantId: T, pacienteId: 'paciente-1', profissionalId: 'profissional-1', categoria: 'meta', status: 'pendente', tituloCriptografado: Buffer.from('cripto:Meta') }],
+      envioMaterials: [
+        { id: 'envio-novo', tenantId: T, pacienteId: 'paciente-1', materialId: 'm-1', status: 'enviado' },
+        { id: 'envio-lido', tenantId: T, pacienteId: 'paciente-1', materialId: 'm-1', status: 'visualizado', visualizadoEm: new Date('2026-12-01T12:00:00Z') }
+      ],
+      diarios: [{ id: 'diario-1', tenantId: T, pacienteId: 'paciente-1', tipo: 'humor', valorCriptografado: Buffer.from('cripto:{"humor":"bem","adesaoPlano":80}'), registradoEm: new Date('2026-12-01T12:00:00Z') }],
+      sincronizacaos: [{ id: 's-1', tenantId: T, pacienteId: 'paciente-1', idLocal: 'local-1', recursoId: 'diario-1' }],
+      consentimentos: [], respostaCheckins: [], conversasPortal: [], mensagensPortal: []
+    });
+    type Fixture = ReturnType<typeof montar>;
+    const aceites = { aceiteTermosUso: true, aceitePoliticaPrivacidade: true, aceiteLgpd: true };
+    const ESCRITAS: Array<[string, (f: Fixture) => Promise<unknown>]> = [
+      ['check-in', (f) => f.servico.registrarCheckinRapido(T, U, { humor: 'bem', adesaoPlano: 80 } as never)],
+      ['perfil', (f) => f.servico.atualizarPerfil(T, U, { nome: 'Outro nome sintético' } as never)],
+      ['aceite LGPD', (f) => f.servico.registrarConsentimentoLgpd(T, U, { ...aceites, prefereEmail: false } as never)],
+      ['concluir tarefa', (f) => f.servico.concluirTarefa(T, U, 'tarefa-1')],
+      ['material lido', (f) => f.servico.marcarMaterialVisualizado(T, U, 'envio-novo')]
+    ];
+    const LEITURAS_E_DIREITOS: Array<[string, (f: Fixture) => Promise<unknown>]> = [
+      ['exportação própria', (f) => f.servico.exportarDadosLgpd(T, U)],
+      ['solicitação LGPD', (f) => f.servico.registrarSolicitacaoLgpd(T, U, { tipo: 'acesso' } as never)],
+      ['material já lido', (f) => f.servico.marcarMaterialVisualizado(T, U, 'envio-lido')],
+      ['replay de check-in', (f) => f.servico.registrarCheckinRapido(T, U, { humor: 'bem', adesaoPlano: 80, idLocal: 'local-1' } as never)]
+    ];
+    const gravacoes = (f: Fixture) => Object.values(f.repositorios).reduce((total, repo) => total + (repo as { save: jest.Mock }).save.mock.calls.length, 0);
+
+    it.each(ESCRITAS)('%s: DELETION_PENDING ou estado desconhecido dá 409 sem gravar', async (_nome, chamar) => {
+      for (const estado of ['DELETION_PENDING', 'QUALQUER']) {
+        const f = montar(estado);
+        await expect(chamar(f)).rejects.toMatchObject({ status: 409, message: 'Ficha em processo de eliminação: novas alterações estão bloqueadas.' });
+        expect(gravacoes(f)).toBe(0);
+      }
+    });
+    it.each([...ESCRITAS, ...LEITURAS_E_DIREITOS])('%s: DELETED dá a mesma negação de usuário sem ficha', async (_nome, chamar) => {
+      const f = montar('DELETED');
+      await expect(chamar(f)).rejects.toMatchObject({ status: 403, message: 'Usuario nao possui paciente vinculado.' });
+      expect(gravacoes(f)).toBe(0);
+    });
+    it('formulário respondido de ficha DELETED: a ficha é negada antes de procurar a resposta', async () => {
+      const f = montar('DELETED');
+      await expect(f.servico.obterFormularioRespondido(T, U, 'r-1')).rejects.toMatchObject({ message: 'Usuario nao possui paciente vinculado.' });
+      expect(f.repositorios.respostaCheckin.findOne).not.toHaveBeenCalled();
+    });
+    it.each(ESCRITAS)('%s: ficha ACTIVE, ARCHIVED ou RETENTION_HELD segue gravando', async (_nome, chamar) => {
+      for (const estado of ['ACTIVE', 'ARCHIVED', 'RETENTION_HELD']) {
+        const f = montar(estado);
+        await chamar(f);
+        expect(gravacoes(f)).toBeGreaterThan(0);
+      }
+    });
+    it.each(LEITURAS_E_DIREITOS)('%s: continua em DELETION_PENDING', async (_nome, chamar) => {
+      await expect(chamar(montar('DELETION_PENDING'))).resolves.toBeDefined();
+    });
+    it.each([...ESCRITAS, LEITURAS_E_DIREITOS[1]])('%s: a ficha é travada na mesma leitura', async (nome, chamar) => {
+      const f = montar('ACTIVE');
+      await chamar(f);
+      const modo = ['check-in', 'perfil', 'aceite LGPD'].includes(nome) ? 'pessimistic_write' : 'pessimistic_read';
+      expect(f.repositorios.paciente.findOne.mock.calls[0][0]).toMatchObject({ lock: { mode: modo } });
+    });
+  });
 });
