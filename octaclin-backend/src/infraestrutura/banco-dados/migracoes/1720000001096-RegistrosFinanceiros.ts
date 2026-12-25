@@ -7,7 +7,10 @@ const TENANT_ATUAL = "nullif(current_setting('app.tenant_id', true), '')::uuid";
  * apagado. Só data, valor, forma e situação; o pagador é um código (HMAC por clínica), sem nome, ficha ou consulta.
  * Sem política de UPDATE nem de DELETE: o registro não muda, e apagar depois de 6 anos (decisão 11) exige outra
  * migration, com a aprovação da clínica.
- * Aditiva. Precisa estar aplicada antes do deploy: o relatório de recebimentos lê esta tabela.
+ * `agenda_consultas.google_escritas_respondidas` (R4-756-01): `true` só na consulta criada pela versão que grava a coluna,
+ * enquanto toda escrita no Google teve a resposta gravada antes da seguinte. Nas linhas que já existem, a falta de id e
+ * de resumo não prova que o evento nunca foi criado.
+ * Aditiva. Precisa estar aplicada antes do deploy: o relatório lê a tabela e a agenda grava a coluna.
  * @aplicacao fora-de-banda
  */
 export class RegistrosFinanceiros1720000001096 implements MigrationInterface {
@@ -39,6 +42,7 @@ export class RegistrosFinanceiros1720000001096 implements MigrationInterface {
       alter table registros_financeiros force row level security;
       create policy registros_financeiros_leitura on registros_financeiros for select using (tenant_id = ${TENANT_ATUAL});
       create policy registros_financeiros_criacao on registros_financeiros for insert with check (tenant_id = ${TENANT_ATUAL});
+      alter table agenda_consultas add column google_escritas_respondidas boolean not null default false;
     `);
   }
 
@@ -49,6 +53,8 @@ export class RegistrosFinanceiros1720000001096 implements MigrationInterface {
     const linhas: Array<{ existe: boolean }> = await q.query('select exists(select 1 from registros_financeiros) as existe');
     // A origem já foi apagada: esta é a única cópia do pagamento.
     if (linhas[0]?.existe !== false) throw new Error('Rollback recusado: preservar os registros financeiros.');
+    // Sem a coluna, a consulta volta a contar como não provada: a limpeza a mantém.
+    await q.query('alter table agenda_consultas drop column google_escritas_respondidas');
     await q.query('drop table registros_financeiros');
   }
 }
