@@ -240,7 +240,7 @@ test('snapshot revisado preserva byte e cobertura da captura autenticada', () =>
 test('valida estrutura e cobertura do inventario real na data da captura', () => {
   const inventario = JSON.parse(readFileSync(INVENTARIO_REAL, 'utf8'));
   // Captura autenticada de 25/12: 214 IA sem correcao publicada e 1 Semgrep.
-  // Prazo proposto ate 08/01/2027.
+  // Prazo ratificado ate 08/01/2027.
   assert.equal(inventario.gateEncerramentoSq4, undefined);
   assert.deepEqual(inventario.causas.map(({ id }) => id), [
     'SQ-2026-004', 'SQ-2026-258',

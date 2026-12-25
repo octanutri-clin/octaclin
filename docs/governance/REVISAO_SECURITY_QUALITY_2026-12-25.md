@@ -1,13 +1,14 @@
 # Revisão SQ — 25/12/2026
 
-## Estado vigente: proposta, pendente de ratificação
+## Estado vigente: ratificação e aplicação
 
 - **Sintoma:** em 25/12 venceram as causas `SQ-2026-004`, `SQ-2026-261`, `SQ-2026-262` e `SQ-2026-263`, com `revisarEm` em
   24/12. O check "Governança de repositório" passou a reprovar a `main` e todo PR aberto.
 - **Diagnóstico:** não há defeito no validador nem nos PRs. O aviso agendado de 21/12
   ([run 50868100534](https://github.com/octanutri-clin/octaclin/actions/runs/50868100534)) já apontava o vencimento.
-- **Ratificação:** pendente. Autorizar merges ou a correção do CI não equivale a aceitar o risco, regra da
-  [revisão anterior](REVISAO_SECURITY_QUALITY_2026-12-10.md). Resposta pedida ao proprietário: **"Ratifico até 08/01"**.
+- **Ratificação:** o proprietário respondeu **"Ratifico até 08/01"** em 25/12, depois de receber a proposta explícita abaixo.
+  Segue a regra da [revisão anterior](REVISAO_SECURITY_QUALITY_2026-12-10.md): autorizar merges ou a correção do CI não
+  equivale a aceitar o risco.
 
 ## Evidência autenticada
 
@@ -21,7 +22,7 @@
 
 ## Reconciliação
 
-| Causa | Alertas | Disposição | Severidade contextual | Revisão proposta |
+| Causa | Alertas | Disposição | Severidade contextual | Revisão |
 | --- | --- | --- | --- | --- |
 | `SQ-2026-004`: pacotes Debian da imagem IA sem correção publicada | 214 | aguardando upstream | critical (mantida) | 08/01/2027 |
 | `SQ-2026-258`: Semgrep em arquivo de teste | 1 | falso positivo | none | 08/02/2027 (sem mudança) |
@@ -41,10 +42,10 @@
 - **Severidades de scanner na imagem IA:** 53 high (eram 47), 74 medium, 68 low e 19 none. Nenhum critical.
 - Não há hoje alerta aberto com versão corrigida publicada.
 
-## Prazo proposto
+## Prazo ratificado
 
 - **08/01/2027** para a `SQ-2026-004`: é o teto do SLA critical, 14 dias contados da captura.
-- Ratificar significa aceitar conviver com esses 214 alertas até essa data, sem corrigir, porque o fornecedor ainda não
+- A ratificação significa conviver com esses 214 alertas até essa data, sem corrigir, porque o fornecedor ainda não
   publicou correção.
 
 ## Provas
