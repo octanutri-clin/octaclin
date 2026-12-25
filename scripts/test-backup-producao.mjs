@@ -315,10 +315,12 @@ try {
   esac`);
   falso("aws", `valor() { while [ "$1" != "$OPCAO" ]; do shift; done; echo "$2"; }
   case "$1 $2" in
-    "s3 cp") echo "enviar $4" >> "$PASTA/chamadas" ;;
+    "s3 cp") echo "enviar $4" >> "$PASTA/chamadas"; [ -z "$FALHA_ENVIO" ] || [[ "$4" != *"$FALHA_ENVIO" ]] ;;
     "s3api head-object")
       if [ "$(OPCAO=--key valor "$@")" = "${base}" ]; then echo '{"VersionId":"v1","LastModified":"2027-01-03T03:20:00Z"}'; else
-      printf '{"VersionId":"p1","LastModified":"2027-01-06T03:20:00Z"%s}' "$LOCK"; fi ;;
+      chave="$(OPCAO=--key valor "$@")"; echo "ler $chave" >> "$PASTA/chamadas"
+      case "$chave" in *.sha256) lock="$LOCK" ;; *) lock="\${LOCK_DUMP:-$LOCK}" ;; esac
+      printf '{"VersionId":"p1","LastModified":"2027-01-06T03:20:00Z"%s}' "$lock"; fi ;;
     *) exit 9 ;;
   esac`);
   const publicar = (extra = {}) => {
@@ -331,7 +333,7 @@ try {
         SNAPSHOT_AT: "2027-01-06T03:17:00Z", TIPO: "parcial", IMPRESSAO: A, OCTACLIN_BACKUP_MODO: "economico", LOCK_DIAS: "0",
         B2_BACKUP_BUCKET: "bucket-sintetico", B2_BACKUP_ENDPOINT: "https://s3.us-east-005.backblazeb2.com",
         COMPLETO: base, COMPLETO_SHA256: A, COMPLETO_VERSAO: "v1", COMPLETO_DESDE: "2027-01-03T03:17:00.000Z",
-        LOCK: "", GERA: "", INDICE_RUIM: "", ...extra },
+        LOCK: "", LOCK_DUMP: "", FALHA_ENVIO: "", GERA: "", INDICE_RUIM: "", ...extra },
     });
     const linhas = readFileSync(saida, "utf8").trim().split("\n").filter(Boolean);
     return { status: r.status, erro: r.stderr, saida: Object.fromEntries(linhas.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])),
@@ -340,23 +342,29 @@ try {
   try {
     const diario = `daily/2027/01/${arquivo}`;
     const envio = (chave) => [`enviar s3://bucket-sintetico/${chave}`, `enviar s3://bucket-sintetico/${chave}.sha256`];
+    // A sonda sobe antes do parcial e recebe o mesmo bloqueio padrao: sem janela, o parcial nem chega ao bucket.
+    const [dump, soma] = envio(diario);
+    const sondagem = ["gerar parcial", soma, `ler ${diario}.sha256`];
     const normal = publicar();
     assert.equal(normal.status, 0, normal.erro);
-    assert.deepEqual(normal.chamadas, ["gerar parcial", ...envio(diario)]);
+    assert.deepEqual(normal.chamadas, [...sondagem, dump, `ler ${diario}`]);
     assert.equal(normal.saida.tipo, "parcial");
     assert.equal(normal.saida.substituido, "false");
     assert.equal(normal.saida.daily_key, diario);
     assert.match(normal.saida.metadados, /,completoversao=v1,/);
 
-    const substituido = ["gerar parcial", ...envio(diario), "gerar completo", ...envio(diario), ...envio(`weekly/2027/${arquivo}`)];
-    for (const [nome, extra] of [
-      ["bloqueio aumentou depois do plano", { LOCK: ',"ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2027-02-02T03:20:00Z"' }],
+    const completoDoDia = ["gerar completo", dump, envio(`weekly/2027/${arquivo}`)[0], soma, envio(`weekly/2027/${arquivo}`)[1]];
+    const longo = ',"ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2027-02-02T03:20:00Z"';
+    for (const [nome, extra, tarde = []] of [
+      ["bloqueio aumentou depois do plano", { LOCK: longo }],
       ["bloqueio esperado sem leitura", { LOCK_DIAS: "7" }],
       ["prazo do bucket desconhecido", { LOCK_DIAS: "" }],
+      // O bloqueio mudou entre a sonda e o dump: o completo do dia sai, e o inventario acusa o parcial que ficou por baixo.
+      ["bloqueio aumentou depois da sonda", { LOCK_DUMP: longo }, [dump, `ler ${diario}`]],
     ]) {
       const r = publicar(extra);
       assert.equal(r.status, 0, r.erro);
-      assert.deepEqual(r.chamadas, substituido, nome);
+      assert.deepEqual(r.chamadas, [...sondagem, ...tarde, ...completoDoDia], nome);
       assert.equal(r.saida.tipo, "completo", nome);
       assert.equal(r.saida.substituido, "true", nome);
       assert.equal(r.saida.copia, "duravel", nome);
@@ -366,6 +374,13 @@ try {
     const completo = publicar({ TIPO: "completo", OCTACLIN_BACKUP_MODO: "completo" });
     assert.deepEqual(completo.chamadas, ["gerar completo", ...envio(diario)]);
     assert.equal(completo.saida.copia, "padrao");
+    // Envio que falha encerra a rodada: nada e publicado como se tivesse subido.
+    for (const [falha, chamadas] of [[".sha256", ["gerar parcial", soma]], [".dump", [...sondagem, dump]]]) {
+      const r = publicar({ FALHA_ENVIO: falha });
+      assert.equal(r.status, 1, falha);
+      assert.deepEqual(r.chamadas, chamadas, falha);
+      assert.deepEqual(r.saida, {}, falha);
+    }
     // Dump ilegivel nao e enviado nem publica saida.
     const ruim = publicar({ INDICE_RUIM: "1" });
     assert.equal(ruim.status, 1);

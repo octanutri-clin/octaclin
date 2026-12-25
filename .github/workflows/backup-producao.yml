@@ -322,6 +322,10 @@ jobs:
             echo "::error::O backup de hoje foi gravado, mas ha parcial sem o completo de que depende."
             PENDENCIA=1
           fi
+          if ! printf '%s' "$SITUACAO" | jq -e '.semJanela == 0' >/dev/null; then
+            echo "::error::O backup de hoje foi gravado, mas ha parcial que pode durar mais que o completo de que depende."
+            PENDENCIA=1
+          fi
           if ! printf '%s' "$SITUACAO" | jq -e '.metadadosInvalidos == 0' >/dev/null; then
             echo "::error::O backup de hoje foi gravado, mas ha copia com metadados incompletos."
             PENDENCIA=1

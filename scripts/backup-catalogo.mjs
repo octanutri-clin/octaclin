@@ -158,18 +158,24 @@ export async function planejarBackup(pedido, leitor) {
     completo_desde: base?.desde ?? '' };
 }
 
-// Refaz a conta do plano com o prazo efetivo de cada versao publicada (R4-749-01). O que nao for lido nao esta coberto.
-export async function conferirJanela(leitor, { chaves, base, lockDias }) {
+const fimDaBase = (desdeMs) => desdeMs + VIDA_MINIMA_COMPLETO_DIAS * DIA_MS;
+// Ultimo instante em que a versao gravada ainda pode ser recuperada, pelo prazo efetivo dela.
+function fimDoParcial(gravadaEm, lock) {
   const { Expiration, NoncurrentVersionExpiration } = regra('daily/');
+  return Math.max(Date.parse(gravadaEm) + Expiration.Days * DIA_MS, lock ? Date.parse(lock.ate) : 0)
+    + (NoncurrentVersionExpiration.NoncurrentDays + CADENCIA_DIAS) * DIA_MS;
+}
+
+// Refaz a conta do plano com o prazo efetivo de cada versao publicada (R4-749-01). O que nao for lido nao esta coberto.
+// `folgaDias`: a sonda e gravada antes do parcial, que pode terminar de subir bem depois dela.
+export async function conferirJanela(leitor, { chaves, base, lockDias, folgaDias = 0 }) {
   try {
     await leitor.cabecalho(base);
-    const fimBase = Date.parse(base.desde) + VIDA_MINIMA_COMPLETO_DIAS * DIA_MS;
+    const limite = fimDaBase(Date.parse(base.desde)) - folgaDias * DIA_MS;
     for (const chave of chaves) {
       const { gravadaEm, lock } = await leitor.cabecalho({ chave });
       if (lock ? !['COMPLIANCE', 'GOVERNANCE'].includes(lock.modo) : lockDias !== 0) return { coberta: false };
-      const fim = Math.max(Date.parse(gravadaEm) + Expiration.Days * DIA_MS, lock ? Date.parse(lock.ate) : 0)
-        + (NoncurrentVersionExpiration.NoncurrentDays + CADENCIA_DIAS) * DIA_MS;
-      if (!(fim <= fimBase)) return { coberta: false };
+      if (!(fimDoParcial(gravadaEm, lock) <= limite)) return { coberta: false };
     }
     return { coberta: chaves.length > 0 };
   } catch {
@@ -181,8 +187,8 @@ async function inventariar(leitor) {
   const ler = async (prefixo, formato) => {
     const itens = [];
     for (const item of await leitor.versoes(prefixo, formato)) {
-      const { meta } = await leitor.cabecalho(item);
-      itens.push({ ...item, meta, classe: classificar(meta) });
+      const { meta, lock } = await leitor.cabecalho(item);
+      itens.push({ ...item, meta, lock, classe: classificar(meta) });
     }
     return itens;
   };
@@ -191,20 +197,25 @@ async function inventariar(leitor) {
   // O codigo que grava `tipo` grava em toda copia: sem ele, so e legado o que veio antes da primeira copia tipada.
   const tipados = [...semanais, ...diarios].filter(({ meta }) => meta.tipo).map(({ chave }) => instante(chave)).sort();
   const invalido = ({ classe, chave }) => classe === 'invalido' || (classe === 'legado' && instante(chave) > (tipados[0] ?? '~'));
-  // Parcial trocado por completo na mesma chave e mesma rodada: so espera expirar, ninguem depende dele.
-  const trocados = new Set(diarios.filter(({ atual, classe }) => atual && classe === 'completo').map(({ chave }) => chave));
-  const parciais = diarios.filter(({ classe, chave }) => classe === 'parcial' && !trocados.has(chave)).map(({ chave, versao, atual, meta }) => ({
-    chave, versao, atual, sha256: meta.sha256, catalogo: meta.catalogo, manifesto: meta.manifesto,
-    completo: meta.completo, completoVersao: meta.completoversao, completoSha256: meta.completosha256,
-    integro: semanais.some((base) => base.classe === 'completo' && base.chave === meta.completo
-      && base.versao === meta.completoversao && base.meta.sha256 === meta.completosha256 && base.meta.catalogo === meta.catalogo),
-  }));
+  // Toda versao conta, inclusive a que um completo encobriu na mesma chave: ela continua recuperavel (R4-749-01).
+  const parciais = diarios.filter(({ classe }) => classe === 'parcial').map(({ chave, versao, atual, gravadaEm, lock, meta }) => {
+    const base = semanais.find((item) => item.classe === 'completo' && item.chave === meta.completo
+      && item.versao === meta.completoversao && item.meta.sha256 === meta.completosha256 && item.meta.catalogo === meta.catalogo);
+    const desde = base ? Math.min(Date.parse(base.meta.capturadoem), Date.parse(base.gravadaEm)) : NaN;
+    return {
+      chave, versao, atual, sha256: meta.sha256, catalogo: meta.catalogo, manifesto: meta.manifesto,
+      completo: meta.completo, completoVersao: meta.completoversao, completoSha256: meta.completosha256,
+      integro: Boolean(base), coberto: fimDoParcial(gravadaEm, lock) <= fimDaBase(desde),
+    };
+  });
   return { parciais, invalidos: [...semanais, ...diarios].filter(invalido) };
 }
 
 export async function conferirParciais(leitor) {
   const { parciais, invalidos } = await inventariar(leitor);
-  return { parciais: parciais.length, semCompleto: parciais.filter(({ integro }) => !integro).length, metadadosInvalidos: invalidos.length };
+  return { parciais: parciais.length, semCompleto: parciais.filter(({ integro }) => !integro).length,
+    // Base ainda existe, mas pode expirar antes do parcial: o aviso sai antes da perda.
+    semJanela: parciais.filter(({ integro, coberto }) => integro && !coberto).length, metadadosInvalidos: invalidos.length };
 }
 
 export async function localizarParcial(leitor) {
@@ -246,8 +257,8 @@ async function executarCli([comando, ...argumentos], env = process.env) {
     return conferirCopias(leitor, { chaves: JSON.parse(chaves), metadados, economico: env.OCTACLIN_BACKUP_MODO === 'economico' });
   }
   if (comando === 'conferir-janela') {
-    const [chaves, chave, versao, desde] = argumentos;
-    return conferirJanela(leitor, { chaves: JSON.parse(chaves), base: { chave, versao, desde }, lockDias });
+    const [chaves, chave, versao, desde, folga = '0'] = argumentos;
+    return conferirJanela(leitor, { chaves: JSON.parse(chaves), base: { chave, versao, desde }, lockDias, folgaDias: Number(folga) });
   }
   if (comando === 'localizar-parcial') return localizarParcial(leitor);
   if (comando === 'conferir-parciais') return conferirParciais(leitor);

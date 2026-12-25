@@ -150,10 +150,17 @@ Base confiavel e o completo corrente mais recente em `weekly/` que cumpra tudo:
   regra de `daily/` e o Object Lock padrao, mais a versao nao corrente e a
   cadencia. Se nao couber, o plano e `completo (completo_expira_antes)`.
 
-Depois do envio, a conta e refeita com a gravacao e o bloqueio que a versao recebeu.
-Se o prazo do bucket mudou no meio da rodada, ou se o bloqueio nao puder ser lido,
-a mesma rodada publica um completo na mesma chave. O parcial trocado fica oculto e
-expira pela regra. O resumo informa a troca.
+O checksum do parcial sobe antes dele, como sonda: recebe do bucket o mesmo prazo que
+o parcial receberia. Se o prazo nao couber no da base, ou nao puder ser lido, o
+parcial nao e enviado e a rodada publica um completo. O resumo informa a troca.
+
+O prazo do parcial gravado e conferido de novo. Se o bucket mudar entre a sonda e o
+envio, o completo do dia sai na mesma chave, mas a versao parcial continua por baixo
+ate expirar. Toda rodada economica inventaria todas as versoes, inclusive as
+ocultas, e a ultima etapa falha quando um parcial pode durar mais que a base. Nesse
+alerta: use o completo do dia; se nao houver, rode `Backup producao` com
+`restore_test=true` para gravar um. Nao estenda o bloqueio da base, que passaria do teto de 30
+dias. O alerta se repete ate a versao parcial expirar.
 
 Object Lock longo elimina a economia: com o bloqueio padrao de 27 dias, toda
 rodada seria completa. Reveja a cota de transferencia antes de aumentar o prazo.
@@ -208,7 +215,8 @@ O domingo e contado pelo instante do inicio da rodada, no plano e no restore. El
 ensaia o parcial mais recente e, em seguida, o completo do dia. A falha
 do parcial nao impede a prova do completo. A ultima etapa falha, depois de o backup
 estar gravado, se o ensaio do parcial falhou, se houver parcial sem o seu completo,
-se houver copia com metadados incompletos ou se um parcial passar de 50 MB em
+se um parcial puder durar mais que o seu completo, se houver copia com metadados
+incompletos ou se um parcial passar de 50 MB em
 texto. A falha abre o alerta de backup do monitor de producao.
 
 Ativacao, com o banco de producao no ar e a retencao de 30 dias ja aplicada:

@@ -131,18 +131,41 @@ test('a retencao efetiva do parcial publicado precisa caber na vida da base (R4-
   assert.deepEqual(await conferir({}, { base: { ...base, versao: 'outra' } }), { coberta: false });
 });
 
-test('parcial substituido por completo na mesma chave nao vira pendencia (R4-749-01)', async () => {
-  const itens = (atual) => [
-    { chave: diario('06'), versao: 'nova', atual: true, meta: atual },
-    { chave: diario('06'), versao: 'velha', atual: false, meta: parcial('06', '03') },
-  ];
-  const falso = (lista) => ({
+test('a sonda exige um dia de folga: o parcial ainda vai ser enviado depois dela (R4-749-01)', async () => {
+  const sonda = `${diario('06')}.sha256`;
+  const base = { chave: semanal('03'), versao: versao(semanal('03')), desde: capturado('03') };
+  const conferir = (ate, folgaDias) => conferirJanela(leitor({ [semanal('03')]: completo('03'), [sonda]: {} },
+    { gravadas: { [sonda]: capturado('06') }, locks: { [sonda]: { ObjectLockMode: 'COMPLIANCE', ObjectLockRetainUntilDate: ate } } }), { chaves: [sonda], base, lockDias: 0, folgaDias });
+  assert.deepEqual(await conferir('2027-01-26T03:17:00Z', 1), { coberta: true });
+  assert.deepEqual(await conferir('2027-01-26T03:17:01Z', 1), { coberta: false });
+  assert.deepEqual(await conferir('2027-01-27T03:17:00Z'), { coberta: true });
+  assert.deepEqual(await conferir('2027-01-26T03:17:00Z', NaN), { coberta: false });
+});
+
+test('parcial encoberto por um completo na mesma chave continua no inventario (R4-749-01)', async () => {
+  const base = { chave: semanal('03'), versao: versao(semanal('03')), atual: true, gravadaEm: capturado('03'), meta: completo('03') };
+  const velho = { chave: diario('06'), versao: 'velha', atual: false, gravadaEm: capturado('06'), meta: parcial('06', '03') };
+  const novo = { chave: diario('06'), versao: 'nova', atual: true, gravadaEm: capturado('06'), meta: completo('06') };
+  const falso = (...lista) => ({
     versoes: async (prefixo) => lista.filter(({ chave }) => chave.startsWith(prefixo)),
-    cabecalho: async (item) => item,
+    cabecalho: async (item) => ({ lock: null, ...item }),
   });
-  assert.deepEqual(await conferirParciais(falso(itens(completo('06')))), { parciais: 0, semCompleto: 0, metadadosInvalidos: 0 });
-  assert.equal(await localizarParcial(falso(itens(completo('06')))), null);
-  assert.equal((await conferirParciais(falso(itens(parcial('06', '03'))))).semCompleto, 2);
+  const contagem = (mudanca) => ({ parciais: 1, semCompleto: 0, semJanela: 0, metadadosInvalidos: 0, ...mudanca });
+  const preso = (ate, modo = 'COMPLIANCE') => ({ ...velho, lock: { modo, ate } });
+  // Com a base viva e o prazo dentro do dela, nao ha pendencia.
+  assert.deepEqual(await conferirParciais(falso(base, novo, velho)), contagem());
+  assert.deepEqual(await conferirParciais(falso(base, novo, preso('2027-01-27T03:17:00Z'))), contagem());
+  // Bloqueado alem da base: o aviso sai antes de ela expirar, com ou sem o completo do dia por cima.
+  assert.deepEqual(await conferirParciais(falso(base, novo, preso('2027-02-02T03:17:00Z'))), contagem({ semJanela: 1 }));
+  assert.deepEqual(await conferirParciais(falso(base, { ...preso('2027-02-02T03:17:00Z', 'GOVERNANCE'), atual: true })), contagem({ semJanela: 1 }));
+  assert.deepEqual(await conferirParciais(falso(base, novo, preso('invalida'))), contagem({ semJanela: 1 }));
+  // Regravar a base com a mesma captura nao estende o prazo: conta o instante mais antigo.
+  assert.deepEqual(await conferirParciais(falso({ ...base, gravadaEm: capturado('08') }, novo, preso('2027-01-28T03:17:00Z'))), contagem({ semJanela: 1 }));
+  // A base expirou e o parcial encoberto ainda pode ser recuperado.
+  assert.deepEqual(await conferirParciais(falso(novo, preso('2027-02-02T03:17:00Z'))), contagem({ semCompleto: 1 }));
+  assert.deepEqual(await conferirParciais(falso({ ...base, versao: 'outra' }, novo, velho)), contagem({ semCompleto: 1 }));
+  // O completo do dia segue sendo a recuperacao: o ensaio nao escolhe o parcial encoberto.
+  assert.equal(await localizarParcial(falso(base, novo, velho)), null);
 });
 
 test('domingo e dia 1 seguem o fuso das pastas de destino', () => {
@@ -217,7 +240,7 @@ test('o parcial so serve com a versao exata do completo de que depende', async (
   assert.equal(achado.completo, semanal('03'));
   assert.equal(achado.completoVersao, versao(semanal('03')));
   assert.equal(achado.manifesto, B);
-  const ok = { parciais: 2, semCompleto: 0, metadadosInvalidos: 0 };
+  const ok = { parciais: 2, semCompleto: 0, semJanela: 0, metadadosInvalidos: 0 };
   assert.deepEqual(await conferirParciais(leitor(objetos)), ok);
 
   const { [semanal('03')]: _, ...semBase } = objetos;
@@ -232,15 +255,15 @@ test('o parcial so serve com a versao exata do completo de que depende', async (
 
   for (const defeito of [{ completosha256: B }, { catalogo: B }, { completoversao: 'outra' }]) {
     const r = await conferirParciais(leitor({ [semanal('03')]: completo('03'), [diario('04')]: parcial('04', '03', defeito) }));
-    assert.deepEqual(r, { parciais: 1, semCompleto: 1, metadadosInvalidos: 0 }, JSON.stringify(defeito));
+    assert.deepEqual(r, { parciais: 1, semCompleto: 1, semJanela: 0, metadadosInvalidos: 0 }, JSON.stringify(defeito));
   }
 });
 
 test('copia com metadado perdido vira pendencia; completo legado continua reconhecido (R4-749-04)', async () => {
   const legado = (dia) => ({ sha256: SHA, capturadoem: capturado(dia) });
   const base = { [diario('01')]: legado('01'), [semanal('03')]: completo('03'), [diario('04')]: parcial('04', '03') };
-  assert.deepEqual(await conferirParciais(leitor(base)), { parciais: 1, semCompleto: 0, metadadosInvalidos: 0 });
-  assert.deepEqual(await conferirParciais(leitor({ [diario('01')]: legado('01') })), { parciais: 0, semCompleto: 0, metadadosInvalidos: 0 });
+  assert.deepEqual(await conferirParciais(leitor(base)), { parciais: 1, semCompleto: 0, semJanela: 0, metadadosInvalidos: 0 });
+  assert.deepEqual(await conferirParciais(leitor({ [diario('01')]: legado('01') })), { parciais: 0, semCompleto: 0, semJanela: 0, metadadosInvalidos: 0 });
   const sem = (campo) => { const { [campo]: _, ...resto } = parcial('05', '03'); return resto; };
   const casos = [legado('05'), {}, parcial('05', '03', { completo: diario('03') }), parcial('05', '03', { completo: '../fora.dump' }),
     ...['tipo', 'catalogo', 'completo', 'completosha256', 'completoversao', 'manifesto', 'sha256', 'capturadoem'].map(sem)];
