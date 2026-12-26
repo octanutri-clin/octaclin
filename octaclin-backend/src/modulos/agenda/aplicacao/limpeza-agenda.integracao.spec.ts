@@ -810,6 +810,46 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         expect(await situacao(id)).toEqual({ status: 'aprovada', paciente_id: p, consulta_id: consultaId });
       });
 
+      const outroProfissional = async () => {
+        const usuarioId = (await um(`insert into usuarios(tenant_id,email_hash,email_criptografado,senha_hash,role) values($1,$2,$3,'sintetica','Professional') returning id`,
+          [a.tenantId, randomUUID(), bytes('email-sintetico')])).id;
+        return (await um('insert into profissionais(tenant_id,usuario_id,nome_criptografado) values($1,$2,$3) returning id', [a.tenantId, usuarioId, cripto.criptografar('Outro Profissional Sintetico')])).id as string;
+      };
+      const outraMarcacao: Array<[string, () => Promise<Record<string, unknown>>]> = [
+        ['outro início', async () => ({ inicio_em: new Date('2030-01-10T12:30:00Z') })],
+        ['outro fim', async () => ({ fim_em: new Date('2030-01-10T14:30:00Z') })],
+        ['outro profissional', async () => ({ profissional_id: await outroProfissional() })]
+      ];
+      it.each(outraMarcacao)('R4-758-09: consulta da mesma ficha com a referência do pedido, mas %s, não é aproveitada', async (_caso, diferenca) => {
+        const p = await fichaAtiva(), id = await pedido();
+        await consulta(a, p, 'agendada', { ...futura, referencia_externa: `agenda-publica:${id}`, ...await diferenca() });
+        const antes = await consultas();
+        await expect(aprovar(id, p)).rejects.toMatchObject({ status: 400, message: expect.stringContaining('outro horario ou outro profissional') });
+        expect([await consultas(), await situacao(id)]).toEqual([antes, naFila]);
+      });
+
+      it.each(outraMarcacao)('R4-758-09: consulta que passa a ter %s antes da associação não é ligada nem cancelada', async (_caso, diferenca) => {
+        const p = await fichaAtiva(), id = await pedido(), agenda = novaAgenda();
+        const criar = agenda.criarConsulta.bind(agenda);
+        jest.spyOn(agenda, 'criarConsulta').mockImplementationOnce(async (...entrada) => {
+          const criada = await criar(...entrada);
+          const [[coluna, valor]] = Object.entries(await diferenca());
+          await owner.query(`update agenda_consultas set ${coluna}=$2 where id=$1`, [criada.id, valor]);
+          return criada;
+        });
+        await expect(aprovar(id, p, agenda)).rejects.toMatchObject({ status: 400, message: expect.stringContaining('mudou durante a aprovacao') });
+        expect(await consultas()).toEqual([{ id: expect.any(String), paciente_id: p, status: 'agendada' }]);
+        expect(await situacao(id)).toEqual(naFila);
+      });
+
+      it.each(['agenda-publica:', '  agenda-publica:'])('R4-758-09: a tela e a API não marcam consulta com a referência reservada (%p)', async (prefixo) => {
+        const p = await fichaAtiva(), id = await pedido();
+        await expect(novaAgenda().criarConsulta(a.tenantId, {
+          pacienteId: p, profissionalId: a.profissionalId, inicioEm: '2030-02-10T13:00:00.000Z', fimEm: '2030-02-10T14:00:00.000Z', referenciaExterna: `${prefixo}${id}`
+        }, gestor(a))).rejects.toMatchObject({ status: 400 });
+        expect(await consultas()).toEqual([]);
+      });
+
       it('R4-758-08: reserva perdida entre a preparação e a gravação não cria consulta, e a nova tentativa segue com outra ficha', async () => {
         const antiga = await fichaAtiva(), escolhida = await fichaAtiva(), id = await pedido(), agenda = novaAgenda(), segunda = novaAgenda();
         const criarAntiga = agenda.criarConsulta.bind(agenda), criarSegunda = segunda.criarConsulta.bind(segunda);

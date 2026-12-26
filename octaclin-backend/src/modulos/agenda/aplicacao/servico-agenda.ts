@@ -149,6 +149,9 @@ const STATUS_CONSULTA_ATIVOS: StatusAgendaConsulta[] = ['agendada', 'reagendada'
 const MAX_OCORRENCIAS_RECORRENCIA = 52;
 export const STATUS_CONSULTA_TERMINAIS: StatusAgendaConsulta[] = [...STATUS_TERMINAIS_DO_AVISO];
 
+/** Início da referência das consultas nascidas de um pedido público. Só a aprovação do pedido a usa (R4-758-09). */
+export const PREFIXO_REFERENCIA_PEDIDO = 'agenda-publica:';
+
 interface ContextoConsultaCriada {
   consulta: AgendaConsultaOrm;
   pacienteNome: string;
@@ -406,6 +409,9 @@ export class ServicoAgenda {
     antesDeGravar?: (gerenciador: EntityManager) => Promise<void>
   ): Promise<ConsultaAgendaRespostaDto> {
     const referenciaExterna = dados.referenciaExterna?.trim();
+    if (!antesDeGravar && referenciaExterna?.startsWith(PREFIXO_REFERENCIA_PEDIDO)) {
+      throw new BadRequestException('Esta referencia externa e reservada para os pedidos da agenda publica.');
+    }
     if (referenciaExterna) {
       const existente = await this.executorTenant.executar(tenantId, async (gerenciador) => {
         const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { tenantId, referenciaExterna } });

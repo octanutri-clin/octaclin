@@ -25,7 +25,7 @@ import {
   RotacionarLinkPublicoAgendaDto
 } from './dtos';
 import { exigirPacienteAgendavel } from './exigir-paciente-agendavel';
-import { ServicoAgenda } from './servico-agenda';
+import { PREFIXO_REFERENCIA_PEDIDO, ServicoAgenda } from './servico-agenda';
 
 const POLITICA_PUBLICA_CONSULTA = {
   maxTentativas: 30,
@@ -78,6 +78,9 @@ interface ContextoAprovacaoSolicitacao {
 }
 
 interface ReservaDoPedido { id: string; tenantId: string; status: 'processando'; decididaPorUsuarioId: string; decididaEm: Date }
+
+/** O que a consulta de um pedido tem de repetir dele. */
+const marcacaoDo = ({ profissionalId, inicioEm, fimEm }: AgendaSolicitacaoOrm) => ({ profissionalId, inicioEm, fimEm });
 
 export interface ResumoAgendaPublica {
   profissionalNome: string;
@@ -487,14 +490,14 @@ export class ServicoAgendamentoPublico {
           await repositorio.delete(reivindicada);
           return undefined;
         }
-        // R4-758-06: a agenda devolve a consulta que já existe com a mesma referência, e outra tentativa pode ter marcado
-        // para outra ficha ou cancelado. Essa não é associada nem desfeita aqui.
-        const daFicha = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
-          where: { id: consulta.id, tenantId, pacienteId: dados.pacienteId, status: Not('cancelada') },
+        // R4-758-06 e 09: a agenda devolve a consulta que já existe com a mesma referência, e no meio ela pode ter mudado
+        // de ficha, situação, horário ou profissional. Essa não é associada nem desfeita aqui.
+        const doPedido = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+          where: { id: consulta.id, tenantId, pacienteId: dados.pacienteId, status: Not('cancelada'), ...marcacaoDo(contexto.solicitacao) },
           select: { id: true },
           lock: { mode: 'pessimistic_write' }
         });
-        if (!daFicha) {
+        if (!doPedido) {
           consultaCriadaId = undefined;
           throw new BadRequestException('A consulta deste pedido mudou durante a aprovacao. Confira a agenda e tente de novo.');
         }
@@ -692,13 +695,18 @@ export class ServicoAgendamentoPublico {
     if (!(await gerenciador.getRepository(AgendaSolicitacaoOrm).findOne({ where: reivindicada }))) {
       throw new BadRequestException(MENSAGEM_EM_PROCESSAMENTO);
     }
-    const referencia = `agenda-publica:${solicitacao.id}`;
+    const referencia = `${PREFIXO_REFERENCIA_PEDIDO}${solicitacao.id}`;
     const parecidas = await gerenciador.getRepository(AgendaConsultaOrm).find({ where: { tenantId, referenciaExterna: Like(`${referencia}%`) } });
-    // Quem marca consulta pela tela ou pela API escolhe a referência dela: só contam as que este serviço monta.
+    // Consulta anterior à reserva do prefixo (R4-758-09) pode ter uma referência parecida: só contam as que este serviço monta.
     const doPedido = parecidas.filter((consulta) => /^(:[1-9]\d{0,8})?$/.test(consulta.referenciaExterna?.slice(referencia.length) ?? '-'));
     const ativa = doPedido.find((consulta) => consulta.status !== 'cancelada');
     if (ativa && ativa.pacienteId !== pacienteId) {
       throw new BadRequestException('Este pedido ja tem consulta marcada para outra ficha. Cancele essa consulta na agenda ou escolha a mesma ficha.');
+    }
+    // A referência não prova a origem: a consulta tem de ser a do pedido, com o mesmo horário e profissional (R4-758-09).
+    const marcacao = marcacaoDo(solicitacao);
+    if (ativa && (ativa.profissionalId !== marcacao.profissionalId || +ativa.inicioEm !== +marcacao.inicioEm || +ativa.fimEm !== +marcacao.fimEm)) {
+      throw new BadRequestException('Este pedido ja tem consulta em outro horario ou outro profissional. Cancele essa consulta na agenda e aprove de novo.');
     }
     if (ativa?.referenciaExterna) return ativa.referenciaExterna;
     await this.validarDisponibilidade(gerenciador, tenantId, solicitacao.profissionalId, { inicioEm: solicitacao.inicioEm, fimEm: solicitacao.fimEm });
