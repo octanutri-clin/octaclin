@@ -7,6 +7,7 @@ import { ServicoAuditoria } from '../../infraestrutura/auditoria/servico-auditor
 import { ConsentimentoLgpdOrm } from '../../infraestrutura/lgpd/consentimento-lgpd.orm';
 import { OutboxEventoOrm } from '../../infraestrutura/outbox/outbox-evento.orm';
 import { ProcessadorPurgaOutbox } from '../../infraestrutura/outbox/processador-purga-outbox';
+import { ProcessadorLimpezaFilas } from '../../infraestrutura/processamento/processador-limpeza-filas';
 import { deveExecutarProcessadores } from '../../infraestrutura/processamento/papel-processo';
 import { CriptografiaDadosSensiveis } from '../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { ServicoMenorPrivilegioProviders } from '../../infraestrutura/seguranca/servico-menor-privilegio-providers';
@@ -64,7 +65,7 @@ import { FILA_AUTOMACOES } from '../automacoes/aplicacao/servico-automacoes';
   ],
   controllers: [ControladorOperacoes],
   providers: [
-    ...(deveExecutarProcessadores() ? [ProcessadorPurgaOutbox] : []),
+    ...(deveExecutarProcessadores() ? [ProcessadorPurgaOutbox, ProcessadorLimpezaFilas] : []),
     ServicoOperacoes,
     ServicoRolloutOperacional,
     ServicoCicloVidaTenant,

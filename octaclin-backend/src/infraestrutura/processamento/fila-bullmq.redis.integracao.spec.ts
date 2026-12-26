@@ -2,6 +2,7 @@ import Redis from 'ioredis';
 import { Job, Queue, QueueEvents, Worker } from 'bullmq';
 import { criarConexaoRedis } from '../../modulos/comunicacoes/aplicacao/configuracao-redis';
 import { OPCOES_WORKER_BULLMQ } from './opcoes-worker-bullmq';
+import { ProcessadorLimpezaFilas } from './processador-limpeza-filas';
 
 /**
  * Prova da fila BullMQ e do state OAuth contra um Redis real.
@@ -180,6 +181,39 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       novoWorker('atraso', async () => Date.now());
       const processadoEm = await concluido;
       expect(processadoEm - inicio).toBeGreaterThanOrEqual(300);
+    },
+    TIMEOUT_MS
+  );
+
+  it(
+    'a limpeza remove concluida em 24 horas e falha em 7 dias, mesmo com a fila parada',
+    async () => {
+      const HORA = 60 * 60 * 1000;
+      const { fila, eventos } = novaFila('limpeza');
+      await eventos.waitUntilReady();
+      const worker = novoWorker('limpeza', async (job) => { if (job.data.falha) throw new Error('falha sintetica'); });
+      const encerrar = async (id: string, falha: boolean, horas: number) => {
+        const job = await fila.add('sintetico', { falha }, { jobId: id, attempts: 1 });
+        await job.waitUntilFinished(eventos, TIMEOUT_MS).catch(() => undefined);
+        // A data de encerramento e o score do conjunto: envelhece so o registro, sem mexer no relogio.
+        await redis.zadd(`${prefixo}:limpeza:${falha ? 'failed' : 'completed'}`, Date.now() - horas * HORA, id);
+      };
+      await encerrar('concluida-recente', false, 22);
+      await encerrar('concluida-vencida', false, 23.5);
+      await encerrar('falha-de-ontem', true, 30);
+      await encerrar('falha-recente', true, 6.9 * 24);
+      await encerrar('falha-vencida', true, 7.1 * 24);
+      await worker.close();
+      await fila.add('sintetico', {}, { jobId: 'esperando' });
+      await fila.add('sintetico', {}, { jobId: 'atrasada', delay: 60 * 24 * HORA });
+      await redis.hset(`${prefixo}:limpeza:esperando`, 'timestamp', Date.now() - 30 * 24 * HORA);
+
+      await expect(new ProcessadorLimpezaFilas(fila, novaFila('limpeza-b').fila, novaFila('limpeza-c').fila).limpar())
+        .resolves.toEqual({ removidas: 2, filasComErro: 0 });
+
+      const sobraram = await Promise.all(['concluida-recente', 'concluida-vencida', 'falha-de-ontem', 'falha-recente', 'falha-vencida', 'esperando', 'atrasada']
+        .map(async (id) => ((await fila.getJob(id)) ? id : null)));
+      expect(sobraram.filter(Boolean)).toEqual(['concluida-recente', 'falha-de-ontem', 'falha-recente', 'esperando', 'atrasada']);
     },
     TIMEOUT_MS
   );
