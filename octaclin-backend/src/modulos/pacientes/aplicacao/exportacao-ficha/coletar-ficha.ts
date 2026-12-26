@@ -46,12 +46,14 @@ function limpar(valor: unknown): unknown {
   return Object.fromEntries(Object.entries(valor).filter(([k]) => !k.startsWith('_') && k !== 'schemaVersao').map(([k, v]) => [k, limpar(v)]));
 }
 
+const AVISO_SEM_TEXTO = 'O texto de um aviso de consulta não foi incluído, porque não deu para separá-lo do link de acesso. Ficam a data, a categoria e a situação.';
+
 /** Partes do aviso de consulta que se leem. O resto repete o texto no formato do canal, com o link da sala. */
 const PARTES_DO_AVISO = ['assunto', 'texto', 'nomePaciente', 'profissionalNome', 'dataConsulta', 'horaConsulta'];
 
 /**
- * O link da sala não sai em lugar nenhum da exportação, e o aviso o repete no texto (R4-759-05). Aviso que ainda tem
- * algum link depois disso sai sem conteúdo: ficam a data, a categoria e a situação.
+ * O link da sala não sai em lugar nenhum da exportação, e o aviso o repete no texto (R4-759-05). `undefined`: ainda há
+ * algum link, ou nada do aviso se lê. Ele sai só com a data, a categoria e a situação, e entra nas pendências (R4-759-09).
  */
 function projetarMensagem(conteudo: Linha, metadados: Linha): unknown {
   const link = conteudo.linkTeleconsulta;
@@ -62,7 +64,7 @@ function projetarMensagem(conteudo: Linha, metadados: Linha): unknown {
     const valor = conteudo[parte] as string;
     return [parte, typeof link === 'string' && link ? valor.replaceAll(link, '[link da sala]') : valor];
   }));
-  return /https?:/i.test(JSON.stringify(aviso)) ? undefined : aviso;
+  return !Object.keys(aviso).length || /https?:/i.test(JSON.stringify(aviso)) ? undefined : aviso;
 }
 
 function interpretar(texto: string, formato: Formato | undefined, linha: Linha): unknown {
@@ -117,9 +119,12 @@ export async function coletarFicha(
     try {
       const campo = `${secao.tabela}.${coluna}`;
       if (FORMATOS[campo] === 'analise') return lerAnalise(criptografia, linha, valor);
-      return campo in CAMPOS_CIFRADOS
-        ? limpar(decifrarCampo(criptografia, campo as CampoCifrado, valor, { tenantId, pacienteId, ...registroCifrado(secao.tabela, coluna, linha) }))
-        : interpretar(criptografia.descriptografar(valor), FORMATOS[campo], linha);
+      if (campo in CAMPOS_CIFRADOS) {
+        return limpar(decifrarCampo(criptografia, campo as CampoCifrado, valor, { tenantId, pacienteId, ...registroCifrado(secao.tabela, coluna, linha) }));
+      }
+      const lido = interpretar(criptografia.descriptografar(valor), FORMATOS[campo], linha);
+      if (lido === undefined) pendencias.push(AVISO_SEM_TEXTO);
+      return lido;
     } catch {
       pendencias.push(`Não foi possível ler um campo (${chaveDe(coluna).replace(/_/g, ' ')}) em "${secao.titulo}".`);
       return ILEGIVEL;
