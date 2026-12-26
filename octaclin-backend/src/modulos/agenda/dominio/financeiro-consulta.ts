@@ -127,10 +127,17 @@ export interface TotaisRecebimento {
   consultas: number;
 }
 
+/** Uma consulta ou um grupo de consultas iguais em status e pagamento: `valorCentavos` e a soma do grupo. */
 export interface LinhaFaturamento {
   status: string;
   statusPagamento: StatusPagamentoConsulta;
   valorCentavos: number;
+  /** Consultas no grupo; ausente = 1. */
+  quantidade?: number;
+}
+
+function contar(linhas: readonly LinhaFaturamento[]): number {
+  return linhas.reduce((total, linha) => total + (linha.quantidade ?? 1), 0);
 }
 
 export interface IndicadoresPerformance {
@@ -158,24 +165,26 @@ function percentual(parte: number, total: number): number {
 export function calcularIndicadoresPerformance(
   linhas: readonly LinhaFaturamento[]
 ): IndicadoresPerformance {
-  const concluidas = linhas.filter((linha) => linha.status === 'concluida').length;
-  const faltas = linhas.filter((linha) => linha.status === 'falta').length;
-  const canceladas = linhas.filter((linha) => linha.status === 'cancelada').length;
+  const total = contar(linhas);
+  const concluidas = contar(linhas.filter((linha) => linha.status === 'concluida'));
+  const faltas = contar(linhas.filter((linha) => linha.status === 'falta'));
+  const canceladas = contar(linhas.filter((linha) => linha.status === 'cancelada'));
   const baseComparecimento = concluidas + faltas;
   const pagas = linhas.filter(
     (linha) => entraNoFaturamento(linha.status) && linha.statusPagamento === 'pago'
   );
-  const recebidoCentavos = pagas.reduce((total, linha) => total + linha.valorCentavos, 0);
+  const quantidadePaga = contar(pagas);
+  const recebidoCentavos = pagas.reduce((soma, linha) => soma + linha.valorCentavos, 0);
 
   return {
-    totalConsultas: linhas.length,
+    totalConsultas: total,
     concluidas,
     faltas,
     canceladas,
     taxaComparecimentoPercentual: percentual(concluidas, baseComparecimento),
     taxaFaltaPercentual: percentual(faltas, baseComparecimento),
-    taxaCancelamentoPercentual: percentual(canceladas, linhas.length),
-    ticketMedioRecebidoCentavos: pagas.length === 0 ? 0 : Math.round(recebidoCentavos / pagas.length)
+    taxaCancelamentoPercentual: percentual(canceladas, total),
+    ticketMedioRecebidoCentavos: quantidadePaga === 0 ? 0 : Math.round(recebidoCentavos / quantidadePaga)
   };
 }
 
@@ -189,10 +198,11 @@ export function somarRecebimentos(linhas: readonly LinhaFaturamento[]): TotaisRe
 
   for (const linha of linhas) {
     if (!entraNoFaturamento(linha.status)) continue;
-    totais.consultas += 1;
+    const quantidade = linha.quantidade ?? 1;
+    totais.consultas += quantidade;
     if (linha.statusPagamento === 'pago') totais.recebidoCentavos += linha.valorCentavos;
     else if (linha.statusPagamento === 'pendente') totais.pendenteCentavos += linha.valorCentavos;
-    else totais.isentas += 1;
+    else totais.isentas += quantidade;
   }
 
   return totais;

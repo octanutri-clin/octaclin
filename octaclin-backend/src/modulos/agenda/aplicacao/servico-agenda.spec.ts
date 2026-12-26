@@ -371,6 +371,8 @@ describe('ServicoAgenda', () => {
       usuarioColaborador
     );
 
+    // R4-756-01: a consulta nova nasce marcada; a limpeza da agenda depende disso.
+    expect(repositorios.consulta.save).toHaveBeenCalledWith(expect.objectContaining({ googleEscritasRespondidas: true }));
     expect(resposta.id).toBe('consulta-existente');
     expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
     expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();

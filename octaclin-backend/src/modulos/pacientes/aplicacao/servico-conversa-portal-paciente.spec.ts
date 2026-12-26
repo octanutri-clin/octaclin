@@ -1,5 +1,6 @@
 import { ForbiddenException, BadRequestException, HttpException } from '@nestjs/common';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { PROFISSIONAL_SENTINELA_INEXISTENTE } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { TenantConfiguracaoOrm } from '../../tenancy/infraestrutura/tenant-configuracao.orm';
 import { ConversaPortalPacienteOrm, MensagemPortalPacienteOrm } from '../infraestrutura/conversa-portal-paciente.orm';
@@ -17,10 +18,14 @@ function montarServico(configuracao?: Record<string, unknown>) {
   };
   const conversas: Record<string, any>[] = [];
   const mensagens: Record<string, any>[] = [];
+  const confere = (item: Record<string, any>, chave: string, valor: any) => valor?._type === 'isNull' ? item[chave] == null
+    // Único `Raw` do serviço: conversa cuja ficha é da carteira do profissional.
+    : valor?._type === 'raw' ? item[chave] === paciente.id && paciente.profissionalResponsavelId === valor.objectLiteralParameters.profissionalId
+      && paciente.tenantId === valor.objectLiteralParameters.tenantId
+    : valor?._type === 'in' ? valor.value.includes(item[chave]) : item[chave] === valor;
   const repository = (itens: Record<string, any>[], prefixo: string) => ({
     findOne: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
-      itens.find((item) => Object.entries(where).every(([chave, valor]) =>
-        (valor as { _type?: string } | null)?._type === 'isNull' ? item[chave] == null : item[chave] === valor)) ?? null
+      itens.find((item) => Object.entries(where).every(([chave, valor]) => confere(item, chave, valor))) ?? null
     ),
     find: jest.fn(async ({ where, order, skip, take }: {
       where: Record<string, unknown>;
@@ -28,7 +33,7 @@ function montarServico(configuracao?: Record<string, unknown>) {
       skip?: number;
       take?: number;
     }) => {
-      const resultado = itens.filter((item) => Object.entries(where).every(([chave, valor]) => item[chave] === valor));
+      const resultado = itens.filter((item) => Object.entries(where).every(([chave, valor]) => confere(item, chave, valor)));
       const ordenacoes = Object.entries(order ?? {});
       resultado.sort((a, b) => {
         for (const [campo, direcao] of ordenacoes) {
@@ -51,6 +56,7 @@ function montarServico(configuracao?: Record<string, unknown>) {
   });
   const repositorios = new Map<unknown, any>([
     [PacienteOrm, repository([paciente], 'paciente')],
+    [ProfissionalOrm, repository(['a', 'b'].map((x) => ({ id: `profissional-${x}`, usuarioId: `usuario-profissional-${x}`, tenantId: 'tenant-a' })), 'profissional')],
     [TenantConfiguracaoOrm, repository(configuracao ? [{ tenantId: 'tenant-a', chave: 'conta_cliente', valor: configuracao }] : [], 'config')],
     [ConversaPortalPacienteOrm, repository(conversas, 'conversa')],
     [MensagemPortalPacienteOrm, repository(mensagens, 'mensagem')]
@@ -175,9 +181,8 @@ describe('ServicoConversaPortalPaciente', () => {
     expect(fila.itens).toEqual([]);
     expect(fila).toEqual({ itens: [], pagina: 0, temMais: false });
     expect(conversas).toHaveLength(1);
-    expect(gerenciador.getRepository(ConversaPortalPacienteOrm).find).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ profissionalResponsavelId: PROFISSIONAL_SENTINELA_INEXISTENTE })
-    }));
+    const { where } = gerenciador.getRepository(ConversaPortalPacienteOrm).find.mock.lastCall[0];
+    expect(where.pacienteId.objectLiteralParameters).toEqual({ tenantId: 'tenant-a', profissionalId: PROFISSIONAL_SENTINELA_INEXISTENTE });
   });
 
   it('pagina a fila em blocos de 100 sem perder o indicador de próxima página', async () => {
@@ -235,6 +240,26 @@ describe('ServicoConversaPortalPaciente', () => {
     expect(resposta.mensagens.map((mensagem) => mensagem.autor)).toEqual(['paciente', 'equipe']);
     expect(mensagens).toHaveLength(2);
     expect(conversas[0].prazoRespostaEm).toBeUndefined();
+  });
+
+  it('trocar o responsável da ficha tira a conversa do profissional anterior e a entrega ao novo, sem nova mensagem', async () => {
+    const f = montarServico();
+    const profissional = (x: string): UsuarioAutenticado => ({ ...superAdmin, usuarioId: `usuario-profissional-${x}`, papel: 'Professional' });
+    const { id } = await f.servico.enviarMensagemPaciente('tenant-a', pacienteAutenticado.usuarioId, 'Dúvida');
+    await expect(f.servico.listarFila('tenant-a', profissional('a'))).resolves.toMatchObject({ itens: [{ id }] });
+
+    f.paciente.profissionalResponsavelId = 'profissional-b';
+
+    const ausente = { status: 404, message: 'Conversa não encontrada.' };
+    await expect(f.servico.listarFila('tenant-a', profissional('a'))).resolves.toMatchObject({ itens: [] });
+    await expect(f.servico.obterConversaEquipe('tenant-a', profissional('a'), id)).rejects.toMatchObject(ausente);
+    await expect(f.servico.responderEquipe('tenant-a', profissional('a'), id, 'Resposta')).rejects.toMatchObject(ausente);
+    await expect(f.servico.encerrarConversa('tenant-a', profissional('a'), id)).rejects.toMatchObject(ausente);
+    expect(f.mensagens).toHaveLength(1);
+    await expect(f.servico.listarFila('tenant-a', profissional('b'))).resolves.toMatchObject({ itens: [{ id, profissionalResponsavelId: 'profissional-b' }] });
+    await expect(f.servico.obterConversaEquipe('tenant-a', profissional('b'), id)).resolves.toMatchObject({ id, profissionalResponsavelId: 'profissional-b' });
+    await expect(f.servico.responderEquipe('tenant-a', profissional('b'), id, 'Resposta')).resolves.toMatchObject({ status: 'aguardando_paciente' });
+    await expect(f.servico.listarFila('tenant-a', superAdmin, false, 0, 'todas')).resolves.toMatchObject({ itens: [{ id }] });
   });
 
   describe('CV-02b lote 4: ciclo de vida da ficha', () => {

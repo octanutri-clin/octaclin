@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
-import { EntityManager, In, IsNull, LessThanOrEqual } from 'typeorm';
+import { EntityManager, In, IsNull, LessThanOrEqual, Raw } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
@@ -15,6 +15,13 @@ const TAMANHO_PAGINA_FILA = 100;
 const MAXIMO_CARACTERES = 5000;
 const MAXIMO_MENSAGENS_JANELA = 5;
 const JANELA_ENVIO_MINUTOS = 10;
+
+/**
+ * Quem só lê vê autorização, ficha e mensagens do mesmo instante. Em READ COMMITTED, uma mudança entre as consultas
+ * entregaria conteúdo que o leitor nunca pôde ver: a mensagem ao novo responsável (R4-745-01) ou, ao paciente, a escrita
+ * depois do arquivamento da ficha (R4-745-02).
+ */
+const LEITURA_CONSISTENTE = 'REPEATABLE READ' as const;
 
 export interface MensagemConversaPortalPacienteDto {
   id: string;
@@ -61,7 +68,7 @@ export class ServicoConversaPortalPaciente {
       });
       if (!conversa) return null;
       return this.mapearConversa(gerenciador, conversa);
-    });
+    }, LEITURA_CONSISTENTE);
   }
 
   async enviarMensagemPaciente(tenantId: string, usuarioId: string, texto: string): Promise<ConversaPortalPacienteDto> {
@@ -141,7 +148,7 @@ export class ServicoConversaPortalPaciente {
       const where = {
         tenantId,
         ...(statusFiltro === 'todas' ? {} : { status: statusFiltro }),
-        ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {}),
+        ...(profissionalId ? this.daCarteira(tenantId, profissionalId) : {}),
         ...(somenteAtrasadas ? { prazoRespostaEm: LessThanOrEqual(new Date()) } : {})
       };
       const conversas = await gerenciador.getRepository(ConversaPortalPacienteOrm).find({
@@ -168,7 +175,7 @@ export class ServicoConversaPortalPaciente {
         ))
       );
       return { itens, pagina, temMais };
-    });
+    }, LEITURA_CONSISTENTE);
   }
 
   async obterConversaEquipe(tenantId: string, usuario: UsuarioAutenticado, conversaId: string): Promise<ConversaPortalPacienteDto> {
@@ -177,7 +184,7 @@ export class ServicoConversaPortalPaciente {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const conversa = await this.obterConversaAutorizada(gerenciador, tenantId, usuario, conversaId);
       return this.mapearConversa(gerenciador, conversa, true);
-    });
+    }, LEITURA_CONSISTENTE);
   }
 
   async responderEquipe(tenantId: string, usuario: UsuarioAutenticado, conversaId: string, texto: string): Promise<ConversaPortalPacienteDto> {
@@ -208,6 +215,17 @@ export class ServicoConversaPortalPaciente {
     });
   }
 
+  /**
+   * O acesso segue o responsável atual da ficha. A cópia em `conversas_portal_paciente` só muda quando o paciente
+   * escreve; filtrar por ela mantinha o acesso do profissional anterior depois da troca.
+   */
+  private daCarteira(tenantId: string, profissionalId: string) {
+    return {
+      pacienteId: Raw((coluna) => `exists (select 1 from pacientes ficha where ficha.tenant_id = :tenantId
+        and ficha.id = ${coluna} and ficha.profissional_responsavel_id = :profissionalId)`, { tenantId, profissionalId })
+    };
+  }
+
   private async obterConversaAutorizada(
     gerenciador: EntityManager,
     tenantId: string,
@@ -217,7 +235,7 @@ export class ServicoConversaPortalPaciente {
   ): Promise<ConversaPortalPacienteOrm> {
     const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
     const repositorio = gerenciador.getRepository(ConversaPortalPacienteOrm);
-    const where = { id: conversaId, tenantId, ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {}) };
+    const where = { id: conversaId, tenantId, ...(profissionalId ? this.daCarteira(tenantId, profissionalId) : {}) };
     // CV-02b lote 4: descobre a ficha sem travar, trava a ficha e só então a conversa (mesma ordem do envio do
     // paciente e da eliminação, que apaga conversas). DELETED é conversa inexistente.
     const referencia = await repositorio.findOne({ where });
@@ -279,7 +297,7 @@ export class ServicoConversaPortalPaciente {
         pacienteId: conversa.pacienteId,
         pacienteNome: paciente ? this.criptografia.descriptografar(paciente.nomeCriptografado) : undefined
       } : {}),
-      profissionalResponsavelId: conversa.profissionalResponsavelId,
+      profissionalResponsavelId: paciente ? paciente.profissionalResponsavelId : conversa.profissionalResponsavelId,
       status: conversa.status,
       ultimaMensagemEm: conversa.ultimaMensagemEm,
       prazoRespostaEm: conversa.prazoRespostaEm,

@@ -404,6 +404,102 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect(await fonte.getRepository(MensagemPortalPacienteOrm).countBy({ tenantId })).toBe(0);
   }, 15000);
 
+  describe('conversa segue o responsável atual da ficha, não a cópia gravada nela', () => {
+    let conversa: string;
+    let anterior: { id: string; usuarioId: string };
+    let atual: { id: string; usuarioId: string };
+    const servico = () => new ServicoConversaPortalPaciente(executor, criptografia);
+    const como = ({ usuarioId }: { usuarioId: string }) => ({ ...(superAdmin() as object), usuarioId, papel: 'Professional' }) as never;
+    const fila = async (quem: { usuarioId: string }) => (await servico().listarFila(tenantId, como(quem), false, 0, 'todas')).itens.map((item) => item.id);
+
+    beforeEach(async () => {
+      [anterior, atual] = [0, 1].map(() => ({ id: randomUUID(), usuarioId: randomUUID() }));
+      for (const p of [anterior, atual]) await fonte.query('insert into profissionais (id, tenant_id, usuario_id, nome_criptografado) values ($1, $2, $3, $4)',
+        [p.id, tenantId, p.usuarioId, criptografia.criptografar('Profissional sintético')]);
+      conversa = randomUUID();
+      await fonte.getRepository(PacienteOrm).update({ id: fichas.ACTIVE.id }, { profissionalResponsavelId: anterior.id });
+      // Cada um tem outra ficha na carteira: ter algum paciente não dá acesso à conversa de outro.
+      await fonte.getRepository(PacienteOrm).update({ id: fichas.DELETION_PENDING.id }, { profissionalResponsavelId: anterior.id });
+      await fonte.getRepository(PacienteOrm).update({ id: fichas.DELETED.id }, { profissionalResponsavelId: atual.id });
+      await fonte.getRepository(ConversaPortalPacienteOrm).save({ id: conversa, tenantId, pacienteId: fichas.ACTIVE.id, profissionalResponsavelId: anterior.id,
+        status: 'aguardando_clinica', ultimaMensagemEm: new Date(), criadoEm: new Date(), atualizadoEm: new Date() } as never);
+    });
+
+    it('depois da troca, só o novo responsável lista, abre e responde', async () => {
+      await expect(fila(anterior)).resolves.toEqual([conversa]);
+      await expect(fila(atual)).resolves.toEqual([]);
+      await fonte.getRepository(PacienteOrm).update({ id: fichas.ACTIVE.id }, { profissionalResponsavelId: atual.id });
+      await expect(fila(anterior)).resolves.toEqual([]);
+      await expect(fila(atual)).resolves.toEqual([conversa]);
+      await expect(servico().obterConversaEquipe(tenantId, como(anterior), conversa)).rejects.toMatchObject({ status: 404 });
+      await expect(servico().obterConversaEquipe(tenantId, como(atual), conversa)).resolves.toMatchObject({ profissionalResponsavelId: atual.id });
+      await expect(servico().responderEquipe(tenantId, como(atual), conversa, 'Resposta sintética')).resolves.toMatchObject({ status: 'aguardando_paciente' });
+    });
+
+    const trocarResponsavel = async () => {
+      await outra.query('update pacientes set profissional_responsavel_id = $2 where id = $1', [fichas.ACTIVE.id, atual.id]);
+      await outra.query("update conversas_portal_paciente set status = 'aguardando_clinica', profissional_responsavel_id = $2 where id = $1", [conversa, atual.id]);
+    };
+    /** Muda a ficha (por padrão, para o novo responsável) e grava uma mensagem imediatamente antes da busca indicada. */
+    const servicoComTrocaAntesDe = (alvo: unknown, mudar = trocarResponsavel, autor = 'paciente', texto = 'Mensagem ao novo responsável') => {
+      let trocada = false;
+      return new ServicoConversaPortalPaciente({ executar: (tenant: string, operacao: (gerenciador: unknown) => Promise<unknown>, isolamento?: 'REPEATABLE READ') =>
+        executor.executar(tenant, (gerenciador) => operacao({
+          query: gerenciador.query.bind(gerenciador),
+          getRepository: (entidade: never) => {
+            const repositorio = gerenciador.getRepository(entidade) as unknown as Record<'find' | 'findOne', (opcoes: unknown) => Promise<unknown>>;
+            const comTroca = (metodo: 'find' | 'findOne') => async (opcoes: unknown) => {
+              if (entidade === alvo && !trocada) {
+                trocada = true;
+                await outra.query('begin');
+                await mudar();
+                await outra.query(`insert into mensagens_portal_paciente (id, tenant_id, conversa_id, autor_usuario_id, autor_tipo, conteudo_criptografado, criado_em)
+                  values (gen_random_uuid(), $1, $2, $3, $4, $5, now())`, [tenantId, conversa, fichas.ACTIVE.usuarioId, autor, criptografia.criptografar(texto)]);
+                await outra.query('commit');
+              }
+              return repositorio[metodo](opcoes);
+            };
+            return { find: comTroca('find'), findOne: comTroca('findOne') };
+          }
+        }), isolamento) } as never, criptografia);
+    };
+
+    it('R4-745-01: o detalhe é de um instante só; mensagem escrita ao novo responsável não chega ao anterior', async () => {
+      await fonte.getRepository(MensagemPortalPacienteOrm).save({ id: randomUUID(), tenantId, conversaId: conversa, autorUsuarioId: fichas.ACTIVE.usuarioId, autorTipo: 'paciente',
+        conteudoCriptografado: criptografia.criptografar('Mensagem antiga'), criadoEm: new Date(Date.now() - 60_000) } as never);
+      const detalhe = await servicoComTrocaAntesDe(MensagemPortalPacienteOrm).obterConversaEquipe(tenantId, como(anterior), conversa);
+      expect(detalhe).toMatchObject({ profissionalResponsavelId: anterior.id, mensagens: [{ texto: 'Mensagem antiga' }] });
+      await expect(servico().obterConversaEquipe(tenantId, como(anterior), conversa)).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('R4-745-01: a fila não mistura a carteira de antes com a ficha de depois da troca', async () => {
+      const { itens } = await servicoComTrocaAntesDe(PacienteOrm).listarFila(tenantId, como(anterior), false, 0, 'todas');
+      expect(itens).toMatchObject([{ id: conversa, profissionalResponsavelId: anterior.id }]);
+      await expect(fila(anterior)).resolves.toEqual([]);
+    });
+
+    it.each([['conversa', ConversaPortalPacienteOrm], ['mensagens', MensagemPortalPacienteOrm]])(
+      'R4-745-02: arquivamento antes de ler a %s não entrega ao paciente mensagem escrita depois dele', async (_nome, alvo) => {
+        await fonte.getRepository(MensagemPortalPacienteOrm).save({ id: randomUUID(), tenantId, conversaId: conversa, autorUsuarioId: anterior.usuarioId, autorTipo: 'equipe',
+          conteudoCriptografado: criptografia.criptografar('Mensagem antiga'), criadoEm: new Date(Date.now() - 60_000) } as never);
+        const arquivar = async () => { await outra.query('update pacientes set arquivado_em = now() where id = $1', [fichas.ACTIVE.id]); };
+        const ler = (quem: ServicoConversaPortalPaciente) => quem.obterConversaPaciente(tenantId, fichas.ACTIVE.usuarioId);
+        const antes = await ler(servico());
+        await expect(ler(servicoComTrocaAntesDe(alvo, arquivar, 'equipe', 'Mensagem após arquivar'))).resolves.toEqual(antes);
+        expect(antes?.mensagens).toMatchObject([{ texto: 'Mensagem antiga' }]);
+        await expect(ler(servico())).rejects.toMatchObject({ status: 403 });
+      });
+
+    it('resposta do anterior que disputa com a troca espera e é recusada', async () => {
+      await outra.query('begin');
+      await outra.query('update pacientes set profissional_responsavel_id = $2 where id = $1', [fichas.ACTIVE.id, atual.id]);
+      const resposta = servico().responderEquipe(tenantId, como(anterior), conversa, 'Resposta sintética').then(() => null, (erro) => erro);
+      try { await esperarBloqueio(); } finally { await outra.query('commit'); }
+      await expect(resposta).resolves.toMatchObject({ status: 404 });
+      expect(await fonte.getRepository(MensagemPortalPacienteOrm).countBy({ tenantId })).toBe(0);
+    }, 15000);
+  });
+
   it('formulário público e aceite LGPD durante a eliminação: nada é gravado e a ficha não volta a ACTIVE', async () => {
     const envioId = randomUUID();
     await fonte.getRepository(EnvioQuestionarioOrm).save({ id: envioId, tenantId, questionarioId: randomUUID(), pacienteId: fichas.ACTIVE.id,
