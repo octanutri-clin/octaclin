@@ -550,7 +550,9 @@ export class ServicoAgendamentoPublico {
     usuario: UsuarioAutenticado
   ): Promise<SolicitacaoAgendaAutenticada> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const solicitacao = await this.obterSolicitacaoSobEscopo(gerenciador, tenantId, solicitacaoId, usuario);
+      // Com a linha travada, a recusa e a reserva da aprovação esperam uma pela outra: sem isso, a recusa gravava por
+      // cima de um pedido já aprovado e deixava a consulta marcada na agenda.
+      const solicitacao = await this.obterSolicitacaoSobEscopo(gerenciador, tenantId, solicitacaoId, usuario, true);
       await this.garantirSolicitacaoPendente(gerenciador, solicitacao);
 
       solicitacao.status = 'recusada';
@@ -745,7 +747,8 @@ export class ServicoAgendamentoPublico {
     gerenciador: EntityManager,
     tenantId: string,
     solicitacaoId: string,
-    usuario: UsuarioAutenticado
+    usuario: UsuarioAutenticado,
+    travar = false
   ): Promise<AgendaSolicitacaoOrm> {
     const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
     const solicitacao = await gerenciador.getRepository(AgendaSolicitacaoOrm).findOne({
@@ -753,7 +756,8 @@ export class ServicoAgendamentoPublico {
         id: solicitacaoId,
         tenantId,
         ...(profissionalId ? { profissionalId } : {})
-      }
+      },
+      ...(travar ? { lock: { mode: 'pessimistic_write' as const } } : {})
     });
     if (!solicitacao) throw new NotFoundException('Solicitacao nao encontrada.');
     return solicitacao;
