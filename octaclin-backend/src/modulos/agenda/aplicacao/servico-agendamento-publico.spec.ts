@@ -756,7 +756,9 @@ describe('ServicoAgendamentoPublico', () => {
         fimEm: '2026-07-28T14:00:00.000Z',
         observacoes: 'Primeira consulta'
       }),
-      usuarioProfissionalUm
+      usuarioProfissionalUm,
+      undefined,
+      expect.any(Function)
     );
     expect(resposta).toEqual(
       expect.objectContaining({

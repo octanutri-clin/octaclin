@@ -445,6 +445,10 @@ export class ServicoAgendamentoPublico {
       decididaPorUsuarioId: usuario.usuarioId,
       decididaEm: contexto.claimedAt
     };
+    // Trava o pedido até o fim da transação de quem chama: ninguém o retoma enquanto a consulta é criada ou desfeita.
+    const travarReserva = async (gerenciador: EntityManager) => Boolean(await gerenciador.getRepository(AgendaSolicitacaoOrm).findOne({
+      where: reivindicada, select: { id: true }, lock: { mode: 'pessimistic_write' }
+    }));
 
     try {
       const referenciaExterna = await this.executorTenant.executar(tenantId, (gerenciador) =>
@@ -461,7 +465,12 @@ export class ServicoAgendamentoPublico {
           referenciaExterna,
           ...(contexto.observacao ? { observacoes: contexto.observacao } : {})
         },
-        usuario
+        usuario,
+        undefined,
+        // R4-758-08: entre a preparação e a gravação, outra tentativa pode ter retomado o pedido.
+        async (gerenciador) => {
+          if (!(await travarReserva(gerenciador))) throw new BadRequestException(MENSAGEM_EM_PROCESSAMENTO);
+        }
       );
       consultaCriadaId = consulta.id;
 
@@ -517,12 +526,8 @@ export class ServicoAgendamentoPublico {
     } catch (erro) {
       if (consultaCriadaId && !pedidoEncerrado) {
         try {
-          // R4-758-05: só desfaz se a reserva ainda for desta tentativa. O pedido fica travado até o cancelamento valer.
-          await this.servicoAgenda.desfazerConsultaCriada(tenantId, consultaCriadaId, usuario, async (gerenciador) =>
-            Boolean(await gerenciador.getRepository(AgendaSolicitacaoOrm).findOne({
-              where: reivindicada, select: { id: true }, lock: { mode: 'pessimistic_write' }
-            }))
-          );
+          // R4-758-05: só desfaz se a reserva ainda for desta tentativa.
+          await this.servicoAgenda.desfazerConsultaCriada(tenantId, consultaCriadaId, usuario, travarReserva);
         } catch {
           throw erro;
         }
@@ -674,8 +679,8 @@ export class ServicoAgendamentoPublico {
 
   /**
    * Devolve a referência que torna a criação repetível. A consulta ativa de uma tentativa interrompida serve à mesma
-   * ficha, e só a ela (R4-758-06). A cancelada não volta a valer: cada cancelamento abre uma referência nova, senão o
-   * pedido nunca mais poderia ser aprovado.
+   * ficha, e só a ela (R4-758-06). A cancelada não volta a valer, senão o pedido nunca mais poderia ser aprovado: a nova
+   * referência segue o maior número em uso, porque a limpeza da agenda apaga as canceladas e deixa buracos (R4-758-07).
    */
   private async prepararConsultaDoPedido(
     gerenciador: EntityManager,
@@ -688,14 +693,18 @@ export class ServicoAgendamentoPublico {
       throw new BadRequestException(MENSAGEM_EM_PROCESSAMENTO);
     }
     const referencia = `agenda-publica:${solicitacao.id}`;
-    const doPedido = await gerenciador.getRepository(AgendaConsultaOrm).find({ where: { tenantId, referenciaExterna: Like(`${referencia}%`) } });
+    const parecidas = await gerenciador.getRepository(AgendaConsultaOrm).find({ where: { tenantId, referenciaExterna: Like(`${referencia}%`) } });
+    // Quem marca consulta pela tela ou pela API escolhe a referência dela: só contam as que este serviço monta.
+    const doPedido = parecidas.filter((consulta) => /^(:[1-9]\d{0,8})?$/.test(consulta.referenciaExterna?.slice(referencia.length) ?? '-'));
     const ativa = doPedido.find((consulta) => consulta.status !== 'cancelada');
     if (ativa && ativa.pacienteId !== pacienteId) {
       throw new BadRequestException('Este pedido ja tem consulta marcada para outra ficha. Cancele essa consulta na agenda ou escolha a mesma ficha.');
     }
     if (ativa?.referenciaExterna) return ativa.referenciaExterna;
     await this.validarDisponibilidade(gerenciador, tenantId, solicitacao.profissionalId, { inicioEm: solicitacao.inicioEm, fimEm: solicitacao.fimEm });
-    return doPedido.length ? `${referencia}:${doPedido.length}` : referencia;
+    if (!doPedido.length) return referencia;
+    const numeros = doPedido.map((consulta) => Number(consulta.referenciaExterna?.slice(referencia.length + 1)));
+    return `${referencia}:${Math.max(...numeros) + 1}`;
   }
 
   private async resolverProfissionalIdEscopo(

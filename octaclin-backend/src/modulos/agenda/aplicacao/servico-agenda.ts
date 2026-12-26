@@ -394,11 +394,16 @@ export class ServicoAgenda {
     });
   }
 
+  /**
+   * `antesDeGravar` roda na transação que grava, com a ficha travada e antes da trava da agenda do profissional. Se ele
+   * lançar, nada é criado (R4-758-08). A consulta que já existe com a mesma referência é devolvida sem chamá-lo.
+   */
   async criarConsulta(
     tenantId: string,
     dados: CriarConsultaAgendaDto,
     usuario: UsuarioAutenticado,
-    recorrenciaId?: string
+    recorrenciaId?: string,
+    antesDeGravar?: (gerenciador: EntityManager) => Promise<void>
   ): Promise<ConsultaAgendaRespostaDto> {
     const referenciaExterna = dados.referenciaExterna?.trim();
     if (referenciaExterna) {
@@ -411,7 +416,7 @@ export class ServicoAgenda {
     }
     let contexto: ContextoConsultaCriada;
     try {
-      contexto = await this.criarRegistroInterno(tenantId, { ...dados, referenciaExterna }, usuario, recorrenciaId);
+      contexto = await this.criarRegistroInterno(tenantId, { ...dados, referenciaExterna }, usuario, recorrenciaId, antesDeGravar);
     } catch (erro) {
       if (!referenciaExterna || !this.ehConflitoReferenciaExterna(erro)) throw erro;
       const existente = await this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -1456,7 +1461,8 @@ export class ServicoAgenda {
     tenantId: string,
     dados: CriarConsultaAgendaDto,
     usuario: UsuarioAutenticado,
-    recorrenciaId?: string
+    recorrenciaId?: string,
+    antesDeGravar?: (gerenciador: EntityManager) => Promise<void>
   ): Promise<ContextoConsultaCriada> {
     const inicioEm = dataValida(dados.inicioEm);
     const fimEm = this.calcularFim(inicioEm, dados);
@@ -1465,6 +1471,7 @@ export class ServicoAgenda {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const paciente = await exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
+      await antesDeGravar?.(gerenciador);
 
       const profissionalId = profissionalIdDoUsuario ?? dados.profissionalId ?? paciente.profissionalResponsavelId;
       const profissional = profissionalId

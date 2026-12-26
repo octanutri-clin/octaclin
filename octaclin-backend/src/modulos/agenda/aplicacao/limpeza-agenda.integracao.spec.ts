@@ -795,6 +795,56 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
           expect(await situacao(id)).toEqual(naFila);
         });
 
+      it.each([['', []], [' e referências parecidas escritas à mão', [':manual', ':1:2']]])('R4-758-07: com só a segunda cancelada na agenda%s, a retomada não repete a referência dela', async (_caso, parecidas) => {
+        const p = await fichaAtiva(), id = await pedido();
+        const referencias = async () => (await owner.query('select referencia_externa as r, status from agenda_consultas order by criado_em'))
+          .map((c: { r: string; status: string }) => [c.r.replace(`agenda-publica:${id}`, ''), c.status]);
+        for (let i = 0; i < 2; i += 1) await expect(aprovar(id, p, novaAgenda(), falhaNaAssociacao())).rejects.toThrow('falha sintetica');
+        expect(await referencias()).toEqual([['', 'cancelada'], [':1', 'cancelada']]);
+        // A limpeza da agenda apaga a primeira; o pedido, ainda sem consulta ligada, fica.
+        await owner.query('delete from agenda_consultas where referencia_externa=$1', [`agenda-publica:${id}`]);
+        for (const sufixo of parecidas) await consulta(a, p, 'cancelada', { ...futura, referencia_externa: `agenda-publica:${id}${sufixo}` });
+
+        const { consultaId } = await aprovar(id, p);
+        expect(await referencias()).toEqual([[':1', 'cancelada'], ...parecidas.map((sufixo) => [sufixo, 'cancelada']), [':2', 'agendada']]);
+        expect(await situacao(id)).toEqual({ status: 'aprovada', paciente_id: p, consulta_id: consultaId });
+      });
+
+      it('R4-758-08: reserva perdida entre a preparação e a gravação não cria consulta, e a nova tentativa segue com outra ficha', async () => {
+        const antiga = await fichaAtiva(), escolhida = await fichaAtiva(), id = await pedido(), agenda = novaAgenda(), segunda = novaAgenda();
+        const criarAntiga = agenda.criarConsulta.bind(agenda), criarSegunda = segunda.criarConsulta.bind(segunda);
+        let nova: { consultaId?: string | null } | undefined;
+        jest.spyOn(agenda, 'criarConsulta').mockImplementationOnce(async (...daAntiga) => {
+          await vencerReserva(id);
+          // As duas já se prepararam. A antiga grava primeiro.
+          let recusa: unknown;
+          jest.spyOn(segunda, 'criarConsulta').mockImplementationOnce(async (...daSegunda) => {
+            recusa = await criarAntiga(...daAntiga).catch((erro: unknown) => erro);
+            return criarSegunda(...daSegunda);
+          });
+          nova = await aprovar(id, escolhida, segunda);
+          if (recusa instanceof Error) throw recusa;
+          return recusa as never;
+        });
+        await expect(aprovar(id, antiga, agenda)).rejects.toThrow('Solicitacao em processamento.');
+        expect(await consultas()).toEqual([{ id: nova?.consultaId, paciente_id: escolhida, status: 'agendada' }]);
+        expect(await situacao(id)).toEqual({ status: 'aprovada', paciente_id: escolhida, consulta_id: nova?.consultaId });
+      });
+
+      it('R4-758-08: a criação segura o pedido até gravar: ninguém o retoma no meio', async () => {
+        const p = await fichaAtiva(), id = await pedido(), agenda = novaAgenda();
+        const followups = (agenda as unknown as { followups: { reconciliarConsultaNaTransacao: () => Promise<void> } }).followups;
+        let retomada: Promise<unknown> | undefined;
+        jest.spyOn(followups, 'reconciliarConsultaNaTransacao').mockImplementationOnce(async () => {
+          retomada = vencerReserva(id);
+          await expect(Promise.race([retomada.then(() => 'passou'), new Promise((r) => setTimeout(() => r('esperou'), 400))])).resolves.toBe('esperou');
+        });
+        // A retomada só vale depois da consulta gravada; esta tentativa perde a reserva e não mexe em mais nada.
+        await aprovar(id, p, agenda).catch(() => undefined);
+        await retomada;
+        expect((await consultas()).map((c: { status: string }) => c.status)).toEqual(['agendada']);
+      });
+
       it('R4-758-05: reserva perdida antes de criar não marca consulta', async () => {
         const p = await fichaAtiva(), id = await pedido(), agenda = novaAgenda(), criar = jest.spyOn(agenda, 'criarConsulta');
         let chamadas = 0;
