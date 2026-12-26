@@ -11,7 +11,7 @@
       "ID": "octaclin-weekly",
       "Filter": { "Prefix": "weekly/" },
       "Status": "Enabled",
-      "Expiration": { "Days": 29 },
+      "Expiration": { "Days": 27 },
       "NoncurrentVersionExpiration": { "NoncurrentDays": 1 }
     },
     {
@@ -36,7 +36,7 @@
       "ID": "octaclin-monthly",
       "Filter": { "Prefix": "monthly/" },
       "Status": "Enabled",
-      "Expiration": { "Days": 93 },
+      "Expiration": { "Days": 27 },
       "NoncurrentVersionExpiration": { "NoncurrentDays": 1 }
     },
     {

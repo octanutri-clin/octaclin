@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   OBJETIVOS_RECUPERACAO,
+  RETENCAO_MAXIMA_BACKUP_DIAS,
   avaliarMedicaoRecuperacao,
   calcularDestinosBackup,
   validarManifestosRestore,
@@ -174,8 +178,8 @@ assert.deepEqual(
   [
     "daily/2026/11/octaclin-postgres-20261101T031700Z.dump",
     "weekly/2026/octaclin-postgres-20261101T031700Z.dump",
-    "monthly/2026/octaclin-postgres-20261101T031700Z.dump",
   ],
+  "Politica de retencao v1: sem copia mensal; nenhum backup passa de 30 dias.",
 );
 assert.throws(
   () => calcularDestinosBackup("../producao.dump"),
@@ -227,19 +231,35 @@ assert.match(workflow, /OCTACLIN_RESTORE_ROLE_EXPECTED: neondb_owner/);
 assert.match(workflow, /manifesto-restore-producao\.sql/);
 assert.match(workflow, /validar-manifestos/);
 assert.match(workflow, /medir-recuperacao/);
-assert.match(workflow, /get-object-lock-configuration/);
 assert.match(workflow, /ObjectLockMode/);
 assert.match(workflow, /ObjectLockRetainUntilDate/);
 assert.match(workflow, /OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA/);
 assert.match(workflow, /--exclude-extension=timescaledb/);
 assert.match(workflow, /--sse AES256/);
-assert.match(workflow, /get-bucket-lifecycle-configuration/);
-assert.match(workflow, /put-bucket-lifecycle-configuration/);
-assert.match(workflow, /configurar_retencao:[\s\S]*?default: false/);
-assert.match(workflow, /\.Grantee\.URI\? \/\/ ""/);
 assert.match(workflow, /if: always\(\)/);
 assert.doesNotMatch(workflow, /upload-artifact/);
 assert.doesNotMatch(workflow, /neondb_owner.*OCTACLIN_BACKUP_DATABASE_URL/);
+const trechoDecisaoRestore = workflow.match(/- name: Decidir restore recorrente\n[\s\S]*?run: \|\n([\s\S]+?)\n\n/)[1];
+const dirRestore = mkdtempSync(join(tmpdir(), "decisao-restore-"));
+try {
+  for (const [evento, disparar, dia, esperado] of [
+    ["workflow_dispatch", "false", 7, "false"],
+    ["workflow_dispatch", "true", 1, "true"],
+    ["schedule", "false", 7, "true"],
+    ["schedule", "false", 1, "false"],
+  ]) {
+    const saida = join(dirRestore, "saida");
+    writeFileSync(saida, "");
+    const r = spawnSync("bash", ["-c", `date() { echo ${dia}; }\n${trechoDecisaoRestore}`], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: saida, GITHUB_EVENT_NAME: evento, FORCAR_RESTORE: disparar },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(saida, "utf8").trim(), `executar=${esperado}`);
+  }
+} finally {
+  rmSync(dirRestore, { recursive: true, force: true });
+}
 const sqlManifesto = readFileSync(
   new URL("./manifesto-restore-producao.sql", import.meta.url),
   "utf8",
@@ -288,5 +308,340 @@ for (const prefixo of ["daily", "weekly", "monthly"]) {
     ),
   );
 }
+
+// Politica de retencao v1 (CV-03, decisao P2): backups por ate 30 dias.
+assert.equal(RETENCAO_MAXIMA_BACKUP_DIAS, 30);
+for (const regra of lifecycle.Rules) {
+  if (regra.Expiration?.Days !== undefined) {
+    assert(
+      regra.Expiration.Days <= RETENCAO_MAXIMA_BACKUP_DIAS,
+      `Regra ${regra.ID} expira em ${regra.Expiration.Days} dias; o limite e ${RETENCAO_MAXIMA_BACKUP_DIAS}.`,
+    );
+  }
+}
+const regraPorId = (id) => lifecycle.Rules.find((regra) => regra.ID === id);
+assert.equal(regraPorId("octaclin-daily")?.Expiration?.Days, 8);
+assert.equal(regraPorId("octaclin-weekly")?.Expiration?.Days, 27);
+assert.equal(
+  regraPorId("octaclin-monthly")?.Expiration?.Days,
+  27,
+  "A regra monthly/ continua para expirar as copias mensais antigas.",
+);
+assert.match(runbookRansomware, /27 dias para `weekly\/`/);
+assert.match(runbookRansomware, /teto de 30 dias desde a gravacao/);
+assert.doesNotMatch(runbookRansomware, /configurar_retencao/);
+assert.doesNotMatch(runbookRansomware, /93 dias/);
+const runbookBackup = readFileSync(
+  new URL("../RUNBOOK_BACKUP_RESTORE.md", import.meta.url),
+  "utf8",
+);
+assert.doesNotMatch(runbookBackup, /3 mensais/);
+assert.match(runbookBackup, /ate 30 dias/i);
+assert.match(runbookBackup, /bash scripts\/backup-retencao-b2\.sh aplicar/);
+assert.match(runbookBackup, /readBucketRetentions/);
+assert.doesNotMatch(runbookBackup, /configurar_retencao/);
+
+
+// R4-724-01: teto contado da gravacao. O B2 aplica o lifecycle uma vez por dia; cada prazo pode atrasar 1 dia.
+// Inventario sintetico: versoes gravadas em horarios variados, rodadas diarias, idade maxima ate a exclusao.
+const CADENCIA_LIFECYCLE_DIAS = 1;
+function idadeMaximaAteExclusao(regra) {
+  let maxima = 0;
+  for (let gravacao = 0; gravacao < 1; gravacao += 1 / 24) {
+    let ocultada;
+    let excluida;
+    for (let rodada = 1; excluida === undefined; rodada += CADENCIA_LIFECYCLE_DIAS) {
+      if (ocultada === undefined && rodada - gravacao >= regra.Expiration.Days) ocultada = rodada;
+      else if (ocultada !== undefined && rodada - ocultada >= regra.NoncurrentVersionExpiration.NoncurrentDays) excluida = rodada;
+    }
+    maxima = Math.max(maxima, excluida - gravacao);
+  }
+  return maxima;
+}
+for (const regra of lifecycle.Rules.filter((r) => r.Expiration?.Days !== undefined)) {
+  assert.equal(
+    typeof regra.NoncurrentVersionExpiration?.NoncurrentDays,
+    "number",
+    `Regra ${regra.ID} precisa expirar versoes nao correntes.`,
+  );
+  assert(
+    idadeMaximaAteExclusao(regra) <= RETENCAO_MAXIMA_BACKUP_DIAS,
+    `Regra ${regra.ID}: versao recuperavel por ate ${idadeMaximaAteExclusao(regra).toFixed(2)} dias.`,
+  );
+}
+assert(idadeMaximaAteExclusao({ Expiration: { Days: 29 }, NoncurrentVersionExpiration: { NoncurrentDays: 1 } }) > 30);
+
+// R4-724-01/02/03: script unico de retencao, exercitado com AWS CLI simulada e jq real.
+const politicaVersionada = readFileSync(new URL("../.github/backblaze-backup-lifecycle.json", import.meta.url), "utf8");
+const scriptRetencao = new URL("./backup-retencao-b2.sh", import.meta.url).pathname;
+const ACL_PRIVADA = JSON.stringify({ Owner: { ID: "dono-sintetico" }, Grants: [{ Grantee: { Type: "CanonicalUser", ID: "dono-sintetico" }, Permission: "FULL_CONTROL" }] });
+const ACL_PUBLICA = JSON.stringify({ ...JSON.parse(ACL_PRIVADA), Grants: [
+  ...JSON.parse(ACL_PRIVADA).Grants,
+  { Grantee: { Type: "Group", URI: "http://acs.amazonaws.com/groups/global/AllUsers" }, Permission: "READ" },
+] });
+const lock = (dias, extra = {}) => JSON.stringify({ ObjectLockConfiguration: { ObjectLockEnabled: "Enabled", Rule: { DefaultRetention: { Mode: "COMPLIANCE", Days: dias, ...extra } } } });
+function executarRetencao(modo, respostas, ambiente = {}, arquivos = []) {
+  const dir = mkdtempSync(join(tmpdir(), "retencao-b2-"));
+  try {
+    for (const [comando, resposta] of Object.entries(respostas)) {
+      if (resposta.saida !== undefined) writeFileSync(join(dir, `${comando}.out`), resposta.saida);
+      if (resposta.erro !== undefined) writeFileSync(join(dir, `${comando}.err`), resposta.erro);
+      writeFileSync(join(dir, `${comando}.rc`), String(resposta.rc ?? 0));
+    }
+    writeFileSync(
+      join(dir, "aws"),
+      `#!/usr/bin/env bash\nd="${dir}"; c="$2"; echo "$c" >> "$d/chamadas"\n` +
+        `if [ "$c" = put-bucket-lifecycle-configuration ] && [ "$(cat "$d/$c.rc")" = 0 ] && [ -f "$d/apos-put.out" ]; then cp "$d/apos-put.out" "$d/get-bucket-lifecycle-configuration.out"; printf '0' > "$d/get-bucket-lifecycle-configuration.rc"; rm -f "$d/get-bucket-lifecycle-configuration.err"; fi\n` +
+        `[ -f "$d/$c.out" ] && cat "$d/$c.out"; [ -f "$d/$c.err" ] && cat "$d/$c.err" >&2\nexit "$(cat "$d/$c.rc" 2>/dev/null || echo 254)"\n`,
+    );
+    chmodSync(join(dir, "aws"), 0o755);
+    const simularNative = join(dir, "simular-native.mjs");
+    writeFileSync(simularNative, `
+      globalThis.fetch = async (url) => {
+        const requisicao = new URL(url);
+        if (requisicao.href === "https://api.backblazeb2.com/b2api/v4/b2_authorize_account") {
+          return Response.json({ accountId: "conta-sintetica", authorizationToken: "sessao-sintetica",
+            apiInfo: { storageApi: { apiUrl: "https://api000.backblazeb2.com", s3ApiUrl: "${base.B2_BACKUP_ENDPOINT}",
+              allowed: { buckets: [{ id: "id-sintetico", name: "bucket-sintetico" }],
+                capabilities: ["listFiles", "readFileRetentions", "readFileLegalHolds"], namePrefix: null } } } });
+        }
+        if (requisicao.origin === "https://api000.backblazeb2.com" && requisicao.pathname === "/b2api/v4/b2_list_file_versions"
+          && requisicao.searchParams.get("bucketId") === "id-sintetico") {
+          return Response.json({ files: ${JSON.stringify(arquivos)}, nextFileName: null, nextFileId: null });
+        }
+        throw new Error("Requisicao sem fixture.");
+      };
+    `);
+    if (respostas.aposPut) writeFileSync(join(dir, "apos-put.out"), respostas.aposPut.saida);
+    const saidas = join(dir, "github-output");
+    writeFileSync(saidas, "");
+    const argumentos = Array.isArray(modo) ? modo : [modo];
+    const r = spawnSync("bash", [scriptRetencao, ...argumentos], {
+      encoding: "utf8",
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        B2_BACKUP_BUCKET: "bucket-sintetico",
+        B2_BACKUP_ENDPOINT: base.B2_BACKUP_ENDPOINT,
+        AWS_ACCESS_KEY_ID: "id-sintetico",
+        AWS_SECRET_ACCESS_KEY: "segredo-sintetico",
+        GITHUB_OUTPUT: saidas,
+        NODE_OPTIONS: `--import=${simularNative}`,
+        OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA: "false",
+        ...ambiente,
+      },
+    });
+    let chamadas = [];
+    try { chamadas = readFileSync(join(dir, "chamadas"), "utf8").trim().split("\n"); } catch { /* nenhuma */ }
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, chamadas, saidas: readFileSync(saidas, "utf8") };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const SEM_LOCK = { rc: 254, erro: "An error occurred (ObjectLockConfigurationNotFoundError) when calling the GetObjectLockConfiguration operation" };
+const basico = (sobrescrever = {}) => ({
+  "get-bucket-acl": { saida: ACL_PRIVADA },
+  "get-object-lock-configuration": SEM_LOCK,
+  "get-bucket-lifecycle-configuration": { saida: politicaVersionada },
+  ...sobrescrever,
+});
+const semNoncurrent = JSON.stringify({ Rules: JSON.parse(politicaVersionada).Rules.map(({ NoncurrentVersionExpiration, ...r }) => r) });
+const noncurrent90 = JSON.stringify({ Rules: JSON.parse(politicaVersionada).Rules.map((r) => r.NoncurrentVersionExpiration ? { ...r, NoncurrentVersionExpiration: { NoncurrentDays: 90 } } : r) });
+const comRegraExtra = JSON.stringify({ Rules: [
+  ...lifecycle.Rules,
+  { ID: "regra-raiz", Status: "Enabled", Filter: { Prefix: "" }, Expiration: { Days: 1 } },
+] });
+const comCondicaoExtra = JSON.stringify({ Rules: lifecycle.Rules.map((regra) =>
+  regra.ID === "octaclin-weekly" ? { ...regra, Filter: { ...regra.Filter, ObjectSizeGreaterThan: 100 } } : regra) });
+const semMarcadores = JSON.stringify({ Rules: lifecycle.Rules.filter((regra) => !regra.Expiration?.ExpiredObjectDeleteMarker) });
+const ordemInvertida = JSON.stringify({ Rules: [...lifecycle.Rules].reverse() });
+const regraLegada = JSON.stringify({ Rules: lifecycle.Rules.map(({ ID, Filter, ...regra }, indice) =>
+  ({ ...regra, ID: `b2-${indice}`, Prefix: Filter.Prefix })) });
+const semCancelarMultipart = JSON.stringify({ Rules: lifecycle.Rules.filter((regra) => !regra.AbortIncompleteMultipartUpload) });
+const regraSeparada = JSON.stringify({ Rules: lifecycle.Rules.flatMap(({ ID, Filter, Status, ...acoes }, indice) =>
+  Object.entries(acoes).map(([acao, valor]) => ({ Filter, Status, ID: `b2-${indice}-${acao}`, [acao]: valor }))) });
+const casos = [
+  ["politica efetiva e sem Object Lock", basico(), {}, 0, "imutabilidade=nao_comprovada"],
+  ["lifecycle sem expiracao de versao nao corrente", basico({ "get-bucket-lifecycle-configuration": { saida: semNoncurrent } }), {}, 1],
+  ["lifecycle com 90 dias para versao nao corrente", basico({ "get-bucket-lifecycle-configuration": { saida: noncurrent90 } }), {}, 1],
+  ["lifecycle com regra extra de expiracao", basico({ "get-bucket-lifecycle-configuration": { saida: comRegraExtra } }), {}, 1],
+  ["lifecycle com filtro adicional", basico({ "get-bucket-lifecycle-configuration": { saida: comCondicaoExtra } }), {}, 1],
+  ["lifecycle sem limpeza de marcadores", basico({ "get-bucket-lifecycle-configuration": { saida: semMarcadores } }), {}, 1],
+  ["lifecycle com regras equivalentes fora de ordem", basico({ "get-bucket-lifecycle-configuration": { saida: ordemInvertida } }), {}, 0],
+  ["lifecycle com acoes separadas e IDs diferentes do B2", basico({ "get-bucket-lifecycle-configuration": { saida: regraSeparada } }), {}, 0],
+  ["lifecycle com prefixo fora de Filter", basico({ "get-bucket-lifecycle-configuration": { saida: regraLegada } }), {}, 1],
+  ["lifecycle sem cancelamento de multipart", basico({ "get-bucket-lifecycle-configuration": { saida: semCancelarMultipart } }), {}, 1],
+  ["AccessDenied no Object Lock, imutabilidade opcional", basico({ "get-object-lock-configuration": { rc: 254, erro: "An error occurred (AccessDenied)" } }), {}, 1],
+  ["resposta invalida do Object Lock", basico({ "get-object-lock-configuration": { saida: "nao-json" } }), {}, 1],
+  ["Object Lock de 31 dias", basico({ "get-object-lock-configuration": { saida: lock(31) } }), {}, 1],
+  ["Object Lock de 30 dias (mais a rodada diaria)", basico({ "get-object-lock-configuration": { saida: lock(30) } }), {}, 1],
+  ["Object Lock de 1 ano", basico({ "get-object-lock-configuration": { saida: JSON.stringify({ ObjectLockConfiguration: { ObjectLockEnabled: "Enabled", Rule: { DefaultRetention: { Mode: "COMPLIANCE", Years: 1 } } } }) } }), {}, 1],
+  ["Object Lock de 31 dias sem o envelope", basico({ "get-object-lock-configuration": { saida: JSON.stringify(JSON.parse(lock(31)).ObjectLockConfiguration) } }), {}, 1],
+  ["Object Lock habilitado sem regra padrao", basico({ "get-object-lock-configuration": { saida: '{"ObjectLockConfiguration":{"ObjectLockEnabled":"Enabled"}}' } }), {}, 0, "imutabilidade=nao_comprovada"],
+  ["Object Lock de 29 dias, ocultacao apos lock", basico({ "get-object-lock-configuration": { saida: lock(29) } }), {}, 1],
+  ["Object Lock de 28 dias, ocultacao apos lock", basico({ "get-object-lock-configuration": { saida: lock(28) } }), {}, 1],
+  ["Object Lock COMPLIANCE de 27 dias", basico({ "get-object-lock-configuration": { saida: lock(27) } }), { OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA: "true" }, 0, "imutabilidade=object_lock_compliance"],
+  ["imutabilidade obrigatoria sem Object Lock", basico(), { OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA: "true" }, 1],
+  ["ACL publica", basico({ "get-bucket-acl": { saida: ACL_PUBLICA } }), {}, 1],
+];
+for (const [nome, respostas, ambiente, esperado, saida] of casos) {
+  const r = executarRetencao("verificar", respostas, ambiente);
+  assert.equal(r.status, esperado, `verificar: ${nome} (stderr: ${r.stderr.trim()})`);
+  if (saida) assert.match(r.stdout, new RegExp(saida));
+  assert(!r.chamadas.includes("put-bucket-lifecycle-configuration"), `verificar nunca grava: ${nome}`);
+}
+
+for (const acl of [
+  '{"Grants":[]}',
+  '{"Owner":{"ID":"dono-sintetico"},"Grants":[]}',
+  '{"Grants":[{"Grantee":{"Type":"CanonicalUser","ID":"dono-sintetico"},"Permission":"FULL_CONTROL"}]}',
+  '{"Owner":{"ID":"dono-sintetico"},"Grants":[{"Grantee":{"Type":"CanonicalUser","ID":"outra-conta"},"Permission":"FULL_CONTROL"}]}',
+  '{"Owner":{"ID":"dono-sintetico"},"Grants":[{"Grantee":{"Type":"Group","URI":"http://acs.amazonaws.com/groups/global/AuthenticatedUsers"},"Permission":"READ"}]}',
+]) {
+  const r = executarRetencao("aplicar", basico({ "get-bucket-acl": { saida: acl }, "put-bucket-lifecycle-configuration": { saida: "" } }));
+  assert.equal(r.status, 1);
+  assert(!r.chamadas.includes("put-bucket-lifecycle-configuration"), "ACL sem prova de privacidade barra o PUT.");
+}
+
+// R4-724-04: so uma resposta completa ou a ausencia explicita permitem seguir.
+for (const resposta of [
+  { saida: "{}" },
+  { saida: '{"ObjectLockConfiguration":{}}' },
+  { saida: '{"ObjectLockConfiguration":{"Rule":{"DefaultRetention":{"Mode":"COMPLIANCE","Days":90}}}}' },
+  { saida: '{"ObjectLockConfiguration":{"ObjectLockEnabled":"Disabled"}}' },
+  { saida: '{"ObjectLockConfiguration":null,"ObjectLockEnabled":"Enabled"}' },
+  { saida: '{"ObjectLockConfiguration":{"ObjectLockEnabled":"Enabled","Rule":{}}}' },
+  { saida: lock("29") },
+  { saida: lock(-1) },
+  { saida: lock(0) },
+  { saida: lock(1.5) },
+  { saida: lock(29, { Mode: "DESCONHECIDO" }) },
+  { saida: lock(29, { Years: 0 }) },
+  { saida: lock(29, { DefaultEventHold: { Days: -1 } }) },
+  { saida: lock(7, { DefaultEventHold: { Days: 7 } }) },
+  { saida: '{"ObjectLockConfiguration":{"ObjectLockEnabled":"Enabled","Rule":{"DefaultRetention":{"DefaultEventHold":{"Days":7}}}}}' },
+  { saida: `{}\n${lock(29)}` },
+  { rc: 254, erro: "An error occurred (AccessDenied) when calling the GetObjectLockConfiguration operation: ObjectLockConfigurationNotFoundError" },
+]) {
+  for (const modo of ["verificar", "aplicar"]) {
+    const r = executarRetencao(modo, basico({ "get-object-lock-configuration": resposta, "put-bucket-lifecycle-configuration": { saida: "" } }));
+    assert.equal(r.status, 1, `Object Lock invalido em ${modo}.`);
+    assert(!r.chamadas.includes("put-bucket-lifecycle-configuration"));
+  }
+}
+
+// R4-724-09: o preflight da CLI usa o mesmo contrato de destino do workflow.
+for (const endpoint of [
+  "https://s3.exemplo.invalid",
+  "http://s3.us-east-005.backblazeb2.com",
+  "https://operador@s3.us-east-005.backblazeb2.com",
+  "https://s3.us-east-005.backblazeb2.com:8443",
+  "https://s3.us-east-005.backblazeb2.com/extra",
+  "https://s3.us-east-005.backblazeb2.com?extra=1",
+  "https://s3.us--east-005.backblazeb2.com",
+]) {
+  assert.equal(validarConfiguracaoBackup({ ...base, B2_BACKUP_ENDPOINT: endpoint }).ok, false);
+  const r = executarRetencao("aplicar", basico(), { B2_BACKUP_ENDPOINT: endpoint });
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.chamadas, []);
+}
+
+for (const modo of ["verificar", "aplicar"]) {
+  const r = executarRetencao(modo, basico(), { OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA: "TRUE" });
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.chamadas, []);
+}
+
+// R4-724-03: aplicar so grava depois do preflight e confere a regra efetiva depois da gravacao.
+const lifecycleAntigo = JSON.stringify({ Rules: [{ ID: "octaclin-weekly", Filter: { Prefix: "weekly/" }, Status: "Enabled", Expiration: { Days: 93 } }] });
+{
+  const r = executarRetencao("aplicar", basico({ "get-object-lock-configuration": { saida: lock(31) }, "put-bucket-lifecycle-configuration": { saida: "" } }));
+  assert.equal(r.status, 1);
+  assert(!r.chamadas.includes("put-bucket-lifecycle-configuration"), "Object Lock acima do teto barra a gravacao.");
+}
+{
+  const r = executarRetencao("aplicar", basico({ "get-bucket-acl": { saida: ACL_PUBLICA }, "put-bucket-lifecycle-configuration": { saida: "" } }));
+  assert.equal(r.status, 1);
+  assert(!r.chamadas.includes("put-bucket-lifecycle-configuration"), "ACL publica barra a gravacao.");
+}
+{
+  const r = executarRetencao("aplicar", basico({ "get-bucket-lifecycle-configuration": { saida: lifecycleAntigo }, "put-bucket-lifecycle-configuration": { saida: "" }, aposPut: { saida: politicaVersionada } }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.chamadas.slice(-2), ["put-bucket-lifecycle-configuration", "get-bucket-lifecycle-configuration"]);
+  assert.match(r.stderr, /Lifecycle gravado\.[\s\S]*Lifecycle efetivo conferido\./);
+}
+// R4-724-07: somente a ausencia explicita do lifecycle anterior permite aplicar sem politica para ler.
+for (const resposta of [
+  { saida: "nao-json" },
+  { saida: "{}" },
+  { saida: '{"Rules":[]}' },
+  { saida: '{"Rules":[{}]}' },
+  { saida: '{"Rules":[{"Status":"Enabled","Expiration":{}}]}' },
+  { saida: '{"Rules":[{"Status":"Enabled","Filter":{"Prefix":1},"Expiration":{"Days":93}}]}' },
+  { saida: '{"Rules":[{"Status":"Enabled","Filter":{"Prefix":"weekly/"},"Transitions":[{}]}]}' },
+  { rc: 254, erro: "An error occurred (AccessDenied) when calling the GetBucketLifecycleConfiguration operation: NoSuchLifecycleConfiguration" },
+  { rc: 254, erro: "falha de rede" },
+]) {
+  const r = executarRetencao("aplicar", basico({ "get-bucket-lifecycle-configuration": resposta, "put-bucket-lifecycle-configuration": { saida: "" } }));
+  assert.equal(r.status, 1);
+  assert(!r.chamadas.includes("put-bucket-lifecycle-configuration"), "Preflight ilegivel barra o PUT.");
+}
+{
+  const r = executarRetencao("aplicar", basico({
+    "get-bucket-lifecycle-configuration": { rc: 254, erro: "An error occurred (NoSuchLifecycleConfiguration) when calling the GetBucketLifecycleConfiguration operation: No lifecycle configuration" },
+    "put-bucket-lifecycle-configuration": { saida: "" },
+    aposPut: { saida: politicaVersionada },
+  }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.chamadas.slice(-3), ["get-bucket-lifecycle-configuration", "put-bucket-lifecycle-configuration", "get-bucket-lifecycle-configuration"]);
+}
+{
+  const r = executarRetencao("aplicar", basico({ "get-bucket-lifecycle-configuration": { saida: lifecycleAntigo }, "put-bucket-lifecycle-configuration": { saida: "" }, aposPut: { saida: lifecycleAntigo } }));
+  assert.equal(r.status, 1, "Gravacao que nao reflete a politica versionada falha na conferencia.");
+}
+{
+  const r = executarRetencao("aplicar", basico({ "put-bucket-lifecycle-configuration": { rc: 254, erro: "AccessDenied" } }));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /escrita nas configuracoes do bucket/);
+}
+
+// R4-724-05: inventario do fluxo real separa pendencia legada de bloqueios que impedem a gravacao.
+const versaoLegada = {
+  bucketId: "id-sintetico", fileId: "versao-sintetica", fileName: "monthly/versao-sintetica.dump", action: "upload",
+  uploadTimestamp: Date.now() - 31 * 86_400_000,
+  fileRetention: { isClientAuthorizedToRead: true, value: { mode: null } },
+  legalHold: { isClientAuthorizedToRead: true, value: null },
+};
+{
+  const resposta = basico({ "put-bucket-lifecycle-configuration": { saida: "" } });
+  const pendencia = executarRetencao("aplicar", resposta, {}, [versaoLegada]);
+  assert.equal(pendencia.status, 0, pendencia.stderr);
+  assert.match(pendencia.saidas, /^retencao=pendencia_expiracao_legada$/m);
+  assert.match(pendencia.saidas, /^versoes_pendentes_expiracao=1$/m);
+  assert(pendencia.chamadas.includes("put-bucket-lifecycle-configuration"));
+  const hold = executarRetencao("aplicar", resposta, {}, [{ ...versaoLegada, legalHold: { ...versaoLegada.legalHold, value: "on" } }]);
+  assert.equal(hold.status, 1);
+  assert(!hold.chamadas.includes("put-bucket-lifecycle-configuration"));
+  assert.doesNotMatch(hold.stderr, /versao-sintetica/);
+}
+{
+  const instante = Date.now() - 60_000;
+  const snapshot = new Date(instante).toISOString();
+  const arquivo = "octaclin-postgres-20261220T080000Z.dump";
+  const destinos = calcularDestinosBackup(arquivo, new Date(instante)).destinos;
+  const versoes = destinos.flatMap((chave) => [chave, `${chave}.sha256`].map((fileName) =>
+    ({ ...versaoLegada, fileName, uploadTimestamp: instante + 1000 })));
+  const argumentos = ["verificar-pos-upload", arquivo, snapshot, "nao_comprovada"];
+  const r = executarRetencao(argumentos, {}, {}, versoes);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.saidas, /^retencao=comprovado_no_inventario$/m);
+  assert.deepEqual(r.chamadas, []);
+  const incompleto = executarRetencao(argumentos, {}, {}, versoes.slice(1));
+  assert.equal(incompleto.status, 1);
+  assert.equal(incompleto.saidas, "");
+}
+assert.match(workflow, /bash scripts\/backup-retencao-b2\.sh verificar/);
+assert.match(workflow, /backup-retencao-b2\.sh verificar-pos-upload/);
+assert.doesNotMatch(workflow, /put-bucket-lifecycle-configuration/, "O workflow operacional nunca grava o lifecycle.");
+assert.doesNotMatch(workflow, /configurar_retencao/);
 
 console.log("Contrato de backup de producao validado.");
