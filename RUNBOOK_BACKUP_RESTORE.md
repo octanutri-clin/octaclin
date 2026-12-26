@@ -130,6 +130,114 @@ de 30 dias. Ela e configurada no painel do provedor, fora do repositorio; o
 valor aplicado deve ser registrado com evidencia do provedor, sem copiar
 identificadores ou connection strings.
 
+### Modo economico (backup leve)
+
+O provedor cobra a transferencia do dump em texto. O catalogo publico de
+alimentos (`public.alimentos_composicao`) e quase todo o volume e so muda em
+importacao. `OCTACLIN_BACKUP_MODO` controla o que vai em cada rodada:
+
+- `completo` (padrao): tudo, todos os dias.
+- `economico`: completo no domingo, no dia 1, na rodada manual com
+  `restore_test=true` e sempre que faltar uma base confiavel. Nos demais dias,
+  parcial: tudo, menos as linhas do catalogo. Dados de clinicas e pacientes vao
+  em todas as rodadas.
+
+Base confiavel e o completo corrente mais recente em `weekly/` que cumpra tudo:
+
+- os bytes da versao exata, baixados na propria rodada, tem o SHA-256 registrado;
+- a impressao do catalogo (hash das linhas inteiras e das colunas) e a atual;
+- tem ate 7 dias e expira depois do parcial no pior caso: maior prazo entre a
+  regra de `daily/` e o Object Lock padrao, mais a versao nao corrente e a
+  cadencia. Se nao couber, o plano e `completo (completo_expira_antes)`.
+
+O checksum do parcial sobe antes dele, como sonda: recebe do bucket o mesmo prazo que
+o parcial receberia. Se o prazo nao couber no da base, ou nao puder ser lido, o
+parcial nao e enviado e a rodada publica um completo. O resumo informa a troca.
+
+O prazo do parcial gravado e conferido de novo. Se o bucket mudar entre a sonda e o
+envio, o completo do dia sai na mesma chave, mas a versao parcial continua por baixo
+ate expirar. Toda rodada economica inventaria todas as versoes, inclusive as
+ocultas, e a ultima etapa falha quando um parcial pode durar mais que a base. A base
+so conta com os 27 dias enquanto for a versao corrente da chave em `weekly/`. Se a chave
+for regravada ou excluida, vale so o Object Lock daquela versao. Nesse
+alerta: use o completo do dia; se nao houver, rode `Backup producao` com
+`restore_test=true` para gravar um. Nao estenda o bloqueio da base, que passaria do teto de 30
+dias. O alerta se repete ate a versao parcial expirar.
+
+Object Lock longo elimina a economia: com o bloqueio padrao de 27 dias, toda
+rodada seria completa. Reveja a cota de transferencia antes de aumentar o prazo.
+
+A impressao, o manifesto (migrations, tabelas, RLS e contagens criticas) e o dump
+leem o mesmo snapshot do PostgreSQL. Se o catalogo mudar ou o snapshot falhar, a
+rodada e completa. Um completo sem snapshot comprovado nunca serve de base.
+
+No modo economico, todo completo tambem vai para `weekly/`. O parcial registra nos
+metadados a chave, a versao e o SHA-256 do completo de que depende, alem do
+catalogo e do manifesto. Cada copia enviada e conferida por metadados completos e
+pelos bytes.
+
+**Um parcial sozinho nao restaura**: falha por chave estrangeira. O script junta
+os dois arquivos em uma unica transacao, compara catalogo e manifesto e so entao
+confirma. Se algo falhar, o banco dedicado fica como estava.
+
+**Vale para os dois modos:** todo restore do workflow prova, na mesma conexao que
+apaga dados, o banco, a role, que nao e a origem e a marca abaixo. Sem a marca, o
+restore de domingo falha e abre alerta; o backup do dia ja esta gravado. O
+proprietario marca o banco **dedicado** antes do merge desta mudanca, conectado a
+ele com o role owner. Nunca grave esta marca no banco de producao:
+
+```sql
+select current_database(); -- precisa ser o banco dedicado de restore
+comment on database octaclin_restore_fase219 is 'octaclin:restore-dedicado';
+```
+
+```bash
+# Cliente PostgreSQL 18. APAGA o conteudo do banco dedicado antes de restaurar.
+# RESTORE_DATABASE_URL e definida na sessao, sem ir para historico ou chat.
+export RESTORE_DATABASE_EXPECTED='<banco-dedicado>'
+export RESTORE_ROLE_EXPECTED='neondb_owner'
+export OCTACLIN_BACKUP_DATABASE_EXPECTED='Octaclin-db-producao'
+bash scripts/backup-banco.sh restaurar-parcial parcial.dump completo.dump '<catalogo>' '<manifesto>'
+```
+
+Para restaurar um completo sozinho, com as mesmas variaveis:
+`bash scripts/backup-banco.sh restaurar-completo completo.dump`. Um parcial e
+recusado antes de o banco ser tocado.
+
+`<catalogo>` e `<manifesto>` estao nos metadados do parcial. Baixe o completo pela
+versao registrada em `completoversao` e confira antes o SHA-256 dos dois arquivos.
+O script exige as quatro variaveis e recusa a operacao se o banco conectado nao
+for o esperado, for o de origem, usar outra role ou nao tiver a marca.
+
+Os scripts nao mostram o erro nativo do PostgreSQL, que pode conter valores de
+linha. A saida traz a etapa e o SQLSTATE. `OC000` e identidade do banco, `OC001` e
+catalogo divergente e `OC002` e estrutura divergente.
+
+O domingo e contado pelo instante do inicio da rodada, no plano e no restore. Ele
+ensaia o parcial mais recente e, em seguida, o completo do dia. A falha
+do parcial nao impede a prova do completo. A ultima etapa falha, depois de o backup
+estar gravado, se o ensaio do parcial falhou, se houver parcial sem o seu completo,
+se um parcial puder durar mais que o seu completo, se houver copia com metadados
+incompletos ou se um parcial passar de 50 MB em
+texto. A falha abre o alerta de backup do monitor de producao.
+
+Ativacao, com o banco de producao no ar e a retencao de 30 dias ja aplicada:
+
+1. Confira que a marca do banco dedicado foi gravada, como acima.
+2. Defina `OCTACLIN_BACKUP_MODO=economico` no Environment `production-backup`.
+3. Rode `Backup producao` com `restore_test=false`. O resumo deve dizer
+   `completo (plano: sem_completo_valido)`, salvo domingo ou dia 1.
+4. Rode de novo com `restore_test=false`, fora de domingo e do dia 1. O resumo
+   deve dizer `parcial` e uma transferencia pequena.
+5. Rode com `restore_test=true`. O resumo deve dizer `Restore de parcial:
+   restaurado` e `Restore dedicado executado: true`. Confira tambem o tamanho do
+   banco dedicado: a transacao unica guarda por alguns minutos o conteudo antigo e
+   o novo, e o limite do plano precisa comportar os dois.
+6. Registre as tres execucoes. Se alguma falhar, volte a variavel para `completo`.
+
+Volta: `OCTACLIN_BACKUP_MODO=completo`. Os parciais ja gravados continuam
+restauraveis enquanto o completo correspondente estiver em `weekly/`.
+
 ### Secrets e variables do GitHub
 
 Secrets no Environment `production-backup`:
@@ -146,6 +254,7 @@ Variables no mesmo Environment:
 - `B2_BACKUP_REGION`
 - `B2_BACKUP_BUCKET`
 - `OCTACLIN_BACKUP_AUTOMATICO_HABILITADO=false`
+- `OCTACLIN_BACKUP_MODO=completo` (opcional; ver Modo economico)
 
 Aplique a retencao pela via administrativa (secao Retencao B2) e execute
 primeiro `workflow_dispatch` com `restore_test=true`. Confirme o resumo, o objeto remoto e o

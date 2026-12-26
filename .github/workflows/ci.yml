@@ -102,6 +102,19 @@ jobs:
       # So existia como comando local; a retencao maxima de 30 dias da
       # politica v1 (CV-03) depende dele para nao regredir.
       - run: pnpm test:backup-producao
+      # Dump leve e restore combinado no PostgreSQL 18 da producao, com dados
+      # sinteticos em container descartavel e sem rede externa.
+      - name: Ensaiar backup leve no PostgreSQL 18
+        run: |
+          set -euo pipefail
+          docker run --detach --name ensaio-backup --network none \
+            -e POSTGRES_HOST_AUTH_METHOD=trust -v "$PWD/scripts:/scripts:ro" postgres:18 >/dev/null
+          for _ in $(seq 60); do
+            if docker exec ensaio-backup pg_isready -q -h localhost; then break; fi
+            sleep 1
+          done
+          docker exec -e PGHOST=localhost -e PGUSER=postgres ensaio-backup bash /scripts/test-backup-banco.sh
+          docker rm --force ensaio-backup >/dev/null
       # Gate do PR 52: as chaves de `metadados` que os call sites de
       # auditoria realmente escrevem precisam estar cobertas por regra do
       # redator ou declaradas como seguras com justificativa. Sem ele, um

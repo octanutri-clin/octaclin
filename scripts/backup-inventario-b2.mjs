@@ -46,6 +46,7 @@ export async function inventariarRetencaoB2({
   backupFile,
   snapshotEm,
   imutabilidade = 'nao_comprovada',
+  copia = 'padrao',
 } = {}) {
   exigir(endpointBackupB2Valido(env.B2_BACKUP_ENDPOINT) && texto(env.B2_BACKUP_BUCKET),
     'Alvo do inventario B2 invalido.');
@@ -101,7 +102,7 @@ export async function inventariarRetencaoB2({
   if (backupFile !== undefined || snapshotEm !== undefined) {
     snapshotMs = timestamp(Date.parse(snapshotEm));
     exigir(snapshotMs <= agora && texto(backupFile), 'Rodada de backup invalida.');
-    for (const destino of calcularDestinosBackup(backupFile, new Date(snapshotMs)).destinos) {
+    for (const destino of calcularDestinosBackup(backupFile, new Date(snapshotMs), { duravel: copia === 'duravel' }).destinos) {
       novas.add(destino);
       novas.add(`${destino}.sha256`);
     }
@@ -156,9 +157,9 @@ export async function inventariarRetencaoB2({
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [, , backupFile, snapshotEm, imutabilidade] = process.argv;
+  const [, , backupFile, snapshotEm, imutabilidade, copia] = process.argv;
   try {
-    const resultado = await inventariarRetencaoB2({ backupFile, snapshotEm, imutabilidade });
+    const resultado = await inventariarRetencaoB2({ backupFile, snapshotEm, imutabilidade, copia });
     console.log(JSON.stringify(resultado));
   } catch (erro) {
     console.error(erro instanceof Error ? erro.message : 'Falha no inventario B2.');
