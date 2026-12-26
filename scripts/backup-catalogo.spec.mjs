@@ -84,6 +84,14 @@ test('lista cortada sem dizer como continuar nao passa por inteira (R4-749-14)',
     'sem dizer se terminou': sem('IsTruncated'),
     'marcador que nao anda': (p) => ({ ...p, IsTruncated: true, NextKeyMarker: 'daily/x', NextVersionIdMarker: 'v' }),
     'segunda pagina cortada': (p, inicio) => (inicio ? { ...p, IsTruncated: true } : p),
+    // R4-749-15: a segunda pagina manda de volta para a primeira. O teto so impede o teste de girar para sempre sem a trava.
+    'dois marcadores em ciclo': (() => {
+      let paginas = 0;
+      return (p) => {
+        if (++paginas > 9) throw new Error('ciclo sem fim');
+        return { ...p, IsTruncated: true, NextKeyMarker: `daily/${paginas % 2}`, NextVersionIdMarker: 'v' };
+      };
+    })(),
   };
   for (const [caso, mudarPagina] of Object.entries(casos)) {
     await assert.rejects(() => leitor(objetos, { porPagina: 1, mudarPagina }).versoes('daily/', /\.dump$/), /incompleta/, caso);

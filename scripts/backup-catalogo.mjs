@@ -104,13 +104,16 @@ export function criarLeitorB2({ env = process.env, aws = awsCli } = {}) {
     async versoes(prefixo, formato) {
       // Pagina a pagina: a juncao automatica do CLI descarta o aviso de lista cortada (R4-749-14).
       const versoes = [];
+      const vistos = new Set();
       for (let marcador = []; marcador;) {
         const pagina = JSON.parse((await aws(['s3api', 'list-object-versions', '--no-paginate', '--prefix', prefixo, ...marcador, ...alvo])) || '{}');
         versoes.push(...(pagina.Versions ?? []));
         const proximo = pagina.IsTruncated === false ? null : ['--key-marker', pagina.NextKeyMarker, '--version-id-marker', pagina.NextVersionIdMarker];
-        if (proximo && (pagina.IsTruncated !== true || !proximo[1] || !proximo[3] || isDeepStrictEqual(proximo, marcador))) {
+        if (proximo && (pagina.IsTruncated !== true || !proximo[1] || !proximo[3] || vistos.has(JSON.stringify(proximo)))) {
           throw new Error('Lista de versoes do bucket incompleta.');
         }
+        // Marcador repetido, mesmo intercalado com outros, nunca chegaria ao fim (R4-749-15).
+        vistos.add(JSON.stringify(proximo));
         marcador = proximo;
       }
       return versoes.filter(({ Key }) => formato.test(Key))
