@@ -105,6 +105,27 @@ describe('exportação da ficha', () => {
     expect(Buffer.from(fim).includes(Buffer.from([0x50, 0x4b, 6, 6]))).toBe(false);
   });
 
+  it('grava o ZIP do jeito que a tela confere, byte a byte (R4-760-05)', async () => {
+    async function* arquivos() {
+      yield { nome: 'a.jpg', conteudo: Buffer.from('foto') };
+      yield { nome: 'd.json', comprimir: true, conteudo: Buffer.from('{"a":1}') };
+      yield { nome: 'v', conteudo: Buffer.alloc(0) };
+    }
+    const partes: Uint8Array[] = [];
+    for await (const parte of montarZip(arquivos())) partes.push(parte);
+    const zip = Buffer.concat(partes);
+    // Se mudar, `octaclin-web/lib/zip-completo.ts` recusa todo download: ajustar os dois e a mesma amostra na suíte dela.
+    expect(zip.toString('hex').replaceAll(zip.subarray(10, 14).toString('hex'), 'DATAHORA')).toBe([
+      '504b0304140008000000DATAHORA00000000000000000000000005000000612e6a7067666f746f504b0708e53bdcea0400000004000000',
+      '504b0304140008000800DATAHORA00000000000000000000000006000000642e6a736f6eab564a54b232ac0500504b0708afac1b560900000007000000',
+      '504b0304140008000000DATAHORA0000000000000000000000000100000076504b0708000000000000000000000000',
+      '504b01021400140000000000DATAHORAe53bdcea0400000004000000050000000000000000000000000000000000612e6a7067',
+      '504b01021400140000000800DATAHORAafac1b560900000007000000060000000000000000000000000037000000642e6a736f6e',
+      '504b01021400140000000000DATAHORA00000000000000000000000001000000000000000000000000007400000076',
+      '504b0506000000000300030096000000a30000000000'
+    ].join(''));
+  });
+
   it('erro do banco não leva o detalhe para fora', async () => {
     const { servico } = montar();
     const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);

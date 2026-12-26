@@ -221,6 +221,29 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
       expect(linhas[0].conteudo).toBeUndefined();
     });
 
+    it.each([
+      ['link que não dá para separar', { consultaId: consulta.id, texto: `Entre por ${SALA}` }],
+      ['nenhuma parte legível', { consultaId: consulta.id, parametros: ['Conteúdo sintético'] }]
+    ])('aviso sem conteúdo por %s é avisado no LEIA-ME, no PDF e nos dados, sem dizer qual (R4-759-09)', async (_caso, conteudo) => {
+      const p = await ficha(a), pdf = jest.spyOn(montagem, 'montarPdf');
+      const id = await mensagem(p, conteudo);
+      const { arquivos, dados } = await exportar(como(a), p);
+      const aviso = 'O texto de um aviso de consulta não foi incluído, porque não deu para separá-lo do link de acesso. Ficam a data, a categoria e a situação.';
+      const leiaMe = Buffer.from(arquivos['LEIA-ME.txt']).toString('utf8');
+      expect(dados.pendencias).toEqual([aviso]);
+      expect((pdf.mock.lastCall?.[0] as leitura.FichaColetada).pendencias).toEqual([aviso]);
+      pdf.mockRestore();
+      expect(leiaMe).toContain(`- ${aviso}`);
+      expect(leiaMe).not.toContain('Nada ficou de fora');
+      expect(leiaMe + JSON.stringify(dados.pendencias)).not.toMatch(new RegExp(`sala\\.exemplo|sintético|${id}|${consulta.id}`));
+    });
+
+    it('aviso que sai com o texto não gera pendência (R4-759-09)', async () => {
+      const p = await ficha(a);
+      await mensagem(p, lembrete('whatsapp', consulta));
+      expect((await exportar(como(a), p)).dados.pendencias).toEqual([]);
+    });
+
     it('link repetido no mesmo texto sai de todos os lugares, e o texto fica (R4-759-05)', async () => {
       const p = await ficha(a);
       await mensagem(p, { consultaId: consulta.id, linkTeleconsulta: SALA, texto: `Entre: ${SALA}\nSe cair: ${SALA}` });
