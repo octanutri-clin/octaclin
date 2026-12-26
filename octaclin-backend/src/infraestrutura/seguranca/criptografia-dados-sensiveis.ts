@@ -168,6 +168,15 @@ export class CriptografiaDadosSensiveis {
   }
 
   /**
+   * CV-03 P6 (decisão 10): código do pagador no registro financeiro. Agrupa os pagamentos da mesma pessoa sem nome nem
+   * id da ficha. Usa o material do índice cego: trocar `CRIPTOGRAFIA_CHAVE_INDICE_HMAC` separa os registros antigos dos
+   * novos, e não há como recalcular o código de uma ficha já eliminada.
+   */
+  gerarCodigoPagador(tenantId: string, pacienteId: string): string {
+    return this.gerarHashIndicePii(this.obterChaveIndice(), tenantId, `pagador-financeiro-v1\0${pacienteId}`);
+  }
+
+  /**
    * R4-750-01: identidade cega de uma mensagem recebida, guardada quando a ficha é eliminada. O id do provedor traz o
    * telefone codificado; o HMAC reconhece a reentrega sem guardar o id. Trocar o material do índice cego desfaz a
    * correspondência das mensagens já eliminadas.

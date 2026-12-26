@@ -936,7 +936,9 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       const appendOnly = ['plano_alimentar_ativacao_eventos', 'registros_analises_factuais',
         // FOOD06 P1b (1083): histórico de restrições, reconfirmações e mapeamento local.
         'restricoes_pacientes_revisoes', 'avaliacoes_restricoes_revisoes', 'reconfirmacoes_restricoes',
-        'mapeamentos_alimento_alvo_locais'].includes(tabela.tabela);
+        'mapeamentos_alimento_alvo_locais',
+        // CV-03 P6 (1096): única cópia do pagamento depois que a consulta sai; não muda nem é apagada.
+        'registros_financeiros'].includes(tabela.tabela);
       const eventosAppendOnly = appendOnly && politicas.length === 2 &&
         politicaPorComando('SELECT') && politicaPorComando('INSERT');
       // FOOD06 P1b (1083): estado de restrição nunca é apagado (inativar não exclui). Lista nominal,

@@ -1517,6 +1517,8 @@ export class ServicoAgenda {
             referenciaExterna: dados.referenciaExterna?.trim(),
             recorrenciaId,
             ...financeiro,
+            // Ainda sem escrita no Google: a marca cai se alguma ficar sem resposta (R4-756-01).
+            googleEscritasRespondidas: true,
             notificacoes: {},
             payload: {
               pacienteNome,
