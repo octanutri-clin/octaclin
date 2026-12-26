@@ -360,8 +360,13 @@ Dois limites que precisam ser lidos junto:
 A `1720000001094-BaseLegalGuardaProntuario` corrige um rotulo que o codigo anterior ainda grava. Aplicada antes, uma
 instancia antiga volta a gravar o rotulo velho, e repetir `migration:run` nao ajuda: ela ja consta como aplicada.
 
-1. **Antes do merge da PR da 1094:** aplicar as anteriores (inclusive a `1093`) a partir de um checkout que ainda nao tem
-   a 1094. O `migration:run` aplica todas as pendentes de uma vez.
+1. **Antes do merge da PR da 1094:** aplicar a `1093` e a `1096`.
+   - Usar um checkout que registre as duas e ainda nao tenha a 1094: a branch `claude/registro-financeiro-agenda`
+     (PR #756) ou, depois do merge dela, a `main`. A branch da #750 nao serve, porque nao tem a `1096`.
+   - Rodar `migration:show`. A lista completa tem de trazer a `1093` e a `1096`, aplicadas ou pendentes, e nao pode
+     trazer a 1094. Fora as duas, nenhuma pode estar pendente. Se algo diferir, parar: o checkout ou o banco esta errado.
+   - Rodar `migration:run`, que aplica todas as pendentes de uma vez, e `migration:show` de novo. O merge so pode
+     acontecer com as duas marcadas `[X]` e nenhuma pendente.
 2. **Depois do merge:** confirmar no Render que o deploy novo do backend e do worker esta no ar e que as instancias
    antigas foram encerradas. Todo processo que grava ficha precisa estar no codigo novo.
 3. Confirmar projeto, branch, banco e role na mesma sessao. A role precisa ser a owner e ter `BYPASSRLS`:
@@ -371,7 +376,7 @@ instancia antiga volta a gravar o rotulo velho, e repetir `migration:run` nao aj
    ```
 
    Parar se `rolbypassrls` vier `false`.
-4. `migration:show` deve listar so a 1094. Rodar `migration:run`.
+4. `migration:show` deve listar so a 1094 como pendente. Se listar outra, parar: o passo 1 nao foi concluido. Rodar `migration:run`.
 5. Conferir. O resultado exigido e **zero**:
 
    ```sql
