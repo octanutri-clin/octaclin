@@ -71,6 +71,32 @@ recomendação jurídica.
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
 | `agenda_consultas` (não concluídas), `agenda_recorrencias`, `agenda_solicitacoes`, `pacotes_sessao` | mantém | Valor, pagamento e pacote têm guarda fiscal ou contábil própria, independente do prontuário? Consultas futuras e eventos no Google são tratados na CV-04 |
+| `registros_financeiros` (sem `paciente_id`; migration 1096) | não é tocado: sobrevive à ficha | Nenhuma. 6 anos (decisão 11, em outra fatia) |
+
+**Decisões 7 a 10 (2026-12-24).** A agenda sai 12 meses depois do arquivamento da ficha, sem esperar a eliminação:
+canceladas, faltas, consultas em aberto já passadas, séries e pedidos de horário. Antes de apagar, data, valor, forma e
+situação vão para `registros_financeiros`, com um código no lugar do pagador. O registro guarda também o identificador
+do profissional, porque o relatório de recebimentos fecha por profissional: o contador confirma essa coluna junto. Rotina `ProcessadorLimpezaAgenda`,
+**desligada** até o contador confirmar o registro financeiro (decisão 10).
+
+O que a rotina mantém, mesmo vencido:
+
+- consulta concluída (segue o prontuário) e consulta futura;
+- consulta com qualquer registro clínico ligado a ela;
+- consulta em aberto paga, ou com registro clínico do paciente no mesmo dia: pode ter acontecido. Contam evolução, nota
+  de voz, documento, antropometria, exame, foto, conduta e plano (criação, revisão ou publicação), análise, restrição e
+  gestação, mesmo sem apontar para a consulta (R4-756-03). Contam também a decisão sobre pedido de restrição, a ativação
+  do plano, a leitura do diário ou do questionário pelo profissional e o anexo de exame ou documento (R4-756-04).
+  Registro editado depois de criado: o banco guarda só a última edição, então qualquer dia entre a criação e ela conta
+  (R4-756-05). Erra para o lado de manter: um rascunho editado por meses segura as consultas em aberto desses meses.
+  Também contam excluir, arquivar, descartar, cancelar ou enviar o registro no dia;
+- falta em pacote não cancelado: é a prova da sessão consumida;
+- consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). Sem vínculo gravado, a
+  consulta só sai se toda escrita no Google teve resposta desde a criação (`google_escritas_respondidas`, migration 1096)
+  ou se o Google confirmou a exclusão (R4-756-01). **Toda consulta criada antes da 1096 fica**, mesmo na clínica que
+  nunca usou o Google: não há como provar a ausência só pelo banco. Se o código voltar à versão anterior depois da 1096,
+  essa versão não atualiza a marca: antes de ligar a rotina, desmarcar as consultas alteradas no período da volta;
+- `pacotes_sessao`: saem com a ficha, em outra fatia.
 
 ### 4. Comunicações e notificações
 
