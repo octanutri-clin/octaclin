@@ -69,6 +69,20 @@ describe('financeiro da consulta', () => {
     });
   });
 
+  it('grupo com quantidade da os mesmos totais das consultas soltas', () => {
+    const solta = (status: string, statusPagamento: 'pago' | 'pendente' | 'isento', valorCentavos: number) => ({ status, statusPagamento, valorCentavos });
+    const soltas = [
+      solta('concluida', 'pago', 18000), solta('concluida', 'pago', 12000), solta('falta', 'isento', 500), solta('falta', 'isento', 700),
+      solta('cancelada', 'pago', 900), solta('cancelada', 'pago', 900), solta('agendada', 'pendente', 20000)
+    ];
+    const grupos = [
+      { ...solta('concluida', 'pago', 30000), quantidade: 2 }, { ...solta('falta', 'isento', 1200), quantidade: 2 },
+      { ...solta('cancelada', 'pago', 1800), quantidade: 2 }, { ...solta('agendada', 'pendente', 20000), quantidade: 1 }
+    ];
+    expect(somarRecebimentos(grupos)).toEqual(somarRecebimentos(soltas));
+    expect(calcularIndicadoresPerformance(grupos)).toEqual(calcularIndicadoresPerformance(soltas));
+  });
+
   it('deve devolver taxas zeradas quando nao ha base encerrada nem consultas', () => {
     expect(calcularIndicadoresPerformance([])).toEqual({
       totalConsultas: 0,
