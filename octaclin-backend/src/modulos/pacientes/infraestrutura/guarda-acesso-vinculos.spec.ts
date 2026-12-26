@@ -20,6 +20,7 @@ const PERMITIDOS: Record<string, string> = {
   'modulos/pacientes/aplicacao/servico-vinculos-representacao.ts': 'único escritor: registro, revogação e cascatas, com autorização da equipe sob lock',
   'modulos/pacientes/aplicacao/servico-vinculos-representacao.spec.ts': 'teste unitário sintético',
   'modulos/pacientes/apresentacao/controlador-representantes-paciente.ts': 'só a lista fechada de tipos de verificação',
+  'modulos/pacientes/aplicacao/exportacao-ficha/catalogo.ts': 'só para declarar que a tabela fica fora da exportação',
   'modulos/planos-alimentares/aplicacao/autorizacao-paciente-portal.ts': 'leitura do vínculo vigente sob lock (autorização do portal)',
   'modulos/planos-alimentares/aplicacao/autorizacao-paciente-portal.spec.ts': 'teste unitário sintético',
   'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts': 'seletor de pacientes do portal (somente leitura, vínculos vigentes)'

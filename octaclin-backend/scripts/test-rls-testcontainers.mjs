@@ -40,6 +40,7 @@ const argumentosJest = [
   'src/modulos/pacientes/aplicacao/ficha-em-worker.postgres.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/copia-pergunta.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/exportacao-respostas.integracao.spec.ts',
+  'src/modulos/pacientes/aplicacao/exportacao-ficha/exportacao-ficha.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/controle-agendamentos.integracao.spec.ts',
   'src/modulos/pacientes/aplicacao/ultimo-registro-prontuario.postgres.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001088-ControleAgendamentosQuestionario.integracao.spec.ts',

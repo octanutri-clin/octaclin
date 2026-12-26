@@ -212,6 +212,20 @@ Nenhuma das diferenças abaixo foi corrigida nesta PR. Cada uma vira PR própria
 
 As escolhas de P5 e P6, de 2026-12-24, estão em `tasks/food06-cv-03-p5-p6-decisoes.md`.
 
+## Exportação completa antes da eliminação (decisão 3, 2026-12-24)
+
+`POST /pacientes/:id/exportacao` entrega um ZIP com `ficha.pdf`, `dados.json`, `anexos/` e `LEIA-ME.txt`. A clínica baixa
+e entrega; o sistema não envia por e-mail. O que sai e o que fica de fora, com motivo, está em
+`octaclin-backend/src/modulos/pacientes/aplicacao/exportacao-ficha/catalogo.ts`; o teste reprova tabela ou coluna sem
+decisão. Exigir a exportação antes de eliminar (decisão 2) é outra fatia.
+
+Decisões do proprietário em 2026-12-24:
+
+- O administrador da clínica (`SuperAdmin`) leva as restrições alimentares na exportação, inclusive de ficha arquivada.
+  Na tela nada muda: a leitura e a confirmação continuam só com o profissional responsável autorizado.
+- As exclusões distantes ficam adiadas: registro financeiro após 6 anos e prontuário após 20 anos. As regras aceitas não
+  mudam; só o desenvolvimento espera, porque nenhum desses prazos vence agora.
+
 ## Próximo passo
 
 1. O proprietário e o ATV-2 respondem a coluna "Pergunta", começando pela lacuna 1.
