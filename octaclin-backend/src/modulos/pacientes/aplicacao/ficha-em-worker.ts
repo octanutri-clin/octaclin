@@ -10,6 +10,8 @@ import { ESTADOS_QUE_ACEITAM_ESCRITA, fichaAceitaEscrita } from './ciclo-vida-es
  * 2. Na gravação, `travarFichaEmWorker` relê a ficha em FOR SHARE na mesma transação. A eliminação trava a ficha em
  *    FOR UPDATE, então ela espera este commit ou este worker enxerga o estado novo.
  *
+ * Chamar antes de travar qualquer mensagem da ficha: a eliminação trava a ficha primeiro e as mensagens depois.
+ *
  * Para o worker, ficha bloqueada é "nada a fazer", não erro: não repete tentativa nem interrompe o lote.
  */
 export async function travarFichaEmWorker(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<boolean> {

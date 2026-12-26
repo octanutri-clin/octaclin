@@ -1,8 +1,9 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { EntityManager, IsNull, Raw } from 'typeorm';
+import { EntityManager, IsNull, Not, Raw } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { TenantConfiguracaoOrm } from '../../tenancy/infraestrutura/tenant-configuracao.orm';
@@ -314,9 +315,11 @@ export class ServicoGamificacao {
     profissionalId?: string
   ): Promise<PacienteOrm> {
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: { id: pacienteId, tenantId, arquivadoEm: IsNull(), ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {}) }
+      where: { id: pacienteId, tenantId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED'), ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {}) },
+      lock: { mode: 'pessimistic_read' }
     });
     if (!paciente) throw new NotFoundException('Paciente nao encontrado no escopo da gamificacao.');
+    exigirFichaAceitaEscrita(paciente.statusCicloVida);
     return paciente;
   }
 

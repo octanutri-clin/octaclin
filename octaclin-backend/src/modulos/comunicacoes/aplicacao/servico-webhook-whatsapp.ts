@@ -125,6 +125,8 @@ export class ServicoWebhookWhatsapp {
     const mensagem = await repositorioMensagens
       .createQueryBuilder('mensagem')
       .where("mensagem.payload #>> '{resultadoEnvio,idExterno}' = :idExterno", { idExterno: status.id })
+      // CV-03 D6: o payload lido é regravado; sem a trava, um recibo concorrente devolveria o destino já eliminado.
+      .setLock('pessimistic_write')
       .getOne();
     if (!mensagem) return false;
 
@@ -170,13 +172,14 @@ export class ServicoWebhookWhatsapp {
     entrada: MensagemRecebidaWebhookWhatsapp
   ): Promise<boolean> {
     for (const tenant of tenants) {
-      const criada = await this.executorTenant.executar(tenant.id, async (gerenciador) => {
+      const resultado = await this.executorTenant.executar(tenant.id, async (gerenciador) => {
         const canais = await this.obterCanaisWhatsapp(gerenciador.getRepository(CanalNotificacaoOrm), tenant.id, entrada.phoneNumberId);
-        if (!canais) return false;
+        if (!canais) return 'sem_canal' as const;
 
         return this.registrarMensagemNoTenant(gerenciador, tenant.id, canais, entrada);
       });
-      if (criada) return true;
+      // R4-750-01: a repetida para aqui. Seguir adiante gravaria a mesma mensagem em outra clínica do mesmo número.
+      if (resultado !== 'sem_canal') return resultado === 'criada';
     }
 
     return false;
@@ -204,18 +207,26 @@ export class ServicoWebhookWhatsapp {
     tenantId: string,
     { canalId, canaisEquivalentes }: CanaisRecebimentoWhatsapp,
     entrada: MensagemRecebidaWebhookWhatsapp
-  ): Promise<boolean> {
+  ): Promise<'criada' | 'repetida'> {
     const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
     const repositorioPacientes = gerenciador.getRepository(PacienteOrm);
     const repositorioConsultas = gerenciador.getRepository(AgendaConsultaOrm);
     const idExterno = entrada.mensagem.id;
-    if (!idExterno || !entrada.mensagem.from) return false;
+    if (!idExterno || !entrada.mensagem.from) return 'repetida';
 
+    const chaveEliminada = this.criptografia.gerarChaveMensagemRecebida(tenantId, idExterno);
+    // R4-750-05: uma entrega por vez. A trava vai até o commit; a conferência abaixo já vê a mensagem que a outra gravou,
+    // com ou sem ficha, ou a chave cega dela, se a eliminação passou no meio.
+    await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [chaveEliminada]);
     const existente = await repositorioMensagens
       .createQueryBuilder('mensagem')
-      .where("mensagem.payload #>> '{idExterno}' = :idExterno", { idExterno })
+      // R4-750-01: a mensagem de ficha eliminada não tem mais o id do provedor, só a chave cega dele.
+      .where("(mensagem.payload #>> '{idExterno}' = :idExterno or mensagem.chaveIdempotencia = :chaveEliminada)", {
+        idExterno,
+        chaveEliminada
+      })
       .getOne();
-    if (existente) return false;
+    if (existente) return 'repetida';
 
     const instanteMeta = this.converterTimestampMeta(entrada.mensagem.timestamp);
     const criadaEm = instanteMeta ?? new Date();
@@ -264,7 +275,7 @@ export class ServicoWebhookWhatsapp {
     });
     await this.registrarConfirmacaoConsulta(repositorioConsultas, tenantId, entrada, envioAnteriorAtual, criadaEm, relerEnvio);
 
-    return true;
+    return 'criada';
   }
 
   private async resolverFichasDaMensagem(

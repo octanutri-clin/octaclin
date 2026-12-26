@@ -6,11 +6,12 @@ import {
   NotFoundException,
   ServiceUnavailableException
 } from '@nestjs/common';
-import { EntityManager, In } from 'typeorm';
+import { EntityManager, In, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { ArquivoMidiaOrm } from '../../mobile/infraestrutura/arquivo-midia.orm';
+import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { RespostaCheckinOrm } from '../../questionarios/infraestrutura/resposta-checkin.orm';
 import { criarRevisaoHumana } from '../dominio/revisao-humana';
@@ -84,8 +85,10 @@ export class ServicoIa {
       contexto
     }, validarRespostaSentimento);
 
-    return this.executorTenant.executar(tenantId, async (gerenciador) =>
-      gerenciador.getRepository(AnaliseSentimentoOrm).save(
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      // A chamada externa ocorre fora de transação: a ficha pode ter mudado de estado ou de carteira nesse intervalo.
+      await this.validarPacienteNoEscopo(gerenciador, tenantId, dados.pacienteId, usuario, true);
+      return gerenciador.getRepository(AnaliseSentimentoOrm).save(
         gerenciador.getRepository(AnaliseSentimentoOrm).create({
           tenantId,
           pacienteId: dados.pacienteId,
@@ -102,8 +105,8 @@ export class ServicoIa {
           alertaDisparado: false,
           revisaoHumana: { status: 'pendente' }
         })
-      )
-    );
+      );
+    });
   }
 
   async listarReconhecimentosAlimentares(
@@ -161,6 +164,8 @@ export class ServicoIa {
         contexto
       }, (valor) => validarRespostaAlimento(valor, arquivo.hashConteudo!));
 
+      // A trava só depois da chamada externa, para não segurar a ficha durante a espera.
+      await this.validarPacienteNoEscopo(gerenciador, tenantId, dados.pacienteId, usuario, true);
       const alimentosDetectados: Array<Record<string, unknown>> = resposta.alimentos_detectados.map(
         (alimento) => ({ ...alimento })
       );
@@ -194,7 +199,7 @@ export class ServicoIa {
       const repositorio = gerenciador.getRepository(AnaliseSentimentoOrm);
       const analise = await repositorio.findOne({ where: { id, tenantId } });
       if (!analise) throw new NotFoundException('Sugestao de IA nao encontrada.');
-      await this.validarPacienteNoEscopo(gerenciador, tenantId, analise.pacienteId, usuario);
+      await this.validarPacienteNoEscopo(gerenciador, tenantId, analise.pacienteId, usuario, true);
       analise.revisaoHumana = criarRevisaoHumana(
         dados.decisao,
         usuario.usuarioId,
@@ -217,7 +222,7 @@ export class ServicoIa {
       const repositorio = gerenciador.getRepository(ReconhecimentoAlimentarOrm);
       const reconhecimento = await repositorio.findOne({ where: { id, tenantId } });
       if (!reconhecimento) throw new NotFoundException('Sugestao de IA nao encontrada.');
-      await this.validarPacienteNoEscopo(gerenciador, tenantId, reconhecimento.pacienteId, usuario);
+      await this.validarPacienteNoEscopo(gerenciador, tenantId, reconhecimento.pacienteId, usuario, true);
       reconhecimento.revisaoHumana = criarRevisaoHumana(
         dados.decisao,
         usuario.usuarioId,
@@ -299,13 +304,19 @@ export class ServicoIa {
     gerenciador: EntityManager,
     tenantId: string,
     pacienteId: string,
-    usuario: UsuarioAutenticado
+    usuario: UsuarioAutenticado,
+    travar = false
   ): Promise<void> {
     const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: { id: pacienteId, tenantId, ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {}) }
+      where: {
+        id: pacienteId, tenantId, statusCicloVida: Not('DELETED'),
+        ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {})
+      },
+      ...(travar ? { lock: { mode: 'pessimistic_read' as const } } : {})
     });
     if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    exigirFichaAceitaEscrita(paciente.statusCicloVida);
   }
 
   private async postar<T>(

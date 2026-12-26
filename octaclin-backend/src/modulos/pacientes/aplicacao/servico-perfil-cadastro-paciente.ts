@@ -19,6 +19,7 @@ import {
 import { ConvitePacienteOrm } from '../infraestrutura/convite-paciente.orm';
 import { PacienteOrm } from '../infraestrutura/paciente.orm';
 import { PerfilCadastroPacienteOrm } from '../infraestrutura/perfil-cadastro-paciente.orm';
+import { exigirFichaAceitaEscrita } from './ciclo-vida-escrita-clinica';
 import { ServicoDuplicidadePacientes } from './servico-duplicidade-pacientes';
 import { gerarIndicesPerfilPaciente } from './indices-perfil-paciente';
 import { cancelarTarefaRevisaoPerfil, criarTarefaRevisaoPerfil, dataCivilRevisaoValida, lerDataRevisaoPerfil } from './tarefa-revisao-perfil';
@@ -143,7 +144,8 @@ export class ServicoPerfilCadastroPaciente {
   ): Promise<T> {
     if (tenantId !== usuario.tenantId) throw new ForbiddenException('Tenant invalido.');
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const paciente = await this.garantirPacienteAcessivel(gerenciador, tenantId, pacienteId, usuario, campo === 'operacaoCriptografada');
+      const paciente = await this.garantirPacienteAcessivel(gerenciador, tenantId, pacienteId, usuario, true);
+      exigirFichaAceitaEscrita(paciente.statusCicloVida);
       const repositorio = gerenciador.getRepository(PerfilCadastroPacienteOrm);
       const perfil = (await repositorio.findOne({ where: { tenantId, pacienteId } })) ?? repositorio.create({ tenantId, pacienteId });
       const dataAnterior = campo === 'operacaoCriptografada'

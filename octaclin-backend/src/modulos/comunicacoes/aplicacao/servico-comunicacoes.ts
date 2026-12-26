@@ -89,6 +89,8 @@ export type ResultadoMensagemAutomacao =
 /** Opção interna (nunca vem do DTO HTTP): exige que a ficha aceite escrita clínica. */
 type OpcoesEscopoFicha = {
   exigirFichaAceitaEscrita?: boolean;
+  /** CV-03 D6: quem grava mensagem trava a ficha e nunca a grava em ficha DELETED, inclusive nos fluxos de sistema. */
+  criarMensagem?: boolean;
   reenvioExplicito?: boolean;
   fichaBloqueadaSemErro?: boolean;
   /** R4-711-03: o fluxo grava na propria ficha; trava FOR UPDATE em vez de FOR SHARE. */
@@ -940,7 +942,7 @@ export class ServicoComunicacoes {
         tenantId,
         dados.pacienteId,
         usuario,
-        opcoes
+        { ...opcoes, criarMensagem: true }
       );
 
       // A decisao humana autoriza apenas o fluxo; preferencias e janela podem mudar
@@ -1088,10 +1090,10 @@ export class ServicoComunicacoes {
       where: {
         id: pacienteId,
         tenantId,
-        ...(opcoes.exigirFichaAceitaEscrita ? { statusCicloVida: Not('DELETED') } : {}),
+        ...(opcoes.exigirFichaAceitaEscrita || opcoes.criarMensagem ? { statusCicloVida: Not('DELETED') } : {}),
         ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {})
       },
-      ...(opcoes.exigirFichaAceitaEscrita
+      ...(opcoes.exigirFichaAceitaEscrita || opcoes.criarMensagem
         ? { lock: { mode: opcoes.travarParaAtualizar ? 'pessimistic_write' as const : 'pessimistic_read' as const } }
         : {})
     });
