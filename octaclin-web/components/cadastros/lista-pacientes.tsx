@@ -18,6 +18,7 @@ import { ModalConfirmacao } from '@/components/ui/modal';
 import { Tabela, TabelaCabecalho, TabelaConteudo, TabelaLinha, TabelaLinhas, TabelaVazia } from '@/components/ui/tabela';
 import { FaixaAcoes } from '@/components/ui/faixa-acoes';
 import { obterSessao } from '@/lib/auth-api';
+import { DialogoExportarFicha, podeExportarFicha } from '@/components/pacientes/dialogo-exportar-ficha';
 import { criarConvitePaciente } from '@/lib/convites-paciente-api';
 import { classificarFalhaInterface, type FalhaInterface } from '@/lib/erros-interface';
 import {
@@ -108,6 +109,8 @@ export function ListaPacientes() {
   const [pagina, setPagina] = useState(() => Math.max(1, Number(parametrosUrl.get('pagina') ?? 1) || 1));
   const [modalImportacaoAberto, setModalImportacaoAberto] = useState(false);
   const [podeGerenciar, setPodeGerenciar] = useState(false);
+  const [podeExportar, setPodeExportar] = useState(false);
+  const [pacienteParaExportar, setPacienteParaExportar] = useState<PacienteResumo | null>(null);
   const [podeEnviarMaterial, setPodeEnviarMaterial] = useState(false);
   const [podeEnviarFormulario, setPodeEnviarFormulario] = useState(false);
   const [podeContatarRetorno, setPodeContatarRetorno] = useState(false);
@@ -138,6 +141,7 @@ export function ListaPacientes() {
     void obterSessao().then((sessao) => {
       const podeGerenciarPacientes = Boolean(sessao?.permissoes?.includes('pacientes.gerenciar'));
       setPodeGerenciar(podeGerenciarPacientes);
+      setPodeExportar(podeExportarFicha(sessao?.papel, sessao?.permissoes ?? []));
       setPodeEnviarMaterial(podeGerenciarPacientes && Boolean(sessao?.permissoes?.includes('materiais.gerenciar')));
       setPodeEnviarFormulario(podeGerenciarPacientes && Boolean(sessao?.permissoes?.includes('questionarios.gerenciar')));
       setPodeContatarRetorno(podeGerenciarPacientes && ['Professional', 'SuperAdmin'].includes(sessao?.papel ?? '') && Boolean(sessao?.permissoes?.includes('comunicacoes.mensagens.enviar')));
@@ -327,7 +331,8 @@ export function ListaPacientes() {
       <nav className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" aria-label="Paginação de pacientes"><p className="text-sm text-texto-suave" aria-live="polite">Página {pagina} de {totalPaginas} | {dados?.total ?? 0} pacientes</p><div className="flex gap-2"><Botao type="button" variante="secundario" onClick={() => setPagina((atual) => Math.max(1, atual - 1))} disabled={pagina <= 1 || carregando}>Anterior</Botao><Botao type="button" variante="secundario" onClick={() => setPagina((atual) => Math.min(totalPaginas, atual + 1))} disabled={pagina >= totalPaginas || carregando}>Próxima</Botao></div></nav>
 
       <ImportacaoPacientes aberto={modalImportacaoAberto} profissionais={profissionais} aoFechar={() => setModalImportacaoAberto(false)} aoConcluir={() => { setModalImportacaoAberto(false); void carregar(); }} />
-      <LixeiraPacientes aberta={lixeiraAberta} pacientes={arquivados} podeGerenciar={podeGerenciar} restaurandoId={restaurandoId} aoFechar={() => setLixeiraAberta(false)} aoRestaurar={(paciente) => void restaurar(paciente)} />
+      <LixeiraPacientes aberta={lixeiraAberta} pacientes={arquivados} podeGerenciar={podeGerenciar} restaurandoId={restaurandoId} aoFechar={() => setLixeiraAberta(false)} aoRestaurar={(paciente) => void restaurar(paciente)} aoExportar={podeExportar ? (paciente) => { setLixeiraAberta(false); setPacienteParaExportar(paciente); } : undefined} />
+      <DialogoExportarFicha paciente={pacienteParaExportar} aoFechar={() => setPacienteParaExportar(null)} aoConcluir={(mensagem) => { setUltimoArquivado(null); setSucesso(mensagem); }} />
       <ModalConfirmacao aberto={pacienteParaArquivar !== null} titulo="Arquivar paciente" mensagem={pacienteParaArquivar ? `Arquivar o paciente ${pacienteParaArquivar.nome}?` : ''} rotuloConfirmar="Arquivar" confirmando={Boolean(arquivandoId)} aoConfirmar={() => void confirmarArquivar()} aoCancelar={() => setPacienteParaArquivar(null)} />
     </section>
   );
