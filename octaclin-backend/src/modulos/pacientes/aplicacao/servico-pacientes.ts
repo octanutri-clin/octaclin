@@ -80,6 +80,7 @@ import { cancelarTarefaRevisaoPerfil, lerDataRevisaoPerfil, reatribuirTarefaRevi
 import { PrioridadeAcompanhamentoHistoricoOrm } from '../infraestrutura/prioridade-acompanhamento-historico.orm';
 import { PrioridadeAcompanhamentoPacienteOrm } from '../infraestrutura/prioridade-acompanhamento-paciente.orm';
 import { condicaoFaixaEfetivaPrioridade, consultarPrioridadesOperacionais, PrioridadeOperacional } from './projecao-prioridade-acompanhamento';
+import { eliminarAgendaDaFicha } from '../../agenda/aplicacao/limpar-agenda-ficha';
 import { eliminarDadosForaDoProntuario } from './eliminar-dados-ficha';
 import { obterDataUltimoRegistroProntuario } from './ultimo-registro-prontuario';
 import { TombstoneExclusaoLgpdOrm } from '../../../infraestrutura/lgpd/tombstone-exclusao-lgpd.orm';
@@ -609,6 +610,7 @@ export class ServicoPacientes {
         marcadorCifrado: this.criptografia.criptografar('[dados eliminados por solicitacao LGPD]'),
         chaveMensagemRecebida: (idExterno) => this.criptografia.gerarChaveMensagemRecebida(tenantId, idExterno)
       });
+      await eliminarAgendaDaFicha(gerenciador, this.criptografia, tenantId, pacienteId);
 
       const repositorioTombstone = gerenciador.getRepository(TombstoneExclusaoLgpdOrm);
       await repositorioTombstone.save(

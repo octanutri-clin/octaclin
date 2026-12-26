@@ -1,12 +1,13 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
-import { DataSource, EntityManager, In, IsNull, LessThan, LessThanOrEqual, MoreThan } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, LessThan, LessThanOrEqual, Like, MoreThan, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { ServicoProtecaoAbuso } from '../../auth/aplicacao/servico-protecao-abuso';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { TenantConfiguracaoOrm } from '../../tenancy/infraestrutura/tenant-configuracao.orm';
 import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
@@ -23,6 +24,7 @@ import {
   RecusarSolicitacaoAgendamentoDto,
   RotacionarLinkPublicoAgendaDto
 } from './dtos';
+import { exigirPacienteAgendavel } from './exigir-paciente-agendavel';
 import { ServicoAgenda } from './servico-agenda';
 
 const POLITICA_PUBLICA_CONSULTA = {
@@ -44,6 +46,7 @@ const DURACAO_PADRAO_LINK_MINUTOS = 50;
 const TIMEZONE_PADRAO = 'America/Sao_Paulo';
 const MENSAGEM_LINK_INDISPONIVEL = 'Link de agendamento indisponivel.';
 const MENSAGEM_HORARIO_INDISPONIVEL = 'Horario indisponivel.';
+const MENSAGEM_EM_PROCESSAMENTO = 'Solicitacao em processamento.';
 const DURACAO_CLAIM_APROVACAO_MS = 5 * 60 * 1000;
 
 interface LinkPublicoAtivo {
@@ -73,6 +76,8 @@ interface ContextoAprovacaoSolicitacao {
   observacao?: string;
   claimedAt: Date;
 }
+
+interface ReservaDoPedido { id: string; tenantId: string; status: 'processando'; decididaPorUsuarioId: string; decididaEm: Date }
 
 export interface ResumoAgendaPublica {
   profissionalNome: string;
@@ -415,6 +420,10 @@ export class ServicoAgendamentoPublico {
   ): Promise<SolicitacaoAgendaAutenticada> {
     const contexto = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const now = new Date(Date.now());
+      // R4-758-04: a reserva só existe com a ficha provada (carteira, ativa, sem arquivar). É essa prova que permite,
+      // mais adiante, apagar o pedido se a ficha for eliminada no meio. O banco não guarda a ficha durante a reserva.
+      const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
+      await exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalId);
       const solicitacao = await this.claimSolicitacaoParaAprovacao(gerenciador, tenantId, solicitacaoId, usuario, now);
       return {
         solicitacao,
@@ -426,15 +435,25 @@ export class ServicoAgendamentoPublico {
     });
 
     let consultaCriadaId: string | undefined;
-    let associacaoPersistida = false;
+    let pedidoEncerrado = false;
+
+    // A reserva é desta tentativa só enquanto tudo isto continuar igual: vencida, outra pode ter retomado o pedido.
+    const reivindicada = {
+      id: solicitacaoId,
+      tenantId,
+      status: 'processando' as const,
+      decididaPorUsuarioId: usuario.usuarioId,
+      decididaEm: contexto.claimedAt
+    };
+    // Trava o pedido até o fim da transação de quem chama: ninguém o retoma enquanto a consulta é criada ou desfeita.
+    const travarReserva = async (gerenciador: EntityManager) => Boolean(await gerenciador.getRepository(AgendaSolicitacaoOrm).findOne({
+      where: reivindicada, select: { id: true }, lock: { mode: 'pessimistic_write' }
+    }));
 
     try {
-      await this.executorTenant.executar(tenantId, async (gerenciador) => {
-        await this.validarDisponibilidade(gerenciador, tenantId, contexto.solicitacao.profissionalId, {
-          inicioEm: contexto.solicitacao.inicioEm,
-          fimEm: contexto.solicitacao.fimEm
-        });
-      });
+      const referenciaExterna = await this.executorTenant.executar(tenantId, (gerenciador) =>
+        this.prepararConsultaDoPedido(gerenciador, tenantId, contexto.solicitacao, reivindicada, dados.pacienteId)
+      );
 
       const consulta = await this.servicoAgenda.criarConsulta(
         tenantId,
@@ -443,23 +462,44 @@ export class ServicoAgendamentoPublico {
           profissionalId: contexto.solicitacao.profissionalId,
           inicioEm: contexto.solicitacao.inicioEm.toISOString(),
           fimEm: contexto.solicitacao.fimEm.toISOString(),
-          referenciaExterna: `agenda-publica:${solicitacaoId}`,
+          referenciaExterna,
           ...(contexto.observacao ? { observacoes: contexto.observacao } : {})
         },
-        usuario
+        usuario,
+        undefined,
+        // R4-758-08: entre a preparação e a gravação, outra tentativa pode ter retomado o pedido.
+        async (gerenciador) => {
+          if (!(await travarReserva(gerenciador))) throw new BadRequestException(MENSAGEM_EM_PROCESSAMENTO);
+        }
       );
       consultaCriadaId = consulta.id;
 
-      return await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const aprovada = await this.executorTenant.executar(tenantId, async (gerenciador) => {
         const repositorio = gerenciador.getRepository(AgendaSolicitacaoOrm);
+        // R4-758-01: a associacao espera a eliminacao da ficha, e a eliminacao espera a associacao. Ficha ja eliminada
+        // leva o pedido junto: ele guarda o nome e o contato de quem pediu a exclusao, e a consulta pode nem existir.
+        const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+          where: { id: dados.pacienteId, tenantId },
+          select: { id: true, statusCicloVida: true },
+          lock: { mode: 'pessimistic_write' }
+        });
+        if (!ficha || ficha.statusCicloVida === 'DELETED') {
+          await repositorio.delete(reivindicada);
+          return undefined;
+        }
+        // R4-758-06: a agenda devolve a consulta que já existe com a mesma referência, e outra tentativa pode ter marcado
+        // para outra ficha ou cancelado. Essa não é associada nem desfeita aqui.
+        const daFicha = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
+          where: { id: consulta.id, tenantId, pacienteId: dados.pacienteId, status: Not('cancelada') },
+          select: { id: true },
+          lock: { mode: 'pessimistic_write' }
+        });
+        if (!daFicha) {
+          consultaCriadaId = undefined;
+          throw new BadRequestException('A consulta deste pedido mudou durante a aprovacao. Confira a agenda e tente de novo.');
+        }
         const affected = await repositorio.update(
-          {
-            id: solicitacaoId,
-            tenantId,
-            status: 'processando',
-            decididaPorUsuarioId: usuario.usuarioId,
-            decididaEm: contexto.claimedAt
-          },
+          reivindicada,
           {
             status: 'aprovada',
             decididaEm: new Date(Date.now()),
@@ -470,25 +510,31 @@ export class ServicoAgendamentoPublico {
         );
 
         if (!affected.affected) {
-          throw new BadRequestException('Solicitacao em processamento.');
+          throw new BadRequestException(MENSAGEM_EM_PROCESSAMENTO);
         }
-        associacaoPersistida = true;
+        pedidoEncerrado = true;
 
         const salva = await repositorio.findOne({ where: { id: solicitacaoId, tenantId } });
         if (!salva) throw new NotFoundException('Solicitacao nao encontrada.');
         return this.mapearSolicitacaoAutenticada(salva);
       });
+      if (!aprovada) {
+        pedidoEncerrado = true;
+        throw new NotFoundException('Paciente nao encontrado.');
+      }
+      return aprovada;
     } catch (erro) {
-      if (consultaCriadaId && !associacaoPersistida) {
+      if (consultaCriadaId && !pedidoEncerrado) {
         try {
-          await this.servicoAgenda.cancelarConsulta(tenantId, consultaCriadaId, {}, usuario);
+          // R4-758-05: só desfaz se a reserva ainda for desta tentativa.
+          await this.servicoAgenda.desfazerConsultaCriada(tenantId, consultaCriadaId, usuario, travarReserva);
         } catch {
           throw erro;
         }
       }
 
-      if (!associacaoPersistida) {
-        await this.restaurarSolicitacaoPendenteAposClaim(tenantId, solicitacaoId, usuario, contexto.claimedAt);
+      if (!pedidoEncerrado) {
+        await this.devolverSolicitacaoAposFalha(tenantId, dados.pacienteId, reivindicada);
       }
       throw erro;
     }
@@ -631,6 +677,36 @@ export class ServicoAgendamentoPublico {
     }
   }
 
+  /**
+   * Devolve a referência que torna a criação repetível. A consulta ativa de uma tentativa interrompida serve à mesma
+   * ficha, e só a ela (R4-758-06). A cancelada não volta a valer, senão o pedido nunca mais poderia ser aprovado: a nova
+   * referência segue o maior número em uso, porque a limpeza da agenda apaga as canceladas e deixa buracos (R4-758-07).
+   */
+  private async prepararConsultaDoPedido(
+    gerenciador: EntityManager,
+    tenantId: string,
+    solicitacao: AgendaSolicitacaoOrm,
+    reivindicada: ReservaDoPedido,
+    pacienteId: string
+  ): Promise<string> {
+    if (!(await gerenciador.getRepository(AgendaSolicitacaoOrm).findOne({ where: reivindicada }))) {
+      throw new BadRequestException(MENSAGEM_EM_PROCESSAMENTO);
+    }
+    const referencia = `agenda-publica:${solicitacao.id}`;
+    const parecidas = await gerenciador.getRepository(AgendaConsultaOrm).find({ where: { tenantId, referenciaExterna: Like(`${referencia}%`) } });
+    // Quem marca consulta pela tela ou pela API escolhe a referência dela: só contam as que este serviço monta.
+    const doPedido = parecidas.filter((consulta) => /^(:[1-9]\d{0,8})?$/.test(consulta.referenciaExterna?.slice(referencia.length) ?? '-'));
+    const ativa = doPedido.find((consulta) => consulta.status !== 'cancelada');
+    if (ativa && ativa.pacienteId !== pacienteId) {
+      throw new BadRequestException('Este pedido ja tem consulta marcada para outra ficha. Cancele essa consulta na agenda ou escolha a mesma ficha.');
+    }
+    if (ativa?.referenciaExterna) return ativa.referenciaExterna;
+    await this.validarDisponibilidade(gerenciador, tenantId, solicitacao.profissionalId, { inicioEm: solicitacao.inicioEm, fimEm: solicitacao.fimEm });
+    if (!doPedido.length) return referencia;
+    const numeros = doPedido.map((consulta) => Number(consulta.referenciaExterna?.slice(referencia.length + 1)));
+    return `${referencia}:${Math.max(...numeros) + 1}`;
+  }
+
   private async resolverProfissionalIdEscopo(
     gerenciador: EntityManager,
     tenantId: string,
@@ -748,27 +824,34 @@ export class ServicoAgendamentoPublico {
     }
 
     const atual = await this.obterSolicitacaoSobEscopo(gerenciador, tenantId, solicitacaoId, usuario);
-    if (atual.status === 'processando') throw new BadRequestException('Solicitacao em processamento.');
+    if (atual.status === 'processando') throw new BadRequestException(MENSAGEM_EM_PROCESSAMENTO);
     await this.garantirSolicitacaoPendente(gerenciador, atual);
     throw new BadRequestException('Solicitacao ja decidida.');
   }
 
-  private async restaurarSolicitacaoPendenteAposClaim(
+  /**
+   * A aprovação falhou: o pedido volta à fila. Se a ficha escolhida, provada na reserva (R4-758-04), foi eliminada no
+   * meio (R4-758-03), ele ainda não aponta para ela e a eliminação não o viu: sai aqui, com o nome e o contato. O lock
+   * espera a eliminação em andamento.
+   */
+  private async devolverSolicitacaoAposFalha(
     tenantId: string,
-    solicitacaoId: string,
-    usuario: UsuarioAutenticado,
-    claimedAt: Date
+    pacienteId: string,
+    reivindicada: ReservaDoPedido
   ): Promise<void> {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaSolicitacaoOrm);
+      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+        where: { id: pacienteId, tenantId },
+        select: { id: true, statusCicloVida: true },
+        lock: { mode: 'pessimistic_write' }
+      });
+      if (ficha?.statusCicloVida === 'DELETED') {
+        await repositorio.delete(reivindicada);
+        return;
+      }
       await repositorio.update(
-        {
-          id: solicitacaoId,
-          tenantId,
-          status: 'processando',
-          decididaPorUsuarioId: usuario.usuarioId,
-          decididaEm: claimedAt
-        },
+        reivindicada,
         {
           status: 'pendente',
           decididaEm: null,

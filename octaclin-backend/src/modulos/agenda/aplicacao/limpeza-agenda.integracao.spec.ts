@@ -1,16 +1,20 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { DataSource, DataSourceOptions } from 'typeorm';
+import { NotFoundException } from '@nestjs/common';
+import { DataSource, DataSourceOptions, EntityManager } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { RegistrosFinanceiros1720000001096 } from '../../../infraestrutura/banco-dados/migracoes/1720000001096-RegistrosFinanceiros';
 import { criarOpcoesTypeOrm } from '../../../infraestrutura/banco-dados/opcoes-typeorm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { ServicoPacientes } from '../../pacientes/aplicacao/servico-pacientes';
 import { alocarSeqEscritaGoogle, ERRO_EVENTO_GOOGLE_INCERTO } from './escrita-google';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { limparAgendaDaFicha, PROVAS_DO_DIA, TABELAS_CLINICAS_DA_CONSULTA } from './limpar-agenda-ficha';
 import { ProcessadorLimpezaAgenda } from './processador-limpeza-agenda';
+import { ServicoAgenda } from './servico-agenda';
+import { ServicoAgendamentoPublico } from './servico-agendamento-publico';
 import { ServicoFinanceiroAgenda } from './servico-financeiro-agenda';
 
 const suite = process.env.RLS_TESTCONTAINERS === 'true' ? describe : describe.skip;
@@ -501,6 +505,467 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     const resumo = await financeiro.resumoRecebimentos(a.tenantId, { inicioEm: '2025-06-01T00:00:00.000Z', fimEm: '2025-06-30T00:00:00.000Z' },
       { tenantId: a.tenantId, usuarioId: a.usuarioId, papel: 'Client', emailHash: '', permissoes: [] } as UsuarioAutenticado);
     expect(resumo).toMatchObject({ pacotesRecebidoCentavos: 50000, consultas: 0, recebidoCentavos: 0 });
+  });
+
+  describe('eliminação da ficha (DELETED)', () => {
+    const doPacote = { forma_pagamento: 'pacote' };
+    const futura = { inicio_em: new Date('2030-01-10T13:00:00Z'), fim_em: new Date('2030-01-10T14:00:00Z') };
+    const gestor = (c: Clinica) => ({ tenantId: c.tenantId, usuarioId: c.usuarioId, papel: 'Client', emailHash: '', permissoes: [] }) as UsuarioAutenticado;
+    const eliminar = (c: Clinica, id: string) =>
+      new ServicoPacientes(executor, new CriptografiaDadosSensiveis(), {} as never).solicitarEliminacaoDadosLgpd(c.tenantId, id, gestor(c));
+    const ligar = (valor?: string) => {
+      if (valor === undefined) delete process.env.OCTACLIN_LIMPEZA_AGENDA_HABILITADA;
+      else process.env.OCTACLIN_LIMPEZA_AGENDA_HABILITADA = valor;
+    };
+    beforeEach(() => ligar('true'));
+    afterAll(() => ligar());
+
+    it.each([undefined, 'false', '1'])('R4-758-02: com a chave em %p a eliminação não copia pagamento nem apaga agenda; ligada, a rotina termina', async (valor) => {
+      ligar(valor);
+      const p = await ficha(a, null), ativa = await ficha(a, null);
+      const pacoteId = await pacote(a, p, { valor_total_centavos: 90000, forma_pagamento: 'pix', status_pagamento: 'pago', pago_em: consultaEm, criado_em: consultaEm });
+      const consultas = [await consulta(a, p, 'agendada', futura), await consulta(a, p, 'falta', pago)].sort();
+      const daAtiva = await consulta(a, ativa, 'falta', pago);
+      await solicitacao(a, { decidida_em: consultaEm, decidida_por_usuario_id: a.usuarioId, status: 'aprovada', paciente_id: p, consulta_id: consultas[0] });
+
+      await expect(eliminar(a, p)).resolves.toMatchObject({ status: 'DELETED' });
+      expect(await registros(a)).toEqual([]);
+      expect([await ids('agenda_consultas', p), await ids('pacotes_sessao', p)]).toEqual([consultas, [pacoteId]]);
+      // O pedido traz nome e contato e não tem dinheiro: sai já.
+      expect(await ids('agenda_solicitacoes', p)).toEqual([]);
+
+      ligar('true');
+      await expect(processador.limpar(agora)).resolves.toMatchObject({ fichasEliminadas: 1, fichas: 0, completa: true });
+      expect([await ids('agenda_consultas', p), await ids('pacotes_sessao', p)]).toEqual([[], []]);
+      expect(await registros(a)).toHaveLength(2);
+      expect(await ids('agenda_consultas', ativa)).toEqual([daAtiva]);
+      await expect(processador.limpar(agora)).resolves.toMatchObject({ fichasEliminadas: 0 });
+      expect(await registros(a)).toHaveLength(2);
+    });
+
+    describe('R4-758-01: ficha eliminada enquanto o pedido público é aprovado', () => {
+      const contato = () => new CriptografiaDadosSensiveis().criptografar(JSON.stringify({ email: 'pessoa@example.test' }));
+      const nome = () => new CriptografiaDadosSensiveis().criptografar('Pessoa Sintetica');
+      const pedido = () => solicitacao(a, {
+        ...futura, status: 'pendente', expira_em: new Date('2030-01-09T13:00:00Z'), nome_criptografado: nome(), contato_criptografado: contato()
+      });
+      const aprovar = (p: string, id: string, depoisDeCriar: () => Promise<unknown>, exec = executor) => {
+        const servicoAgenda = {
+          criarConsulta: async () => { const nova = await consulta(a, p, 'agendada', futura); await depoisDeCriar(); return { id: nova }; },
+          desfazerConsultaCriada: jest.fn(async () => { throw new NotFoundException('Consulta nao encontrada.'); })
+        };
+        const servico = new ServicoAgendamentoPublico(exec, runtime, new CriptografiaDadosSensiveis(), {} as never, servicoAgenda as never);
+        return servico.aprovarSolicitacao(a.tenantId, id, { pacienteId: p }, gestor(a));
+      };
+      const situacao = (id: string) => um('select status, paciente_id, consulta_id from agenda_solicitacoes where id=$1', [id]);
+
+      it.each(['true', undefined])('com a chave em %p, o pedido sai com a ficha e a resposta é 404', async (valor) => {
+        ligar(valor);
+        const p = await ficha(a, null), id = await pedido();
+        await expect(aprovar(p, id, () => eliminar(a, p))).rejects.toBeInstanceOf(NotFoundException);
+        expect(await situacao(id)).toBeUndefined();
+      });
+
+      it('eliminação que começa durante a associação espera e leva o pedido já associado', async () => {
+        const p = await ficha(a, null), id = await pedido();
+        let eliminacao: Promise<unknown> | undefined, chamadas = 0;
+        const pausado = {
+          executar: (tenant: string, operacao: (g: EntityManager) => Promise<unknown>, nivel?: never) => executor.executar(tenant, async (g) => {
+            const resultado = await operacao(g);
+            // 1ª reserva, 2ª disponibilidade, 3ª associação: a ficha ainda está travada por ela.
+            chamadas += 1;
+            if (chamadas === 3) {
+              eliminacao = eliminar(a, p);
+              const parou = await Promise.race([eliminacao.then(() => 'passou'), new Promise((r) => setTimeout(() => r('esperou'), 400))]);
+              expect(parou).toBe('esperou');
+            }
+            return resultado;
+          }, nivel)
+        };
+        await expect(aprovar(p, id, async () => undefined, pausado as never)).resolves.toMatchObject({ status: 'aprovada' });
+        await expect(eliminacao).resolves.toMatchObject({ status: 'DELETED' });
+        expect(await situacao(id)).toBeUndefined();
+        expect(await ids('agenda_consultas', p)).toEqual([]);
+      });
+
+      /** A consulta não chega a existir: a criação falha depois de `antes`, como a agenda faz com a ficha eliminada. */
+      const aprovarSemCriar = (paciente: string, id: string, antes: () => Promise<unknown>, erro: Error = new NotFoundException('Paciente nao encontrado.'),
+        usuario = gestor(a)) => {
+        const servicoAgenda = { criarConsulta: async () => { await antes(); throw erro; }, desfazerConsultaCriada: jest.fn() };
+        const servico = new ServicoAgendamentoPublico(executor, runtime, new CriptografiaDadosSensiveis(), {} as never, servicoAgenda as never);
+        return servico.aprovarSolicitacao(a.tenantId, id, { pacienteId: paciente }, usuario);
+      };
+
+      it('R4-758-03: ficha eliminada entre a reserva e a criação leva o pedido, só o da mesma reivindicação', async () => {
+        const p = await ficha(a, null), id = await pedido(), outro = await pedido();
+        await expect(aprovarSemCriar(p, id, () => eliminar(a, p))).rejects.toBeInstanceOf(NotFoundException);
+        expect(await situacao(id)).toBeUndefined();
+        expect(await situacao(outro)).toMatchObject({ status: 'pendente' });
+
+        // Reserva retomada por outra pessoa: quem perdeu a reivindicação não apaga nada.
+        const q = await ficha(a, null), retomado = await pedido();
+        await expect(aprovarSemCriar(q, retomado, async () => {
+          await eliminar(a, q);
+          await owner.query(`update agenda_solicitacoes set decidida_em = decidida_em + interval '1 minute' where id=$1`, [retomado]);
+        })).rejects.toBeInstanceOf(NotFoundException);
+        expect(await situacao(retomado)).toMatchObject({ status: 'processando' });
+      });
+
+      it('R4-758-03: a devolução espera a eliminação em andamento antes de decidir', async () => {
+        const p = await ficha(a, null), id = await pedido();
+        const eliminacao = owner.createQueryRunner();
+        await eliminacao.connect();
+        try {
+          const aprovacao = aprovarSemCriar(p, id, async () => {
+            await eliminacao.startTransaction();
+            await eliminacao.query(`update pacientes set status_ciclo_vida='DELETED' where id=$1`, [p]);
+          }).catch((erro: unknown) => erro);
+          await expect(Promise.race([aprovacao, new Promise((r) => setTimeout(() => r('esperou'), 400))])).resolves.toBe('esperou');
+          await eliminacao.commitTransaction();
+          expect(await aprovacao).toBeInstanceOf(NotFoundException);
+        } finally {
+          if (eliminacao.isTransactionActive) await eliminacao.rollbackTransaction();
+          await eliminacao.release();
+        }
+        expect(await situacao(id)).toBeUndefined();
+      });
+
+      it('R4-758-03: ficha ativa e outra falha: o pedido volta à fila', async () => {
+        const id = await pedido();
+        await expect(aprovarSemCriar(await ficha(a, null), id, async () => undefined, new Error('falha sintetica'))).rejects.toThrow('falha sintetica');
+        expect(await situacao(id)).toEqual({ status: 'pendente', paciente_id: null, consulta_id: null });
+      });
+
+      it('R4-758-04: ficha que o usuário não pode escolher não reserva nem apaga o pedido', async () => {
+        const usuarioId = (await um(`insert into usuarios(tenant_id,email_hash,email_criptografado,senha_hash,role) values($1,$2,$3,'sintetica','Professional') returning id`,
+          [a.tenantId, randomUUID(), bytes('email-sintetico')])).id;
+        const colega = { ...a, usuarioId, profissionalId: (await um('insert into profissionais(tenant_id,usuario_id,nome_criptografado) values($1,$2,$3) returning id',
+          [a.tenantId, usuarioId, nome()])).id };
+        const profissional = { ...gestor(a), papel: 'Professional' } as UsuarioAutenticado;
+        const eliminada = async (c: Clinica) => { const p = await ficha(c, null); await eliminar(c, p); return p; };
+        const casos: Array<[string, string, UsuarioAutenticado]> = [
+          ['eliminada, de outra carteira', await eliminada(colega), profissional],
+          ['ativa, de outra carteira', await ficha(colega, null), profissional],
+          ['da carteira, já eliminada antes do pedido ser aprovado', await eliminada(a), profissional],
+          ['já eliminada, escolhida pela gestão', await eliminada(a), gestor(a)],
+          ['de outra clínica', await eliminada(b), gestor(a)],
+          ['arquivada', await ficha(a), gestor(a)],
+          ['em eliminação', await ficha(a, null, 'DELETION_PENDING'), gestor(a)],
+          ['inexistente', randomUUID(), gestor(a)]
+        ];
+        for (const [caso, paciente, usuario] of casos) {
+          const id = await pedido(), criar = jest.fn();
+          await expect(aprovarSemCriar(paciente, id, criar, undefined, usuario)).rejects.toMatchObject({ status: caso === 'em eliminação' ? 409 : 404 });
+          expect([caso, criar.mock.calls.length, await situacao(id)]).toEqual([caso, 0, { status: 'pendente', paciente_id: null, consulta_id: null }]);
+        }
+      });
+
+      it('R4-758-04: reserva abandonada só é retomada com uma ficha que o usuário pode escolher', async () => {
+        const id = await pedido(), p = await ficha(a, null);
+        await owner.query(`update agenda_solicitacoes set status='processando', decidida_em=now() - interval '1 hour', decidida_por_usuario_id=$2 where id=$1`, [id, a.usuarioId]);
+        await eliminar(a, p);
+        await expect(aprovarSemCriar(p, id, async () => undefined)).rejects.toBeInstanceOf(NotFoundException);
+        expect(await situacao(id)).toMatchObject({ status: 'processando' });
+        const outra = await ficha(a, null);
+        await expect(aprovar(outra, id, async () => undefined)).resolves.toMatchObject({ status: 'aprovada', pacienteId: outra });
+      });
+
+      it('ficha ativa: a aprovação associa o pedido como antes', async () => {
+        const p = await ficha(a, null), id = await pedido();
+        await expect(aprovar(p, id, async () => undefined)).resolves.toMatchObject({ status: 'aprovada' });
+        expect(await situacao(id)).toMatchObject({ status: 'aprovada', paciente_id: p });
+      });
+    });
+
+    describe('aprovação do pedido público com a agenda de verdade', () => {
+      const cripto = new CriptografiaDadosSensiveis();
+      const pedido = () => solicitacao(a, {
+        ...futura, status: 'pendente', expira_em: new Date('2030-01-09T13:00:00Z'), nome_criptografado: cripto.criptografar('Pessoa Sintetica'),
+        contato_criptografado: cripto.criptografar(JSON.stringify({ email: 'pessoa@example.test' }))
+      });
+      const fichaAtiva = async () => {
+        const p = await ficha(a, null);
+        await owner.query('update pacientes set nome_criptografado=$2 where id=$1', [p, cripto.criptografar('Paciente Sintetico')]);
+        return p;
+      };
+      const novaAgenda = () => new ServicoAgenda(
+        executor, cripto,
+        Object.fromEntries(['criarEvento', 'cancelarEvento', 'cancelarEventoDaConsultaSemVinculo'].map((nome) => [nome, async () => ({ sincronizado: false, motivo: 'configuracao_ausente' })])) as never,
+        { listarCanais: async () => [], listarTemplates: async () => [] } as never, { obterConexaoAtiva: async () => undefined } as never, { reconciliarConsultaNaTransacao: async () => undefined } as never
+      );
+      const aprovar = (id: string, p: string, agenda = novaAgenda(), exec = executor) =>
+        new ServicoAgendamentoPublico(exec, runtime, cripto, {} as never, agenda).aprovarSolicitacao(a.tenantId, id, { pacienteId: p }, gestor(a));
+      const situacao = (id: string) => um('select status, paciente_id, consulta_id from agenda_solicitacoes where id=$1', [id]);
+      const consultas = () => owner.query('select id, paciente_id, status from agenda_consultas order by criado_em');
+      const vencerReserva = (id: string) => owner.query(`update agenda_solicitacoes set decidida_em = decidida_em - interval '10 minutes' where id=$1`, [id]);
+      /** 1ª reserva, 2ª preparação, 3ª associação. */
+      const falhaNaAssociacao = () => {
+        let chamadas = 0;
+        return { executar: (tenant: string, operacao: (g: EntityManager) => Promise<unknown>) => {
+          chamadas += 1;
+          return chamadas === 3 ? Promise.reject(new Error('falha sintetica')) : executor.executar(tenant, operacao);
+        } } as never;
+      };
+      const naFila = { status: 'pendente', paciente_id: null, consulta_id: null };
+
+      it('R4-758-05: tentativa vencida não cancela a consulta que a nova tentativa confirmou', async () => {
+        const p = await fichaAtiva(), id = await pedido(), agenda = novaAgenda();
+        const criar = agenda.criarConsulta.bind(agenda);
+        let nova: { consultaId?: string | null } | undefined;
+        jest.spyOn(agenda, 'criarConsulta').mockImplementationOnce(async (...entrada) => {
+          await vencerReserva(id);
+          nova = await aprovar(id, p);
+          return criar(...entrada);
+        });
+        await expect(aprovar(id, p, agenda)).rejects.toThrow('Solicitacao em processamento.');
+        expect(await consultas()).toEqual([{ id: nova?.consultaId, paciente_id: p, status: 'agendada' }]);
+        expect(await situacao(id)).toEqual({ status: 'aprovada', paciente_id: p, consulta_id: nova?.consultaId });
+      });
+
+      it('R4-758-05: a reserva retomada e aprovada entre a falha e o cancelamento também é respeitada', async () => {
+        const p = await fichaAtiva(), id = await pedido(), agenda = novaAgenda();
+        const desfazer = agenda.desfazerConsultaCriada.bind(agenda);
+        jest.spyOn(agenda, 'desfazerConsultaCriada').mockImplementationOnce(async (...entrada) => {
+          await vencerReserva(id);
+          await aprovar(id, p);
+          return desfazer(...entrada);
+        });
+        await expect(aprovar(id, p, agenda, falhaNaAssociacao())).rejects.toThrow('falha sintetica');
+        const [unica, ...outras] = await consultas();
+        expect([unica, outras]).toEqual([{ id: expect.any(String), paciente_id: p, status: 'agendada' }, []]);
+        expect(await situacao(id)).toEqual({ status: 'aprovada', paciente_id: p, consulta_id: unica.id });
+      });
+
+      it('R4-758-05: o cancelamento segura o pedido: a nova tentativa espera e cria outra consulta', async () => {
+        const p = await fichaAtiva(), id = await pedido(), agenda = novaAgenda();
+        const desfazer = agenda.desfazerConsultaCriada.bind(agenda);
+        let nova: Promise<unknown> | undefined;
+        jest.spyOn(agenda, 'desfazerConsultaCriada').mockImplementationOnce((tenant, consultaId, usuario, aindaCabe) => desfazer(tenant, consultaId, usuario, async (g) => {
+          const cabe = await aindaCabe(g);
+          nova = vencerReserva(id);
+          await expect(Promise.race([nova.then(() => 'passou'), new Promise((r) => setTimeout(() => r('esperou'), 400))])).resolves.toBe('esperou');
+          return cabe;
+        }));
+        await expect(aprovar(id, p, agenda, falhaNaAssociacao())).rejects.toThrow('falha sintetica');
+        await nova;
+        expect((await consultas()).map((c: { status: string }) => c.status)).toEqual(['cancelada']);
+      });
+
+      it.each([['outra ficha', true], ['a mesma ficha', false]])('R4-758-06: depois de cancelada, a retomada com %s cria a consulta da ficha escolhida', async (_caso, trocar) => {
+        const primeira = await fichaAtiva(), escolhida = trocar ? await fichaAtiva() : primeira, id = await pedido();
+        await expect(aprovar(id, primeira, novaAgenda(), falhaNaAssociacao())).rejects.toThrow('falha sintetica');
+        const [cancelada] = await consultas();
+        expect(cancelada).toMatchObject({ paciente_id: primeira, status: 'cancelada' });
+        expect(await situacao(id)).toEqual(naFila);
+
+        const { consultaId } = await aprovar(id, escolhida);
+        expect(await consultas()).toEqual([cancelada, { id: consultaId, paciente_id: escolhida, status: 'agendada' }]);
+        expect(await situacao(id)).toEqual({ status: 'aprovada', paciente_id: escolhida, consulta_id: consultaId });
+      });
+
+      it('R4-758-06: consulta marcada por tentativa interrompida só serve à mesma ficha', async () => {
+        const primeira = await fichaAtiva(), outra = await fichaAtiva(), id = await pedido();
+        const interrompida = novaAgenda();
+        // O processo cai depois de criar: a reserva fica presa e a consulta, sem pedido.
+        jest.spyOn(interrompida, 'desfazerConsultaCriada').mockRejectedValueOnce(new Error('caiu'));
+        await expect(aprovar(id, primeira, interrompida, falhaNaAssociacao())).rejects.toThrow('falha sintetica');
+        const antes = await consultas();
+        expect(antes).toEqual([{ id: expect.any(String), paciente_id: primeira, status: 'agendada' }]);
+
+        await vencerReserva(id);
+        await expect(aprovar(id, outra)).rejects.toMatchObject({ status: 400, message: expect.stringContaining('outra ficha') });
+        expect([await consultas(), await situacao(id)]).toEqual([antes, naFila]);
+
+        await expect(aprovar(id, primeira)).resolves.toMatchObject({ status: 'aprovada', pacienteId: primeira, consultaId: antes[0].id });
+        expect(await consultas()).toEqual(antes);
+      });
+
+      it.each([['de outra ficha', 'agendada'], ['já cancelada', 'cancelada']])(
+        'R4-758-06: consulta %s que aparece no meio da aprovação não é associada nem cancelada', async (caso, status) => {
+          const p = await fichaAtiva(), dona = caso === 'já cancelada' ? p : await fichaAtiva(), id = await pedido(), agenda = novaAgenda();
+          const criar = agenda.criarConsulta.bind(agenda);
+          jest.spyOn(agenda, 'criarConsulta').mockImplementationOnce(async (...entrada) => {
+            await consulta(a, dona, status, { ...futura, referencia_externa: `agenda-publica:${id}` });
+            return criar(...entrada);
+          });
+          const desfazer = jest.spyOn(agenda, 'desfazerConsultaCriada');
+          await expect(aprovar(id, p, agenda)).rejects.toMatchObject({ status: 400 });
+          expect(desfazer).not.toHaveBeenCalled();
+          expect(await consultas()).toEqual([{ id: expect.any(String), paciente_id: dona, status }]);
+          expect(await situacao(id)).toEqual(naFila);
+        });
+
+      it.each([['', []], [' e referências parecidas escritas à mão', [':manual', ':1:2']]])('R4-758-07: com só a segunda cancelada na agenda%s, a retomada não repete a referência dela', async (_caso, parecidas) => {
+        const p = await fichaAtiva(), id = await pedido();
+        const referencias = async () => (await owner.query('select referencia_externa as r, status from agenda_consultas order by criado_em'))
+          .map((c: { r: string; status: string }) => [c.r.replace(`agenda-publica:${id}`, ''), c.status]);
+        for (let i = 0; i < 2; i += 1) await expect(aprovar(id, p, novaAgenda(), falhaNaAssociacao())).rejects.toThrow('falha sintetica');
+        expect(await referencias()).toEqual([['', 'cancelada'], [':1', 'cancelada']]);
+        // A limpeza da agenda apaga a primeira; o pedido, ainda sem consulta ligada, fica.
+        await owner.query('delete from agenda_consultas where referencia_externa=$1', [`agenda-publica:${id}`]);
+        for (const sufixo of parecidas) await consulta(a, p, 'cancelada', { ...futura, referencia_externa: `agenda-publica:${id}${sufixo}` });
+
+        const { consultaId } = await aprovar(id, p);
+        expect(await referencias()).toEqual([[':1', 'cancelada'], ...parecidas.map((sufixo) => [sufixo, 'cancelada']), [':2', 'agendada']]);
+        expect(await situacao(id)).toEqual({ status: 'aprovada', paciente_id: p, consulta_id: consultaId });
+      });
+
+      it('R4-758-08: reserva perdida entre a preparação e a gravação não cria consulta, e a nova tentativa segue com outra ficha', async () => {
+        const antiga = await fichaAtiva(), escolhida = await fichaAtiva(), id = await pedido(), agenda = novaAgenda(), segunda = novaAgenda();
+        const criarAntiga = agenda.criarConsulta.bind(agenda), criarSegunda = segunda.criarConsulta.bind(segunda);
+        let nova: { consultaId?: string | null } | undefined;
+        jest.spyOn(agenda, 'criarConsulta').mockImplementationOnce(async (...daAntiga) => {
+          await vencerReserva(id);
+          // As duas já se prepararam. A antiga grava primeiro.
+          let recusa: unknown;
+          jest.spyOn(segunda, 'criarConsulta').mockImplementationOnce(async (...daSegunda) => {
+            recusa = await criarAntiga(...daAntiga).catch((erro: unknown) => erro);
+            return criarSegunda(...daSegunda);
+          });
+          nova = await aprovar(id, escolhida, segunda);
+          if (recusa instanceof Error) throw recusa;
+          return recusa as never;
+        });
+        await expect(aprovar(id, antiga, agenda)).rejects.toThrow('Solicitacao em processamento.');
+        expect(await consultas()).toEqual([{ id: nova?.consultaId, paciente_id: escolhida, status: 'agendada' }]);
+        expect(await situacao(id)).toEqual({ status: 'aprovada', paciente_id: escolhida, consulta_id: nova?.consultaId });
+      });
+
+      it('R4-758-08: a criação segura o pedido até gravar: ninguém o retoma no meio', async () => {
+        const p = await fichaAtiva(), id = await pedido(), agenda = novaAgenda();
+        const followups = (agenda as unknown as { followups: { reconciliarConsultaNaTransacao: () => Promise<void> } }).followups;
+        let retomada: Promise<unknown> | undefined;
+        jest.spyOn(followups, 'reconciliarConsultaNaTransacao').mockImplementationOnce(async () => {
+          retomada = vencerReserva(id);
+          await expect(Promise.race([retomada.then(() => 'passou'), new Promise((r) => setTimeout(() => r('esperou'), 400))])).resolves.toBe('esperou');
+        });
+        // A retomada só vale depois da consulta gravada; esta tentativa perde a reserva e não mexe em mais nada.
+        await aprovar(id, p, agenda).catch(() => undefined);
+        await retomada;
+        expect((await consultas()).map((c: { status: string }) => c.status)).toEqual(['agendada']);
+      });
+
+      it('R4-758-05: reserva perdida antes de criar não marca consulta', async () => {
+        const p = await fichaAtiva(), id = await pedido(), agenda = novaAgenda(), criar = jest.spyOn(agenda, 'criarConsulta');
+        let chamadas = 0;
+        const exec = { executar: async (tenant: string, operacao: (g: EntityManager) => Promise<unknown>) => {
+          if ((chamadas += 1) === 2) await vencerReserva(id);
+          return executor.executar(tenant, operacao);
+        } } as never;
+        await expect(aprovar(id, p, agenda, exec)).rejects.toThrow('Solicitacao em processamento.');
+        expect(criar).not.toHaveBeenCalled();
+        expect(await consultas()).toEqual([]);
+      });
+    });
+
+    it('apaga agenda e pacotes, inclusive o que ainda não aconteceu, e copia o dinheiro antes', async () => {
+      const p = await ficha(a, null), colega = await ficha(a, null);
+      const ativo = await pacote(a, p, { valor_total_centavos: 90000, forma_pagamento: 'pix', status_pagamento: 'pago', pago_em: consultaEm, titulo: 'Pacote privado', criado_em: consultaEm });
+      await pacote(a, p, { valor_total_centavos: 700, cancelado_em: consultaEm, criado_em: consultaEm });
+      await pacote(a, p);
+      await consulta(a, p, 'agendada', futura);
+      await consulta(a, p, 'agendada', pago);
+      await consulta(a, p, 'cancelada', { recorrencia_id: await serie(a, p) });
+      const falta = await consulta(a, p, 'falta', { ...doPacote, pacote_id: ativo });
+      await solicitacao(a, { decidida_em: consultaEm, decidida_por_usuario_id: a.usuarioId, status: 'aprovada', paciente_id: p, consulta_id: falta });
+      const doColega = [await consulta(a, colega, 'cancelada'), await pacote(a, colega), await serie(a, colega)];
+
+      await expect(eliminar(a, p)).resolves.toMatchObject({ status: 'DELETED' });
+
+      for (const tabela of ['agenda_consultas', 'pacotes_sessao', 'agenda_recorrencias', 'agenda_solicitacoes']) expect([tabela, await ids(tabela, p)]).toEqual([tabela, []]);
+      expect([...await ids('agenda_consultas', colega), ...await ids('pacotes_sessao', colega), ...await ids('agenda_recorrencias', colega)]).toEqual(doColega);
+      const copias = await registros(a);
+      const codigo = new CriptografiaDadosSensiveis().gerarCodigoPagador(a.tenantId, p);
+      expect(copias).toHaveLength(3);
+      expect(copias).toEqual(expect.arrayContaining([
+        { origem: 'pacote', situacao: 'ativo', referencia_em: consultaEm, profissional_id: a.profissionalId, codigo_pagador: codigo,
+          valor_centavos: 90000, forma_pagamento: 'pix', status_pagamento: 'pago', pago_em: consultaEm },
+        expect.objectContaining({ origem: 'pacote', situacao: 'cancelado', valor_centavos: 700, status_pagamento: 'pendente' }),
+        expect.objectContaining({ origem: 'consulta', situacao: 'agendada', valor_centavos: 18000, status_pagamento: 'pago' })
+      ]));
+      const cru = JSON.stringify(await owner.query('select * from registros_financeiros'));
+      expect(cru).not.toContain(p);
+      expect(cru).not.toContain('privado');
+    });
+
+    it('o relatório de recebimentos dá os mesmos valores antes e depois', async () => {
+      const p = await ficha(a, null);
+      await consulta(a, p, 'falta', pago);
+      await consulta(a, p, 'agendada', { valor_centavos: 7000 });
+      await pacote(a, p, { valor_total_centavos: 90000, forma_pagamento: 'pix', status_pagamento: 'pago', pago_em: consultaEm, criado_em: consultaEm });
+      await pacote(a, p, { valor_total_centavos: 400, criado_em: consultaEm });
+      await pacote(a, p, { valor_total_centavos: 700, cancelado_em: consultaEm, criado_em: consultaEm });
+      const ler = () => new ServicoFinanceiroAgenda(executor, new CriptografiaDadosSensiveis(), {} as never)
+        .resumoRecebimentos(a.tenantId, { inicioEm: '2025-06-01T00:00:00.000Z', fimEm: '2025-06-30T23:59:59.999Z' }, gestor(a));
+      const antes = await ler();
+      expect(antes).toMatchObject({ recebidoCentavos: 18000, pendenteCentavos: 7000, pacotesRecebidoCentavos: 90000, pacotesPendenteCentavos: 400 });
+      await eliminar(a, p);
+      expect(await ler()).toEqual(antes);
+    });
+
+    it('mantém a consulta com evento possível no Google e a do prontuário, sem o pacote nem a série', async () => {
+      const p = await ficha(a, null);
+      const antiga = new Date('1999-03-01T13:00:00Z');
+      const datas = { criado_em: antiga, payload: JSON.stringify({ historico: [{ acao: 'desfecho_registrado', status: 'concluida', registradoEm: antiga.toISOString() }] }) };
+      const usado = await pacote(a, p);
+      const grupo = await serie(a, p);
+      const naAgenda = await consulta(a, p, 'agendada', { ...futura, ...doPacote, pacote_id: usado, recorrencia_id: grupo, google_calendar_id: 'cal', google_event_id: 'evt' });
+      const concluida = await consulta(a, p, 'concluida', { ...datas, ...doPacote, pacote_id: usado, inicio_em: antiga, fim_em: new Date(antiga.getTime() + 60_000) });
+      const ligada = await consulta(a, p, 'falta');
+      await evolucao(a, p, ligada, antiga);
+
+      await expect(eliminar(a, p)).resolves.toMatchObject({ status: 'DELETED' });
+
+      expect(await ids('agenda_consultas', p)).toEqual([naAgenda, concluida, ligada].sort());
+      expect(await owner.query('select 1 from agenda_consultas where paciente_id=$1 and (pacote_id is not null or recorrencia_id is not null)', [p])).toEqual([]);
+      expect(await ids('pacotes_sessao', p)).toEqual([]);
+      expect(await ids('agenda_recorrencias', p)).toEqual([]);
+    });
+
+    it('com prontuário em guarda (RETENTION_HELD), agenda e pacotes ficam', async () => {
+      const p = await ficha(a, null);
+      await evolucao(a, p, null, new Date());
+      await consulta(a, p, 'cancelada', pago);
+      await pacote(a, p);
+      await serie(a, p);
+      await expect(eliminar(a, p)).resolves.toMatchObject({ status: 'RETENTION_HELD' });
+      for (const tabela of ['agenda_consultas', 'pacotes_sessao', 'agenda_recorrencias']) expect([tabela, await ids(tabela, p)]).toEqual([tabela, [expect.any(String)]]);
+      expect(await registros(a)).toEqual([]);
+    });
+
+    it('falha ao apagar o pacote desfaz a eliminação inteira, sem cópia sobrando', async () => {
+      const p = await ficha(a, null);
+      await consulta(a, p, 'falta', pago);
+      await pacote(a, p, { valor_total_centavos: 100 });
+      await owner.query(`create function falhar_pacote() returns trigger language plpgsql as $$ begin raise exception 'pacote sintetico'; end; $$;
+        create trigger falhar_pacote before delete on pacotes_sessao for each row execute function falhar_pacote()`);
+      try { await expect(eliminar(a, p)).rejects.toThrow('pacote sintetico'); }
+      finally { await owner.query('drop trigger falhar_pacote on pacotes_sessao; drop function falhar_pacote()'); }
+      expect(await ids('agenda_consultas', p)).toHaveLength(1);
+      expect(await ids('pacotes_sessao', p)).toHaveLength(1);
+      expect(await registros(a)).toEqual([]);
+      expect(await um('select status_ciclo_vida from pacientes where id=$1', [p])).toEqual({ status_ciclo_vida: 'ACTIVE' });
+    });
+
+    it('cancelar o pacote durante a eliminação espera e responde 404, sem recriar a linha', async () => {
+      const p = await ficha(a, null);
+      const id = await pacote(a, p, { valor_total_centavos: 100 });
+      const financeiro = new ServicoFinanceiroAgenda(executor, new CriptografiaDadosSensiveis(), {} as never);
+      let cancelamento: Promise<unknown> | undefined;
+      const instrumentado = {
+        executar: (tenant: string, operacao: (g: unknown) => Promise<unknown>, isolamento?: never) => executor.executar(tenant, async (g) => {
+          const resultado = await operacao(g);
+          cancelamento = financeiro.cancelarPacote(a.tenantId, id, gestor(a));
+          cancelamento.catch(() => undefined);
+          await new Promise((r) => setTimeout(r, 300));
+          return resultado;
+        }, isolamento)
+      };
+      await new ServicoPacientes(instrumentado as never, new CriptografiaDadosSensiveis(), {} as never).solicitarEliminacaoDadosLgpd(a.tenantId, p, gestor(a));
+      await expect(cancelamento).rejects.toMatchObject({ status: 404 });
+      expect(await ids('pacotes_sessao', p)).toEqual([]);
+      expect(await registros(a)).toEqual([expect.objectContaining({ origem: 'pacote', situacao: 'ativo', valor_centavos: 100 })]);
+    });
   });
 
   it('a lista de tabelas clínicas cobre toda chave que aponta para a consulta', async () => {

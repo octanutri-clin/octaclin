@@ -70,7 +70,7 @@ recomendação jurídica.
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| `agenda_consultas` (não concluídas), `agenda_recorrencias`, `agenda_solicitacoes`, `pacotes_sessao` | mantém | Valor, pagamento e pacote têm guarda fiscal ou contábil própria, independente do prontuário? Consultas futuras e eventos no Google são tratados na CV-04 |
+| `agenda_consultas` (não concluídas), `agenda_recorrencias`, `agenda_solicitacoes`, `pacotes_sessao` | apaga; o pagamento vai antes para `registros_financeiros` (decisão 9) | Nenhuma. Ficam a consulta que ainda pode ter evento no Google (CV-04) e a ligada ao prontuário, sem pacote e sem série |
 | `registros_financeiros` (sem `paciente_id`; migration 1096) | não é tocado: sobrevive à ficha | Nenhuma. 6 anos (decisão 11, em outra fatia) |
 
 **Decisões 7 a 10 (2026-12-24).** A agenda sai 12 meses depois do arquivamento da ficha, sem esperar a eliminação:
@@ -78,6 +78,16 @@ canceladas, faltas, consultas em aberto já passadas, séries e pedidos de horá
 situação vão para `registros_financeiros`, com um código no lugar do pagador. O registro guarda também o identificador
 do profissional, porque o relatório de recebimentos fecha por profissional: o contador confirma essa coluna junto. Rotina `ProcessadorLimpezaAgenda`,
 **desligada** até o contador confirmar o registro financeiro (decisão 10).
+
+A mesma variável (`OCTACLIN_LIMPEZA_AGENDA_HABILITADA`) libera essa parte na eliminação da ficha (R4-758-02). Desligada, a
+eliminação conclui como hoje: saem os pedidos de horário, e consultas, pacotes e séries ficam inteiros, sem cópia do
+pagamento. A primeira rodada depois de ligar termina as fichas já eliminadas. Publicar o código não ativa nada.
+
+Pedido público aprovado enquanto a ficha é eliminada (R4-758-01): a associação trava a ficha. Se ela já saiu, o pedido sai
+também, porque guarda nome e contato de quem pediu a exclusão, e a aprovação responde 404. O mesmo vale quando a
+eliminação chega antes de a consulta existir (R4-758-03); em qualquer outra falha o pedido volta à fila.
+O pedido só é reservado com uma ficha que o usuário pode escolher: da carteira dele, ativa e sem arquivar (R4-758-04).
+Ficha recusada nessa conferência, inclusive uma já eliminada, não reserva nem apaga o pedido.
 
 O que a rotina mantém, mesmo vencido:
 
@@ -96,7 +106,7 @@ O que a rotina mantém, mesmo vencido:
   ou se o Google confirmou a exclusão (R4-756-01). **Toda consulta criada antes da 1096 fica**, mesmo na clínica que
   nunca usou o Google: não há como provar a ausência só pelo banco. Se o código voltar à versão anterior depois da 1096,
   essa versão não atualiza a marca: antes de ligar a rotina, desmarcar as consultas alteradas no período da volta;
-- `pacotes_sessao`: saem com a ficha, em outra fatia.
+- `pacotes_sessao`: saem com a ficha, em `eliminarAgendaDaFicha`.
 
 ### 4. Comunicações e notificações
 
