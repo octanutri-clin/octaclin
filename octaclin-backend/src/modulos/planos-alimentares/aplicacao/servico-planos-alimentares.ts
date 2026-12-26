@@ -1910,10 +1910,12 @@ export class ServicoPlanosAlimentares {
         where: { tenantId, planoId, publicadaEm: IsNull(), descartadaEm: IsNull() }
       });
       if (rascunho) {
-        rascunho.descartadaEm = instante;
-        rascunho.revisadaEm = undefined;
-        rascunho.revisadaPorUsuarioId = undefined;
-        await gerenciador.getRepository(PlanoAlimentarVersaoOrm).save(rascunho);
+        // R4-744-04: descartar é ato administrativo. `atualizado_em` continua sendo a data da última edição, que o
+        // prazo de guarda do prontuário usa.
+        await gerenciador.getRepository(PlanoAlimentarVersaoOrm).update(
+          { id: rascunho.id, tenantId },
+          { descartadaEm: instante, atualizadoEm: () => 'atualizado_em' }
+        );
       }
       plano.arquivadoEm = instante;
       await gerenciador.getRepository(PlanoAlimentarOrm).save(plano);
