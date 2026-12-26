@@ -57,11 +57,16 @@ class SemConteudo {
 
 /**
  * Mensagem sem a coluna cifrada. Antes da migration 1018, o texto ficava em claro no `payload`, junto com dados de
- * entrega: ele não é copiado, mas a falta é dita (R4-759-10). Mensagem comum que nunca teve texto não perde nada.
+ * entrega: ele não é copiado, mas a falta é dita (R4-759-10). Mensagem comum que nunca teve texto não perde nada: marca
+ * interna, número e campo vazio não são texto (R4-759-11).
  */
 function perdeuTexto(payload: Linha): boolean {
-  return Boolean(payload.consultaId) || Boolean(separarConteudoMensagem(payload).conteudo);
+  const { conteudo = {} } = separarConteudoMensagem(payload);
+  return Boolean(payload.consultaId)
+    || Object.entries(conteudo).some(([chave, valor]) => !(CAMPOS_INTERNOS_MENSAGEM as readonly string[]).includes(chave) && temTexto(valor));
 }
+const temTexto = (valor: unknown): boolean => (typeof valor === 'string' ? Boolean(valor.trim())
+  : Boolean(valor) && typeof valor === 'object' && Object.values(valor as object).some(temTexto));
 
 /** Partes do aviso de consulta que se leem. O resto repete o texto no formato do canal, com o link da sala. */
 const PARTES_DO_AVISO = ['assunto', 'texto', 'nomePaciente', 'profissionalNome', 'dataConsulta', 'horaConsulta'];

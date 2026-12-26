@@ -249,6 +249,21 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
       expect(JSON.stringify(dados)).not.toContain('sala.exemplo');
     });
 
+    it.each<[string, Record<string, unknown>]>([
+      ['só marcas internas', { versaoAviso: 'v'.repeat(64), revisaoTemplate: 'r'.repeat(64) }],
+      ['campos vazios ou sem texto', { texto: '  ', assunto: null, parametros: [], tentativas: 3, ok: true }]
+    ])('mensagem antiga com %s não gera pendência (R4-759-11)', async (_caso, extra) => {
+      const p = await ficha(a);
+      await legada(p, { destino: 'x', evento: 'documento', ...extra });
+      expect((await exportar(como(a), p)).dados.pendencias).toEqual([]);
+    });
+
+    it('mensagem antiga com texto só dentro de uma lista gera pendência (R4-759-11)', async () => {
+      const p = await ficha(a);
+      await legada(p, { destino: 'x', parametros: [{ valor: 'Texto sintético' }] });
+      expect((await exportar(como(a), p)).dados.pendencias).toEqual([SEM_TEXTO]);
+    });
+
     it('mensagem que nunca teve texto nem é aviso de consulta não gera pendência (R4-759-10)', async () => {
       const p = await ficha(a);
       await mensagem(p, { destino: 'x', evento: 'documento' });
