@@ -10,13 +10,13 @@ function montar(entradas: Array<[nome: string, conteudo: Buffer, comprimir?: boo
   const juntar = (b: Buffer) => { partes.push(b); posicao += b.length; };
   for (const [nome, conteudo, comprimir] of entradas) {
     const n = Buffer.from(nome), metodo = comprimir ? 8 : 0, corpo = comprimir ? deflateRawSync(conteudo) : conteudo, inicio = posicao;
-    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(8, 6); local.writeUInt16LE(metodo, 8); local.writeUInt16LE(n.length, 26);
+    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 6); local.writeUInt16LE(metodo, 8); local.writeUInt16LE(n.length, 26);
     juntar(Buffer.concat([local, n]));
     dados.push(posicao);
     juntar(corpo);
     const depois = Buffer.alloc(16); depois.writeUInt32LE(0x08074b50, 0); depois.writeUInt32LE(crc32(conteudo), 4); depois.writeUInt32LE(corpo.length, 8); depois.writeUInt32LE(conteudo.length, 12);
     juntar(depois);
-    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(8, 8); c.writeUInt16LE(metodo, 10); c.writeUInt32LE(crc32(conteudo), 16);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(metodo, 10); c.writeUInt32LE(crc32(conteudo), 16);
     c.writeUInt32LE(corpo.length, 20); c.writeUInt32LE(conteudo.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(inicio, 42);
     indice.push(c, n);
   }
@@ -37,6 +37,40 @@ for (const [onde, posicao] of [
   ['no começo de um anexo', ficha.dados[0]], ['no meio de um anexo', ficha.dados[0] + 200_000], ['no PDF', ficha.dados[1] + 3], ['nos dados comprimidos', ficha.dados[2] + 5],
   ['no nome de um arquivo', ficha.dados[1] - 2], ['na marca de início de um arquivo', 0], ['no índice', ficha.inicioIndice + 17]
 ] as const) test(`byte trocado ${onde} é recusado`, async () => assert.equal(await conferir(trocar(ficha.bytes, posicao)), false));
+
+/** Saída real do `montarZip` do backend: guardado, comprimido e vazio. A suíte da exportação confere que ele ainda grava assim. */
+const DO_BACKEND = Buffer.from([
+  '504b030414000800000029569a5d00000000000000000000000005000000612e6a7067666f746f504b0708e53bdcea0400000004000000',
+  '504b030414000800080029569a5d00000000000000000000000006000000642e6a736f6eab564a54b232ac0500504b0708afac1b560900000007000000',
+  '504b030414000800000029569a5d0000000000000000000000000100000076504b0708000000000000000000000000',
+  '504b0102140014000000000029569a5de53bdcea0400000004000000050000000000000000000000000000000000612e6a7067',
+  '504b0102140014000000080029569a5dafac1b560900000007000000060000000000000000000000000037000000642e6a736f6e',
+  '504b0102140014000000000029569a5d00000000000000000000000001000000000000000000000000007400000076',
+  '504b0506000000000300030096000000a30000000000'
+].join(''), 'hex');
+
+// R4-760-05: nenhum campo fica sem conferência, nem o que só alguns programas de abrir ZIP olham.
+test('qualquer bit trocado no ZIP do backend é recusado', async () => {
+  assert.equal(await conferir(DO_BACKEND), true);
+  const aceitos: string[] = [];
+  for (let posicao = 0; posicao < DO_BACKEND.length; posicao += 1) {
+    for (let bit = 0; bit < 8; bit += 1) {
+      const copia = Buffer.from(DO_BACKEND);
+      copia[posicao] ^= 1 << bit;
+      if (await conferir(copia)) aceitos.push(`${posicao}:${bit}`);
+    }
+  }
+  // Sobra do último byte comprimido: o formato manda ignorar, e o conteúdo que sai é o mesmo.
+  const enchimento = DO_BACKEND.indexOf(Buffer.from('504b0708afac', 'hex')) - 1;
+  assert.deepEqual(aceitos, [2, 3, 4, 5, 6, 7].map((bit) => `${enchimento}:${bit}`));
+});
+
+test('ZIP marcado como protegido por senha nos dois lugares é recusado', async () => {
+  const copia = Buffer.from(DO_BACKEND);
+  copia[6] ^= 1;
+  copia[DO_BACKEND.indexOf(Buffer.from('504b0102', 'hex')) + 8] ^= 1;
+  assert.equal(await conferir(copia), false);
+});
 
 test('contagem do fim que não bate com o índice é recusada', async () => {
   const menos = Buffer.from(ficha.bytes); menos.writeUInt16LE(3, menos.length - 12);

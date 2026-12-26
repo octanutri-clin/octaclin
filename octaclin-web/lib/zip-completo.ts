@@ -1,7 +1,6 @@
-const FIM = 0x06054b50;
-const DIRETORIO = 0x02014b50;
-const LOCAL = 0x04034b50;
-const [TAMANHO_FIM, TAMANHO_DIRETORIO, TAMANHO_LOCAL] = [22, 46, 30];
+const [TAMANHO_FIM, TAMANHO_INDICE, TAMANHO_LOCAL, TAMANHO_DEPOIS] = [22, 46, 30, 16];
+/** O que o backend grava sempre igual em cada entrada do índice: marca, versões e nenhuma opção (senha, partes, extras). */
+const INDICE_FIXO = [0x50, 0x4b, 1, 2, 20, 0, 20, 0, 0, 0];
 
 const TABELA_CRC = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -27,35 +26,53 @@ async function conteudoConfere(guardado: Blob, metodo: number, crcEsperado: numb
   return lidos === tamanho && (crc ^ 0xffffffff) >>> 0 === crcEsperado;
 }
 
+const iguais = (a: Uint8Array, b: ArrayLike<number>) => a.length === b.length && a.every((byte, n) => byte === b[n]);
+
+/** Antes de cada arquivo: os mesmos dados do índice, com o aviso de que tamanho e CRC vêm depois (opção 8). */
+function antesDoArquivo(entrada: Uint8Array, nome: Uint8Array) {
+  const esperado = new Uint8Array(TAMANHO_LOCAL + nome.length);
+  esperado.set([0x50, 0x4b, 3, 4]);
+  esperado.set(entrada.subarray(6, 16), 4);
+  esperado[6] = 8;
+  esperado.set(entrada.subarray(28, 30), 26);
+  esperado.set(nome, TAMANHO_LOCAL);
+  return esperado;
+}
+
 /**
- * Resposta cortada ou estragada no caminho pode chegar como 200 e parecer inteira. Confere o registro do fim, o índice e o
- * conteúdo de cada arquivo pelo CRC que o backend gravou. ZIP comum, sem comentário: o backend não passa do limite dele.
+ * Resposta cortada ou estragada no caminho pode chegar como 200 e parecer inteira. O backend grava a estrutura sempre do
+ * mesmo jeito: cada byte dela é comparado com o que ele gravaria, e o conteúdo é conferido pelo CRC (R4-760-03 e 05).
+ * ZIP comum, sem comentário e só com nomes sem acento: o backend não passa do limite dele.
  */
 export async function zipCompleto(arquivo: Blob, sinal?: AbortSignal): Promise<boolean> {
   try {
     const inicioFim = arquivo.size - TAMANHO_FIM;
     if (inicioFim <= 0) return false;
-    const fim = visao(await lerBytes(arquivo.slice(inicioFim)));
+    const registroFim = await lerBytes(arquivo.slice(inicioFim));
+    const fim = visao(registroFim);
     const [arquivos, tamanho, inicio] = [fim.getUint16(10, true), fim.getUint32(12, true), fim.getUint32(16, true)];
-    if (fim.getUint32(0, true) !== FIM || !arquivos || inicio + tamanho !== inicioFim) return false;
+    if (!iguais(registroFim.subarray(0, 8), [0x50, 0x4b, 5, 6, 0, 0, 0, 0]) || fim.getUint16(20, true)) return false;
+    if (!arquivos || fim.getUint16(8, true) !== arquivos || inicio + tamanho !== inicioFim) return false;
     const indice = await lerBytes(arquivo.slice(inicio, inicioFim));
-    const campos = visao(indice);
     let posicao = 0;
+    let local = 0;
     for (let i = 0; i < arquivos; i += 1) {
-      if (sinal?.aborted || campos.getUint32(posicao, true) !== DIRETORIO) return false;
-      const metodo = campos.getUint16(posicao + 10, true);
-      const [crc, guardado, original] = [16, 20, 24].map((n) => campos.getUint32(posicao + n, true));
-      const [nome, extra, comentario] = [28, 30, 32].map((n) => campos.getUint16(posicao + n, true));
-      const local = campos.getUint32(posicao + 42, true);
-      const cabecalho = await lerBytes(arquivo.slice(local, local + TAMANHO_LOCAL + nome));
-      const doArquivo = visao(cabecalho);
-      const mesmoNome = cabecalho.subarray(TAMANHO_LOCAL).every((byte, n) => byte === indice[posicao + TAMANHO_DIRETORIO + n]);
-      if (doArquivo.getUint32(0, true) !== LOCAL || doArquivo.getUint16(8, true) !== metodo || doArquivo.getUint16(26, true) !== nome || !mesmoNome) return false;
-      const dados = local + TAMANHO_LOCAL + nome + doArquivo.getUint16(28, true);
-      if (dados + guardado > inicio || !(await conteudoConfere(arquivo.slice(dados, dados + guardado), metodo, crc, original, sinal))) return false;
-      posicao += TAMANHO_DIRETORIO + nome + extra + comentario;
+      if (sinal?.aborted) return false;
+      const entrada = indice.subarray(posicao, posicao + TAMANHO_INDICE);
+      const campos = visao(entrada);
+      const [crc, guardado, original] = [16, 20, 24].map((n) => campos.getUint32(n, true));
+      const fimNome = posicao + TAMANHO_INDICE + campos.getUint16(28, true);
+      const nome = indice.subarray(posicao + TAMANHO_INDICE, fimNome);
+      if (!iguais(entrada.subarray(0, 10), INDICE_FIXO) || entrada.subarray(30, 42).some(Boolean) || campos.getUint32(42, true) !== local) return false;
+      const dados = local + TAMANHO_LOCAL + nome.length;
+      const depois = dados + guardado;
+      if (!iguais(await lerBytes(arquivo.slice(local, dados)), antesDoArquivo(entrada, nome))) return false;
+      if (!iguais(await lerBytes(arquivo.slice(depois, depois + TAMANHO_DEPOIS)), [0x50, 0x4b, 7, 8, ...entrada.subarray(16, 28)])) return false;
+      if (!(await conteudoConfere(arquivo.slice(dados, depois), campos.getUint16(10, true), crc, original, sinal))) return false;
+      local = depois + TAMANHO_DEPOIS;
+      posicao = fimNome;
     }
-    return posicao === tamanho;
+    return posicao === tamanho && local === inicio;
   } catch {
     // Campo fora do lugar ou compressão inválida: também é arquivo estragado.
     return false;
