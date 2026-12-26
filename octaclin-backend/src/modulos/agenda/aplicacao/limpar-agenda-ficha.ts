@@ -65,10 +65,12 @@ export const PROVAS_DO_DIA: ReadonlyArray<{
   { origem: 'avaliacoes_restricoes_revisoes r', instantes: ['r.criado_em'] },
   { origem: 'reconfirmacoes_restricoes r', instantes: ['r.atestado_em'] },
   // Decisão que mantém todos os itens não cria revisão da restrição (R4-756-04). O início da análise não tem data própria:
-  // está entre o pedido e o último movimento. Pedido intocado não conta, porque é só do paciente.
+  // está entre o pedido e o último movimento. Pedido intocado, ou cancelado pelo paciente antes da análise (cada passo
+  // soma uma revisão: cancelado na 2 não passou por ela), é só do paciente e não conta (R4-756-06).
   {
     origem: 'solicitacoes_restricoes_pacientes r', instantes: ['r.decidido_em'],
-    periodos: [['r.criado_em', 'case when r.revisao > 1 then coalesce(r.decidido_em, r.atualizado_em) end']]
+    periodos: [['r.criado_em', `case when r.revisao > case r.estado when 'cancelada_pelo_paciente' then 2 else 1 end
+      then coalesce(r.decidido_em, r.atualizado_em) end`]]
   },
   { origem: 'gestacoes_pacientes r', instantes: ['r.compartilhada_em'], periodos: [['r.criado_em', 'r.atualizado_em']] },
   { origem: 'referencias_gestacao r', instantes: ['r.criado_em'] }

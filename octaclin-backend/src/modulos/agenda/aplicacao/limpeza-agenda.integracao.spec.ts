@@ -342,18 +342,23 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     }
   });
 
-  it('R4-756-05: pedido do paciente que ninguém analisou não segura a consulta', async () => {
+  it.each([
+    ['intocado', 'criada', 1, false], ['cancelado antes da análise', 'cancelada_pelo_paciente', 2, false],
+    ['em análise', 'em_analise', 2, true], ['cancelado depois de analisado', 'cancelada_pelo_paciente', 3, true]
+  ])('R4-756-05 e 06: pedido do paciente %s (%s, revisão %i) segura a consulta: %s', async (_caso, estado, revisao, segura) => {
     const p = await ficha(a);
-    await consulta(a, p, 'agendada', { inicio_em: new Date('2025-09-01T13:00:00Z'), fim_em: new Date('2025-09-01T14:00:00Z') });
+    const aberta = await consulta(a, p, 'agendada', { inicio_em: new Date('2025-09-01T13:00:00Z'), fim_em: new Date('2025-09-01T14:00:00Z') });
     const q = owner.createQueryRunner();
     await q.connect();
     try {
       await q.startTransaction();
       await q.query("set local session_replication_role = 'replica'");
       await q.query(`insert into solicitacoes_restricoes_pacientes(tenant_id,paciente_id,tipo,estado,revisao,conteudo_criptografado,autor_usuario_id,chave_criacao,criado_em,atualizado_em)
-        values($1,$2,'inclusao','criada',1,$3,$4,$5,$6,$6)`, [a.tenantId, p, Buffer.alloc(32, 1), a.usuarioId, randomUUID(), new Date('2025-09-01T18:00:00Z')]);
+        values($1,$2,'inclusao',$3,$4,$5,$6,$7,$8,$9)`, [
+        a.tenantId, p, estado, revisao, Buffer.alloc(32, 1), a.usuarioId, randomUUID(), new Date('2025-08-20T18:00:00Z'), new Date('2025-09-10T18:00:00Z')
+      ]);
       await limparAgendaDaFicha(q.manager, new CriptografiaDadosSensiveis(), a.tenantId, p, agora);
-      expect(await q.query('select id from agenda_consultas where paciente_id=$1', [p])).toEqual([]);
+      expect(await q.query('select id from agenda_consultas where paciente_id=$1', [p])).toEqual(segura ? [{ id: aberta }] : []);
     } finally {
       await q.rollbackTransaction();
       await q.release();
