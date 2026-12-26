@@ -31,7 +31,8 @@ Fonte: `octaclin-backend/src/modulos/pacientes/aplicacao/servico-pacientes.ts`, 
    - na própria ficha, troca o nome por um marcador fixo, esvazia `buscaHashes` e `perfilFiltrosHashes` e grava
      `NULL` em contato, nascimento, referência externa e retenção (CV-01);
    - grava um tombstone (`tombstones_exclusao_lgpd`).
-5. **Fora da ficha e das conversas do portal, nada mais é apagado nem pseudonimizado.** As demais famílias continuam
+5. **Atualização (D2 a D8):** os dados fora do prontuário marcados abaixo como "apaga" ou "limpa" saem na mesma
+   transação ([`food06-cv-03-d2-d8-limpeza.md`](food06-cv-03-d2-d8-limpeza.md)). As demais famílias continuam
    ligadas ao `paciente_id` da ficha `DELETED`. Hoje, o que impede o acesso a elas é o filtro de ciclo de vida das
    rotas (CV-02a e CV-02b), não a remoção do dado.
 6. A conta do portal (`usuarios`) não é desativada pela eliminação. Isso já é uma PR planejada ("eliminação desativa
@@ -61,51 +62,77 @@ recomendação jurídica.
 | `restricoes_pacientes`, `restricoes_pacientes_revisoes`, `avaliacoes_restricoes_pacientes`, `avaliacoes_restricoes_revisoes`, `solicitacoes_restricoes_pacientes`, `reconfirmacoes_restricoes` | mantém | Idem. Há matriz própria em `docs/governance/MATRIZ_TRATAMENTO_LGPD_RESTRICOES.md`: alinhar as duas |
 | `gestacoes_pacientes`, `referencias_gestacao`, `consentimentos_gestacao` | mantém | Idem, com dado sensível de gestação |
 | `consentimentos_evolucao_fotografica` | mantém | Prova do consentimento para as fotos clínicas. Segue a guarda das `evolucoes_fotograficas` (prontuário) ou tem prazo próprio? Incluída em 2026-12-17 pelo gate da D15 |
-| `pacientes_perfis` (perfil cadastral) | mantém | Cadastro ou prontuário? Sem guarda própria, é candidato natural a apagar junto com a ficha |
+| `pacientes_perfis` (perfil cadastral) | apaga (D2) | Cadastro ou prontuário? Sem guarda própria, é candidato natural a apagar junto com a ficha |
 | `respostas_checkin`, `envios_questionario`, `agendamentos_questionario` | mantém | Respostas de questionário clínico são prontuário? |
-| `prioridades_acompanhamento_paciente`, `prioridades_acompanhamento_historico`, `acompanhamento_tarefas` | mantém | Dado derivado e operacional: manter tem finalidade depois do `DELETED`? |
+| `prioridades_acompanhamento_paciente`, `prioridades_acompanhamento_historico`, `acompanhamento_tarefas` | apaga (D3) | Dado derivado e operacional: manter tem finalidade depois do `DELETED`? |
 
 ### 3. Agenda e financeiro
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
 | `agenda_consultas` (não concluídas), `agenda_recorrencias`, `agenda_solicitacoes`, `pacotes_sessao` | mantém | Valor, pagamento e pacote têm guarda fiscal ou contábil própria, independente do prontuário? Consultas futuras e eventos no Google são tratados na CV-04 |
+| `registros_financeiros` (sem `paciente_id`; migration 1096) | não é tocado: sobrevive à ficha | Nenhuma. 6 anos (decisão 11, em outra fatia) |
+
+**Decisões 7 a 10 (2026-12-24).** A agenda sai 12 meses depois do arquivamento da ficha, sem esperar a eliminação:
+canceladas, faltas, consultas em aberto já passadas, séries e pedidos de horário. Antes de apagar, data, valor, forma e
+situação vão para `registros_financeiros`, com um código no lugar do pagador. O registro guarda também o identificador
+do profissional, porque o relatório de recebimentos fecha por profissional: o contador confirma essa coluna junto. Rotina `ProcessadorLimpezaAgenda`,
+**desligada** até o contador confirmar o registro financeiro (decisão 10).
+
+O que a rotina mantém, mesmo vencido:
+
+- consulta concluída (segue o prontuário) e consulta futura;
+- consulta com qualquer registro clínico ligado a ela;
+- consulta em aberto paga, ou com registro clínico do paciente no mesmo dia: pode ter acontecido. Contam evolução, nota
+  de voz, documento, antropometria, exame, foto, conduta e plano (criação, revisão ou publicação), análise, restrição e
+  gestação, mesmo sem apontar para a consulta (R4-756-03). Contam também a decisão sobre pedido de restrição, a ativação
+  do plano, a leitura do diário ou do questionário pelo profissional e o anexo de exame ou documento (R4-756-04).
+  Registro editado depois de criado: o banco guarda só a última edição, então qualquer dia entre a criação e ela conta
+  (R4-756-05). Erra para o lado de manter: um rascunho editado por meses segura as consultas em aberto desses meses.
+  Também contam excluir, arquivar, descartar, cancelar ou enviar o registro no dia;
+- falta em pacote não cancelado: é a prova da sessão consumida;
+- consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). Sem vínculo gravado, a
+  consulta só sai se toda escrita no Google teve resposta desde a criação (`google_escritas_respondidas`, migration 1096)
+  ou se o Google confirmou a exclusão (R4-756-01). **Toda consulta criada antes da 1096 fica**, mesmo na clínica que
+  nunca usou o Google: não há como provar a ausência só pelo banco. Se o código voltar à versão anterior depois da 1096,
+  essa versão não atualiza a marca: antes de ligar a rotina, desmarcar as consultas alteradas no período da volta;
+- `pacotes_sessao`: saem com a ficha, em outra fatia.
 
 ### 4. Comunicações e notificações
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| `mensagens_notificacao` (e-mail, WhatsApp, notas internas; conteúdo cifrado) | mantém | A CV-02b lote 3 já tira da listagem. Apagar o conteúdo e manter só o rastro de entrega (destino mascarado, status) atende a prestação de contas? |
-| `notificacoes` (sino interno) | mantém | Decisão de 2026-12-17: fica sem nome e sem `pacienteId` na leitura. Apagar no `DELETED`? |
-| `envios_material_paciente` | mantém | Idem |
+| `mensagens_notificacao` (e-mail, WhatsApp, notas internas; conteúdo cifrado) | limpa: fica data, canal, status e destino mascarado (D6) | A CV-02b lote 3 já tira da listagem. Apagar o conteúdo e manter só o rastro de entrega (destino mascarado, status) atende a prestação de contas? |
+| `notificacoes` (sino interno) | apaga (D4) | Decisão de 2026-12-17: fica sem nome e sem `pacienteId` na leitura. Apagar no `DELETED`? |
+| `envios_material_paciente` | apaga (D4) | Idem |
 | `outbox_eventos` (payload JSON, sem `paciente_id` em coluna) | mantém; o processado sai após 30 dias (D9) e o que falhou, após 90 (exceto auditoria) | O payload pode conter o id e dados da ficha. Precisa de purga por idade ou por ficha? |
 
 ### 5. Receitas compartilhadas
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| `compartilhamentos_receita_nutricional` (snapshot cifrado), entregas, `preferencias_compartilhamento_receita`, `subscriptions_push_paciente` | mantém | A subscription push e a preferência só têm finalidade enquanto a conta existe: apagar no `DELETED`? E o snapshot da receita enviada? |
+| `compartilhamentos_receita_nutricional` (snapshot cifrado), entregas, `preferencias_compartilhamento_receita`, `subscriptions_push_paciente` | apaga (D4) | A subscription push e a preferência só têm finalidade enquanto a conta existe: apagar no `DELETED`? E o snapshot da receita enviada? |
 
 ### 6. Portal, acesso e representação
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| `convites_paciente_acesso`, `vinculos_representacao_paciente`, `acompanhantes` | vínculos revogados; linhas mantidas | Manter a linha revogada como trilha ou apagar? Os acompanhantes têm dado pessoal de terceiro |
+| `convites_paciente_acesso`, `vinculos_representacao_paciente`, `acompanhantes` | vínculos revogados, linha mantida; convite sem e-mail e com link morto; acompanhantes apagados (D8) | Manter a linha revogada como trilha ou apagar? Os acompanhantes têm dado pessoal de terceiro |
 | `usuarios` (conta do portal), sessões, refresh tokens | mantém, conta ativa | PR "eliminação desativa a conta" (planejada) |
 
 ### 7. Gamificação e comunidade
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| `paciente_badges`, `participacoes_desafio`, `consentimentos_conquistas`, `membros_circulo` | mantém | Sem finalidade depois do `DELETED`: candidatas a apagar? |
-| `posts_comunidade`, `comentarios_comunidade`, `curtidas_comunidade`, `denuncias_comunidade` | mantém | Conteúdo publicado por paciente e visível a terceiros: apagar, anonimizar o autor ou manter só as denúncias como trilha de moderação? Já existe um `processador-retencao-piloto` próprio da gamificação: alinhar |
+| `paciente_badges`, `participacoes_desafio`, `consentimentos_conquistas`, `membros_circulo` | apaga (D5) | Sem finalidade depois do `DELETED`: candidatas a apagar? |
+| `posts_comunidade`, `comentarios_comunidade`, `curtidas_comunidade`, `denuncias_comunidade` | apaga publicações e curtidas; denúncia fica sem texto (D7) | Conteúdo publicado por paciente e visível a terceiros: apagar, anonimizar o autor ou manter só as denúncias como trilha de moderação? Já existe um `processador-retencao-piloto` próprio da gamificação: alinhar |
 
 ### 8. Mobile, mídia e IA
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
 | `arquivos_midia` (coluna `chave_objeto`, binário no storage), `logs_diario_rapido`, `sincronizacoes_mobile` | mantém, inclusive o objeto no storage | O binário não é apagado. Mobile segue NO-GO, mas pode haver dado de piloto. Purga de storage é efeito externo (CV-04) |
-| `ai_sentiment_analysis`, `food_recognition_cache` | mantém | Dado derivado por IA a partir de conteúdo do paciente: apagar no `DELETED`? |
+| `ai_sentiment_analysis`, `food_recognition_cache` | apaga (D3) | Dado derivado por IA a partir de conteúdo do paciente: apagar no `DELETED`? |
 
 ### 9. Regras de automação e auditoria
 

@@ -3942,7 +3942,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
       expect(repositorioUsuario.findOne).toHaveBeenCalledWith({
         where: { id: 'usuario-paciente-1', tenantId: 'tenant-1', role: 'Patient' }, select: { id: true }, lock: { mode: 'for_no_key_update' }
       });
-      expect(repositorioPaciente.findOne).toHaveBeenNthCalledWith(2, { where, lock: { mode: 'pessimistic_write' } });
+      expect(repositorioPaciente.findOne).toHaveBeenNthCalledWith(2, { where, lock: { mode: 'for_no_key_update' } });
       expect(repositorioPaciente.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioUsuario.findOne.mock.invocationCallOrder[0]);
       expect(repositorioUsuario.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioPaciente.findOne.mock.invocationCallOrder[1]);
     });

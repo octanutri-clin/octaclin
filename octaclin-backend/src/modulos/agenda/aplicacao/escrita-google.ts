@@ -60,8 +60,10 @@ export const ERRO_EVENTO_GOOGLE_INCERTO = 'Evento do Google pode ter sido criado
 export const ERRO_EVENTO_GOOGLE_CANCELADO =
   'O evento desta consulta foi excluído no Google Agenda e não é recriado automaticamente. Se precisar dele, crie o evento direto no Google Agenda.';
 
+/** R4-756-01: escrita alocada com a anterior sem resposta gravada (servidor caiu, resultado superado) apaga a marca. */
 export const SQL_ALOCAR_SEQ_ESCRITA_GOOGLE = `WITH alocada AS (
-    UPDATE agenda_consultas SET google_escrita_seq = google_escrita_seq + 1
+    UPDATE agenda_consultas SET google_escrita_seq = google_escrita_seq + 1,
+      google_escritas_respondidas = google_escritas_respondidas AND google_escrita_seq = google_resumo_seq
     WHERE id = $1 AND tenant_id = $2
     RETURNING google_escrita_seq
   )

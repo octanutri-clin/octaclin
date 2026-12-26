@@ -108,8 +108,11 @@ export class ProcessadorNotificacoes extends WorkerHost {
         if (!reivindicacao) return;
       }
 
+      // CV-03 D6: a trava vale até o commit. No fluxo com reserva própria a reivindicação foi em outra transação, e
+      // o `save` abaixo devolveria ao banco o conteúdo eliminado nesse intervalo.
       const mensagem = await repositorioMensagens.findOne({
-        where: { id: mensagemId, tenantId }
+        where: { id: mensagemId, tenantId },
+        lock: { mode: 'pessimistic_write' }
       });
       if (!mensagem) throw new NotFoundException('Mensagem de notificacao nao encontrada.');
 

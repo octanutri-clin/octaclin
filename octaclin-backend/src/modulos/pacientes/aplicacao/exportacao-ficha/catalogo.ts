@@ -227,7 +227,7 @@ export const SECOES: Record<string, TabelaExportada> = {
     tabela: 'agenda_consultas', titulo: 'Consultas', ordem: 'inicio_em, id',
     pdf: 'inicio_em fim_em titulo status modalidade local profissional_id observacoes motivo_cancelamento_criptografado valor_centavos forma_pagamento status_pagamento pago_em',
     dados: 'id timezone pacote_id recorrencia_id criado_em atualizado_em',
-    fora: 'paciente_id link_teleconsulta referencia_externa google_calendar_id google_event_id google_event_html_link google_resumo google_resumo_seq google_escrita_seq '
+    fora: 'paciente_id link_teleconsulta referencia_externa google_calendar_id google_event_id google_event_html_link google_resumo google_resumo_seq google_escrita_seq google_escritas_respondidas '
       + 'notificacoes followup_politica_id followup_versao payload'
   },
   recorrencias: {

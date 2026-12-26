@@ -15,6 +15,7 @@ const PERMITIDOS: Record<string, string> = {
   'infraestrutura/banco-dados/opcoes-typeorm.ts': 'registro da entidade',
   'infraestrutura/banco-dados/rls-isolamento-tenant.integracao.spec.ts': 'inventário de RLS e prova P2d-3a',
   'modulos/pacientes/infraestrutura/vinculo-representacao-paciente.orm.ts': 'a entidade',
+  'modulos/agenda/aplicacao/limpeza-agenda.integracao.spec.ts': 'só o nome, na lista de tabelas que não provam atendimento (R4-756-04)',
   'modulos/pacientes/infraestrutura/guarda-acesso-vinculos.spec.ts': 'esta guarda',
   'modulos/pacientes/aplicacao/servico-vinculos-representacao.ts': 'único escritor: registro, revogação e cascatas, com autorização da equipe sob lock',
   'modulos/pacientes/aplicacao/servico-vinculos-representacao.spec.ts': 'teste unitário sintético',

@@ -1,8 +1,10 @@
 import { ControleAgendamentosQuestionario1720000001088 } from './migracoes/1720000001088-ControleAgendamentosQuestionario';
 import { AvisoLogicoMensagensNotificacao1720000001089 } from './migracoes/1720000001089-AvisoLogicoMensagensNotificacao';
 import { EstadoGoogleConsulta1720000001090 } from './migracoes/1720000001090-EstadoGoogleConsulta';
+import { LimparDadosFichaEliminada1720000001093 } from './migracoes/1720000001093-LimparDadosFichaEliminada';
 import { MotivoRevogacaoAcessoAlterado1720000001091 } from './migracoes/1720000001091-MotivoRevogacaoAcessoAlterado';
 import { DeduplicacaoDescarteWebhook1720000001092 } from './migracoes/1720000001092-DeduplicacaoDescarteWebhook';
+import { RegistrosFinanceiros1720000001096 } from './migracoes/1720000001096-RegistrosFinanceiros';
 import { IndicesConsultaRespostasQuestionario1720000001087 } from './migracoes/1720000001087-IndicesConsultaRespostasQuestionario';
 import { ConcessaoPermissaoUsuarioOrm } from '../../modulos/auth/infraestrutura/concessao-permissao-usuario.orm';
 import { ConcessoesPermissaoUsuario1720000001084 } from './migracoes/1720000001084-ConcessoesPermissaoUsuario';
@@ -137,6 +139,7 @@ import { PoliticaFollowupAgendaOrm } from '../../modulos/agenda/infraestrutura/p
 import { OcorrenciaFollowupAgendaOrm } from '../../modulos/agenda/infraestrutura/ocorrencia-followup-agenda.orm';
 import { ConversaPortalPacienteOrm, MensagemPortalPacienteOrm } from '../../modulos/pacientes/infraestrutura/conversa-portal-paciente.orm';
 import { PacoteSessaoOrm } from '../../modulos/agenda/infraestrutura/pacote-sessao.orm';
+import { RegistroFinanceiroOrm } from '../../modulos/agenda/infraestrutura/registro-financeiro.orm';
 import { AgendaBloqueioExternoOrm } from '../../modulos/agenda/infraestrutura/agenda-bloqueio-externo.orm';
 import { AgendaBloqueioManualOrm } from '../../modulos/agenda/infraestrutura/agenda-bloqueio-manual.orm';
 import { AgendaLinkPublicoOrm } from '../../modulos/agenda/infraestrutura/agenda-link-publico.orm';
@@ -359,6 +362,7 @@ export function criarOpcoesTypeOrm(): TypeOrmModuleOptions & DataSourceOptions {
       ConversaPortalPacienteOrm,
       MensagemPortalPacienteOrm,
       PacoteSessaoOrm,
+      RegistroFinanceiroOrm,
       ProfissionalGoogleConexaoOrm,
       GoogleCanalWatchOrm,
       AgendaBloqueioExternoOrm,
@@ -527,7 +531,9 @@ export function criarOpcoesTypeOrm(): TypeOrmModuleOptions & DataSourceOptions {
         AvisoLogicoMensagensNotificacao1720000001089,
         EstadoGoogleConsulta1720000001090,
         MotivoRevogacaoAcessoAlterado1720000001091,
-        DeduplicacaoDescarteWebhook1720000001092
+        DeduplicacaoDescarteWebhook1720000001092,
+        LimparDadosFichaEliminada1720000001093,
+        RegistrosFinanceiros1720000001096
       ],
     migrationsRun: executarMigracoesNoBoot(),
     synchronize: false,

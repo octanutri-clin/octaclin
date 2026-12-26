@@ -19,7 +19,8 @@ const profissionalLogado: UsuarioAutenticado = { ...colaborador, papel: 'Profess
 
 const criptografia = {
   criptografar: jest.fn((valor: string) => Buffer.from(valor, 'utf8')),
-  descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8'))
+  descriptografar: jest.fn((valor: Buffer) => valor.toString('utf8')),
+  gerarCodigoPagador: jest.fn((tenantId: string, pacienteId: string) => `codigo:${tenantId}:${pacienteId}`)
 };
 
 function consulta(sobrescrever: Partial<AgendaConsultaOrm> = {}): AgendaConsultaOrm {
@@ -63,6 +64,20 @@ function montarServico(opcoes: {
   let numeroBuscaPacotes = 0;
 
   const gerenciador = {
+    // Leituras agregadas do relatorio: uma linha por consulta e um grupo valido de um elemento.
+    query: jest.fn(async (sql: string, [, , , profissionalId, pacienteId]: unknown[]) => {
+      if (sql.includes('from agenda_consultas')) {
+        filtroConsultas = { profissionalId, pacienteId };
+        const origem = numeroBuscaConsultas++ === 0 ? opcoes.consultas : opcoes.consultasPeriodoAnterior;
+        return (origem ?? []).map((linha) => ({
+          profissionalId: linha.profissionalId, status: linha.status, statusPagamento: linha.statusPagamento,
+          quantidade: 1, valorCentavos: String(linha.valorCentavos)
+        }));
+      }
+      filtroPacotes = { profissionalId, pacienteId };
+      const origem = numeroBuscaPacotes++ === 0 ? opcoes.pacotes : opcoes.pacotesPeriodoAnterior;
+      return (origem ?? []).map((linha) => ({ statusPagamento: linha.statusPagamento, valorCentavos: String(linha.valorTotalCentavos) }));
+    }),
     getRepository: jest.fn((entidade: unknown) => {
       if (entidade === AgendaConsultaOrm) {
         return {
@@ -70,14 +85,7 @@ function montarServico(opcoes: {
             buscasConsulta(criterios);
             return opcoes.consulta === undefined ? consulta() : opcoes.consulta;
           }),
-          find: jest.fn(async (parametros: { where: Record<string, unknown> }) => {
-            filtroConsultas = parametros.where;
-            const resultado = numeroBuscaConsultas === 0
-              ? (opcoes.consultas ?? [])
-              : (opcoes.consultasPeriodoAnterior ?? []);
-            numeroBuscaConsultas += 1;
-            return resultado;
-          }),
+          find: jest.fn(async () => opcoes.consultas ?? []),
           save: salvarConsulta
         };
       }
@@ -87,14 +95,7 @@ function montarServico(opcoes: {
             buscasPacote(criterios);
             return opcoes.pacote ?? null;
           }),
-          find: jest.fn(async (parametros: { where: Record<string, unknown> }) => {
-            filtroPacotes = parametros.where;
-            const resultado = numeroBuscaPacotes === 0
-              ? (opcoes.pacotes ?? [])
-              : (opcoes.pacotesPeriodoAnterior ?? []);
-            numeroBuscaPacotes += 1;
-            return resultado;
-          }),
+          find: jest.fn(async () => opcoes.pacotes ?? []),
           create: jest.fn((dados: Record<string, unknown>) => dados),
           save: salvarPacote
         };
@@ -147,6 +148,7 @@ function montarServico(opcoes: {
       criptografia as never,
       servicoAgenda as never
     ),
+    executorTenant,
     salvarConsulta,
     salvarPacote,
     buscasPaciente,
@@ -323,6 +325,12 @@ describe('ServicoFinanceiroAgenda', () => {
   });
 
   describe('recebimentos do periodo', () => {
+    it('lê consultas e registros financeiros na mesma foto do banco', async () => {
+      const { servico, executorTenant } = montarServico();
+      await servico.resumoRecebimentos('tenant-1', { inicioEm: '2026-08-01T00:00:00Z', fimEm: '2026-08-31T00:00:00Z' }, colaborador);
+      expect(executorTenant.executar).toHaveBeenCalledWith('tenant-1', expect.any(Function), 'REPEATABLE READ');
+    });
+
     it('deve fechar o periodo com recebido, pendente e quebra por profissional', async () => {
       const { servico } = montarServico({
         consultas: [
