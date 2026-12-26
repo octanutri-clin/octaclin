@@ -1,5 +1,6 @@
 import { EntityManager } from 'typeorm';
 import { CriptografiaDadosSensiveis } from '../../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
+import { separarConteudoMensagem } from '../../../comunicacoes/dominio/conteudo-mensagem';
 import { CAMPOS_INTERNOS_MENSAGEM } from '../../../comunicacoes/dominio/revisao-mensagem';
 import { decifrarRegistroAnalise } from '../../../planos-alimentares/aplicacao/envelope-registro-analise';
 import { CampoCifrado, CAMPOS_CIFRADOS, decifrarCampo } from '../../../planos-alimentares/infraestrutura/codec-conteudo-restricao';
@@ -46,14 +47,28 @@ function limpar(valor: unknown): unknown {
   return Object.fromEntries(Object.entries(valor).filter(([k]) => !k.startsWith('_') && k !== 'schemaVersao').map(([k, v]) => [k, limpar(v)]));
 }
 
-const AVISO_SEM_TEXTO = 'O texto de um aviso de consulta não foi incluído, porque não deu para separá-lo do link de acesso. Ficam a data, a categoria e a situação.';
+const AVISO_COM_LINK = 'O texto de um aviso de consulta não foi incluído, porque não deu para separá-lo do link de acesso. Ficam a data, a categoria e a situação.';
+const MENSAGEM_SEM_TEXTO = 'Uma mensagem enviada pela clínica ficou sem o texto, porque ele não está guardado de um jeito que esta cópia consiga ler. Ficam a data, a categoria e a situação.';
+
+/** O que não pôde sair, com a frase que vai para as pendências. */
+class SemConteudo {
+  constructor(readonly motivo: string) {}
+}
+
+/**
+ * Mensagem sem a coluna cifrada. Antes da migration 1018, o texto ficava em claro no `payload`, junto com dados de
+ * entrega: ele não é copiado, mas a falta é dita (R4-759-10). Mensagem comum que nunca teve texto não perde nada.
+ */
+function perdeuTexto(payload: Linha): boolean {
+  return Boolean(payload.consultaId) || Boolean(separarConteudoMensagem(payload).conteudo);
+}
 
 /** Partes do aviso de consulta que se leem. O resto repete o texto no formato do canal, com o link da sala. */
 const PARTES_DO_AVISO = ['assunto', 'texto', 'nomePaciente', 'profissionalNome', 'dataConsulta', 'horaConsulta'];
 
 /**
- * O link da sala não sai em lugar nenhum da exportação, e o aviso o repete no texto (R4-759-05). `undefined`: ainda há
- * algum link, ou nada do aviso se lê. Ele sai só com a data, a categoria e a situação, e entra nas pendências (R4-759-09).
+ * O link da sala não sai em lugar nenhum da exportação, e o aviso o repete no texto (R4-759-05). Se ainda
+ * sobra algum link, ou nada do aviso se lê, ele sai só com a data, a categoria e a situação, e entra nas pendências (R4-759-09).
  */
 function projetarMensagem(conteudo: Linha, metadados: Linha): unknown {
   const link = conteudo.linkTeleconsulta;
@@ -64,7 +79,8 @@ function projetarMensagem(conteudo: Linha, metadados: Linha): unknown {
     const valor = conteudo[parte] as string;
     return [parte, typeof link === 'string' && link ? valor.replaceAll(link, '[link da sala]') : valor];
   }));
-  return !Object.keys(aviso).length || /https?:/i.test(JSON.stringify(aviso)) ? undefined : aviso;
+  if (!Object.keys(aviso).length) return new SemConteudo(MENSAGEM_SEM_TEXTO);
+  return /https?:/i.test(JSON.stringify(aviso)) ? new SemConteudo(AVISO_COM_LINK) : aviso;
 }
 
 function interpretar(texto: string, formato: Formato | undefined, linha: Linha): unknown {
@@ -113,18 +129,22 @@ export async function coletarFicha(
 
   const ler = (secao: TabelaExportada, coluna: string, linha: Linha): unknown => {
     const valor = linha[coluna];
-    if (valor === null || valor === undefined) return undefined;
+    const campo = `${secao.tabela}.${coluna}`;
+    if (valor === null || valor === undefined) {
+      if (FORMATOS[campo] === 'mensagem' && perdeuTexto((linha.payload as Linha | null) ?? {})) pendencias.push(MENSAGEM_SEM_TEXTO);
+      return undefined;
+    }
     if (ehPessoa(coluna)) return nomes.get(valor as string) ?? 'Equipe da clínica';
     if (!Buffer.isBuffer(valor)) return valor;
     try {
-      const campo = `${secao.tabela}.${coluna}`;
       if (FORMATOS[campo] === 'analise') return lerAnalise(criptografia, linha, valor);
       if (campo in CAMPOS_CIFRADOS) {
         return limpar(decifrarCampo(criptografia, campo as CampoCifrado, valor, { tenantId, pacienteId, ...registroCifrado(secao.tabela, coluna, linha) }));
       }
       const lido = interpretar(criptografia.descriptografar(valor), FORMATOS[campo], linha);
-      if (lido === undefined) pendencias.push(AVISO_SEM_TEXTO);
-      return lido;
+      if (!(lido instanceof SemConteudo)) return lido;
+      pendencias.push(lido.motivo);
+      return undefined;
     } catch {
       pendencias.push(`Não foi possível ler um campo (${chaveDe(coluna).replace(/_/g, ' ')}) em "${secao.titulo}".`);
       return ILEGIVEL;

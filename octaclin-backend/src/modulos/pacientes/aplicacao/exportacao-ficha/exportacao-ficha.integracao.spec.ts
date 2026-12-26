@@ -221,21 +221,38 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
       expect(linhas[0].conteudo).toBeUndefined();
     });
 
+    const COM_LINK = 'O texto de um aviso de consulta não foi incluído, porque não deu para separá-lo do link de acesso. Ficam a data, a categoria e a situação.';
+    const SEM_TEXTO = 'Uma mensagem enviada pela clínica ficou sem o texto, porque ele não está guardado de um jeito que esta cópia consiga ler. Ficam a data, a categoria e a situação.';
+    /** Gravada antes da cifra: tudo na coluna `payload`, em claro (migration 1018). */
+    const legada = (p: string, payload: Record<string, unknown>) => inserir('mensagens_notificacao', {
+      tenant_id: a.tenantId, paciente_id: p, status: 'enviado', categoria: 'administrativo', payload: JSON.stringify(payload), conteudo_criptografado: null
+    });
     it.each([
-      ['link que não dá para separar', { consultaId: consulta.id, texto: `Entre por ${SALA}` }],
-      ['nenhuma parte legível', { consultaId: consulta.id, parametros: ['Conteúdo sintético'] }]
-    ])('aviso sem conteúdo por %s é avisado no LEIA-ME, no PDF e nos dados, sem dizer qual (R4-759-09)', async (_caso, conteudo) => {
+      ['link que não dá para separar', COM_LINK, mensagem, { consultaId: consulta.id, texto: `Entre por ${SALA}` }],
+      ['nenhuma parte legível', SEM_TEXTO, mensagem, { consultaId: consulta.id, parametros: ['Conteúdo sintético'] }],
+      ['ser anterior à cifra', SEM_TEXTO, legada, { consultaId: consulta.id, texto: `Texto sintético em ${SALA}` }],
+      ['nunca ter tido texto', SEM_TEXTO, mensagem, { consultaId: consulta.id, evento: 'agendamento' }],
+      ['ser anterior à cifra, sem ser aviso de consulta', SEM_TEXTO, legada, { destino: 'x', texto: 'Texto sintético' }]
+    ])('mensagem sem conteúdo por %s é avisada no LEIA-ME, no PDF e nos dados, sem dizer qual (R4-759-09 e 10)', async (_caso, aviso, gravar, conteudo) => {
       const p = await ficha(a), pdf = jest.spyOn(montagem, 'montarPdf');
-      const id = await mensagem(p, conteudo);
+      const id = await gravar(p, conteudo);
       const { arquivos, dados } = await exportar(como(a), p);
-      const aviso = 'O texto de um aviso de consulta não foi incluído, porque não deu para separá-lo do link de acesso. Ficam a data, a categoria e a situação.';
       const leiaMe = Buffer.from(arquivos['LEIA-ME.txt']).toString('utf8');
       expect(dados.pendencias).toEqual([aviso]);
       expect((pdf.mock.lastCall?.[0] as leitura.FichaColetada).pendencias).toEqual([aviso]);
       pdf.mockRestore();
+      expect(dados.secoes.mensagens).toEqual([expect.objectContaining({ status: 'enviado', categoria: 'administrativo' })]);
+      expect(dados.secoes.mensagens[0].conteudo).toBeUndefined();
       expect(leiaMe).toContain(`- ${aviso}`);
       expect(leiaMe).not.toContain('Nada ficou de fora');
       expect(leiaMe + JSON.stringify(dados.pendencias)).not.toMatch(new RegExp(`sala\\.exemplo|sintético|${id}|${consulta.id}`));
+      expect(JSON.stringify(dados)).not.toContain('sala.exemplo');
+    });
+
+    it('mensagem que nunca teve texto nem é aviso de consulta não gera pendência (R4-759-10)', async () => {
+      const p = await ficha(a);
+      await mensagem(p, { destino: 'x', evento: 'documento' });
+      expect((await exportar(como(a), p)).dados.pendencias).toEqual([]);
     });
 
     it('aviso que sai com o texto não gera pendência (R4-759-09)', async () => {
