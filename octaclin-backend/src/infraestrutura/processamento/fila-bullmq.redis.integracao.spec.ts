@@ -3,6 +3,7 @@ import { Job, Queue, QueueEvents, Worker } from 'bullmq';
 import { criarConexaoRedis } from '../../modulos/comunicacoes/aplicacao/configuracao-redis';
 import { OPCOES_WORKER_BULLMQ } from './opcoes-worker-bullmq';
 import { ProcessadorLimpezaFilas } from './processador-limpeza-filas';
+import { ServicoRolloutOperacional } from '../../modulos/operacoes/aplicacao/servico-rollout-operacional';
 
 /**
  * Prova da fila BullMQ e do state OAuth contra um Redis real.
@@ -185,38 +186,87 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
     TIMEOUT_MS
   );
 
-  it(
-    'a limpeza remove concluida em 24 horas e falha em 7 dias, mesmo com a fila parada',
-    async () => {
-      const HORA = 60 * 60 * 1000;
-      const { fila, eventos } = novaFila('limpeza');
-      await eventos.waitUntilReady();
-      const worker = novoWorker('limpeza', async (job) => { if (job.data.falha) throw new Error('falha sintetica'); });
-      const encerrar = async (id: string, falha: boolean, horas: number) => {
-        const job = await fila.add('sintetico', { falha }, { jobId: id, attempts: 1 });
-        await job.waitUntilFinished(eventos, TIMEOUT_MS).catch(() => undefined);
-        // A data de encerramento e o score do conjunto: envelhece so o registro, sem mexer no relogio.
-        await redis.zadd(`${prefixo}:limpeza:${falha ? 'failed' : 'completed'}`, Date.now() - horas * HORA, id);
+  describe('limpeza de hora em hora', () => {
+    const HORA = 60 * 60 * 1000;
+    const contexto = { contexto: { observacao: 'texto-sintetico' } };
+    const limpar = (fila: Queue) =>
+      new ProcessadorLimpezaFilas(fila, novaFila('limpeza-b').fila, novaFila('limpeza-c').fila).limpar();
+    const falharamNoPainel = async (fila: Queue) => {
+      const vazia = novaFila('limpeza-d').fila;
+      const rollout = new ServicoRolloutOperacional(
+        { obterSnapshot: () => ({ http: { taxaErro5xx: 0, duracaoP95Ms: 0 } }) } as never,
+        { verificarDetalhado: async () => ({ status: 'ok', checks: {} }) } as never,
+        { listar: async () => ({ configuracaoValida: true, flags: [] }) } as never, fila, vazia, vazia
+      );
+      const { filas, status } = await rollout.obter('tenant-sintetico');
+      return [filas[0].falharam, status];
+    };
+
+    it(
+      'tarefa encerrada sai em 24 horas, com ou sem falha, mesmo com a fila parada',
+      async () => {
+        const { fila, eventos } = novaFila('limpeza');
+        await eventos.waitUntilReady();
+        const worker = novoWorker('limpeza', async (job) => { if (job.data.falha) throw new Error('falha sintetica'); });
+        const encerrar = async (id: string, falha: boolean, horas: number) => {
+          const job = await fila.add('sintetico', { falha, ...contexto }, { jobId: id, attempts: 1 });
+          await job.waitUntilFinished(eventos, TIMEOUT_MS).catch(() => undefined);
+          // A data de encerramento e o score do conjunto: envelhece so o registro, sem mexer no relogio.
+          await redis.zadd(`${prefixo}:limpeza:${falha ? 'failed' : 'completed'}`, Date.now() - horas * HORA, id);
+        };
+        await encerrar('concluida-recente', false, 22);
+        await encerrar('concluida-vencida', false, 23.5);
+        await encerrar('falha-recente', true, 22);
+        await encerrar('falha-vencida', true, 23.5);
+        await encerrar('falha-antiga', true, 48);
+        await worker.close();
+        await fila.add('sintetico', {}, { jobId: 'esperando' });
+        await fila.add('sintetico', {}, { jobId: 'atrasada', delay: 60 * 24 * HORA });
+        await redis.hset(`${prefixo}:limpeza:esperando`, 'timestamp', Date.now() - 30 * 24 * HORA);
+
+        await expect(limpar(fila)).resolves.toEqual({ removidas: 3, filasComErro: 0 });
+
+        const sobraram = await Promise.all(['concluida-recente', 'concluida-vencida', 'falha-recente', 'falha-vencida', 'falha-antiga', 'esperando', 'atrasada']
+          .map(async (id) => ((await fila.getJob(id)) ? id : null)));
+        expect(sobraram.filter(Boolean)).toEqual(['concluida-recente', 'falha-recente', 'esperando', 'atrasada']);
+        // R4-763-01: o painel continua contando as três falhas, sem o conteúdo das duas que saíram.
+        expect(await falharamNoPainel(fila)).toEqual([3, 'atencao']);
+        const chaves = await redis.keys(`${prefixo}:limpeza:falhas-removidas:*`);
+        expect(chaves).toHaveLength(1);
+        expect(await redis.get(chaves[0])).toBe('2');
+        expect(await redis.ttl(chaves[0])).toBeGreaterThan(6 * 24 * 3600);
+        expect(await redis.ttl(chaves[0])).toBeLessThanOrEqual(7 * 24 * 3600);
+      },
+      TIMEOUT_MS
+    );
+
+    it('R4-763-01: a falha removida sai da contagem do painel em 7 dias', async () => {
+      const { fila } = novaFila('limpeza');
+      const contagemDe = async (diasAtras: number) => {
+        const dia = new Date(Date.now() - diasAtras * 24 * HORA).toISOString().slice(0, 10);
+        await redis.set(`${prefixo}:limpeza:falhas-removidas:${dia}`, 5);
+        const [falharam] = await falharamNoPainel(fila);
+        await redis.del(`${prefixo}:limpeza:falhas-removidas:${dia}`);
+        return falharam;
       };
-      await encerrar('concluida-recente', false, 22);
-      await encerrar('concluida-vencida', false, 23.5);
-      await encerrar('falha-de-ontem', true, 30);
-      await encerrar('falha-recente', true, 6.9 * 24);
-      await encerrar('falha-vencida', true, 7.1 * 24);
-      await worker.close();
-      await fila.add('sintetico', {}, { jobId: 'esperando' });
-      await fila.add('sintetico', {}, { jobId: 'atrasada', delay: 60 * 24 * HORA });
-      await redis.hset(`${prefixo}:limpeza:esperando`, 'timestamp', Date.now() - 30 * 24 * HORA);
+      expect([await contagemDe(0), await contagemDe(5), await contagemDe(6)]).toEqual([5, 5, 0]);
+    });
 
-      await expect(new ProcessadorLimpezaFilas(fila, novaFila('limpeza-b').fila, novaFila('limpeza-c').fila).limpar())
-        .resolves.toEqual({ removidas: 2, filasComErro: 0 });
+    it('R4-763-02: evento antigo sai por idade e a rotina sozinha não faz a lista crescer', async () => {
+      const { fila } = novaFila('limpeza');
+      const eventos = `${prefixo}:limpeza:events`;
+      const id = (horas: number) => `${Date.now() - horas * HORA}-0`;
+      await redis.xadd(eventos, id(35 * 24), 'event', 'failed', 'jobId', 'antiga', 'failedReason', 'motivo-antigo');
+      await redis.xadd(eventos, id(23.5), 'event', 'cleaned', 'count', '0');
+      await redis.xadd(eventos, id(22), 'event', 'failed', 'jobId', 'recente', 'failedReason', 'motivo-recente');
 
-      const sobraram = await Promise.all(['concluida-recente', 'concluida-vencida', 'falha-de-ontem', 'falha-recente', 'falha-vencida', 'esperando', 'atrasada']
-        .map(async (id) => ((await fila.getJob(id)) ? id : null)));
-      expect(sobraram.filter(Boolean)).toEqual(['concluida-recente', 'falha-de-ontem', 'falha-recente', 'esperando', 'atrasada']);
-    },
-    TIMEOUT_MS
-  );
+      await limpar(fila);
+      const primeira = JSON.stringify(await redis.xrange(eventos, '-', '+'));
+      expect(primeira).toContain('motivo-recente');
+      expect(primeira).not.toContain('motivo-antigo');
+      expect(await redis.xlen(eventos)).toBe(3);
+    });
+  });
 
   it('conecta em RESP2, como fixado na fabrica', async () => {
     expect(await redis.client('INFO')).toMatch(/\bresp=2\b/);

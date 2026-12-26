@@ -150,10 +150,9 @@ descreverRedisReal('Publicação de notificação com BullMQ e Redis real', () =
   it('falha removida pela limpeza das filas volta como tarefa nova: o worker exige autorização no banco para reenviar', async () => {
     const jobId = await jobRetidoEmFalha('mensagem-vencida');
     const redis = new Redis({ ...conexao });
-    await redis.zadd(`${prefix}:${nomeFila}:failed`, Date.now() - 8 * 24 * 60 * 60 * 1000, jobId);
+    await redis.zadd(`${prefix}:${nomeFila}:failed`, Date.now() - 24 * 60 * 60 * 1000, jobId);
     await redis.quit();
-    const vazia = { clean: async () => [] } as unknown as Queue;
-    await expect(new ProcessadorLimpezaFilas(fila, vazia, vazia).limpar()).resolves.toEqual({ removidas: 1, filasComErro: 0 });
+    await expect(new ProcessadorLimpezaFilas(fila, fila, fila).limpar()).resolves.toEqual({ removidas: 1, filasComErro: 0 });
     expect(await estadoDe(jobId)).toBe('unknown');
 
     await servicoCom(fila).publicarEventoNotificacao('tenant-sintetico', 'mensagem-vencida');

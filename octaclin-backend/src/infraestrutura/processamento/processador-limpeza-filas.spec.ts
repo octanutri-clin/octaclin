@@ -8,13 +8,14 @@ describe('ProcessadorLimpezaFilas', () => {
   const erros: jest.SpyInstance = jest.spyOn(Logger.prototype, 'error').mockImplementation();
   const registros: jest.SpyInstance = jest.spyOn(Logger.prototype, 'log').mockImplementation();
   const ids = (total: number) => Array.from({ length: total }, (_, i) => String(i));
+  const REDIS = { toKey: (tipo: string) => tipo, getBackend: () => ({ client: Promise.resolve({ defineCommand: () => undefined, runCommand: async () => 0 }) }) };
   const novaFila = (...respostas: Array<string[] | Error>) => {
     const clean = jest.fn(async () => {
       const resposta = respostas.shift() ?? [];
       if (resposta instanceof Error) throw resposta;
       return resposta;
     });
-    return { clean } as unknown as Queue & { clean: jest.Mock };
+    return { clean, ...REDIS } as unknown as Queue & { clean: jest.Mock };
   };
 
   beforeEach(() => { jest.clearAllMocks(); process.env = { ...ambienteOriginal, REDIS_URL: 'redis://127.0.0.1:6379' }; });
@@ -40,7 +41,7 @@ describe('ProcessadorLimpezaFilas', () => {
 
   it('não acumula rodadas quando o Redis não responde, e volta a limpar depois', async () => {
     let responder: (valor: string[]) => void = () => undefined;
-    const presa = { clean: jest.fn(() => new Promise<string[]>((resolver) => { responder = resolver; })) };
+    const presa = { clean: jest.fn(() => new Promise<string[]>((resolver) => { responder = resolver; })), ...REDIS };
     const processador = new ProcessadorLimpezaFilas(presa as unknown as Queue, novaFila(), novaFila());
     const primeira = processador.executarRodada();
     await processador.executarRodada();

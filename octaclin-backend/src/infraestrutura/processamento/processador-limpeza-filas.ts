@@ -8,12 +8,30 @@ import { redisConfigurado } from '../../modulos/comunicacoes/aplicacao/configura
 import { FILA_NOTIFICACOES } from '../../modulos/comunicacoes/aplicacao/servico-comunicacoes';
 
 const HORA_MS = 60 * 60 * 1000;
-/**
- * Política de retenção v1, §4: cache até 24 horas e registro de erro até 30 dias. A rodada é de hora em hora, então 23
- * horas aqui dão no máximo 24 na prática. A falha fica 7 dias: é o que o painel de Operações conta por fila.
- */
-const PRAZOS = [['completed', 23 * HORA_MS], ['failed', 7 * 24 * HORA_MS]] as const;
+const DIA_MS = 24 * HORA_MS;
+/** Política de retenção v1, §4: cache até 24 horas. A rodada é de hora em hora, então 23 aqui dão no máximo 24. */
+const PRAZO_MS = 23 * HORA_MS;
 const LOTE = 1000;
+/** Falha de até 7 dias no painel de Operações: até 1 dia como tarefa e mais 6 só como número. */
+const DIAS_CONTAGEM = 6;
+
+/**
+ * Soma as falhas removidas no número do dia e corta os eventos antigos. Em Lua porque o cliente do BullMQ só expõe o corte
+ * por quantidade, e para o número nunca ficar sem prazo. KEYS: eventos, número do dia. ARGV: falhas, prazo (s), corte (ms).
+ */
+const FECHAR_RODADA = `
+redis.call('INCRBY', KEYS[2], ARGV[1])
+redis.call('EXPIRE', KEYS[2], ARGV[2])
+return redis.call('XTRIM', KEYS[1], 'MINID', ARGV[3])`;
+
+const chaveDoDia = (fila: Queue, quando: number) => fila.toKey(`falhas-removidas:${new Date(quando).toISOString().slice(0, 10)}`);
+
+/** R4-763-01: quantas falhas já saíram da fila nos últimos dias. Só o número: o conteúdo da tarefa não fica. */
+export async function contarFalhasRemovidas(fila: Queue): Promise<number> {
+  const redis = await fila.getBackend().client;
+  const dias = await Promise.all(Array.from({ length: DIAS_CONTAGEM }, (_, dia) => redis.get(chaveDoDia(fila, Date.now() - dia * DIA_MS))));
+  return dias.reduce((total, valor) => total + Number(valor ?? 0), 0);
+}
 
 /** Só contadores: nada identifica clínica, ficha ou tarefa. */
 export interface ResultadoLimpezaFilas {
@@ -56,13 +74,22 @@ export class ProcessadorLimpezaFilas {
     const resultado: ResultadoLimpezaFilas = { removidas: 0, filasComErro: 0 };
     for (const fila of [this.filaNotificacoes, this.filaGoogle, this.filaAutomacoes]) {
       try {
-        for (const [estado, prazo] of PRAZOS) {
+        let falhas = 0;
+        for (const estado of ['completed', 'failed'] as const) {
           let removidas: number;
           do {
-            removidas = (await fila.clean(prazo, LOTE, estado)).length;
+            removidas = (await fila.clean(PRAZO_MS, LOTE, estado)).length;
             resultado.removidas += removidas;
+            if (estado === 'failed') falhas += removidas;
           } while (removidas === LOTE);
         }
+        // R4-763-02: os eventos guardam o identificador e o motivo da falha, e o próprio `clean` acrescenta um por chamada.
+        // O BullMQ só corta por quantidade. O id do evento começa pela hora em que ele foi gravado.
+        const redis = await fila.getBackend().client;
+        redis.defineCommand('fecharRodadaLimpeza', { numberOfKeys: 2, lua: FECHAR_RODADA });
+        await redis.runCommand('fecharRodadaLimpeza', [
+          fila.toKey('events'), chaveDoDia(fila, Date.now()), falhas, (DIAS_CONTAGEM + 1) * 24 * 60 * 60, Date.now() - PRAZO_MS
+        ]);
       } catch {
         resultado.filasComErro += 1;
       }

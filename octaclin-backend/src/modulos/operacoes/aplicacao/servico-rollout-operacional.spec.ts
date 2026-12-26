@@ -30,7 +30,9 @@ describe('ServicoRolloutOperacional', () => {
     };
     const fila = {
       getJobCounts: jest.fn(async () => ({ waiting: 2, active: 1, delayed: 0, failed: opcoes.falhasFila ?? 0 })),
-      isPaused: jest.fn(async () => false)
+      isPaused: jest.fn(async () => false),
+      toKey: (tipo: string) => tipo,
+      getBackend: () => ({ client: Promise.resolve({ get: async () => null }) })
     };
     return new ServicoRolloutOperacional(
       telemetria as never,
