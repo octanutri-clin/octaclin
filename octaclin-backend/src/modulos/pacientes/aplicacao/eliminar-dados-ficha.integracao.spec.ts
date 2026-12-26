@@ -17,7 +17,10 @@ import { PacienteOrm } from '../infraestrutura/paciente.orm';
 import { ServicoCirculosPiloto } from '../../gamificacao/aplicacao/servico-circulos-piloto';
 import { ServicoGamificacao } from '../../gamificacao/aplicacao/servico-gamificacao';
 import { ServicoRetencaoPiloto } from '../../gamificacao/aplicacao/servico-retencao-piloto';
+import { ContextoRascunhos318 } from '../../ia/aplicacao/contexto-rascunhos318';
 import { ServicoIa } from '../../ia/aplicacao/servico-ia';
+import { ServicoRascunhosClinicosIa } from '../../ia/aplicacao/servico-rascunhos-clinicos';
+import { ConteudoRascunhos318, contextoSessao318 } from '../../ia/dominio/rascunhos-clinicos';
 import { ServicoMateriais } from '../../materiais/aplicacao/servico-materiais';
 import { ServicoOperacoes } from '../../operacoes/aplicacao/servico-operacoes';
 import { eliminarDadosForaDoProntuario } from './eliminar-dados-ficha';
@@ -127,6 +130,10 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       await owner.query(`insert into acompanhamento_tarefas(tenant_id,paciente_id,profissional_id,titulo_criptografado,categoria,prioridade,status) values($1,$2,$3,$4,'meta','media','aberta')`, [t, paciente, c.usuarioId, bytes('tarefa')]);
       await owner.query(`insert into ai_sentiment_analysis(tenant_id,paciente_id,modelo,ansiedade_score,frustracao_score,motivacao_score,confusao_score) values($1,$2,'sintetico',1,1,1,1)`, [t, paciente]);
       await owner.query(`insert into food_recognition_cache(tenant_id,paciente_id,arquivo_midia_id,provedor,imagem_hash,alimentos_detectados) values($1,$2,$3,'sintetico',$4,'[]')`, [t, paciente, midia, randomUUID()]);
+      // Pedidos à IA: a confirmação aponta para a geração.
+      const geracao = randomUUID();
+      await owner.query(`insert into comandos_ia318(tenant_id,usuario_id,chave,paciente_id,acao,estado,fingerprint_criptografado) values($1,$2,$3,$4,'gerar','retornado',$5)`, [t, c.usuarioId, geracao, paciente, bytes('pedido')]);
+      await owner.query(`insert into comandos_ia318(tenant_id,usuario_id,chave,paciente_id,acao,estado,fingerprint_criptografado,geracao_chave) values($1,$2,$3,$4,'confirmar','confirmado',$5,$6)`, [t, c.usuarioId, randomUUID(), paciente, bytes('pedido'), geracao]);
       // D4
       await owner.query(`insert into notificacoes(tenant_id,usuario_id,tipo,paciente_id,recurso_tipo,recurso_id) values($1,$2,'mensagem_recebida',$3,'sintetico',$4)`, [t, c.usuarioId, paciente, randomUUID()]);
       await owner.query(`insert into envios_material_paciente(tenant_id,paciente_id,material_id,enviado_por_usuario_id,observacao_criptografada,status) values($1,$2,$3,$4,$5,'enviado')`, [t, paciente, material, c.usuarioId, bytes('observacao')]);
@@ -193,7 +200,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
 
   const APAGADAS = [
     'pacientes_perfis', 'prioridades_acompanhamento_paciente', 'prioridades_acompanhamento_historico', 'acompanhamento_tarefas',
-    'ai_sentiment_analysis', 'food_recognition_cache', 'notificacoes', 'envios_material_paciente', 'preferencias_compartilhamento_receita',
+    'ai_sentiment_analysis', 'comandos_ia318', 'food_recognition_cache', 'notificacoes', 'envios_material_paciente', 'preferencias_compartilhamento_receita',
     'subscriptions_push_paciente', 'compartilhamentos_receita_nutricional', 'paciente_badges', 'consentimentos_conquistas',
     'participacoes_desafio', 'curtidas_comunidade', 'acompanhantes'
   ];
@@ -237,6 +244,88 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect(await retrato(vizinha.id)).toEqual(vizinhaAntes);
     expect(await um('select fingerprint_criptografado as f, resultado_criptografado as r, expirado_em is not null as e from comandos_gamificacao where usuario_id=$1', [alvo.contaId])).toEqual({ f: null, r: null, e: true });
     expect(await um('select count(*)::int as n from comandos_gamificacao where tenant_id=$1 and expirado_em is null', [clinicaB.tenantId])).toEqual({ n: 2 });
+  });
+
+  it('pedido à IA sai; a evolução confirmada e a origem dela ficam com o prontuário', async () => {
+    const { id } = await criarPaciente(clinicaA);
+    const t = clinicaA.tenantId;
+    const evolucao = (await um(`insert into evolucoes_clinicas(tenant_id,paciente_id,autor_usuario_id,titulo_criptografado,conteudo_criptografado,criado_em,atualizado_em) values($1,$2,$3,$4,$4,'2001-01-01','2001-01-01') returning id`,
+      [t, id, clinicaA.usuarioId, bytes('evolucao')])).id;
+    await owner.query('insert into proveniencias_ia318(tenant_id,paciente_id,evolucao_id,snapshot_criptografado) values($1,$2,$3,$4)', [t, id, evolucao, bytes('origem')]);
+    const geracao = randomUUID();
+    await owner.query(`insert into comandos_ia318(tenant_id,usuario_id,chave,paciente_id,acao,estado,fingerprint_criptografado) values($1,$2,$3,$4,'gerar','retornado',$5)`, [t, clinicaA.usuarioId, geracao, id, bytes('pedido')]);
+    await owner.query(`insert into comandos_ia318(tenant_id,usuario_id,chave,paciente_id,acao,estado,fingerprint_criptografado,geracao_chave,resultado_id) values($1,$2,$3,$4,'confirmar','confirmado',$5,$6,$7)`,
+      [t, clinicaA.usuarioId, randomUUID(), id, bytes('pedido'), geracao, evolucao]);
+
+    await eliminar(clinicaA, id);
+
+    expect((await um('select status_ciclo_vida from pacientes where id=$1', [id])).status_ciclo_vida).toBe('DELETED');
+    expect([await contar('comandos_ia318', id), await contar('evolucoes_clinicas', id), await contar('proveniencias_ia318', id)]).toEqual([0, 1, 1]);
+  });
+
+  describe('R4-755-01: eliminar a ficha não devolve a cota nem a reserva da IA', () => {
+    const modelo = { id: 'sintetico', versao: 'v1', nome: 'Sintetico', padrao: true, maxOutputTokens: 512, precoEntradaMilhaoUsd: 0, precoSaidaMilhaoUsd: 0, precoEm: '2026-10-13' };
+    const resposta = { itens: [{ texto: 'Sem consulta anterior.', refs: ['F1'] }], limitacoes: [] };
+    const operacaoAntes = process.env.IA_RASCUNHOS_OPERACAO_APROVADA;
+    const provider = { gerar: jest.fn(async () => resposta) };
+    let clinica: Clinica, gerar: (paciente: string) => Promise<unknown>;
+
+    beforeEach(async () => {
+      process.env.IA_RASCUNHOS_OPERACAO_APROVADA = 'true';
+      clinica = await criarClinica();
+      const cripto = new CriptografiaDadosSensiveis();
+      const base = new ContextoRascunhos318(executor, new ConteudoRascunhos318(cripto), true, [modelo]);
+      const usuario: UsuarioAutenticado = { ...clinica.usuario, permissoes: ['ia.executar', 'pacientes.gerenciar'] };
+      const gestor: UsuarioAutenticado = { tenantId: clinica.tenantId, usuarioId: await criarConta(clinica.tenantId, 'Client'), papel: 'Client', emailHash: '', permissoes: ['cliente.configuracoes.gerenciar'] };
+      await base.configurar(gestor, { contextoSessao: contextoSessao318(gestor), habilitada: true, versaoEsperada: 0 });
+      await base.definirCredencial(usuario, { chave: 'credencial-sintetica', contextoSessao: contextoSessao318(usuario), versaoEsperada: 0 });
+      const ia = new ServicoRascunhosClinicosIa(base, provider as never, cripto);
+      gerar = (paciente) => ia.gerar(usuario, paciente, {
+        contextoSessao: contextoSessao318(usuario), chaveComando: randomUUID(), modeloId: modelo.id, selecoes: [{ tipo: 'preparacao', id: 'resumo' }]
+      }, 'pre_consulta');
+    });
+    afterAll(() => {
+      if (operacaoAntes === undefined) delete process.env.IA_RASCUNHOS_OPERACAO_APROVADA;
+      else process.env.IA_RASCUNHOS_OPERACAO_APROVADA = operacaoAntes;
+    });
+    const passar = async (minutos: number) => {
+      await owner.query('alter table user_action_logs disable trigger trg_trilha_auditoria_append_only');
+      await owner.query(`update user_action_logs set criado_em = criado_em - make_interval(mins => $2) where tenant_id=$1`, [clinica.tenantId, minutos]);
+      await owner.query('alter table user_action_logs enable always trigger trg_trilha_auditoria_append_only');
+      await owner.query(`update comandos_ia318 set criado_em = criado_em - make_interval(mins => $2) where tenant_id=$1`, [clinica.tenantId, minutos]);
+    };
+
+    it('com o fornecedor ainda respondendo, a segunda ficha espera a reserva vencer', async () => {
+      const [primeira, segunda] = [await criarPaciente(clinica), await criarPaciente(clinica)];
+      let chegou!: () => void, responder!: () => void;
+      const noFornecedor = new Promise<void>((resolver) => { chegou = resolver; });
+      provider.gerar.mockImplementationOnce(async () => { chegou(); await new Promise<void>((resolver) => { responder = resolver; }); return resposta; });
+      const emAndamento = gerar(primeira.id).then(() => 'gerou', () => 'recusou');
+      await noFornecedor;
+      // Antes da eliminação a reserva já segura: o pedido em andamento não conta como terminado.
+      await expect(gerar(segunda.id)).rejects.toThrow('Limite');
+      await eliminar(clinica, primeira.id);
+      expect(await contar('comandos_ia318', primeira.id)).toBe(0);
+
+      const chamadas = provider.gerar.mock.calls.length;
+      await expect(gerar(segunda.id)).rejects.toThrow('Limite');
+      expect(provider.gerar.mock.calls.length).toBe(chamadas);
+      responder();
+      expect(await emAndamento).toBe('recusou');
+
+      await passar(3);
+      await expect(gerar(segunda.id)).resolves.toMatchObject({ modalidade: 'pre_consulta' });
+    });
+
+    it('as gerações da ficha eliminada continuam contando na janela de 15 minutos', async () => {
+      const [primeira, segunda] = [await criarPaciente(clinica), await criarPaciente(clinica)];
+      for (let i = 0; i < 5; i += 1) await gerar(primeira.id);
+      await eliminar(clinica, primeira.id);
+      await passar(3);
+      await expect(gerar(segunda.id)).rejects.toThrow('Limite');
+      await passar(13);
+      await expect(gerar(segunda.id)).resolves.toMatchObject({ modalidade: 'pre_consulta' });
+    });
   });
 
   it('D6: a mensagem perde texto, destino e rastro do provedor e guarda data, canal, status e destino mascarado', async () => {
