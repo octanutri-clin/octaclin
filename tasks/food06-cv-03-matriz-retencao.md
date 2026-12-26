@@ -23,7 +23,7 @@ Fonte: `octaclin-backend/src/modulos/pacientes/aplicacao/servico-pacientes.ts`, 
    - evoluções fotográficas;
    - mensagens do portal.
 3. Se esse registro tem menos de 20 anos, a ficha vai para `RETENTION_HELD`, com motivo `prontuario_clinico_20_anos`
-   e base `cfm_guarda_prontuario`. **Nenhum dado é apagado.**
+   e base `cfn_594_2017_lei_13787_2018` (P1; antes, `cfm_guarda_prontuario`). **Nenhum dado é apagado.**
 4. Caso contrário, a ficha vai para `DELETED`:
    - apaga `conversas_portal_paciente`, e por cascata também `mensagens_portal_paciente`;
    - revoga os vínculos de representação;

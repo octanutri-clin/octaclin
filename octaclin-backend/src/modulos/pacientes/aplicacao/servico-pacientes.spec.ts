@@ -3741,6 +3741,8 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     expect(resultado.retentionUntil).toBeInstanceOf(Date);
     const salvo = await repositorioPaciente.save.mock.results[0].value;
     expect(salvo.statusCicloVida).toBe('RETENTION_HELD');
+    // CV-03 P1: a base da guarda segue a política v1 (Resolução CFN nº 594/2017 e Lei nº 13.787/2018).
+    expect(salvo.legalBasis).toBe('cfn_594_2017_lei_13787_2018');
     expect(salvo.nomeCriptografado).toBeUndefined();
     expect(gerenciador.query.mock.calls.filter(([sql]) => String(sql).includes('as ultimo'))).toHaveLength(1);
   });
