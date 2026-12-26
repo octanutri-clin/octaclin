@@ -91,6 +91,17 @@ Com as rotas antigas, as corridas falham; com a correção, passam. A prova usa 
 Impacto de UX: N/A para nutricionista e paciente. Nenhuma tela muda. As novas recusas usam as respostas 409 e 404 que
 as outras rotas da ficha já devolvem.
 
+## Registros do assistente de IA (decisão 13, de 2026-12-24)
+
+- `comandos_ia318` (pedidos de geração e de confirmação) **sai** na mesma transação.
+- `proveniencias_ia318` (origem de cada evolução escrita com a IA) **fica** com a evolução: explica como o registro
+  clínico foi feito, é protegida contra alteração por gatilho e sai junto com o prontuário (P5).
+- Um pedido em andamento não regrava: o serviço só insere com a ficha ativa e travada, e depois apenas atualiza a linha.
+- A cota (gerações por 15 minutos) e a reserva (uma por vez, até 2 minutos) contam pela auditoria do pedido, gravada na
+  mesma transação e que sobrevive à eliminação. Apagar os comandos não devolve cota nem libera um segundo envio enquanto
+  o fornecedor responde (R4-755-01). Efeito aceito: eliminar a ficha logo depois de uma geração já terminada segura uma
+  nova geração do mesmo usuário por até 2 minutos.
+
 ## Limites conhecidos
 
 - **Fichas já `DELETED`** antes desta mudança não são limpas: a aplicação recusa eliminar de novo. A contagem de
@@ -100,6 +111,6 @@ as outras rotas da ficha já devolvem.
   disso não seria reconhecida.
 - A denúncia mantém o id da ficha eliminada, que já não tem nome.
 - Recibos do piloto em nome de profissional seguem o prazo próprio de 90 dias.
-- Tabelas com `paciente_id` criadas só por migration (`anotacoes_voz`, `eventos_timeline`, `metricas_temporais`,
-  `comandos_ia318`, `proveniencias_ia318`) não estão nas decisões e não são vistas pelo gate da matriz (D15).
+- Tabelas com `paciente_id` criadas só por migration não são vistas pelo gate da matriz (D15). `anotacoes_voz`,
+  `eventos_timeline` e `metricas_temporais` não têm código que as use e seguem sem decisão.
 - Fora desta PR: fila de eventos (D9) e arquivos no storage (D10).
