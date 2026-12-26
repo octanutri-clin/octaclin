@@ -39,6 +39,8 @@ export interface Gerar318 {
   textoProfissional?: string;
 }
 export type Modalidade318 = "pre_consulta" | "evolucao";
+const ACAO_SOLICITAR318 = "ia318.geracao.solicitar";
+
 @Injectable()
 export class ServicoRascunhosClinicosIa {
   constructor(
@@ -219,9 +221,15 @@ export class ServicoRascunhosClinicosIa {
         "update comandos_ia318 set estado='incerto' where tenant_id=$1 and usuario_id=$2 and acao='gerar' and estado='iniciado' and criado_em<now()-interval '2 minutes'",
         [u.tenantId, u.usuarioId],
       );
+      // R4-755-01: o comando sai quando a ficha é eliminada. A cota conta pela trilha, gravada na mesma transação só com
+      // usuário e hora; pedido recente sem comando encerrado segue como reserva por até 2 minutos.
       const [quota] = await c.m.query(
-        "select count(*)::int as total,count(*) filter(where estado='iniciado')::int as ativos from comandos_ia318 where tenant_id=$1 and usuario_id=$2 and acao='gerar' and criado_em>now()-interval '15 minutes'",
-        [u.tenantId, u.usuarioId],
+        `select count(*)::int as total,
+           (count(*) filter(where criado_em>=now()-interval '2 minutes')
+             -(select count(*) from comandos_ia318 where tenant_id=$1 and usuario_id=$2 and acao='gerar' and estado<>'iniciado'
+                 and criado_em>=now()-interval '2 minutes'))::int as ativos
+         from user_action_logs where tenant_id=$1 and usuario_id=$2 and acao=$3 and criado_em>now()-interval '15 minutes'`,
+        [u.tenantId, u.usuarioId, ACAO_SOLICITAR318],
       );
       if (quota.total >= x.config.maxChamadas15min || quota.ativos > 0)
         throw new ConflictException(
@@ -245,7 +253,7 @@ export class ServicoRascunhosClinicosIa {
       await registrarAuditoriaNaTransacao(c.m, {
         tenantId: u.tenantId,
         usuarioId: u.usuarioId,
-        acao: "ia318.geracao.solicitar",
+        acao: ACAO_SOLICITAR318,
         recursoTipo: "integracao_ia",
       });
       return x;
