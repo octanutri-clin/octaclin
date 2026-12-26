@@ -1,6 +1,7 @@
 import { ControleAgendamentosQuestionario1720000001088 } from './migracoes/1720000001088-ControleAgendamentosQuestionario';
 import { AvisoLogicoMensagensNotificacao1720000001089 } from './migracoes/1720000001089-AvisoLogicoMensagensNotificacao';
 import { EstadoGoogleConsulta1720000001090 } from './migracoes/1720000001090-EstadoGoogleConsulta';
+import { LimparDadosFichaEliminada1720000001093 } from './migracoes/1720000001093-LimparDadosFichaEliminada';
 import { MotivoRevogacaoAcessoAlterado1720000001091 } from './migracoes/1720000001091-MotivoRevogacaoAcessoAlterado';
 import { DeduplicacaoDescarteWebhook1720000001092 } from './migracoes/1720000001092-DeduplicacaoDescarteWebhook';
 import { RegistrosFinanceiros1720000001096 } from './migracoes/1720000001096-RegistrosFinanceiros';
@@ -531,6 +532,7 @@ export function criarOpcoesTypeOrm(): TypeOrmModuleOptions & DataSourceOptions {
         EstadoGoogleConsulta1720000001090,
         MotivoRevogacaoAcessoAlterado1720000001091,
         DeduplicacaoDescarteWebhook1720000001092,
+        LimparDadosFichaEliminada1720000001093,
         RegistrosFinanceiros1720000001096
       ],
     migrationsRun: executarMigracoesNoBoot(),

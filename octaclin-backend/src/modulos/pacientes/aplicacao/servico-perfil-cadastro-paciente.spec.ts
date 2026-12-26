@@ -30,7 +30,7 @@ describe('ServicoPerfilCadastroPaciente', () => {
     const paciente = {
       update: jest.fn().mockResolvedValue({ affected: 1 }),
       findOne: jest.fn().mockResolvedValue(opcoes.paciente === undefined ? {
-        id: 'paciente-1',
+        id: 'paciente-1', statusCicloVida: 'ACTIVE',
         tenantId: usuario.tenantId,
         profissionalResponsavelId: 'profissional-1'
       } : opcoes.paciente)
@@ -267,7 +267,7 @@ describe('sincronizacao da tarefa de revisao na operacao do cadastro', () => {
     };
     const paciente = {
       findOne: jest.fn(async ({ where }) => where.tenantId === usuario.tenantId
-        ? { id: 'paciente-1', tenantId: usuario.tenantId, profissionalResponsavelId: 'profissional-1' } : null),
+        ? { id: 'paciente-1', tenantId: usuario.tenantId, statusCicloVida: 'ACTIVE', profissionalResponsavelId: 'profissional-1' } : null),
       update: jest.fn(async () => ({ affected: 1 }))
     };
     const profissional = {

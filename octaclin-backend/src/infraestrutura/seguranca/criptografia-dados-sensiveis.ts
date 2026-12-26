@@ -176,6 +176,15 @@ export class CriptografiaDadosSensiveis {
     return this.gerarHashIndicePii(this.obterChaveIndice(), tenantId, `pagador-financeiro-v1\0${pacienteId}`);
   }
 
+  /**
+   * R4-750-01: identidade cega de uma mensagem recebida, guardada quando a ficha é eliminada. O id do provedor traz o
+   * telefone codificado; o HMAC reconhece a reentrega sem guardar o id. Trocar o material do índice cego desfaz a
+   * correspondência das mensagens já eliminadas.
+   */
+  gerarChaveMensagemRecebida(tenantId: string, idExterno: string): string {
+    return `recebida-eliminada:${this.gerarHashIndicePii(this.obterChaveIndice(), tenantId, `mensagem-recebida-v1\0${idExterno}`)}`;
+  }
+
   private montarCabecalho(keyId: string): Buffer {
     const identificador = Buffer.from(keyId, 'utf8');
     return Buffer.concat([Buffer.from([VERSAO_ENVELOPE_V1, identificador.length]), identificador]);

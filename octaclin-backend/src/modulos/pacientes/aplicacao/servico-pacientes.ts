@@ -80,6 +80,7 @@ import { cancelarTarefaRevisaoPerfil, lerDataRevisaoPerfil, reatribuirTarefaRevi
 import { PrioridadeAcompanhamentoHistoricoOrm } from '../infraestrutura/prioridade-acompanhamento-historico.orm';
 import { PrioridadeAcompanhamentoPacienteOrm } from '../infraestrutura/prioridade-acompanhamento-paciente.orm';
 import { condicaoFaixaEfetivaPrioridade, consultarPrioridadesOperacionais, PrioridadeOperacional } from './projecao-prioridade-acompanhamento';
+import { eliminarDadosForaDoProntuario } from './eliminar-dados-ficha';
 import { obterDataUltimoRegistroProntuario } from './ultimo-registro-prontuario';
 import { TombstoneExclusaoLgpdOrm } from '../../../infraestrutura/lgpd/tombstone-exclusao-lgpd.orm';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
@@ -508,7 +509,10 @@ export class ServicoPacientes {
           lock: { mode: 'for_no_key_update' }
         })
         : null;
-      const paciente = await repositorio.findOne({ where, lock: { mode: 'pessimistic_write' } });
+      // CV-03 D6: a trava bloqueia toda escrita guardada (`FOR SHARE` e `FOR UPDATE`), mas não a conferência de FK
+      // (`FOR KEY SHARE`). A limpeza espera as mensagens com envio em andamento, e um envio que falha insere uma
+      // notificação desta ficha: com `FOR UPDATE`, um esperaria o outro.
+      const paciente = await repositorio.findOne({ where, lock: { mode: 'for_no_key_update' } });
       if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
       if ((paciente.usuarioId ?? null) !== (vinculoInicial.usuarioId ?? null)) {
         throw new ConflictException('O vinculo da conta mudou. Solicite a eliminacao novamente.');
@@ -581,6 +585,7 @@ export class ServicoPacientes {
         [tenantId, pacienteId]
       );
       if (limpas !== 1) throw new InternalServerErrorException('Nao foi possivel concluir a eliminacao.');
+      let contaEliminadaId: string | undefined;
       if (conta) {
         // Decisão do proprietário (2026-12-17): no DELETED a conta do portal é desativada e perde e-mail e senha,
         // mesmo que represente outros pacientes. Só conta de paciente: nunca desativa conta da equipe.
@@ -592,9 +597,18 @@ export class ServicoPacientes {
         );
         // R4-717-01: idem ao ramo de retenção; as representações do paciente já foram revogadas acima.
         if (contasEliminadas === 1) {
+          contaEliminadaId = conta.id;
           await this.encerrarAcessoDaConta(gerenciador, tenantId, conta.id, usuario.usuarioId, agora);
         }
       }
+
+      await eliminarDadosForaDoProntuario(gerenciador, {
+        tenantId,
+        pacienteId,
+        contaEliminadaId,
+        marcadorCifrado: this.criptografia.criptografar('[dados eliminados por solicitacao LGPD]'),
+        chaveMensagemRecebida: (idExterno) => this.criptografia.gerarChaveMensagemRecebida(tenantId, idExterno)
+      });
 
       const repositorioTombstone = gerenciador.getRepository(TombstoneExclusaoLgpdOrm);
       await repositorioTombstone.save(
