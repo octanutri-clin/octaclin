@@ -57,9 +57,12 @@ const CONSUMIDORES: Record<string, string> = {
   'modulos/pacientes/aplicacao/ultimo-registro-prontuario.ts': 'prazo de guarda do prontuário: só a data mais recente, sem coluna cifrada (CV-03 D1)',
   'modulos/agenda/aplicacao/limpar-agenda-ficha.ts': 'limpeza da agenda: só confere se houve registro no dia da consulta, sem coluna cifrada (R4-756-03)'
 };
-/** Consumidores que só contam linhas ou leem datas: dispensados do codec, mas não podem citar nenhuma coluna cifrada das tabelas de restrições. */
-const CONSUMIDORES_SEM_CONTEUDO = ['modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts',
-  'modulos/pacientes/aplicacao/ultimo-registro-prontuario.ts', 'modulos/agenda/aplicacao/limpar-agenda-ficha.ts'];
+/** Consumidores que só contam linhas, leem ou comparam datas: dispensados do codec, mas não podem citar nenhuma coluna cifrada das tabelas de restrições. */
+const CONSUMIDORES_SEM_CONTEUDO = [
+  'modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts',
+  'modulos/pacientes/aplicacao/ultimo-registro-prontuario.ts',
+  'modulos/agenda/aplicacao/limpar-agenda-ficha.ts'
+];
 const PADRAO_COLUNA_CIFRADA = /conteudo_?criptografado|conteudoCriptografado|explicacao_?paciente_?criptografada|explicacaoPacienteCriptografada|justificativa_?interna_?criptografada|justificativaInternaCriptografada|desfecho_?criptografado|desfechoCriptografado|resultado_?criptografado|resultadoCriptografado|criacao_?snapshot|decifrar|descriptografarConteudo/i;
 
 const re = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
