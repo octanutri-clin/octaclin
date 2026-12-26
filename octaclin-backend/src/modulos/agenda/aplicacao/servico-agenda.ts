@@ -1198,21 +1198,43 @@ export class ServicoAgenda {
     dados: CancelarConsultaAgendaDto,
     usuario: UsuarioAutenticado
   ): Promise<ConsultaAgendaRespostaDto> {
+    return this.exigirConsultaCancelada(await this.cancelarPelaEquipe(tenantId, consultaId, dados, usuario));
+  }
+
+  /**
+   * Cancela a consulta criada para um pedido que não foi concluído. `aindaCabe` responde na mesma transação, com a ficha
+   * e a consulta travadas; `false` deixa tudo como está (R4-758-05).
+   */
+  async desfazerConsultaCriada(
+    tenantId: string,
+    consultaId: string,
+    usuario: UsuarioAutenticado,
+    aindaCabe: (gerenciador: EntityManager) => Promise<boolean>
+  ): Promise<void> {
+    await this.cancelarPelaEquipe(tenantId, consultaId, {}, usuario, aindaCabe);
+  }
+
+  private async cancelarPelaEquipe(
+    tenantId: string,
+    consultaId: string,
+    dados: CancelarConsultaAgendaDto,
+    usuario: UsuarioAutenticado,
+    aindaCabe?: (gerenciador: EntityManager) => Promise<boolean>
+  ): Promise<ConsultaAgendaRespostaDto | undefined> {
     const profissionalIdDoUsuario = await this.executorTenant.executar(tenantId, (gerenciador) =>
       resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
     );
-    return this.exigirConsultaCancelada(
-      await this.executarCancelamento(
-        tenantId,
-        consultaId,
-        dados,
-        {
-          profissionalId: profissionalIdDoUsuario,
-          pacienteResponsavelId: usuario.papel === 'Professional' ? profissionalIdDoUsuario : undefined
-        },
-        'profissional',
-        true
-      )
+    return this.executarCancelamento(
+      tenantId,
+      consultaId,
+      dados,
+      {
+        profissionalId: profissionalIdDoUsuario,
+        pacienteResponsavelId: usuario.papel === 'Professional' ? profissionalIdDoUsuario : undefined,
+        aindaCabe
+      },
+      'profissional',
+      true
     );
   }
 
@@ -1255,7 +1277,10 @@ export class ServicoAgenda {
     tenantId: string,
     consultaId: string,
     dados: CancelarConsultaAgendaDto,
-    escopo: { profissionalId?: string; pacienteId?: string; googleEventId?: string; pacienteResponsavelId?: string },
+    escopo: {
+      profissionalId?: string; pacienteId?: string; googleEventId?: string; pacienteResponsavelId?: string;
+      aindaCabe?: (gerenciador: EntityManager) => Promise<boolean>;
+    },
     origem: OrigemCancelamentoConsulta,
     propagarParaGoogle: boolean,
     permitirCancelamentoIdempotente = true
@@ -1273,7 +1298,7 @@ export class ServicoAgenda {
         pacienteResponsavelId: escopo.pacienteResponsavelId,
         ignorarFichaBloqueada: origem === 'google'
       });
-      if (!atual) return undefined;
+      if (!atual || (escopo.aindaCabe && !(await escopo.aindaCabe(gerenciador)))) return undefined;
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) {
         if (propagarParaGoogle) seqEscrita = await alocarSeqEscritaGoogle(gerenciador, tenantId, atual.id);
