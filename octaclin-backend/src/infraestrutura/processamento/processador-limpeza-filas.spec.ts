@@ -8,9 +8,8 @@ describe('ProcessadorLimpezaFilas', () => {
   const erros: jest.SpyInstance = jest.spyOn(Logger.prototype, 'error').mockImplementation();
   const registros: jest.SpyInstance = jest.spyOn(Logger.prototype, 'log').mockImplementation();
   const ids = (total: number) => Array.from({ length: total }, (_, i) => String(i));
-  const CORTE = 1_000_000;
   const comBackend = (clean: jest.Mock) => {
-    const backend = { cleanJobsByState: clean, client: Promise.resolve({ defineCommand: () => undefined, runCommand: async () => String(CORTE) }) };
+    const backend = { cleanJobsByState: clean, client: Promise.resolve({ defineCommand: () => undefined, runCommand: async () => 1 }) };
     return { clean, toKey: (tipo: string) => tipo, getBackend: () => backend } as unknown as Queue & { clean: jest.Mock };
   };
   const novaFila = (...respostas: Array<string[] | Error>) => {
@@ -28,7 +27,7 @@ describe('ProcessadorLimpezaFilas', () => {
   it('repete enquanto o lote vier cheio e soma as três filas', async () => {
     const notificacoes = novaFila(ids(1000), ids(3), ids(2)), google = novaFila(ids(1)), automacoes = novaFila();
     await expect(new ProcessadorLimpezaFilas(notificacoes, google, automacoes).limpar()).resolves.toEqual({ removidas: 1006, filasComErro: 0 });
-    expect(notificacoes.clean.mock.calls).toEqual([['completed', CORTE - 1, 1000], ['completed', CORTE - 1, 1000], ['failed', CORTE - 1, 1000]]);
+    expect(notificacoes.clean.mock.calls).toEqual([['completed', 1, 1000], ['completed', 1, 1000], ['failed', 1, 1000]]);
     expect(google.clean).toHaveBeenCalledTimes(2);
     expect(automacoes.clean).toHaveBeenCalledTimes(2);
   });

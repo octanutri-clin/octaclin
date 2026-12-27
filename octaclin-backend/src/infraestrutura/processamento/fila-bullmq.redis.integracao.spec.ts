@@ -235,10 +235,10 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
         // R4-763-01: o painel continua contando as três falhas, sem o conteúdo das duas que saíram.
         expect(await falharamNoPainel(fila)).toEqual([3, 'atencao']);
         const guardado = await redis.hgetall(CONTAGEM);
-        expect(Object.entries(guardado).filter(([campo]) => campo !== 'ate').map(([, total]) => total)).toEqual(['1', '1']);
+        expect(Object.values(guardado)).toEqual(['1', '1']);
         // Só hora cheia: o instante de cada falha não fica.
-        expect(Object.keys(guardado).filter((campo) => campo !== 'ate').every((campo) => Number(campo) % HORA === 0)).toBe(true);
-        expect(JSON.stringify(guardado)).toMatch(/^[\d{}",:ate]+$/);
+        expect(Object.keys(guardado).every((campo) => Number(campo) % HORA === 0)).toBe(true);
+        expect(JSON.stringify(guardado)).toMatch(/^[\d{}",:]+$/);
         expect(await redis.ttl(CONTAGEM)).toBeGreaterThan(7 * 24 * 3600);
         expect(await redis.ttl(CONTAGEM)).toBeLessThanOrEqual(8 * 24 * 3600);
       },
@@ -259,7 +259,9 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
     /** Faz passar horas cheias para o Redis: tudo o que está guardado fica mais velho. */
     const passarHoras = async (horas: number) => {
       for (const conjunto of ['completed', 'failed'].map((estado) => `${prefixo}:limpeza:${estado}`)) {
-        for (const id of await redis.zrange(conjunto, 0, -1)) await redis.zincrby(conjunto, -horas * HORA, id);
+        for (const id of await redis.zrange(conjunto, 0, -1)) {
+          if (Number(await redis.zscore(conjunto, id)) > 1) await redis.zincrby(conjunto, -horas * HORA, id);
+        }
       }
       const eventos = await redis.xrange(EVENTOS, '-', '+');
       await redis.del(EVENTOS);
@@ -270,7 +272,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       const guardado = Object.entries(await redis.hgetall(CONTAGEM));
       await redis.del(CONTAGEM);
       for (const [campo, valor] of guardado) {
-        await redis.hset(CONTAGEM, ...(campo === 'ate' ? [campo, Number(valor) - horas * HORA] : [Number(campo) - horas * HORA, valor]));
+        await redis.hset(CONTAGEM, Number(campo) - horas * HORA, valor);
       }
     };
 
@@ -279,6 +281,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       await falhaEm('de-35-dias', Date.now() - 35 * 24 * HORA);
       expect(await falharamNoPainel(fila)).toEqual([0, 'ok']);
       await falhaEm('de-3-dias', Date.now() - 3 * 24 * HORA);
+      expect(await falharamNoPainel(fila)).toEqual([1, 'atencao']);
       await expect(limpar(fila)).resolves.toEqual({ removidas: 2, filasComErro: 0 });
       expect(await falharamNoPainel(fila)).toEqual([1, 'atencao']);
     });
@@ -295,7 +298,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       }
       expect(naFila.indexOf(false)).toBe(22);
       expect(contagens).toEqual([...Array(7 * 24 + 1).fill(1), 0, 0]);
-      expect(Object.keys(await redis.hgetall(CONTAGEM))).toEqual(['ate']);
+      expect(await redis.exists(CONTAGEM)).toBe(0);
     }, TIMEOUT_MS);
 
     it('R4-763-04: comando reenviado pela conexão, rodada repetida e duas instâncias não somam a mesma falha duas vezes', async () => {
@@ -312,7 +315,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
         }
       }) } as never);
       await Promise.all([limpar(fila), limpar(fila)]);
-      expect(enviados).toEqual(['registrarFalhasEncerradas', 'registrarFalhasEncerradas']);
+      expect(enviados).toEqual(['marcarVencidas', 'marcarVencidas']);
       reenvio.mockRestore();
       await limpar(fila);
       expect((await falharamNoPainel(fila))[0]).toBe(2);
@@ -395,6 +398,40 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       await limpar(fila);
       expect(await fila.getJob('uma')).toBeUndefined();
       expect((await falharamNoPainel(fila))[0]).toBe(1);
+    }, TIMEOUT_MS);
+
+    it.each([-30, 0])('R4-763-09: tarefa encerrada no meio da limpeza por worker com o relógio fora %s h não sai junto', async (horas) => {
+      const { fila, eventos } = novaFila('limpeza');
+      await eventos.waitUntilReady();
+      await falhaEm('vencida', Date.now() - 48 * HORA);
+      await falhaEm('voltou', Date.now() - 48 * HORA);
+      const backend = fila.getBackend(), apagar = backend.cleanJobsByState.bind(backend);
+      const meio = jest.spyOn(backend, 'cleanJobsByState').mockImplementationOnce(async (...args) => {
+        // A contagem já passou. Duas tarefas terminam e uma falha já contada é reenviada e falha de novo.
+        await comRelogioDoWorker(horas * HORA, async () => {
+          await redis.zrem(`${prefixo}:limpeza:failed`, 'voltou');
+          await redis.del(`${prefixo}:limpeza:voltou`);
+          const worker = novoWorker('limpeza', async (job) => { if (job.data.falha) throw new Error('falha sintetica'); });
+          for (const [jobId, falha] of [['ok', false], ['falhou', true], ['voltou', true]] as const) {
+            const job = await fila.add('sintetico', { falha, ...contexto }, { jobId, attempts: 1 });
+            await job.waitUntilFinished(eventos, TIMEOUT_MS).catch(() => undefined);
+          }
+          await worker.close();
+        });
+        return apagar(...args);
+      });
+      await expect(limpar(fila)).resolves.toEqual({ removidas: 1, filasComErro: 0 });
+      meio.mockRestore();
+      const existem = async () => (await Promise.all(['vencida', 'ok', 'falhou', 'voltou'].map(async (id) => ((await fila.getJob(id)) ? id : null)))).filter(Boolean);
+      expect(await existem()).toEqual(['ok', 'falhou', 'voltou']);
+      await limpar(fila);
+      expect(await existem()).toEqual(['ok', 'falhou', 'voltou']);
+      // As duas contadas na primeira rodada e as duas novas.
+      expect((await falharamNoPainel(fila))[0]).toBe(4);
+      await passarHoras(22);
+      await limpar(fila);
+      expect(await existem()).toEqual([]);
+      expect((await falharamNoPainel(fila))[0]).toBe(4);
     }, TIMEOUT_MS);
 
     it('R4-763-08: tarefa que terminou mais de uma vez vale pelo último encerramento', async () => {

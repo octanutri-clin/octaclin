@@ -10,10 +10,12 @@ import { FILA_NOTIFICACOES } from '../../modulos/comunicacoes/aplicacao/servico-
 const DIAS_NO_PAINEL = 7;
 const LOTE = 1000;
 const CONTAGEM = 'falhas-por-hora';
+/** Data que nenhuma tarefa de verdade tem: 1 milissegundo depois de 1970. */
+const VENCIDA = 1;
 
 /**
  * Um relógio só, o do Redis, para contar, apagar e ler: o de uma instância pode estar adiantado, atrasado ou pausar no meio
- * (R4-763-05 e 06). Tudo em hora cheia, para cada falha entrar na contagem de uma hora já encerrada.
+ * (R4-763-05 e 06).
  *
  * Política de retenção v1, §4: cache até 24 horas. O corte cai entre 21 e 22 horas atrás e a rodada é de hora em hora: a
  * tarefa sai em menos de 23, até quando o worker que a encerrou estava adiantado. Sobra 1 hora para atraso da rodada.
@@ -28,17 +30,19 @@ local inicio = estaHora - ${DIAS_NO_PAINEL} * 24 * HORA
 local function texto(n) return string.format('%.0f', n) end`;
 
 /**
- * Guarda quantas falhas houve em cada hora, antes de a tarefa sair, e corta os eventos antigos. Devolve o corte, que é o
- * mesmo da remoção. `ate` é o que já foi contado: repetir o comando, na mesma instância ou em outra, não soma de novo
- * (R4-763-04). Vale a hora da falha, não a da remoção (R4-763-03). O BullMQ só expõe o corte de eventos por quantidade.
+ * O que a rodada decide, de uma vez só:
+ * 1. Acerta a data de cada tarefa encerrada. O BullMQ grava a do relógio do worker, que pode estar fora de hora (R4-763-07 e
+ *    08); o evento do encerramento leva a do Redis, na mesma transação, e vale o último de cada tarefa. O evento só falta se a
+ *    fila passou do teto do BullMQ (10 mil) desde a rodada anterior: aí a tarefa datada no futuro sai como vencida.
+ * 2. Marca as vencidas, somando as falhas na hora em que ocorreram, não na da remoção (R4-763-03). Marcada não soma de novo,
+ *    com comando repetido, rodada interrompida ou outra instância (R4-763-04).
+ * 3. Tira da contagem o que passou de 7 dias e corta os eventos antigos: o BullMQ só expõe esse corte por quantidade.
  *
- * O BullMQ grava a hora do encerramento com o relógio do worker, que pode estar fora de hora (R4-763-07 e 08). O evento do
- * encerramento leva a do Redis, na mesma transação: é ela que passa a valer, a do último evento de cada tarefa. O evento só
- * falta se a fila passou do teto do BullMQ (10 mil) desde a rodada anterior: aí a tarefa datada no futuro sai como vencida.
+ * A remoção vem em outros comandos e só tira as marcadas: a que terminar no meio, em qualquer relógio, fica para a rodada
+ * seguinte (R4-763-09).
  * KEYS: falhas da fila, contagem, eventos, concluídas.
  */
-const REGISTRAR = `${RELOGIO}
-local ate = tonumber(redis.call('HGET', KEYS[2], 'ate') or 0)
+const MARCAR_VENCIDAS = `${RELOGIO}
 local conjuntos = { failed = KEYS[1], completed = KEYS[4] }
 for _, evento in ipairs(redis.call('XRANGE', KEYS[3], '-', '+')) do
   local campos = evento[2]
@@ -47,36 +51,32 @@ for _, evento in ipairs(redis.call('XRANGE', KEYS[3], '-', '+')) do
     redis.call('ZADD', conjuntos[campos[2]], 'XX', texto(quando), campos[4])
   end
 end
-for _, conjunto in pairs(conjuntos) do
+for estado, conjunto in pairs(conjuntos) do
   for _, id in ipairs(redis.call('ZRANGEBYSCORE', conjunto, '(' .. texto(agora), '+inf')) do
-    redis.call('ZADD', conjunto, texto(ate), id)
+    redis.call('ZADD', conjunto, texto(corte - 1), id)
   end
-end
--- O relógio do Redis pode voltar ao trocar de servidor: o que já foi contado não se conta de novo.
-if corte > ate then
-  local falhas = redis.call('ZRANGEBYSCORE', KEYS[1], texto(ate), '(' .. texto(corte), 'WITHSCORES')
-  for i = 2, #falhas, 2 do
-    local quando = tonumber(falhas[i])
-    redis.call('HINCRBY', KEYS[2], texto(quando - quando % HORA), 1)
+  local vencidas = redis.call('ZRANGEBYSCORE', conjunto, '(${VENCIDA}', '(' .. texto(corte), 'WITHSCORES')
+  for i = 1, #vencidas, 2 do
+    local quando = tonumber(vencidas[i + 1])
+    if estado == 'failed' then redis.call('HINCRBY', KEYS[2], texto(quando - quando % HORA), 1) end
+    redis.call('ZADD', conjunto, ${VENCIDA}, vencidas[i])
   end
-  redis.call('HSET', KEYS[2], 'ate', texto(corte))
 end
 for _, hora in ipairs(redis.call('HKEYS', KEYS[2])) do
-  if hora ~= 'ate' and tonumber(hora) < inicio then redis.call('HDEL', KEYS[2], hora) end
+  if tonumber(hora) < inicio then redis.call('HDEL', KEYS[2], hora) end
 end
 redis.call('EXPIRE', KEYS[2], ${(DIAS_NO_PAINEL + 1) * 24 * 60 * 60})
 redis.call('XTRIM', KEYS[3], 'MINID', texto(corte))
-return texto(corte)`;
+return 1`;
 
-/** As já contadas, pela contagem; as outras, pela fila. KEYS: falhas da fila, contagem. */
+/** As já marcadas, pela contagem; as outras, pela fila. KEYS: falhas da fila, contagem. */
 const CONTAR = `${RELOGIO}
 local guardado = redis.call('HGETALL', KEYS[2])
-local ate, total = 0, 0
+local total = redis.call('ZCOUNT', KEYS[1], texto(inicio), '+inf')
 for i = 1, #guardado, 2 do
-  if guardado[i] == 'ate' then ate = tonumber(guardado[i + 1])
-  elseif tonumber(guardado[i]) >= inicio then total = total + tonumber(guardado[i + 1]) end
+  if tonumber(guardado[i]) >= inicio then total = total + tonumber(guardado[i + 1]) end
 end
-return total + redis.call('ZCOUNT', KEYS[1], texto(math.max(ate, inicio)), '+inf')`;
+return total`;
 
 /** Falhas dos últimos 7 dias, em horas cheias, na fila ou já removidas dela. Só o número: o conteúdo da tarefa não fica. */
 export async function contarFalhasRecentes(fila: Queue): Promise<number> {
@@ -128,15 +128,15 @@ export class ProcessadorLimpezaFilas {
       try {
         const backend = fila.getBackend();
         const redis = await backend.client;
-        redis.defineCommand('registrarFalhasEncerradas', { numberOfKeys: 4, lua: REGISTRAR });
-        const corte = Number(await redis.runCommand('registrarFalhasEncerradas', [
+        redis.defineCommand('marcarVencidas', { numberOfKeys: 4, lua: MARCAR_VENCIDAS });
+        await redis.runCommand('marcarVencidas', [
           fila.toKey('failed'), fila.toKey(CONTAGEM), fila.toKey('events'), fila.toKey('completed')
-        ]));
+        ]);
         for (const estado of ['completed', 'failed'] as const) {
           let removidas: number;
           do {
-            // Corte absoluto, o mesmo já contado: o `Queue.clean` refaz a conta com o relógio desta instância. É inclusivo.
-            removidas = (await backend.cleanJobsByState(estado, corte - 1, LOTE)).length;
+            // Só as marcadas: o `Queue.clean` calcularia outro corte, com o relógio desta instância.
+            removidas = (await backend.cleanJobsByState(estado, VENCIDA, LOTE)).length;
             resultado.removidas += removidas;
           } while (removidas === LOTE);
         }
