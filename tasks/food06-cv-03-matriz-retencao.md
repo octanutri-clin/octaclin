@@ -23,7 +23,7 @@ Fonte: `octaclin-backend/src/modulos/pacientes/aplicacao/servico-pacientes.ts`, 
    - evoluções fotográficas;
    - mensagens do portal.
 3. Se esse registro tem menos de 20 anos, a ficha vai para `RETENTION_HELD`, com motivo `prontuario_clinico_20_anos`
-   e base `cfm_guarda_prontuario`. **Nenhum dado é apagado.**
+   e base `cfn_594_2017_lei_13787_2018` (P1; antes, `cfm_guarda_prontuario`). **Nenhum dado é apagado.**
 4. Caso contrário, a ficha vai para `DELETED`:
    - apaga `conversas_portal_paciente`, e por cascata também `mensagens_portal_paciente`;
    - revoga os vínculos de representação;
@@ -142,6 +142,8 @@ O que a rotina mantém, mesmo vencido:
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
 | `arquivos_midia` (coluna `chave_objeto`, binário no storage), `logs_diario_rapido`, `sincronizacoes_mobile` | mantém, inclusive o objeto no storage | O binário não é apagado. Mobile segue NO-GO, mas pode haver dado de piloto. Purga de storage é efeito externo (CV-04) |
+| `comandos_ia318` | apaga (decisão 13) | Pedidos feitos à IA; decidido em 2026-12-24 |
+| `proveniencias_ia318` | mantém | Origem da evolução; segue o prontuário (decisão 13) |
 | `ai_sentiment_analysis`, `food_recognition_cache` | apaga (D3) | Dado derivado por IA a partir de conteúdo do paciente: apagar no `DELETED`? |
 
 ### 9. Regras de automação e auditoria

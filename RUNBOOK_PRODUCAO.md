@@ -333,7 +333,7 @@ export class CriarAlgumaCoisa1720000001039 implements MigrationInterface {
 
 | Valor | Quando usar | O que ele obriga |
 | --- | --- | --- |
-| `fora-de-banda` | a migration executa DDL: `create`/`alter`/`drop` de tabela, funcao, gatilho, indice, tipo, view, sequence, policy ou extensao | aplicar com a role owner antes do merge, pelo procedimento desta secao |
+| `fora-de-banda` | a migration executa DDL: `create`/`alter`/`drop` de tabela, funcao, gatilho, indice, tipo, view, sequence, policy ou extensao | aplicar com a role owner antes do merge, pelo procedimento desta secao. **Excecao:** a `1094`, abaixo |
 | `somente-dados` | a migration so le e escreve linhas (`select`, `insert`, `update`, `delete`) | nada alem do fluxo normal; a role de runtime daria conta |
 
 `pnpm test:migracoes-fora-de-banda` reprova a migration sem declaracao, a
@@ -354,6 +354,47 @@ Dois limites que precisam ser lidos junto:
 - **O criterio e privilegio, e nao risco.** `create index` nao ameaca dado
   nenhum e mesmo assim exige owner. Uma lista escrita por risco perderia
   exatamente esse caso.
+
+### Excecao: a migration 1094 vem depois do deploy
+
+A `1720000001094-BaseLegalGuardaProntuario` corrige um rotulo que o codigo anterior ainda grava. Aplicada antes, uma
+instancia antiga volta a gravar o rotulo velho, e repetir `migration:run` nao ajuda: ela ja consta como aplicada.
+
+1. **Antes do merge da PR da 1094:** aplicar a `1093` e a `1096`.
+   - Usar um checkout que registre as duas e ainda nao tenha a 1094: a branch `claude/registro-financeiro-agenda`
+     (PR #756) ou, depois do merge dela, a `main`. A branch da #750 nao serve, porque nao tem a `1096`.
+   - Rodar `migration:show`. A lista completa tem de trazer a `1093` e a `1096`, aplicadas ou pendentes, e nao pode
+     trazer a 1094. Fora as duas, nenhuma pode estar pendente. Se algo diferir, parar: o checkout ou o banco esta errado.
+   - Rodar `migration:run`, que aplica todas as pendentes de uma vez, e `migration:show` de novo. O merge so pode
+     acontecer com as duas marcadas `[X]` e nenhuma pendente.
+2. **Depois do merge:** confirmar no Render que o deploy novo do backend e do worker esta no ar e que as instancias
+   antigas foram encerradas. Todo processo que grava ficha precisa estar no codigo novo.
+3. Confirmar projeto, branch, banco e role na mesma sessao. A role precisa ser a owner e ter `BYPASSRLS`:
+
+   ```sql
+   select current_database(), current_user, rolbypassrls from pg_roles where rolname = current_user;
+   ```
+
+   Parar se `rolbypassrls` vier `false`.
+4. `migration:show` deve listar so a 1094 como pendente. Se listar outra, parar: o passo 1 nao foi concluido. Rodar `migration:run`.
+5. Conferir. O resultado exigido e **zero**:
+
+   ```sql
+   begin; set local row_security = off;
+   select count(*) from pacientes where legal_basis = 'cfm_guarda_prontuario'; commit;
+   ```
+
+**Se a contagem nao der zero, ou se a 1094 foi aplicada cedo:** nao usar `migration:revert` nem apagar o registro da
+migration. Repetir os passos 2 e 3 e, com autorizacao do proprietario para aquele banco, rodar o mesmo comando dela:
+
+```sql
+begin; set local row_security = off;
+update pacientes set legal_basis = 'cfn_594_2017_lei_13787_2018' where legal_basis = 'cfm_guarda_prontuario';
+select count(*) from pacientes where legal_basis = 'cfm_guarda_prontuario'; -- exigido: 0
+commit; -- se nao deu zero: rollback
+```
+
+O comando muda so o rotulo, em todas as clinicas, e pode ser repetido. Prazo, estado e datas nao mudam.
 
 ### Paridade entre integracao e producao
 
