@@ -200,6 +200,7 @@ test.describe('Fase 197 - modulos avancados', () => {
       else if (url.includes('/alertas')) corpo = { status: 'ok', geradoEm: agora, resumo: { total: 0, criticos: 0, atencao: 0, informativos: 0 }, itens: [] };
       else if (url.includes('/resumo')) corpo = { outbox: { pendente: 0, processando: 0, processado: 0, falhou: 0 }, mobile: { sincronizado: 1, erro: 0 } };
       else if (url.includes('/mobile/sincronizacoes')) corpo = [{ id: 'sync-1', tenantId: 'tenant-1', idLocal: 'local-1', tipo: 'checkin', status: 'sincronizado', criadoEm: agora }];
+      else if (url.includes('/lgpd/eventos-google')) corpo = { aguardando: 0, total: 0, itens: [] };
       else if (url.includes('/lgpd/retencao')) corpo = { versao: '1', geradoEm: agora, politicas: [], resumo: { totalVencidos: 0, itens: [] } };
       else if (url.includes('/comunicacoes/falhas')) corpo = { itens: [], total: 0, pagina: 1, limite: 25, resumo: { total: 0, email: 0, whatsapp: 0, googleCalendar: 0, outbox: 0, outras: 0, reprocessaveis: 0 } };
       else if (url.includes('/paginada') || url.includes('/solicitacoes')) corpo = { itens: [], total: 0, pagina: 1, limite: 25 };
