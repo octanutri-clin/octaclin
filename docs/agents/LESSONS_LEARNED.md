@@ -374,3 +374,14 @@ ClamAV não está configurado, e ficou vermelho em todas as execuções lidas de
 Correção: `GH_REPO` nos workflows de alerta e exceção nominal para a degradação aceita. Como evitar: provar o caminho de falha do
 alerta, não só o de sucesso; tratar alerta aberto há dias como defeito do alerta. Controle: `test:monitor-producao` e
 `test:verificar-seguranca-producao` no job `governanca`. Status do controle: automated.
+
+## 2026-12-27 — CI verde com backend que não inicia
+
+Problema: depois da #759, todo deploy do backend no staging terminou com exit 1; a versão anterior continuou no ar e cinco PRs
+seguintes foram mergeadas com CI verde sem chegar ao staging. Causa: `ControladorExportacaoFicha` (`ModuloPacientes`) passou a usar
+`GuardaReautenticacao`, exportada por `ModuloAuth` sem a dependência dela, `ServicoReautenticacao`; o Nest resolve a guarda no
+injetor do módulo do controlador e aborta. Nenhum gate montava o grafo real: `main.spec.ts` simula o `ModuloAplicacao`, os testes
+do controlador criam as peças à mão e o smoke de telas usa a API de demonstração. Correção: exportar `ServicoReautenticacao`. Como
+evitar: módulo que exporta uma guarda exporta também o que ela injeta; depois de cada merge, conferir o deploy do staging antes de
+seguir a fila. Controle: `octaclin-backend/src/modulo-aplicacao.spec.ts` resolve todas as dependências da aplicação nos papéis
+`web`, `worker` e `all`, sem banco nem Redis. Status do controle: automated (a conferência do deploy é manual).
