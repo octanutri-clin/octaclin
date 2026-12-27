@@ -53,6 +53,7 @@ const argumentosJest = [
   'src/infraestrutura/banco-dados/migracoes/1720000001084-ConcessoesPermissaoUsuario.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001085-DelegacoesCarteiraEVinculosRepresentacao.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001086-ContaUnicaPaciente.integracao.spec.ts',
+  'src/infraestrutura/banco-dados/migracoes/1720000001094-BaseLegalGuardaProntuario.integracao.spec.ts',
   'src/infraestrutura/outbox/purga-outbox.integracao.spec.ts',
   'src/modulos/auth/aplicacao/servico-concessoes-permissao.integracao.spec.ts',
   'src/modulos/pacientes/aplicacao/portal-ciclo-vida.postgres.integracao.spec.ts',
