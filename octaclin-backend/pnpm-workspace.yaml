@@ -28,6 +28,9 @@ overrides:
   js-yaml@3: 3.15.2
   js-yaml@4: 4.3.2
   multer@2: 2.5.0
+  # Licença (2026-12-24): png-js 2.0.0 traz o texto MIT, mas não o declara no manifesto; a 3.2.0 declara e é a que o
+  # pdfkit 0.21 usa. Só decodifica PNG, e a exportação da ficha não coloca imagem no PDF.
+  png-js@2: 3.2.0
   proxy-addr@2: 2.0.8
   qs@6: 6.17.1
 

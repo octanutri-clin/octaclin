@@ -23,6 +23,8 @@ import { AgendaConsultaOrm } from '../agenda/infraestrutura/agenda-consulta.orm'
 import { MensagemNotificacaoOrm } from '../comunicacoes/infraestrutura/mensagem-notificacao.orm';
 import { LogDiarioRapidoOrm } from '../mobile/infraestrutura/log-diario-rapido.orm';
 import { ArquivoMidiaOrm } from '../mobile/infraestrutura/arquivo-midia.orm';
+import { ServicoExportacaoFicha } from './aplicacao/exportacao-ficha/servico-exportacao-ficha';
+import { ControladorExportacaoFicha } from './apresentacao/controlador-exportacao-ficha';
 import { ServicoArmazenamentoObjetos } from '../../infraestrutura/armazenamento/servico-armazenamento-objetos';
 import { PlanoAlimentarItemOrm } from '../planos-alimentares/infraestrutura/plano-alimentar-item.orm';
 import { PlanoAlimentarRefeicaoOrm } from '../planos-alimentares/infraestrutura/plano-alimentar-refeicao.orm';
@@ -161,6 +163,7 @@ const processadores = deveExecutarProcessadores() ? [ProcessadorRecalculoPriorid
     // "filtros-salvos" com :id se este controlador viesse depois.
     ControladorFiltrosSalvosPacientes,
     ControladorPacientes,
+    ControladorExportacaoFicha,
     ControladorPerfilCadastroPaciente,
     ControladorExamesLaboratoriais,
     ControladorCatalogoMarcadoresExames,
@@ -178,6 +181,7 @@ const processadores = deveExecutarProcessadores() ? [ProcessadorRecalculoPriorid
     ServicoGestacoesPaciente,
     ServicoRetornosSemConsulta,
     ServicoPacientes,
+    ServicoExportacaoFicha,
     ServicoPerfilCadastroPaciente,
     ServicoDuplicidadePacientes,
     ServicoFiltrosSalvosPacientes,

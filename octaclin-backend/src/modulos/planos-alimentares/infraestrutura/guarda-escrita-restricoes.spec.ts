@@ -42,7 +42,9 @@ const INFRAESTRUTURA: Record<string, string> = {
   'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.pedidos.spec.ts': 'teste unitário sintético do portal do paciente (P2d-3b)',
   'modulos/pacientes/aplicacao/ultimo-registro-prontuario.postgres.integracao.spec.ts': 'prova sintética em PostgreSQL descartável (CV-03 D1)',
   'modulos/planos-alimentares/dominio/conteudo-restricao.ts': 'comentário que nomeia as colunas protegidas',
-  'modulos/agenda/aplicacao/limpeza-agenda.integracao.spec.ts': 'prova em PostgreSQL descartável da limpeza da agenda (R4-756-03)'
+  'modulos/agenda/aplicacao/limpeza-agenda.integracao.spec.ts': 'prova em PostgreSQL descartável da limpeza da agenda (R4-756-03)',
+  'modulos/pacientes/aplicacao/exportacao-ficha/catalogo.ts': 'lista de tabelas da exportação da ficha; quem lê é coletar-ficha.ts',
+  'modulos/pacientes/aplicacao/exportacao-ficha/exportacao-ficha.integracao.spec.ts': 'prova da exportação em PostgreSQL descartável'
 };
 /** Serviços que podem acessar as tabelas. Entram só por revisão (P2 em diante). */
 const CONSUMIDORES: Record<string, string> = {
@@ -55,7 +57,8 @@ const CONSUMIDORES: Record<string, string> = {
   'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts': 'portal do paciente: resumo, pedidos e cancelamento pelo autor, com autorização do portal e codec (P2d-3b)',
   'modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts': 'pendências da carteira do titular com a concessão: só contagem e data, sem coluna cifrada de restrição (P3-9)',
   'modulos/pacientes/aplicacao/ultimo-registro-prontuario.ts': 'prazo de guarda do prontuário: só a data mais recente, sem coluna cifrada (CV-03 D1)',
-  'modulos/agenda/aplicacao/limpar-agenda-ficha.ts': 'limpeza da agenda: só confere se houve registro no dia da consulta, sem coluna cifrada (R4-756-03)'
+  'modulos/agenda/aplicacao/limpar-agenda-ficha.ts': 'limpeza da agenda: só confere se houve registro no dia da consulta, sem coluna cifrada (R4-756-03)',
+  'modulos/pacientes/aplicacao/exportacao-ficha/coletar-ficha.ts': 'exportação da ficha: só com autorizarRestricaoClinica, decifrada pelo codec (CV-03, decisão 3)'
 };
 /** Consumidores que só contam linhas, leem ou comparam datas: dispensados do codec, mas não podem citar nenhuma coluna cifrada das tabelas de restrições. */
 const CONSUMIDORES_SEM_CONTEUDO = [
@@ -99,7 +102,7 @@ describe('FOOD06 R4: guarda de acesso às tabelas de restrições', () => {
   it('as exceções existem de fato e a lista de consumidores é nominal', () => {
     const citamRel = new Set(citam.map(f => f.rel));
     for (const e of Object.keys(INFRAESTRUTURA)) expect(citamRel.has(e)).toBe(true);
-    expect(Object.keys(CONSUMIDORES)).toEqual(['modulos/planos-alimentares/aplicacao/servico-confirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-registro-pendencia-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-reconfirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/integridade-avaliacao-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-leitura-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts', 'modulos/pacientes/aplicacao/ultimo-registro-prontuario.ts', 'modulos/agenda/aplicacao/limpar-agenda-ficha.ts']);
+    expect(Object.keys(CONSUMIDORES)).toEqual(['modulos/planos-alimentares/aplicacao/servico-confirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-registro-pendencia-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-reconfirmacao-restricao.ts', 'modulos/planos-alimentares/aplicacao/integridade-avaliacao-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-leitura-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-solicitacoes-restricao.ts', 'modulos/planos-alimentares/aplicacao/servico-portal-restricoes.ts', 'modulos/planos-alimentares/aplicacao/servico-pendencias-carteira-restricoes.ts', 'modulos/pacientes/aplicacao/ultimo-registro-prontuario.ts', 'modulos/agenda/aplicacao/limpar-agenda-ficha.ts', 'modulos/pacientes/aplicacao/exportacao-ficha/coletar-ficha.ts']);
     for (const c of Object.keys(CONSUMIDORES)) expect(citamRel.has(c)).toBe(true);
     expect(todos.filter(f => ORM(f.rel))).toHaveLength(7);
   });
