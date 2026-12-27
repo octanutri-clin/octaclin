@@ -34,6 +34,7 @@ import { ServicoDisponibilidadeCatalogos } from './aplicacao/servico-disponibili
 import { ControladorOperacoes } from './apresentacao/controlador-operacoes';
 import { ServicoRolloutOperacional } from './aplicacao/servico-rollout-operacional';
 import { FILA_NOTIFICACOES } from '../comunicacoes/aplicacao/servico-comunicacoes';
+import { ServicoRemocoesGoogleBloqueadas } from '../agenda/aplicacao/servico-remocoes-google-bloqueadas';
 import { FILA_SINCRONIZACAO_GOOGLE } from '../agenda/aplicacao/servico-sincronizacao-google-calendar';
 import { FILA_AUTOMACOES } from '../automacoes/aplicacao/servico-automacoes';
 
@@ -74,6 +75,7 @@ import { FILA_AUTOMACOES } from '../automacoes/aplicacao/servico-automacoes';
     AdaptadorEmailSmtp,
     ServicoGoogleCalendar,
     ServicoConexaoGoogleCalendar,
+    ServicoRemocoesGoogleBloqueadas,
     { provide: REDIS_OAUTH_STATE_GOOGLE, useFactory: () => new Redis(criarConexaoRedis()) },
     CriptografiaDadosSensiveis,
     ServicoMenorPrivilegioProviders

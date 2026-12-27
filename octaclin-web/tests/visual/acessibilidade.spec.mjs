@@ -3696,6 +3696,10 @@ async function prepararOperacoes(page, opcoes = {}) {
     responderJson(route, { corpo: retencaoLgpdFixture, ...retencao })
   );
 
+  await page.route('**/api/operacoes/lgpd/eventos-google', (route) =>
+    responderJson(route, { corpo: { aguardando: 0, total: 0, itens: [] } })
+  );
+
   await page.route('**/api/operacoes/lgpd/retencao/programar', (route) => {
     chamadas.mutacoes.push('POST /api/operacoes/lgpd/retencao/programar');
     return responderJson(route, {

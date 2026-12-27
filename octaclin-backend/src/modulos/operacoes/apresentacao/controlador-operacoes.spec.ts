@@ -9,7 +9,7 @@ describe('ControladorOperacoes', () => {
     const servicoOperacoes = {
       listarAlertasOperacionais: jest.fn(async () => ({ status: 'atencao', itens: [] }))
     };
-    const controlador = new ControladorOperacoes(servicoOperacoes as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const controlador = new ControladorOperacoes(servicoOperacoes as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
 
     await expect(
       controlador.listarAlertasOperacionais({
@@ -39,6 +39,19 @@ describe('ControladorOperacoes', () => {
     ]);
   });
 
+  it('eventos do Google de fichas eliminadas: usa a clínica e o autor da sessão, exige a permissão de fila e não guarda resposta', async () => {
+    const remocoes = { listar: jest.fn(async () => ({ aguardando: 0, total: 0, itens: [] })), encerrar: jest.fn(async () => undefined) };
+    const controlador = new ControladorOperacoes({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, remocoes as never);
+    const usuario = { tenantId: 'tenant-1', usuarioId: 'admin-1', papel: 'SuperAdmin' as const, emailHash: 'hash', permissoes: [] };
+    await expect(controlador.listarEventosGoogleEliminados(usuario)).resolves.toEqual({ aguardando: 0, total: 0, itens: [] });
+    await expect(controlador.encerrarEventoGoogleEliminado(usuario, 'tarefa-1')).resolves.toEqual({ encerrado: true });
+    expect(remocoes.listar).toHaveBeenCalledWith('tenant-1');
+    expect(remocoes.encerrar).toHaveBeenCalledWith('tenant-1', 'tarefa-1', 'admin-1');
+    const { listarEventosGoogleEliminados: listar, encerrarEventoGoogleEliminado: encerrar } = ControladorOperacoes.prototype;
+    expect(Reflect.getMetadata(CHAVE_PERMISSOES, encerrar)).toEqual(['operacoes.outbox.reprocessar']);
+    for (const rota of [listar, encerrar]) expect(Reflect.getMetadata('__headers__', rota)).toEqual([{ name: 'Cache-Control', value: 'private, no-store' }]);
+  });
+
   it('deve expor rollout e alterar flags somente pelo tenant alvo informado', async () => {
     const rollout = { obter: jest.fn(async () => ({ status: 'ok' })) };
     const flags = {
@@ -46,7 +59,7 @@ describe('ControladorOperacoes', () => {
       atualizar: jest.fn(async () => ({ configuracaoValida: true, flags: [] }))
     };
     const auditoria = { registrar: jest.fn(async () => undefined) };
-    const controlador = new ControladorOperacoes({} as never, {} as never, auditoria as never, rollout as never, flags as never, {} as never, {} as never, {} as never);
+    const controlador = new ControladorOperacoes({} as never, {} as never, auditoria as never, rollout as never, flags as never, {} as never, {} as never, {} as never, {} as never);
     const usuario = {
       tenantId: '00000000-0000-4000-8000-000000000001',
       usuarioId: 'admin-1',
@@ -96,7 +109,7 @@ describe('ControladorOperacoes', () => {
       {} as never,
       {} as never,
       {} as never,
-      menorPrivilegio as never, {} as never, {} as never);
+      menorPrivilegio as never, {} as never, {} as never, {} as never);
 
     await expect(controlador.obterMenorPrivilegioProviders()).resolves.toEqual({ veredicto: 'conforme' });
     expect(menorPrivilegio.avaliar).toHaveBeenCalledTimes(1);
@@ -121,7 +134,7 @@ describe('ControladorOperacoes', () => {
         auditoria as never,
         {} as never,
         {} as never,
-        {} as never, {} as never, {} as never);
+        {} as never, {} as never, {} as never, {} as never);
       return { controlador, auditoria };
     };
 
@@ -375,7 +388,7 @@ describe('ControladorOperacoes', () => {
         auditoria,
         {} as never,
         {} as never,
-        {} as never, {} as never, {} as never);
+        {} as never, {} as never, {} as never, {} as never);
 
       await expect(controlador.exportarAuditoriaCsv(usuario, requisicao)).resolves.toBe(csv);
       await expect(controlador.reprocessarOutbox(usuario, requisicao, 'evento-1')).resolves.toMatchObject({

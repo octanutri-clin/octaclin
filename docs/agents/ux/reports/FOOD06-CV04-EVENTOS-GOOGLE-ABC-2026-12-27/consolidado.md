@@ -1,0 +1,38 @@
+# FOOD06 CV-04 3c: eventos do Google de fichas eliminadas, etapas A, B e C
+
+## Contexto e execução
+
+- Escopo: decisão do proprietário de 2026-12-23 (com o Google desconectado, a pendência fica visível) e pedido de 2026-12-27:
+  data, botão "já conferi no Google" e nada do nome do paciente. Base: PR #779.
+- Modalidade: **simulações sequenciais pelo agente principal, não independentes**, com os papéis `octaclin-nutricionista-ux` e
+  `octaclin-paciente-ux`. Sem pessoas reais.
+- Etapa A: plano e código da Central, antes de escrever a tela. Etapas B e C: tela executada em Chromium, no computador
+  (1280 px) e no celular (390 px), com dados sintéticos.
+- Limitações: Google real não usado; leitor de tela não testado (só axe e teclado).
+
+## Nutricionista e administração da clínica
+
+- **Positivo:** a data e a agenda bastam para achar o evento; cada linha diz o que fazer; no caso comum, reconectar resolve sem
+  mais nada.
+- **Dificuldade:** quem vê a lista é o administrador, mas quem abre a agenda é o profissional. A conversa entre eles é por fora.
+
+## Paciente
+
+- Não usa esta tela e não recebe aviso. É afetado porque o nome dele pode continuar na agenda: confirmar sem conferir deixa o
+  dado lá para sempre.
+
+## Achados
+
+| ID | Etapa | Problema | Prioridade | Solução | Estado |
+| --- | --- | --- | --- | --- | --- |
+| NUX-01 | A | "Falha" sozinha não diz o que fazer | P1 | Orientação por motivo, em frase comum | Aplicado |
+| PUX-01 | A | Confirmar sem conferir deixa o nome na agenda | P1 | Pergunta antes, com data e agenda, e diz que não se desfaz | Aplicado |
+| NUX-02 | A | Lista vazia por falha pareceria "tudo certo" | P1 | Erro próprio, com "Atualizar" | Aplicado |
+| NUX-03 | A | Evento sumiu da lista sem explicação ao voltar para a fila | P2 | Mensagem e contagem do que está na fila | Aplicado |
+| NUX-04 | B | O texto da conta trocada não dizia para apagar, e "depois desta consulta" confundia | P2 | "Depois que esta consulta foi marcada"; conferir e apagar | Aplicado |
+| NUX-05 | B | O foco do teclado se perdia quando a linha saía | P2 | Foco volta ao título da parte | Aplicado |
+| NUX-06 | A | O profissional não fica sabendo pelo sistema | P2 | Aviso no sino do profissional, sem nome do paciente | BACKLOG |
+| NUX-07 | A | Falha do Google que já passou só volta à fila com reconexão | P3 | Botão "Tentar de novo" | BACKLOG |
+| NUX-08 | A | Consulta remarcada pode ter evento em outro horário | P3 | Orientar a procurar também a data anterior | BACKLOG |
+
+Etapa C: sem P0 nem P1 aberto.

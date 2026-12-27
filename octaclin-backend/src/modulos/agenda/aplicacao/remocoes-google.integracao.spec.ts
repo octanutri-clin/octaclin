@@ -9,6 +9,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { ERRO_EVENTO_GOOGLE_INCERTO } from './escrita-google';
 import { ProcessadorLimpezaAgenda } from './processador-limpeza-agenda';
 import { ProcessadorRemocoesGoogle } from './processador-remocoes-google';
+import { ServicoRemocoesGoogleBloqueadas } from './servico-remocoes-google-bloqueadas';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import { identificadorEventoGoogleDaConsulta as idFixo, ServicoGoogleCalendar } from './servico-google-calendar';
 
@@ -386,5 +387,85 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
     await expect(processador.processar(agora)).resolves.toMatchObject({ clinicas: 2, apagados: 1, adiados: 1 });
     expect(await tarefa(daB)).toBeUndefined();
     expect(await tarefa(daA)).toMatchObject({ estado: 'pendente' });
+  });
+
+  describe('fatia 3c: eventos que o OctaClin não conseguiu apagar', () => {
+    const bloqueada = (erro: string) => ({ estado: 'bloqueada', ultimo_erro: erro, tentativas: 1, atualizado_em: horas(-2) });
+    const central = () => new ServicoRemocoesGoogleBloqueadas(new ExecutorTenant(runtime), new CriptografiaDadosSensiveis());
+    const autor = { usuarioId: '' };
+    const idTarefa = async (consultaId: string) => (await um('select id from agenda_remocoes_google where consulta_id=$1', [consultaId]))?.id as string;
+    const trilha = (consultaId: string) => owner.query(`select tenant_id, usuario_id, recurso_tipo, metadados from user_action_logs where acao='operacoes.google_evento_eliminado.encerrar' and recurso_id=$1`, [consultaId]);
+
+    beforeAll(async () => {
+      autor.usuarioId = (await um('select usuario_id from profissionais where id=$1', [a.profissionalId])).usuario_id;
+      await owner.query('update profissionais set nome_criptografado=$2 where id=$1', [a.profissionalId, new CriptografiaDadosSensiveis().criptografar('Dra. Sintetica')]);
+    });
+
+    it('lista só as bloqueadas da própria clínica, por profissional e data, sem nada do paciente nem do evento', async () => {
+      const tarde = await pendente(a, { ...vinculo('evt-secreto'), titulo: 'Consulta de Ana', inicio_em: new Date('2026-07-02T15:00:00Z'), fim_em: new Date('2026-07-02T16:00:00Z') }, bloqueada('falha_google_calendar'));
+      const cedo = await pendente(a, { inicio_em: new Date('2026-07-01T15:00:00Z'), fim_em: new Date('2026-07-01T16:00:00Z') }, bloqueada('conexao_trocada'));
+      const semProfissional = await pendente(a, { profissional_id: null }, bloqueada('google_desconectado'));
+      await pendente(a);
+      await pendente(b, {}, bloqueada('google_desconectado'));
+
+      const lista = await central().listar(a.tenantId);
+
+      expect(lista).toMatchObject({ aguardando: 1, total: 3 });
+      expect(lista.itens.filter(({ profissional }) => profissional)).toEqual([
+        { id: await idTarefa(cedo), motivo: 'conexao_trocada', profissional: 'Dra. Sintetica', consultaInicioEm: '2026-07-01T15:00:00.000Z', consultaFimEm: '2026-07-01T16:00:00.000Z', bloqueadoEm: horas(-2).toISOString() },
+        { id: await idTarefa(tarde), motivo: 'falha_google_calendar', profissional: 'Dra. Sintetica', consultaInicioEm: '2026-07-02T15:00:00.000Z', consultaFimEm: '2026-07-02T16:00:00.000Z', bloqueadoEm: horas(-2).toISOString() }
+      ]);
+      expect(lista.itens.find(({ profissional }) => !profissional)).toMatchObject({ id: await idTarefa(semProfissional), profissional: null, motivo: 'google_desconectado' });
+      const cru = JSON.stringify(lista), pacientes = await owner.query('select paciente_id, id from agenda_consultas');
+      for (const vazou of ['Ana', 'evt-secreto', 'calendar.google', ...pacientes.flatMap((c: { paciente_id: string; id: string }) => [c.paciente_id, c.id])]) expect(cru).not.toContain(vazou);
+    });
+
+    it('nome do profissional ilegível não derruba a lista', async () => {
+      await pendente(b, {}, bloqueada('google_desconectado'));
+      await expect(central().listar(b.tenantId)).resolves.toMatchObject({ total: 1, itens: [{ profissional: null }] });
+    });
+
+    it('mostra 50 por vez e informa o total', async () => {
+      const id = await pendente(a, {}, bloqueada('google_desconectado'));
+      await owner.query(`with novas as (insert into agenda_consultas(tenant_id,paciente_id,profissional_id,titulo,inicio_em,fim_em,status)
+          select tenant_id,paciente_id,profissional_id,titulo,inicio_em + n * interval '1 day',fim_em + n * interval '1 day',status from agenda_consultas, generate_series(1,50) n where id=$1 returning id)
+        insert into agenda_remocoes_google(tenant_id,consulta_id,estado,ultimo_erro) select $2, id, 'bloqueada', 'google_desconectado' from novas`, [id, a.tenantId]);
+      const lista = await central().listar(a.tenantId);
+      expect([lista.total, lista.itens.length]).toEqual([51, 50]);
+    });
+
+    it('"já conferi": tira da fila, limpa o vínculo, libera a consulta e registra quem confirmou, sem chamar o Google', async () => {
+      const id = await pendente(a, vinculo(), bloqueada('falha_google_calendar'));
+      await central().encerrar(a.tenantId, await idTarefa(id), autor.usuarioId);
+
+      expect(await tarefa(id)).toBeUndefined();
+      expect(await um('select google_event_id e, google_event_html_link l, google_resumo r from agenda_consultas where id=$1', [id]))
+        .toEqual({ e: null, l: null, r: { sincronizado: false, motivo: 'evento_google_cancelado' } });
+      expect(await trilha(id)).toEqual([{ tenant_id: a.tenantId, usuario_id: autor.usuarioId, recurso_tipo: 'agenda_consulta', metadados: { motivoTecnico: 'falha_google_calendar' } }]);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['de outra clínica', () => b, {}, 'DELETED', 404],
+      ['que voltou para a fila', () => a, { estado: 'pendente' }, 'DELETED', 409],
+      ['de ficha não eliminada', () => a, {}, 'RETENTION_HELD', 409]
+    ] as const)('não encerra tarefa %s', async (_, clinica, extra, status, esperado) => {
+      const id = await pendente(clinica(), vinculo(), { ...bloqueada('google_desconectado'), ...extra }, status);
+      await expect(central().encerrar(a.tenantId, await idTarefa(id), autor.usuarioId)).rejects.toMatchObject({ status: esperado });
+      expect(await tarefa(id)).toBeDefined();
+      expect(await um('select google_event_id e from agenda_consultas where id=$1', [id])).toEqual({ e: 'evt' });
+      expect(await trilha(id)).toEqual([]);
+    });
+
+    it('sem a trilha gravada, nada é encerrado; e o segundo clique responde 404', async () => {
+      const id = await pendente(a, vinculo(), bloqueada('google_desconectado'));
+      const tarefaId = await idTarefa(id);
+      await expect(central().encerrar(a.tenantId, tarefaId, randomUUID())).rejects.toThrow();
+      expect(await tarefa(id)).toBeDefined();
+      const dois = await Promise.allSettled([1, 2].map(() => central().encerrar(a.tenantId, tarefaId, autor.usuarioId)));
+      expect(dois.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect(dois.find(({ status }) => status === 'rejected')).toMatchObject({ reason: { status: 404 } });
+      expect(await trilha(id)).toHaveLength(1);
+    });
   });
 });

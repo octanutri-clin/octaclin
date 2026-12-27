@@ -1,6 +1,6 @@
 # FOOD06 CV-04 fatia 3: apagar os eventos do Google da ficha eliminada
 
-- Situação: fatias **3a** (migration 1097 e gravação das tarefas) e **3b** (rotina que apaga) em revisão; 3c não começou. Risco **R4** (PHI, eliminação, provedor externo).
+- Situação: fatias **3a** (migration 1097 e gravação das tarefas), **3b** (rotina que apaga) e **3c** (tela dos bloqueados) em revisão. Risco **R4** (PHI, eliminação, provedor externo).
 - Decisão do proprietário (2026-12-23): na eliminação, os eventos são **apagados**, não anonimizados. As demais decisões
   estão no fim do documento.
 - Depende de: #717 (mergeada), #718, #741 e #742. Trabalho base: `food06-cv-04-entregas-assincronas.md`.
@@ -92,8 +92,18 @@ na matriz de retenção (gate da #723).
 - "Único calendário": a conexão é anterior à consulta, ou é a primeira do profissional e não há agenda compartilhada antiga
   (`GOOGLE_CALENDAR_REFRESH_TOKEN`).
 
-**Limite:** a tarefa bloqueada ainda não aparece na tela. Ela precisa de um aviso com a data e de uma ação "já conferi no Google",
-porque um 404 com vínculo nunca se resolve sozinho. É a fatia 3c.
+## O que a 3c entregou
+
+Em Operações > LGPD, a parte "Eventos do Google de fichas eliminadas":
+
+- Mostra só as tarefas bloqueadas (até 50 por vez, com o total) e quantas ainda estão na fila.
+- Cada linha tem a data da consulta, a agenda do profissional e o que fazer. Nada do paciente, da consulta ou do evento.
+- "Já conferi no Google" pergunta antes. Confirmado, limpa o vínculo, tira a tarefa e grava quem confirmou, tudo na mesma
+  transação. Usa a permissão `operacoes.outbox.reprocessar`.
+- Recusa tarefa de outra clínica (404), tarefa que voltou para a fila e ficha que não está em `DELETED` (409).
+
+**Limites:** a data é a da consulta no OctaClin; se ela foi remarcada e o Google não acompanhou, o evento está em outro horário. O
+aviso ao próprio profissional ficou no backlog de UX.
 
 ## Limites
 

@@ -592,3 +592,29 @@ export async function reprocessarFalhaComunicacao(id: string): Promise<FalhaComu
     { method: 'POST' }
   );
 }
+
+export type MotivoEventoGoogleBloqueado = 'google_desconectado' | 'conexao_trocada' | 'falha_google_calendar' | 'ficha_nao_eliminada';
+
+/** Evento do Google de uma ficha eliminada que o OctaClin não conseguiu apagar. Sem nada do paciente. */
+export interface EventoGoogleBloqueado {
+  id: string;
+  motivo: MotivoEventoGoogleBloqueado;
+  profissional: string | null;
+  consultaInicioEm: string;
+  consultaFimEm: string;
+  bloqueadoEm: string;
+}
+
+export interface EventosGoogleBloqueados {
+  aguardando: number;
+  total: number;
+  itens: EventoGoogleBloqueado[];
+}
+
+export async function carregarEventosGoogleBloqueados(opcoes?: { signal?: AbortSignal }): Promise<EventosGoogleBloqueados> {
+  return requisitar<EventosGoogleBloqueados>('/api/operacoes/lgpd/eventos-google', { signal: opcoes?.signal, cache: 'no-store' });
+}
+
+export async function encerrarEventoGoogleBloqueado(id: string): Promise<{ encerrado: boolean }> {
+  return requisitar<{ encerrado: boolean }>(`/api/operacoes/lgpd/eventos-google/${encodeURIComponent(id)}/encerrar`, { method: 'POST' });
+}
