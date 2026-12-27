@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
-import { exigirFichaAceitaEscrita, fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import {
   EstadoFichaParaEfeitos,
   fichaAceitaEfeitosExternos,
@@ -58,6 +58,7 @@ import {
   RemarcarConsultaAgendaDto,
   ResultadoNotificacaoAgenda
 } from './dtos';
+import { exigirPacienteAgendavel } from './exigir-paciente-agendavel';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import {
   alocarSeqEscritaGoogle,
@@ -147,6 +148,9 @@ const STATUS_CONSULTA_ATIVOS: StatusAgendaConsulta[] = ['agendada', 'reagendada'
 /** PB-19 (Fase 277): teto de ocorrencias por serie, independente do criterio de termino escolhido. */
 const MAX_OCORRENCIAS_RECORRENCIA = 52;
 export const STATUS_CONSULTA_TERMINAIS: StatusAgendaConsulta[] = [...STATUS_TERMINAIS_DO_AVISO];
+
+/** Início da referência das consultas nascidas de um pedido público. Só a aprovação do pedido a usa (R4-758-09). */
+export const PREFIXO_REFERENCIA_PEDIDO = 'agenda-publica:';
 
 interface ContextoConsultaCriada {
   consulta: AgendaConsultaOrm;
@@ -393,13 +397,21 @@ export class ServicoAgenda {
     });
   }
 
+  /**
+   * `antesDeGravar` roda na transação que grava, com a ficha travada e antes da trava da agenda do profissional. Se ele
+   * lançar, nada é criado (R4-758-08). A consulta que já existe com a mesma referência é devolvida sem chamá-lo.
+   */
   async criarConsulta(
     tenantId: string,
     dados: CriarConsultaAgendaDto,
     usuario: UsuarioAutenticado,
-    recorrenciaId?: string
+    recorrenciaId?: string,
+    antesDeGravar?: (gerenciador: EntityManager) => Promise<void>
   ): Promise<ConsultaAgendaRespostaDto> {
     const referenciaExterna = dados.referenciaExterna?.trim();
+    if (!antesDeGravar && referenciaExterna?.startsWith(PREFIXO_REFERENCIA_PEDIDO)) {
+      throw new BadRequestException('Esta referencia externa e reservada para os pedidos da agenda publica.');
+    }
     if (referenciaExterna) {
       const existente = await this.executorTenant.executar(tenantId, async (gerenciador) => {
         const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { tenantId, referenciaExterna } });
@@ -410,7 +422,7 @@ export class ServicoAgenda {
     }
     let contexto: ContextoConsultaCriada;
     try {
-      contexto = await this.criarRegistroInterno(tenantId, { ...dados, referenciaExterna }, usuario, recorrenciaId);
+      contexto = await this.criarRegistroInterno(tenantId, { ...dados, referenciaExterna }, usuario, recorrenciaId, antesDeGravar);
     } catch (erro) {
       if (!referenciaExterna || !this.ehConflitoReferenciaExterna(erro)) throw erro;
       const existente = await this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -571,32 +583,6 @@ export class ServicoAgenda {
   }
 
   /**
-   * CV-02a: escopo de escrita da agenda sobre a ficha. Carteira primeiro (404 uniforme, DELETED incluída);
-   * depois 409 em DELETION_PENDING. O lock compartilhado serializa com a eliminação (FOR UPDATE) até o
-   * commit da transação que chama.
-   */
-  private async exigirPacienteAgendavel(
-    gerenciador: EntityManager,
-    tenantId: string,
-    pacienteId: string,
-    profissionalIdDoUsuario: string | undefined
-  ): Promise<PacienteOrm> {
-    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
-      where: {
-        id: pacienteId,
-        tenantId,
-        arquivadoEm: IsNull(),
-        statusCicloVida: Not('DELETED'),
-        ...(profissionalIdDoUsuario ? { profissionalResponsavelId: profissionalIdDoUsuario } : {})
-      },
-      lock: { mode: 'pessimistic_read' }
-    });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-    exigirFichaAceitaEscrita(paciente.statusCicloVida);
-    return paciente;
-  }
-
-  /**
    * CV-02a (R4-684-06): a consulta já foi gravada com a ficha travada, mas as integrações rodam depois
    * do commit. Antes de despachar, a ficha é relida; se ela entrou em eliminação, nada externo sai.
    * A janela entre esta leitura e a chamada externa é residual e fica com a eliminação (cancelar
@@ -678,7 +664,7 @@ export class ServicoAgenda {
     const recorrencia = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       // CV-02a (R4-684-02): a série só nasce para ficha agendável, na mesma transação e sob o mesmo lock.
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      await this.exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
+      await exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
       const repositorio = gerenciador.getRepository(AgendaRecorrenciaOrm);
       return repositorio.save(
         repositorio.create({
@@ -1223,21 +1209,43 @@ export class ServicoAgenda {
     dados: CancelarConsultaAgendaDto,
     usuario: UsuarioAutenticado
   ): Promise<ConsultaAgendaRespostaDto> {
+    return this.exigirConsultaCancelada(await this.cancelarPelaEquipe(tenantId, consultaId, dados, usuario));
+  }
+
+  /**
+   * Cancela a consulta criada para um pedido que não foi concluído. `aindaCabe` responde na mesma transação, com a ficha
+   * e a consulta travadas; `false` deixa tudo como está (R4-758-05).
+   */
+  async desfazerConsultaCriada(
+    tenantId: string,
+    consultaId: string,
+    usuario: UsuarioAutenticado,
+    aindaCabe: (gerenciador: EntityManager) => Promise<boolean>
+  ): Promise<void> {
+    await this.cancelarPelaEquipe(tenantId, consultaId, {}, usuario, aindaCabe);
+  }
+
+  private async cancelarPelaEquipe(
+    tenantId: string,
+    consultaId: string,
+    dados: CancelarConsultaAgendaDto,
+    usuario: UsuarioAutenticado,
+    aindaCabe?: (gerenciador: EntityManager) => Promise<boolean>
+  ): Promise<ConsultaAgendaRespostaDto | undefined> {
     const profissionalIdDoUsuario = await this.executorTenant.executar(tenantId, (gerenciador) =>
       resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
     );
-    return this.exigirConsultaCancelada(
-      await this.executarCancelamento(
-        tenantId,
-        consultaId,
-        dados,
-        {
-          profissionalId: profissionalIdDoUsuario,
-          pacienteResponsavelId: usuario.papel === 'Professional' ? profissionalIdDoUsuario : undefined
-        },
-        'profissional',
-        true
-      )
+    return this.executarCancelamento(
+      tenantId,
+      consultaId,
+      dados,
+      {
+        profissionalId: profissionalIdDoUsuario,
+        pacienteResponsavelId: usuario.papel === 'Professional' ? profissionalIdDoUsuario : undefined,
+        aindaCabe
+      },
+      'profissional',
+      true
     );
   }
 
@@ -1280,7 +1288,10 @@ export class ServicoAgenda {
     tenantId: string,
     consultaId: string,
     dados: CancelarConsultaAgendaDto,
-    escopo: { profissionalId?: string; pacienteId?: string; googleEventId?: string; pacienteResponsavelId?: string },
+    escopo: {
+      profissionalId?: string; pacienteId?: string; googleEventId?: string; pacienteResponsavelId?: string;
+      aindaCabe?: (gerenciador: EntityManager) => Promise<boolean>;
+    },
     origem: OrigemCancelamentoConsulta,
     propagarParaGoogle: boolean,
     permitirCancelamentoIdempotente = true
@@ -1298,7 +1309,7 @@ export class ServicoAgenda {
         pacienteResponsavelId: escopo.pacienteResponsavelId,
         ignorarFichaBloqueada: origem === 'google'
       });
-      if (!atual) return undefined;
+      if (!atual || (escopo.aindaCabe && !(await escopo.aindaCabe(gerenciador)))) return undefined;
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) {
         if (propagarParaGoogle) seqEscrita = await alocarSeqEscritaGoogle(gerenciador, tenantId, atual.id);
@@ -1456,7 +1467,8 @@ export class ServicoAgenda {
     tenantId: string,
     dados: CriarConsultaAgendaDto,
     usuario: UsuarioAutenticado,
-    recorrenciaId?: string
+    recorrenciaId?: string,
+    antesDeGravar?: (gerenciador: EntityManager) => Promise<void>
   ): Promise<ContextoConsultaCriada> {
     const inicioEm = dataValida(dados.inicioEm);
     const fimEm = this.calcularFim(inicioEm, dados);
@@ -1464,7 +1476,8 @@ export class ServicoAgenda {
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
-      const paciente = await this.exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
+      const paciente = await exigirPacienteAgendavel(gerenciador, tenantId, dados.pacienteId, profissionalIdDoUsuario);
+      await antesDeGravar?.(gerenciador);
 
       const profissionalId = profissionalIdDoUsuario ?? dados.profissionalId ?? paciente.profissionalResponsavelId;
       const profissional = profissionalId

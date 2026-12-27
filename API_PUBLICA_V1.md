@@ -136,6 +136,9 @@ O fluxo preserva validacao de conflito, Google Agenda quando conectado e
 notificacoes configuradas. `referenciaExterna` tem a mesma garantia idempotente
 da criacao de paciente.
 
+Referencias que comecam com `agenda-publica:` sao reservadas para os pedidos da
+agenda publica: enviar uma delas responde 400.
+
 ### `DELETE /v1/consultas/:id`
 
 Requer `agenda:escrever`. Cancela a consulta pelo fluxo de dominio; nao remove o
