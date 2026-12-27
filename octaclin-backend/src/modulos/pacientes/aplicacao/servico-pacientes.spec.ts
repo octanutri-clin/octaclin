@@ -3701,7 +3701,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
         if (entidade === ProfissionalOrm && opcoes.profissionalId) {
           return { findOne: jest.fn(async () => ({ id: opcoes.profissionalId })) };
         }
-        return { findOne: jest.fn(async () => null) };
+        return { findOne: jest.fn(async () => null), find: jest.fn(async () => []) };
       })
     };
     const executorTenant = {

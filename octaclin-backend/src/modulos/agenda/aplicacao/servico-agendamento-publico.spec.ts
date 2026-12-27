@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { ServicoProtecaoAbuso } from '../../auth/aplicacao/servico-protecao-abuso';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
 import { AgendaBloqueioManualOrm } from '../infraestrutura/agenda-bloqueio-manual.orm';
@@ -115,7 +116,10 @@ function criarRepositorioProfissional(estado: EstadoFalso) {
 
 function criarRepositorioConsulta(estado: EstadoFalso) {
   return {
-    find: jest.fn(async () => estado.consultas ?? [])
+    find: jest.fn(async (consulta?: { where?: Partial<AgendaConsultaOrm> }) =>
+      (estado.consultas ?? []).filter((item) => !consulta?.where?.referenciaExterna || Boolean(item.referenciaExterna))),
+    // A conferência da ficha e da situação está provada em PostgreSQL (limpeza-agenda.integracao.spec.ts).
+    findOne: jest.fn(async (consulta?: { where?: { id?: string } }) => ({ id: consulta?.where?.id }))
   };
 }
 
@@ -231,6 +235,7 @@ function criarServico(estado: EstadoFalso = {}) {
       if (entidade === AgendaBloqueioExternoOrm) return repositorios.bloqueio;
       if (entidade === AgendaBloqueioManualOrm) return repositorios.bloqueioManual;
       if (entidade === AgendaSolicitacaoOrm) return repositorios.solicitacao;
+      if (entidade === PacienteOrm) return { findOne: async () => ({ id: 'paciente-1', statusCicloVida: 'ACTIVE' }) };
       if (entidade === TenantConfiguracaoOrm) return repositorios.configuracaoTenant;
       if (entidade === TenantOrm) return repositorios.tenant;
       if (entidade === ExpedienteProfissionalOrm) return repositorios.expediente;
@@ -290,7 +295,7 @@ function criarServico(estado: EstadoFalso = {}) {
         atualizadoEm: new Date('2026-07-26T12:00:00.000Z')
       };
     }),
-    cancelarConsulta: jest.fn(async (tenantId: string, consultaId: string, _dados: unknown, usuario: UsuarioAutenticado) => {
+    desfazerConsultaCriada: jest.fn(async (tenantId: string, consultaId: string, usuario: UsuarioAutenticado, _aindaCabe: unknown) => {
       if (estado.cancelarConsultaImpl) {
         return estado.cancelarConsultaImpl(tenantId, consultaId, usuario);
       }
@@ -751,7 +756,9 @@ describe('ServicoAgendamentoPublico', () => {
         fimEm: '2026-07-28T14:00:00.000Z',
         observacoes: 'Primeira consulta'
       }),
-      usuarioProfissionalUm
+      usuarioProfissionalUm,
+      undefined,
+      expect.any(Function)
     );
     expect(resposta).toEqual(
       expect.objectContaining({
@@ -998,16 +1005,11 @@ describe('ServicoAgendamentoPublico', () => {
     ).rejects.toThrow('falha-persistencia-final');
 
     expect(servicoAgenda.criarConsulta).toHaveBeenCalledTimes(1);
-    expect(servicoAgenda.cancelarConsulta).toHaveBeenCalledWith(
-      'tenant-1',
-      'consulta-1',
-      {},
-      usuarioProfissionalUm
-    );
+    expect(servicoAgenda.desfazerConsultaCriada).toHaveBeenCalledWith('tenant-1', 'consulta-1', usuarioProfissionalUm, expect.any(Function));
     const indiceRollback = (repositorios.solicitacao.update as jest.Mock).mock.calls.findIndex(
       ([, valores]) => valores.status === 'pendente'
     );
-    expect((servicoAgenda.cancelarConsulta as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+    expect((servicoAgenda.desfazerConsultaCriada as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
       (repositorios.solicitacao.update as jest.Mock).mock.invocationCallOrder[indiceRollback]
     );
     expect(repositorios.solicitacao.todos().find((item) => item.id === 'sol-compensacao')).toMatchObject({
@@ -1034,7 +1036,7 @@ describe('ServicoAgendamentoPublico', () => {
     ).rejects.toThrow('falha-persistencia-final');
 
     expect(servicoAgenda.criarConsulta).toHaveBeenCalledTimes(1);
-    expect(servicoAgenda.cancelarConsulta).toHaveBeenCalledTimes(1);
+    expect(servicoAgenda.desfazerConsultaCriada).toHaveBeenCalledTimes(1);
     const solicitacao = repositorios.solicitacao.todos().find((item) => item.id === 'sol-compensacao-falha');
     expect(solicitacao).toMatchObject({
       status: 'processando',

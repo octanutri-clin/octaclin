@@ -19,6 +19,7 @@ export async function eliminarDadosForaDoProntuario(
   // Primeiro as mensagens: um envio em andamento segura a linha e, se falhar, ainda grava uma notificação da ficha.
   await limparMensagens(gerenciador, daFicha, alvo.chaveMensagemRecebida);
 
+  // Decisão 13 de 2026-12-24: `comandos_ia318` sai. A origem da evolução (`proveniencias_ia318`) fica com o prontuário.
   await gerenciador.query(
     `delete from entregas_compartilhamento_receita e using compartilhamentos_receita_nutricional c
      where c.tenant_id = $1 and c.paciente_id = $2 and e.tenant_id = c.tenant_id and e.compartilhamento_id = c.id`,
@@ -27,7 +28,7 @@ export async function eliminarDadosForaDoProntuario(
   for (const tabela of [
     'pacientes_perfis',
     'prioridades_acompanhamento_paciente', 'prioridades_acompanhamento_historico', 'acompanhamento_tarefas',
-    'ai_sentiment_analysis', 'food_recognition_cache',
+    'ai_sentiment_analysis', 'comandos_ia318', 'food_recognition_cache',
     'notificacoes', 'envios_material_paciente',
     'compartilhamentos_receita_nutricional', 'preferencias_compartilhamento_receita', 'subscriptions_push_paciente',
     'consentimentos_conquistas', 'paciente_badges', 'participacoes_desafio',
