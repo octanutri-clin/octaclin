@@ -34,6 +34,7 @@ import {
   resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
 } from '../../agenda/aplicacao/escrita-google';
+import { contarAnexosAtrasados } from '../../mobile/aplicacao/processador-anexos-ficha-eliminada';
 import { EVENTO_CONFERIR_COPIA } from '../../mobile/aplicacao/processador-copias-anexo';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
 import {
@@ -515,15 +516,17 @@ export class ServicoOperacoes {
     const alertasTenant = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const corteOutbox = new Date(geradoEm.getTime() - MINUTOS_OUTBOX_ATRASADO * 60 * 1000);
       const outbox = gerenciador.getRepository(OutboxEventoOrm);
-      const [pendentesAtrasados, processandoAtrasados, falhasComunicacao] = await Promise.all([
+      const [pendentesAtrasados, processandoAtrasados, falhasComunicacao, anexosAtrasados] = await Promise.all([
         outbox.count({ where: { tenantId, status: 'pendente', criadoEm: LessThanOrEqual(corteOutbox) } }),
         // A conferência de cópia espera 24 h em `processando` de propósito; quando não dá certo, vira `falhou`.
         outbox.count({ where: { tenantId, status: 'processando', tipo: Not(EVENTO_CONFERIR_COPIA), criadoEm: LessThanOrEqual(corteOutbox) } }),
-        this.carregarFalhasComunicacao(gerenciador, tenantId, {})
+        this.carregarFalhasComunicacao(gerenciador, tenantId, {}),
+        contarAnexosAtrasados(gerenciador, tenantId, geradoEm)
       ]);
 
       return [
         ...this.montarAlertasOutbox(pendentesAtrasados, processandoAtrasados),
+        ...this.montarAlertaAnexosEliminados(anexosAtrasados),
         ...this.montarAlertasFalhasComunicacao(falhasComunicacao)
       ];
     });
@@ -1178,6 +1181,21 @@ export class ServicoOperacoes {
     }
 
     return alertas;
+  }
+
+  /** CV-04 D10. Só a contagem: a chave do arquivo contém os identificadores da ficha. */
+  private montarAlertaAnexosEliminados(atrasados: number): AlertaOperacional[] {
+    if (!atrasados) return [];
+    return [{
+      id: 'fila.anexos_ficha_eliminada.atrasado',
+      severidade: 'atencao',
+      origem: 'fila',
+      titulo: 'Anexos de fichas eliminadas ainda no armazenamento',
+      mensagem: 'Há arquivos que já deviam ter sido apagados e o armazenamento ainda não confirmou.',
+      acaoSugerida: 'O OctaClin tenta de novo a cada hora. Se o número não cair em um dia, fale com o suporte.',
+      metrica: 'anexos_ficha_eliminada_atrasados',
+      valor: atrasados
+    }];
   }
 
   private montarAlertasFalhasComunicacao(falhas: FalhaComunicacaoOperacional[]): AlertaOperacional[] {

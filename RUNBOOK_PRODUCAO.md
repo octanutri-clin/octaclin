@@ -630,6 +630,16 @@ de fato — validar esse comportamento em staging antes de depender dele em
 producao; a falha e sempre no sentido seguro (nunca marca como excluido por
 engano).
 
+**Ficha eliminada (CV-04 D10):** `ProcessadorAnexosFichaEliminada` roda de hora
+em hora e apaga os arquivos das fichas em `DELETED`, com a mesma conferencia
+por HEAD. Sem confirmacao, o registro nao muda e a rodada seguinte tenta de
+novo. Anexo clinico com menos de 20 anos nao e apagado e aparece no log como
+`na guarda de 20 anos`: leve o numero ao proprietario. O alerta "Anexos de
+fichas eliminadas ainda no armazenamento" significa mais de um dia sem
+conseguir; verificar a configuracao e a permissao de exclusao do storage. A
+exclusao nao tem rollback pelo OctaClin: dentro de 30 dias, a versao antiga
+ainda existe no bucket.
+
 **Lifecycle:** a regra de 1 dia sobre `pendentes/` da Fase 200 continua
 correta sem alteracao — este PR nao muda em qual prefixo os objetos pendentes
 ficam, so a ordem entre promocao e inspecao.

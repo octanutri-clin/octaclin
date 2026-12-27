@@ -150,11 +150,12 @@ export class ServicoArmazenamentoObjetos {
    * objeto nunca tenha existido, e um provedor com falha silenciosa poderia
    * aceitar o DELETE sem remover o dado. Erro de rede/permissao no HEAD de
    * verificacao propaga em vez de ser interpretado como "objeto ausente".
+   * `sinal` limita o tempo das duas chamadas juntas.
    */
-  async excluirObjetoVerificado(bucket: string, chaveObjeto: string): Promise<void> {
+  async excluirObjetoVerificado(bucket: string, chaveObjeto: string, sinal?: AbortSignal): Promise<void> {
     const { cliente } = this.obterConfiguracao();
-    await cliente.send(new DeleteObjectCommand({ Bucket: bucket, Key: chaveObjeto }));
-    if (!(await this.objetoAusente(cliente, bucket, chaveObjeto))) {
+    await cliente.send(new DeleteObjectCommand({ Bucket: bucket, Key: chaveObjeto }), { abortSignal: sinal });
+    if (!(await this.objetoAusente(cliente, bucket, chaveObjeto, sinal))) {
       throw new Error('Exclusao fisica do objeto nao pode ser confirmada.');
     }
   }
@@ -182,9 +183,9 @@ export class ServicoArmazenamentoObjetos {
     throw new Error('Exclusao das versoes do objeto nao pode ser confirmada.');
   }
 
-  private async objetoAusente(cliente: S3Client, bucket: string, chaveObjeto: string): Promise<boolean> {
+  private async objetoAusente(cliente: S3Client, bucket: string, chaveObjeto: string, sinal?: AbortSignal): Promise<boolean> {
     try {
-      await cliente.send(new HeadObjectCommand({ Bucket: bucket, Key: chaveObjeto }));
+      await cliente.send(new HeadObjectCommand({ Bucket: bucket, Key: chaveObjeto }), { abortSignal: sinal });
       return false;
     } catch (erro) {
       const detalhe = erro as { name?: string; $metadata?: { httpStatusCode?: number } };

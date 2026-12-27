@@ -543,6 +543,17 @@ describe('ServicoOperacoes', () => {
     );
   });
 
+  it('avisa quando o anexo de uma ficha eliminada continua no armazenamento, só com a contagem', async () => {
+    const { servico, gerenciador } = criarServico();
+    const original = gerenciador.query.getMockImplementation()!;
+    gerenciador.query.mockImplementation(async (sql?: string, parametros: unknown[] = []) =>
+      sql?.includes('arquivos_midia') ? [{ total: parametros[0] === 'tenant-1' ? '3' : '0' }] : original(sql, parametros));
+
+    const alerta = alertaPorId(await servico.listarAlertasOperacionais('tenant-1'), 'fila.anexos_ficha_eliminada.atrasado');
+
+    expect(alerta).toMatchObject({ origem: 'fila', severidade: 'atencao', metrica: 'anexos_ficha_eliminada_atrasados', valor: 3 });
+  });
+
   it('deve consolidar resumo operacional por tenant', async () => {
     const { servico } = criarServico();
 
