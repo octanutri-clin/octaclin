@@ -5,6 +5,7 @@ import { DataSource, DataSourceOptions, EntityManager } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { RegistrosFinanceiros1720000001096 } from '../../../infraestrutura/banco-dados/migracoes/1720000001096-RegistrosFinanceiros';
+import { RemocoesGoogleAgenda1720000001097 } from '../../../infraestrutura/banco-dados/migracoes/1720000001097-RemocoesGoogleAgenda';
 import { criarOpcoesTypeOrm } from '../../../infraestrutura/banco-dados/opcoes-typeorm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import type { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
@@ -1059,19 +1060,164 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
       expect(await ids('pacotes_sessao', p)).toEqual([]);
       expect(await registros(a)).toEqual([expect.objectContaining({ origem: 'pacote', situacao: 'ativo', valor_centavos: 100 })]);
     });
+
+    describe('CV-04 fatia 3a: eventos do Google a apagar', () => {
+      const evento = { google_calendar_id: 'cal', google_event_id: 'evt' };
+      const resumo = (valor: object, seqResumo: number, seqEscrita: number) => ({ google_resumo: JSON.stringify(valor), google_resumo_seq: seqResumo, google_escrita_seq: seqEscrita });
+      const tarefas = async (c: Clinica) => (await owner.query('select consulta_id from agenda_remocoes_google where tenant_id=$1', [c.tenantId]))
+        .map((l: { consulta_id: string }) => l.consulta_id).sort();
+      const situacao = async (id: string) => (await um('select status_ciclo_vida from pacientes where id=$1', [id])).status_ciclo_vida;
+      const agenda = () => new ServicoAgenda(executor, new CriptografiaDadosSensiveis(), {} as never, {} as never, {} as never, {} as never);
+      /** Roda `durante` com a transação da eliminação aberta, já com tudo gravado e antes do commit. */
+      const eliminarCom = (c: Clinica, id: string, durante: () => Promise<void>) => new ServicoPacientes({
+        executar: (tenant: string, operacao: (g: EntityManager) => Promise<unknown>, isolamento?: never) => executor.executar(tenant, async (g) => {
+          const resultado = await operacao(g);
+          await durante();
+          return resultado;
+        }, isolamento)
+      } as never, new CriptografiaDadosSensiveis(), {} as never).solicitarEliminacaoDadosLgpd(c.tenantId, id, gestor(c));
+
+      it.each([undefined, 'true'])('com a limpeza em %p, grava uma tarefa por consulta que ainda pode ter evento, passada ou futura', async (valor) => {
+        ligar(valor);
+        const p = await ficha(a, null), colega = await ficha(a, null), deOutraClinica = await ficha(b, null);
+        const velha = new Date('1999-03-01T13:00:00Z');
+        const datas = { criado_em: velha, inicio_em: velha, fim_em: new Date(velha.getTime() + 60_000), payload: JSON.stringify({ historico: [{ acao: 'desfecho_registrado', status: 'concluida', registradoEm: velha.toISOString() }] }) };
+        const comTarefa = [
+          await consulta(a, p, 'agendada', { ...futura, ...evento, ...resumo({ sincronizado: true }, 1, 1) }),
+          await consulta(a, p, 'concluida', { ...datas, ...evento, ...resumo({ sincronizado: true }, 1, 1) }),
+          await consulta(a, p, 'falta', { ...evento, ...resumo({ sincronizado: true }, 1, 1) }),
+          // Cancelada aqui, sem a confirmação do Google.
+          await consulta(a, p, 'cancelada', { ...evento, ...resumo({ sincronizado: false, motivo: 'falha_google_calendar' }, 2, 2) }),
+          // Sem vínculo: envio de resposta perdida, criação ainda em curso e consulta anterior à 1096.
+          await consulta(a, p, 'falta', resumo({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO, envioIncertoEm: '2025-06-10T13:00:00Z' }, 1, 1)),
+          await consulta(a, p, 'cancelada', { google_escrita_seq: 1, google_resumo_seq: 0, google_resumo: null }),
+          await consulta(a, p, 'falta', antiga)
+        ].sort();
+        // Provadamente sem evento: nunca houve, ou o Google confirmou que saiu.
+        await consulta(a, p, 'cancelada');
+        await consulta(a, p, 'cancelada', { ...evento, ...resumo({ sincronizado: true }, 2, 2) });
+        await consulta(a, p, 'falta', { ...antiga, ...resumo({ sincronizado: false, motivo: 'evento_google_cancelado' }, 1, 1) });
+        await consulta(a, colega, 'agendada', { ...futura, ...evento, inicio_em: new Date('2030-02-10T13:00:00Z'), fim_em: new Date('2030-02-10T14:00:00Z') });
+        await consulta(b, deOutraClinica, 'agendada', { ...futura, ...evento });
+
+        await expect(eliminar(a, p)).resolves.toMatchObject({ status: 'DELETED' });
+
+        expect(await tarefas(a)).toEqual(comTarefa);
+        expect(await tarefas(b)).toEqual([]);
+        expect(await owner.query('select distinct estado, tentativas, ultimo_erro, concluida_em from agenda_remocoes_google')).toEqual(
+          [{ estado: 'pendente', tentativas: 0, ultimo_erro: null, concluida_em: null }]);
+        // A rotina que termina a ficha eliminada passa de novo pelas mesmas consultas.
+        ligar('true');
+        await expect(processador.limpar(agora)).resolves.toMatchObject({ completa: true });
+        expect(await tarefas(a)).toEqual(comTarefa);
+      });
+
+      it('se a tarefa não puder ser gravada, nada é eliminado', async () => {
+        const p = await ficha(a, null);
+        await consulta(a, p, 'agendada', { ...futura, ...evento });
+        await owner.query(`create function falhar_remocao() returns trigger language plpgsql as $$ begin raise exception 'tarefa sintetica'; end; $$;
+          create trigger falhar_remocao before insert on agenda_remocoes_google for each row execute function falhar_remocao()`);
+        try { await expect(eliminar(a, p)).rejects.toThrow('tarefa sintetica'); }
+        finally { await owner.query('drop trigger falhar_remocao on agenda_remocoes_google; drop function falhar_remocao()'); }
+        expect(await situacao(p)).toBe('ACTIVE');
+        expect(await tarefas(a)).toEqual([]);
+      });
+
+      it('com prontuário em guarda (RETENTION_HELD) não cria tarefa', async () => {
+        const p = await ficha(a, null);
+        await evolucao(a, p, null, new Date());
+        await consulta(a, p, 'agendada', { ...futura, ...evento });
+        await expect(eliminar(a, p)).resolves.toMatchObject({ status: 'RETENTION_HELD' });
+        expect(await tarefas(a)).toEqual([]);
+      });
+
+      it('adoção em curso: a eliminação espera, e a consulta que ganhou o evento tem tarefa', async () => {
+        const p = await ficha(a, null);
+        const id = await consulta(a, p, 'agendada', futura);
+        let eliminacao: Promise<unknown> | undefined, terminou = false;
+        await executor.executar(a.tenantId, async (g) => {
+          const daAdocao = Object.assign(Object.create(executor), { executar: (_: string, operacao: (g: EntityManager) => Promise<unknown>) => operacao(g) });
+          await expect(new ServicoAgenda(daAdocao, new CriptografiaDadosSensiveis(), {} as never, {} as never, {} as never, {} as never)
+            .adotarEventoGoogleComoSistema(a.tenantId, id, a.profissionalId, 'evt-adotado', 'cal', 'escrita')).resolves.toBe(true);
+          eliminacao = eliminar(a, p).finally(() => { terminou = true; });
+          eliminacao.catch(() => undefined);
+          await new Promise((r) => setTimeout(r, 400));
+          expect(terminou).toBe(false);
+        });
+        await expect(eliminacao).resolves.toMatchObject({ status: 'DELETED' });
+        expect(await tarefas(a)).toEqual([id]);
+        expect(await um('select google_event_id from agenda_consultas where id=$1', [id])).toEqual({ google_event_id: 'evt-adotado' });
+      });
+
+      it('eliminação em curso: a adoção espera e não vincula; a tarefa da consulta sem vínculo já existe', async () => {
+        const p = await ficha(a, null);
+        const id = await consulta(a, p, 'agendada', { ...futura, ...antiga });
+        let adocao: Promise<boolean> | undefined, terminou = false;
+        await eliminarCom(a, p, async () => {
+          adocao = agenda().adotarEventoGoogleComoSistema(a.tenantId, id, a.profissionalId, 'evt-adotado', 'cal', 'escrita').finally(() => { terminou = true; });
+          adocao.catch(() => undefined);
+          await new Promise((r) => setTimeout(r, 400));
+          expect(terminou).toBe(false);
+        });
+        await expect(adocao).resolves.toBe(false);
+        expect(await tarefas(a)).toEqual([id]);
+        expect(await um('select google_event_id from agenda_consultas where id=$1', [id])).toEqual({ google_event_id: null });
+      });
+
+      it('a tarefa não cruza clínica, não guarda texto livre e segura a consulta', async () => {
+        const p = await ficha(a, null);
+        const id = await consulta(a, p, 'agendada', { ...futura, ...evento });
+        await eliminar(a, p);
+        await executor.executar(b.tenantId, async (g) => {
+          expect(await g.query('select id from agenda_remocoes_google')).toEqual([]);
+          expect((await g.query('update agenda_remocoes_google set tentativas=9 returning id'))[1]).toBe(0);
+          expect((await g.query('delete from agenda_remocoes_google returning id'))[1]).toBe(0);
+        });
+        await expect(executor.executar(b.tenantId, (g) => g.query(
+          'insert into agenda_remocoes_google(tenant_id,consulta_id) values($1,$2)', [a.tenantId, id]))).rejects.toThrow(/row-level security/);
+        await expect(executor.executar(b.tenantId, (g) => g.query(
+          'insert into agenda_remocoes_google(tenant_id,consulta_id) values($1,$2)', [b.tenantId, id]))).rejects.toThrow(/foreign key/);
+        await expect(executor.executar(a.tenantId, (g) => g.query(
+          `update agenda_remocoes_google set ultimo_erro='Falha: Ana <ana@exemplo.test>'`))).rejects.toThrow(/check constraint/);
+        await expect(executor.executar(a.tenantId, (g) => g.query('delete from agenda_consultas where id=$1', [id]))).rejects.toThrow(/foreign key/);
+        const colunas = await owner.query(`select column_name::text as c from information_schema.columns where table_name='agenda_remocoes_google' order by 1`);
+        expect(colunas.map((l: { c: string }) => l.c)).toEqual(
+          ['atualizado_em', 'concluida_em', 'consulta_id', 'criado_em', 'estado', 'id', 'proxima_tentativa_em', 'tenant_id', 'tentativas', 'ultimo_erro']);
+      });
+
+      it('a migration só volta atrás sem evento por apagar', async () => {
+        const voltar = async () => {
+          const q = owner.createQueryRunner();
+          await q.connect();
+          await q.startTransaction();
+          try { await new RemocoesGoogleAgenda1720000001097().down(q); return (await q.query(`select to_regclass('agenda_remocoes_google') as t`))[0].t; }
+          finally { await q.rollbackTransaction(); await q.release(); }
+        };
+        expect(await voltar()).toBeNull();
+        const p = await ficha(a, null);
+        await consulta(a, p, 'agendada', { ...futura, ...evento });
+        await eliminar(a, p);
+        for (const estado of ['pendente', 'bloqueada']) {
+          await owner.query('update agenda_remocoes_google set estado=$1', [estado]);
+          await expect(voltar()).rejects.toThrow('ha eventos do Google por apagar');
+        }
+        await owner.query(`update agenda_remocoes_google set estado='concluida', concluida_em=now()`);
+        expect(await voltar()).toBeNull();
+      });
+    });
   });
 
   it('a lista de tabelas clínicas cobre toda chave que aponta para a consulta', async () => {
     const chaves = await owner.query(`select conrelid::regclass::text as tabela from pg_constraint
       where contype='f' and confrelid='agenda_consultas'::regclass and confdeltype <> 'c' order by 1`);
-    expect(chaves.map((l: { tabela: string }) => l.tabela)).toEqual([...TABELAS_CLINICAS_DA_CONSULTA, 'agenda_solicitacoes'].sort());
+    expect(chaves.map((l: { tabela: string }) => l.tabela)).toEqual([...TABELAS_CLINICAS_DA_CONSULTA, 'agenda_solicitacoes', 'agenda_remocoes_google'].sort());
   });
 
   it('R4-756-04 e 05: toda data ligada à ficha, a qualquer distância, é prova do dia ou tem motivo declarado para não ser', async () => {
     // Tabela sozinha vale para todas as datas dela; `tabela.coluna`, só para a data.
     const semProva: Record<string, string[]> = {
       'agenda, mensagens e cobrança: não provam atendimento': [
-        'agenda_consultas', 'agenda_recorrencias', 'agenda_solicitacoes', 'ocorrencias_followup_agenda', 'politicas_followup_agenda', 'pacotes_sessao',
+        'agenda_consultas', 'agenda_recorrencias', 'agenda_remocoes_google', 'agenda_solicitacoes', 'ocorrencias_followup_agenda', 'politicas_followup_agenda', 'pacotes_sessao',
         'conversas_portal_paciente', 'mensagens_portal_paciente', 'mensagens_notificacao', 'notificacoes', 'execucoes_regra'
       ],
       'escrito pelo paciente; a leitura pelo profissional conta onde existe': [
