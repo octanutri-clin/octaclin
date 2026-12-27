@@ -1,7 +1,6 @@
 # FOOD06 CV-04 fatia 3: apagar os eventos do Google da ficha eliminada
 
-- Situação: fatia **3a** em revisão (migration 1097 e gravação das tarefas); 3b e 3c não começaram. Nenhum evento é apagado
-  ainda. Risco **R4** (PHI, eliminação, provedor externo).
+- Situação: fatias **3a** (migration 1097 e gravação das tarefas) e **3b** (rotina que apaga) em revisão; 3c não começou. Risco **R4** (PHI, eliminação, provedor externo).
 - Decisão do proprietário (2026-12-23): na eliminação, os eventos são **apagados**, não anonimizados. As demais decisões
   estão no fim do documento.
 - Depende de: #717 (mergeada), #718, #741 e #742. Trabalho base: `food06-cv-04-entregas-assincronas.md`.
@@ -58,8 +57,9 @@ na matriz de retenção (gate da #723).
 ## Fatiamento
 
 1. **3a:** migration, gravação das tarefas na eliminação e testes de concorrência. Sem chamada ao Google.
-2. **3b:** worker, tentativas e central operacional.
-3. **3c (se necessário):** fichas `DELETED` antes da 1097 cuja agenda a rotina não alcança (só concluídas, ou chave desligada). Primeiro contar quantas existem com evento, sem dados.
+2. **3b:** rotina que apaga e novas tentativas.
+3. **3c:** tarefa bloqueada visível na central operacional, sem dado do paciente, com a ação de encerrar à mão.
+4. **3d (se necessário):** fichas `DELETED` antes da 1097 cuja agenda a rotina não alcança (só concluídas, ou chave desligada). Primeiro contar quantas existem com evento, sem dados.
 
 ## O que a 3a entregou
 
@@ -73,13 +73,27 @@ na matriz de retenção (gate da #723).
 - Vale com `OCTACLIN_LIMPEZA_AGENDA_HABILITADA` ligada ou não: a tarefa não envolve pagamento. Quando a rotina termina uma ficha
   eliminada antes da 1097, também registra as tarefas dela.
 
-## O que a 3b precisa tratar
+## O que a 3b entregou
 
-- Confirmada a exclusão, limpar o vínculo na consulta e apagar a tarefa na mesma transação. Enquanto ela existir, a chave
-  `restrict` segura a consulta.
-- Criação que ainda estava em voo quando a ficha foi eliminada: o evento pode surgir depois da primeira conferência. Vale a espera
-  das R4-709-54 a 63 antes de aceitar a ausência.
-- Conexão desfeita ou trocada: `bloqueada`, visível na central, e de volta a `pendente` quando o profissional reconectar.
+`ProcessadorRemocoesGoogle`, de hora em hora. Não depende de variável nova: só age sobre tarefa gravada por uma eliminação.
+
+| Situação | O que faz |
+| --- | --- |
+| Consulta com vínculo | DELETE silencioso. 410 conta como feito |
+| Sem vínculo | Procura pelo id fixo da consulta. Só apaga com o marcador dela |
+| Sem vínculo e não achado | Feito, se este é o único calendário que a consulta pode ter usado. Senão, `conexao_trocada` |
+| Nunca houve conexão nem sinal de envio | Sai da fila sem chamar o Google |
+| Google desconectado | `google_desconectado`. Volta sozinha quando o profissional reconecta |
+| Falha (rede, 403, 404 com vínculo, acesso revogado) | Novas tentativas em 1, 4, 16 e 24 h (quatro vezes); a oitava falha bloqueia |
+
+- Só começa 10 minutos depois da eliminação: uma criação em voo ainda pode chegar ao Google.
+- Confirmada a exclusão, o vínculo, o link e as cópias antigas saem da consulta junto com a tarefa. A consulta fica com o resumo
+  "excluído no Google", que já a libera para a limpeza da agenda.
+- "Único calendário": a conexão é anterior à consulta, ou é a primeira do profissional e não há agenda compartilhada antiga
+  (`GOOGLE_CALENDAR_REFRESH_TOKEN`).
+
+**Limite:** a tarefa bloqueada ainda não aparece na tela. Ela precisa de um aviso com a data e de uma ação "já conferi no Google",
+porque um 404 com vínculo nunca se resolve sozinho. É a fatia 3c.
 
 ## Limites
 

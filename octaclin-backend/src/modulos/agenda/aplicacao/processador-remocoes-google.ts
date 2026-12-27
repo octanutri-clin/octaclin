@@ -1,0 +1,195 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { DataSource, EntityManager, MoreThan } from 'typeorm';
+import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
+import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
+import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-google-conexao.orm';
+import { envioGoogleIncerto, limparGoogleDaFichaEliminada } from './escrita-google';
+import { lerEstadoFichaParaEfeitos } from './ficha-da-consulta';
+import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
+import { ResultadoGoogleCalendar, ServicoGoogleCalendar } from './servico-google-calendar';
+
+const TENANTS_POR_PAGINA = 100;
+/** Por clínica e rodada; o que sobrar vai na próxima. */
+const TAREFAS_POR_RODADA = 100;
+const MINUTO_MS = 60_000;
+/** Uma criação enviada pouco antes da eliminação ainda pode estar chegando ao Google (mesma janela da R4-709-54). */
+const ESPERA_INICIAL_MS = 10 * MINUTO_MS;
+/** Quem reservou e caiu devolve a tarefa depois disto. */
+const RESERVA_MS = 30 * MINUTO_MS;
+/** Espera depois da 1ª, 2ª... falha. A falha seguinte à última bloqueia a tarefa. */
+const ESPERAS_HORAS = [1, 4, 16, 24, 24, 24, 24];
+
+type MotivoBloqueio = 'google_desconectado' | 'conexao_trocada' | 'ficha_nao_eliminada' | 'falha_google_calendar';
+type Desfecho = 'apagado' | 'sem_evento' | 'falha' | { bloqueio: MotivoBloqueio };
+interface Tarefa { id: string; consultaId: string; tentativas: number }
+
+/** Só contadores: nada identifica clínica, ficha, consulta ou evento. */
+export interface ResultadoRemocoesGoogle {
+  clinicas: number;
+  /** Eventos apagados agora ou que o Google confirmou que já não existem. */
+  apagados: number;
+  /** Consultas de quem nunca conectou o Google. */
+  semEvento: number;
+  adiados: number;
+  bloqueados: number;
+  comErro: number;
+  completa: boolean;
+}
+
+/**
+ * CV-04 fatia 3b (decisão do proprietário, 2026-12-23): apaga no Google Agenda os eventos das fichas eliminadas, a partir
+ * das tarefas gravadas na eliminação. Sempre sem avisar convidados. O Google é chamado fora de transação: a tarefa é
+ * reservada antes e só sai, junto com o vínculo da consulta, depois da confirmação. Repetir é seguro (410 conta como feito).
+ */
+@Injectable()
+export class ProcessadorRemocoesGoogle {
+  private readonly logger = new Logger(ProcessadorRemocoesGoogle.name);
+
+  constructor(
+    private readonly fonteDados: DataSource,
+    private readonly executorTenant: ExecutorTenant,
+    private readonly conexoes: ServicoConexaoGoogleCalendar,
+    private readonly google: ServicoGoogleCalendar
+  ) {}
+
+  @Cron('0 17 * * * *')
+  async executarRodada(): Promise<void> {
+    await this.processar(new Date());
+  }
+
+  async processar(agora: Date): Promise<ResultadoRemocoesGoogle> {
+    const r: ResultadoRemocoesGoogle = { clinicas: 0, apagados: 0, semEvento: 0, adiados: 0, bloqueados: 0, comErro: 0, completa: false };
+    try {
+      let cursor: string | undefined;
+      do {
+        const tenants = await this.fonteDados.getRepository(TenantOrm).find({
+          select: { id: true }, where: cursor ? { id: MoreThan(cursor) } : {}, order: { id: 'ASC' }, take: TENANTS_POR_PAGINA
+        });
+        for (const { id } of tenants) await this.processarTenant(id, agora, r);
+        cursor = tenants.length === TENANTS_POR_PAGINA ? tenants[tenants.length - 1].id : undefined;
+      } while (cursor);
+      r.completa = r.comErro === 0;
+    } catch {
+      // Falha ao listar clínicas: a rodada fica incompleta e é informada abaixo.
+    }
+    const resumo = `clinicas: ${r.clinicas}, apagados: ${r.apagados}, sem evento: ${r.semEvento}, adiados: ${r.adiados}, bloqueados: ${r.bloqueados}, com erro: ${r.comErro}`;
+    if (!r.completa) this.logger.error(`Remocao de eventos do Google incompleta (${resumo}).`);
+    else if (r.apagados || r.semEvento || r.adiados || r.bloqueados) this.logger.log(`Remocao de eventos do Google concluida (${resumo}).`);
+    return r;
+  }
+
+  private async processarTenant(tenantId: string, agora: Date, r: ResultadoRemocoesGoogle): Promise<void> {
+    r.clinicas += 1;
+    try {
+      await this.executorTenant.executar(tenantId, (g) => liberarReconectadas(g, tenantId, agora));
+      for (let i = 0; i < TAREFAS_POR_RODADA; i += 1) {
+        const tarefa = await this.executorTenant.executar(tenantId, (g) => reservar(g, tenantId, agora));
+        if (!tarefa) return;
+        try {
+          const desfecho = await this.apagarEvento(tenantId, tarefa.consultaId).catch((): Desfecho => 'falha');
+          await this.executorTenant.executar(tenantId, (g) => this.registrar(g, tenantId, tarefa, desfecho, agora, r));
+        } catch {
+          // Fica reservada e volta sozinha depois de RESERVA_MS.
+          r.comErro += 1;
+        }
+      }
+    } catch {
+      r.comErro += 1;
+    }
+  }
+
+  private async apagarEvento(tenantId: string, consultaId: string): Promise<Desfecho> {
+    const { consulta, conexao, estado } = await this.executorTenant.executar(tenantId, async (g) => {
+      const consulta = await g.getRepository(AgendaConsultaOrm).findOneOrFail({ where: { id: consultaId, tenantId } });
+      return {
+        consulta,
+        conexao: consulta.profissionalId
+          ? await g.getRepository(ProfissionalGoogleConexaoOrm).findOne({ where: { tenantId, profissionalId: consulta.profissionalId } })
+          : null,
+        estado: await lerEstadoFichaParaEfeitos(g, tenantId, consulta.pacienteId)
+      };
+    });
+    // DELETED é terminal: conferir uma vez, antes da chamada, basta.
+    if (estado !== 'indisponivel') return { bloqueio: 'ficha_nao_eliminada' };
+
+    const credenciais = conexao && !conexao.desconectadoEm ? await this.conexoes.obterConexaoAtiva(tenantId, conexao.profissionalId) : undefined;
+    if (conexao && !conexao.desconectadoEm && !credenciais) return 'falha';
+    const vinculada = Boolean(consulta.googleCalendarId && consulta.googleEventId);
+    if (!credenciais && (conexao || !agendaCompartilhada())) {
+      // Sem conexão em nenhum momento e sem sinal de envio, nada chegou ao Google.
+      return conexao || vinculada || envioGoogleIncerto(consulta) ? { bloqueio: 'google_desconectado' } : 'sem_evento';
+    }
+    if (vinculada) {
+      const cancelado = await this.google.cancelarEvento({
+        calendarId: consulta.googleCalendarId!, eventId: consulta.googleEventId!, credenciais, notificarConvidados: false
+      });
+      return cancelado.sincronizado ? 'apagado' : 'falha';
+    }
+    // Nenhum evento da consulta existe antes dela: a lista a partir da criação cobre todos.
+    const conferido = await this.google.cancelarEventoDaConsultaSemVinculo({
+      consultaId, credenciais, envioIncertoDesde: consulta.criadoEm.toISOString(), decidirAvisoNoEnvio: async () => 'silencioso'
+    });
+    return desfechoSemVinculo(conferido, calendarioUnico(consulta, conexao));
+  }
+
+  private async registrar(
+    g: EntityManager, tenantId: string, tarefa: Tarefa, desfecho: Desfecho, agora: Date, r: ResultadoRemocoesGoogle
+  ): Promise<void> {
+    if (desfecho === 'apagado' || desfecho === 'sem_evento') {
+      await limparGoogleDaFichaEliminada(g, tenantId, tarefa.consultaId);
+      await g.query('delete from agenda_remocoes_google where tenant_id = $1 and id = $2', [tenantId, tarefa.id]);
+      r[desfecho === 'apagado' ? 'apagados' : 'semEvento'] += 1;
+      return;
+    }
+    const espera = desfecho === 'falha' ? ESPERAS_HORAS[tarefa.tentativas - 1] : undefined;
+    const erro: MotivoBloqueio = desfecho === 'falha' ? 'falha_google_calendar' : desfecho.bloqueio;
+    // `tentativas` identifica a reserva: quem a perdeu não desfaz o resultado de quem a retomou.
+    await g.query(`update agenda_remocoes_google set estado = $4, ultimo_erro = $5, proxima_tentativa_em = $6, atualizado_em = $7
+      where tenant_id = $1 and id = $2 and tentativas = $3`,
+    [tenantId, tarefa.id, tarefa.tentativas, espera ? 'pendente' : 'bloqueada', erro, new Date(agora.getTime() + (espera ?? 0) * 60 * MINUTO_MS), agora]);
+    r[espera ? 'adiados' : 'bloqueados'] += 1;
+  }
+}
+
+/** O profissional conectou o Google depois do bloqueio: tenta de novo, do começo. */
+async function liberarReconectadas(g: EntityManager, tenantId: string, agora: Date): Promise<void> {
+  await g.query(`update agenda_remocoes_google t set estado = 'pendente', tentativas = 0, proxima_tentativa_em = $2, atualizado_em = $2
+    from agenda_consultas c join profissionais_google_conexao x on x.tenant_id = c.tenant_id and x.profissional_id = c.profissional_id
+    where t.tenant_id = $1 and t.estado = 'bloqueada' and c.tenant_id = t.tenant_id and c.id = t.consulta_id
+      and x.desconectado_em is null and x.conectado_em > t.atualizado_em`, [tenantId, agora]);
+}
+
+/** Uma por vez, para a reserva não vencer esperando as anteriores. */
+async function reservar(g: EntityManager, tenantId: string, agora: Date): Promise<Tarefa | undefined> {
+  const [linhas] = await g.query<[Array<{ id: string; consulta_id: string; tentativas: number }>, number]>(`
+    update agenda_remocoes_google set tentativas = tentativas + 1, proxima_tentativa_em = $3, atualizado_em = $2
+    where id = (select id from agenda_remocoes_google
+      where tenant_id = $1 and estado = 'pendente' and proxima_tentativa_em <= $2 and criado_em <= $4
+      order by proxima_tentativa_em, id limit 1 for update skip locked)
+    returning id, consulta_id, tentativas`,
+  [tenantId, agora, new Date(agora.getTime() + RESERVA_MS), new Date(agora.getTime() - ESPERA_INICIAL_MS)]);
+  return linhas[0] && { id: linhas[0].id, consultaId: linhas[0].consulta_id, tentativas: linhas[0].tentativas };
+}
+
+/** Agenda compartilhada antiga (`GOOGLE_CALENDAR_REFRESH_TOKEN`): usada por quem não tem conexão própria. */
+function agendaCompartilhada(): boolean {
+  return Boolean(process.env.GOOGLE_CALENDAR_REFRESH_TOKEN?.trim());
+}
+
+/**
+ * Não achar o evento só prova que ele não existe se este é o único calendário que a consulta pode ter usado: a conexão é
+ * anterior a ela, ou é a primeira do profissional e não há agenda compartilhada.
+ */
+function calendarioUnico(consulta: AgendaConsultaOrm, conexao: ProfissionalGoogleConexaoOrm | null): boolean {
+  if (!conexao) return true;
+  if (conexao.conectadoEm <= consulta.criadoEm) return true;
+  return !agendaCompartilhada() && conexao.conectadoEm.getTime() - conexao.criadoEm.getTime() < MINUTO_MS;
+}
+
+function desfechoSemVinculo(conferido: ResultadoGoogleCalendar, unico: boolean): Desfecho {
+  if (conferido.sincronizado) return 'apagado';
+  if (!conferido.conferidoNoGoogle) return 'falha';
+  return !conferido.eventoNaoEncontrado || unico ? 'apagado' : { bloqueio: 'conexao_trocada' };
+}

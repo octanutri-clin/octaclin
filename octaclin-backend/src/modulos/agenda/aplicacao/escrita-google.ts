@@ -87,6 +87,23 @@ export const SQL_GRAVAR_RESUMO_GOOGLE = `UPDATE agenda_consultas
       atualizado_em = now()
   WHERE id = $1 AND tenant_id = $2`;
 
+/**
+ * CV-04 fatia 3b: o evento da consulta de uma ficha eliminada não existe mais. Tira o vínculo, o link e as cópias legadas, e
+ * deixa o resumo que já significa "excluído no Google": é ele que libera a consulta para a limpeza da agenda.
+ */
+export const SQL_LIMPAR_GOOGLE_DA_FICHA_ELIMINADA = `UPDATE agenda_consultas
+    SET google_calendar_id = NULL, google_event_id = NULL, google_event_html_link = NULL,
+      google_escrita_seq = google_escrita_seq + 1, google_resumo_seq = google_escrita_seq + 1, google_resumo = $3::jsonb,
+      notificacoes = COALESCE(notificacoes, '{}'::jsonb) - '{googleCalendar,googleCalendarSeq}'::text[],
+      payload = COALESCE(payload, '{}'::jsonb) - '{googleCalendar,googleCalendarSeq}'::text[],
+      atualizado_em = now()
+  WHERE id = $1 AND tenant_id = $2`;
+
+export async function limparGoogleDaFichaEliminada(gerenciador: EntityManager, tenantId: string, consultaId: string): Promise<void> {
+  await gerenciador.query(SQL_LIMPAR_GOOGLE_DA_FICHA_ELIMINADA,
+    [consultaId, tenantId, JSON.stringify({ sincronizado: false, motivo: MOTIVO_EVENTO_GOOGLE_CANCELADO })]);
+}
+
 function vinculoDaConsulta(consulta: AgendaConsultaOrm): VinculoEventoGoogle | undefined {
   return consulta.googleCalendarId && consulta.googleEventId
     ? { calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId }
