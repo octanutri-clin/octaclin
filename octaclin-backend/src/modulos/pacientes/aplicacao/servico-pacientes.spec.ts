@@ -3701,7 +3701,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
         if (entidade === ProfissionalOrm && opcoes.profissionalId) {
           return { findOne: jest.fn(async () => ({ id: opcoes.profissionalId })) };
         }
-        return { findOne: jest.fn(async () => null) };
+        return { findOne: jest.fn(async () => null), find: jest.fn(async () => []) };
       })
     };
     const executorTenant = {
@@ -3741,6 +3741,8 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
     expect(resultado.retentionUntil).toBeInstanceOf(Date);
     const salvo = await repositorioPaciente.save.mock.results[0].value;
     expect(salvo.statusCicloVida).toBe('RETENTION_HELD');
+    // CV-03 P1: a base da guarda segue a política v1 (Resolução CFN nº 594/2017 e Lei nº 13.787/2018).
+    expect(salvo.legalBasis).toBe('cfn_594_2017_lei_13787_2018');
     expect(salvo.nomeCriptografado).toBeUndefined();
     expect(gerenciador.query.mock.calls.filter(([sql]) => String(sql).includes('as ultimo'))).toHaveLength(1);
   });
@@ -3942,7 +3944,7 @@ describe('ServicoPacientes - LGPD retencao e eliminacao', () => {
       expect(repositorioUsuario.findOne).toHaveBeenCalledWith({
         where: { id: 'usuario-paciente-1', tenantId: 'tenant-1', role: 'Patient' }, select: { id: true }, lock: { mode: 'for_no_key_update' }
       });
-      expect(repositorioPaciente.findOne).toHaveBeenNthCalledWith(2, { where, lock: { mode: 'pessimistic_write' } });
+      expect(repositorioPaciente.findOne).toHaveBeenNthCalledWith(2, { where, lock: { mode: 'for_no_key_update' } });
       expect(repositorioPaciente.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioUsuario.findOne.mock.invocationCallOrder[0]);
       expect(repositorioUsuario.findOne.mock.invocationCallOrder[0]).toBeLessThan(repositorioPaciente.findOne.mock.invocationCallOrder[1]);
     });

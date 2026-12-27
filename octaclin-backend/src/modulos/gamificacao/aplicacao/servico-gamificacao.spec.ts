@@ -173,7 +173,7 @@ describe('ServicoGamificacao', () => {
     const { servico, repositorios, executorTenant } = criarServico({
       configuracao: configuracaoCompleta,
       circulo: { id: 'circulo-1', tenantId: 'tenant-1', profissionalId: 'profissional-1' },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' }
+      paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', profissionalResponsavelId: 'profissional-1' }
     });
 
     const post = await servico.criarPost('tenant-1', {
@@ -194,7 +194,7 @@ describe('ServicoGamificacao', () => {
     const { servico, repositorios } = criarServico({
       configuracao: configuracaoCompleta,
       desafio: { id: 'desafio-1', tenantId: 'tenant-1', profissionalId: 'profissional-1' },
-      paciente: { id: 'paciente-1', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1' },
+      paciente: { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', profissionalResponsavelId: 'profissional-1' },
       existente: { id: 'participacao-1', pontos: '10' }
     });
 
@@ -299,7 +299,7 @@ describe('ServicoGamificacao', () => {
         configuracao: configuracaoCompleta,
         profissional: { id: 'profissional-1', tenantId: 'tenant-1', usuarioId: 'usuario-profissional-1' },
         desafio: { id: 'desafio-1', tenantId: 'tenant-1', profissionalId: 'profissional-1' },
-        paciente: { id: 'paciente-2', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-2' }
+        paciente: { id: 'paciente-2', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE', profissionalResponsavelId: 'profissional-2' }
       });
 
       await expect(servico.atualizarProgresso('tenant-1', {

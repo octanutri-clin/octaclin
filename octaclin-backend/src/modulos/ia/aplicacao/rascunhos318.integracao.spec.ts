@@ -136,6 +136,13 @@ const executar =
         "update comandos_ia318 set criado_em=now()-interval '16 minutes' where tenant_id=$1 and acao='gerar'",
         [u.tenantId],
       );
+      // A cota conta pela trilha, que só o dono do banco descartável consegue envelhecer.
+      await owner.query("alter table user_action_logs disable trigger trg_trilha_auditoria_append_only");
+      await owner.query(
+        "update user_action_logs set criado_em=now()-interval '16 minutes' where tenant_id=$1 and acao='ia318.geracao.solicitar'",
+        [u.tenantId],
+      );
+      await owner.query("alter table user_action_logs enable always trigger trg_trilha_auditoria_append_only");
     });
     afterAll(async () => {
       if (env === undefined) delete process.env.IA_RASCUNHOS_OPERACAO_APROVADA;

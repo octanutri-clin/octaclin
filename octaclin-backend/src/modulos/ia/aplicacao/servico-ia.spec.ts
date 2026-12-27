@@ -78,7 +78,7 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
     findOne: jest.fn(async () => {
       if (nome === 'sentimento') return dados.analise ?? null;
       if (nome === 'alimento') return dados.reconhecimento ?? dados.cache ?? null;
-      if (nome === 'paciente') return dados.paciente === null ? null : dados.paciente ?? { id: 'paciente-1', tenantId: 'tenant-1' };
+      if (nome === 'paciente') return dados.paciente === null ? null : dados.paciente ?? { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' };
       if (nome === 'profissional') return dados.profissional ?? null;
       if (nome === 'midia') return dados.midia === null ? null : dados.midia ?? {
         id: 'midia-1',

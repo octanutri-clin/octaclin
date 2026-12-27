@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { Between, EntityManager, FindOptionsWhere, In, IsNull, LessThanOrEqual, MoreThanOrEqual, Not } from 'typeorm';
+import { Between, EntityManager, FindOptionsWhere, In, IsNull, JsonContains, LessThanOrEqual, MoreThanOrEqual, Not } from 'typeorm';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
 import { obterTotalFalhasAuditoria } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
@@ -879,7 +879,13 @@ export class ServicoOperacoes {
     const intervalo = this.normalizarIntervalo(filtros.inicio, filtros.fim);
     const [mensagens, outbox, consultas] = await Promise.all([
       gerenciador.getRepository(MensagemNotificacaoOrm).find({
-        where: { tenantId, status: 'falhou', ...(intervalo ? { criadoEm: intervalo } : {}) },
+        // R4-750-03: mensagem de ficha eliminada é só histórico; não há o que reenviar.
+        where: {
+          tenantId,
+          status: 'falhou',
+          payload: Not(JsonContains({ conteudoEliminado: true })),
+          ...(intervalo ? { criadoEm: intervalo } : {})
+        },
         order: { criadoEm: 'DESC' },
         take: 500
       }),
@@ -1234,8 +1240,8 @@ export class ServicoOperacoes {
   private async reprocessarMensagemFalha(tenantId: string, mensagemId: string): Promise<FalhaComunicacaoOperacional> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
-      const mensagem = await repositorio.findOne({ where: { id: mensagemId, tenantId, status: 'falhou' } });
-      if (!mensagem) throw new NotFoundException('Mensagem falha nao encontrada.');
+      const mensagem = await repositorio.findOne({ where: { id: mensagemId, tenantId, status: 'falhou' }, lock: { mode: 'pessimistic_write' } });
+      if (!mensagem || mensagem.payload?.conteudoEliminado) throw new NotFoundException('Mensagem falha nao encontrada.');
 
       mensagem.status = 'pendente';
       mensagem.erro = undefined;
@@ -1548,7 +1554,7 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (CFM) e obrigacao legal',
+        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
         descricao:
           'Mensagem marcada categoria clinico herda os 20 anos de guarda do prontuario (Fase 261); nenhum remetente atual usa essa categoria.'
       },
@@ -1559,7 +1565,7 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (CFM) e obrigacao legal',
+        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
         descricao: 'Mensagens do portal vinculadas à assistência seguem a retenção clínica de 20 anos (Fase 295).'
       },
       {
@@ -1579,7 +1585,7 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (CFM) e obrigacao legal',
+        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
         descricao:
           'Exame, laudo, foto clinica, documento de avaliacao e outro anexo vinculado a assistencia herdam os 20 anos de guarda do prontuario (Fase 261).'
       },
@@ -1610,7 +1616,7 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (CFM) e obrigacao legal',
+        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
         descricao:
           'Registro cifrado e append-only da análise factual (FOOD06) herda os 20 anos de guarda do prontuário; eliminação exige procedimento fora de banda (migration 1082).'
       }
