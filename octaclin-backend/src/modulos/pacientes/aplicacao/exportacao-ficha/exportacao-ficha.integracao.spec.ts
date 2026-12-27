@@ -245,7 +245,7 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
       expect(dados.secoes.mensagens[0].conteudo).toBeUndefined();
       expect(leiaMe).toContain(`- ${aviso}`);
       expect(leiaMe).not.toContain('Nada ficou de fora');
-      expect(leiaMe + JSON.stringify(dados.pendencias)).not.toMatch(new RegExp(`sala\\.exemplo|sintético|${id}|${consulta.id}`));
+      for (const proibido of ['sala.exemplo', 'sintético', id, consulta.id]) expect(leiaMe + JSON.stringify(dados.pendencias)).not.toContain(proibido);
       expect(JSON.stringify(dados)).not.toContain('sala.exemplo');
     });
 
@@ -320,7 +320,7 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
       const { dados } = await exportar(como(a), p);
       expect(dados.pendencias).toEqual([]);
       expect(dados.secoes.analises[0].conteudo.analise.calculo.nutrientes.energiaKcal.total).toBe(120);
-      expect(JSON.stringify(dados)).not.toMatch(new RegExp(`confirmacao-interna|chaveIdempotencia|chave_idempotencia|${a.tenantId}`));
+      for (const proibido of ['confirmacao-interna', 'chaveIdempotencia', 'chave_idempotencia', a.tenantId]) expect(JSON.stringify(dados)).not.toContain(proibido);
     });
 
     it.each<[string, (e: Record<string, any>) => void]>([
