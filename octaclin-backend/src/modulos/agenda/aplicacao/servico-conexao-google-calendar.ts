@@ -181,21 +181,19 @@ export class ServicoConexaoGoogleCalendar {
   }
 
   async obterConexaoAtiva(tenantId: string, profissionalId: string): Promise<CredenciaisGoogleCalendar | undefined> {
-    const clientId = textoEnv(process.env.GOOGLE_CALENDAR_CLIENT_ID);
-    const clientSecret = textoEnv(process.env.GOOGLE_CALENDAR_CLIENT_SECRET);
-    if (!clientId || !clientSecret) return undefined;
-
+    if (!textoEnv(process.env.GOOGLE_CALENDAR_CLIENT_ID) || !textoEnv(process.env.GOOGLE_CALENDAR_CLIENT_SECRET)) return undefined;
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const conexao = await gerenciador.getRepository(ProfissionalGoogleConexaoOrm).findOne({ where: { tenantId, profissionalId } });
-      if (!conexao || conexao.desconectadoEm) return undefined;
-
-      return {
-        clientId,
-        clientSecret,
-        refreshToken: this.criptografia.descriptografar(conexao.refreshTokenCriptografado),
-        calendarId: conexao.calendarId
-      };
+      return conexao ? this.credenciaisDaConexao(conexao) : undefined;
     });
+  }
+
+  /** Credenciais desta linha já lida, para quem também decide pelos dados dela (R4-779-02). */
+  credenciaisDaConexao(conexao: ProfissionalGoogleConexaoOrm): CredenciaisGoogleCalendar | undefined {
+    const clientId = textoEnv(process.env.GOOGLE_CALENDAR_CLIENT_ID);
+    const clientSecret = textoEnv(process.env.GOOGLE_CALENDAR_CLIENT_SECRET);
+    if (!clientId || !clientSecret || conexao.desconectadoEm) return undefined;
+    return { clientId, clientSecret, refreshToken: this.criptografia.descriptografar(conexao.refreshTokenCriptografado), calendarId: conexao.calendarId };
   }
 
   async desconectar(tenantId: string, profissionalId: string): Promise<void> {

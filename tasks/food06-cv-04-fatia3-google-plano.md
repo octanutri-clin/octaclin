@@ -83,16 +83,21 @@ na matriz de retenção (gate da #723).
 | --- | --- |
 | Consulta com vínculo | DELETE silencioso. 410 conta como feito |
 | Sem vínculo | Procura pelo id fixo da consulta. Só apaga com o marcador dela |
-| Sem vínculo e não achado | Feito, se este é o único calendário que a consulta pode ter usado. Senão, `conexao_trocada` |
-| Nunca houve conexão nem sinal de envio | Sai da fila sem chamar o Google |
+| Sem vínculo e não achado | Feito, se a conexão atual já existia quando a consulta foi criada. Senão, `conexao_trocada` |
+| Profissional sem conexão | `sem_conexao`, sem chamar o Google. Com a agenda compartilhada antiga (`GOOGLE_CALENDAR_REFRESH_TOKEN`), apaga o que achar e bloqueia o que não achar |
 | Google desconectado | `google_desconectado`. Volta sozinha quando o profissional reconecta |
 | Falha (rede, 403, 404 com vínculo, acesso revogado) | Novas tentativas em 1, 4, 16 e 24 h (quatro vezes); a oitava falha bloqueia |
 
 - Só começa 10 minutos depois da eliminação: uma criação em voo ainda pode chegar ao Google.
 - Confirmada a exclusão, o vínculo, o link e as cópias antigas saem da consulta junto com a tarefa. A consulta fica com o resumo
   "excluído no Google", que já a libera para a limpeza da agenda.
-- "Único calendário": a conexão é anterior à consulta, ou é a primeira do profissional e não há agenda compartilhada antiga
-  (`GOOGLE_CALENDAR_REFRESH_TOKEN`).
+- **Sem prova, a tarefa não sai da fila (R4-779-01).** A falta de credencial hoje não prova que ela nunca foi usada. O custo: em
+  clínica que nunca usou o Google, cada consulta anterior à 1096 de uma ficha eliminada pede uma conferência à mão.
+- A credencial usada e a data que serve de prova vêm da mesma leitura da conexão (R4-779-02).
+- Cada reserva tem um identificador próprio. Só quem ainda está com ela grava e conta o resultado (R4-779-03).
+
+**Limite conhecido:** o OctaClin não guarda qual conta do Google recebeu cada envio. Se um envio perdeu a resposta, o profissional
+trocou de conta e um novo envio criou o evento na conta nova, a rotina apaga o da nova e não sabe do outro.
 
 **Limite:** a tarefa bloqueada ainda não aparece na tela. Ela precisa de um aviso com a data e de uma ação "já conferi no Google",
 porque um 404 com vínculo nunca se resolve sozinho. É a fatia 3c.
