@@ -40,6 +40,7 @@ const argumentosJest = [
   'src/modulos/pacientes/aplicacao/ficha-em-worker.postgres.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/copia-pergunta.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/exportacao-respostas.integracao.spec.ts',
+  'src/modulos/pacientes/aplicacao/exportacao-ficha/exportacao-ficha.integracao.spec.ts',
   'src/modulos/questionarios/aplicacao/controle-agendamentos.integracao.spec.ts',
   'src/modulos/pacientes/aplicacao/ultimo-registro-prontuario.postgres.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001088-ControleAgendamentosQuestionario.integracao.spec.ts',
@@ -52,10 +53,12 @@ const argumentosJest = [
   'src/infraestrutura/banco-dados/migracoes/1720000001084-ConcessoesPermissaoUsuario.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001085-DelegacoesCarteiraEVinculosRepresentacao.integracao.spec.ts',
   'src/infraestrutura/banco-dados/migracoes/1720000001086-ContaUnicaPaciente.integracao.spec.ts',
+  'src/infraestrutura/banco-dados/migracoes/1720000001094-BaseLegalGuardaProntuario.integracao.spec.ts',
   'src/infraestrutura/outbox/purga-outbox.integracao.spec.ts',
   'src/modulos/auth/aplicacao/servico-concessoes-permissao.integracao.spec.ts',
   'src/modulos/pacientes/aplicacao/portal-ciclo-vida.postgres.integracao.spec.ts',
   'src/modulos/pacientes/aplicacao/eliminar-dados-ficha.integracao.spec.ts',
+  'src/modulos/agenda/aplicacao/limpeza-agenda.integracao.spec.ts',
   'src/modulos/planos-alimentares/aplicacao/consulta-teor-catalogo.integracao.spec.ts'
 ];
 const windows = process.platform === 'win32';

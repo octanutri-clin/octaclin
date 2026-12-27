@@ -42,6 +42,7 @@ import { AbaExamesLaboratoriais } from './aba-exames-laboratoriais';
 import { AbaEvolucaoFotografica } from './aba-evolucao-fotografica';
 import { AbaCondutasTerapeuticas } from './aba-condutas-terapeuticas';
 import { AbaDocumentos, ConsultaConcluidaOpcao } from './aba-documentos';
+import { DialogoExportarFicha, podeExportarFicha } from './dialogo-exportar-ficha';
 import { PerfilCadastroPaciente } from './perfil-cadastro-paciente';
 import { SecaoPrioridadeAcompanhamento } from './prioridade-acompanhamento';
 import { PlanoAlimentarProfissional, type CenariosGuardados } from './plano-alimentar-profissional';
@@ -325,6 +326,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   const [falhaHistorico, setFalhaHistorico] = useState<FalhaInterface | null>(null);
   const [falhaAcao, setFalhaAcao] = useState<FalhaInterface | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
+  const [exportandoFicha, setExportandoFicha] = useState(false);
   const [formularioEvolucao, setFormularioEvolucao] = useState<FormularioEvolucao>(formularioEvolucaoInicial);
   const [formularioTarefa, setFormularioTarefa] = useState<FormularioTarefa>(formularioTarefaInicial);
   const [formularioMaterial, setFormularioMaterial] = useState<FormularioMaterial>(formularioMaterialInicial);
@@ -1241,6 +1243,12 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
               Anexar
             </Botao>
           ) : null}
+          {podeExportarFicha(papel, permissoes) ? (
+            <Botao type="button" variante="secundario" onClick={() => setExportandoFicha(true)}>
+              <Download size={16} />
+              Exportar ficha
+            </Botao>
+          ) : null}
           {podeLerFinanceiro ? (
             <Link
               href={destinoAgenda({ financeiro: true })}
@@ -2155,6 +2163,11 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
         </aside>
       </section> : null}
       </div>
+      <DialogoExportarFicha
+        paciente={exportandoFicha ? { id: pacienteId, nome: dados.paciente.nome } : null}
+        aoFechar={() => setExportandoFicha(false)}
+        aoConcluir={setSucesso}
+      />
       <ModalConfirmacao
         aberto={Boolean(anexoParaExcluir)}
         titulo="Excluir anexo clínico"

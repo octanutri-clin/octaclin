@@ -75,6 +75,13 @@ export class AgendaConsultaOrm {
   @Column({ name: 'google_escrita_seq', type: 'bigint', default: 0, insert: false, update: false })
   googleEscritaSeq?: string;
 
+  /**
+   * R4-756-01: toda escrita no Google desta consulta, desde a criação, teve a resposta gravada antes da seguinte. Falso
+   * nas linhas anteriores à 1096: sem id e sem resumo, o evento ainda pode existir.
+   */
+  @Column({ name: 'google_escritas_respondidas', type: 'boolean', default: false, update: false })
+  googleEscritasRespondidas?: boolean;
+
   /** Dinheiro em centavos inteiros. Zero quando a consulta sai de pacote. */
   @Column({ name: 'valor_centavos', type: 'int', default: 0 })
   valorCentavos: number;

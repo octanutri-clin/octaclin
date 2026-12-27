@@ -42,6 +42,8 @@ import { ProtegerRetencaoAvaliacoes1720000001069 } from './migracoes/17200000010
 import { PerfilCadastroPacienteOrm } from '../../modulos/pacientes/infraestrutura/perfil-cadastro-paciente.orm';
 import { PacienteOrm } from '../../modulos/pacientes/infraestrutura/paciente.orm';
 import { AgendaConsultaOrm } from '../../modulos/agenda/infraestrutura/agenda-consulta.orm';
+import { PacoteSessaoOrm } from '../../modulos/agenda/infraestrutura/pacote-sessao.orm';
+import { RegistroFinanceiroOrm } from '../../modulos/agenda/infraestrutura/registro-financeiro.orm';
 import { AvaliacaoAntropometricaOrm } from '../../modulos/pacientes/infraestrutura/avaliacao-antropometrica.orm';
 import { ConsentimentoGestacaoOrm } from '../../modulos/pacientes/infraestrutura/consentimento-gestacao.orm';
 import { ReferenciaGestacaoOrm } from '../../modulos/pacientes/infraestrutura/referencia-gestacao.orm';
@@ -323,7 +325,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
         PerfilCadastroPacienteOrm,
         PacienteOrm,
         // CV-02a: listar pacientes projeta a proxima consulta (agenda_consultas).
-        AgendaConsultaOrm,
+        AgendaConsultaOrm, PacoteSessaoOrm, RegistroFinanceiroOrm,
         // CV-02b (lote 1): prontuário clínico (exames, fotos e consentimento, documentos).
         ColetaExameLaboratorialOrm,
         MarcadorExameLaboratorialOrm,
@@ -936,7 +938,9 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       const appendOnly = ['plano_alimentar_ativacao_eventos', 'registros_analises_factuais',
         // FOOD06 P1b (1083): histórico de restrições, reconfirmações e mapeamento local.
         'restricoes_pacientes_revisoes', 'avaliacoes_restricoes_revisoes', 'reconfirmacoes_restricoes',
-        'mapeamentos_alimento_alvo_locais'].includes(tabela.tabela);
+        'mapeamentos_alimento_alvo_locais',
+        // CV-03 P6 (1096): única cópia do pagamento depois que a consulta sai; não muda nem é apagada.
+        'registros_financeiros'].includes(tabela.tabela);
       const eventosAppendOnly = appendOnly && politicas.length === 2 &&
         politicaPorComando('SELECT') && politicaPorComando('INSERT');
       // FOOD06 P1b (1083): estado de restrição nunca é apagado (inativar não exclui). Lista nominal,
@@ -4530,7 +4534,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       `insert into pacientes(tenant_id,profissional_responsavel_id,nome_criptografado,contato_criptografado,data_nascimento,
          referencia_externa,status_ciclo_vida,retention_reason,retention_until,legal_basis,deletion_requested_at)
        values ($1,$2,$3,$4,'1990-01-01',$5,'RETENTION_HELD','prontuario_clinico_20_anos','2020-01-01T00:00:00Z',
-         'cfm_guarda_prontuario','2001-01-01T00:00:00Z') returning id`,
+         'cfn_594_2017_lei_13787_2018','2001-01-01T00:00:00Z') returning id`,
       [tenantA,profissionalIdTenantA,Buffer.from('cv01-nome-sintetico'),Buffer.from('cv01-contato-sintetico'),`cv01-${sufixo}-${randomUUID()}`]);
     const id = (await inserir('alvo')).rows[0].id;
     const vizinho = (await inserir('vizinho')).rows[0].id;

@@ -80,6 +80,7 @@ import { cancelarTarefaRevisaoPerfil, lerDataRevisaoPerfil, reatribuirTarefaRevi
 import { PrioridadeAcompanhamentoHistoricoOrm } from '../infraestrutura/prioridade-acompanhamento-historico.orm';
 import { PrioridadeAcompanhamentoPacienteOrm } from '../infraestrutura/prioridade-acompanhamento-paciente.orm';
 import { condicaoFaixaEfetivaPrioridade, consultarPrioridadesOperacionais, PrioridadeOperacional } from './projecao-prioridade-acompanhamento';
+import { eliminarAgendaDaFicha } from '../../agenda/aplicacao/limpar-agenda-ficha';
 import { eliminarDadosForaDoProntuario } from './eliminar-dados-ficha';
 import { obterDataUltimoRegistroProntuario } from './ultimo-registro-prontuario';
 import { TombstoneExclusaoLgpdOrm } from '../../../infraestrutura/lgpd/tombstone-exclusao-lgpd.orm';
@@ -534,7 +535,8 @@ export class ServicoPacientes {
         paciente.statusCicloVida = 'RETENTION_HELD';
         paciente.retentionReason = 'prontuario_clinico_20_anos';
         paciente.retentionUntil = retentionUntil;
-        paciente.legalBasis = 'cfm_guarda_prontuario';
+        // Resolução CFN nº 594/2017 e Lei nº 13.787/2018 (política de retenção v1).
+        paciente.legalBasis = 'cfn_594_2017_lei_13787_2018';
         await repositorio.save(paciente);
         await revogarVinculosDoPaciente(gerenciador, tenantId, pacienteId, usuario.usuarioId, 'eliminacao');
         if (conta) {
@@ -609,6 +611,7 @@ export class ServicoPacientes {
         marcadorCifrado: this.criptografia.criptografar('[dados eliminados por solicitacao LGPD]'),
         chaveMensagemRecebida: (idExterno) => this.criptografia.gerarChaveMensagemRecebida(tenantId, idExterno)
       });
+      await eliminarAgendaDaFicha(gerenciador, this.criptografia, tenantId, pacienteId);
 
       const repositorioTombstone = gerenciador.getRepository(TombstoneExclusaoLgpdOrm);
       await repositorioTombstone.save(
