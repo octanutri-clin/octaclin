@@ -84,6 +84,8 @@ import { MfaDesafioOrm } from './infraestrutura/mfa-desafio.orm';
     GuardaPapeis,
     GuardaPermissoes,
     GuardaReautenticacao,
+    // Dependencia de `GuardaReautenticacao`, pelo mesmo motivo da auditoria acima.
+    ServicoReautenticacao,
     ServicoAuth,
     ServicoConcessoesPermissao,
     ServicoSessoes,
