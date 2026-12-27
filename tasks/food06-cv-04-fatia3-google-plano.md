@@ -63,7 +63,7 @@ na matriz de retenção (gate da #723).
 
 ## O que a 3a entregou
 
-- Tabela `agenda_remocoes_google` (migration **1097**): clínica, consulta, estado (`pendente`, `bloqueada`, `concluida`),
+- Tabela `agenda_remocoes_google` (migration **1097**): clínica, consulta, estado (`pendente` ou `bloqueada`),
   tentativas, próxima tentativa e código do erro. O erro só aceita `[a-z_]`, para nunca guardar texto do provedor.
 - **Diferença do plano:** profissional, calendário e evento não são copiados. A consulta não sai enquanto a tarefa existir (o
   banco recusa), então uma cópia só poderia ficar velha.
@@ -75,7 +75,8 @@ na matriz de retenção (gate da #723).
 
 ## O que a 3b precisa tratar
 
-- Apagar a tarefa `concluida` antes da consulta, porque a chave é `restrict`.
+- Confirmada a exclusão, limpar o vínculo na consulta e apagar a tarefa na mesma transação. Enquanto ela existir, a chave
+  `restrict` segura a consulta.
 - Criação que ainda estava em voo quando a ficha foi eliminada: o evento pode surgir depois da primeira conferência. Vale a espera
   das R4-709-54 a 63 antes de aceitar a ausência.
 - Conexão desfeita ou trocada: `bloqueada`, visível na central, e de volta a `pendente` quando o profissional reconectar.

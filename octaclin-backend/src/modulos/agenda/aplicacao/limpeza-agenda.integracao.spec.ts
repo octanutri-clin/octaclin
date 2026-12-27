@@ -1104,8 +1104,8 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
 
         expect(await tarefas(a)).toEqual(comTarefa);
         expect(await tarefas(b)).toEqual([]);
-        expect(await owner.query('select distinct estado, tentativas, ultimo_erro, concluida_em from agenda_remocoes_google')).toEqual(
-          [{ estado: 'pendente', tentativas: 0, ultimo_erro: null, concluida_em: null }]);
+        expect(await owner.query('select distinct estado, tentativas, ultimo_erro from agenda_remocoes_google')).toEqual(
+          [{ estado: 'pendente', tentativas: 0, ultimo_erro: null }]);
         // A rotina que termina a ficha eliminada passa de novo pelas mesmas consultas.
         ligar('true');
         await expect(processador.limpar(agora)).resolves.toMatchObject({ completa: true });
@@ -1182,7 +1182,7 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         await expect(executor.executar(a.tenantId, (g) => g.query('delete from agenda_consultas where id=$1', [id]))).rejects.toThrow(/foreign key/);
         const colunas = await owner.query(`select column_name::text as c from information_schema.columns where table_name='agenda_remocoes_google' order by 1`);
         expect(colunas.map((l: { c: string }) => l.c)).toEqual(
-          ['atualizado_em', 'concluida_em', 'consulta_id', 'criado_em', 'estado', 'id', 'proxima_tentativa_em', 'tenant_id', 'tentativas', 'ultimo_erro']);
+          ['atualizado_em', 'consulta_id', 'criado_em', 'estado', 'id', 'proxima_tentativa_em', 'tenant_id', 'tentativas', 'ultimo_erro']);
       });
 
       it('a migration só volta atrás sem evento por apagar', async () => {
@@ -1201,8 +1201,6 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
           await owner.query('update agenda_remocoes_google set estado=$1', [estado]);
           await expect(voltar()).rejects.toThrow('ha eventos do Google por apagar');
         }
-        await owner.query(`update agenda_remocoes_google set estado='concluida', concluida_em=now()`);
-        expect(await voltar()).toBeNull();
       });
     });
   });

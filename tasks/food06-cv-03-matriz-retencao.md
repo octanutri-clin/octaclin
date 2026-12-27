@@ -71,7 +71,7 @@ recomendação jurídica.
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
 | `agenda_consultas` (não concluídas), `agenda_recorrencias`, `agenda_solicitacoes`, `pacotes_sessao` | apaga; o pagamento vai antes para `registros_financeiros` (decisão 9) | Nenhuma. Ficam a consulta que ainda pode ter evento no Google (CV-04) e a ligada ao prontuário, sem pacote e sem série |
-| `agenda_remocoes_google` (sem `paciente_id`; migration 1097) | cria uma tarefa por consulta que ainda pode ter evento no Google | Nenhuma. Só identificadores. A tarefa concluída sai junto com a consulta (CV-04 fatia 3b) |
+| `agenda_remocoes_google` (sem `paciente_id`; migration 1097) | cria uma tarefa por consulta que ainda pode ter evento no Google | Nenhuma. Só identificadores. A tarefa sai quando o Google confirma a exclusão do evento (CV-04 fatia 3b) |
 | `registros_financeiros` (sem `paciente_id`; migration 1096) | não é tocado: sobrevive à ficha | Nenhuma. 6 anos (decisão 11, em outra fatia) |
 
 **Decisões 7 a 10 (2026-12-24).** A agenda sai 12 meses depois do arquivamento da ficha, sem esperar a eliminação:
