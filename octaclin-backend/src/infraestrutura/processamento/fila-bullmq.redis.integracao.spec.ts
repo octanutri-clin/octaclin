@@ -189,6 +189,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
   describe('limpeza de hora em hora', () => {
     const HORA = 60 * 60 * 1000;
     const CONTAGEM = `${prefixo}:limpeza:falhas-por-hora`;
+    const EVENTOS = `${prefixo}:limpeza:events`;
     const contexto = { contexto: { observacao: 'texto-sintetico' } };
     let vazia: Queue;
     beforeEach(() => { vazia = abrir(new Queue('limpeza-vazia', { connection: conexao, prefix: prefixo })); });
@@ -212,7 +213,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
         const encerrar = async (id: string, falha: boolean, horas: number) => {
           const job = await fila.add('sintetico', { falha, ...contexto }, { jobId: id, attempts: 1 });
           await job.waitUntilFinished(eventos, TIMEOUT_MS).catch(() => undefined);
-          // A data de encerramento e o score do conjunto: envelhece so o registro, sem mexer no relogio.
+          // A data de encerramento e o score do conjunto: envelhece so o registro, sem mexer no relogio. Os eventos saem no fim.
           await redis.zadd(`${prefixo}:limpeza:${falha ? 'failed' : 'completed'}`, Date.now() - horas * HORA, id);
         };
         await encerrar('concluida-recente', false, 20.9);
@@ -221,6 +222,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
         await encerrar('falha-vencida', true, 23.5);
         await encerrar('falha-antiga', true, 48);
         await worker.close();
+        await redis.del(EVENTOS);
         await fila.add('sintetico', {}, { jobId: 'esperando' });
         await fila.add('sintetico', {}, { jobId: 'atrasada', delay: 60 * 24 * HORA });
         await redis.hset(`${prefixo}:limpeza:esperando`, 'timestamp', Date.now() - 30 * 24 * HORA);
@@ -258,6 +260,12 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
     const passarHoras = async (horas: number) => {
       for (const conjunto of ['completed', 'failed'].map((estado) => `${prefixo}:limpeza:${estado}`)) {
         for (const id of await redis.zrange(conjunto, 0, -1)) await redis.zincrby(conjunto, -horas * HORA, id);
+      }
+      const eventos = await redis.xrange(EVENTOS, '-', '+');
+      await redis.del(EVENTOS);
+      for (const [id, campos] of eventos) {
+        const [quando, ordem] = id.split('-');
+        await redis.xadd(EVENTOS, `${Number(quando) - horas * HORA}-${ordem}`, ...campos);
       }
       const guardado = Object.entries(await redis.hgetall(CONTAGEM));
       await redis.del(CONTAGEM);
@@ -353,17 +361,82 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       expect((await falharamNoPainel(fila))[0]).toBe(2);
     });
 
+    /** Uma tarefa encerrada por um worker de verdade com o relógio fora de hora. */
+    const encerrarComRelogio = async (horas: number, falha: boolean) => {
+      const { fila, eventos } = novaFila('limpeza');
+      await eventos.waitUntilReady();
+      await comRelogioDoWorker(horas * HORA, async () => {
+        const worker = novoWorker('limpeza', async () => { if (falha) throw new Error('falha sintetica'); });
+        const job = await fila.add('sintetico', contexto, { jobId: 'uma', attempts: 1 });
+        await job.waitUntilFinished(eventos, TIMEOUT_MS).catch(() => undefined);
+        await worker.close();
+      });
+      return fila;
+    };
+
+    it.each([[10, true], [10, false], [30, true], [30, false]])(
+      'R4-763-08: depois de 26 horas sem limpeza, tarefa de worker %s h adiantado (falha: %s) sai na primeira rodada',
+      async (horas, falha) => {
+        const fila = await encerrarComRelogio(horas, falha);
+        await passarHoras(26);
+        await expect(limpar(fila)).resolves.toEqual({ removidas: 1, filasComErro: 0 });
+        expect(await redis.keys(`${prefixo}:limpeza:uma*`)).toEqual([]);
+        expect((await falharamNoPainel(fila))[0]).toBe(falha ? 1 : 0);
+      },
+      TIMEOUT_MS
+    );
+
+    it('R4-763-08: tarefa de worker 30 h atrasado não sai antes da hora nem some do painel', async () => {
+      const fila = await encerrarComRelogio(-30, true);
+      await limpar(fila);
+      expect(await fila.getJob('uma')).toBeDefined();
+      expect((await falharamNoPainel(fila))[0]).toBe(1);
+      await passarHoras(22);
+      await limpar(fila);
+      expect(await fila.getJob('uma')).toBeUndefined();
+      expect((await falharamNoPainel(fila))[0]).toBe(1);
+    }, TIMEOUT_MS);
+
+    it('R4-763-08: tarefa que terminou mais de uma vez vale pelo último encerramento', async () => {
+      const { fila } = novaFila('limpeza');
+      const agora = Date.now();
+      await falhaEm('uma', agora + 30 * HORA);
+      await redis.xadd(EVENTOS, `${agora - 26 * HORA}-0`, 'event', 'failed', 'jobId', 'uma', 'failedReason', 'x', 'prev', 'active');
+      await redis.xadd(EVENTOS, `${agora - 5 * HORA}-0`, 'event', 'failed', 'jobId', 'uma', 'failedReason', 'x', 'prev', 'active');
+      // Já removida: o evento não a traz de volta.
+      await redis.xadd(EVENTOS, `${agora - 4 * HORA}-0`, 'event', 'completed', 'jobId', 'outra', 'returnvalue', 'x', 'prev', 'active');
+      await limpar(fila);
+      expect(Number(await redis.zscore(`${prefixo}:limpeza:failed`, 'uma'))).toBe(agora - 5 * HORA);
+      expect(await redis.exists(`${prefixo}:limpeza:completed`)).toBe(0);
+    });
+
+    it('R4-763-08: relógio do Redis que voltou 2 horas não faz a falha recente sair como vencida', async () => {
+      const { fila } = novaFila('limpeza');
+      const agora = Date.now();
+      await falhaEm('uma', agora + 2 * HORA);
+      await redis.xadd(EVENTOS, `${agora + 2 * HORA}-0`, 'event', 'failed', 'jobId', 'uma', 'failedReason', 'x', 'prev', 'active');
+      await limpar(fila);
+      const quando = Number(await redis.zscore(`${prefixo}:limpeza:failed`, 'uma'));
+      expect(quando).toBeGreaterThanOrEqual(agora);
+      expect(quando).toBeLessThanOrEqual(Date.now());
+    });
+
+    it('R4-763-08: tarefa no futuro sem evento guardado não ganha idade nova', async () => {
+      const { fila } = novaFila('limpeza');
+      await falhaEm('antiga', Date.now() - 48 * HORA);
+      await limpar(fila);
+      await falhaEm('sem-evento', Date.now() + 30 * HORA);
+      await limpar(fila);
+      await passarHoras(1);
+      await limpar(fila);
+      expect(await redis.zcard(`${prefixo}:limpeza:failed`)).toBe(0);
+      expect((await falharamNoPainel(fila))[0]).toBe(2);
+    });
+
     it.each([[1, true], [1, false], [30, true], [30, false]])(
       'R4-763-07: tarefa encerrada por worker %s h adiantado (falha: %s) sai em 24 horas e do painel no prazo',
       async (horas, falha) => {
-        const { fila, eventos } = novaFila('limpeza');
-        await eventos.waitUntilReady();
-        await comRelogioDoWorker(horas * HORA, async () => {
-          const worker = novoWorker('limpeza', async () => { if (falha) throw new Error('falha sintetica'); });
-          const job = await fila.add('sintetico', contexto, { jobId: 'uma', attempts: 1 });
-          await job.waitUntilFinished(eventos, TIMEOUT_MS).catch(() => undefined);
-          await worker.close();
-        });
+        const fila = await encerrarComRelogio(horas, falha);
         const conjunto = `${prefixo}:limpeza:${falha ? 'failed' : 'completed'}`;
         expect(Number(await redis.zscore(conjunto, 'uma'))).toBeGreaterThan(Date.now() + 0.9 * HORA);
 
@@ -413,7 +486,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
 
     it('R4-763-02: evento antigo sai por idade e a rotina sozinha não faz a lista crescer', async () => {
       const { fila } = novaFila('limpeza');
-      const eventos = `${prefixo}:limpeza:events`;
+      const eventos = EVENTOS;
       const id = (horas: number) => `${Date.now() - horas * HORA}-0`;
       await redis.xadd(eventos, id(35 * 24), 'event', 'failed', 'jobId', 'antiga', 'failedReason', 'motivo-antigo');
       await redis.xadd(eventos, id(23.5), 'event', 'cleaned', 'count', '0');

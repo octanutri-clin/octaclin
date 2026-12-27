@@ -20,7 +20,8 @@ const CONTAGEM = 'falhas-por-hora';
  */
 const RELOGIO = `
 local HORA = 3600000
-local agora = tonumber(redis.call('TIME')[1]) * 1000
+local relogio = redis.call('TIME')
+local agora = tonumber(relogio[1]) * 1000 + math.floor(tonumber(relogio[2]) / 1000)
 local estaHora = agora - agora % HORA
 local corte = estaHora - 21 * HORA
 local inicio = estaHora - ${DIAS_NO_PAINEL} * 24 * HORA
@@ -31,17 +32,26 @@ local function texto(n) return string.format('%.0f', n) end`;
  * mesmo da remoção. `ate` é o que já foi contado: repetir o comando, na mesma instância ou em outra, não soma de novo
  * (R4-763-04). Vale a hora da falha, não a da remoção (R4-763-03). O BullMQ só expõe o corte de eventos por quantidade.
  *
- * O BullMQ grava a hora do encerramento com o relógio do worker. Se ele estiver adiantado, a tarefa aparece no futuro e
- * passa a valer a hora desta rodada (R4-763-07).
+ * O BullMQ grava a hora do encerramento com o relógio do worker, que pode estar fora de hora (R4-763-07 e 08). O evento do
+ * encerramento leva a do Redis, na mesma transação: é ela que passa a valer, a do último evento de cada tarefa. O evento só
+ * falta se a fila passou do teto do BullMQ (10 mil) desde a rodada anterior: aí a tarefa datada no futuro sai como vencida.
  * KEYS: falhas da fila, contagem, eventos, concluídas.
  */
 const REGISTRAR = `${RELOGIO}
-for _, conjunto in ipairs({ KEYS[1], KEYS[4] }) do
-  for _, id in ipairs(redis.call('ZRANGEBYSCORE', conjunto, '(' .. texto(agora), '+inf')) do
-    redis.call('ZADD', conjunto, texto(agora), id)
+local ate = tonumber(redis.call('HGET', KEYS[2], 'ate') or 0)
+local conjuntos = { failed = KEYS[1], completed = KEYS[4] }
+for _, evento in ipairs(redis.call('XRANGE', KEYS[3], '-', '+')) do
+  local campos = evento[2]
+  if conjuntos[campos[2]] then
+    local quando = math.min(tonumber(string.match(evento[1], '^%d+')), agora)
+    redis.call('ZADD', conjuntos[campos[2]], 'XX', texto(quando), campos[4])
   end
 end
-local ate = tonumber(redis.call('HGET', KEYS[2], 'ate') or 0)
+for _, conjunto in pairs(conjuntos) do
+  for _, id in ipairs(redis.call('ZRANGEBYSCORE', conjunto, '(' .. texto(agora), '+inf')) do
+    redis.call('ZADD', conjunto, texto(ate), id)
+  end
+end
 -- O relógio do Redis pode voltar ao trocar de servidor: o que já foi contado não se conta de novo.
 if corte > ate then
   local falhas = redis.call('ZRANGEBYSCORE', KEYS[1], texto(ate), '(' .. texto(corte), 'WITHSCORES')
