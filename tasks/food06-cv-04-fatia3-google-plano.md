@@ -64,12 +64,14 @@ na matriz de retenção (gate da #723).
 ## O que a 3a entregou
 
 - Tabela `agenda_remocoes_google` (migration **1097**): clínica, consulta, estado (`pendente` ou `bloqueada`),
-  tentativas, próxima tentativa e código do erro. O erro só aceita `[a-z_]`, para nunca guardar texto do provedor.
+  tentativas, próxima tentativa, reserva (quem está com a tarefa) e código do erro. O erro só aceita `[a-z_]`, para nunca guardar texto do provedor.
 - **Diferença do plano:** profissional, calendário e evento não são copiados. A consulta não sai enquanto a tarefa existir (o
   banco recusa), então uma cópia só poderia ficar velha.
 - "Pode ter evento" é a mesma regra que impede a limpeza da agenda de apagar a consulta (`semEventoNoGoogle`). Toda consulta
-  criada antes da 1096 entra, mesmo em clínica que nunca usou o Google: a 3b resolve essas sem chamar o Google quando o
-  profissional nunca teve conexão.
+  criada antes da 1096 entra, mesmo em clínica que nunca usou o Google: o banco não tem como provar que não houve evento, e
+  a 3b decide o que fazer com elas (R4-779-01).
+- Toda gravação do vínculo trava a ficha e depois a consulta, a ordem da eliminação. A criação fazia o inverso e podia terminar
+  em deadlock com ela (R4-778-01).
 - Vale com `OCTACLIN_LIMPEZA_AGENDA_HABILITADA` ligada ou não: a tarefa não envolve pagamento. Quando a rotina termina uma ficha
   eliminada antes da 1097, também registra as tarefas dela.
 
@@ -81,16 +83,21 @@ na matriz de retenção (gate da #723).
 | --- | --- |
 | Consulta com vínculo | DELETE silencioso. 410 conta como feito |
 | Sem vínculo | Procura pelo id fixo da consulta. Só apaga com o marcador dela |
-| Sem vínculo e não achado | Feito, se este é o único calendário que a consulta pode ter usado. Senão, `conexao_trocada` |
-| Nunca houve conexão nem sinal de envio | Sai da fila sem chamar o Google |
+| Sem vínculo e não achado | Feito, se a conexão atual já existia quando a consulta foi criada. Senão, `conexao_trocada` |
+| Profissional sem conexão | `sem_conexao`, sem chamar o Google. Com a agenda compartilhada antiga (`GOOGLE_CALENDAR_REFRESH_TOKEN`), apaga o que achar e bloqueia o que não achar |
 | Google desconectado | `google_desconectado`. Volta sozinha quando o profissional reconecta |
 | Falha (rede, 403, 404 com vínculo, acesso revogado) | Novas tentativas em 1, 4, 16 e 24 h (quatro vezes); a oitava falha bloqueia |
 
 - Só começa 10 minutos depois da eliminação: uma criação em voo ainda pode chegar ao Google.
 - Confirmada a exclusão, o vínculo, o link e as cópias antigas saem da consulta junto com a tarefa. A consulta fica com o resumo
   "excluído no Google", que já a libera para a limpeza da agenda.
-- "Único calendário": a conexão é anterior à consulta, ou é a primeira do profissional e não há agenda compartilhada antiga
-  (`GOOGLE_CALENDAR_REFRESH_TOKEN`).
+- **Sem prova, a tarefa não sai da fila (R4-779-01).** A falta de credencial hoje não prova que ela nunca foi usada. O custo: em
+  clínica que nunca usou o Google, cada consulta anterior à 1096 de uma ficha eliminada pede uma conferência à mão.
+- A credencial usada e a data que serve de prova vêm da mesma leitura da conexão (R4-779-02).
+- Cada reserva tem um identificador próprio. Só quem ainda está com ela grava e conta o resultado (R4-779-03).
+
+**Limite conhecido:** o OctaClin não guarda qual conta do Google recebeu cada envio. Se um envio perdeu a resposta, o profissional
+trocou de conta e um novo envio criou o evento na conta nova, a rotina apaga o da nova e não sabe do outro.
 
 ## O que a 3c entregou
 

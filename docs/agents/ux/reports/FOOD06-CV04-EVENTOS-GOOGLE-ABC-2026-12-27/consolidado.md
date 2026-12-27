@@ -31,6 +31,8 @@
 | NUX-03 | A | Evento sumiu da lista sem explicação ao voltar para a fila | P2 | Mensagem e contagem do que está na fila | Aplicado |
 | NUX-04 | B | O texto da conta trocada não dizia para apagar, e "depois desta consulta" confundia | P2 | "Depois que esta consulta foi marcada"; conferir e apagar | Aplicado |
 | NUX-05 | B | O foco do teclado se perdia quando a linha saía | P2 | Foco volta ao título da parte | Aplicado |
+| NUX-09 | C | Clínica que nunca usou o Google vê consultas antigas na lista (R4-779-01) sem saber que não há o que apagar | P1 | Motivo próprio, na linha e na pergunta | Aplicado |
+| NUX-10 | C | Nessa clínica, são muitas confirmações, uma por consulta | P2 | Confirmar todas as consultas sem conexão de uma vez | BACKLOG |
 | NUX-06 | A | O profissional não fica sabendo pelo sistema | P2 | Aviso no sino do profissional, sem nome do paciente | BACKLOG |
 | NUX-07 | A | Falha do Google que já passou só volta à fila com reconexão | P3 | Botão "Tentar de novo" | BACKLOG |
 | NUX-08 | A | Consulta remarcada pode ter evento em outro horário | P3 | Orientar a procurar também a data anterior | BACKLOG |

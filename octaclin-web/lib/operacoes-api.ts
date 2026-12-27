@@ -593,7 +593,8 @@ export async function reprocessarFalhaComunicacao(id: string): Promise<FalhaComu
   );
 }
 
-export type MotivoEventoGoogleBloqueado = 'google_desconectado' | 'conexao_trocada' | 'falha_google_calendar' | 'ficha_nao_eliminada';
+export type MotivoEventoGoogleBloqueado =
+  | 'sem_conexao' | 'google_desconectado' | 'conexao_trocada' | 'falha_google_calendar' | 'ficha_nao_eliminada';
 
 /** Evento do Google de uma ficha eliminada que o OctaClin não conseguiu apagar. Sem nada do paciente. */
 export interface EventoGoogleBloqueado {

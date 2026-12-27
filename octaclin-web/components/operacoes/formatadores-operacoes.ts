@@ -31,10 +31,12 @@ export function rotuloOrigemFalha(origem: FalhaComunicacaoOperacional['origem'])
 /** O que aconteceu e o que fazer com o evento que o OctaClin não conseguiu apagar no Google. */
 export function orientacaoEventoGoogle(motivo: MotivoEventoGoogleBloqueado) {
   const mapa: Record<MotivoEventoGoogleBloqueado, string> = {
+    sem_conexao:
+      'Não há Google Agenda conectado para esta consulta, e o OctaClin não consegue saber se um evento foi criado antes. Se a clínica nunca usou o Google Agenda, não há o que apagar. Se já usou, procure o evento na conta daquela época e apague.',
     google_desconectado:
       'O Google Agenda do profissional está desconectado. Peça para ele reconectar na tela Agenda: o OctaClin apaga sozinho. Ou ele mesmo apaga o evento no Google.',
     conexao_trocada:
-      'O profissional reconectou o Google depois que esta consulta foi marcada, e o evento não está na agenda atual. Peça para ele conferir na conta que usava antes e apagar o evento, se ele existir.',
+      'O Google Agenda foi conectado ou trocado depois que esta consulta foi marcada, e o evento não está na agenda atual. Peça para o profissional conferir na conta que usava antes e apagar o evento, se ele existir.',
     falha_google_calendar:
       'O Google recusou o pedido ou não respondeu em várias tentativas. Peça para o profissional abrir o Google Agenda e apagar o evento, se ele ainda existir.',
     ficha_nao_eliminada: 'A ficha desta consulta não consta como eliminada. Não apague nada no Google e fale com o suporte.'

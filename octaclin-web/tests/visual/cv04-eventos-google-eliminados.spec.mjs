@@ -27,7 +27,7 @@ const dialogo = (page) => page.getByRole('dialog', { name: 'O evento não está 
 
 test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
   test('mostra a data, a agenda e o que fazer; só confirma depois de perguntar', async ({ page }) => {
-    let itens = [evento(1, 'google_desconectado'), evento(2, 'conexao_trocada'), evento(3, 'ficha_nao_eliminada', { profissional: null })];
+    let itens = [evento(1, 'google_desconectado'), evento(2, 'conexao_trocada'), evento(3, 'ficha_nao_eliminada', { profissional: null }), evento(4, 'sem_conexao')];
     const confirmados = [];
     const secao = await abrir(page, () => json({ aguardando: 2, total: itens.length, itens }));
     await page.route('**/api/operacoes/lgpd/eventos-google/*/encerrar', (r) => {
@@ -36,7 +36,7 @@ test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
       return r.fulfill(json({ encerrado: true }));
     });
 
-    await expect(secao.getByRole('listitem')).toHaveCount(3);
+    await expect(secao.getByRole('listitem')).toHaveCount(4);
     await expect(secao).toContainText('2 eventos estão na fila');
     await expect(secao.getByRole('listitem').nth(0)).toContainText('Agenda de Dra. Sintética');
     await expect(secao.getByRole('listitem').nth(0)).toContainText('reconectar na tela Agenda');
@@ -44,6 +44,8 @@ test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
     // Ficha que não está eliminada: nunca oferece encerrar.
     await expect(secao.getByRole('listitem').nth(2)).toContainText('fale com o suporte');
     await expect(secao.getByRole('listitem').nth(2).getByRole('button')).toHaveCount(0);
+
+    await expect(secao.getByRole('listitem').nth(3)).toContainText('nunca usou o Google Agenda, não há o que apagar');
 
     await secao.getByRole('button', { name: /Já conferi no Google: consulta de 01\/07\/2026/ }).click();
     await expect(dialogo(page)).toContainText('agenda de Dra. Sintética');
@@ -57,9 +59,13 @@ test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
     await dialogo(page).getByRole('button', { name: 'Confirmo, não existe mais' }).click();
     await expect(dialogo(page)).toHaveCount(0);
     await expect(secao.getByRole('status')).toContainText('retirado da lista');
-    await expect(secao.getByRole('listitem')).toHaveCount(2);
+    await expect(secao.getByRole('listitem')).toHaveCount(3);
     await expect(secao.getByRole('heading')).toBeFocused();
     expect(confirmados).toEqual([evento(1).id]);
+
+    await secao.getByRole('button', { name: /consulta de 04\/07\/2026/ }).click();
+    await expect(dialogo(page)).toContainText('nunca usou o Google Agenda, ou se alguém abriu a conta');
+    await dialogo(page).getByRole('button', { name: 'Cancelar' }).click();
   });
 
   test('evento que voltou para a fila: explica e atualiza a lista', async ({ page }) => {
@@ -89,7 +95,7 @@ test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
   });
 
   test('lista longa: sem violação de acessibilidade, sem rolagem lateral e com o total', async ({ page }) => {
-    const itens = [1, 2, 3].map((n) => evento(n, 'falha_google_calendar', { profissional: 'Dra. Sintética de Sobrenome Muito Comprido para Celular' }));
+    const itens = [1, 2, 3].map((n) => evento(n, n === 3 ? 'sem_conexao' : 'falha_google_calendar', { profissional: 'Dra. Sintética de Sobrenome Muito Comprido para Celular' }));
     const secao = await abrir(page, () => json({ aguardando: 0, total: 51, itens }));
     await expect(secao).toContainText('Mostrando 3 de 51');
     const axe = await new AxeBuilder({ page }).include('section[aria-labelledby="eventos-google-titulo"]').analyze();
