@@ -6,6 +6,7 @@ const TENANT_ATUAL = "nullif(current_setting('app.tenant_id', true), '')::uuid";
  * CV-04 fatia 3a (decisão do proprietário, 2026-12-23): fila dos eventos do Google a apagar quando a ficha é eliminada.
  * Uma linha por consulta que ainda pode ter evento; confirmada a exclusão, a linha sai (fatia 3b). Só identificadores: o vínculo é lido na consulta na hora de apagar,
  * e `ultimo_erro` aceita apenas um código, nunca o texto do provedor.
+ * `reserva` identifica quem está com a tarefa: só essa execução grava o resultado (R4-779-03).
  * `on delete restrict`: enquanto a tarefa existir, o banco recusa apagar a consulta, que é quem leva ao evento.
  * Aditiva. Precisa estar aplicada antes do deploy: a eliminação grava a tarefa na mesma transação.
  * @aplicacao fora-de-banda
@@ -22,6 +23,7 @@ export class RemocoesGoogleAgenda1720000001097 implements MigrationInterface {
         estado varchar(10) not null default 'pendente' check (estado in ('pendente', 'bloqueada')),
         tentativas integer not null default 0 check (tentativas >= 0),
         proxima_tentativa_em timestamptz not null default now(),
+        reserva uuid,
         ultimo_erro varchar(40) check (ultimo_erro ~ '^[a-z_]+$'),
         criado_em timestamptz not null default now(),
         atualizado_em timestamptz not null default now(),
