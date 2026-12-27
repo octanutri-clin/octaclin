@@ -45,6 +45,7 @@ describe('ProcessadorLimpezaFilas', () => {
     const processador = new ProcessadorLimpezaFilas(presa as unknown as Queue, novaFila(), novaFila());
     const primeira = processador.executarRodada();
     await processador.executarRodada();
+    await new Promise(setImmediate);
     expect(presa.clean).toHaveBeenCalledTimes(1);
     presa.clean.mockImplementation(async () => []);
     responder([]);

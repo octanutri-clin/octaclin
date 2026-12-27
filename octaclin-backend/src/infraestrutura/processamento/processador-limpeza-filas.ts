@@ -8,29 +8,58 @@ import { redisConfigurado } from '../../modulos/comunicacoes/aplicacao/configura
 import { FILA_NOTIFICACOES } from '../../modulos/comunicacoes/aplicacao/servico-comunicacoes';
 
 const HORA_MS = 60 * 60 * 1000;
-const DIA_MS = 24 * HORA_MS;
-/** Política de retenção v1, §4: cache até 24 horas. A rodada é de hora em hora, então 23 aqui dão no máximo 24. */
-const PRAZO_MS = 23 * HORA_MS;
+const DIAS_NO_PAINEL = 7;
 const LOTE = 1000;
-/** Falha de até 7 dias no painel de Operações: até 1 dia como tarefa e mais 6 só como número. */
-const DIAS_CONTAGEM = 6;
+
+const inicioDaHora = (instante: number) => Math.floor(instante / HORA_MS) * HORA_MS;
+/**
+ * Política de retenção v1, §4: cache até 24 horas. O corte cai sempre em hora cheia, entre 22 e 23 horas atrás; com a rodada
+ * de hora em hora, nada passa de 24. A hora cheia deixa cada falha entrar na contagem de uma hora já encerrada.
+ */
+const corteDaRodada = () => inicioDaHora(Date.now()) - 22 * HORA_MS;
+const inicioDoPainel = () => inicioDaHora(Date.now()) - DIAS_NO_PAINEL * 24 * HORA_MS;
 
 /**
- * Soma as falhas removidas no número do dia e corta os eventos antigos. Em Lua porque o cliente do BullMQ só expõe o corte
- * por quantidade, e para o número nunca ficar sem prazo. KEYS: eventos, número do dia. ARGV: falhas, prazo (s), corte (ms).
+ * Guarda quantas falhas houve em cada hora, antes de a tarefa sair, e corta os eventos antigos. `ate` é o que já foi contado:
+ * repetir o comando, na mesma instância ou em outra, não soma de novo (R4-763-04). Vale a hora da falha, não a da remoção
+ * (R4-763-03). Em Lua porque a leitura e a gravação não podem se separar, e o BullMQ só expõe o corte de eventos por quantidade.
+ * KEYS: falhas da fila, contagem, eventos. ARGV: início do painel, corte, hora em ms, prazo da contagem em segundos.
  */
-const FECHAR_RODADA = `
-redis.call('INCRBY', KEYS[2], ARGV[1])
-redis.call('EXPIRE', KEYS[2], ARGV[2])
-return redis.call('XTRIM', KEYS[1], 'MINID', ARGV[3])`;
+const REGISTRAR = `
+local ate = tonumber(redis.call('HGET', KEYS[2], 'ate') or 0)
+local inicio, corte = tonumber(ARGV[1]), tonumber(ARGV[2])
+-- O relógio de outra instância pode estar atrás: o que já foi contado não volta.
+if corte > ate then
+  local falhas = redis.call('ZRANGEBYSCORE', KEYS[1], string.format('%.0f', ate), '(' .. ARGV[2], 'WITHSCORES')
+  for i = 2, #falhas, 2 do
+    local quando = tonumber(falhas[i])
+    redis.call('HINCRBY', KEYS[2], string.format('%.0f', quando - quando % tonumber(ARGV[3])), 1)
+  end
+  redis.call('HSET', KEYS[2], 'ate', ARGV[2])
+end
+for _, hora in ipairs(redis.call('HKEYS', KEYS[2])) do
+  if hora ~= 'ate' and tonumber(hora) < inicio then redis.call('HDEL', KEYS[2], hora) end
+end
+redis.call('EXPIRE', KEYS[2], ARGV[4])
+return redis.call('XTRIM', KEYS[3], 'MINID', ARGV[2])`;
 
-const chaveDoDia = (fila: Queue, quando: number) => fila.toKey(`falhas-removidas:${new Date(quando).toISOString().slice(0, 10)}`);
+/** As já contadas, pela contagem; as outras, pela fila. KEYS: falhas da fila, contagem. ARGV: início do painel. */
+const CONTAR = `
+local guardado = redis.call('HGETALL', KEYS[2])
+local inicio, ate, total = tonumber(ARGV[1]), 0, 0
+for i = 1, #guardado, 2 do
+  if guardado[i] == 'ate' then ate = tonumber(guardado[i + 1])
+  elseif tonumber(guardado[i]) >= inicio then total = total + tonumber(guardado[i + 1]) end
+end
+return total + redis.call('ZCOUNT', KEYS[1], string.format('%.0f', math.max(ate, inicio)), '+inf')`;
 
-/** R4-763-01: quantas falhas já saíram da fila nos últimos dias. Só o número: o conteúdo da tarefa não fica. */
-export async function contarFalhasRemovidas(fila: Queue): Promise<number> {
+const CONTAGEM = 'falhas-por-hora';
+
+/** Falhas dos últimos 7 dias, em horas cheias, na fila ou já removidas dela. Só o número: o conteúdo da tarefa não fica. */
+export async function contarFalhasRecentes(fila: Queue): Promise<number> {
   const redis = await fila.getBackend().client;
-  const dias = await Promise.all(Array.from({ length: DIAS_CONTAGEM }, (_, dia) => redis.get(chaveDoDia(fila, Date.now() - dia * DIA_MS))));
-  return dias.reduce((total, valor) => total + Number(valor ?? 0), 0);
+  redis.defineCommand('contarFalhasRecentes', { numberOfKeys: 2, lua: CONTAR });
+  return Number(await redis.runCommand('contarFalhasRecentes', [fila.toKey('failed'), fila.toKey(CONTAGEM), inicioDoPainel()]));
 }
 
 /** Só contadores: nada identifica clínica, ficha ou tarefa. */
@@ -74,22 +103,21 @@ export class ProcessadorLimpezaFilas {
     const resultado: ResultadoLimpezaFilas = { removidas: 0, filasComErro: 0 };
     for (const fila of [this.filaNotificacoes, this.filaGoogle, this.filaAutomacoes]) {
       try {
-        let falhas = 0;
+        const corte = corteDaRodada();
+        const redis = await fila.getBackend().client;
+        redis.defineCommand('registrarFalhasEncerradas', { numberOfKeys: 3, lua: REGISTRAR });
+        await redis.runCommand('registrarFalhasEncerradas', [
+          fila.toKey('failed'), fila.toKey(CONTAGEM), fila.toKey('events'),
+          inicioDoPainel(), corte, HORA_MS, (DIAS_NO_PAINEL + 1) * 24 * 60 * 60
+        ]);
         for (const estado of ['completed', 'failed'] as const) {
           let removidas: number;
           do {
-            removidas = (await fila.clean(PRAZO_MS, LOTE, estado)).length;
+            // Um segundo de folga: o `clean` refaz a conta com o relógio dele e não pode passar do que já foi contado.
+            removidas = (await fila.clean(Date.now() - corte + 1000, LOTE, estado)).length;
             resultado.removidas += removidas;
-            if (estado === 'failed') falhas += removidas;
           } while (removidas === LOTE);
         }
-        // R4-763-02: os eventos guardam o identificador e o motivo da falha, e o próprio `clean` acrescenta um por chamada.
-        // O BullMQ só corta por quantidade. O id do evento começa pela hora em que ele foi gravado.
-        const redis = await fila.getBackend().client;
-        redis.defineCommand('fecharRodadaLimpeza', { numberOfKeys: 2, lua: FECHAR_RODADA });
-        await redis.runCommand('fecharRodadaLimpeza', [
-          fila.toKey('events'), chaveDoDia(fila, Date.now()), falhas, (DIAS_CONTAGEM + 1) * 24 * 60 * 60, Date.now() - PRAZO_MS
-        ]);
       } catch {
         resultado.filasComErro += 1;
       }

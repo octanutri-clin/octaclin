@@ -4,7 +4,7 @@ import { Queue } from 'bullmq';
 import { ServicoFeatureFlags } from '../../../infraestrutura/feature-flags/servico-feature-flags';
 import { ServicoTelemetriaOperacional } from '../../../infraestrutura/observabilidade/servico-telemetria-operacional';
 import { obterPapelProcesso } from '../../../infraestrutura/processamento/papel-processo';
-import { contarFalhasRemovidas } from '../../../infraestrutura/processamento/processador-limpeza-filas';
+import { contarFalhasRecentes } from '../../../infraestrutura/processamento/processador-limpeza-filas';
 import { FILA_SINCRONIZACAO_GOOGLE } from '../../agenda/aplicacao/servico-sincronizacao-google-calendar';
 import { FILA_AUTOMACOES } from '../../automacoes/aplicacao/servico-automacoes';
 import { FILA_NOTIFICACOES } from '../../comunicacoes/aplicacao/servico-comunicacoes';
@@ -79,10 +79,10 @@ export class ServicoRolloutOperacional {
 
   private async obterFila(nome: string, fila: Queue): Promise<MetricaFilaOperacional> {
     try {
-      const [contagens, pausada, falhasRemovidas] = await Promise.all([
-        fila.getJobCounts('waiting', 'active', 'delayed', 'failed'),
+      const [contagens, pausada, falharam] = await Promise.all([
+        fila.getJobCounts('waiting', 'active', 'delayed'),
         fila.isPaused(),
-        contarFalhasRemovidas(fila)
+        contarFalhasRecentes(fila)
       ]);
       return {
         nome,
@@ -90,7 +90,7 @@ export class ServicoRolloutOperacional {
         esperando: contagens.waiting ?? 0,
         ativas: contagens.active ?? 0,
         atrasadas: contagens.delayed ?? 0,
-        falharam: (contagens.failed ?? 0) + falhasRemovidas,
+        falharam,
         pausada
       };
     } catch {

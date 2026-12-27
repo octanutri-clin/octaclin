@@ -66,8 +66,9 @@ se publicado no Render, segue a linha de logs do Render.
   avaliação manual.
 - **Por que uma limpeza, e não o limite por idade do BullMQ:** ele só age quando outra tarefa da mesma fila termina. Numa
   fila parada, a última ficaria para sempre.
-- **Falha no painel por 7 dias:** depois que a tarefa sai, fica só a quantidade de falhas removidas por dia e por fila, sem
-  identificador nem conteúdo. A falha de aviso e a de automação também ficam registradas no banco.
+- **Falha no painel por 7 dias:** antes de a tarefa sair, fica só a quantidade de falhas de cada hora, por fila, sem
+  identificador nem conteúdo. Conta a hora em que a falha ocorreu, então a primeira limpeza não traz falha antiga para o
+  painel. A falha de aviso e a de automação também ficam registradas no banco.
 - **Sem envio repetido:** tarefa removida volta como nova, e quem decide o reenvio é o banco. Provado com Redis real.
 - **Vale a partir do deploy.** Confirme no log do worker: "Limpeza das filas concluida".
 
