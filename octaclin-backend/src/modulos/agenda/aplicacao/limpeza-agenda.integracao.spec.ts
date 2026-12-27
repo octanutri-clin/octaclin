@@ -708,6 +708,59 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
       };
       const naFila = { status: 'pendente', paciente_id: null, consulta_id: null };
 
+      const recusar = (id: string, exec = executor) =>
+        new ServicoAgendamentoPublico(exec, runtime, cripto, {} as never, novaAgenda()).recusarSolicitacao(a.tenantId, id, {} as never, gestor(a));
+      const esperarBloqueio = async () => {
+        for (let i = 0; i < 200; i += 1) {
+          const { n } = await um(`select count(*)::int n from pg_stat_activity where usename='limpeza_agenda_runtime' and wait_event_type='Lock'`);
+          if (n) return;
+          await new Promise((resolver) => setTimeout(resolver, 25));
+        }
+        throw new Error('ninguém esperou a trava');
+      };
+
+      it('recusa durante uma aprovação espera por ela e não desfaz o que foi aprovado', async () => {
+        const p = await fichaAtiva(), id = await pedido();
+        const c = await consulta(a, p, 'agendada', futura);
+        const aprovacao = owner.createQueryRunner();
+        await aprovacao.startTransaction();
+        let recusa: Promise<unknown>;
+        try {
+          await aprovacao.query(`update agenda_solicitacoes set status='processando', decidida_em=now(), decidida_por_usuario_id=$2 where id=$1`, [id, a.usuarioId]);
+          recusa = recusar(id).then(() => 'recusou', (erro: Error) => erro.message);
+          await esperarBloqueio();
+          await aprovacao.query(`update agenda_solicitacoes set status='aprovada', paciente_id=$2, consulta_id=$3 where id=$1`, [id, p, c]);
+          await aprovacao.commitTransaction();
+        } finally {
+          if (aprovacao.isTransactionActive) await aprovacao.rollbackTransaction();
+          await aprovacao.release();
+        }
+        expect(await recusa).toBe('Solicitacao ja decidida.');
+        expect(await situacao(id)).toEqual({ status: 'aprovada', paciente_id: p, consulta_id: c });
+      });
+
+      it('aprovação durante uma recusa espera por ela e não cria consulta', async () => {
+        const p = await fichaAtiva(), id = await pedido();
+        let soltar: () => void = () => undefined;
+        const pausa = new Promise<void>((resolver) => { soltar = resolver; });
+        let gravou: () => void = () => undefined;
+        const gravada = new Promise<void>((resolver) => { gravou = resolver; });
+        const lento = { executar: (tenant: string, operacao: (g: EntityManager) => Promise<unknown>) => executor.executar(tenant, async (g) => {
+          const resultado = await operacao(g);
+          gravou();
+          await pausa;
+          return resultado;
+        }) } as never;
+        const recusa = recusar(id, lento);
+        await gravada;
+        const aprovacao = aprovar(id, p).then(() => 'aprovou', (erro: Error) => erro.message);
+        await esperarBloqueio().finally(soltar);
+        await expect(recusa).resolves.toMatchObject({ status: 'recusada' });
+        expect(await aprovacao).toBe('Solicitacao ja decidida.');
+        expect(await consultas()).toEqual([]);
+        expect(await situacao(id)).toEqual({ ...naFila, status: 'recusada' });
+      });
+
       it('R4-758-05: tentativa vencida não cancela a consulta que a nova tentativa confirmou', async () => {
         const p = await fichaAtiva(), id = await pedido(), agenda = novaAgenda();
         const criar = agenda.criarConsulta.bind(agenda);
