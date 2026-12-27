@@ -540,6 +540,14 @@ exclusao que sobrou de um pacote que ja chegou a `1.0`.
 | `web-push` 3.x -> 4 (backend) | #661 | ESM-only; o Jest do backend CommonJS reprova as suites que importam o modulo. Sem funcao nova nem correcao de seguranca que nos afete | Migracao do backend para ESM, ou CVE na 3.x |
 | `tailwindcss` 3 -> 4 (web) | #662 | Migracao de configuracao para CSS, padroes visuais diferentes e navegadores minimos mais recentes | Projeto proprio, com decisao de navegadores suportados e regressao visual desktop e celular |
 
+Em 2026-12-27, a pedido do proprietario, foram adiados tambem dois minors de
+pacotes `0.x`, que contam como major:
+
+| Pacote | PR | Motivo | Volta quando |
+| --- | --- | --- | --- |
+| `pdfkit` 0.20 -> 0.21 (backend) | #774 | Traz `fontkit` 3, ESM-only; o Jest do backend CommonJS reprova as suites da exportacao da ficha. As correcoes de seguranca citadas sao de leitura de fonte e de PNG, e o PDF so abre as fontes do repositorio, sem imagem | Migracao do backend para ESM, ou CVE na 0.20 |
+| `react-native-web` 0.21 -> 0.22 (mobile) | #772 | O Expo SDK 57 exige `~0.21.0`; o `expo-doctor` reprova | Troca do SDK do Expo, em PR propria |
+
 Nunca aceitar alteracao de lockfile sem entender a origem. Nunca rodar
 ferramenta de atualizacao automatica sem revisar o diff.
 

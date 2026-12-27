@@ -68,6 +68,11 @@ updates:
       # migracao do backend para ESM ou antes, se surgir CVE na 3.x.
       - dependency-name: "web-push"
         update-types: ["version-update:semver-major"]
+      # pdfkit 0.21 traz fontkit 3, ESM-only, e reprovou o Jest pelo mesmo motivo
+      # (#774). O PDF da ficha so abre as fontes do proprio repositorio e nenhuma
+      # imagem. Volta com a migracao para ESM ou antes, se surgir CVE.
+      - dependency-name: "pdfkit"
+        update-types: ["version-update:semver-minor"]
 
   - package-ecosystem: npm
     directory: /octaclin-web
@@ -179,6 +184,10 @@ updates:
       # `ignore` congela o estado aceito: novas versoes de `@react-native/*` so
       # entram junto da atualizacao do React Native / SDK, em PR propria.
       - dependency-name: "@react-native/*"
+      # O Expo SDK 57 exige `react-native-web` ~0.21.0; o 0.22 reprovou o
+      # `expo-doctor` (#772). O minor novo entra junto da troca de SDK.
+      - dependency-name: "react-native-web"
+        update-types: ["version-update:semver-minor"]
       # Major do Expo e atualizacao de SDK inteiro: pacotes 58 soltos num projeto
       # no SDK 57 reprovam o expo-doctor (#447-#450). Mobile segue NO-GO; a troca
       # de SDK vem em PR propria, nao pacote a pacote.
