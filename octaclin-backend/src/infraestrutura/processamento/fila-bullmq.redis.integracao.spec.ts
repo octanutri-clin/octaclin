@@ -256,9 +256,8 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
     };
     /** Faz passar horas cheias para o Redis: tudo o que está guardado fica mais velho. */
     const passarHoras = async (horas: number) => {
-      for (const [id, quando] of (await redis.zrange(`${prefixo}:limpeza:failed`, 0, -1, 'WITHSCORES')).reduce<string[][]>(
-        (pares, valor, n, todos) => (n % 2 ? pares : [...pares, [valor, todos[n + 1]]]), [])) {
-        await redis.zadd(`${prefixo}:limpeza:failed`, Number(quando) - horas * HORA, id);
+      for (const conjunto of ['completed', 'failed'].map((estado) => `${prefixo}:limpeza:${estado}`)) {
+        for (const id of await redis.zrange(conjunto, 0, -1)) await redis.zincrby(conjunto, -horas * HORA, id);
       }
       const guardado = Object.entries(await redis.hgetall(CONTAGEM));
       await redis.del(CONTAGEM);
@@ -353,6 +352,37 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       await limpar(fila);
       expect((await falharamNoPainel(fila))[0]).toBe(2);
     });
+
+    it.each([[1, true], [1, false], [30, true], [30, false]])(
+      'R4-763-07: tarefa encerrada por worker %s h adiantado (falha: %s) sai em 24 horas e do painel no prazo',
+      async (horas, falha) => {
+        const { fila, eventos } = novaFila('limpeza');
+        await eventos.waitUntilReady();
+        await comRelogioDoWorker(horas * HORA, async () => {
+          const worker = novoWorker('limpeza', async () => { if (falha) throw new Error('falha sintetica'); });
+          const job = await fila.add('sintetico', contexto, { jobId: 'uma', attempts: 1 });
+          await job.waitUntilFinished(eventos, TIMEOUT_MS).catch(() => undefined);
+          await worker.close();
+        });
+        const conjunto = `${prefixo}:limpeza:${falha ? 'failed' : 'completed'}`;
+        expect(Number(await redis.zscore(conjunto, 'uma'))).toBeGreaterThan(Date.now() + 0.9 * HORA);
+
+        await limpar(fila);
+        expect(Number(await redis.zscore(conjunto, 'uma'))).toBeLessThanOrEqual(Date.now());
+        await passarHoras(22);
+        await limpar(fila);
+        expect(await fila.getJob('uma')).toBeDefined();
+        await passarHoras(1);
+        await limpar(fila);
+        expect(await fila.getJob('uma')).toBeUndefined();
+        expect(await redis.keys(`${prefixo}:limpeza:uma*`)).toEqual([]);
+        await passarHoras(6 * 24 + 1);
+        expect((await falharamNoPainel(fila))[0]).toBe(falha ? 1 : 0);
+        await passarHoras(1);
+        expect((await falharamNoPainel(fila))[0]).toBe(0);
+      },
+      TIMEOUT_MS
+    );
 
     it('R4-763-05: apaga só o que foi contado, com o corte exato, mesmo se o worker pausar no meio', async () => {
       const { fila } = novaFila('limpeza');

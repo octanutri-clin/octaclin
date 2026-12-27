@@ -30,9 +30,18 @@ local function texto(n) return string.format('%.0f', n) end`;
  * Guarda quantas falhas houve em cada hora, antes de a tarefa sair, e corta os eventos antigos. Devolve o corte, que é o
  * mesmo da remoção. `ate` é o que já foi contado: repetir o comando, na mesma instância ou em outra, não soma de novo
  * (R4-763-04). Vale a hora da falha, não a da remoção (R4-763-03). O BullMQ só expõe o corte de eventos por quantidade.
- * KEYS: falhas da fila, contagem, eventos.
+ *
+ * O BullMQ grava a hora do encerramento com o relógio do worker. Se ele estiver adiantado, a tarefa aparece no futuro e
+ * passa a valer a hora desta rodada (R4-763-07). Encerrada depois da rodada anterior e datada até esta, ela sai na rodada de
+ * 24 horas depois da anterior: menos de 24 horas, seja qual for o adiantamento.
+ * KEYS: falhas da fila, contagem, eventos, concluídas.
  */
 const REGISTRAR = `${RELOGIO}
+for _, conjunto in ipairs({ KEYS[1], KEYS[4] }) do
+  for _, id in ipairs(redis.call('ZRANGEBYSCORE', conjunto, '(' .. texto(agora), '+inf')) do
+    redis.call('ZADD', conjunto, texto(agora), id)
+  end
+end
 local ate = tonumber(redis.call('HGET', KEYS[2], 'ate') or 0)
 -- O relógio do Redis pode voltar ao trocar de servidor: o que já foi contado não se conta de novo.
 if corte > ate then
@@ -110,8 +119,10 @@ export class ProcessadorLimpezaFilas {
       try {
         const backend = fila.getBackend();
         const redis = await backend.client;
-        redis.defineCommand('registrarFalhasEncerradas', { numberOfKeys: 3, lua: REGISTRAR });
-        const corte = Number(await redis.runCommand('registrarFalhasEncerradas', [fila.toKey('failed'), fila.toKey(CONTAGEM), fila.toKey('events')]));
+        redis.defineCommand('registrarFalhasEncerradas', { numberOfKeys: 4, lua: REGISTRAR });
+        const corte = Number(await redis.runCommand('registrarFalhasEncerradas', [
+          fila.toKey('failed'), fila.toKey(CONTAGEM), fila.toKey('events'), fila.toKey('completed')
+        ]));
         for (const estado of ['completed', 'failed'] as const) {
           let removidas: number;
           do {
