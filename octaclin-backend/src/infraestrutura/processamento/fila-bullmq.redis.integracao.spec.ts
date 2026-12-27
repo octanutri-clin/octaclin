@@ -190,10 +190,10 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
     const HORA = 60 * 60 * 1000;
     const CONTAGEM = `${prefixo}:limpeza:falhas-por-hora`;
     const contexto = { contexto: { observacao: 'texto-sintetico' } };
-    const limpar = (fila: Queue) =>
-      new ProcessadorLimpezaFilas(fila, novaFila('limpeza-b').fila, novaFila('limpeza-c').fila).limpar();
+    let vazia: Queue;
+    beforeEach(() => { vazia = abrir(new Queue('limpeza-vazia', { connection: conexao, prefix: prefixo })); });
+    const limpar = (fila: Queue) => new ProcessadorLimpezaFilas(fila, vazia, vazia).limpar();
     const falharamNoPainel = async (fila: Queue) => {
-      const vazia = novaFila('limpeza-d').fila;
       const rollout = new ServicoRolloutOperacional(
         { obterSnapshot: () => ({ http: { taxaErro5xx: 0, duracaoP95Ms: 0 } }) } as never,
         { verificarDetalhado: async () => ({ status: 'ok', checks: {} }) } as never,
@@ -234,6 +234,8 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
         expect(await falharamNoPainel(fila)).toEqual([3, 'atencao']);
         const guardado = await redis.hgetall(CONTAGEM);
         expect(Object.entries(guardado).filter(([campo]) => campo !== 'ate').map(([, total]) => total)).toEqual(['1', '1']);
+        // Só hora cheia: o instante de cada falha não fica.
+        expect(Object.keys(guardado).filter((campo) => campo !== 'ate').every((campo) => Number(campo) % HORA === 0)).toBe(true);
         expect(JSON.stringify(guardado)).toMatch(/^[\d{}",:ate]+$/);
         expect(await redis.ttl(CONTAGEM)).toBeGreaterThan(7 * 24 * 3600);
         expect(await redis.ttl(CONTAGEM)).toBeLessThanOrEqual(8 * 24 * 3600);
@@ -246,9 +248,23 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       await redis.hset(`${prefixo}:limpeza:${id}`, 'name', 'sintetico', 'data', '{}', 'timestamp', quando, 'finishedOn', quando);
       await redis.zadd(`${prefixo}:limpeza:failed`, quando, id);
     };
-    const noRelogio = async <T>(agora: number, operacao: () => Promise<T>) => {
-      const relogio = jest.spyOn(Date, 'now').mockReturnValue(agora);
+    /** Relógio da aplicação fora de hora; o do Redis não muda. */
+    const comRelogioDoWorker = async <T>(diferenca: number, operacao: () => Promise<T>) => {
+      const real = Date.now;
+      const relogio = jest.spyOn(Date, 'now').mockImplementation(() => real() + diferenca);
       try { return await operacao(); } finally { relogio.mockRestore(); }
+    };
+    /** Faz passar horas cheias para o Redis: tudo o que está guardado fica mais velho. */
+    const passarHoras = async (horas: number) => {
+      for (const [id, quando] of (await redis.zrange(`${prefixo}:limpeza:failed`, 0, -1, 'WITHSCORES')).reduce<string[][]>(
+        (pares, valor, n, todos) => (n % 2 ? pares : [...pares, [valor, todos[n + 1]]]), [])) {
+        await redis.zadd(`${prefixo}:limpeza:failed`, Number(quando) - horas * HORA, id);
+      }
+      const guardado = Object.entries(await redis.hgetall(CONTAGEM));
+      await redis.del(CONTAGEM);
+      for (const [campo, valor] of guardado) {
+        await redis.hset(CONTAGEM, ...(campo === 'ate' ? [campo, Number(valor) - horas * HORA] : [Number(campo) - horas * HORA, valor]));
+      }
     };
 
     it('R4-763-03: a primeira limpeza não traz falha antiga para a contagem', async () => {
@@ -260,28 +276,27 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       expect(await falharamNoPainel(fila)).toEqual([1, 'atencao']);
     });
 
-    it.each(['00:05', '23:41'])('R4-763-03: a falha conta por 7 dias a partir de quando ocorreu, inclusive perto da meia-noite UTC (%s)', async (hora) => {
+    it('R4-763-03: a falha conta por 7 dias a partir de quando ocorreu e some na hora seguinte', async () => {
       const { fila } = novaFila('limpeza');
-      const falhou = Date.parse(`2030-01-10T${hora}:00Z`);
-      await falhaEm('uma', falhou);
-      const contagens: Array<{ dias: number; total: number }> = [];
-      // Limpeza de hora em hora, no minuto 41, e painel lido logo depois.
-      for (let agora = Date.parse('2030-01-11T00:41:00Z'); agora <= falhou + 8 * 24 * HORA + HORA; agora += HORA) {
-        await noRelogio(agora, () => limpar(fila));
-        contagens.push({ dias: (agora - falhou) / (24 * HORA), total: Number((await noRelogio(agora, () => falharamNoPainel(fila)))[0]) });
+      await falhaEm('uma', Date.now());
+      const naFila: boolean[] = [], contagens: number[] = [];
+      for (let hora = 0; hora <= 7 * 24 + 2; hora += 1) {
+        await limpar(fila);
+        naFila.push(Boolean(await redis.zcard(`${prefixo}:limpeza:failed`)));
+        contagens.push(Number((await falharamNoPainel(fila))[0]));
+        await passarHoras(1);
       }
-      expect(contagens.filter(({ dias }) => dias <= 7).every(({ total }) => total === 1)).toBe(true);
-      expect(contagens.filter(({ dias }) => dias > 7 + 1 / 24).map(({ total }) => total)).toContain(0);
-      expect(contagens.filter(({ dias }) => dias > 7 + 1 / 24).every(({ total }) => total === 0)).toBe(true);
+      expect(naFila.indexOf(false)).toBe(23);
+      expect(contagens).toEqual([...Array(7 * 24 + 1).fill(1), 0, 0]);
       expect(Object.keys(await redis.hgetall(CONTAGEM))).toEqual(['ate']);
     }, TIMEOUT_MS);
 
     it('R4-763-04: comando reenviado pela conexão, rodada repetida e duas instâncias não somam a mesma falha duas vezes', async () => {
       const { fila } = novaFila('limpeza');
       for (const id of ['a', 'b']) await falhaEm(id, Date.now() - 48 * HORA);
-      const cliente = await fila.getBackend().client;
+      const backend = fila.getBackend(), cliente = await backend.client;
       const enviados: string[] = [];
-      const reenvio = jest.spyOn(fila, 'getBackend').mockReturnValue({ client: Promise.resolve({
+      const reenvio = jest.spyOn(fila, 'getBackend').mockReturnValue({ cleanJobsByState: backend.cleanJobsByState.bind(backend), client: Promise.resolve({
         defineCommand: cliente.defineCommand.bind(cliente),
         runCommand: async (nome: string, args: unknown[]) => {
           enviados.push(nome);
@@ -299,25 +314,62 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
     it('R4-763-04: rodada interrompida depois de contar não perde nem repete a falha', async () => {
       const { fila } = novaFila('limpeza');
       await falhaEm('uma', Date.now() - 48 * HORA);
-      const parada = jest.spyOn(fila, 'clean').mockRejectedValueOnce(new Error('conexao sintetica encerrada'));
+      const parada = jest.spyOn(fila.getBackend(), 'cleanJobsByState').mockRejectedValueOnce(new Error('conexao sintetica encerrada'));
       await expect(limpar(fila)).resolves.toEqual({ removidas: 0, filasComErro: 1 });
       parada.mockRestore();
       expect((await falharamNoPainel(fila))[0]).toBe(1);
       // A rodada seguinte vem uma hora depois, já com outro corte.
-      await noRelogio(Date.now() + HORA, () => limpar(fila));
+      await passarHoras(1);
+      await limpar(fila);
       expect((await falharamNoPainel(fila))[0]).toBe(1);
       expect(await fila.getJob('uma')).toBeUndefined();
     });
 
-    it('R4-763-04: instância com o relógio atrasado não faz contar de novo', async () => {
+    it('R4-763-04: relógio do Redis que volta algumas horas não faz contar de novo', async () => {
       const { fila } = novaFila('limpeza');
-      await falhaEm('uma', Date.now() - 30 * HORA);
-      const parada = jest.spyOn(fila, 'clean').mockRejectedValue(new Error('conexao sintetica encerrada'));
+      await falhaEm('uma', Math.floor(Date.now() / HORA) * HORA - 22.5 * HORA);
+      const parada = jest.spyOn(fila.getBackend(), 'cleanJobsByState').mockRejectedValue(new Error('conexao sintetica encerrada'));
       await limpar(fila);
-      await noRelogio(Date.now() - 12 * HORA, () => limpar(fila));
+      await passarHoras(-2);
+      await limpar(fila);
+      await passarHoras(2);
       parada.mockRestore();
       await limpar(fila);
       expect((await falharamNoPainel(fila))[0]).toBe(1);
+      expect(await fila.getJob('uma')).toBeUndefined();
+    });
+
+    it.each([-30, -1, 1, 30])('R4-763-05 e 06: worker com o relógio fora %s h não muda o corte nem a contagem', async (horas) => {
+      const { fila } = novaFila('limpeza');
+      const agora = Date.now();
+      // Quase saindo do painel, já contada pela instância com o relógio certo.
+      await falhaEm('quase-7-dias', agora - (7 * 24 - 0.1) * HORA);
+      await limpar(fila);
+      await falhaEm('recente', agora - 21.9 * HORA);
+      await comRelogioDoWorker(horas * HORA, () => limpar(fila));
+      expect(await redis.zrange(`${prefixo}:limpeza:failed`, 0, -1)).toEqual(['recente']);
+      expect((await falharamNoPainel(fila))[0]).toBe(2);
+      expect((await comRelogioDoWorker(horas * HORA, () => falharamNoPainel(fila)))[0]).toBe(2);
+      await limpar(fila);
+      expect((await falharamNoPainel(fila))[0]).toBe(2);
+    });
+
+    it('R4-763-05: apaga só o que foi contado, com o corte exato, mesmo se o worker pausar no meio', async () => {
+      const { fila } = novaFila('limpeza');
+      const corte = Math.floor(Date.now() / HORA) * HORA - 22 * HORA;
+      await falhaEm('antes', corte - 1);
+      await falhaEm('no-corte', corte);
+      await falhaEm('depois', corte + 300);
+      // Cada leitura do relógio do worker anda 1,5 segundo.
+      const real = Date.now;
+      let leituras = 0;
+      const relogio = jest.spyOn(Date, 'now').mockImplementation(() => real() + (leituras += 1) * 1500);
+      await expect(limpar(fila).finally(() => relogio.mockRestore())).resolves.toEqual({ removidas: 1, filasComErro: 0 });
+      expect(await redis.zrange(`${prefixo}:limpeza:failed`, 0, -1)).toEqual(['no-corte', 'depois']);
+      expect((await falharamNoPainel(fila))[0]).toBe(3);
+      await passarHoras(1);
+      await expect(limpar(fila)).resolves.toEqual({ removidas: 2, filasComErro: 0 });
+      expect((await falharamNoPainel(fila))[0]).toBe(3);
     });
 
     it('R4-763-03: com a limpeza parada, a contagem vence do mesmo jeito', async () => {
@@ -325,7 +377,8 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       await falhaEm('uma', Date.now() - 48 * HORA);
       await limpar(fila);
       expect((await falharamNoPainel(fila))[0]).toBe(1);
-      expect((await noRelogio(Date.now() + 6 * 24 * HORA, () => falharamNoPainel(fila)))[0]).toBe(0);
+      await passarHoras(6 * 24);
+      expect((await falharamNoPainel(fila))[0]).toBe(0);
     });
 
     it('R4-763-02: evento antigo sai por idade e a rotina sozinha não faz a lista crescer', async () => {

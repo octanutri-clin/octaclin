@@ -8,14 +8,18 @@ describe('ProcessadorLimpezaFilas', () => {
   const erros: jest.SpyInstance = jest.spyOn(Logger.prototype, 'error').mockImplementation();
   const registros: jest.SpyInstance = jest.spyOn(Logger.prototype, 'log').mockImplementation();
   const ids = (total: number) => Array.from({ length: total }, (_, i) => String(i));
-  const REDIS = { toKey: (tipo: string) => tipo, getBackend: () => ({ client: Promise.resolve({ defineCommand: () => undefined, runCommand: async () => 0 }) }) };
+  const CORTE = 1_000_000;
+  const comBackend = (clean: jest.Mock) => {
+    const backend = { cleanJobsByState: clean, client: Promise.resolve({ defineCommand: () => undefined, runCommand: async () => String(CORTE) }) };
+    return { clean, toKey: (tipo: string) => tipo, getBackend: () => backend } as unknown as Queue & { clean: jest.Mock };
+  };
   const novaFila = (...respostas: Array<string[] | Error>) => {
     const clean = jest.fn(async () => {
       const resposta = respostas.shift() ?? [];
       if (resposta instanceof Error) throw resposta;
       return resposta;
     });
-    return { clean, ...REDIS } as unknown as Queue & { clean: jest.Mock };
+    return comBackend(clean);
   };
 
   beforeEach(() => { jest.clearAllMocks(); process.env = { ...ambienteOriginal, REDIS_URL: 'redis://127.0.0.1:6379' }; });
@@ -24,7 +28,7 @@ describe('ProcessadorLimpezaFilas', () => {
   it('repete enquanto o lote vier cheio e soma as três filas', async () => {
     const notificacoes = novaFila(ids(1000), ids(3), ids(2)), google = novaFila(ids(1)), automacoes = novaFila();
     await expect(new ProcessadorLimpezaFilas(notificacoes, google, automacoes).limpar()).resolves.toEqual({ removidas: 1006, filasComErro: 0 });
-    expect(notificacoes.clean.mock.calls.map(([, limite, tipo]) => [limite, tipo])).toEqual([[1000, 'completed'], [1000, 'completed'], [1000, 'failed']]);
+    expect(notificacoes.clean.mock.calls).toEqual([['completed', CORTE - 1, 1000], ['completed', CORTE - 1, 1000], ['failed', CORTE - 1, 1000]]);
     expect(google.clean).toHaveBeenCalledTimes(2);
     expect(automacoes.clean).toHaveBeenCalledTimes(2);
   });
@@ -41,8 +45,8 @@ describe('ProcessadorLimpezaFilas', () => {
 
   it('não acumula rodadas quando o Redis não responde, e volta a limpar depois', async () => {
     let responder: (valor: string[]) => void = () => undefined;
-    const presa = { clean: jest.fn(() => new Promise<string[]>((resolver) => { responder = resolver; })), ...REDIS };
-    const processador = new ProcessadorLimpezaFilas(presa as unknown as Queue, novaFila(), novaFila());
+    const presa = comBackend(jest.fn(() => new Promise<string[]>((resolver) => { responder = resolver; })));
+    const processador = new ProcessadorLimpezaFilas(presa, novaFila(), novaFila());
     const primeira = processador.executarRodada();
     await processador.executarRodada();
     await new Promise(setImmediate);
