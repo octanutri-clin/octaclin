@@ -1164,6 +1164,45 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         expect(await um('select google_event_id from agenda_consultas where id=$1', [id])).toEqual({ google_event_id: null });
       });
 
+      /** Grava o resultado da criação e chama `noInstante` logo antes de a gravação travar a primeira ou a segunda linha. */
+      const gravarResultado = (c: Clinica, id: string, trava: 1 | 2, noInstante: () => Promise<void>) => {
+        let travas = 0;
+        const comPausa = Object.assign(Object.create(executor), { executar: (tenant: string, operacao: (g: EntityManager) => Promise<unknown>) =>
+          executor.executar(tenant, (g) => operacao(new Proxy(g, { get: (alvo, nome) => nome !== 'getRepository' ? Reflect.get(alvo, nome) : (tabela: never) => {
+            const repositorio = alvo.getRepository(tabela) as never as { findOne(o: { lock?: unknown }): Promise<unknown> };
+            return Object.assign(Object.create(repositorio), { findOne: async (opcoes: { lock?: unknown }) => {
+              if (opcoes.lock && (travas += 1) === trava) await noInstante();
+              return repositorio.findOne(opcoes);
+            } });
+          } }))) });
+        const servico = new ServicoAgenda(comPausa, new CriptografiaDadosSensiveis(), {} as never, {} as never, {} as never, {} as never);
+        return (servico as never as { atualizarResultadoIntegracoes(...v: unknown[]): Promise<{ gravado: boolean; consulta: { id: string } }> }).atualizarResultadoIntegracoes(
+          c.tenantId, id, { sincronizado: true, calendarId: 'cal', eventId: 'evt-criado' }, { email: { status: 'pendente' }, whatsapp: { status: 'pendente' } },
+          'versao', {}, { seq: '1', tipo: 'evento', chave: 'conteudo', projetar: () => 'conteudo' });
+      };
+      const esperar = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
+
+      it.each([[undefined, 1], [undefined, 2], ['true', 1], ['true', 2]] as const)(
+        'R4-778-01: resultado da criação e eliminação ao mesmo tempo não se travam (limpeza em %p, pausa na trava %i)', async (valor, trava) => {
+          ligar(valor);
+          const p = await ficha(a, null);
+          const id = await consulta(a, p, 'agendada', { ...futura, google_escrita_seq: 1, google_resumo_seq: 0, google_resumo: null });
+          let eliminacao: Promise<unknown> | undefined;
+          const gravacao = gravarResultado(a, id, trava, async () => {
+            eliminacao = eliminar(a, p);
+            eliminacao.catch(() => undefined);
+            // A eliminação termina ou fica esperando a trava que a gravação já tem.
+            await Promise.race([eliminacao, esperar(600)]);
+          });
+          const gravado = await gravacao;
+          await expect(eliminacao).resolves.toMatchObject({ status: 'DELETED' });
+          // Antes da ficha travada, a eliminação passa na frente e nada é gravado; depois, o vínculo entra. Sempre há tarefa.
+          expect(gravado).toMatchObject({ gravado: trava === 2, consulta: { id } });
+          expect(await um('select google_event_id e, google_resumo_seq::int n from agenda_consultas where id=$1', [id]))
+            .toEqual(trava === 2 ? { e: 'evt-criado', n: 1 } : { e: null, n: 0 });
+          expect(await tarefas(a)).toEqual([id]);
+        });
+
       it('a tarefa não cruza clínica, não guarda texto livre e segura a consulta', async () => {
         const p = await ficha(a, null);
         const id = await consulta(a, p, 'agendada', { ...futura, ...evento });
@@ -1182,7 +1221,7 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         await expect(executor.executar(a.tenantId, (g) => g.query('delete from agenda_consultas where id=$1', [id]))).rejects.toThrow(/foreign key/);
         const colunas = await owner.query(`select column_name::text as c from information_schema.columns where table_name='agenda_remocoes_google' order by 1`);
         expect(colunas.map((l: { c: string }) => l.c)).toEqual(
-          ['atualizado_em', 'consulta_id', 'criado_em', 'estado', 'id', 'proxima_tentativa_em', 'tenant_id', 'tentativas', 'ultimo_erro']);
+          ['atualizado_em', 'consulta_id', 'criado_em', 'estado', 'id', 'proxima_tentativa_em', 'reserva', 'tenant_id', 'tentativas', 'ultimo_erro']);
       });
 
       it('a migration só volta atrás sem evento por apagar', async () => {

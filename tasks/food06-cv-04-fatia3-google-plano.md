@@ -64,12 +64,14 @@ na matriz de retenção (gate da #723).
 ## O que a 3a entregou
 
 - Tabela `agenda_remocoes_google` (migration **1097**): clínica, consulta, estado (`pendente` ou `bloqueada`),
-  tentativas, próxima tentativa e código do erro. O erro só aceita `[a-z_]`, para nunca guardar texto do provedor.
+  tentativas, próxima tentativa, reserva (quem está com a tarefa) e código do erro. O erro só aceita `[a-z_]`, para nunca guardar texto do provedor.
 - **Diferença do plano:** profissional, calendário e evento não são copiados. A consulta não sai enquanto a tarefa existir (o
   banco recusa), então uma cópia só poderia ficar velha.
 - "Pode ter evento" é a mesma regra que impede a limpeza da agenda de apagar a consulta (`semEventoNoGoogle`). Toda consulta
-  criada antes da 1096 entra, mesmo em clínica que nunca usou o Google: a 3b resolve essas sem chamar o Google quando o
-  profissional nunca teve conexão.
+  criada antes da 1096 entra, mesmo em clínica que nunca usou o Google: o banco não tem como provar que não houve evento, e
+  a 3b decide o que fazer com elas (R4-779-01).
+- Toda gravação do vínculo trava a ficha e depois a consulta, a ordem da eliminação. A criação fazia o inverso e podia terminar
+  em deadlock com ela (R4-778-01).
 - Vale com `OCTACLIN_LIMPEZA_AGENDA_HABILITADA` ligada ou não: a tarefa não envolve pagamento. Quando a rotina termina uma ficha
   eliminada antes da 1097, também registra as tarefas dela.
 
