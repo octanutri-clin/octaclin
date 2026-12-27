@@ -1554,7 +1554,7 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (CFM) e obrigacao legal',
+        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
         descricao:
           'Mensagem marcada categoria clinico herda os 20 anos de guarda do prontuario (Fase 261); nenhum remetente atual usa essa categoria.'
       },
@@ -1565,7 +1565,7 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (CFM) e obrigacao legal',
+        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
         descricao: 'Mensagens do portal vinculadas à assistência seguem a retenção clínica de 20 anos (Fase 295).'
       },
       {
@@ -1585,7 +1585,7 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (CFM) e obrigacao legal',
+        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
         descricao:
           'Exame, laudo, foto clinica, documento de avaliacao e outro anexo vinculado a assistencia herdam os 20 anos de guarda do prontuario (Fase 261).'
       },
@@ -1616,7 +1616,7 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (CFM) e obrigacao legal',
+        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
         descricao:
           'Registro cifrado e append-only da análise factual (FOOD06) herda os 20 anos de guarda do prontuário; eliminação exige procedimento fora de banda (migration 1082).'
       }
