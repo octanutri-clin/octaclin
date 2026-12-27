@@ -1,5 +1,6 @@
 import { Job, Queue, Worker } from 'bullmq';
 import Redis from 'ioredis';
+import { ProcessadorLimpezaFilas } from '../../../infraestrutura/processamento/processador-limpeza-filas';
 import { criarConexaoRedis } from './configuracao-redis';
 import { ServicoComunicacoes } from './servico-comunicacoes';
 
@@ -143,6 +144,22 @@ descreverRedisReal('Publicação de notificação com BullMQ e Redis real', () =
     };
     await servicoCom(filaComRetencao).retomarEventoNotificacao('tenant-sintetico', 'mensagem-removida-2');
     expect(await estadoDe(jobId)).toBe('waiting');
+    expect(((await fila.getJob(jobId)) as Job).attemptsMade).toBe(0);
+  });
+
+  it('falha removida pela limpeza das filas volta como tarefa nova: o worker exige autorização no banco para reenviar', async () => {
+    const jobId = await jobRetidoEmFalha('mensagem-vencida');
+    const redis = new Redis({ ...conexao });
+    // Um dia depois: a data da falha e o evento dela, que a limpeza confere.
+    await redis.zadd(`${prefix}:${nomeFila}:failed`, Date.now() - 24 * 60 * 60 * 1000, jobId);
+    await redis.del(`${prefix}:${nomeFila}:events`);
+    await redis.quit();
+    await expect(new ProcessadorLimpezaFilas(fila, fila, fila).limpar()).resolves.toEqual({ removidas: 1, filasComErro: 0 });
+    expect(await estadoDe(jobId)).toBe('unknown');
+
+    await servicoCom(fila).publicarEventoNotificacao('tenant-sintetico', 'mensagem-vencida');
+    expect(await estadoDe(jobId)).toBe('waiting');
+    // `falhaExigeAutorizacao` do processador vale quando não houve tentativa neste job.
     expect(((await fila.getJob(jobId)) as Job).attemptsMade).toBe(0);
   });
 

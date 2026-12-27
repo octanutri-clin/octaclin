@@ -21,7 +21,7 @@
 | Backblaze B2, backups | Dump cifrado | 8, 29 e 93 dias (diário, semanal, mensal) | Código | **Fora** no mensal; a PR #724 leva a 27 dias |
 | Backblaze B2, anexos clínicos | Anexos dos pacientes | Pendentes: 1 dia. **Confirmados e excluídos: ver lacuna 1** | A confirmar | **A confirmar** |
 | Upstash Redis, controle de acesso e login | Contadores e estados temporários | Expiram sozinhos | Código | Dentro |
-| Upstash Redis, filas | Identificadores e contexto da automação | **Por quantidade, não por tempo; uma fila não tem limite** | Código | **Fora** (cache até 24 horas) |
+| Upstash Redis, filas | Identificadores e contexto da automação | Até 24 horas, com ou sem falha. Limpeza de hora em hora | Código | Dentro, a partir do deploy da limpeza (lacuna 3) |
 | Upstash Redis, backup | Tudo o que está no Redis | Diário opcional, de 1 ou 3 dias; manual, até apagar | Documentação; **a confirmar** se está ligado | A confirmar |
 | Render, logs | Rota, IDs técnicos, status e duração; sem corpo nem query string | 7 dias (Hobby), 14 (Pro), 30 (Scale) | Documentação; plano **a confirmar** | Dentro em qualquer plano |
 | GitHub Actions, logs e artefatos | Resultado dos testes e do backup, sem dado de paciente | 90 dias por padrão; artefatos de 7, 30 ou 90 | Documentação e código; configuração do repositório **a confirmar** | **Fora** (até 30 dias) |
@@ -56,13 +56,21 @@ se publicado no Render, segue a linha de logs do Render.
   duas branches `antes-1091` até 2027-01-21. Toda cópia criada antes de uma migration ganha data para apagar.
 - Exceção formal acima de 30 dias só com motivo registrado neste arquivo.
 
-### 3. Filas do Redis guardam trabalhos concluídos sem prazo
+### 3. Filas do Redis guardavam tarefas encerradas sem prazo (fechada no código)
 
-- **Fato:** notificações e gatilhos guardam os últimos 1000 concluídos e 5000 falhos; a sincronização do Google, 500 e
-  500. A avaliação manual de regra (`servico-automacoes.ts`) não define limite, e o BullMQ guarda para sempre.
-- **Conteúdo:** identificadores técnicos e o contexto da automação. O texto da mensagem não vai para a fila.
-- **Risco:** baixo a médio. **Como fechar:** PR própria com limite por tempo nas quatro chamadas. A fila de notificações
-  usa o trabalho guardado para não enviar de novo, então o prazo dela precisa de teste antes de mudar.
+- **Antes:** o limite era só por quantidade (1000 concluídas e 5000 com falha nos avisos e gatilhos, 500 e 500 no
+  Google), e a avaliação manual de regra não tinha limite.
+- **Agora:** `ProcessadorLimpezaFilas` roda de hora em hora no worker e remove, nas três filas, a tarefa encerrada em até
+  24 horas, com ou sem falha. Os eventos da fila, que guardam o identificador e o motivo da falha, saem no mesmo prazo. A
+  primeira rodada também tira o que já estava acumulado. O limite por quantidade continua como teto, inclusive na
+  avaliação manual.
+- **Por que uma limpeza, e não o limite por idade do BullMQ:** ele só age quando outra tarefa da mesma fila termina. Numa
+  fila parada, a última ficaria para sempre.
+- **Falha no painel por 7 dias:** antes de a tarefa sair, fica só a quantidade de falhas de cada hora, por fila, sem
+  identificador nem conteúdo. Conta a hora em que a falha ocorreu, então a primeira limpeza não traz falha antiga para o
+  painel. A falha de aviso e a de automação também ficam registradas no banco.
+- **Sem envio repetido:** tarefa removida volta como nova, e quem decide o reenvio é o banco. Provado com Redis real.
+- **Vale a partir do deploy.** Confirme no log do worker: "Limpeza das filas concluida".
 
 ### 4. Caixa de e-mail do remetente guarda tudo
 
