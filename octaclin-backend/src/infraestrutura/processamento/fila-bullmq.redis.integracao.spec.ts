@@ -215,9 +215,9 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
           // A data de encerramento e o score do conjunto: envelhece so o registro, sem mexer no relogio.
           await redis.zadd(`${prefixo}:limpeza:${falha ? 'failed' : 'completed'}`, Date.now() - horas * HORA, id);
         };
-        await encerrar('concluida-recente', false, 21.9);
+        await encerrar('concluida-recente', false, 20.9);
         await encerrar('concluida-vencida', false, 23.5);
-        await encerrar('falha-recente', true, 21.9);
+        await encerrar('falha-recente', true, 20.9);
         await encerrar('falha-vencida', true, 23.5);
         await encerrar('falha-antiga', true, 48);
         await worker.close();
@@ -285,7 +285,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
         contagens.push(Number((await falharamNoPainel(fila))[0]));
         await passarHoras(1);
       }
-      expect(naFila.indexOf(false)).toBe(23);
+      expect(naFila.indexOf(false)).toBe(22);
       expect(contagens).toEqual([...Array(7 * 24 + 1).fill(1), 0, 0]);
       expect(Object.keys(await redis.hgetall(CONTAGEM))).toEqual(['ate']);
     }, TIMEOUT_MS);
@@ -326,7 +326,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
 
     it('R4-763-04: relógio do Redis que volta algumas horas não faz contar de novo', async () => {
       const { fila } = novaFila('limpeza');
-      await falhaEm('uma', Math.floor(Date.now() / HORA) * HORA - 22.5 * HORA);
+      await falhaEm('uma', Math.floor(Date.now() / HORA) * HORA - 21.5 * HORA);
       const parada = jest.spyOn(fila.getBackend(), 'cleanJobsByState').mockRejectedValue(new Error('conexao sintetica encerrada'));
       await limpar(fila);
       await passarHoras(-2);
@@ -344,7 +344,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       // Quase saindo do painel, já contada pela instância com o relógio certo.
       await falhaEm('quase-7-dias', agora - (7 * 24 - 0.1) * HORA);
       await limpar(fila);
-      await falhaEm('recente', agora - 21.9 * HORA);
+      await falhaEm('recente', agora - 20.9 * HORA);
       await comRelogioDoWorker(horas * HORA, () => limpar(fila));
       expect(await redis.zrange(`${prefixo}:limpeza:failed`, 0, -1)).toEqual(['recente']);
       expect((await falharamNoPainel(fila))[0]).toBe(2);
@@ -369,14 +369,14 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
 
         await limpar(fila);
         expect(Number(await redis.zscore(conjunto, 'uma'))).toBeLessThanOrEqual(Date.now());
-        await passarHoras(22);
+        await passarHoras(21);
         await limpar(fila);
         expect(await fila.getJob('uma')).toBeDefined();
         await passarHoras(1);
         await limpar(fila);
         expect(await fila.getJob('uma')).toBeUndefined();
         expect(await redis.keys(`${prefixo}:limpeza:uma*`)).toEqual([]);
-        await passarHoras(6 * 24 + 1);
+        await passarHoras(6 * 24 + 2);
         expect((await falharamNoPainel(fila))[0]).toBe(falha ? 1 : 0);
         await passarHoras(1);
         expect((await falharamNoPainel(fila))[0]).toBe(0);
@@ -386,7 +386,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
 
     it('R4-763-05: apaga só o que foi contado, com o corte exato, mesmo se o worker pausar no meio', async () => {
       const { fila } = novaFila('limpeza');
-      const corte = Math.floor(Date.now() / HORA) * HORA - 22 * HORA;
+      const corte = Math.floor(Date.now() / HORA) * HORA - 21 * HORA;
       await falhaEm('antes', corte - 1);
       await falhaEm('no-corte', corte);
       await falhaEm('depois', corte + 300);
@@ -417,7 +417,7 @@ descreverRedisReal('Fila BullMQ e state OAuth com Redis real', () => {
       const id = (horas: number) => `${Date.now() - horas * HORA}-0`;
       await redis.xadd(eventos, id(35 * 24), 'event', 'failed', 'jobId', 'antiga', 'failedReason', 'motivo-antigo');
       await redis.xadd(eventos, id(23.5), 'event', 'cleaned', 'count', '0');
-      await redis.xadd(eventos, id(21.9), 'event', 'failed', 'jobId', 'recente', 'failedReason', 'motivo-recente');
+      await redis.xadd(eventos, id(20.9), 'event', 'failed', 'jobId', 'recente', 'failedReason', 'motivo-recente');
 
       await limpar(fila);
       const primeira = JSON.stringify(await redis.xrange(eventos, '-', '+'));

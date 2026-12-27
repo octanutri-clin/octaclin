@@ -15,14 +15,14 @@ const CONTAGEM = 'falhas-por-hora';
  * Um relógio só, o do Redis, para contar, apagar e ler: o de uma instância pode estar adiantado, atrasado ou pausar no meio
  * (R4-763-05 e 06). Tudo em hora cheia, para cada falha entrar na contagem de uma hora já encerrada.
  *
- * Política de retenção v1, §4: cache até 24 horas. O corte cai entre 22 e 23 horas atrás; com a rodada de hora em hora, nada
- * passa de 24.
+ * Política de retenção v1, §4: cache até 24 horas. O corte cai entre 21 e 22 horas atrás e a rodada é de hora em hora: a
+ * tarefa sai em menos de 23, até quando o worker que a encerrou estava adiantado. Sobra 1 hora para atraso da rodada.
  */
 const RELOGIO = `
 local HORA = 3600000
 local agora = tonumber(redis.call('TIME')[1]) * 1000
 local estaHora = agora - agora % HORA
-local corte = estaHora - 22 * HORA
+local corte = estaHora - 21 * HORA
 local inicio = estaHora - ${DIAS_NO_PAINEL} * 24 * HORA
 local function texto(n) return string.format('%.0f', n) end`;
 
@@ -32,8 +32,7 @@ local function texto(n) return string.format('%.0f', n) end`;
  * (R4-763-04). Vale a hora da falha, não a da remoção (R4-763-03). O BullMQ só expõe o corte de eventos por quantidade.
  *
  * O BullMQ grava a hora do encerramento com o relógio do worker. Se ele estiver adiantado, a tarefa aparece no futuro e
- * passa a valer a hora desta rodada (R4-763-07). Encerrada depois da rodada anterior e datada até esta, ela sai na rodada de
- * 24 horas depois da anterior: menos de 24 horas, seja qual for o adiantamento.
+ * passa a valer a hora desta rodada (R4-763-07).
  * KEYS: falhas da fila, contagem, eventos, concluídas.
  */
 const REGISTRAR = `${RELOGIO}
