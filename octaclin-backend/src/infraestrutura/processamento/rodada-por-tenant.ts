@@ -15,6 +15,8 @@ export interface ResultadoRodadaPorTenant {
 interface OpcoesRodadaPorTenant {
   /** Tempo maximo por tenant antes de seguir para o proximo. */
   timeoutMs?: number;
+  /** Inclui clínica que não está ativa. Só para limpeza sem efeito para o paciente ou a clínica. */
+  incluirInativos?: boolean;
 }
 
 class ErroTimeoutTenant extends Error {}
@@ -38,7 +40,7 @@ export async function executarPorTenantAtivo(
   opcoes: OpcoesRodadaPorTenant = {}
 ): Promise<ResultadoRodadaPorTenant> {
   const timeoutMs = opcoes.timeoutMs ?? TIMEOUT_PADRAO_TENANT_MS;
-  const tenants = await fonteDados.getRepository(TenantOrm).find({ where: { status: 'ativo' } });
+  const tenants = await fonteDados.getRepository(TenantOrm).find(opcoes.incluirInativos ? {} : { where: { status: 'ativo' } });
   const resultado: ResultadoRodadaPorTenant = {
     tenantsAvaliados: tenants.length,
     tenantsComFalha: 0,

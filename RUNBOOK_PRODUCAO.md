@@ -517,6 +517,12 @@ No CORS, permitir `PUT`, `GET` e `HEAD` e os headers `content-type`,
 1 dia, apenas objetos com prefixo `pendentes/`; nunca aplicar essa regra ao
 prefixo `confirmados/`.
 
+Em bucket com versoes (padrao do Backblaze), criar tambem a regra do prefixo
+`confirmados/` que elimina **somente as versoes ocultas** 30 dias depois de
+ocultadas (`daysFromHidingToDeleting: 30`, com `daysFromUploadingToHiding`
+vazio; no S3, `NoncurrentVersionExpiration` de 30 dias, sem `Expiration`). A
+versao atual dos anexos ativos nao pode ter prazo.
+
 Com `BANCO_EXECUTAR_MIGRACOES=false`, aplicar a migration `1014` com role
 `neondb_owner`; a `DATABASE_URL` permanente do backend continua usando a role
 sem `BYPASSRLS` `octaclin_app_producao`.
@@ -633,12 +639,27 @@ engano).
 **Ficha eliminada (CV-04 D10):** `ProcessadorAnexosFichaEliminada` roda de hora
 em hora e apaga os arquivos das fichas em `DELETED`, com a mesma conferencia
 por HEAD. Sem confirmacao, o registro nao muda e a rodada seguinte tenta de
-novo. Anexo clinico com menos de 20 anos nao e apagado e aparece no log como
-`na guarda de 20 anos`: leve o numero ao proprietario. O alerta "Anexos de
+novo. Anexo clinico de ficha cujo ultimo registro do prontuario tem menos de 20
+anos nao e apagado e aparece no log como `na guarda de 20 anos`: leve o numero
+ao proprietario. O alerta "Anexos de
 fichas eliminadas ainda no armazenamento" significa mais de um dia sem
 conseguir; verificar a configuracao e a permissao de exclusao do storage. A
 exclusao nao tem rollback pelo OctaClin: dentro de 30 dias, a versao antiga
 ainda existe no bucket.
+
+**Condicao para ativar a eliminacao de fichas (R4-781-05):** o HEAD so prova que
+a versao atual sumiu. Antes de ativar, em cada ambiente:
+
+1. Abrir as regras de lifecycle do bucket de anexos e confirmar a regra de 30
+   dias das versoes ocultas de `confirmados/` (Fase 200) e que nenhuma regra
+   da prazo a versao atual.
+2. Com um arquivo sintetico em `confirmados/`: ocultar, ver a versao oculta na
+   lista de versoes e confirmar, depois do prazo, que ela saiu. Confirmar que
+   outro arquivo sintetico, nao ocultado, continua la.
+3. Registrar data, ambiente e resultado, sem nome de bucket nem chave.
+
+Sem os tres passos, a condicao fica pendente: o arquivo apagado continua
+recuperavel no provedor.
 
 **Lifecycle:** a regra de 1 dia sobre `pendentes/` da Fase 200 continua
 correta sem alteracao — este PR nao muda em qual prefixo os objetos pendentes

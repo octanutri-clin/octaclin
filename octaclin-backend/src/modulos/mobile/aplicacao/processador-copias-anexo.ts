@@ -37,9 +37,10 @@ export class ProcessadorCopiasAnexo {
     private readonly armazenamento: ServicoArmazenamentoObjetos
   ) {}
 
+  /** R4-781-03: clínica suspensa também entra. A cópia não publicada é resto de uma requisição, e ninguém mais a encontra. */
   @Cron('0 */5 * * * *')
   async conferirPendentes(): Promise<void> {
-    await executarPorTenantAtivo(this.fonteDados, this.logger, 'Copias de anexos', (tenantId) => this.processarTenant(tenantId), { timeoutMs: 60_000 });
+    await executarPorTenantAtivo(this.fonteDados, this.logger, 'Copias de anexos', (tenantId) => this.processarTenant(tenantId), { timeoutMs: 60_000, incluirInativos: true });
   }
 
   async processarTenant(tenantId: string, agora = new Date()): Promise<void> {

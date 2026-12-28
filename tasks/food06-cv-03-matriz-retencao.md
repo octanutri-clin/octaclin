@@ -141,7 +141,7 @@ O que a rotina mantém, mesmo vencido:
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| `arquivos_midia` (coluna `chave_objeto`, binário no storage) | apaga o binário e limpa nome, hash e metadados; a linha fica como `excluido`, com a data | D10, pela rotina `ProcessadorAnexosFichaEliminada` (CV-04). Anexo clínico confirmado há menos de 20 anos fica (só existe em ficha eliminada antes da #744) |
+| `arquivos_midia` (coluna `chave_objeto`, binário no storage) | apaga o binário e limpa nome, hash e metadados; a linha fica como `excluido`, com a data | D10, pela rotina `ProcessadorAnexosFichaEliminada` (CV-04). Anexo clínico fica enquanto o último registro do prontuário tiver menos de 20 anos (só existe em ficha eliminada antes da #744) |
 | `logs_diario_rapido`, `sincronizacoes_mobile` | mantém | Mobile segue NO-GO, mas pode haver dado de piloto |
 | `comandos_ia318` | apaga (decisão 13) | Pedidos feitos à IA; decidido em 2026-12-24 |
 | `proveniencias_ia318` | mantém | Origem da evolução; segue o prontuário (decisão 13) |
