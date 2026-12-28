@@ -4,6 +4,9 @@
 que corrigem os advisories anteriormente reportados para `1.4.0`. O workspace
 fixa `node-forge@1.4.2` por override e removeu o patch local de `1.4.0`.
 
+Desde 2026-12-28 o override seleciona `node-forge@1.5.0` (`GHSA-4f24-j528-49r3` e
+`GHSA-8vcw-c7rf-mfwq`, severidade baixa). A licenca declarada continua a mesma da `1.4.2`.
+
 ## Remediacoes upstream da auditoria Mobile (2026-11-04)
 
 O CI da PR #446 encontrou 12 advisories de `node-forge`, um de `glob` e um de
