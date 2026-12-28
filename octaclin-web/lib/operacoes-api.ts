@@ -599,23 +599,31 @@ export type MotivoEventoGoogleBloqueado =
 /** Evento do Google de uma ficha eliminada que o OctaClin não conseguiu apagar. Sem nada do paciente. */
 export interface EventoGoogleBloqueado {
   id: string;
+  /** Volta na confirmação: o backend recusa se o OctaClin tentou de novo depois da leitura. */
+  versao: string;
   motivo: MotivoEventoGoogleBloqueado;
   profissional: string | null;
   consultaInicioEm: string;
   consultaFimEm: string;
+  /** Fuso da consulta: a hora mostrada é a da agenda do profissional, não a de quem abriu a tela. */
+  fuso: string;
   bloqueadoEm: string;
 }
 
 export interface EventosGoogleBloqueados {
   aguardando: number;
   total: number;
+  pagina: number;
+  totalPaginas: number;
   itens: EventoGoogleBloqueado[];
 }
 
-export async function carregarEventosGoogleBloqueados(opcoes?: { signal?: AbortSignal }): Promise<EventosGoogleBloqueados> {
-  return requisitar<EventosGoogleBloqueados>('/api/operacoes/lgpd/eventos-google', { signal: opcoes?.signal, cache: 'no-store' });
+export async function carregarEventosGoogleBloqueados(pagina: number, opcoes?: { signal?: AbortSignal }): Promise<EventosGoogleBloqueados> {
+  return requisitar<EventosGoogleBloqueados>(`/api/operacoes/lgpd/eventos-google?pagina=${pagina}`, { signal: opcoes?.signal, cache: 'no-store' });
 }
 
-export async function encerrarEventoGoogleBloqueado(id: string): Promise<{ encerrado: boolean }> {
-  return requisitar<{ encerrado: boolean }>(`/api/operacoes/lgpd/eventos-google/${encodeURIComponent(id)}/encerrar`, { method: 'POST' });
+export async function encerrarEventoGoogleBloqueado({ id, versao }: Pick<EventoGoogleBloqueado, 'id' | 'versao'>): Promise<{ encerrado: boolean }> {
+  return requisitar<{ encerrado: boolean }>(`/api/operacoes/lgpd/eventos-google/${encodeURIComponent(id)}/encerrar`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versao })
+  });
 }

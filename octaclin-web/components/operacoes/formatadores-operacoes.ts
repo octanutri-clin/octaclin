@@ -19,6 +19,22 @@ export function formatarData(valor?: string) {
   }).format(data);
 }
 
+/** Data e hora no fuso da consulta, com o nome do fuso: "01/07/2026, 12:00 (Horário Padrão de Brasília)". */
+export function formatarDataNoFuso(valor: string, fuso: string) {
+  const partes = (timeZone: string) => {
+    const data = new Date(valor);
+    const texto = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone }).format(data);
+    const nome = new Intl.DateTimeFormat('pt-BR', { timeZone, timeZoneName: 'longGeneric' }).formatToParts(data).find(({ type }) => type === 'timeZoneName')?.value;
+    return `${texto} (${nome ?? timeZone})`;
+  };
+  try {
+    return partes(fuso);
+  } catch {
+    // Fuso que o navegador não conhece: mostra um que ele conhece, com o nome.
+    return partes('UTC');
+  }
+}
+
 export function rotuloOrigemFalha(origem: FalhaComunicacaoOperacional['origem']) {
   const mapa: Record<FalhaComunicacaoOperacional['origem'], string> = {
     mensagem: 'Mensagem',
@@ -32,15 +48,15 @@ export function rotuloOrigemFalha(origem: FalhaComunicacaoOperacional['origem'])
 export function orientacaoEventoGoogle(motivo: MotivoEventoGoogleBloqueado) {
   const mapa: Record<MotivoEventoGoogleBloqueado, string> = {
     sem_conexao:
-      'Não há Google Agenda conectado para esta consulta, e o OctaClin não consegue saber se um evento foi criado antes. Se a clínica nunca usou o Google Agenda, não há o que apagar. Se já usou, procure o evento na conta daquela época e apague.',
+      'Não há Google Agenda conectado para esta consulta, e o OctaClin não consegue saber se um evento foi criado antes. Se a clínica nunca usou o Google Agenda, não há o que apagar. Se já usou, procure o evento em todas as agendas daquela época e apague.',
     google_desconectado:
-      'O Google Agenda do profissional está desconectado. Peça para ele reconectar na tela Agenda: o OctaClin apaga sozinho. Ou ele mesmo apaga o evento no Google.',
+      'O Google Agenda do profissional está desconectado. Peça para ele reconectar na tela Agenda: o OctaClin tenta apagar de novo. Ou ele mesmo procura o evento nas agendas que já usou e apaga.',
     conexao_trocada:
-      'O evento foi criado em outra conta do Google, diferente da conectada hoje. Peça para o profissional abrir a conta que usava antes e apagar o evento, se ele ainda existir.',
+      'O OctaClin usou outra agenda do Google nas tentativas de criar este evento, e só alcança a que está conectada hoje. Peça para o profissional procurar o evento em todas as agendas que já usou, mesmo em outras contas, e apagar onde achar. Se ele reconectar a anterior, o OctaClin tenta de novo.',
     conta_desconhecida:
-      'O OctaClin já procurou na agenda conectada hoje e apagou o que achou, mas não sabe em qual conta do Google o evento foi criado. Se a agenda sempre foi desta mesma conta, não falta apagar nada. Se a conta já foi trocada, peça para o profissional conferir na anterior.',
+      'O OctaClin apagou o que achou na agenda conectada hoje, mas não sabe em qual agenda o evento foi criado. Uma conta do Google pode ter várias agendas. Peça para o profissional procurar em todas as que já usou, mesmo em outras contas, e apagar onde achar. Se não der para conferir todas, deixe o evento nesta lista.',
     falha_google_calendar:
-      'O Google recusou o pedido ou não respondeu em várias tentativas. Peça para o profissional abrir o Google Agenda e apagar o evento, se ele ainda existir.',
+      'O Google recusou o pedido ou não respondeu em várias tentativas. Peça para o profissional procurar o evento em todas as agendas que já usou com o OctaClin e apagar onde achar.',
     ficha_nao_eliminada: 'A ficha desta consulta não consta como eliminada. Não apague nada no Google e fale com o suporte.'
   };
   return mapa[motivo] ?? mapa.falha_google_calendar;

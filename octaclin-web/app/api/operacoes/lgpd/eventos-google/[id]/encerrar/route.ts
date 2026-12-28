@@ -12,7 +12,12 @@ export async function POST(request: Request, props: { params: Promise<{ id: stri
     if (!origemMutacaoPermitida(request)) return falhar(403, 'Origem não permitida.');
     const { id } = await props.params;
     if (!UUID.test(id)) return falhar(400, 'Evento inválido.');
-    const resposta = await requisitarBackendAutenticado(`/operacoes/lgpd/eventos-google/${id.toLowerCase()}/encerrar`, { method: 'POST' });
+    const corpo = (await request.json().catch(() => null)) as { versao?: unknown } | null;
+    const versao = corpo?.versao;
+    if (typeof versao !== 'string' || !/^\d{1,20}$/.test(versao)) return falhar(400, 'Atualize a lista e confira o evento de novo.');
+    const resposta = await requisitarBackendAutenticado(`/operacoes/lgpd/eventos-google/${id.toLowerCase()}/encerrar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versao })
+    });
     return new NextResponse(await resposta.text(), { status: resposta.status, headers: { ...PRIVADOS, 'Content-Type': 'application/json' } });
   } catch (erro) {
     if (erro instanceof ErroSessaoAusente) return falhar(401, erro.message);

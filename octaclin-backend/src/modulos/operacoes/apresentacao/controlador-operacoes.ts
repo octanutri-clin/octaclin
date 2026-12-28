@@ -7,6 +7,7 @@ import { GuardaJwt } from '../../auth/apresentacao/guarda-jwt';
 import { GuardaPapeis } from '../../auth/apresentacao/guarda-papeis';
 import { GuardaPermissoes } from '../../auth/apresentacao/guarda-permissoes';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
+import { EncerrarEventoGoogleDto } from '../aplicacao/dto-encerrar-evento-google';
 import { ServicoRemocoesGoogleBloqueadas } from '../../agenda/aplicacao/servico-remocoes-google-bloqueadas';
 import { ServicoOperacoes } from '../aplicacao/servico-operacoes';
 import { AtualizarCicloVidaTenantDto, ProvisionarTenantDto } from '../aplicacao/dtos-ciclo-vida-tenant';
@@ -420,16 +421,18 @@ export class ControladorOperacoes {
   /** Eventos do Google de fichas eliminadas que a rotina nao conseguiu apagar (CV-04 fatia 3c). */
   @Get('lgpd/eventos-google')
   @Header('Cache-Control', 'private, no-store')
-  listarEventosGoogleEliminados(@UsuarioAtual() usuario: UsuarioAutenticado) {
-    return this.remocoesGoogle.listar(usuario.tenantId);
+  listarEventosGoogleEliminados(@UsuarioAtual() usuario: UsuarioAutenticado, @Query('pagina') pagina?: string) {
+    return this.remocoesGoogle.listar(usuario.tenantId, Number(pagina ?? 1));
   }
 
   /** A trilha e gravada na mesma transacao: sem ela, a pendencia continua. */
   @Post('lgpd/eventos-google/:id/encerrar')
   @Header('Cache-Control', 'private, no-store')
   @Permissoes('operacoes.outbox.reprocessar')
-  async encerrarEventoGoogleEliminado(@UsuarioAtual() usuario: UsuarioAutenticado, @Param('id', ParseUUIDPipe) id: string) {
-    await this.remocoesGoogle.encerrar(usuario.tenantId, id, usuario.usuarioId);
+  async encerrarEventoGoogleEliminado(
+    @UsuarioAtual() usuario: UsuarioAutenticado, @Param('id', ParseUUIDPipe) id: string, @Body() entrada: EncerrarEventoGoogleDto
+  ) {
+    await this.remocoesGoogle.encerrar(usuario.tenantId, id, entrada.versao, usuario.usuarioId);
     return { encerrado: true };
   }
 

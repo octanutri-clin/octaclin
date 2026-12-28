@@ -13,15 +13,17 @@ import {
   carregarEventosGoogleBloqueados,
   encerrarEventoGoogleBloqueado
 } from '@/lib/operacoes-api';
-import { formatarData, orientacaoEventoGoogle } from './formatadores-operacoes';
+import { formatarDataNoFuso, orientacaoEventoGoogle } from './formatadores-operacoes';
 
 const nomeProfissional = (evento: EventoGoogleBloqueado) => evento.profissional ?? 'Profissional não identificado';
 
-const condicaoParaConfirmar: Partial<Record<EventoGoogleBloqueado['motivo'], string>> = {
-  sem_conexao: 'Confirme só se a clínica nunca usou o Google Agenda, ou se alguém abriu a conta usada na época e viu que o evento não existe mais.',
-  conta_desconhecida: 'Confirme só se a agenda sempre foi da mesma conta do Google, ou se alguém abriu a conta anterior e viu que o evento não existe mais.',
-  conexao_trocada: 'Confirme só se alguém abriu a conta usada na época e viu que o evento não existe mais.'
-};
+/** Sem hora: ao lado da hora da consulta, que está em outro fuso, ela confundiria. */
+const soData = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' });
+const dataDaConsulta = (evento: EventoGoogleBloqueado) => formatarDataNoFuso(evento.consultaInicioEm, evento.fuso);
+
+const condicaoParaConfirmar = (evento: EventoGoogleBloqueado) => evento.motivo === 'sem_conexao'
+  ? 'Confirme só se a clínica nunca usou o Google Agenda, ou se alguém procurou em todas as agendas usadas na época e viu que o evento não existe mais.'
+  : 'Confirme só se alguém procurou em todas as agendas do Google já usadas com o OctaClin e viu que o evento não existe mais.';
 
 /** CV-04 fatia 3c: eventos de fichas eliminadas que ainda podem estar no Google Agenda. */
 export function EventosGoogleEliminados() {
@@ -34,11 +36,11 @@ export function EventosGoogleEliminados() {
   const [conferido, setConferido] = useState<EventoGoogleBloqueado | null>(null);
   const [encerrando, setEncerrando] = useState(false);
 
-  const carregar = useCallback(async () => {
+  const carregar = useCallback(async (pagina = 1) => {
     const { signal, ehAtual } = iniciarRequisicao();
     setCarregando(true);
     try {
-      const resultado = await carregarEventosGoogleBloqueados({ signal });
+      const resultado = await carregarEventosGoogleBloqueados(pagina, { signal });
       if (ehAtual()) setDados(resultado);
       return true;
     } catch (erroAtual) {
@@ -53,10 +55,10 @@ export function EventosGoogleEliminados() {
     queueMicrotask(() => void carregar());
   }, [carregar]);
 
-  function atualizar() {
+  function abrirPagina(pagina: number) {
     setErro(null);
     setSucesso(null);
-    void carregar();
+    void carregar(pagina);
   }
 
   async function encerrar(evento: EventoGoogleBloqueado) {
@@ -64,12 +66,12 @@ export function EventosGoogleEliminados() {
     setErro(null);
     setSucesso(null);
     try {
-      await encerrarEventoGoogleBloqueado(evento.id);
-      setSucesso(`Evento de ${formatarData(evento.consultaInicioEm)} retirado da lista.`);
+      await encerrarEventoGoogleBloqueado(evento);
+      setSucesso(`Evento de ${dataDaConsulta(evento)} retirado da lista.`);
     } catch (erroAtual) {
       setErro(mensagemFalhaInterface(erroAtual, 'Não foi possível retirar o evento da lista.'));
     }
-    await carregar();
+    await carregar(dados?.pagina);
     setEncerrando(false);
     setConferido(null);
     // O botão que abriu o diálogo pode ter saído da tela junto com a linha.
@@ -93,7 +95,7 @@ export function EventosGoogleEliminados() {
             </p>
           ) : null}
         </div>
-        <Botao type="button" onClick={atualizar} carregando={carregando} aria-label="Atualizar eventos do Google">
+        <Botao type="button" onClick={() => abrirPagina(dados?.pagina ?? 1)} carregando={carregando} aria-label="Atualizar eventos do Google">
           <RefreshCcw size={16} aria-hidden="true" />
           Atualizar
         </Botao>
@@ -106,16 +108,16 @@ export function EventosGoogleEliminados() {
             {dados.itens.map((evento) => (
               <li key={evento.id} className="grid gap-3 rounded-md border border-linha bg-white p-3 lg:grid-cols-[1fr_auto] lg:items-center">
                 <div>
-                  <p className="text-sm font-semibold text-tinta">Consulta de {formatarData(evento.consultaInicioEm)}</p>
+                  <p className="text-sm font-semibold text-tinta">Consulta de {dataDaConsulta(evento)}</p>
                   <p className="mt-1 break-words text-sm text-tinta">Agenda de {nomeProfissional(evento)}</p>
                   <p className="mt-2 text-sm text-tinta">{orientacaoEventoGoogle(evento.motivo)}</p>
-                  <p className="mt-1 text-xs text-texto-suave">Sem apagar desde {formatarData(evento.bloqueadoEm)}</p>
+                  <p className="mt-1 text-xs text-texto-suave">Sem apagar desde {soData.format(new Date(evento.bloqueadoEm))}</p>
                 </div>
                 {evento.motivo !== 'ficha_nao_eliminada' ? (
                   <Botao
                     type="button"
                     onClick={() => setConferido(evento)}
-                    aria-label={`Já conferi no Google: consulta de ${formatarData(evento.consultaInicioEm)}, ${nomeProfissional(evento)}`}
+                    aria-label={`Já conferi no Google: consulta de ${dataDaConsulta(evento)}, ${nomeProfissional(evento)}`}
                   >
                     Já conferi no Google
                   </Botao>
@@ -123,8 +125,14 @@ export function EventosGoogleEliminados() {
               </li>
             ))}
           </ul>
-          {dados.total > dados.itens.length ? (
-            <p className="mt-3 text-xs text-texto-suave">Mostrando {dados.itens.length} de {dados.total}. Os próximos aparecem conforme estes saem.</p>
+          {dados.totalPaginas > 1 ? (
+            <nav aria-label="Páginas dos eventos do Google" className="mt-3 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+              <span className="text-sm text-texto-suave">Página {dados.pagina} de {dados.totalPaginas} | {dados.total} eventos</span>
+              <div className="flex gap-2">
+                <Botao type="button" onClick={() => abrirPagina(dados.pagina - 1)} disabled={dados.pagina <= 1 || carregando}>Anterior</Botao>
+                <Botao type="button" onClick={() => abrirPagina(dados.pagina + 1)} disabled={dados.pagina >= dados.totalPaginas || carregando}>Próxima</Botao>
+              </div>
+            </nav>
           ) : null}
         </>
       ) : dados ? (
@@ -134,7 +142,7 @@ export function EventosGoogleEliminados() {
         aberto={Boolean(conferido)}
         titulo="O evento não está mais no Google?"
         mensagem={conferido
-          ? `Consulta de ${formatarData(conferido.consultaInicioEm)}, agenda de ${nomeProfissional(conferido)}. ${condicaoParaConfirmar[conferido.motivo] ?? 'Confirme só se alguém abriu a agenda e viu que o evento não existe mais.'} O OctaClin não vai procurar de novo, e não dá para desfazer.`
+          ? `Consulta de ${dataDaConsulta(conferido)}, agenda de ${nomeProfissional(conferido)}. ${condicaoParaConfirmar(conferido)} Na dúvida, cancele: o nome do paciente pode continuar visível no Google. O OctaClin não vai procurar de novo, e não dá para desfazer.`
           : ''}
         rotuloConfirmar="Confirmo, não existe mais"
         confirmando={encerrando}

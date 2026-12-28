@@ -16,21 +16,27 @@ const entrar = (permissoes: string[]) => __setCookies({
 async function comBackend(resposta: () => Response, corpo: (chamadas: string[]) => Promise<void>) {
   const original = global.fetch;
   const chamadas: string[] = [];
-  global.fetch = (async (entrada: string | URL | Request, init: RequestInit = {}) => { chamadas.push(`${init.method ?? 'GET'} ${String(entrada)}`); return resposta(); }) as typeof global.fetch;
+  global.fetch = (async (entrada: string | URL | Request, init: RequestInit = {}) => { chamadas.push(`${init.method ?? 'GET'} ${String(entrada)}${init.body ? ` ${String(init.body)}` : ''}`); return resposta(); }) as typeof global.fetch;
   try { await corpo(chamadas); } finally { global.fetch = original; }
 }
-const encerrar = (id = ID, origin = 'http://localhost') =>
-  POST(new Request(`http://localhost/api/operacoes/lgpd/eventos-google/${ID}/encerrar`, { method: 'POST', headers: { origin } }), { params: Promise.resolve({ id }) });
+const listar = (busca = '') => GET(new Request(`http://localhost/api/operacoes/lgpd/eventos-google${busca}`));
+const encerrar = (id = ID, origin = 'http://localhost', corpo: unknown = { versao: '1798458698121000', motivo: 'ignorado' }) =>
+  POST(new Request(`http://localhost/api/operacoes/lgpd/eventos-google/${ID}/encerrar`, { method: 'POST', headers: { origin }, body: typeof corpo === 'string' ? corpo : JSON.stringify(corpo) }), { params: Promise.resolve({ id }) });
 const semCache = (resposta: Response) => assert.equal(resposta.headers.get('Cache-Control'), 'private, no-store');
 
 test('recusa sem chamar o backend: sessão, permissão, origem e id', async () => {
   for (const [permissoes, chamar, status] of [
-    [null, () => GET(), 401],
+    [null, () => listar(), 401],
     [null, () => encerrar(), 401],
-    [[ENCERRAR], () => GET(), 403],
+    [[ENCERRAR], () => listar(), 403],
     [[LER], () => encerrar(), 403],
     [[LER, ENCERRAR], () => encerrar(ID, 'https://ataque.example'), 403],
-    [[LER, ENCERRAR], () => encerrar('../../tenants'), 400]
+    [[LER, ENCERRAR], () => encerrar('../../tenants'), 400],
+    [[LER, ENCERRAR], () => encerrar(ID, undefined, {}), 400],
+    [[LER, ENCERRAR], () => encerrar(ID, undefined, { versao: '1 or 1' }), 400],
+    [[LER, ENCERRAR], () => encerrar(ID, undefined, 'nao é json'), 400],
+    [[LER, ENCERRAR], () => listar('?pagina=0'), 400],
+    [[LER, ENCERRAR], () => listar('?pagina=1%26x=2'), 400]
   ] as const) {
     if (permissoes) entrar([...permissoes]); else __clearCookies();
     await comBackend(() => Response.json({}), async (chamadas) => {
@@ -45,15 +51,15 @@ test('recusa sem chamar o backend: sessão, permissão, origem e id', async () =
 test('repassa a lista e a confirmação para a rota certa, sem cache, com o status do backend', async () => {
   entrar([LER, ENCERRAR]);
   await comBackend(() => Response.json({ aguardando: 1, total: 0, itens: [] }), async (chamadas) => {
-    const resposta = await GET();
+    const resposta = await listar('?pagina=2&tenantId=outro');
     assert.deepEqual(await resposta.json(), { aguardando: 1, total: 0, itens: [] });
-    assert.deepEqual(chamadas, ['GET http://backend.octaclin.local/operacoes/lgpd/eventos-google']);
+    assert.deepEqual(chamadas, ['GET http://backend.octaclin.local/operacoes/lgpd/eventos-google?pagina=2']);
     semCache(resposta);
   });
   await comBackend(() => Response.json({ message: 'O OctaClin voltou a tentar apagar este evento. Atualize a lista.' }, { status: 409 }), async (chamadas) => {
     const resposta = await encerrar();
     assert.equal(resposta.status, 409);
-    assert.deepEqual(chamadas, [`POST http://backend.octaclin.local/operacoes/lgpd/eventos-google/${ID}/encerrar`]);
+    assert.deepEqual(chamadas, [`POST http://backend.octaclin.local/operacoes/lgpd/eventos-google/${ID}/encerrar {"versao":"1798458698121000"}`]);
     semCache(resposta);
   });
 });

@@ -33,6 +33,11 @@
 | NUX-05 | B | O foco do teclado se perdia quando a linha saía | P2 | Foco volta ao título da parte | Aplicado |
 | NUX-09 | C | Clínica que nunca usou o Google vê consultas antigas na lista (R4-779-01) sem saber que não há o que apagar | P1 | Motivo próprio, na linha e na pergunta | Aplicado |
 | NUX-11 | C | "Conta trocada" passou a ser um fato registrado, e a consulta antiga ficou sem conta conhecida (R4-779-04). O texto antigo misturava os dois casos | P1 | Um texto para "foi criado em outra conta" e outro para "não se sabe em qual conta", na linha e na pergunta | Aplicado em 2026-12-28 |
+| NUX-12 | C | "Se a agenda sempre foi desta mesma conta, não falta apagar nada" podia encerrar com o evento em outra agenda da mesma conta (R4-780-01). "Foi criado em outra conta" afirmava o que não se sabe (R4-780-02) | P1 | Texto pede para procurar em todas as agendas já usadas; na dúvida, o item fica | Aplicado em 2026-12-28 |
+| PUX-02 | C | A pergunta não dizia o que acontece com o nome do paciente se a conferência falhar | P1 | "Na dúvida, cancele: o nome do paciente pode continuar visível no Google" | Aplicado em 2026-12-28 |
+| NUX-13 | C | A hora vinha no fuso de quem abre a tela, e podia não bater com a agenda do profissional (R4-780-05) | P1 | Hora no fuso da consulta, com o nome do fuso, na linha e na pergunta | Aplicado em 2026-12-28 |
+| NUX-14 | C | A partir do 51º, o evento só aparecia depois de encerrar os primeiros (R4-780-04) | P2 | "Anterior" e "Próxima", como na lista de pedidos LGPD | Aplicado em 2026-12-28 |
+| NUX-15 | C | Item que mudou de motivo com a pergunta aberta (R4-780-03) | P2 | Recusa, explica e mostra o motivo novo | Aplicado em 2026-12-28 |
 | NUX-10 | C | Nessa clínica, são muitas confirmações, uma por consulta | P2 | Confirmar de uma vez as consultas sem conexão ou sem conta conhecida | BACKLOG |
 | NUX-06 | A | O profissional não fica sabendo pelo sistema | P2 | Aviso no sino do profissional, sem nome do paciente | BACKLOG |
 | NUX-07 | A | Falha do Google que já passou só volta à fila com reconexão | P3 | Botão "Tentar de novo" | BACKLOG |

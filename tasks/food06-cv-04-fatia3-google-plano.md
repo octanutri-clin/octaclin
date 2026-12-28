@@ -157,9 +157,12 @@ O risco é uma versão que não registra destinos escrever no Google. O banco mo
 
 Em Operações > LGPD, a parte "Eventos do Google de fichas eliminadas":
 
-- Mostra só as tarefas bloqueadas (até 50 por vez, com o total) e quantas ainda estão na fila.
-- Cada linha tem a data da consulta, a agenda do profissional e o que fazer. Nada do paciente, da consulta ou do evento.
-- "Já conferi no Google" pergunta antes. Confirmado, limpa o vínculo, tira a tarefa e grava quem confirmou, tudo na mesma
+- Mostra só as tarefas bloqueadas, 50 por página, e quantas ainda estão na fila (R4-780-04).
+- Cada linha tem a data da consulta no fuso dela, com o nome do fuso (R4-780-05), a agenda do profissional e o que fazer. Nada do paciente, da consulta ou do evento.
+- O texto fala das agendas usadas nas tentativas, sem afirmar que o evento foi criado, e pede para conferir todas: uma conta do
+  Google pode ter várias agendas. Na dúvida, o item fica (R4-780-01 e 02).
+- "Já conferi no Google" pergunta antes e leva a versão do bloqueio que a pessoa leu. Se a rotina tentou de novo nesse meio-tempo,
+  a confirmação é recusada (409) e a lista mostra o motivo atual (R4-780-03). Confirmado, limpa o vínculo, tira a tarefa e grava quem confirmou, tudo na mesma
   transação. Usa a permissão `operacoes.outbox.reprocessar`.
 - Recusa tarefa de outra clínica (404), tarefa que voltou para a fila e ficha que não está em `DELETED` (409).
 

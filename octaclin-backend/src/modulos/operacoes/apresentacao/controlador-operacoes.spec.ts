@@ -1,3 +1,6 @@
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { EncerrarEventoGoogleDto } from '../aplicacao/dto-encerrar-evento-google';
 import { BadRequestException } from '@nestjs/common';
 import { criarPipeValidacaoHttp } from '../../../infraestrutura/http/pipe-validacao-http';
 import { ControladorOperacoes } from './controlador-operacoes';
@@ -44,9 +47,12 @@ describe('ControladorOperacoes', () => {
     const controlador = new ControladorOperacoes({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, remocoes as never);
     const usuario = { tenantId: 'tenant-1', usuarioId: 'admin-1', papel: 'SuperAdmin' as const, emailHash: 'hash', permissoes: [] };
     await expect(controlador.listarEventosGoogleEliminados(usuario)).resolves.toEqual({ aguardando: 0, total: 0, itens: [] });
-    await expect(controlador.encerrarEventoGoogleEliminado(usuario, 'tarefa-1')).resolves.toEqual({ encerrado: true });
-    expect(remocoes.listar).toHaveBeenCalledWith('tenant-1');
-    expect(remocoes.encerrar).toHaveBeenCalledWith('tenant-1', 'tarefa-1', 'admin-1');
+    await expect(controlador.encerrarEventoGoogleEliminado(usuario, 'tarefa-1', { versao: '7' })).resolves.toEqual({ encerrado: true });
+    await controlador.listarEventosGoogleEliminados(usuario, '3');
+    expect(remocoes.listar.mock.calls).toEqual([['tenant-1', 1], ['tenant-1', 3]]);
+    expect(remocoes.encerrar).toHaveBeenCalledWith('tenant-1', 'tarefa-1', '7', 'admin-1');
+    for (const versao of [undefined, '', '1.5', 'x'.repeat(5), 7]) expect(await validate(plainToInstance(EncerrarEventoGoogleDto, { versao }))).toHaveLength(1);
+    expect(await validate(plainToInstance(EncerrarEventoGoogleDto, { versao: '1798458698121000' }))).toEqual([]);
     const { listarEventosGoogleEliminados: listar, encerrarEventoGoogleEliminado: encerrar } = ControladorOperacoes.prototype;
     expect(Reflect.getMetadata(CHAVE_PERMISSOES, encerrar)).toEqual(['operacoes.outbox.reprocessar']);
     for (const rota of [listar, encerrar]) expect(Reflect.getMetadata('__headers__', rota)).toEqual([{ name: 'Cache-Control', value: 'private, no-store' }]);

@@ -509,8 +509,8 @@ async function prepararOperacoesMockadas(page) {
       })
     });
   });
-  await page.route('**/api/operacoes/lgpd/eventos-google', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ aguardando: 0, total: 0, itens: [] }) })
+  await page.route('**/api/operacoes/lgpd/eventos-google?*', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ aguardando: 0, total: 0, pagina: 1, totalPaginas: 1, itens: [] }) })
   );
 
   await page.route('**/api/operacoes/lgpd/retencao', async (route) => {
