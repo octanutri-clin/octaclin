@@ -60,6 +60,13 @@ export const ERRO_EVENTO_GOOGLE_INCERTO = 'Evento do Google pode ter sido criado
 export const ERRO_EVENTO_GOOGLE_CANCELADO =
   'O evento desta consulta foi excluído no Google Agenda e não é recriado automaticamente. Se precisar dele, crie o evento direto no Google Agenda.';
 
+/** R4-779-04: agenda que vai receber a criação do evento. Desconhecida uma vez, a história inteira fica desconhecida (nulo). */
+export const SQL_GRAVAR_DESTINO_GOOGLE = `UPDATE agenda_consultas SET google_destinos = CASE
+      WHEN google_destinos IS NULL OR $3::text IS NULL THEN NULL
+      WHEN $3 = ANY(google_destinos) THEN google_destinos
+      ELSE array_append(google_destinos, $3) END
+  WHERE id = $1 AND tenant_id = $2`;
+
 /** R4-756-01: escrita alocada com a anterior sem resposta gravada (servidor caiu, resultado superado) apaga a marca. */
 export const SQL_ALOCAR_SEQ_ESCRITA_GOOGLE = `WITH alocada AS (
     UPDATE agenda_consultas SET google_escrita_seq = google_escrita_seq + 1,
@@ -92,7 +99,7 @@ export const SQL_GRAVAR_RESUMO_GOOGLE = `UPDATE agenda_consultas
  * deixa o resumo que já significa "excluído no Google": é ele que libera a consulta para a limpeza da agenda.
  */
 export const SQL_LIMPAR_GOOGLE_DA_FICHA_ELIMINADA = `UPDATE agenda_consultas
-    SET google_calendar_id = NULL, google_event_id = NULL, google_event_html_link = NULL,
+    SET google_calendar_id = NULL, google_event_id = NULL, google_event_html_link = NULL, google_destinos = '{}',
       google_escrita_seq = google_escrita_seq + 1, google_resumo_seq = google_escrita_seq + 1, google_resumo = $3::jsonb,
       notificacoes = COALESCE(notificacoes, '{}'::jsonb) - '{googleCalendar,googleCalendarSeq}'::text[],
       payload = COALESCE(payload, '{}'::jsonb) - '{googleCalendar,googleCalendarSeq}'::text[],
@@ -173,20 +180,24 @@ export function escritaGoogleVigente(consulta: AgendaConsultaOrm, escrita: Escri
 
 /**
  * Decisão única, sob o lock ficha → consulta, logo antes do PATCH (R4-709-03): ficha que não aceita escrita não
- * envia; conteúdo superado não envia. Não grava nada.
+ * envia; conteúdo superado não envia. R4-779-04: quando o envio é um POST (`destino` informado), grava antes dele a agenda
+ * que vai recebê-lo. Não grava mais nada.
  */
 export async function decidirEscritaGoogle(
   gerenciador: EntityManager,
   tenantId: string,
   consultaId: string,
-  escrita: EscritaGoogle
+  escrita: EscritaGoogle,
+  destino?: string | null
 ): Promise<DecisaoEscritaGoogle> {
   const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
     finalidade: 'escrita',
     ignorarFichaBloqueada: true
   });
   if (!consulta) return 'ficha_indisponivel';
-  return escritaGoogleVigente(consulta, escrita) ? 'vigente' : 'superada';
+  if (!escritaGoogleVigente(consulta, escrita)) return 'superada';
+  if (destino !== undefined) await gerenciador.query(SQL_GRAVAR_DESTINO_GOOGLE, [consultaId, tenantId, destino]);
+  return 'vigente';
 }
 
 /**

@@ -1296,7 +1296,7 @@ export class ServicoOperacoes {
         : iniciarEscritaGoogle(consulta, (atual: AgendaConsultaOrm) => this.projecaoGoogleOperacional(atual), seqEscrita);
     // R4-709-38: a mesma decisão vale para o POST (consulta sem vínculo), depois do OAuth e antes do envio.
     const confirmarVigencia = consulta.status !== 'cancelada'
-      ? () => this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita))
+      ? (destino?: string | null) => this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita, destino))
       : undefined;
     const google = await this.executarSincronizacaoGoogle(consulta, credenciais, fichaAceitaNoEnvio, confirmarVigencia);
 
@@ -1404,7 +1404,7 @@ export class ServicoOperacoes {
     consulta: AgendaConsultaOrm,
     credenciais: CredenciaisGoogleCalendar | undefined,
     confirmarNoEnvio: () => Promise<boolean>,
-    confirmarVigencia?: () => Promise<DecisaoEscritaGoogle>
+    confirmarVigencia?: (destino?: string | null) => Promise<DecisaoEscritaGoogle>
   ): Promise<ResultadoGoogleCalendar> {
     const entrada = {
       confirmarNoEnvio,

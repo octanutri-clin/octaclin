@@ -1531,6 +1531,7 @@ export class ServicoAgenda {
             ...financeiro,
             // Ainda sem escrita no Google: a marca cai se alguma ficar sem resposta (R4-756-01).
             googleEscritasRespondidas: true,
+            googleDestinos: [],
             notificacoes: {},
             payload: {
               pacienteNome,
@@ -1908,7 +1909,8 @@ export class ServicoAgenda {
 
   /** R4-709-03: decisão única sob o lock ficha → consulta, logo antes do PATCH (o adaptador relê a ficha depois). */
   private decisaoEscritaGoogle(tenantId: string, consultaId: string, escrita: EscritaGoogle) {
-    return () => this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita));
+    return (destino?: string | null) =>
+      this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita, destino));
   }
 
   /** R4-691-43: campos do evento do Google derivados da consulta (o mesmo conteúdo em PATCH e na vigência). */

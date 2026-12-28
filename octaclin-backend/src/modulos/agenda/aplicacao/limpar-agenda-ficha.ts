@@ -215,7 +215,8 @@ async function registrarRemocoesGoogle(gerenciador: EntityManager, tenantId: str
   });
   const comEvento = consultas.filter((consulta) => !semEventoNoGoogle(consulta)).map(({ id }) => id);
   if (!comEvento.length) return;
-  await gerenciador.query(`insert into agenda_remocoes_google (tenant_id, consulta_id) select $1, unnest($2::uuid[])
+  // R4-779-06: com a ficha travada nenhum envio novo começa. `now()` seria o início da transação, anterior à espera pela trava.
+  await gerenciador.query(`insert into agenda_remocoes_google (tenant_id, consulta_id, criado_em) select $1, unnest($2::uuid[]), clock_timestamp()
     on conflict (tenant_id, consulta_id) do nothing`, [tenantId, comEvento]);
 }
 
@@ -305,16 +306,18 @@ async function consultasPresas(
 /**
  * Sem a linha da consulta ninguém mais acharia o evento no Google. Só passa quando nada pode estar lá: última escrita
  * respondida e, com vínculo, cancelamento confirmado. Sem vínculo, o vazio não é prova (R4-756-01): exige que toda escrita
- * tenha tido resposta desde a criação, ou que o próprio Google tenha dito que o evento foi excluído. O resto, inclusive a
- * consulta anterior à migration 1096, espera a remoção dos eventos (CV-04).
+ * tenha tido resposta desde a criação e que nenhuma criação tenha sido enviada (R4-779-04: "não achei" vale só para a agenda
+ * consultada), ou que o próprio Google tenha dito que o evento foi excluído. Enviado para mais de uma agenda, uma resposta não
+ * fala pelas outras. O resto, inclusive a consulta anterior às migrations 1096 e 1098, espera a remoção dos eventos (CV-04).
  */
 function semEventoNoGoogle(consulta: AgendaConsultaOrm): boolean {
   if ((consulta.googleEscritaSeq ?? '0') !== (consulta.googleResumoSeq ?? '0')) return false;
+  if ((consulta.googleDestinos?.length ?? 0) > 1) return false;
   const respondida = (consulta.googleResumoSeq ?? '0') !== '0';
   const resumo = resumoGoogleDaConsulta(consulta);
   if (!respondida || !resumo) return false;
   if (consulta.googleEventId) return consulta.status === 'cancelada' && resumo.sincronizado === true;
   if (envioGoogleIncerto(consulta)) return false;
-  return consulta.googleEscritasRespondidas === true
+  return (consulta.googleEscritasRespondidas === true && consulta.googleDestinos?.length === 0)
     || (!resumo.sincronizado && resumo.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO);
 }
