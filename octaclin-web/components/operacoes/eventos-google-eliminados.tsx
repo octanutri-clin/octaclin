@@ -17,6 +17,12 @@ import { formatarData, orientacaoEventoGoogle } from './formatadores-operacoes';
 
 const nomeProfissional = (evento: EventoGoogleBloqueado) => evento.profissional ?? 'Profissional não identificado';
 
+const condicaoParaConfirmar: Partial<Record<EventoGoogleBloqueado['motivo'], string>> = {
+  sem_conexao: 'Confirme só se a clínica nunca usou o Google Agenda, ou se alguém abriu a conta usada na época e viu que o evento não existe mais.',
+  conta_desconhecida: 'Confirme só se a agenda sempre foi da mesma conta do Google, ou se alguém abriu a conta anterior e viu que o evento não existe mais.',
+  conexao_trocada: 'Confirme só se alguém abriu a conta usada na época e viu que o evento não existe mais.'
+};
+
 /** CV-04 fatia 3c: eventos de fichas eliminadas que ainda podem estar no Google Agenda. */
 export function EventosGoogleEliminados() {
   const iniciarRequisicao = useRequisicaoCancelavel();
@@ -128,9 +134,7 @@ export function EventosGoogleEliminados() {
         aberto={Boolean(conferido)}
         titulo="O evento não está mais no Google?"
         mensagem={conferido
-          ? `Consulta de ${formatarData(conferido.consultaInicioEm)}, agenda de ${nomeProfissional(conferido)}. ${conferido.motivo === 'sem_conexao'
-              ? 'Confirme só se a clínica nunca usou o Google Agenda, ou se alguém abriu a conta usada na época e viu que o evento não existe mais.'
-              : 'Confirme só se alguém abriu a agenda e viu que o evento não existe mais.'} O OctaClin não vai procurar de novo, e não dá para desfazer.`
+          ? `Consulta de ${formatarData(conferido.consultaInicioEm)}, agenda de ${nomeProfissional(conferido)}. ${condicaoParaConfirmar[conferido.motivo] ?? 'Confirme só se alguém abriu a agenda e viu que o evento não existe mais.'} O OctaClin não vai procurar de novo, e não dá para desfazer.`
           : ''}
         rotuloConfirmar="Confirmo, não existe mais"
         confirmando={encerrando}

@@ -5,6 +5,7 @@ import { DataSource, DataSourceOptions, EntityManager } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { RegistrosFinanceiros1720000001096 } from '../../../infraestrutura/banco-dados/migracoes/1720000001096-RegistrosFinanceiros';
+import { DestinosGoogleConsulta1720000001098 } from '../../../infraestrutura/banco-dados/migracoes/1720000001098-DestinosGoogleConsulta';
 import { RemocoesGoogleAgenda1720000001097 } from '../../../infraestrutura/banco-dados/migracoes/1720000001097-RemocoesGoogleAgenda';
 import { criarOpcoesTypeOrm } from '../../../infraestrutura/banco-dados/opcoes-typeorm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
@@ -74,8 +75,8 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     [c.tenantId, c.profissionalId, bytes('paciente-sintetico'), arquivadoEm, status])).id as string;
 
   /** Criada com a numeração das escritas, numa clínica sem Google: a resposta da criação ficou gravada. */
-  const semGoogle = { google_escritas_respondidas: true, google_escrita_seq: 1, google_resumo_seq: 1, google_resumo: JSON.stringify({ sincronizado: false, motivo: 'configuracao_ausente' }) };
-  const antiga = { google_escritas_respondidas: false, google_escrita_seq: 0, google_resumo_seq: 0, google_resumo: null };
+  const semGoogle = { google_escritas_respondidas: true, google_escrita_seq: 1, google_resumo_seq: 1, google_resumo: JSON.stringify({ sincronizado: false, motivo: 'configuracao_ausente' }), google_destinos: [] as string[] | null };
+  const antiga = { google_destinos: null, google_escritas_respondidas: false, google_escrita_seq: 0, google_resumo_seq: 0, google_resumo: null };
   let minuto = 0;
   async function consulta(c: Clinica, pacienteId: string, status: string, extra: Record<string, unknown> = {}): Promise<string> {
     // Horários diferentes: o banco recusa duas consultas abertas do profissional no mesmo horário.
@@ -247,6 +248,25 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     }
     await expect(processador.limpar(agora)).resolves.toMatchObject({ consultasApagadas: 1, consultasMantidas: 1 });
     expect(await ids('agenda_consultas', p)).toEqual([interrompida]);
+  });
+
+  it('R4-779-04: "não achei" ou "cancelado" numa agenda não fala pelas outras que receberam o envio', async () => {
+    const p = await ficha(a);
+    const ausente = { google_escrita_seq: 2, google_resumo_seq: 2, google_resumo: JSON.stringify({ sincronizado: false, motivo: 'evento_google_ausente' }) };
+    const cancelado = { ...ausente, google_resumo: JSON.stringify({ sincronizado: false, motivo: 'evento_google_cancelado' }) };
+    const vinculado = { google_calendar_id: 'primary', google_event_id: 'evt', google_escrita_seq: 2, google_resumo_seq: 2, google_resumo: JSON.stringify({ sincronizado: true }) };
+    const ficam = [
+      // Enviado, resposta perdida, e a conferência não achou: pode ter sido em outra conta.
+      await consulta(a, p, 'cancelada', { ...ausente, google_destinos: ['x'] }),
+      await consulta(a, p, 'cancelada', { ...ausente, google_destinos: null }),
+      await consulta(a, p, 'cancelada', { ...cancelado, google_destinos: ['x', 'y'] }),
+      await consulta(a, p, 'cancelada', { ...vinculado, google_destinos: ['x', 'y'] })
+    ];
+    await consulta(a, p, 'cancelada', { ...ausente, google_destinos: [] });
+    await consulta(a, p, 'cancelada', { ...cancelado, google_destinos: ['x'] });
+    await consulta(a, p, 'cancelada', { ...vinculado, google_destinos: ['x'] });
+    await expect(processador.limpar(agora)).resolves.toMatchObject({ consultasApagadas: 3, consultasMantidas: 4 });
+    expect(await ids('agenda_consultas', p)).toEqual(ficam.sort());
   });
 
   it('R4-756-01: a consulta criada pela agenda nasce com a marca, e gravar a entidade velha não a devolve', async () => {
@@ -483,8 +503,8 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
   it('R4-756-02: o total não é cortado em mês cheio e não muda quando a consulta vira registro financeiro', async () => {
     const p = await ficha(a);
     await owner.query(`insert into agenda_consultas(tenant_id,paciente_id,profissional_id,titulo,inicio_em,fim_em,status,valor_centavos,forma_pagamento,status_pagamento,pago_em,
-        google_escritas_respondidas,google_escrita_seq,google_resumo_seq,google_resumo)
-      select $1,$2,$3,'x',$4::timestamptz + n * interval '1 minute',$4::timestamptz + (n + 1) * interval '1 minute','falta',100,'pix','pago',$4,true,1,1,$5
+        google_escritas_respondidas,google_escrita_seq,google_resumo_seq,google_resumo,google_destinos)
+      select $1,$2,$3,'x',$4::timestamptz + n * interval '1 minute',$4::timestamptz + (n + 1) * interval '1 minute','falta',100,'pix','pago',$4,true,1,1,$5,'{}'
       from generate_series(1, 5200) n`, [a.tenantId, p, a.profissionalId, consultaEm, semGoogle.google_resumo]);
     await owner.query(`insert into pacotes_sessao(tenant_id,paciente_id,profissional_id,titulo,sessoes_contratadas,valor_total_centavos,forma_pagamento,status_pagamento,pago_em,criado_em)
       select $1,$2,$3,'x',1,100,'pix','pago',$4,$4 from generate_series(1, 2100)`, [a.tenantId, p, a.profissionalId, consultaEm]);
@@ -1134,7 +1154,7 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
       it('adoção em curso: a eliminação espera, e a consulta que ganhou o evento tem tarefa', async () => {
         const p = await ficha(a, null);
         const id = await consulta(a, p, 'agendada', futura);
-        let eliminacao: Promise<unknown> | undefined, terminou = false;
+        let eliminacao: Promise<unknown> | undefined, terminou = false, liberada: Date | undefined;
         await executor.executar(a.tenantId, async (g) => {
           const daAdocao = Object.assign(Object.create(executor), { executar: (_: string, operacao: (g: EntityManager) => Promise<unknown>) => operacao(g) });
           await expect(new ServicoAgenda(daAdocao, new CriptografiaDadosSensiveis(), {} as never, {} as never, {} as never, {} as never)
@@ -1143,9 +1163,13 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
           eliminacao.catch(() => undefined);
           await new Promise((r) => setTimeout(r, 400));
           expect(terminou).toBe(false);
+          liberada = (await um('select clock_timestamp() as t')).t;
         });
         await expect(eliminacao).resolves.toMatchObject({ status: 'DELETED' });
         expect(await tarefas(a)).toEqual([id]);
+        // R4-779-06: a espera da rotina conta desde a ficha travada, não desde o início da transação que esperou por ela.
+        const { criado_em: criadaEm } = await um('select criado_em from agenda_remocoes_google where consulta_id=$1', [id]);
+        expect(criadaEm.getTime()).toBeGreaterThanOrEqual(liberada!.getTime());
         expect(await um('select google_event_id from agenda_consultas where id=$1', [id])).toEqual({ google_event_id: 'evt-adotado' });
       });
 
@@ -1305,6 +1329,19 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     // Nada declarado dos dois lados, nem o que o banco não tem.
     expect(motivos.filter((motivo) => provas.includes(motivo) || provas.some((prova) => prova.split('.')[0] === motivo))).toEqual([]);
     expect([...motivos, ...provas].filter((nome) => !datas.some((data) => data === nome || data.split('.')[0] === nome))).toEqual([]);
+  });
+
+  it('a migration dos destinos volta atrás e, reaplicada, deixa toda consulta sem destino conhecido', async () => {
+    const p = await ficha(a);
+    const id = await consulta(a, p, 'falta');
+    const q = owner.createQueryRunner();
+    await q.connect();
+    await q.startTransaction();
+    try {
+      await new DestinosGoogleConsulta1720000001098().down(q);
+      await new DestinosGoogleConsulta1720000001098().up(q);
+      expect(await q.query('select google_destinos as d from agenda_consultas where id=$1', [id])).toEqual([{ d: null }]);
+    } finally { await q.rollbackTransaction(); await q.release(); }
   });
 
   it('a migration volta atrás só com a tabela vazia', async () => {

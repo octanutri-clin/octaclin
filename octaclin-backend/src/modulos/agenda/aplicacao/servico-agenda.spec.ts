@@ -210,6 +210,10 @@ function criarServico(dados: Record<string, unknown> = {}) {
         for (const linha of repositorios.consulta.linhas(id)) linha.googleEscritaSeq = String(proxima);
         return [{ seq: String(proxima) }];
       }
+      if (sql.includes('SET google_destinos')) {
+        for (const linha of repositorios.consulta.linhas(id)) linha.googleDestinos = [...((linha.googleDestinos as string[] | undefined) ?? []), parametros[2] as string];
+        return [];
+      }
       if (sql.includes('SET google_calendar_id')) {
         for (const linha of repositorios.consulta.linhas(id)) {
           // Campos explícitos em vez de Object.assign com os parâmetros do SQL (Semgrep insecure-object-assign).
@@ -372,7 +376,7 @@ describe('ServicoAgenda', () => {
     );
 
     // R4-756-01: a consulta nova nasce marcada; a limpeza da agenda depende disso.
-    expect(repositorios.consulta.save).toHaveBeenCalledWith(expect.objectContaining({ googleEscritasRespondidas: true }));
+    expect(repositorios.consulta.save).toHaveBeenCalledWith(expect.objectContaining({ googleEscritasRespondidas: true, googleDestinos: [] }));
     expect(resposta.id).toBe('consulta-existente');
     expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
     expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
@@ -1347,7 +1351,7 @@ describe('ServicoAgenda', () => {
 
       describe('R4-709-38/39: exclusão confirmada por outra tentativa durante o OAuth ou a chamada ao Google', () => {
         const cancelado = { sincronizado: false, motivo: 'evento_google_cancelado' };
-        type EntradaCriar = { confirmarVigencia?: () => Promise<Decisao> };
+        type EntradaCriar = { confirmarVigencia?: (destino?: string) => Promise<Decisao> };
         const semVinculo = (montado: ReturnType<typeof cenario>) =>
           Object.assign(estadoBanco(montado), {
             googleCalendarId: null,
@@ -1383,7 +1387,8 @@ describe('ServicoAgenda', () => {
           semVinculo(montado);
           let decisao: Decisao | undefined;
           montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: EntradaCriar) => {
-            decisao = await entrada.confirmarVigencia?.();
+            decisao = await entrada.confirmarVigencia?.('marca-da-agenda');
+            expect(estadoBanco(montado).googleDestinos).toEqual(['marca-da-agenda']);
             return sucesso('a');
           }) as never);
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
@@ -4645,8 +4650,10 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
   it('R4-709-42: controle — sem concorrência, a decisão do POST inicial é "vigente" e o evento fica vinculado', async () => {
     const { servico, repositorios, googleCalendar } = criarServico({ consultas: [], paciente: pacienteAtivo(), profissional });
     let decisao: unknown;
-    googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: () => Promise<unknown> }) => {
-      decisao = await entrada.confirmarVigencia?.();
+    googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: (destino?: string) => Promise<unknown> }) => {
+      decisao = await entrada.confirmarVigencia?.('marca-da-agenda');
+      // R4-779-04: gravado antes do envio.
+      expect(repositorios.consulta.linhas('consulta-1')[0]).toEqual(expect.objectContaining({ googleDestinos: ['marca-da-agenda'] }));
       return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', criadoAgora: true };
     }) as never);
     await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);

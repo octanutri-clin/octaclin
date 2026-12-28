@@ -36,7 +36,9 @@ export function orientacaoEventoGoogle(motivo: MotivoEventoGoogleBloqueado) {
     google_desconectado:
       'O Google Agenda do profissional está desconectado. Peça para ele reconectar na tela Agenda: o OctaClin apaga sozinho. Ou ele mesmo apaga o evento no Google.',
     conexao_trocada:
-      'O Google Agenda foi conectado ou trocado depois que esta consulta foi marcada, e o evento não está na agenda atual. Peça para o profissional conferir na conta que usava antes e apagar o evento, se ele existir.',
+      'O evento foi criado em outra conta do Google, diferente da conectada hoje. Peça para o profissional abrir a conta que usava antes e apagar o evento, se ele ainda existir.',
+    conta_desconhecida:
+      'O OctaClin já procurou na agenda conectada hoje e apagou o que achou, mas não sabe em qual conta do Google o evento foi criado. Se a agenda sempre foi desta mesma conta, não falta apagar nada. Se a conta já foi trocada, peça para o profissional conferir na anterior.',
     falha_google_calendar:
       'O Google recusou o pedido ou não respondeu em várias tentativas. Peça para o profissional abrir o Google Agenda e apagar o evento, se ele ainda existir.',
     ficha_nao_eliminada: 'A ficha desta consulta não consta como eliminada. Não apague nada no Google e fale com o suporte.'

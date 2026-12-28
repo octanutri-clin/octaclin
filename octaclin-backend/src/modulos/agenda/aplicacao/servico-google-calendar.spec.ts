@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { ServicoGoogleCalendar, SyncTokenExpiradoError } from './servico-google-calendar';
+import { marcaDestinoGoogle, ServicoGoogleCalendar, SyncTokenExpiradoError } from './servico-google-calendar';
 
 describe('ServicoGoogleCalendar', () => {
   const ambienteOriginal = process.env;
@@ -999,6 +999,8 @@ describe('ServicoGoogleCalendar', () => {
       process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
       (fetch as jest.Mock)
         .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ access_token: 'access-token' })) })
+        // R4-779-04: a agenda é identificada antes da decisão.
+        .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ({ id: 'conta@exemplo.test' })) })
         .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ({ id: 'google-event-1' })) });
     }
 
@@ -1017,8 +1019,9 @@ describe('ServicoGoogleCalendar', () => {
           return decisao;
         }
       });
-      expect(momentos).toEqual([1]);
-      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(momentos).toEqual([2]);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect((fetch as jest.Mock).mock.calls.some(([url]) => String(url).includes('/events'))).toBe(false);
       expect(confirmarNoEnvio).toHaveBeenCalledTimes(1);
       expect(resultado).toEqual(esperado);
     });
@@ -1032,7 +1035,7 @@ describe('ServicoGoogleCalendar', () => {
         confirmarVigencia: async () => (excluidoPorOutraTentativa ? 'superada' : 'vigente')
       });
       expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
-      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
     });
 
     it('R4-709-48: com decisão, ela é a última espera antes do POST (ficha relida antes)', async () => {
@@ -1043,8 +1046,26 @@ describe('ServicoGoogleCalendar', () => {
         confirmarVigencia: async () => { ordem.push(`vigencia@${(fetch as jest.Mock).mock.calls.length}`); return 'vigente'; },
         confirmarNoEnvio: async () => { ordem.push(`ficha@${(fetch as jest.Mock).mock.calls.length}`); return true; }
       });
-      expect(ordem).toEqual(['ficha@1', 'vigencia@1']);
-      expect(fetch).toHaveBeenNthCalledWith(2, expect.any(String), expect.objectContaining({ method: 'POST' }));
+      expect(ordem).toEqual(['ficha@2', 'vigencia@2']);
+      expect(fetch).toHaveBeenNthCalledWith(3, expect.any(String), expect.objectContaining({ method: 'POST' }));
+    });
+
+    it.each([
+      ['identificada', { ok: true, status: 200, json: async () => ({ id: 'conta@exemplo.test' }) }, marcaDestinoGoogle('consulta-1', 'conta@exemplo.test')],
+      ['sem permissão', { ok: false, status: 403, json: async () => ({}) }, null],
+      ['com o apelido no lugar do id', { ok: true, status: 200, json: async () => ({ id: 'primary' }) }, null],
+      ['com resposta ilegível', { ok: true, status: 200, json: async () => { throw new Error('x'); } }, null]
+    ])('R4-779-04: agenda %s: a decisão recebe a marca, ou nulo, e o POST sai do mesmo jeito', async (_nome, agenda, esperado) => {
+      configurar();
+      (fetch as jest.Mock).mockReset()
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'access-token' }) })
+        .mockResolvedValueOnce(agenda)
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 'google-event-1' }) });
+      const confirmarVigencia = jest.fn(async (_destino?: string | null) => 'vigente' as const);
+      await expect(new ServicoGoogleCalendar().criarEvento({ ...entrada, confirmarVigencia })).resolves.toMatchObject({ sincronizado: true });
+      expect(confirmarVigencia.mock.calls).toEqual([[esperado]]);
+      expect((fetch as jest.Mock).mock.calls[1][0]).toBe('https://www.googleapis.com/calendar/v3/calendars/primary');
+      expect(JSON.stringify(confirmarVigencia.mock.calls)).not.toContain('exemplo.test');
     });
   });
 

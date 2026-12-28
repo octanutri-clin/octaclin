@@ -1,6 +1,6 @@
 # FOOD06 CV-04 fatia 3: apagar os eventos do Google da ficha eliminada
 
-- Situação: fatias **3a** (migration 1097 e gravação das tarefas), **3b** (rotina que apaga) e **3c** (tela dos bloqueados) em revisão. Risco **R4** (PHI, eliminação, provedor externo).
+- Situação: fatias **3a** (migration 1097 e gravação das tarefas), **3b** (migration 1098 e rotina que apaga) e **3c** (tela dos bloqueados) em revisão. Risco **R4** (PHI, eliminação, provedor externo).
 - Decisão do proprietário (2026-12-23): na eliminação, os eventos são **apagados**, não anonimizados. As demais decisões
   estão no fim do documento.
 - Depende de: #717 (mergeada), #718, #741 e #742. Trabalho base: `food06-cv-04-entregas-assincronas.md`.
@@ -81,23 +81,43 @@ na matriz de retenção (gate da #723).
 
 | Situação | O que faz |
 | --- | --- |
-| Consulta com vínculo | DELETE silencioso. 410 conta como feito |
-| Sem vínculo | Procura pelo id fixo da consulta. Só apaga com o marcador dela |
-| Sem vínculo e não achado | Feito, se a conexão atual já existia quando a consulta foi criada. Senão, `conexao_trocada` |
-| Profissional sem conexão | `sem_conexao`, sem chamar o Google. Com a agenda compartilhada antiga (`GOOGLE_CALENDAR_REFRESH_TOKEN`), apaga o que achar e bloqueia o que não achar |
+| Envio feito só para a agenda de hoje | Procura pelo evento vinculado ou, sem vínculo, pelo id fixo da consulta. Só apaga com o marcador dela, sem avisar. Apagado, já cancelado, 410 ou ausente na lista completa: feito |
+| Envio feito para outra agenda | Não procura nem apaga na de hoje: `conexao_trocada` |
+| Envio feito para mais de uma agenda | Apaga na de hoje, se ela for uma delas, e bloqueia: `conexao_trocada` |
+| Não se sabe para onde foi (consulta anterior à 1098, ou agenda não identificada no envio) | Apaga o que achar na de hoje e bloqueia: `conta_desconhecida` |
+| Profissional sem conexão | `sem_conexao`, sem chamar o Google. Com a agenda compartilhada antiga (`GOOGLE_CALENDAR_REFRESH_TOKEN`), valem as linhas acima |
 | Google desconectado | `google_desconectado`. Volta sozinha quando o profissional reconecta |
-| Falha (rede, 403, 404 com vínculo, acesso revogado) | Novas tentativas em 1, 4, 16 e 24 h (quatro vezes); a oitava falha bloqueia |
+| Falha (rede, 403, lista ilegível, marcador de outra consulta, acesso revogado) | Novas tentativas em 1, 4, 16 e 24 h (quatro vezes); a oitava falha bloqueia |
 
-- Só começa 10 minutos depois da eliminação: uma criação em voo ainda pode chegar ao Google.
+- **Migration 1098 (`agenda_consultas.google_destinos`).** Sob a mesma trava que autoriza a criação do evento, e antes do envio,
+  a consulta guarda qual agenda vai recebê-lo. O valor é um hash da consulta com o id da agenda: serve para comparar envios da
+  mesma consulta, não identifica a conta nem liga consultas entre si. Nulo quer dizer "não se sabe"; vazio, "nada enviado"
+  (R4-779-01 e 04). Se o Google não informar o id da agenda, o evento é criado e o destino fica desconhecido.
+- A mesma prova vale para a limpeza da agenda e para decidir se a eliminação grava a tarefa: "não achei" só libera a consulta que
+  nunca teve envio, e a resposta de uma agenda não fala pelas outras.
+- Só começa 10 minutos depois da eliminação: uma criação em voo ainda pode chegar ao Google. O tempo conta desde a ficha já
+  travada, não desde o início da transação. Se um envio nunca teve resposta, "não achei" só vale 24 horas depois; até lá a tarefa
+  tenta de novo (R4-779-06).
+- Reserva, espera e novas tentativas usam o relógio do banco, lido em cada passo. A reserva vale 30 minutos a partir dela, e não do
+  início da rodada (R4-779-05).
 - Confirmada a exclusão, o vínculo, o link e as cópias antigas saem da consulta junto com a tarefa. A consulta fica com o resumo
   "excluído no Google", que já a libera para a limpeza da agenda.
 - **Sem prova, a tarefa não sai da fila (R4-779-01).** A falta de credencial hoje não prova que ela nunca foi usada. O custo: em
-  clínica que nunca usou o Google, cada consulta anterior à 1096 de uma ficha eliminada pede uma conferência à mão.
-- A credencial usada e a data que serve de prova vêm da mesma leitura da conexão (R4-779-02).
+  clínica que nunca usou o Google, cada consulta anterior à 1098 de uma ficha eliminada pede uma conferência à mão.
+- A agenda identificada e a do DELETE vêm da mesma leitura da conexão (R4-779-02).
 - Cada reserva tem um identificador próprio. Só quem ainda está com ela grava e conta o resultado (R4-779-03).
 
-**Limite conhecido:** o OctaClin não guarda qual conta do Google recebeu cada envio. Se um envio perdeu a resposta, o profissional
-trocou de conta e um novo envio criou o evento na conta nova, a rotina apaga o da nova e não sabe do outro.
+**Limites conhecidos:**
+
+- Consulta anterior à 1098, com vínculo, cancelada aqui e com a exclusão confirmada pelo Google: conta como sem evento, como na
+  R4-756-01, e não ganha tarefa. Se antes desse evento houve um envio sem resposta para outra conta, o banco não tem como saber.
+- A criação do evento avisa o paciente (`sendUpdates=all`). Uma criação enviada segundos antes da eliminação ainda pode gerar o
+  convite; a rotina apaga o evento, não o e-mail.
+- Durante a troca de versão no deploy, a versão anterior ainda pode criar um evento sem gravar o destino. Se a consulta já tinha
+  destino gravado pela nova, só a troca de conta nesse mesmo intervalo deixaria um evento sem registro.
+- **Voltar o código para antes da 1098:** a versão anterior envia sem gravar o destino. Antes de publicar de novo a versão nova,
+  com a role owner e `row_security = off`, `update agenda_consultas set google_destinos = null where atualizado_em >= '<início da
+  volta>' or google_escrita_seq <> google_resumo_seq`.
 
 ## O que a 3c entregou
 

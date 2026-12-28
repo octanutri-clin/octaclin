@@ -82,6 +82,10 @@ export class AgendaConsultaOrm {
   @Column({ name: 'google_escritas_respondidas', type: 'boolean', default: false, update: false })
   googleEscritasRespondidas?: boolean;
 
+  /** R4-779-04: agendas que receberam a criação do evento (`marcaDestinoGoogle`). Nulo: não se sabe. Só `decidirEscritaGoogle` acrescenta. */
+  @Column({ name: 'google_destinos', type: 'text', array: true, nullable: true, update: false })
+  googleDestinos?: string[] | null;
+
   /** Dinheiro em centavos inteiros. Zero quando a consulta sai de pacote. */
   @Column({ name: 'valor_centavos', type: 'int', default: 0 })
   valorCentavos: number;
