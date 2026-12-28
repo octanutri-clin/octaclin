@@ -82,11 +82,11 @@ export class AgendaConsultaOrm {
   @Column({ name: 'google_escritas_respondidas', type: 'boolean', default: false, update: false })
   googleEscritasRespondidas?: boolean;
 
-  /** R4-779-04: agendas que receberam a criação do evento (`marcaDestinoGoogle`). Ler por `destinosGoogleConhecidos`. */
+  /** R4-779-04: agendas em que o evento ainda pode estar (`marcaDestinoGoogle`). Ler por `destinosGoogleConhecidos`. */
   @Column({ name: 'google_destinos', type: 'text', array: true, nullable: true, update: false })
   googleDestinos?: string[] | null;
 
-  /** R4-779-07: última escrita coberta por `googleDestinos`. Negativo: confirmada antes da 1098. */
+  /** R4-779-07: última escrita coberta por `googleDestinos`. */
   @Column({ name: 'google_destinos_seq', type: 'bigint', nullable: true, update: false })
   googleDestinosSeq?: string | null;
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
@@ -7,6 +8,7 @@ import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-google-conexao.orm';
 import { destinosGoogleConhecidos, envioGoogleIncerto, limparGoogleDaFichaEliminada } from './escrita-google';
+import { recomporRemocoesGoogle, SQL_FICHAS_ELIMINADAS_FORA_DA_FILA } from './limpar-agenda-ficha';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import { ServicoGoogleCalendar } from './servico-google-calendar';
 
@@ -26,13 +28,16 @@ type MotivoBloqueio = 'sem_conexao' | 'conta_desconhecida' | 'google_desconectad
 type Desfecho = 'apagado' | 'falha' | { bloqueio: MotivoBloqueio };
 /**
  * `esperouResposta`: passou o prazo para um envio sem resposta aparecer no Google.
- * `conexaoVista`: a conexão ativa que esta tentativa leu. Nula: não havia. Bloqueada a tarefa, outra conexão a reabre (R4-779-05).
+ * `conexaoVista`: sha256 da credencial cifrada que esta tentativa leu. Nula: não havia conexão ativa. Cada reconexão grava outra
+ * cifra, mesmo com o mesmo horário: bloqueada a tarefa, a credencial diferente a reabre (R4-779-05).
  */
-interface Tarefa { id: string; consultaId: string; tentativas: number; reserva: string; esperouResposta: boolean; conexaoVista?: Date | null }
+interface Tarefa { id: string; consultaId: string; tentativas: number; reserva: string; esperouResposta: boolean; conexaoVista?: Buffer | null }
 
 /** Só contadores: nada identifica clínica, ficha, consulta ou evento. */
 export interface ResultadoRemocoesGoogle {
   clinicas: number;
+  /** Consultas de ficha eliminada que estavam fora da fila (R4-779-07). */
+  recompostas: number;
   /** Eventos apagados agora ou que o Google confirmou que já não existem. */
   apagados: number;
   adiados: number;
@@ -46,7 +51,7 @@ export interface ResultadoRemocoesGoogle {
  * das tarefas gravadas na eliminação. Sempre sem avisar convidados. O Google é chamado fora de transação: a tarefa é
  * reservada antes e só sai, junto com o vínculo da consulta, depois da confirmação. Repetir é seguro (410 conta como feito).
  * Sem prova de que o evento não existe, a tarefa fica bloqueada para uma pessoa conferir. A prova é o registro das agendas que
- * receberam a criação do evento (`google_destinos`), não a conexão de hoje (R4-779-01 e 04).
+ * ainda podem ter o evento (`google_destinos`), não a conexão de hoje (R4-779-01 e 04).
  * O relógio é o do banco, lido em cada passo: a rodada pode durar mais que uma reserva (R4-779-05).
  */
 @Injectable()
@@ -66,7 +71,7 @@ export class ProcessadorRemocoesGoogle {
   }
 
   async processar(): Promise<ResultadoRemocoesGoogle> {
-    const r: ResultadoRemocoesGoogle = { clinicas: 0, apagados: 0, adiados: 0, bloqueados: 0, comErro: 0, completa: false };
+    const r: ResultadoRemocoesGoogle = { clinicas: 0, recompostas: 0, apagados: 0, adiados: 0, bloqueados: 0, comErro: 0, completa: false };
     try {
       let cursor: string | undefined;
       do {
@@ -80,15 +85,27 @@ export class ProcessadorRemocoesGoogle {
     } catch {
       // Falha ao listar clínicas: a rodada fica incompleta e é informada abaixo.
     }
-    const resumo = `clinicas: ${r.clinicas}, apagados: ${r.apagados}, adiados: ${r.adiados}, bloqueados: ${r.bloqueados}, com erro: ${r.comErro}`;
+    const resumo = `clinicas: ${r.clinicas}, recompostas: ${r.recompostas}, apagados: ${r.apagados}, adiados: ${r.adiados}, bloqueados: ${r.bloqueados}, com erro: ${r.comErro}`;
     if (!r.completa) this.logger.error(`Remocao de eventos do Google incompleta (${resumo}).`);
-    else if (r.apagados || r.adiados || r.bloqueados) this.logger.log(`Remocao de eventos do Google concluida (${resumo}).`);
+    else if (r.recompostas || r.apagados || r.adiados || r.bloqueados) this.logger.log(`Remocao de eventos do Google concluida (${resumo}).`);
     return r;
   }
 
   private async processarTenant(tenantId: string, r: ResultadoRemocoesGoogle): Promise<void> {
     r.clinicas += 1;
     try {
+      const foraDaFila = await this.executorTenant.executar(tenantId, (g) => g.query<Array<{ id: string }>>(SQL_FICHAS_ELIMINADAS_FORA_DA_FILA, [tenantId]));
+      for (const { id } of foraDaFila) {
+        try {
+          r.recompostas += await this.executorTenant.executar(tenantId, async (g) => {
+            // Ficha em uso fica para a próxima rodada, sem prender as tarefas.
+            await g.query(`set local lock_timeout = '5s'`);
+            return recomporRemocoesGoogle(g, tenantId, id);
+          });
+        } catch {
+          r.comErro += 1;
+        }
+      }
       await this.executorTenant.executar(tenantId, (g) => liberarReconectadas(g, tenantId));
       for (let i = 0; i < TAREFAS_POR_RODADA; i += 1) {
         const tarefa = await this.executorTenant.executar(tenantId, (g) => reservar(g, tenantId));
@@ -120,7 +137,7 @@ export class ProcessadorRemocoesGoogle {
         eliminada: await g.getRepository(PacienteOrm).existsBy({ id: consulta.pacienteId, tenantId, statusCicloVida: 'DELETED' })
       };
     });
-    tarefa.conexaoVista = conexao && !conexao.desconectadoEm ? conexao.conectadoEm : null;
+    tarefa.conexaoVista = conexao && !conexao.desconectadoEm ? createHash('sha256').update(conexao.refreshTokenCriptografado).digest() : null;
     // DELETED é terminal: conferir uma vez, antes da chamada, basta.
     if (!eliminada) return { bloqueio: 'ficha_nao_eliminada' };
     const conhecidos = destinosGoogleConhecidos(consulta);
@@ -167,21 +184,21 @@ export class ProcessadorRemocoesGoogle {
     const espera = desfecho === 'falha' ? ESPERAS_HORAS[tarefa.tentativas - 1] : undefined;
     const erro: MotivoBloqueio = desfecho === 'falha' ? 'falha_google_calendar' : desfecho.bloqueio;
     const [, gravou] = await g.query<[unknown[], number]>(`
-      update agenda_remocoes_google set estado = $4, ultimo_erro = $5, reserva = null, conexao_vista = $7,
+      update agenda_remocoes_google set estado = $4, ultimo_erro = $5, reserva = null, conexao_vista = $7, bloqueio = case when $8 then reserva end,
         proxima_tentativa_em = clock_timestamp() + $6 * interval '1 hour', atualizado_em = clock_timestamp()
       where tenant_id = $1 and id = $2 and reserva = $3`,
-    [tenantId, tarefa.id, tarefa.reserva, espera ? 'pendente' : 'bloqueada', erro, espera ?? 0, tarefa.conexaoVista ?? null]);
+    [tenantId, tarefa.id, tarefa.reserva, espera ? 'pendente' : 'bloqueada', erro, espera ?? 0, tarefa.conexaoVista ?? null, !espera]);
     if (!gravou) return undefined;
     return espera ? 'adiados' : 'bloqueados';
   }
 }
 
-/** Há uma conexão ativa que não é a que a tentativa bloqueada leu: tenta de novo, do começo. Sem comparar relógios (R4-779-05). */
+/** Há uma credencial ativa que não é a que a tentativa bloqueada leu: tenta de novo, do começo (R4-779-05). */
 async function liberarReconectadas(g: EntityManager, tenantId: string): Promise<void> {
-  await g.query(`update agenda_remocoes_google t set estado = 'pendente', tentativas = 0, proxima_tentativa_em = clock_timestamp(), atualizado_em = clock_timestamp()
+  await g.query(`update agenda_remocoes_google t set estado = 'pendente', bloqueio = null, tentativas = 0, proxima_tentativa_em = clock_timestamp(), atualizado_em = clock_timestamp()
     from agenda_consultas c join profissionais_google_conexao x on x.tenant_id = c.tenant_id and x.profissional_id = c.profissional_id
     where t.tenant_id = $1 and t.estado = 'bloqueada' and c.tenant_id = t.tenant_id and c.id = t.consulta_id
-      and x.desconectado_em is null and date_trunc('milliseconds', x.conectado_em) is distinct from t.conexao_vista`, [tenantId]);
+      and x.desconectado_em is null and sha256(x.refresh_token_criptografado) is distinct from t.conexao_vista`, [tenantId]);
 }
 
 /** Uma por vez, para a reserva não vencer esperando as anteriores. */

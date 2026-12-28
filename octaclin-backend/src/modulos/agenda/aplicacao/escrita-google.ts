@@ -63,7 +63,7 @@ export const ERRO_EVENTO_GOOGLE_CANCELADO =
 /** R4-779-01/07: em `google_destinos`, falta um pedaço da história: agenda não identificada, ou escrita que não a registrou. */
 export const DESTINO_GOOGLE_DESCONHECIDO = 'desconhecida';
 
-/** Agendas que receberam a criação do evento. `undefined`: a lista não conta a história inteira e não prova nada. */
+/** Agendas em que o evento ainda pode estar. `undefined`: a lista não conta a história inteira e não prova nada. */
 export function destinosGoogleConhecidos(consulta: AgendaConsultaOrm): string[] | undefined {
   const { googleDestinos: destinos, googleDestinosSeq: seq, googleEscritaSeq: escrita } = consulta;
   return destinos && seq === (escrita ?? '0') && !destinos.includes(DESTINO_GOOGLE_DESCONHECIDO) ? destinos : undefined;
@@ -75,13 +75,27 @@ export const SQL_GRAVAR_DESTINO_GOOGLE = `UPDATE agenda_consultas SET google_des
       ELSE array_append(COALESCE(google_destinos, '{desconhecida}'), COALESCE($3::text, 'desconhecida')) END
   WHERE id = $1 AND tenant_id = $2`;
 
+/** R4-779-01: o Google confirmou, nesta agenda, que o evento da consulta não existe mais. */
+export const SQL_TIRAR_DESTINO_GOOGLE = `UPDATE agenda_consultas SET google_destinos = array_remove(google_destinos, $3::text)
+  WHERE id = $1 AND tenant_id = $2 AND $3::text = ANY(google_destinos)`;
+
+/**
+ * Nada desta consulta pode estar no Google (`c` é a consulta): a lista conta a história inteira e está vazia, porque nada foi
+ * enviado ou porque cada agenda confirmou a exclusão. Lista vazia com vínculo só vale se a última escrita deu certo: uma versão
+ * anterior pode ter adotado, sem registrar, um evento restaurado no Google. "Não achei" nunca chega aqui (R4-756-01).
+ */
+export const SQL_SEM_EVENTO_NO_GOOGLE = `coalesce(c.google_destinos = '{}' and c.google_destinos_seq = c.google_escrita_seq
+    and (c.google_event_id is null or c.google_resumo ->> 'sincronizado' = 'true'), false)`;
+
 /** R4-756-01: escrita alocada com a anterior sem resposta gravada (servidor caiu, resultado superado) apaga a marca.
- * R4-779-07: a lista de destinos só continua valendo se a escrita anterior também foi desta versão. */
+ * R4-779-07: a lista de destinos só continua valendo se a escrita anterior também foi desta versão. Vazia, com vínculo e a
+ * consulta em aberto: o vínculo foi adotado por uma versão que não registra. */
 export const SQL_ALOCAR_SEQ_ESCRITA_GOOGLE = `WITH alocada AS (
     UPDATE agenda_consultas SET google_escrita_seq = google_escrita_seq + 1,
       google_escritas_respondidas = google_escritas_respondidas AND google_escrita_seq = google_resumo_seq,
       google_destinos_seq = google_escrita_seq + 1,
       google_destinos = CASE
+        WHEN google_destinos = '{}' AND google_event_id IS NOT NULL AND status <> 'cancelada' THEN '{desconhecida}'
         WHEN google_destinos IS NOT NULL AND google_destinos_seq = google_escrita_seq THEN google_destinos
         WHEN 'desconhecida' = ANY(google_destinos) THEN google_destinos
         ELSE array_append(google_destinos, 'desconhecida') END
@@ -90,8 +104,10 @@ export const SQL_ALOCAR_SEQ_ESCRITA_GOOGLE = `WITH alocada AS (
   )
   SELECT google_escrita_seq::text AS seq FROM alocada`;
 
+/** O evento existe. Lista vazia aqui quer dizer que ele voltou depois de excluído (R4-709-47), e não se sabe onde. */
 export const SQL_GRAVAR_VINCULO_GOOGLE = `UPDATE agenda_consultas
-    SET google_calendar_id = $3, google_event_id = $4, google_event_html_link = $5, atualizado_em = now()
+    SET google_calendar_id = $3, google_event_id = $4, google_event_html_link = $5, atualizado_em = now(),
+      google_destinos = CASE WHEN google_destinos = '{}' THEN '{desconhecida}' ELSE google_destinos END
   WHERE id = $1 AND tenant_id = $2`;
 
 /**
@@ -391,8 +407,26 @@ export async function reconhecerVinculoAdotadoGoogle(
  *    "evento ausente" desmentido (no número dele); sucesso ou falha mais novos ficam (R4-709-18).
  * 5. Qualquer outro caso: nada muda.
  * Devolve `true` quando gravou algo.
+ * R4-779-01: a exclusão confirmada pelo Google numa agenda tira essa agenda da lista de destinos, seja qual for a precedência da
+ * escrita: o id do evento é fixo por consulta e não volta a ser criado depois de excluído.
  */
 export async function registrarResultadoGoogle(
+  gerenciador: EntityManager,
+  tenantId: string,
+  consulta: AgendaConsultaOrm,
+  resultado: ResultadoGoogleCalendar,
+  escrita: EscritaGoogle
+): Promise<boolean> {
+  const gravou = await registrarResultado(gerenciador, tenantId, consulta, resultado, escrita);
+  if (resultado.destinoSemEvento) await tirarDestinoGoogle(gerenciador, tenantId, consulta.id, resultado.destinoSemEvento);
+  return gravou;
+}
+
+export async function tirarDestinoGoogle(gerenciador: EntityManager, tenantId: string, consultaId: string, destino: string): Promise<void> {
+  await gerenciador.query(SQL_TIRAR_DESTINO_GOOGLE, [consultaId, tenantId, destino]);
+}
+
+async function registrarResultado(
   gerenciador: EntityManager,
   tenantId: string,
   consulta: AgendaConsultaOrm,
@@ -507,6 +541,7 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
     conferidoNoGoogle: _conferido,
     eventoNaoEncontrado: _naoEncontrado,
     naoEncontradoEm: _naoEncontradoEm,
+    destinoSemEvento: _destinoSemEvento,
     ...resto
   } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;

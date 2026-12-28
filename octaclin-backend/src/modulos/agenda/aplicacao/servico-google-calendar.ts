@@ -56,6 +56,8 @@ interface AtualizarEventoGoogleEntrada extends CriarEventoGoogleEntrada {
 const TENTATIVAS_PATCH_CONDICIONAL = 3;
 
 interface CancelarEventoGoogleEntrada {
+  /** R4-779-01: com a consulta, o resultado diz em qual agenda a exclusão foi confirmada (`destinoSemEvento`). */
+  consultaId?: string;
   calendarId: string;
   eventId: string;
   /** R4-779-08: apaga só esta versão do evento (`If-Match`). Mudou desde a leitura: o Google recusa (412). */
@@ -75,7 +77,13 @@ interface CancelarEventoGoogleEntrada {
   decidirAvisoNoEnvio?: () => Promise<'notificar' | 'silencioso' | 'abortar'>;
 }
 
-export type ResultadoGoogleCalendar =
+export type ResultadoGoogleCalendar = {
+  /**
+   * R4-779-01: marca interna (nunca gravada no resumo) da agenda em que o Google confirmou agora que o evento da consulta foi
+   * excluído. Ausente quando ela não foi identificada. "Não encontrado" não confirma.
+   */
+  destinoSemEvento?: string;
+} & (
   | {
       sincronizado: true;
       calendarId: string;
@@ -122,7 +130,7 @@ export type ResultadoGoogleCalendar =
        * listagem da conferência. Ausente quando desconhecido (a conferência então não prova a ausência).
        */
       envioIncertoDesde?: string;
-    };
+    });
 
 export interface EventoGoogleAlterado {
   id: string;
@@ -296,7 +304,9 @@ export class ServicoGoogleCalendar {
         }
       );
       if (resposta.status === 409) {
-        return await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada, accessToken);
+        const recuperado = await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada, accessToken);
+        return destino && !recuperado.sincronizado && recuperado.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO
+          ? { ...recuperado, destinoSemEvento: destino } : recuperado;
       }
       const criado = await this.lerRespostaEvento(resposta, configuracao.calendarId, 'criar evento');
       return criado.sincronizado ? { ...criado, criadoAgora: true } : criado;
@@ -339,6 +349,7 @@ export class ServicoGoogleCalendar {
         { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
       );
       const nadaAApagar = { sincronizado: false as const, motivo: 'evento_google_ausente', conferidoNoGoogle: true as const };
+      const excluido = async () => ({ ...nadaAApagar, ...await this.confirmarDestino(entrada.consultaId, calendarId, eventId, accessToken) });
       // R4-709-54: 404 pode anteceder o fim do POST incerto no Google (o registrador decide pela janela); 410 e o
       // evento cancelado mostram que ele existiu.
       let evento: EventoGoogleBruto | undefined;
@@ -364,7 +375,7 @@ export class ServicoGoogleCalendar {
         if (!listado.evento) return { ...nadaAApagar, eventoNaoEncontrado: true, naoEncontradoEm: listado.observadoEm };
         evento = listado.evento;
       } else {
-        if (resposta.status === 410) return nadaAApagar;
+        if (resposta.status === 410) return await excluido();
         if (!resposta.ok) throw new InternalServerErrorException(`Falha ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
         evento = (await lerJsonSemConteudoRemoto(resposta)) as EventoGoogleBruto | undefined;
         // R4-709-53: corpo ilegível, vazio ou de outro id não prova nada sobre o evento: conferência inconclusiva.
@@ -372,13 +383,14 @@ export class ServicoGoogleCalendar {
           throw new InternalServerErrorException('Resposta ilegivel ao conferir evento Google Calendar.');
         }
       }
-      if (evento.status === 'cancelled') return nadaAApagar;
+      if (evento.status === 'cancelled') return await excluido();
       if (evento?.extendedProperties?.private?.octaclinConsultaId !== entrada.consultaId) {
         return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Evento do Google Calendar nao pertence a consulta.' };
       }
       // R4-779-08: o DELETE vale só para a versão em que o marcador foi conferido. Sem ela, ou se mudou, confere de novo depois.
       if (typeof evento.etag !== 'string' || !evento.etag) throw new InternalServerErrorException('Versao ausente ao conferir evento Google Calendar.');
       const cancelado = await this.cancelarEvento({
+        consultaId: entrada.consultaId,
         calendarId,
         eventId,
         versao: evento.etag,
@@ -497,6 +509,14 @@ export class ServicoGoogleCalendar {
     return this.lerDestino(entrada.consultaId, entrada.calendarId ?? configuracao.calendarId, accessToken);
   }
 
+  /** A agenda em que a exclusão acabou de ser confirmada, com a mesma credencial. Só vale para o id que o OctaClin envia. */
+  private async confirmarDestino(
+    consultaId: string, calendarId: string, eventId: string, accessToken: string
+  ): Promise<{ destinoSemEvento?: string }> {
+    if (eventId !== this.identificadorEvento(consultaId)) return {};
+    return this.lerDestino(consultaId, calendarId, accessToken).then((destinoSemEvento) => ({ destinoSemEvento }), () => ({}));
+  }
+
   private async lerDestino(consultaId: string, calendarId: string, accessToken: string): Promise<string> {
     const resposta = await fetch(
       `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}`,
@@ -544,7 +564,10 @@ export class ServicoGoogleCalendar {
       if (!resposta.ok && resposta.status !== 410) {
         throw new InternalServerErrorException(`Falha ao cancelar evento Google Calendar: HTTP ${resposta.status}.`);
       }
-      return { sincronizado: true, calendarId: entrada.calendarId, eventId: entrada.eventId };
+      return {
+        sincronizado: true, calendarId: entrada.calendarId, eventId: entrada.eventId,
+        ...(entrada.consultaId ? await this.confirmarDestino(entrada.consultaId, entrada.calendarId, entrada.eventId, accessToken) : {})
+      };
     } catch (erro) {
       return {
         sincronizado: false,

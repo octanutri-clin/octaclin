@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { marcaDestinoGoogle, ServicoGoogleCalendar, SyncTokenExpiradoError } from './servico-google-calendar';
+import { identificadorEventoGoogleDaConsulta, marcaDestinoGoogle, ServicoGoogleCalendar, SyncTokenExpiradoError } from './servico-google-calendar';
 
 describe('ServicoGoogleCalendar', () => {
   const ambienteOriginal = process.env;
@@ -891,6 +891,19 @@ describe('ServicoGoogleCalendar', () => {
       calendarId: 'octaclinsys@gmail.com',
       eventId: 'google-event-1'
     });
+  });
+
+  it('R4-779-01: apagar um evento adotado, com outro id, não diz nada sobre o da consulta naquela agenda', async () => {
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
+    process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
+    process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
+    (fetch as jest.Mock).mockImplementation(async (url: string, opcoes?: { method?: string }) => (
+      { ok: true, status: opcoes?.method === 'DELETE' ? 204 : 200, json: async () => (String(url).includes('oauth2') ? { access_token: 'access-token' } : { id: 'agenda@exemplo.test' }) }));
+    const servico = new ServicoGoogleCalendar();
+    const cancelar = (eventId: string) => servico.cancelarEvento({ calendarId: 'primary', eventId, consultaId: 'consulta-1' });
+    await expect(cancelar('evento-adotado')).resolves.toEqual({ sincronizado: true, calendarId: 'primary', eventId: 'evento-adotado' });
+    await expect(cancelar(identificadorEventoGoogleDaConsulta('consulta-1'))).resolves.toMatchObject({ destinoSemEvento: marcaDestinoGoogle('consulta-1', 'agenda@exemplo.test') });
   });
 
   it('R4-691-01: cancela sem avisar convidados quando notificarConvidados é false', async () => {
