@@ -242,7 +242,7 @@ describe('ServicoGoogleCalendar', () => {
       process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'refresh-token';
       process.env.GOOGLE_CALENDAR_TOKEN_URI = 'https://oauth2.test/token';
     }
-    const ativo = { id: eventId, status: 'confirmed', htmlLink: 'https://calendar.google/sintetico', extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } } };
+    const ativo = { etag: '"v1"', id: eventId, status: 'confirmed', htmlLink: 'https://calendar.google/sintetico', extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } } };
     const metodos = () => (fetch as jest.Mock).mock.calls.map(([, opcoes]) => (opcoes as { method?: string } | undefined)?.method ?? 'GET');
 
     it('resposta do POST perdida (rede) → falha com envio incerto', async () => {
@@ -304,6 +304,30 @@ describe('ServicoGoogleCalendar', () => {
       expect(metodos()[3]).toBe('DELETE');
       const urlDelete = (fetch as jest.Mock).mock.calls[3][0] as string;
       expect(urlDelete).toContain(`/calendars/primary/events/${eventId}?sendUpdates=all`);
+      expect(((fetch as jest.Mock).mock.calls[3][1] as { headers: Record<string, string> }).headers['If-Match']).toBe('"v1"');
+    });
+
+    it('R4-779-08: evento mudou depois da conferência (412) → falha que continua incerta', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ativo) })
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 412 });
+      const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
+      expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
+      expect(metodos()).toEqual(['POST', 'GET', 'POST', 'DELETE']);
+    });
+
+    it.each([['ausente', undefined], ['vazia', ''], ['que não é texto', 7]])('R4-779-08: versão %s na conferência, pelo id ou pela lista → sem DELETE', async (_caso, etag) => {
+      for (const respostas of [[{ ok: true, status: 200, json: async () => ({ ...ativo, etag }) }], [{ ok: false, status: 404 }, { ok: true, status: 200, json: async () => ({ items: [{ ...ativo, etag }] }) }]]) {
+        configurar();
+        (fetch as jest.Mock).mockReset().mockResolvedValueOnce(token);
+        for (const resposta of respostas) (fetch as jest.Mock).mockResolvedValueOnce(resposta);
+        const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', envioIncertoDesde: '2026-12-16T12:00:00.000Z' });
+        expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, envioIncerto: true }));
+        expect(metodos()).not.toContain('DELETE');
+      }
     });
 
     // R4-709-60: a ausência é vista na listagem de tudo que mudou no calendário desde antes do envio incerto

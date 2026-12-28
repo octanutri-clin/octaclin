@@ -103,12 +103,12 @@ O que a rotina mantém, mesmo vencido:
   Também contam excluir, arquivar, descartar, cancelar ou enviar o registro no dia;
 - falta em pacote não cancelado: é a prova da sessão consumida;
 - consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). Sem vínculo gravado, a
-  consulta só sai se toda escrita no Google teve resposta desde a criação (`google_escritas_respondidas`, migration 1096)
-  e nenhum evento foi enviado (`google_destinos` vazio, migration 1098), ou se o Google confirmou a exclusão (R4-756-01).
-  Enviada para mais de uma agenda, fica (R4-779-04). **Toda consulta sem vínculo criada antes da 1098 fica**, mesmo na clínica
-  que nunca usou o Google: não há como provar a ausência só pelo banco. Se o código voltar à versão anterior, ela não atualiza
-  as duas marcas: antes de ligar a rotina, desmarcar as consultas alteradas no período da volta
-  (`google_escritas_respondidas = false`, `google_destinos = null`);
+  consulta só sai se nenhum evento foi enviado (`google_destinos` vazio e em dia, migration 1098), ou se só uma agenda recebeu o
+  envio e o Google confirmou a exclusão (R4-756-01). Enviada para mais de uma agenda, ou para uma desconhecida, fica (R4-779-01
+  e 04). **Toda consulta sem vínculo criada antes da 1098 fica**, mesmo na clínica
+  que nunca usou o Google: não há como provar a ausência só pelo banco. Escrita de uma versão que não registra destinos aparece
+  sozinha (`google_destinos_seq`), mas a limpeza dessa versão não confere: mantenha a rotina desligada enquanto ela estiver no
+  ar (roteiro em `food06-cv-04-fatia3-google-plano.md`, R4-779-07);
 - `pacotes_sessao`: saem com a ficha, em `eliminarAgendaDaFicha`.
 
 ### 4. Comunicações e notificações
