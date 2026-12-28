@@ -261,3 +261,11 @@ a clínica a entregar só o PDF quando preferir (PUX-03) e anunciar ao leitor de
 lista de pacientes. Simulações sequenciais pelo agente principal, não independentes.
 C (2026-12-25): sem P0/P1 aberto; aplicados NUX-C-01 (arquivo cortado não é salvo), NUX-C-02 e PUX-C-01.
 [A e B](reports/FOOD06-CV03-EXPORTAR-FICHA-AB-2026-12-24/consolidado.md), [C](reports/FOOD06-CV03-EXPORTAR-FICHA-C-2026-12-25/consolidado.md).
+
+## Portal do paciente — avisos de sessão, contador da conversa e "Atualizar plano", revisões A, B e C, 2026-12-28
+
+Fecha três itens do backlog do portal: contador e limite visível na conversa (PUX-02 de 2026-12-07), botão "Entrar" com retorno à
+mesma tela (PUX-03 de 2026-12-07) e "Atualizar plano" no aviso de erro da troca (PUX-04 de 2026-12-06 e de 2026-12-07). Sem P0.
+Aplicados PUX-01 a PUX-05, PUX-B-01 (P1, a janela de confirmação encobria o aviso de erro) e PUX-B-02. BACKLOG: "Entrar" nos
+avisos da gestação e das conquistas. Nutricionista N/A. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/PORTAL-AVISOS-ABC-2026-12-28/consolidado.md).
