@@ -23,6 +23,19 @@ function criarLogger() {
 }
 
 describe('executarPorTenantAtivo', () => {
+  it('R4-781-08: sem identificação, o log leva só contadores e o código do erro', async () => {
+    const logger = criarLogger();
+    const comErro = Object.assign(new Error('chave confirmados/tenant-1/ficha-1'), { code: '57014' });
+    await executarPorTenantAtivo(criarFonteDados([{ id: 'tenant-1' }, { id: 'tenant-2' }, { id: 'tenant-3' }]), logger, 'rodada teste', async (tenantId) => {
+      if (tenantId === 'tenant-1') throw comErro;
+      if (tenantId === 'tenant-2') await new Promise(() => undefined);
+    }, { timeoutMs: 5, logSemIdentificacao: true });
+    await executarPorTenantAtivo(criarFonteDados([{ id: 'tenant-1' }], { obtida: false }), logger, 'rodada teste', async () => undefined, { logSemIdentificacao: true });
+    expect((logger.warn as jest.Mock).mock.calls).toEqual([['rodada teste: rodada incompleta (avaliadas: 3, com falha: 1, sem tempo: 1, em outra instancia: 0; Error, SQLSTATE 57014).']]);
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.log).not.toHaveBeenCalled();
+  });
+
   it('deve executar a operacao para cada tenant ativo', async () => {
     const visitados: string[] = [];
     const resultado = await executarPorTenantAtivo(

@@ -17,6 +17,8 @@ interface OpcoesRodadaPorTenant {
   timeoutMs?: number;
   /** Inclui clínica que não está ativa. Só para limpeza sem efeito para o paciente ou a clínica. */
   incluirInativos?: boolean;
+  /** R4-781-08: o log leva só contadores e o código do erro, sem clínica nem mensagem, que pode repetir chaves e identificadores. */
+  logSemIdentificacao?: boolean;
 }
 
 class ErroTimeoutTenant extends Error {}
@@ -48,11 +50,14 @@ export async function executarPorTenantAtivo(
     tenantsIgnoradosPorTrava: 0
   };
 
+  const anonimo = opcoes.logSemIdentificacao;
+  let primeiroErro = '';
+
   for (const tenant of tenants) {
     const trava = await tentarTravar(fonteDados, rotulo, tenant.id);
     if (!trava) {
       resultado.tenantsIgnoradosPorTrava += 1;
-      logger.log(`${rotulo}: tenant ${tenant.id} ja esta sendo processado por outra instancia.`);
+      if (!anonimo) logger.log(`${rotulo}: tenant ${tenant.id} ja esta sendo processado por outra instancia.`);
       continue;
     }
 
@@ -61,16 +66,22 @@ export async function executarPorTenantAtivo(
     } catch (erro) {
       if (erro instanceof ErroTimeoutTenant) {
         resultado.tenantsExpirados += 1;
-        logger.error(`${rotulo}: tenant ${tenant.id} excedeu ${timeoutMs}ms e ficou para a proxima rodada.`);
+        if (!anonimo) logger.error(`${rotulo}: tenant ${tenant.id} excedeu ${timeoutMs}ms e ficou para a proxima rodada.`);
         continue;
       }
       resultado.tenantsComFalha += 1;
-      logger.warn(
+      primeiroErro ||= descreverErroSemConteudo(erro);
+      if (!anonimo) logger.warn(
         `${rotulo}: falha no tenant ${tenant.id}: ${erro instanceof Error ? erro.message : 'erro desconhecido'}`
       );
     } finally {
       await trava.liberar();
     }
+  }
+
+  const { tenantsComFalha, tenantsExpirados, tenantsIgnoradosPorTrava } = resultado;
+  if (anonimo && (tenantsComFalha || tenantsExpirados)) {
+    logger.warn(`${rotulo}: rodada incompleta (avaliadas: ${tenants.length}, com falha: ${tenantsComFalha}, sem tempo: ${tenantsExpirados}, em outra instancia: ${tenantsIgnoradosPorTrava}${primeiroErro && `; ${primeiroErro}`}).`);
   }
 
   return resultado;
@@ -103,7 +114,7 @@ export async function executarPorItem<T>(
 }
 
 /** Classe do erro e, quando for do banco, o SQLSTATE. Nunca a mensagem. */
-function descreverErroSemConteudo(erro: unknown): string {
+export function descreverErroSemConteudo(erro: unknown): string {
   const nome = erro instanceof Error ? erro.constructor.name : 'erro desconhecido';
   const codigo = (erro as { code?: unknown } | null)?.code;
   return typeof codigo === 'string' && /^[0-9A-Z]{5}$/.test(codigo) ? `${nome}, SQLSTATE ${codigo}` : nome;

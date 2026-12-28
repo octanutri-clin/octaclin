@@ -159,7 +159,7 @@ O que a rotina mantém, mesmo vencido:
 
 | Onde | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| Storage de objetos (fotos, documentos, mídia) | apaga, de hora em hora, a partir de uma hora depois do `DELETED` | D10. As versões antigas ficam 30 dias no bucket (decisão 15) |
+| Storage de objetos (fotos, documentos, mídia) | com `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA=true`, apaga, de hora em hora, a partir de uma hora depois do `DELETED` | D10. Desligada, nada sai e o alerta em Operações avisa. As versões antigas ficam 30 dias no bucket (decisão 15) |
 | Google Calendar (eventos da agenda) | mantém | CV-04 (remoção dos eventos da ficha, decisão de 2026-12-11) |
 | Provedores de e-mail e WhatsApp, logs de provedores, backups | fora do alcance do código | Prazo de retenção dos backups e dos provedores: ATV-2 e runbook |
 

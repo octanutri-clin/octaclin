@@ -34,7 +34,7 @@ import {
   resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
 } from '../../agenda/aplicacao/escrita-google';
-import { contarAnexosAtrasados } from '../../mobile/aplicacao/processador-anexos-ficha-eliminada';
+import { contarAnexosAtrasados, exclusaoAnexosHabilitada } from '../../mobile/aplicacao/processador-anexos-ficha-eliminada';
 import { EVENTO_CONFERIR_COPIA } from '../../mobile/aplicacao/processador-copias-anexo';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
 import {
@@ -1191,8 +1191,10 @@ export class ServicoOperacoes {
       severidade: 'atencao',
       origem: 'fila',
       titulo: 'Anexos de fichas eliminadas ainda no armazenamento',
-      mensagem: 'Há arquivos que já deviam ter sido apagados e o armazenamento ainda não confirmou.',
-      acaoSugerida: 'O OctaClin tenta de novo a cada hora. Se o número não cair em um dia, fale com o suporte.',
+      mensagem: 'Há arquivos por apagar, ou fichas por conferir, sem confirmação do armazenamento há mais de um dia.',
+      acaoSugerida: exclusaoAnexosHabilitada()
+        ? 'O OctaClin tenta de novo a cada hora. Se o número não cair em um dia, fale com o suporte.'
+        : 'A exclusão automática de arquivos está desligada neste ambiente. Fale com o suporte.',
       metrica: 'anexos_ficha_eliminada_atrasados',
       valor: atrasados
     }];

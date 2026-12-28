@@ -4,7 +4,7 @@ import { DataSource, IsNull, LessThan } from 'typeorm';
 import { ServicoArmazenamentoObjetos } from '../../../infraestrutura/armazenamento/servico-armazenamento-objetos';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
-import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
+import { descreverErroSemConteudo, executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { ArquivoMidiaOrm } from '../infraestrutura/arquivo-midia.orm';
 
 /** Uma linha por tentativa de confirmar anexo, gravada antes da cópia para `confirmados/` (R4-742-02). */
@@ -16,7 +16,7 @@ const ESPERA_NOVA_TENTATIVA_MS = 60 * 60_000;
  * R4-742-07: uma escrita que o cliente deu por perdida ainda pode ser concluída pelo storage depois de uma remoção
  * bem-sucedida. A tentativa não publicada é conferida de novo até esta idade, muito acima do tempo de uma cópia.
  */
-const HORIZONTE_ESCRITA_TARDIA_MS = 24 * 60 * 60_000;
+export const HORIZONTE_ESCRITA_TARDIA_MS = 24 * 60 * 60_000;
 const LIMITE_POR_RODADA = 20;
 
 /**
@@ -40,7 +40,12 @@ export class ProcessadorCopiasAnexo {
   /** R4-781-03: clínica suspensa também entra. A cópia não publicada é resto de uma requisição, e ninguém mais a encontra. */
   @Cron('0 */5 * * * *')
   async conferirPendentes(): Promise<void> {
-    await executarPorTenantAtivo(this.fonteDados, this.logger, 'Copias de anexos', (tenantId) => this.processarTenant(tenantId), { timeoutMs: 60_000, incluirInativos: true });
+    try {
+      await executarPorTenantAtivo(this.fonteDados, this.logger, 'Copias de anexos', (tenantId) => this.processarTenant(tenantId),
+        { timeoutMs: 60_000, incluirInativos: true, logSemIdentificacao: true });
+    } catch (erro) {
+      this.logger.error(`Copias de anexos: rodada interrompida (${descreverErroSemConteudo(erro)}).`);
+    }
   }
 
   async processarTenant(tenantId: string, agora = new Date()): Promise<void> {

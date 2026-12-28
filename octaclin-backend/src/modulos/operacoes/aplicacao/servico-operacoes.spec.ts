@@ -547,11 +547,13 @@ describe('ServicoOperacoes', () => {
     const { servico, gerenciador } = criarServico();
     const original = gerenciador.query.getMockImplementation()!;
     gerenciador.query.mockImplementation(async (sql?: string, parametros: unknown[] = []) =>
-      sql?.includes('arquivos_midia') ? [{ total: parametros[0] === 'tenant-1' ? '3' : '0' }] : original(sql, parametros));
+      sql?.includes('arquivos_midia') ? [parametros[0] === 'tenant-1' ? { total: '3', fichas: '1' } : { total: '0', fichas: '0' }] : original(sql, parametros));
 
     const alerta = alertaPorId(await servico.listarAlertasOperacionais('tenant-1'), 'fila.anexos_ficha_eliminada.atrasado');
 
-    expect(alerta).toMatchObject({ origem: 'fila', severidade: 'atencao', metrica: 'anexos_ficha_eliminada_atrasados', valor: 3 });
+    expect(alerta).toMatchObject({ origem: 'fila', severidade: 'atencao', metrica: 'anexos_ficha_eliminada_atrasados', valor: 4 });
+    // R4-781-05: com a rotina desligada, o aviso não promete uma nova tentativa.
+    expect(alerta!.acaoSugerida).toContain('desligada neste ambiente');
   });
 
   it('deve consolidar resumo operacional por tenant', async () => {
