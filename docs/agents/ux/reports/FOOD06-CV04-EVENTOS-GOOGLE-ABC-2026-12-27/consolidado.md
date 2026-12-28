@@ -38,6 +38,10 @@
 | NUX-13 | C | A hora vinha no fuso de quem abre a tela, e podia não bater com a agenda do profissional (R4-780-05) | P1 | Hora no fuso da consulta, com o nome do fuso, na linha e na pergunta | Aplicado em 2026-12-28 |
 | NUX-14 | C | A partir do 51º, o evento só aparecia depois de encerrar os primeiros (R4-780-04) | P2 | "Anterior" e "Próxima", como na lista de pedidos LGPD | Aplicado em 2026-12-28 |
 | NUX-15 | C | Item que mudou de motivo com a pergunta aberta (R4-780-03) | P2 | Recusa, explica e mostra o motivo novo | Aplicado em 2026-12-28 |
+| NUX-16 | C | Cada motivo pedia uma busca diferente, e "na época" deixava de fora uma tentativa posterior em outra agenda (R4-780-01) | P1 | A mesma frase em todos: todas as agendas, de qualquer época e de qualquer conta | Aplicado em 2026-12-28 |
+| NUX-17 | C | O texto da falha culpava o Google, e o da conta desconhecida dava a criação como certa (R4-780-02) | P2 | "Ficou sem confirmação"; "não conseguiu confirmar se chegou a ser criado" | Aplicado em 2026-12-28 |
+| NUX-18 | C | Encerrar itens podia pular outros na página seguinte, ou mostrar "nenhum evento" com pendências (R4-780-04) | P1 | A página segue do último item visto e volta ao começo quando o resto saiu | Aplicado em 2026-12-28 |
+| PUX-03 | C | Dava para confirmar quando o evento ainda podia aparecer no Google (R4-780-06) | P1 | Mostra a partir de que hora conferir, e o botão só aparece depois | Aplicado em 2026-12-28 |
 | NUX-10 | C | Nessa clínica, são muitas confirmações, uma por consulta | P2 | Confirmar de uma vez as consultas sem conexão ou sem conta conhecida | BACKLOG |
 | NUX-06 | A | O profissional não fica sabendo pelo sistema | P2 | Aviso no sino do profissional, sem nome do paciente | BACKLOG |
 | NUX-07 | A | Falha do Google que já passou só volta à fila com reconexão | P3 | Botão "Tentar de novo" | BACKLOG |

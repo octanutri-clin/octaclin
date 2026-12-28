@@ -3,12 +3,14 @@ import { ErroPermissaoAusente, ErroSessaoAusente, exigirPermissaoBff, requisitar
 
 const PRIVADOS = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
 
+const POSICAO = /^[0-9a-f-]{36}_-?\d{1,16}_[0-9a-f-]{36}$/;
+
 export async function GET(request: Request) {
   try {
     await exigirPermissaoBff('operacoes.auditoria.ler');
-    const pagina = new URL(request.url).searchParams.get('pagina') ?? '1';
-    if (!/^[1-9]\d{0,5}$/.test(pagina)) return NextResponse.json({ mensagem: 'Página inválida.' }, { status: 400, headers: PRIVADOS });
-    const resposta = await requisitarBackendAutenticado(`/operacoes/lgpd/eventos-google?pagina=${pagina}`);
+    const depoisDe = new URL(request.url).searchParams.get('depoisDe');
+    if (depoisDe !== null && !POSICAO.test(depoisDe)) return NextResponse.json({ mensagem: 'Posição da lista inválida.' }, { status: 400, headers: PRIVADOS });
+    const resposta = await requisitarBackendAutenticado(`/operacoes/lgpd/eventos-google${depoisDe ? `?depoisDe=${depoisDe}` : ''}`);
     return new NextResponse(await resposta.text(), { status: resposta.status, headers: { ...PRIVADOS, 'Content-Type': 'application/json' } });
   } catch (erro) {
     if (erro instanceof ErroSessaoAusente) return NextResponse.json({ mensagem: erro.message }, { status: 401, headers: PRIVADOS });

@@ -608,18 +608,22 @@ export interface EventoGoogleBloqueado {
   /** Fuso da consulta: a hora mostrada é a da agenda do profissional, não a de quem abriu a tela. */
   fuso: string;
   bloqueadoEm: string;
+  /** Um envio ficou sem resposta: só vale a busca feita depois desta hora. */
+  conferirDepoisDe: string | null;
+  podeEncerrar: boolean;
 }
 
 export interface EventosGoogleBloqueados {
   aguardando: number;
   total: number;
-  pagina: number;
-  totalPaginas: number;
+  /** Posição de onde a página partiu; nula no começo, inclusive quando o backend precisou voltar a ele. */
+  depoisDe: string | null;
+  proxima: string | null;
   itens: EventoGoogleBloqueado[];
 }
 
-export async function carregarEventosGoogleBloqueados(pagina: number, opcoes?: { signal?: AbortSignal }): Promise<EventosGoogleBloqueados> {
-  return requisitar<EventosGoogleBloqueados>(`/api/operacoes/lgpd/eventos-google?pagina=${pagina}`, { signal: opcoes?.signal, cache: 'no-store' });
+export async function carregarEventosGoogleBloqueados(depoisDe?: string, opcoes?: { signal?: AbortSignal }): Promise<EventosGoogleBloqueados> {
+  return requisitar<EventosGoogleBloqueados>(`/api/operacoes/lgpd/eventos-google${depoisDe ? `?depoisDe=${encodeURIComponent(depoisDe)}` : ''}`, { signal: opcoes?.signal, cache: 'no-store' });
 }
 
 export async function encerrarEventoGoogleBloqueado({ id, versao }: Pick<EventoGoogleBloqueado, 'id' | 'versao'>): Promise<{ encerrado: boolean }> {

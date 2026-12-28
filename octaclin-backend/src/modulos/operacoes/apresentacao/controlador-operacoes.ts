@@ -421,8 +421,8 @@ export class ControladorOperacoes {
   /** Eventos do Google de fichas eliminadas que a rotina nao conseguiu apagar (CV-04 fatia 3c). */
   @Get('lgpd/eventos-google')
   @Header('Cache-Control', 'private, no-store')
-  listarEventosGoogleEliminados(@UsuarioAtual() usuario: UsuarioAutenticado, @Query('pagina') pagina?: string) {
-    return this.remocoesGoogle.listar(usuario.tenantId, Number(pagina ?? 1));
+  listarEventosGoogleEliminados(@UsuarioAtual() usuario: UsuarioAutenticado, @Query('depoisDe') depoisDe?: string) {
+    return this.remocoesGoogle.listar(usuario.tenantId, depoisDe);
   }
 
   /** A trilha e gravada na mesma transacao: sem ela, a pendencia continua. */

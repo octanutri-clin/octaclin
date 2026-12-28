@@ -48,11 +48,11 @@ describe('ControladorOperacoes', () => {
     const usuario = { tenantId: 'tenant-1', usuarioId: 'admin-1', papel: 'SuperAdmin' as const, emailHash: 'hash', permissoes: [] };
     await expect(controlador.listarEventosGoogleEliminados(usuario)).resolves.toEqual({ aguardando: 0, total: 0, itens: [] });
     await expect(controlador.encerrarEventoGoogleEliminado(usuario, 'tarefa-1', { versao: '7' })).resolves.toEqual({ encerrado: true });
-    await controlador.listarEventosGoogleEliminados(usuario, '3');
-    expect(remocoes.listar.mock.calls).toEqual([['tenant-1', 1], ['tenant-1', 3]]);
+    await controlador.listarEventosGoogleEliminados(usuario, 'posicao');
+    expect(remocoes.listar.mock.calls).toEqual([['tenant-1', undefined], ['tenant-1', 'posicao']]);
     expect(remocoes.encerrar).toHaveBeenCalledWith('tenant-1', 'tarefa-1', '7', 'admin-1');
-    for (const versao of [undefined, '', '1.5', 'x'.repeat(5), 7]) expect(await validate(plainToInstance(EncerrarEventoGoogleDto, { versao }))).toHaveLength(1);
-    expect(await validate(plainToInstance(EncerrarEventoGoogleDto, { versao: '1798458698121000' }))).toEqual([]);
+    for (const versao of [undefined, '', '1798458698121000', 'x'.repeat(36), 7]) expect(await validate(plainToInstance(EncerrarEventoGoogleDto, { versao }))).toHaveLength(1);
+    expect(await validate(plainToInstance(EncerrarEventoGoogleDto, { versao: '11111111-1111-4111-8111-111111111111' }))).toEqual([]);
     const { listarEventosGoogleEliminados: listar, encerrarEventoGoogleEliminado: encerrar } = ControladorOperacoes.prototype;
     expect(Reflect.getMetadata(CHAVE_PERMISSOES, encerrar)).toEqual(['operacoes.outbox.reprocessar']);
     for (const rota of [listar, encerrar]) expect(Reflect.getMetadata('__headers__', rota)).toEqual([{ name: 'Cache-Control', value: 'private, no-store' }]);

@@ -44,19 +44,22 @@ export function rotuloOrigemFalha(origem: FalhaComunicacaoOperacional['origem'])
   return mapa[origem];
 }
 
+/** Uma tentativa posterior pode ter usado outra agenda: a data da consulta não limita a busca (R4-780-01). */
+export const ONDE_PROCURAR_EVENTO_GOOGLE = 'em todas as agendas do Google que o OctaClin possa ter usado, de qualquer época e de qualquer conta';
+
 /** O que aconteceu e o que fazer com o evento que o OctaClin não conseguiu apagar no Google. */
 export function orientacaoEventoGoogle(motivo: MotivoEventoGoogleBloqueado) {
   const mapa: Record<MotivoEventoGoogleBloqueado, string> = {
     sem_conexao:
-      'Não há Google Agenda conectado para esta consulta, e o OctaClin não consegue saber se um evento foi criado antes. Se a clínica nunca usou o Google Agenda, não há o que apagar. Se já usou, procure o evento em todas as agendas daquela época e apague.',
+      `Não há Google Agenda conectado para esta consulta, e o OctaClin não sabe se um evento chegou a ser criado. Se a clínica nunca usou o Google Agenda com o OctaClin, não há o que apagar. Se já usou, procure o evento ${ONDE_PROCURAR_EVENTO_GOOGLE}, e apague onde achar.`,
     google_desconectado:
-      'O Google Agenda do profissional está desconectado. Peça para ele reconectar na tela Agenda: o OctaClin tenta apagar de novo. Ou ele mesmo procura o evento nas agendas que já usou e apaga.',
+      `O Google Agenda do profissional está desconectado. Peça para ele reconectar na tela Agenda: o OctaClin tenta apagar de novo. Ou ele mesmo procura o evento ${ONDE_PROCURAR_EVENTO_GOOGLE}, e apaga onde achar.`,
     conexao_trocada:
-      'O OctaClin usou outra agenda do Google nas tentativas de criar este evento, e só alcança a que está conectada hoje. Peça para o profissional procurar o evento em todas as agendas que já usou, mesmo em outras contas, e apagar onde achar. Se ele reconectar a anterior, o OctaClin tenta de novo.',
+      `O OctaClin usou outra agenda do Google nas tentativas de criar este evento, e só alcança a que está conectada hoje. Peça para o profissional procurar o evento ${ONDE_PROCURAR_EVENTO_GOOGLE}, e apagar onde achar. Se ele reconectar a anterior, o OctaClin tenta de novo.`,
     conta_desconhecida:
-      'O OctaClin apagou o que achou na agenda conectada hoje, mas não sabe em qual agenda o evento foi criado. Uma conta do Google pode ter várias agendas. Peça para o profissional procurar em todas as que já usou, mesmo em outras contas, e apagar onde achar. Se não der para conferir todas, deixe o evento nesta lista.',
+      `O OctaClin não conseguiu confirmar se este evento chegou a ser criado, nem em qual agenda ele pode estar. Peça para o profissional procurar ${ONDE_PROCURAR_EVENTO_GOOGLE}, e apagar onde achar. Se não der para conferir todas, deixe o evento nesta lista.`,
     falha_google_calendar:
-      'O Google recusou o pedido ou não respondeu em várias tentativas. Peça para o profissional procurar o evento em todas as agendas que já usou com o OctaClin e apagar onde achar.',
+      `A remoção deste evento ficou sem confirmação, mesmo depois de várias tentativas. Peça para o profissional procurar o evento ${ONDE_PROCURAR_EVENTO_GOOGLE}, e apagar onde achar.`,
     ficha_nao_eliminada: 'A ficha desta consulta não consta como eliminada. Não apague nada no Google e fale com o suporte.'
   };
   return mapa[motivo] ?? mapa.falha_google_calendar;

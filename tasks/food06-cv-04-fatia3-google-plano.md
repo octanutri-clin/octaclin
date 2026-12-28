@@ -174,13 +174,19 @@ O risco é uma versão que não registra destinos escrever no Google. O banco mo
 
 Em Operações > LGPD, a parte "Eventos do Google de fichas eliminadas":
 
-- Mostra só as tarefas bloqueadas, 50 por página, e quantas ainda estão na fila (R4-780-04).
+- Mostra só as tarefas bloqueadas, 50 por página, e quantas ainda estão na fila. A página seguinte começa depois do último item
+  visto, e não de uma contagem: encerrar um item não faz outro ser pulado. Total e itens saem da mesma visão do banco. Se o resto da
+  lista já saiu, volta ao começo; "nenhum evento" só aparece com o total em zero (R4-780-04).
 - Cada linha tem a data da consulta no fuso dela, com o nome do fuso (R4-780-05), a agenda do profissional e o que fazer. Nada do paciente, da consulta ou do evento.
-- O texto fala das agendas usadas nas tentativas, sem afirmar que o evento foi criado, e pede para conferir todas: uma conta do
-  Google pode ter várias agendas. Na dúvida, o item fica (R4-780-01 e 02).
-- "Já conferi no Google" pergunta antes e leva a versão do bloqueio que a pessoa leu. Se a rotina tentou de novo nesse meio-tempo,
+- Em todo motivo, a condição para confirmar é a mesma: procurar em todas as agendas que o OctaClin possa ter usado, de qualquer
+  época e de qualquer conta, porque uma nova tentativa pode ter ido para outra agenda depois da consulta. Só quem nunca usou o
+  Google Agenda com o OctaClin pode confirmar sem procurar. O texto não afirma que o evento foi criado nem que a falha é do Google.
+  Na dúvida, o item fica (R4-780-01 e 02).
+- "Já conferi no Google" pergunta antes e leva o identificador do bloqueio que a pessoa leu (`bloqueio`, novo a cada bloqueio). Se a rotina tentou de novo nesse meio-tempo,
   a confirmação é recusada (409) e a lista mostra o motivo atual (R4-780-03). Confirmado, limpa o vínculo, tira a tarefa e grava quem confirmou, tudo na mesma
   transação. Usa a permissão `operacoes.outbox.reprocessar`.
+- **Envio sem resposta (R4-780-06):** o evento ainda pode aparecer. Até 24 horas depois da tarefa, a mesma espera da rotina, a linha
+  mostra a hora e não tem o botão, e o servidor recusa (409). Depois, a pergunta diz que só vale a busca feita após aquela hora.
 - Recusa tarefa de outra clínica (404), tarefa que voltou para a fila e ficha que não está em `DELETED` (409).
 
 **Limites:** a data é a da consulta no OctaClin; se ela foi remarcada e o Google não acompanhou, o evento está em outro horário. O

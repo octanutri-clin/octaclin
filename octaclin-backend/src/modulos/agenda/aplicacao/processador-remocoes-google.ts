@@ -18,7 +18,7 @@ const TAREFAS_POR_RODADA = 100;
 /** Uma criação enviada pouco antes da eliminação ainda pode estar chegando ao Google (mesma janela da R4-709-54). */
 const ESPERA_INICIAL_MINUTOS = 10;
 /** R4-779-06: com um envio que nunca teve resposta, "não achei" só vale depois disto. Até lá, a tarefa tenta de novo. */
-const ESPERA_ENVIO_SEM_RESPOSTA_HORAS = 24;
+export const ESPERA_ENVIO_SEM_RESPOSTA_HORAS = 24;
 /** Quem reservou e caiu devolve a tarefa depois disto. */
 const RESERVA_MINUTOS = 30;
 /** Espera depois da 1ª, 2ª... falha. A falha seguinte à última bloqueia a tarefa. */
@@ -222,6 +222,6 @@ function agendaCompartilhada(): boolean {
 }
 
 /** Algum envio, não só o último (R4-779-06), pode ter saído sem o resultado gravado: a criação ainda pode chegar. */
-function envioSemResposta(consulta: AgendaConsultaOrm): boolean {
+export function envioSemResposta(consulta: AgendaConsultaOrm): boolean {
   return consulta.googleEscritaSeq !== consulta.googleResumoSeq || !consulta.googleEscritasRespondidas || envioGoogleIncerto(consulta);
 }

@@ -1,8 +1,11 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { In } from 'typeorm';
 import { registrarAuditoriaNaTransacao } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
+import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { limparGoogleDaFichaEliminada } from './escrita-google';
+import { envioSemResposta, ESPERA_ENVIO_SEM_RESPOSTA_HORAS } from './processador-remocoes-google';
 
 const LIMITE = 50;
 
@@ -18,19 +21,39 @@ export interface EventoGoogleBloqueado {
   /** Fuso da consulta, para mostrar a hora que está na agenda do profissional (R4-780-05). */
   fuso: string;
   bloqueadoEm: string;
+  /**
+   * Um envio ao Google ficou sem resposta: o evento ainda podia aparecer até esta hora, e só a busca feita depois dela serve.
+   * É a mesma espera da rotina (R4-780-06). Nulo: não há envio sem resposta.
+   */
+  conferirDepoisDe: string | null;
+  /** Falso: ainda não dá para confirmar à mão. */
+  podeEncerrar: boolean;
 }
 
 export interface EventosGoogleBloqueados {
   /** Ainda na fila: o OctaClin apaga sozinho. */
   aguardando: number;
   total: number;
-  pagina: number;
-  totalPaginas: number;
+  /** A posição de onde esta página partiu. Nula: do começo. */
+  depoisDe: string | null;
+  /** Mandar em `depoisDe` para ver os seguintes. Nula: não há mais. */
+  proxima: string | null;
+  /** Vazia só quando `total` é zero. */
   itens: EventoGoogleBloqueado[];
 }
 
-/** Muda a cada reserva e a cada bloqueio. Em microssegundos: o ISO do JavaScript perderia o fim. */
-const VERSAO = "(extract(epoch from atualizado_em) * 1000000)::bigint::text";
+/**
+ * Posição na lista: profissional, início da consulta (µs) e tarefa. É o valor do último item visto, e não quantos vieram antes:
+ * quando alguém encerra um item já visto, os seguintes não mudam de lugar (R4-780-04).
+ */
+const PROFISSIONAL = `coalesce(c.profissional_id, 'ffffffff-ffff-ffff-ffff-ffffffffffff')`;
+const POSICAO = /^([0-9a-f-]{36})_(-?\d{1,16})_([0-9a-f-]{36})$/;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+interface LinhaBloqueada {
+  id: string; consultaId: string; bloqueio: string | null; fuso: string; ultimo_erro: string | null; atualizado_em: Date;
+  inicio_em: Date; fim_em: Date; nome: Buffer | null; posicao: string; liberada_em: Date; liberada: boolean;
+}
 
 /** CV-04 fatia 3c: o que a rotina de remoção não conseguiu apagar no Google, para uma pessoa conferir. */
 @Injectable()
@@ -40,35 +63,56 @@ export class ServicoRemocoesGoogleBloqueadas {
     private readonly criptografia: CriptografiaDadosSensiveis
   ) {}
 
-  async listar(tenantId: string, paginaPedida = 1): Promise<EventosGoogleBloqueados> {
+  /** Total e página saem da mesma visão do banco. Se tudo depois da posição já saiu, volta ao começo. */
+  async listar(tenantId: string, depoisDe?: string): Promise<EventosGoogleBloqueados> {
+    const posicao = depoisDe ? POSICAO.exec(depoisDe) : null;
+    if (depoisDe && !(posicao && UUID.test(posicao[1]) && UUID.test(posicao[3]))) throw new BadRequestException('Posição da lista inválida.');
     return this.executorTenant.executar(tenantId, async (g) => {
       const [totais] = await g.query<Array<{ aguardando: number; total: number }>>(
         `select count(*) filter (where estado = 'pendente')::int as aguardando, count(*) filter (where estado = 'bloqueada')::int as total
           from agenda_remocoes_google where tenant_id = $1`, [tenantId]);
-      const totalPaginas = Math.max(1, Math.ceil(totais.total / LIMITE));
-      // A última linha de uma página pode ter saído: mostra a última que existe.
-      const pagina = Math.min(Number.isSafeInteger(paginaPedida) && paginaPedida > 0 ? paginaPedida : 1, totalPaginas);
-      const linhas = await g.query<Array<{ id: string; versao: string; fuso: string; ultimo_erro: string | null; atualizado_em: Date; inicio_em: Date; fim_em: Date; nome: Buffer | null }>>(
-        `select t.id, ${VERSAO.replace('atualizado_em', 't.atualizado_em')} as versao, c.timezone as fuso, t.ultimo_erro, t.atualizado_em, c.inicio_em, c.fim_em, p.nome_criptografado as nome
+      const buscar = (desde: string[] | null) => g.query<LinhaBloqueada[]>(
+        `select t.id, t.consulta_id as "consultaId", t.bloqueio, c.timezone as fuso, t.ultimo_erro, t.atualizado_em, c.inicio_em, c.fim_em, p.nome_criptografado as nome,
+            ${PROFISSIONAL} || '_' || (extract(epoch from c.inicio_em) * 1000000)::bigint || '_' || t.id as posicao,
+            t.criado_em + $2 * interval '1 hour' as liberada_em, t.criado_em + $2 * interval '1 hour' <= clock_timestamp() as liberada
           from agenda_remocoes_google t
           join agenda_consultas c on c.tenant_id = t.tenant_id and c.id = t.consulta_id
           left join profissionais p on p.tenant_id = c.tenant_id and p.id = c.profissional_id
           where t.tenant_id = $1 and t.estado = 'bloqueada'
-          order by p.id, c.inicio_em, t.id limit $2 offset $3`, [tenantId, LIMITE, (pagina - 1) * LIMITE]);
+            and ($3::uuid is null or (${PROFISSIONAL}, c.inicio_em, t.id) > ($3::uuid, timestamptz 'epoch' + $4::bigint * interval '1 microsecond', $5::uuid))
+          order by ${PROFISSIONAL}, c.inicio_em, t.id limit ${LIMITE + 1}`, [tenantId, ESPERA_ENVIO_SEM_RESPOSTA_HORAS, ...(desde ?? [null, null, null])]);
+      let desde = posicao ? posicao.slice(1) : null;
+      let linhas = await buscar(desde);
+      if (desde && !linhas.length) linhas = await buscar(desde = null);
+      const temMais = linhas.length > LIMITE;
+      linhas = linhas.slice(0, LIMITE);
+      const consultas = new Map((await g.getRepository(AgendaConsultaOrm).find({
+        select: {
+          id: true, googleEscritaSeq: true, googleResumoSeq: true, googleEscritasRespondidas: true, googleResumo: true, googleCalendarId: true, googleEventId: true,
+          notificacoes: true, payload: true
+        },
+        where: { tenantId, id: In(linhas.map((linha) => linha.consultaId)) }
+      })).map((consulta) => [consulta.id, consulta]));
       return {
-        ...totais, pagina, totalPaginas,
-        itens: linhas.map((linha) => ({
-          id: linha.id,
-          versao: linha.versao,
-          motivo: linha.ultimo_erro ?? 'falha_google_calendar',
-          profissional: this.lerNome(linha.nome),
-          consultaInicioEm: linha.inicio_em.toISOString(),
-          consultaFimEm: linha.fim_em.toISOString(),
-          fuso: linha.fuso,
-          bloqueadoEm: linha.atualizado_em.toISOString()
-        }))
+        ...totais, depoisDe: desde && depoisDe ? depoisDe : null, proxima: temMais ? linhas[LIMITE - 1].posicao : null,
+        itens: linhas.map((linha) => {
+          const semResposta = envioSemResposta(consultas.get(linha.consultaId)!);
+          const motivo = linha.ultimo_erro ?? 'falha_google_calendar';
+          return {
+            id: linha.id,
+            versao: linha.bloqueio ?? '',
+            motivo,
+            profissional: this.lerNome(linha.nome),
+            consultaInicioEm: linha.inicio_em.toISOString(),
+            consultaFimEm: linha.fim_em.toISOString(),
+            fuso: linha.fuso,
+            bloqueadoEm: linha.atualizado_em.toISOString(),
+            conferirDepoisDe: semResposta ? linha.liberada_em.toISOString() : null,
+            podeEncerrar: Boolean(linha.bloqueio) && motivo !== 'ficha_nao_eliminada' && (!semResposta || linha.liberada)
+          };
+        })
       };
-    });
+    }, 'REPEATABLE READ');
   }
 
   /**
@@ -83,12 +127,17 @@ export class ServicoRemocoesGoogleBloqueadas {
           join pacientes p on p.tenant_id = c.tenant_id and p.id = c.paciente_id
           where c.tenant_id = $1 and c.id = (select consulta_id from agenda_remocoes_google where tenant_id = $1 and id = $2)
           for no key update of c`, [tenantId, tarefaId]);
-      const [tarefa] = consulta ? await g.query<Array<{ estado: string; versao: string; ultimo_erro: string | null }>>(
-        `select estado, ${VERSAO} as versao, ultimo_erro from agenda_remocoes_google where tenant_id = $1 and id = $2 for update`, [tenantId, tarefaId]) : [];
+      const [tarefa] = consulta ? await g.query<Array<{ estado: string; bloqueio: string | null; ultimo_erro: string | null; liberada: boolean }>>(
+        `select estado, bloqueio, ultimo_erro, criado_em + $3 * interval '1 hour' <= clock_timestamp() as liberada
+          from agenda_remocoes_google where tenant_id = $1 and id = $2 for update`, [tenantId, tarefaId, ESPERA_ENVIO_SEM_RESPOSTA_HORAS]) : [];
       if (!tarefa) throw new NotFoundException('Este evento já saiu da lista.');
       if (tarefa.estado !== 'bloqueada') throw new ConflictException('O OctaClin voltou a tentar apagar este evento. Atualize a lista.');
-      if (tarefa.versao !== versao) throw new ConflictException('O OctaClin tentou de novo depois que você abriu a lista. Leia o item outra vez antes de confirmar.');
+      if (tarefa.bloqueio !== versao.toLowerCase()) throw new ConflictException('O OctaClin tentou de novo depois que você abriu a lista. Leia o item outra vez antes de confirmar.');
       if (consulta.situacao !== 'DELETED') throw new ConflictException('A ficha desta consulta não está eliminada. Fale com o suporte.');
+      // R4-780-06: antes disso, "não achei" não prova nada; é a mesma regra da rotina.
+      if (!tarefa.liberada && envioSemResposta(await g.getRepository(AgendaConsultaOrm).findOneByOrFail({ tenantId, id: consulta.id }))) {
+        throw new ConflictException('Um envio ao Google ficou sem resposta, e o evento ainda pode aparecer. Confira de novo depois do horário que está na lista.');
+      }
       await limparGoogleDaFichaEliminada(g, tenantId, consulta.id);
       await g.query('delete from agenda_remocoes_google where tenant_id = $1 and id = $2', [tenantId, tarefaId]);
       await registrarAuditoriaNaTransacao(g, {

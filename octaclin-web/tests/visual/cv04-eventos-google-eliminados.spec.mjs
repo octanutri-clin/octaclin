@@ -5,8 +5,8 @@ const webUrl = process.env.E2E_WEB_URL ?? 'http://localhost:3000';
 const permissoes = ['console.acessar', 'operacoes.auditoria.ler', 'operacoes.outbox.reprocessar'];
 const json = (corpo, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(corpo) });
 const evento = (n, motivo, extra = {}) => ({
-  id: `0000000${n}-0000-4000-8000-000000000000`, versao: `179845869812100${n}`, motivo, fuso: 'America/Manaus', profissional: 'Dra. Sintética',
-  consultaInicioEm: `2026-07-0${n}T15:00:00.000Z`, consultaFimEm: `2026-07-0${n}T16:00:00.000Z`, bloqueadoEm: '2026-12-20T15:00:00.000Z', ...extra
+  id: `0000000${n}-0000-4000-8000-000000000000`, versao: `0000000${n}-0000-4000-8000-00000000000a`, motivo, fuso: 'America/Manaus', profissional: 'Dra. Sintética',
+  consultaInicioEm: `2026-07-0${n}T15:00:00.000Z`, consultaFimEm: `2026-07-0${n}T16:00:00.000Z`, bloqueadoEm: '2026-12-20T15:00:00.000Z', conferirDepoisDe: null, podeEncerrar: motivo !== 'ficha_nao_eliminada', ...extra
 });
 
 async function abrir(page, responder) {
@@ -18,14 +18,15 @@ async function abrir(page, responder) {
   await page.route('**/api/**', (r) => r.fulfill(json({ mensagem: 'Fora deste teste.' }, 503)));
   await page.route('**/api/auth/session', (r) => r.fulfill(json({ autenticado: true, papel: 'SuperAdmin', apiUrl: 'http://backend.test', tenantSlug: 'clinica-sintetica', email: 'admin@example.com', expiraEm: '2030-01-01T00:00:00.000Z', permissoes, destinoInicial: '/operacoes' })));
   await page.route('**/api/notificacoes**', (r) => r.fulfill(json({ naoLidas: 0, itens: [] })));
-  await page.route('**/api/operacoes/lgpd/eventos-google?*', (r) => r.fulfill(responder(Number(new URL(r.request().url()).searchParams.get('pagina')))));
+  await page.route(/\/api\/operacoes\/lgpd\/eventos-google(\?|$)/, (r) => r.fulfill(responder(new URL(r.request().url()).searchParams.get('depoisDe'))));
   await page.goto('/operacoes');
   await page.getByRole('tab', { name: 'LGPD' }).click();
   return page.getByRole('region', { name: 'Eventos do Google de fichas eliminadas' });
 }
 const dialogo = (page) => page.getByRole('dialog', { name: 'O evento não está mais no Google?' });
 
-const lista = (itens, extra = {}) => json({ aguardando: 0, total: itens.length, pagina: 1, totalPaginas: 1, itens, ...extra });
+const lista = (itens, extra = {}) => json({ aguardando: 0, total: itens.length, depoisDe: null, proxima: null, itens, ...extra });
+const ONDE = 'em todas as agendas do Google que o OctaClin possa ter usado, de qualquer época e de qualquer conta';
 
 test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
   test('mostra a data, a agenda e o que fazer; só confirma depois de perguntar', async ({ page }) => {
@@ -46,16 +47,21 @@ test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
     // R4-780-05: o fuso da consulta, com nome, e não o do navegador (15:00 UTC é 11:00 em Manaus).
     await expect(secao.getByRole('listitem').nth(0)).toContainText(/Consulta de 01\/07\/2026, 11:00 \(Horário .*Amazonas\)/);
     await expect(secao.getByRole('listitem').nth(1)).toContainText('nas tentativas de criar este evento');
-    await expect(secao.getByRole('listitem').nth(1)).toContainText('todas as agendas que já usou, mesmo em outras contas');
+    await expect(secao.getByRole('listitem').nth(1)).toContainText(ONDE);
+    // R4-780-01: nenhum motivo limita a busca à época da consulta nem a uma conta.
+    for (const n of [0, 1, 3, 4]) await expect(secao.getByRole('listitem').nth(n)).toContainText(ONDE);
+    await expect(secao).not.toContainText(/daquela época|da época|usadas? na época/);
     // Ficha que não está eliminada: nunca oferece encerrar.
     await expect(secao.getByRole('listitem').nth(2)).toContainText('fale com o suporte');
     await expect(secao.getByRole('listitem').nth(2).getByRole('button')).toHaveCount(0);
 
-    await expect(secao.getByRole('listitem').nth(3)).toContainText('nunca usou o Google Agenda, não há o que apagar');
-    await expect(secao.getByRole('listitem').nth(4)).toContainText('Uma conta do Google pode ter várias agendas');
+    await expect(secao.getByRole('listitem').nth(3)).toContainText('nunca usou o Google Agenda com o OctaClin, não há o que apagar');
+    await expect(secao.getByRole('listitem').nth(4)).toContainText('não conseguiu confirmar se este evento chegou a ser criado, nem em qual agenda ele pode estar');
     await expect(secao.getByRole('listitem').nth(4)).toContainText('Se não der para conferir todas, deixe o evento nesta lista');
 
     await secao.getByRole('button', { name: /Já conferi no Google: consulta de 01\/07\/2026/ }).click();
+    await expect(dialogo(page)).toContainText(`alguém procurou ${ONDE}`);
+    await expect(dialogo(page)).not.toContainText('nunca usou');
     await expect(dialogo(page)).toContainText('agenda de Dra. Sintética');
     await expect(dialogo(page)).toContainText(/01\/07\/2026, 11:00 \(Horário .*Amazonas\)/);
     await expect(dialogo(page)).toContainText('o nome do paciente pode continuar visível no Google');
@@ -74,13 +80,13 @@ test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
     expect(confirmados).toEqual([[evento(1).id, { versao: evento(1).versao }]]);
 
     await secao.getByRole('button', { name: /consulta de 04\/07\/2026/ }).click();
-    await expect(dialogo(page)).toContainText('nunca usou o Google Agenda, ou se alguém procurou em todas as agendas usadas na época');
+    await expect(dialogo(page)).toContainText(`a clínica nunca usou o Google Agenda com o OctaClin, ou se alguém procurou ${ONDE}`);
     await dialogo(page).getByRole('button', { name: 'Cancelar' }).click();
     await secao.getByRole('button', { name: /consulta de 02\/07\/2026/ }).click();
-    await expect(dialogo(page)).toContainText('procurou em todas as agendas do Google já usadas com o OctaClin');
+    await expect(dialogo(page)).toContainText(`alguém procurou ${ONDE}`);
     await dialogo(page).getByRole('button', { name: 'Cancelar' }).click();
     await secao.getByRole('button', { name: /consulta de 05\/07\/2026/ }).click();
-    await expect(dialogo(page)).toContainText('procurou em todas as agendas do Google já usadas com o OctaClin');
+    await expect(dialogo(page)).toContainText(`alguém procurou ${ONDE}`);
     await dialogo(page).getByRole('button', { name: 'Cancelar' }).click();
   });
 
@@ -114,7 +120,7 @@ test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
     let itens = [evento(1, 'google_desconectado')];
     const secao = await abrir(page, () => lista(itens));
     await page.route('**/api/operacoes/lgpd/eventos-google/*/encerrar', (r) => {
-      itens = [evento(1, 'conexao_trocada', { versao: '1798458698129999' })];
+      itens = [evento(1, 'conexao_trocada', { versao: '00000001-0000-4000-8000-00000000000b' })];
       return r.fulfill(json({ message: 'O OctaClin tentou de novo depois que você abriu a lista. Leia o item outra vez antes de confirmar.' }, 409));
     });
     await secao.getByRole('button', { name: /Já conferi/ }).click();
@@ -125,29 +131,62 @@ test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
   });
 
   test('R4-780-04: os itens que não dá para encerrar não escondem os próximos', async ({ page }) => {
-    const paginas = [[evento(1, 'ficha_nao_eliminada')], [evento(2, 'google_desconectado')]];
     const pedidas = [];
-    const secao = await abrir(page, (pagina) => { pedidas.push(pagina); return lista(paginas[pagina - 1], { total: 51, pagina, totalPaginas: 2 }); });
+    const secao = await abrir(page, (depoisDe) => {
+      pedidas.push(depoisDe);
+      return depoisDe ? lista([evento(2, 'google_desconectado')], { total: 51, depoisDe }) : lista([evento(1, 'ficha_nao_eliminada')], { total: 51, proxima: 'posicao-1' });
+    });
     const paginacao = secao.getByRole('navigation', { name: 'Páginas dos eventos do Google' });
-    await expect(paginacao).toContainText('Página 1 de 2 | 51 eventos');
+    await expect(paginacao).toContainText('Página 1 | 51 eventos no total');
     await expect(paginacao.getByRole('button', { name: 'Anterior' })).toBeDisabled();
     await paginacao.getByRole('button', { name: 'Próxima' }).click();
     await expect(secao.getByRole('listitem')).toContainText('Consulta de 02/07/2026');
+    await expect(paginacao).toContainText('Página 2');
     await expect(paginacao.getByRole('button', { name: 'Próxima' })).toBeDisabled();
     // Depois de encerrar, continua na mesma página.
     await page.route('**/api/operacoes/lgpd/eventos-google/*/encerrar', (r) => r.fulfill(json({ encerrado: true })));
     await secao.getByRole('button', { name: /Já conferi/ }).click();
     await dialogo(page).getByRole('button', { name: 'Confirmo, não existe mais' }).click();
     await expect(secao.getByRole('status')).toContainText('retirado da lista');
-    expect(pedidas.at(-1)).toBe(2);
+    expect(pedidas.at(-1)).toBe('posicao-1');
     await paginacao.getByRole('button', { name: 'Anterior' }).click();
     await expect(secao.getByRole('listitem')).toContainText('Consulta de 01/07/2026');
+    expect(pedidas.at(-1)).toBe(null);
+  });
+
+  test('R4-780-04: o último da segunda página saiu: volta à primeira, sem dizer que não há eventos', async ({ page }) => {
+    let encerrado = false;
+    const secao = await abrir(page, (depoisDe) => {
+      if (encerrado) return lista([evento(1, 'google_desconectado')], { total: 50 });
+      return depoisDe ? lista([evento(2, 'google_desconectado')], { total: 51, depoisDe }) : lista([evento(1, 'google_desconectado')], { total: 51, proxima: 'posicao-1' });
+    });
+    await page.route('**/api/operacoes/lgpd/eventos-google/*/encerrar', (r) => { encerrado = true; return r.fulfill(json({ encerrado: true })); });
+    await secao.getByRole('button', { name: 'Próxima' }).click();
+    await secao.getByRole('button', { name: /consulta de 02\/07\/2026/ }).click();
+    await dialogo(page).getByRole('button', { name: 'Confirmo, não existe mais' }).click();
+    await expect(secao.getByRole('listitem')).toContainText('Consulta de 01/07/2026');
+    await expect(secao).not.toContainText('Nenhum evento');
+    await expect(secao.getByRole('navigation')).toHaveCount(0);
+  });
+
+  test('R4-780-06: envio sem resposta: mostra a hora e só deixa confirmar depois dela', async ({ page }) => {
+    const conferirDepoisDe = '2026-12-29T15:00:00.000Z';
+    let podeEncerrar = false;
+    const secao = await abrir(page, () => lista([evento(1, 'conta_desconhecida', { conferirDepoisDe, podeEncerrar })]));
+    await expect(secao.getByRole('listitem')).toContainText(/o evento ainda pode aparecer. Confira e confirme aqui só depois de 29\/12\/2026, 11:00 \(Horário .*Amazonas\)/);
+    await expect(secao.getByRole('button', { name: /Já conferi/ })).toHaveCount(0);
+    podeEncerrar = true;
+    await secao.getByRole('button', { name: 'Atualizar eventos do Google' }).click();
+    await secao.getByRole('button', { name: /Já conferi/ }).click();
+    await expect(dialogo(page)).toContainText(/só vale a busca feita depois de 29\/12\/2026, 11:00/);
   });
 
   test('lista longa: sem violação de acessibilidade, sem rolagem lateral e com o total', async ({ page }) => {
-    const itens = [1, 2, 3].map((n) => evento(n, n === 3 ? 'sem_conexao' : 'falha_google_calendar', { profissional: 'Dra. Sintética de Sobrenome Muito Comprido para Celular' }));
-    const secao = await abrir(page, () => lista(itens, { total: 51, totalPaginas: 2 }));
-    await expect(secao).toContainText('Página 1 de 2 | 51 eventos');
+    const itens = [1, 2, 3].map((n) => evento(n, n === 3 ? 'sem_conexao' : 'falha_google_calendar', {
+      profissional: 'Dra. Sintética de Sobrenome Muito Comprido para Celular', ...(n === 2 ? { conferirDepoisDe: '2026-12-29T15:00:00.000Z', podeEncerrar: false } : {})
+    }));
+    const secao = await abrir(page, () => lista(itens, { total: 51, proxima: 'posicao-1' }));
+    await expect(secao).toContainText('Página 1 | 51 eventos no total');
     const axe = await new AxeBuilder({ page }).include('section[aria-labelledby="eventos-google-titulo"]').analyze();
     expect(axe.violations).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
