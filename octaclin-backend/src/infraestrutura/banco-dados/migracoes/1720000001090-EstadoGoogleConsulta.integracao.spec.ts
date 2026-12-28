@@ -341,6 +341,6 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
   it('rollback recusa depois de qualquer uso do estado do Google', async () => {
     await expect(aplicar('down')).rejects.toThrow(/Rollback recusado/);
     expect((await owner.query(`select count(*)::int as total from information_schema.columns
-      where table_name = 'agenda_consultas' and column_name like 'google_%seq'`)).rows[0].total).toBe(2);
+      where table_name = 'agenda_consultas' and column_name in ('google_escrita_seq', 'google_resumo_seq')`)).rows[0].total).toBe(2);
   });
 });
