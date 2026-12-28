@@ -197,6 +197,13 @@ falhou (NUX-B-05, depende do backend), lista repetida na confirmação de aplica
 (NUX-B-09). Um subagente do runtime (nutricionista), só com o brief, e um revisor R4 do mesmo modelo: não independentes, sem tela nem
 pessoas. Paciente N/A. [B](reports/FOOD06-M12-3-B-2026-12-06/consolidado.md).
 
+## FOOD06 cenários — remover uma alteração e um só nome, revisões A, B e C, 2026-12-28
+
+Fecha NUX-B-02 e NUX-B-04 da M12-3b. O nome único é "cenário", porque "alternativa" já é a troca de alimento no mesmo editor. Sem P0.
+Aplicados NUX-01 (P1, exige recalcular), NUX-02 a NUX-04 e NUX-B-01. BACKLOG: desfazer a remoção com um toque e nome editável do
+cenário (NUX-A-05). Paciente N/A. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/FOOD06-CENARIOS-REMOVER-ABC-2026-12-28/consolidado.md).
+
 ## FOOD06 portal — erros do plano alimentar, revisão A, 2026-12-06
 
 Correção de segurança: listar, abrir plano e registrar troca no portal não repassam mais texto do backend. Sem P0/P1. Aplicados:

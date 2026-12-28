@@ -44,7 +44,7 @@ async function adicionar(page,gramas){
  await modal.getByLabel('Peso proposto (g)',{exact:true}).fill(String(gramas));
  await modal.getByLabel('Quantidade proposta',{exact:true}).fill(String(gramas/100).replace('.',','));
  await modal.getByRole('button',{name:'Adicionar como cenário',exact:true}).click();
- await expect(modal.getByRole('status').filter({hasText:'Cenário adicionado'})).toBeVisible();
+ await expect(modal.getByRole('status').filter({hasText:/Cenário \d adicionado/})).toBeVisible();
  await modal.getByRole('button',{name:'Cancelar',exact:true}).click();await expect(modal).toHaveCount(0);
 }
 const painel=page=>page.getByRole('region',{name:'Comparar cenários',exact:true});
@@ -78,15 +78,15 @@ test('M12-2 aplicar usa a confirmação M04 com o fingerprint da alternativa e d
  const c=await preparar(page);
  await adicionar(page,150);await adicionar(page,200);
  const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
- await p.getByRole('button',{name:'Aplicar Alternativa 2 ao rascunho',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Cenário 2 ao rascunho',exact:true}).click();
  await expect.poll(()=>c.confirmacoes.length).toBe(1);
  expect(c.confirmacoes[0]).toMatchObject({rascunhoRevisaoEsperada:1,fingerprintEsperado:'200'.padStart(64,'0'),operacao:{tipo:'definir_porcao_manual',porcaoGramas:200}});
  await expect(p).not.toContainText('100 g → 200 g');
  await expect(p).toContainText('desatualizad');
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeDisabled();
  await p.getByRole('button',{name:'Recalcular todos',exact:true}).click();
  await expect.poll(()=>c.cenarios.length).toBe(2);expect(c.cenarios[1].rascunhoRevisaoEsperada).toBe(2);
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeEnabled();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeEnabled();
  expect(c.saves).toHaveLength(0);
 });
 
@@ -94,10 +94,10 @@ test('M12-2 editar outro campo desatualiza e bloqueia aplicar até recalcular',a
  const c=await preparar(page);
  await adicionar(page,150);
  const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeEnabled();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeEnabled();
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await expect(p).toContainText('desatualizad');
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeDisabled();
  expect(c.confirmacoes).toHaveLength(0);
 });
 
@@ -109,11 +109,11 @@ test('M12-2 conflito mostra mensagem e recalcula só o cenário escolhido, sem e
  await expect(p.getByRole('alert')).toContainText('O rascunho ou um dos itens mudou');
  await expect(page.locator('body')).not.toContainText('CANARIO_PRIVADO');
  c.falharCenarios(0);
- await p.getByRole('button',{name:'Recalcular este cenário: Alternativa 2',exact:true}).click();
+ await p.getByRole('button',{name:'Recalcular este cenário: Cenário 2',exact:true}).click();
  await expect.poll(()=>c.cenarios.length).toBe(2);
  expect(c.cenarios[1].alternativas.map(a=>a.operacoes[0].porcaoGramas)).toEqual([200]);
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 2 ao rascunho',exact:true})).toBeEnabled();
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 2 ao rascunho',exact:true})).toBeEnabled();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeDisabled();
 });
 
 test('M12-2 limite de três cenários e remoção',async({page})=>{
@@ -125,7 +125,7 @@ test('M12-2 limite de três cenários e remoção',async({page})=>{
  await expect(modal).toContainText('Limite de três cenários');
  await modal.getByRole('button',{name:'Cancelar',exact:true}).click();
  const p=painel(page);
- await p.getByRole('button',{name:'Remover Alternativa 2',exact:true}).click();
+ await p.getByRole('button',{name:'Remover Cenário 2',exact:true}).click();
  await expect(p).not.toContainText('100 g → 120 g');
  await expect(p).toContainText('100 g → 130 g');
 });
@@ -137,7 +137,7 @@ test('M12-2 no celular mostra o original e uma alternativa por vez',async({page}
  const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
  const energia=p.getByRole('row',{name:/^Energia/});
  await expect(energia.getByText('+50',{exact:false})).toBeVisible();await expect(energia.getByText('+100',{exact:false})).toBeHidden();
- await p.getByLabel('Alternativa exibida',{exact:true}).selectOption({label:'Alternativa 2'});
+ await p.getByLabel('Cenário exibido',{exact:true}).selectOption({label:'Cenário 2'});
  await expect(energia.getByText('+100',{exact:false})).toBeVisible();await expect(energia.getByText('+50',{exact:false})).toBeHidden();
  const largura=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth);expect(largura).toBe(true);
 });
@@ -147,7 +147,7 @@ test('M12-2 receita entra como cenário pela conferência da inserção, sem gra
  await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),r=>{const p=r.request().postDataJSON();cenarios.push(p);return r.fulfill({status:200,json:respostaCenarios(p)});});
  const modal=await abrirReceita(page);
  await modal.getByRole('button',{name:'Adicionar como cenário',exact:true}).click();
- await expect(modal.getByRole('status').filter({hasText:'Cenário adicionado: Alternativa 1'})).toBeVisible();
+ await expect(modal.getByRole('status').filter({hasText:'Cenário 1 adicionado'})).toBeVisible();
  await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);
  const p=painel(page);
  await expect(p).toContainText('Almoço sintético: + Receita sintética M04, 1,5 porções');
@@ -173,7 +173,7 @@ test('M12-2 falha ao aplicar mantém os cenários, explica a consequência e per
  await adicionar(page,150);await adicionar(page,200);
  const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
  c.falhar(409);
- await p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true}).click();
  await expect(p.getByRole('alert')).toContainText('Os cenários continuam na lista');
  await expect(page.locator('body')).not.toContainText('CANARIO_PRIVADO');
  await expect(p).toContainText('100 g → 150 g');await expect(p).toContainText('100 g → 200 g');
@@ -184,8 +184,8 @@ test('M12-2 falha ao aplicar mantém os cenários, explica a consequência e per
  await expect(p).toContainText('100 g → 150 g');await expect(p).toContainText('100 g → 200 g');
  await expect(p).toContainText('Retome a edição nesta aba');
  await page.getByRole('button',{name:'Editar nesta aba',exact:true}).click();
- await p.getByRole('button',{name:'Recalcular este cenário: Alternativa 1',exact:true}).click();
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeEnabled();
+ await p.getByRole('button',{name:'Recalcular este cenário: Cenário 1',exact:true}).click();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeEnabled();
  expect(c.saves).toHaveLength(0);
 });
 
@@ -196,7 +196,7 @@ test('M12-2 403 no cálculo mostra falha genérica, sem eco do backend e sem per
  await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
  await expect(page.getByText('Não foi possível comparar os cenários',{exact:false}).first()).toBeVisible();
  await expect(page.locator('body')).not.toContainText('CANARIO_PRIVADO');
- await expect(page.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toHaveCount(0).catch(async()=>{await expect(page.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();});
+ await expect(page.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toHaveCount(0).catch(async()=>{await expect(page.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeDisabled();});
  expect(c.confirmacoes).toHaveLength(0);expect(c.saves).toHaveLength(0);
 });
 
@@ -217,7 +217,7 @@ async function rotaAplicar(page,c){
 async function montarComposta(page){
  const modal=await abrirReceita(page);
  await modal.getByRole('button',{name:'Adicionar como cenário',exact:true}).click();
- await expect(modal.getByRole('status').filter({hasText:'Cenário adicionado: Alternativa 1'})).toBeVisible();
+ await expect(modal.getByRole('status').filter({hasText:'Cenário 1 adicionado'})).toBeVisible();
  await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);
  // prepararReceitaPrevia recarrega a página: a refeição volta recolhida.
  const expandir=page.getByRole('button',{name:/Expandir refeição/}).first();
@@ -226,8 +226,8 @@ async function montarComposta(page){
  const dialogo=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
  await dialogo.getByLabel('Peso proposto (g)',{exact:true}).fill('150');
  await dialogo.getByLabel('Quantidade proposta',{exact:true}).fill('1,5');
- await dialogo.getByRole('button',{name:'Adicionar à Alternativa 1',exact:true}).click();
- await expect(dialogo.getByRole('status').filter({hasText:'Alteração adicionada à Alternativa 1'})).toBeVisible();
+ await dialogo.getByRole('button',{name:'Adicionar ao Cenário 1',exact:true}).click();
+ await expect(dialogo.getByRole('status').filter({hasText:'Alteração adicionada ao Cenário 1'})).toBeVisible();
  await dialogo.getByRole('button',{name:'Cancelar',exact:true}).click();await expect(dialogo).toHaveCount(0);
 }
 
@@ -238,9 +238,9 @@ test('M12-3 monta a alternativa composta pelos diálogos, compara em ordem e apl
  await montarComposta(page);
  const p=painel(page);
  await expect(p).toContainText('Combinação de 2 alterações');
- const lista=p.getByRole('list',{name:'Alterações de Alternativa 1',exact:true});
- await expect(lista.getByRole('listitem')).toHaveText(['Almoço sintético: + Receita sintética M04, 1,5 porções','Almoço sintético: Alimento sintético 100 g → 150 g']);
- await expect(p.getByRole('listitem').filter({hasText:'Alternativa 1'})).toHaveCount(1);
+ const lista=p.getByRole('list',{name:'Alterações do Cenário 1',exact:true});
+ await expect(lista.getByRole('listitem')).toContainText(['Almoço sintético: + Receita sintética M04, 1,5 porções','Almoço sintético: Alimento sintético 100 g → 150 g']);
+ await expect(p.getByRole('listitem').filter({hasText:'Cenário 1'})).toHaveCount(1);
  await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
  await expect.poll(()=>cenarios.length).toBe(1);
  expect(cenarios[0].alternativas).toHaveLength(1);
@@ -248,7 +248,7 @@ test('M12-3 monta a alternativa composta pelos diálogos, compara em ordem e apl
  await expect(p.getByRole('row',{name:/^Energia/})).toContainText('+200');
  expect((await new AxeBuilder({page}).include('[aria-label="Comparar cenários"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);
  await p.screenshot({path:testInfo.outputPath('food06-m12-3-composta.png')});
- await p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho (2 alterações)',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho (2 alterações)',exact:true}).click();
  await expect.poll(()=>a.aplicacoes.length).toBe(1);
  expect(Object.keys(a.aplicacoes[0]).sort()).toEqual(['ativacaoRevisaoEsperada','fingerprintEsperado','operacoes','rascunhoIdEsperado','rascunhoRevisaoEsperada']);
  expect(a.aplicacoes[0]).toMatchObject({rascunhoIdEsperado:'draft-sintetico',rascunhoRevisaoEsperada:1,fingerprintEsperado:'c'.repeat(64)});
@@ -265,7 +265,7 @@ test('M12-3 falha ao aplicar a composta não grava, mantém a alternativa e não
  const a=await rotaAplicar(page,c);a.falharAplicar(409);
  await montarComposta(page);
  const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
- await p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho (2 alterações)',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho (2 alterações)',exact:true}).click();
  await expect(p.getByRole('alert')).toContainText('Reconciliar');
  await expect(page.locator('body')).not.toContainText('CANARIO_PRIVADO');
  await expect(p).toContainText('Combinação de 2 alterações');
@@ -278,10 +278,10 @@ test('M12-3 com o painel cheio ainda junta a uma alternativa e recusa o mesmo al
  await page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true}).click();
  const modal=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
  await expect(modal.getByRole('button',{name:'Adicionar como cenário',exact:true})).toBeDisabled();
- await expect(modal).toContainText('junte esta alteração a uma alternativa existente');
- await expect(modal.getByRole('list',{name:'Conteúdo das alternativas',exact:true})).toContainText('Alternativa 2: Almoço sintético: Alimento sintético 100 g → 120 g');
+ await expect(modal).toContainText('junte esta alteração a um cenário existente');
+ await expect(modal.getByRole('list',{name:'Conteúdo dos cenários',exact:true})).toContainText('Cenário 2: Almoço sintético: Alimento sintético 100 g → 120 g');
  await modal.getByLabel('Peso proposto (g)',{exact:true}).fill('140');await modal.getByLabel('Quantidade proposta',{exact:true}).fill('1,4');
- await modal.getByRole('button',{name:'Adicionar à Alternativa 2',exact:true}).click();
+ await modal.getByRole('button',{name:'Adicionar ao Cenário 2',exact:true}).click();
  await expect(modal.getByRole('alert')).toContainText('já altera o mesmo alimento');
  await modal.getByRole('button',{name:'Cancelar',exact:true}).click();
  await expect(painel(page)).not.toContainText('Combinação de');
@@ -300,13 +300,98 @@ test('M12-3 resultado que chega depois de adicionar uma alteração é descartad
  await page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true}).click();
  const dialogo=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
  await dialogo.getByLabel('Peso proposto (g)',{exact:true}).fill('150');await dialogo.getByLabel('Quantidade proposta',{exact:true}).fill('1,5');
- await dialogo.getByRole('button',{name:'Adicionar à Alternativa 1',exact:true}).click();
+ await dialogo.getByRole('button',{name:'Adicionar ao Cenário 1',exact:true}).click();
  await expect(dialogo.getByRole('status').filter({hasText:'Alteração adicionada'})).toBeVisible();
  await dialogo.getByRole('button',{name:'Cancelar',exact:true}).click();
  liberar();
  await expect(p).toContainText('Combinação de 2 alterações');
  await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho (2 alterações)',exact:true})).toBeDisabled();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho (2 alterações)',exact:true})).toBeDisabled();
+});
+
+// NUX-B-04: desfazer um engano sem refazer o cenário inteiro.
+async function rotaComparar(page){
+ const cenarios=[];await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),r=>{const p=r.request().postDataJSON();cenarios.push(p);return r.fulfill({status:200,json:respostaCenarios(p)});});
+ return cenarios;
+}
+test('NUX-B-04 remove uma alteração do cenário, mantém as outras em ordem e exige novo cálculo',async({page},testInfo)=>{
+ const c=await prepararReceitaPrevia(page);const cenarios=await rotaComparar(page);
+ await montarComposta(page);
+ const modal=await abrirReceita(page,'2');
+ await modal.getByRole('button',{name:'Adicionar ao Cenário 1',exact:true}).click();
+ await expect(modal.getByRole('status').filter({hasText:'Alteração adicionada ao Cenário 1'})).toBeVisible();
+ await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho (3 alterações)',exact:true})).toBeEnabled();
+ expect((await new AxeBuilder({page}).include('[aria-label="Comparar cenários"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);
+ await p.getByRole('button',{name:'Remover alteração 2 do Cenário 1: Almoço sintético: Alimento sintético 100 g → 150 g',exact:true}).press('Enter');
+ const aviso=p.getByRole('status').filter({hasText:'Alteração 2 removida do Cenário 1'});
+ await expect(aviso).toBeFocused();await p.screenshot({path:testInfo.outputPath('nux-b-04-removida.png')});await expect(aviso).toContainText('Recalcule antes de aplicar');
+ await expect(p.getByRole('list',{name:'Alterações do Cenário 1',exact:true}).getByRole('listitem')).toContainText(['+ Receita sintética M04, 1,5 porções','+ Receita sintética M04, 2 porções']);
+ await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho (2 alterações)',exact:true})).toBeDisabled();
+ await expect(p.getByRole('row',{name:/^Energia/})).toHaveCount(0);
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect.poll(()=>cenarios.length).toBe(2);
+ expect(cenarios[1].alternativas[0].operacoes.map(o=>o.porcoesDesejadas)).toEqual([1.5,2]);
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho (2 alterações)',exact:true})).toBeEnabled();
+ await expect(aviso).toHaveCount(0);
+ expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
+});
+
+test('NUX-B-04 com uma alteração restante o cenário volta ao caminho simples e aplica só ela',async({page})=>{
+ const c=await prepararReceitaPrevia(page);await rotaComparar(page);const a=await rotaAplicar(page,c);
+ await montarComposta(page);
+ const p=painel(page);
+ await p.getByRole('button',{name:/^Remover alteração 1 do Cenário 1: .*Receita sintética/}).click();
+ await expect(p).not.toContainText('Combinação de');
+ await expect(p.getByRole('list',{name:'Cenários montados',exact:true})).toContainText('Cenário 1 · Almoço sintético: Alimento sintético 100 g → 150 g');
+ await expect(p.getByRole('status').filter({hasText:'Alteração 1 removida do Cenário 1: Almoço sintético: + Receita sintética M04'})).toBeFocused();
+ await expect(p.getByRole('button',{name:/^Remover alteração/})).toHaveCount(0);
+ await expect(p.getByRole('button',{name:'Remover Cenário 1',exact:true})).toBeVisible();
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p).not.toContainText('Receita sintética');
+ await p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true}).click();
+ await expect.poll(()=>c.confirmacoes.length).toBe(1);
+ expect(c.confirmacoes[0].operacao).toMatchObject({tipo:'definir_porcao_manual',porcaoGramas:150});
+ expect(a.aplicacoes).toHaveLength(0);
+ await expect(page.getByText('Cenário 1 aplicado ao rascunho.',{exact:false})).toBeVisible();
+});
+
+test('NUX-B-04 resultado que chega depois da remoção é descartado',async({page})=>{
+ await prepararReceitaPrevia(page);let liberar;const segurado=new Promise(r=>{liberar=r;});let pedidos=0;
+ await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),async r=>{pedidos++;const p=r.request().postDataJSON();await segurado;return r.fulfill({status:200,json:respostaCenarios(p)});});
+ await montarComposta(page);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect.poll(()=>pedidos).toBe(1);
+ await p.getByRole('button',{name:/^Remover alteração 1 do Cenário 1/}).click();
+ liberar();
+ await expect(p.getByRole('button',{name:'Comparar cenários',exact:true})).toBeEnabled();
+ await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeDisabled();
+});
+
+test('NUX-B-04 enquanto o cenário é aplicado não dá para remover uma alteração dele',async({page})=>{
+ const c=await prepararReceitaPrevia(page);await rotaComparar(page);let liberar;const segurado=new Promise(r=>{liberar=r;});
+ await page.route(u=>u.pathname.endsWith('/rascunho/cenarios/aplicar'),async r=>{await segurado;c.detalhe.draft.rascunhoRevisao++;return r.fulfill({status:200,json:c.detalhe.draft});});
+ await montarComposta(page);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho (2 alterações)',exact:true}).click();
+ await expect(p.getByRole('button',{name:/^Remover alteração 1 do Cenário 1/})).toBeDisabled();
+ liberar();
+ await expect(page.getByText('Cenário 1 aplicado ao rascunho (2 alterações gravadas juntas)',{exact:false})).toBeVisible();
+});
+
+test('NUX-B-02 painel e diálogos usam só o nome "cenário"; "alternativa" fica para trocas de alimento',async({page})=>{
+ await preparar(page);for(const g of [110,120,130])await adicionar(page,g);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByRole('row',{name:/^Energia/})).toBeVisible();
+ await expect(p).not.toContainText(/alternativa/i);
+ expect(await p.locator('[aria-label*="lternativa"]').count()).toBe(0);
+ await page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true}).click();
+ const modal=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
+ await expect(modal.getByRole('button',{name:'Adicionar ao Cenário 2',exact:true})).toBeVisible();
+ await expect(modal).not.toContainText(/alternativa/i);
 });
 
 // L4 (reauditoria FOOD06 2026-12-06): trocar de plano com a comparação em voo. A resposta que chega depois
@@ -405,7 +490,7 @@ test('NUX-01 trocar de aba só com cenários não pergunta e mantém o plano e a
  await adicionar(page,150);
  const p=painel(page);
  await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeEnabled();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeEnabled();
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
  await expect(page.getByRole('dialog')).toHaveCount(0);
  await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
@@ -416,7 +501,7 @@ test('NUX-01 trocar de aba só com cenários não pergunta e mantém o plano e a
  await expect(p).toContainText('Alimento sintético 100 g → 150 g');
  await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
  await expect(p.getByRole('row',{name:/^Energia/})).toHaveCount(0);
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeDisabled();
  expect(c.cenarios).toHaveLength(1);
  expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
 });
@@ -494,7 +579,7 @@ test('L3 fechar a página com cenários pede confirmação do navegador; sem cen
 test('L3 depois de remover o último cenário fechar a página não pede confirmação',async({page})=>{
  await preparar(page);
  await adicionar(page,150);
- await painel(page).getByRole('button',{name:'Remover Alternativa 1',exact:true}).click();
+ await painel(page).getByRole('button',{name:'Remover Cenário 1',exact:true}).click();
  await expect(page.locator('body')).not.toContainText('100 g → 150 g');
  const dialogos=[];
  page.on('dialog',d=>{dialogos.push(d.type());void d.dismiss();});
@@ -518,7 +603,7 @@ test('NUX-01 salvar o rascunho e trocar de aba mantém os cenários, sem o resul
  const p=painel(page);
  await expect(p).toContainText('Alimento sintético 100 g → 150 g');
  await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
- await expect(p.getByRole('button',{name:'Aplicar Alternativa 1 ao rascunho',exact:true})).toBeDisabled();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeDisabled();
 });
 
 /* FOOD06 L5b: referências DRI opt-in nos cenários. Dados e valores de referência sintéticos. */
