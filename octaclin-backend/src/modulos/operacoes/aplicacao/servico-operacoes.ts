@@ -1364,6 +1364,7 @@ export class ServicoOperacoes {
     );
     if (!escrita) return undefined;
     const resultado = await this.googleCalendar.cancelarEvento({
+      consultaId,
       calendarId: google.calendarId,
       eventId: google.eventId,
       credenciais,
@@ -1427,6 +1428,7 @@ export class ServicoOperacoes {
         return { sincronizado: false, motivo: 'evento_google_ausente' };
       }
       return this.googleCalendar.cancelarEvento({
+        consultaId: consulta.id,
         calendarId: consulta.googleCalendarId,
         eventId: consulta.googleEventId,
         credenciais,

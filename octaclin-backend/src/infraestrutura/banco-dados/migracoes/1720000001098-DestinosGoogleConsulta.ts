@@ -1,16 +1,17 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
- * R4-779-01, 04, 05 e 07.
- * - `google_destinos`: em quais agendas do Google a criação do evento desta consulta foi enviada. Gravado sob o lock da
- *   consulta, antes do envio. Cada item é um hash que só serve para comparar dentro da mesma consulta: não identifica a conta.
- *   `{}`: nada enviado. O item `desconhecida` diz que falta um pedaço da história.
+ * R4-779-01, 04, 05, 07 e 10.
+ * - `google_destinos`: em quais agendas do Google o evento desta consulta ainda pode estar. A agenda entra sob o lock da
+ *   consulta, antes do envio da criação, e sai quando o próprio Google confirma ali a exclusão. Cada item é um hash que só serve
+ *   para comparar dentro da mesma consulta: não identifica a conta. `desconhecida` diz que falta um pedaço da história.
+ *   `{}`: nenhuma. Nulo: a consulta é anterior a esta migration, e ninguém sabe.
  * - `google_destinos_seq`: número da última escrita feita por uma versão que registra destinos. Diferente de
  *   `google_escrita_seq`: uma versão anterior escreveu depois, e a lista não prova nada.
- *   Negativo: a consulta já existia aqui, com a última escrita respondida, e o número é o dela. Só vale enquanto ninguém
- *   escrever de novo. É o único registro de que uma confirmação é anterior a esta migration (R4-779-01).
- * - `agenda_remocoes_google.conexao_vista`: a conexão do profissional que a rotina usou ao bloquear a tarefa.
- * Aditiva. Precisa estar aplicada antes do deploy: a agenda grava as colunas ao criar a consulta. Na volta do código, fica.
+ * - `agenda_remocoes_google.conexao_vista`: sha256 da credencial cifrada que a tentativa leu. Toda reconexão grava uma cifra nova.
+ * - `agenda_remocoes_google.bloqueio`: identifica cada bloqueio. A conferência à mão vale só para o que a pessoa leu (fatia 3c).
+ * Só colunas que aceitam nulo, sem valor inicial: nenhuma linha é reescrita, e uma leitura já aberta continua vendo as consultas.
+ * Precisa estar aplicada antes do deploy: a agenda grava as colunas ao criar a consulta. Na volta do código, fica.
  * @aplicacao fora-de-banda
  */
 export class DestinosGoogleConsulta1720000001098 implements MigrationInterface {
@@ -18,15 +19,12 @@ export class DestinosGoogleConsulta1720000001098 implements MigrationInterface {
 
   async up(q: QueryRunner): Promise<void> {
     await q.query('alter table agenda_consultas add column google_destinos text[], add column google_destinos_seq bigint');
-    // Troca de tipo em vez de UPDATE: a RLS forçada recusa o UPDATE do owner, e esta forma reescreve toda linha.
-    await q.query(`alter table agenda_consultas alter column google_destinos_seq type bigint
-      using case when google_escrita_seq > 0 and google_escrita_seq = google_resumo_seq then -google_escrita_seq end`);
-    await q.query('alter table agenda_remocoes_google add column conexao_vista timestamptz');
+    await q.query('alter table agenda_remocoes_google add column conexao_vista bytea, add column bloqueio uuid');
   }
 
   /**
-   * Só volta antes do primeiro uso. Com destinos gravados, apagar e reaplicar trocaria "enviado para a conta A" por "confirmado
-   * antes da 1098", e a rotina poderia concluir na conta errada. Na volta do código, as colunas ficam (R4-779-07).
+   * Só volta antes do primeiro uso: apagar destinos gravados perderia a única informação de onde os eventos estão. Na volta do
+   * código, as colunas ficam (R4-779-07).
    */
   async down(q: QueryRunner): Promise<void> {
     if (!q.isTransactionActive) throw new Error('Rollback recusado: execute em transacao.');
@@ -35,7 +33,7 @@ export class DestinosGoogleConsulta1720000001098 implements MigrationInterface {
     await q.query('lock table agenda_consultas, agenda_remocoes_google in access exclusive mode');
     const linhas: Array<{ existe: boolean }> = await q.query('select exists(select 1 from agenda_consultas where google_destinos is not null) as existe');
     if (linhas[0]?.existe !== false) throw new Error('Rollback recusado: ha destinos do Google gravados.');
-    await q.query('alter table agenda_remocoes_google drop column conexao_vista');
+    await q.query('alter table agenda_remocoes_google drop column bloqueio, drop column conexao_vista');
     await q.query('alter table agenda_consultas drop column google_destinos_seq, drop column google_destinos');
   }
 }

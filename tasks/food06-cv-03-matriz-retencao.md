@@ -102,10 +102,9 @@ O que a rotina mantém, mesmo vencido:
   (R4-756-05). Erra para o lado de manter: um rascunho editado por meses segura as consultas em aberto desses meses.
   Também contam excluir, arquivar, descartar, cancelar ou enviar o registro no dia;
 - falta em pacote não cancelado: é a prova da sessão consumida;
-- consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). Sem vínculo gravado, a
-  consulta só sai se nenhum evento foi enviado (`google_destinos` vazio e em dia, migration 1098), ou se só uma agenda recebeu o
-  envio e o Google confirmou a exclusão (R4-756-01). Enviada para mais de uma agenda, ou para uma desconhecida, fica (R4-779-01
-  e 04). **Toda consulta sem vínculo criada antes da 1098 fica**, mesmo na clínica
+- consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). A consulta só sai
+  com `google_destinos` vazio e em dia (migration 1098): nenhum evento foi enviado, ou o Google confirmou a exclusão em cada agenda
+  que recebeu o envio (R4-756-01, R4-779-01 e 04). **Toda consulta criada antes da 1098 fica**, com vínculo ou sem, mesmo na clínica
   que nunca usou o Google: não há como provar a ausência só pelo banco. Escrita de uma versão que não registra destinos aparece
   sozinha (`google_destinos_seq`), mas a limpeza dessa versão não confere: mantenha a rotina desligada enquanto ela estiver no
   ar (roteiro em `food06-cv-04-fatia3-google-plano.md`, R4-779-07);

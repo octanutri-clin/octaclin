@@ -108,7 +108,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
 
     expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledTimes(1);
     expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
-      'tenant-1', 'consulta-2', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', 'evt-cancelado'
+      'tenant-1', 'consulta-2', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', 'evt-cancelado', undefined
     );
     expect(deps.servicoAgenda.adotarEventoGoogleComoSistema).not.toHaveBeenCalled();
     expect(salvos.some((dados: any) => dados.ultimoSyncToken === 'novo-sync-token')).toBe(true);
@@ -320,7 +320,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       );
       await servico.reconciliar('tenant-1', 'prof-1');
       expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
-        'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', 'evt-vinculado'
+        'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', 'evt-vinculado', undefined
       );
       expect(tokenAvancou()).toBe(true);
     });
@@ -336,8 +336,22 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
         'tenant-1', 'consulta-1', 'prof-1', idProprio, 'cal-1', 'cancelamento', undefined
       );
       expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
-        'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', idProprio
+        'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', idProprio, undefined
       );
+    });
+
+    it('R4-779-01: o cancelamento leva a agenda em que o Google mostrou a exclusão, só para o id que o OctaClin envia', async () => {
+      const idProprio = identificadorEventoGoogleDaConsulta('consulta-1');
+      for (const [evento, destino] of [[idProprio, 'marca-da-agenda'], ['evt-vinculado', undefined]] as const) {
+        const { deps, servico } = montar([consulta({ googleEventId: evento })], [{ id: evento, status: 'cancelled' }]);
+        const identificarDestino = jest.fn(async () => 'marca-da-agenda');
+        Object.assign(deps.googleCalendar, { identificarDestino });
+        await servico.reconciliar('tenant-1', 'prof-1');
+        expect(identificarDestino.mock.calls).toEqual(destino ? [[{ consultaId: 'consulta-1', credenciais: expect.objectContaining({ calendarId: 'cal-1', refreshToken: 'r' }) }]] : []);
+        expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
+          'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', evento, destino
+        );
+      }
     });
 
     it('19: vínculo confirmado entre leituras não faz o cancelamento escapar; cancela antes de avançar o token', async () => {
@@ -353,7 +367,7 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       });
       await servico.reconciliar('tenant-1', 'prof-1');
       expect(deps.servicoAgenda.cancelarConsultaComoSistema).toHaveBeenCalledWith(
-        'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', idProprio
+        'tenant-1', 'consulta-1', { motivo: 'Cancelado direto na Google Agenda.' }, 'prof-1', idProprio, undefined
       );
       expect(tokenAntesDoCancelamento).toBe(false);
       expect(tokenAvancou()).toBe(true);
@@ -420,7 +434,8 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       'consulta-2',
       { motivo: 'Cancelado direto na Google Agenda.' },
       'prof-1',
-      'evt-cancelado'
+      'evt-cancelado',
+      undefined
     );
   });
 
@@ -528,7 +543,8 @@ describe('ServicoSincronizacaoGoogleCalendar', () => {
       'consulta-2',
       { motivo: 'Cancelado direto na Google Agenda.' },
       'prof-1',
-      'evt-cancelado'
+      'evt-cancelado',
+      undefined
     );
 
     loggerWarnSpy.mockRestore();

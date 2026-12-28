@@ -3,8 +3,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { PacoteSessaoOrm } from '../infraestrutura/pacote-sessao.orm';
 import { RegistroFinanceiroOrm } from '../infraestrutura/registro-financeiro.orm';
-import { destinosGoogleConhecidos, resumoGoogleDaConsulta } from './escrita-google';
-import { MOTIVO_EVENTO_GOOGLE_CANCELADO } from './servico-google-calendar';
+import { SQL_SEM_EVENTO_NO_GOOGLE } from './escrita-google';
 
 /** Tabelas do prontuário que apontam a consulta: com uma linha delas, a consulta aconteceu. */
 export const TABELAS_CLINICAS_DA_CONSULTA = [
@@ -145,8 +144,7 @@ export async function limparAgendaDaFicha(
   const vencidas = consultas.filter((consulta) =>
     !presas.has(consulta.id)
     // Paga e sem desfecho: pode ter acontecido. Nada diz que "nunca aconteceu".
-    && !(EM_ABERTO.includes(consulta.status) && consulta.statusPagamento === 'pago')
-    && semEventoNoGoogle(consulta));
+    && !(EM_ABERTO.includes(consulta.status) && consulta.statusPagamento === 'pago'));
 
   const registrosFinanceiros = await copiarEApagarConsultas(gerenciador, criptografia, tenantId, pacienteId, vencidas);
 
@@ -186,7 +184,7 @@ export async function eliminarAgendaDaFicha(
   // A falta de um pacote não prende: o pacote sai junto.
   const presas = await consultasPresas(gerenciador, tenantId, pacienteId, false);
   await copiarEApagarConsultas(gerenciador, criptografia, tenantId, pacienteId,
-    consultas.filter((consulta) => !presas.has(consulta.id) && semEventoNoGoogle(consulta)));
+    consultas.filter((consulta) => !presas.has(consulta.id)));
 
   const pacotes = await gerenciador.getRepository(PacoteSessaoOrm).find({
     where: { tenantId, pacienteId }, order: { criadoEm: 'ASC' }, lock: { mode: 'pessimistic_write' }
@@ -207,27 +205,44 @@ export async function eliminarAgendaDaFicha(
 /**
  * CV-04 fatia 3a: uma tarefa por consulta que ainda pode ter evento no Google, de qualquer situação e data. Grava na
  * transação da eliminação: sem a tarefa, a ficha não é eliminada. Quem escreve o vínculo trava a ficha antes, então a
- * adoção em curso termina primeiro e a seguinte já encontra a ficha eliminada. Repetir não duplica.
+ * adoção em curso termina primeiro e a seguinte já encontra a ficha eliminada. Repetir não duplica. Devolve quantas gravou.
  */
-async function registrarRemocoesGoogle(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<void> {
-  const consultas = await gerenciador.getRepository(AgendaConsultaOrm).find({
-    where: { tenantId, pacienteId }, order: { inicioEm: 'ASC' }, lock: { mode: 'for_no_key_update' }
-  });
-  const comEvento = consultas.filter((consulta) => !semEventoNoGoogle(consulta)).map(({ id }) => id);
-  if (!comEvento.length) return;
+async function registrarRemocoesGoogle(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<number> {
+  await gerenciador.query('select 1 from agenda_consultas where tenant_id = $1 and paciente_id = $2 order by inicio_em, id for no key update', [tenantId, pacienteId]);
   // R4-779-06: com a ficha travada nenhum envio novo começa. `now()` seria o início da transação, anterior à espera pela trava.
-  await gerenciador.query(`insert into agenda_remocoes_google (tenant_id, consulta_id, criado_em) select $1, unnest($2::uuid[]), clock_timestamp()
-    on conflict (tenant_id, consulta_id) do nothing`, [tenantId, comEvento]);
+  const novas = await gerenciador.query<unknown[]>(`insert into agenda_remocoes_google (tenant_id, consulta_id, criado_em)
+    select c.tenant_id, c.id, clock_timestamp() from agenda_consultas c where c.tenant_id = $1 and c.paciente_id = $2 and not ${SQL_SEM_EVENTO_NO_GOOGLE}
+    on conflict (tenant_id, consulta_id) do nothing returning id`, [tenantId, pacienteId]);
+  return novas.length;
+}
+
+/**
+ * R4-779-07: fichas eliminadas com consulta que ainda pode ter evento e não está na fila, de qualquer situação. Eliminadas por uma
+ * versão que não grava a tarefa, ou antes da 1097.
+ */
+export const SQL_FICHAS_ELIMINADAS_FORA_DA_FILA = `select distinct c.paciente_id as id from agenda_consultas c
+  join pacientes p on p.tenant_id = c.tenant_id and p.id = c.paciente_id and p.status_ciclo_vida = 'DELETED'
+  where c.tenant_id = $1 and not ${SQL_SEM_EVENTO_NO_GOOGLE}
+    and not exists (select 1 from agenda_remocoes_google t where t.tenant_id = c.tenant_id and t.consulta_id = c.id)
+  order by 1 limit 200`;
+
+/** Põe na fila os eventos de uma ficha já eliminada, numa transação só dela. */
+export async function recomporRemocoesGoogle(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<number> {
+  return (await travarEliminada(gerenciador, tenantId, pacienteId)) ? registrarRemocoesGoogle(gerenciador, tenantId, pacienteId) : 0;
+}
+
+async function travarEliminada(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<boolean> {
+  const ficha = await gerenciador.query<unknown[]>(
+    `select id from pacientes where tenant_id = $1 and id = $2 and status_ciclo_vida = 'DELETED' for no key update`, [tenantId, pacienteId]
+  );
+  return ficha.length > 0;
 }
 
 /** Conclui, numa transação só dela, a agenda de uma ficha já DELETED. Falso: a ficha não está eliminada. */
 export async function terminarAgendaEliminada(
   gerenciador: EntityManager, criptografia: CriptografiaDadosSensiveis, tenantId: string, pacienteId: string
 ): Promise<boolean> {
-  const ficha = await gerenciador.query<unknown[]>(
-    `select id from pacientes where tenant_id = $1 and id = $2 and status_ciclo_vida = 'DELETED' for no key update`, [tenantId, pacienteId]
-  );
-  if (!ficha.length) return false;
+  if (!(await travarEliminada(gerenciador, tenantId, pacienteId))) return false;
   await eliminarAgendaDaFicha(gerenciador, criptografia, tenantId, pacienteId);
   return true;
 }
@@ -274,6 +289,7 @@ async function apagar(gerenciador: EntityManager, sql: string, parametros: unkno
 
 /**
  * Consultas que não podem sair:
+ * - com evento possível no Google: sem a linha da consulta ninguém mais o acharia. Espera a remoção dos eventos (CV-04);
  * - ligadas a um registro do prontuário;
  * - em aberto, com registro clínico do paciente no mesmo dia, ou que podia estar sendo editado nele (a clínica atendeu e
  *   não marcou como concluída);
@@ -295,30 +311,11 @@ async function consultasPresas(
   const linhas = await gerenciador.query<Array<{ id: string }>>(`
     select c.id from agenda_consultas c
     where c.tenant_id = $1 and c.paciente_id = $2 and c.status <> 'concluida' and (
-      ${ligadas}
+      not ${SQL_SEM_EVENTO_NO_GOOGLE}
+      or ${ligadas}
       or (c.status in ('agendada', 'reagendada') and (${noMesmoDia}))
       or ($3 and c.status = 'falta' and exists (
         select 1 from pacotes_sessao p where p.tenant_id = $1 and p.id = c.pacote_id and p.cancelado_em is null)))`,
   [tenantId, pacienteId, faltaDePacotePrende]);
   return new Set(linhas.map(({ id }) => id));
-}
-
-/**
- * Sem a linha da consulta ninguém mais acharia o evento no Google. Só passa quando nada pode estar lá:
- * - a lista de destinos conta a história inteira e está vazia: nenhuma criação foi enviada (R4-779-09), ou
- * - uma só agenda recebeu o envio, a última escrita teve resposta e o Google confirmou o cancelamento do evento. "Não achei"
- *   não serve (R4-756-01), e uma resposta não fala por outra agenda (R4-779-04).
- * Lista desconhecida não prova nada (R4-779-01). A exceção é a consulta com vínculo cujo cancelamento já estava confirmado
- * quando a migration 1098 passou. O resto espera a remoção dos eventos (CV-04).
- */
-function semEventoNoGoogle(consulta: AgendaConsultaOrm): boolean {
-  const destinos = destinosGoogleConhecidos(consulta), escrita = consulta.googleEscritaSeq ?? '0';
-  if (destinos?.length === 0 && !consulta.googleEventId) return true;
-  const resumo = resumoGoogleDaConsulta(consulta);
-  if (escrita === '0' || escrita !== consulta.googleResumoSeq || !resumo) return false;
-  if (consulta.googleEventId) {
-    const confirmadaAntesDa1098 = !consulta.googleDestinos && consulta.googleDestinosSeq === `-${escrita}`;
-    return (destinos?.length === 1 || confirmadaAntesDa1098) && consulta.status === 'cancelada' && resumo.sincronizado === true;
-  }
-  return destinos?.length === 1 && !resumo.sincronizado && resumo.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO;
 }

@@ -72,6 +72,7 @@ import {
   prepararCancelamentoDoEventoVinculado,
   registrarResultadoGoogle,
   reconhecerVinculoAdotadoGoogle,
+  tirarDestinoGoogle,
   resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
 } from './escrita-google';
@@ -518,6 +519,7 @@ export class ServicoAgenda {
     );
     if (!escrita) return undefined;
     const resultado = await this.googleCalendar.cancelarEvento({
+      consultaId: consulta.id,
       calendarId: google.calendarId,
       eventId: google.eventId,
       credenciais,
@@ -847,6 +849,7 @@ export class ServicoAgenda {
     const google = consulta.status === 'cancelada'
       ? consulta.googleCalendarId && consulta.googleEventId
         ? await this.googleCalendar.cancelarEvento({
+            consultaId: consulta.id,
             calendarId: consulta.googleCalendarId,
             eventId: consulta.googleEventId,
             credenciais,
@@ -1278,9 +1281,11 @@ export class ServicoAgenda {
     consultaId: string,
     dados: CancelarConsultaAgendaDto,
     profissionalId: string,
-    googleEventId: string
+    googleEventId: string,
+    /** R4-779-01: a agenda que avisou da exclusão. */
+    destinoSemEvento?: string
   ): Promise<ConsultaAgendaRespostaDto | undefined> {
-    return this.executarCancelamento(tenantId, consultaId, dados, { profissionalId, googleEventId }, 'google', false);
+    return this.executarCancelamento(tenantId, consultaId, dados, { profissionalId, googleEventId, destinoSemEvento }, 'google', false);
   }
 
   private async executarCancelamento(
@@ -1288,7 +1293,7 @@ export class ServicoAgenda {
     consultaId: string,
     dados: CancelarConsultaAgendaDto,
     escopo: {
-      profissionalId?: string; pacienteId?: string; googleEventId?: string; pacienteResponsavelId?: string;
+      profissionalId?: string; pacienteId?: string; googleEventId?: string; destinoSemEvento?: string; pacienteResponsavelId?: string;
       aindaCabe?: (gerenciador: EntityManager) => Promise<boolean>;
     },
     origem: OrigemCancelamentoConsulta,
@@ -1309,6 +1314,7 @@ export class ServicoAgenda {
         ignorarFichaBloqueada: origem === 'google'
       });
       if (!atual || (escopo.aindaCabe && !(await escopo.aindaCabe(gerenciador)))) return undefined;
+      if (escopo.destinoSemEvento) await tirarDestinoGoogle(gerenciador, tenantId, atual.id, escopo.destinoSemEvento);
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) {
         if (propagarParaGoogle) seqEscrita = await alocarSeqEscritaGoogle(gerenciador, tenantId, atual.id);
@@ -1378,6 +1384,7 @@ export class ServicoAgenda {
     };
     const google = consulta.googleCalendarId && consulta.googleEventId
       ? await this.googleCalendar.cancelarEvento({
+          consultaId: consulta.id,
           calendarId: consulta.googleCalendarId,
           eventId: consulta.googleEventId,
           credenciais,

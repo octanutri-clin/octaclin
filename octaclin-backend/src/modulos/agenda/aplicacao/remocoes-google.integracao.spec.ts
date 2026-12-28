@@ -7,11 +7,13 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { criarOpcoesTypeOrm } from '../../../infraestrutura/banco-dados/opcoes-typeorm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
-import { alocarSeqEscritaGoogle, decidirEscritaGoogle, ERRO_EVENTO_GOOGLE_INCERTO, iniciarEscritaGoogle } from './escrita-google';
+import { alocarSeqEscritaGoogle, decidirEscritaGoogle, ERRO_EVENTO_GOOGLE_INCERTO, iniciarEscritaGoogle, SQL_SEM_EVENTO_NO_GOOGLE } from './escrita-google';
 import { ProcessadorLimpezaAgenda } from './processador-limpeza-agenda';
 import { ProcessadorRemocoesGoogle } from './processador-remocoes-google';
+import { ServicoAgenda } from './servico-agenda';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import { identificadorEventoGoogleDaConsulta as idFixo, marcaDestinoGoogle, ServicoGoogleCalendar } from './servico-google-calendar';
+import { ServicoSincronizacaoGoogleCalendar } from './servico-sincronizacao-google-calendar';
 
 const suite = process.env.RLS_TESTCONTAINERS === 'true' ? describe : describe.skip;
 const bytes = (v: string) => Buffer.from(v, 'utf8');
@@ -415,8 +417,8 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
     const executor = new ExecutorTenant(runtime);
     let passos = 0;
     const reconectando = Object.assign(Object.create(executor), { executar: async (tenant: string, operacao: (g: EntityManager) => Promise<unknown>) => {
-      // 1 reabrir, 2 reservar, 3 ler a consulta e a conexão, 4 registrar: a reconexão entra entre a 3 e a 4, com o relógio do servidor atrasado.
-      if (tenant === a.tenantId && (passos += 1) === 4) {
+      // 1 recompor a fila, 2 reabrir, 3 reservar, 4 ler a consulta e a conexão, 5 registrar: a reconexão entra entre a 4 e a 5, com o relógio do servidor atrasado.
+      if (tenant === a.tenantId && (passos += 1) === 5) {
         await owner.query('delete from profissionais_google_conexao');
         await conectar(a, horas(-50));
       }
@@ -425,6 +427,69 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
     await expect(novoProcessador(reconectando).processar()).resolves.toMatchObject({ bloqueados: 1 });
     await expect(processador.processar()).resolves.toMatchObject({ apagados: 1 });
     expect(await tarefa(id)).toBeUndefined();
+  });
+
+  it('R4-779-05: reconexão gravada com o mesmo horário também reabre; a mesma credencial, não', async () => {
+    await conectar(a, antes);
+    calendarios.set('token-da-conta-certa', 'certa@exemplo.test');
+    const id = await vinculada(a, 'evt', {}, {}, ['certa@exemplo.test']);
+    await expect(processador.processar()).resolves.toMatchObject({ bloqueados: 1 });
+    const bloqueio = async () => (await um('select bloqueio from agenda_remocoes_google where consulta_id=$1', [id]))?.bloqueio;
+    const primeiro = await bloqueio();
+    expect(primeiro).toEqual(expect.any(String));
+    // A sincronização grava na conexão a cada rodada, sem trocar a credencial.
+    await owner.query(`update profissionais_google_conexao set ultimo_sync_token='x', conectado_em=$1, atualizado_em=now()`, [horas(-1)]);
+    await expect(processador.processar()).resolves.toMatchObject({ bloqueados: 0 });
+    expect(await bloqueio()).toBe(primeiro);
+    // Callback concorrente, com o mesmo `conectado_em`: outra cifra do mesmo acesso já conta como reconexão.
+    await owner.query('update profissionais_google_conexao set refresh_token_criptografado=$1', [new CriptografiaDadosSensiveis().criptografar('token-sintetico')]);
+    await expect(processador.processar()).resolves.toMatchObject({ bloqueados: 1 });
+    const segundo = await bloqueio();
+    expect(segundo).toEqual(expect.any(String));
+    expect(segundo).not.toBe(primeiro);
+    await owner.query('update profissionais_google_conexao set refresh_token_criptografado=$1', [new CriptografiaDadosSensiveis().criptografar('token-da-conta-certa')]);
+    await expect(processador.processar()).resolves.toMatchObject({ apagados: 1 });
+    expect(await tarefa(id)).toBeUndefined();
+  });
+
+  describe('R4-779-07: ficha eliminada com evento possível e fora da fila', () => {
+    const semTarefa = async (c: Clinica, extra: Record<string, unknown>, status?: string, destinos?: string[] | null) => {
+      const id = await pendente(c, extra, {}, status, destinos);
+      await owner.query('delete from agenda_remocoes_google where consulta_id=$1', [id]);
+      return id;
+    };
+
+    it('entra na fila em qualquer situação, até a concluída, e espera como as outras', async () => {
+      await conectar(a, antes);
+      const concluida = await semTarefa(a, { ...vinculo('evt-1'), status: 'concluida' });
+      const incompleta = await semTarefa(a, { status: 'concluida', google_escritas_respondidas: true, google_resumo_seq: 1, google_resumo: JSON.stringify({ sincronizado: false, motivo: 'evento_google_cancelado' }) }, 'DELETED', null);
+      const deB = await semTarefa(b, vinculo('evt-3'));
+      for (const [evento, marcador] of [['evt-1', concluida], ['evt-3', deB]]) eventos.set(evento, { marcador });
+      const fora = [await semTarefa(a, vinculo('evt-4'), 'RETENTION_HELD'), await semTarefa(a, vinculo('evt-5'), 'DELETION_PENDING'), await semTarefa(a, {}, 'DELETED', [])];
+
+      await expect(processador.processar()).resolves.toMatchObject({ recompostas: 3, apagados: 0, bloqueados: 0, completa: true });
+      expect(chamadas).toEqual([]);
+      expect(await owner.query('select tenant_id t, consulta_id c, estado, tentativas from agenda_remocoes_google order by 2')).toEqual(
+        [[a, concluida], [a, incompleta], [b, deB]].map(([c, id]) => ({ t: (c as Clinica).tenantId, c: id, estado: 'pendente', tentativas: 0 })).sort((x, y) => (x.c as string).localeCompare(y.c as string)));
+      for (const id of fora) expect(await tarefa(id)).toBeUndefined();
+
+      await passar(1);
+      await expect(processador.processar()).resolves.toMatchObject({ recompostas: 0, apagados: 1, bloqueados: 2 });
+      expect(await tarefa(concluida)).toBeUndefined();
+      // O que saiu da fila não volta.
+      await expect(processador.processar()).resolves.toMatchObject({ recompostas: 0 });
+    });
+
+    it('ficha em uso fica para a próxima rodada, sem prender as tarefas das outras', async () => {
+      await conectar(a, antes);
+      const presa = await semTarefa(a, vinculo('evt-1')), outra = await vinculada(a, 'evt-2');
+      await owner.transaction(async (g: EntityManager) => {
+        await g.query('select 1 from pacientes where id = (select paciente_id from agenda_consultas where id=$1) for update', [presa]);
+        await expect(processador.processar()).resolves.toMatchObject({ recompostas: 0, comErro: 1, apagados: 1, completa: false });
+      });
+      expect(await tarefa(outra)).toBeUndefined();
+      await expect(processador.processar()).resolves.toMatchObject({ recompostas: 1, completa: true });
+    }, 20_000);
   });
 
   it('falha temporária espera cada vez mais, a partir da resposta; depois da oitava, fica bloqueada', async () => {
@@ -672,6 +737,106 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
         expect(await destinos(id)).toEqual([sabida, 'desconhecida']);
       }
       expect(await um('select google_destinos_seq = google_escrita_seq as igual from agenda_consultas where id=$1', [id])).toEqual({ igual: true });
+    });
+
+    describe('R4-779-01: a agenda só sai da lista quando o próprio Google confirma ali a exclusão', () => {
+      const daAgenda = (id: string, conta = 'profissional@exemplo.test') => marcaDestinoGoogle(id, conta);
+      const contaNova = async () => {
+        calendarios.set('token-da-conta-nova', 'nova@exemplo.test');
+        await owner.query('update profissionais_google_conexao set refresh_token_criptografado=$1', [new CriptografiaDadosSensiveis().criptografar('token-da-conta-nova')]);
+      };
+      const agenda = () => {
+        const executor = new ExecutorTenant(runtime), google = new ServicoGoogleCalendar();
+        const conexoes = new ServicoConexaoGoogleCalendar(executor, new CriptografiaDadosSensiveis(), {} as never, google, runtime);
+        const servico = new ServicoAgenda(executor, new CriptografiaDadosSensiveis(), google, {} as never, conexoes,
+          { reconciliarConsultaNaTransacao: async () => undefined } as never);
+        return { servico, sincronizacao: new ServicoSincronizacaoGoogleCalendar(runtime, executor, conexoes, google, servico) };
+      };
+      /** Consulta de ficha ativa, com o evento de id fixo criado e confirmado na conta de hoje. */
+      const criada = async () => {
+        await conectar(a, antes);
+        const id = await pendente(a, { status: 'agendada', google_escritas_respondidas: true }, {}, 'ACTIVE', []);
+        await owner.query('delete from agenda_remocoes_google');
+        await expect(enviar(id)).resolves.toMatchObject({ sincronizado: true });
+        await owner.query(`update agenda_consultas set google_calendar_id='primary', google_event_id=$2, google_resumo='{"sincronizado":true}', google_resumo_seq=google_escrita_seq where id=$1`, [id, idFixo(id)]);
+        eventos.set(idFixo(id), { marcador: id, calendario: 'profissional@exemplo.test' });
+        expect(await destinos(id)).toEqual([daAgenda(id)]);
+        return id;
+      };
+      const semEvento = async (id: string) => (await um(`select ${SQL_SEM_EVENTO_NO_GOOGLE} as s from agenda_consultas c where id=$1`, [id])).s;
+      const profissional = () => ({ usuarioId: randomUUID(), tenantId: a.tenantId, role: 'SuperAdmin' }) as never;
+
+      it('cancelada pelo OctaClin: o DELETE confirmado tira a agenda', async () => {
+        const id = await criada();
+        expect(await semEvento(id)).toBe(false);
+        await agenda().servico.cancelarConsulta(a.tenantId, id, {}, profissional());
+        expect(exclusoes()).toHaveLength(1);
+        expect(await destinos(id)).toEqual([]);
+        expect(await semEvento(id)).toBe(true);
+        // Repetir (410) não muda nada.
+        await agenda().servico.cancelarConsulta(a.tenantId, id, {}, profissional());
+        expect(await semEvento(id)).toBe(true);
+        const resumo = await um('select google_resumo r, notificacoes n from agenda_consultas where id=$1', [id]);
+        expect(JSON.stringify(resumo)).not.toContain('destinoSemEvento');
+      });
+
+      it('enviada para duas agendas: a exclusão confirmada tira só aquela em que ela foi feita', async () => {
+        const id = await criada(), outra = daAgenda(id, 'nova@exemplo.test');
+        await owner.query('update agenda_consultas set google_destinos = array_append(google_destinos, $2) where id=$1', [id, outra]);
+        await agenda().servico.cancelarConsulta(a.tenantId, id, {}, profissional());
+        expect(await destinos(id)).toEqual([outra]);
+        expect(await semEvento(id)).toBe(false);
+      });
+
+      it('DELETE recusado, ou agenda que não dá para identificar: ela continua na lista', async () => {
+        const id = await criada();
+        eventos.set(idFixo(id), { marcador: id, exclusao: 503 });
+        await agenda().servico.cancelarConsulta(a.tenantId, id, {}, profissional());
+        expect(await destinos(id)).toEqual([daAgenda(id)]);
+        eventos.set(idFixo(id), { marcador: id });
+        calendarios.set('token-sintetico', undefined);
+        await agenda().servico.cancelarConsulta(a.tenantId, id, {}, profissional());
+        expect(exclusoes()).toHaveLength(2);
+        expect(await destinos(id)).toEqual([daAgenda(id)]);
+        expect(await semEvento(id)).toBe(false);
+      });
+
+      it('cancelada no Google: vale para a agenda que avisou', async () => {
+        const id = await criada();
+        itensListados = [{ id: idFixo(id), status: 'cancelled' }];
+        await agenda().sincronizacao.reconciliar(a.tenantId, a.profissionalId);
+        expect(await um('select status from agenda_consultas where id=$1', [id])).toEqual({ status: 'cancelada' });
+        expect(await destinos(id)).toEqual([]);
+        expect(await semEvento(id)).toBe(true);
+      });
+
+      it('cancelada pelo aviso de outra agenda com o mesmo id: a agenda do envio continua na lista e a eliminação grava a tarefa', async () => {
+        const id = await criada();
+        await contaNova();
+        itensListados = [{ id: idFixo(id), status: 'cancelled' }];
+        await agenda().sincronizacao.reconciliar(a.tenantId, a.profissionalId);
+        // O estado que a R4-779-01 descreve: cancelada, com vínculo, e o "sincronizado" ainda é o da criação.
+        expect(await um(`select status, google_resumo->>'sincronizado' s, google_escrita_seq = google_resumo_seq as respondida from agenda_consultas where id=$1`, [id]))
+          .toEqual({ status: 'cancelada', s: 'true', respondida: true });
+        expect(await destinos(id)).toEqual([daAgenda(id)]);
+        expect(await semEvento(id)).toBe(false);
+        await owner.query(`update pacientes set status_ciclo_vida='DELETED' where id=(select paciente_id from agenda_consultas where id=$1)`, [id]);
+        await expect(processador.processar()).resolves.toMatchObject({ recompostas: 1 });
+        expect(await tarefa(id)).toMatchObject({ estado: 'pendente' });
+      });
+
+      it('evento restaurado no Google e adotado de novo: a lista deixa de estar vazia', async () => {
+        const id = await criada();
+        await owner.query(`update agenda_consultas set google_destinos='{}', google_calendar_id=null, google_event_id=null, google_resumo='{"sincronizado":false,"motivo":"evento_google_cancelado"}' where id=$1`, [id]);
+        expect(await semEvento(id)).toBe(true);
+        await expect(agenda().servico.adotarEventoGoogleComoSistema(a.tenantId, id, a.profissionalId, idFixo(id), 'primary', 'escrita')).resolves.toBe(true);
+        expect(await destinos(id)).toEqual(['desconhecida']);
+        // Adotado por uma versão que não registra: a escrita seguinte desta versão marca.
+        await owner.query(`update agenda_consultas set google_destinos='{}' where id=$1`, [id]);
+        expect(await semEvento(id)).toBe(false);
+        await new ExecutorTenant(runtime).executar(a.tenantId, (g) => alocarSeqEscritaGoogle(g, a.tenantId, id));
+        expect(await destinos(id)).toEqual(['desconhecida']);
+      });
     });
 
     it('envio que a decisão recusa não deixa destino', async () => {

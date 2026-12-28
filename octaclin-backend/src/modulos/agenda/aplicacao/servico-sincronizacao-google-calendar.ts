@@ -9,6 +9,7 @@ import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-goo
 import { ServicoAgenda, STATUS_CONSULTA_TERMINAIS } from './servico-agenda';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import {
+  CredenciaisGoogleCalendar,
   EventoGoogleAlterado,
   JanelaSincronizacaoGoogleCalendar,
   ServicoGoogleCalendar,
@@ -84,7 +85,7 @@ export class ServicoSincronizacaoGoogleCalendar {
 
     for (const evento of eventos) {
       try {
-        await this.aplicarEvento(tenantId, profissionalId, evento, credenciais.calendarId);
+        await this.aplicarEvento(tenantId, profissionalId, evento, credenciais);
       } catch (erro) {
         houveFalha = true;
         this.logger.warn(
@@ -161,10 +162,10 @@ export class ServicoSincronizacaoGoogleCalendar {
     tenantId: string,
     profissionalId: string,
     evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date },
-    calendarId: string
+    credenciais: CredenciaisGoogleCalendar
   ): Promise<void> {
     if (evento.octaclinConsultaId) {
-      await this.aplicarEventoDeConsulta(tenantId, profissionalId, evento, calendarId);
+      await this.aplicarEventoDeConsulta(tenantId, profissionalId, evento, credenciais);
       return;
     }
     // R4-691-16: o Google pode devolver o evento excluído só com id e status, sem as propriedades privadas.
@@ -172,7 +173,7 @@ export class ServicoSincronizacaoGoogleCalendar {
     if (evento.status === 'cancelled') {
       const consultaId = await this.consultaDoCancelamentoSemMarcador(tenantId, profissionalId, evento.id);
       if (consultaId) {
-        await this.aplicarEventoDeConsulta(tenantId, profissionalId, { ...evento, octaclinConsultaId: consultaId }, calendarId);
+        await this.aplicarEventoDeConsulta(tenantId, profissionalId, { ...evento, octaclinConsultaId: consultaId }, credenciais);
         return;
       }
     }
@@ -216,17 +217,18 @@ export class ServicoSincronizacaoGoogleCalendar {
     tenantId: string,
     profissionalId: string,
     evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date },
-    calendarId: string
+    credenciais: CredenciaisGoogleCalendar
   ): Promise<void> {
     const consultaId = evento.octaclinConsultaId as string;
-    if (!(await this.vinculoPermiteAplicar(tenantId, profissionalId, consultaId, evento, calendarId))) return;
+    if (!(await this.vinculoPermiteAplicar(tenantId, profissionalId, consultaId, evento, credenciais.calendarId))) return;
     if (evento.status === 'cancelled') {
       await this.servicoAgenda.cancelarConsultaComoSistema(
         tenantId,
         consultaId,
         { motivo: 'Cancelado direto na Google Agenda.' },
         profissionalId,
-        evento.id
+        evento.id,
+        await this.agendaDaExclusao(consultaId, evento.id, credenciais)
       );
       return;
     }
@@ -234,6 +236,16 @@ export class ServicoSincronizacaoGoogleCalendar {
     // horário. A alteração de horário feita no Google não é importada (o vínculo acima ainda é adotado); ela vale
     // até a próxima escrita do OctaClin no evento. Assim a importação nunca reaplica um retrato anterior a uma
     // remarcação do OctaClin (eco, resposta perdida ou criação ainda em curso).
+  }
+
+  /** R4-779-01: em qual agenda o Google mostrou o evento excluído. Sem identificar, o cancelamento vale e o destino fica. */
+  private async agendaDaExclusao(consultaId: string, eventoId: string, credenciais: CredenciaisGoogleCalendar): Promise<string | undefined> {
+    if (eventoId !== identificadorEventoGoogleDaConsulta(consultaId)) return undefined;
+    try {
+      return await this.googleCalendar.identificarDestino({ consultaId, credenciais });
+    } catch {
+      return undefined;
+    }
   }
 
   /**

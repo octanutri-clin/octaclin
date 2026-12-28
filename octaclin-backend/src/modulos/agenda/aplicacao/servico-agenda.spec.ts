@@ -1810,7 +1810,7 @@ describe('ServicoAgenda', () => {
       const consulta = await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
       expect(consulta.status).toBe('cancelada');
       expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith({
-        calendarId: 'primary', eventId: 'event-1', notificarConvidados: false, decidirAvisoNoEnvio: expect.any(Function)
+        consultaId: 'consulta-1', calendarId: 'primary', eventId: 'event-1', notificarConvidados: false, decidirAvisoNoEnvio: expect.any(Function)
       });
       expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
       expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
@@ -3931,7 +3931,7 @@ describe('ServicoAgenda', () => {
     );
 
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith({
-      calendarId: 'primary', eventId: 'event-1', decidirAvisoNoEnvio: expect.any(Function)
+      consultaId: 'consulta-1', calendarId: 'primary', eventId: 'event-1', decidirAvisoNoEnvio: expect.any(Function)
     });
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
       where: { pacienteId: 'paciente-1', id: 'consulta-1', tenantId: 'tenant-1' },
@@ -4206,7 +4206,7 @@ describe('ServicoAgenda', () => {
     );
 
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith({
-      calendarId: 'primary', eventId: 'event-1', decidirAvisoNoEnvio: expect.any(Function)
+      consultaId: 'consulta-1', calendarId: 'primary', eventId: 'event-1', decidirAvisoNoEnvio: expect.any(Function)
     });
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
       where: { pacienteId: 'paciente-1', id: 'consulta-1', tenantId: 'tenant-1' },
