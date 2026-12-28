@@ -51,6 +51,7 @@ import {
   marcarMaterialVisualizadoPaciente,
   enviarMensagemPortalPaciente
 } from '@/lib/portal-api';
+import { ehSessaoEncerrada, EntrarNovamente } from '@/components/portal/entrar-novamente';
 import { usePortalPaciente } from '@/components/portal/portal-contexto';
 import { PlanoAlimentarPaciente } from '@/components/portal/plano-alimentar-paciente';
 import { AcompanhamentoGestacionalPortal } from '@/components/portal/acompanhamento-gestacional-portal';
@@ -106,6 +107,24 @@ const formularioCheckinInicial: FormularioCheckinRapido = {
   sintomas: '',
   observacoes: ''
 };
+
+/** Mesmo limite do backend (`dtos-conversa-portal-paciente.ts`). */
+const LIMITE_MENSAGEM = 5000;
+
+interface ErroTela {
+  mensagem: string;
+  sessaoEncerrada: boolean;
+  /** Falha de uma leitura automática: não tira o foco de onde a pessoa está. */
+  semFoco?: boolean;
+}
+
+function descreverErro(erro: unknown, padrao: string): ErroTela {
+  return { mensagem: erro instanceof Error ? erro.message : padrao, sessaoEncerrada: ehSessaoEncerrada(erro) };
+}
+
+function formatarQuantidade(valor: number) {
+  return new Intl.NumberFormat('pt-BR').format(valor);
+}
 
 const classeCampo =
   'h-10 rounded-md border border-linha bg-white px-3 text-sm outline-none focus:border-primaria focus:ring-2 focus:ring-primaria-suave';
@@ -422,12 +441,13 @@ function PortalCarregando() {
 type SecaoPortal = 'inicio' | 'agenda' | 'checkins' | 'plano' | 'receitas' | 'formularios' | 'mensagens' | 'perfil' | 'privacidade' | 'mais' | 'restricoes';
 
 export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
-  const { portal, setPortal, carregando, erroCarregamento, carregar } = usePortalPaciente();
+  const { portal, setPortal, carregando, erroCarregamento, sessaoEncerrada, carregar } = usePortalPaciente();
   const iniciarRequisicaoDetalheFormulario = useRequisicaoCancelavel();
   const [detalheFormulario, setDetalheFormulario] = useState<DetalheFormularioRespondidoApi | null>(null);
   const [formularioPerfil, setFormularioPerfil] = useState<FormularioPerfilPaciente>(formularioPerfilVazio);
   const [formularioCheckin, setFormularioCheckin] = useState<FormularioCheckinRapido>(formularioCheckinInicial);
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<ErroTela | null>(null);
+  const caixaErroRef = useRef<HTMLDivElement>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
   const [carregandoDetalheId, setCarregandoDetalheId] = useState<string | null>(null);
   const [salvandoPerfil, setSalvandoPerfil] = useState(false);
@@ -449,6 +469,9 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
   const [carregandoConversa, setCarregandoConversa] = useState(false);
   const [enviandoConversa, setEnviandoConversa] = useState(false);
 
+  // O aviso fica no topo da tela: com a sessão encerrada numa ação da pessoa, o foco vai até ele para o botão "Entrar" não passar despercebido.
+  useEffect(() => { if (erro?.sessaoEncerrada && !erro.semFoco) caixaErroRef.current?.focus(); }, [erro]);
+
   useEffect(() => {
     if (secao !== 'mensagens') return;
     let ativa = true;
@@ -458,7 +481,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
     void obterConversaPortalPaciente().then((conversa) => {
       if (ativa) setConversaPortal(conversa);
     }).catch((erroAtual) => {
-      if (ativa) setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar a conversa.');
+      if (ativa) setErro({ ...descreverErro(erroAtual, 'Falha ao carregar a conversa.'), semFoco: true });
     }).finally(() => {
       if (ativa) setCarregandoConversa(false);
     });
@@ -478,7 +501,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       setTextoConversa('');
       setSucesso('Mensagem enviada à equipe da clínica.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao enviar a mensagem.');
+      setErro(descreverErro(erroAtual, 'Falha ao enviar a mensagem.'));
     } finally {
       setEnviandoConversa(false);
     }
@@ -505,7 +528,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       await carregar();
       setSucesso('Consulta desmarcada.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao desmarcar consulta.');
+      setErro(descreverErro(erroAtual, 'Falha ao desmarcar consulta.'));
     } finally {
       setDesmarcandoConsultaId(null);
       setConsultaParaDesmarcar(null);
@@ -525,7 +548,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       );
       setSucesso('Tarefa concluída.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao concluir tarefa.');
+      setErro(descreverErro(erroAtual, 'Falha ao concluir tarefa.'));
     } finally {
       setConcluindoTarefaId(null);
       setTarefaParaConcluir(null);
@@ -549,7 +572,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
           : atual
       );
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao marcar material como lido.');
+      setErro(descreverErro(erroAtual, 'Falha ao marcar material como lido.'));
     } finally {
       setMarcandoMaterialId(null);
     }
@@ -596,7 +619,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       });
       setSucesso('Perfil atualizado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao atualizar perfil.');
+      setErro(descreverErro(erroAtual, 'Falha ao atualizar perfil.'));
     } finally {
       setSalvandoPerfil(false);
     }
@@ -612,7 +635,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       setDetalheFormulario(detalhe);
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar formulário respondido.');
+      setErro(descreverErro(erroAtual, 'Falha ao carregar formulário respondido.'));
     } finally {
       if (ehAtual()) setCarregandoDetalheId(null);
     }
@@ -641,7 +664,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
         ? 'Registro de hábitos salvo.'
         : 'Registro de hábitos salvo neste dispositivo. Ele será enviado quando a conexão voltar.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao salvar o registro de hábitos.');
+      setErro(descreverErro(erroAtual, 'Falha ao salvar o registro de hábitos.'));
     } finally {
       setSalvandoCheckin(false);
     }
@@ -686,7 +709,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       }));
       setSucesso('Consentimento LGPD registrado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao registrar consentimento LGPD.');
+      setErro(descreverErro(erroAtual, 'Falha ao registrar consentimento LGPD.'));
     } finally {
       setSalvandoConsentimento(false);
     }
@@ -708,7 +731,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       const hashCurto = exportacao.integridade?.hash ? ` Hash ${exportacao.integridade.hash.slice(0, 12)}.` : '';
       setSucesso(`Exportacao LGPD completa gerada para ${exportacao.titular.nome}.${hashCurto}`);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao exportar dados LGPD.');
+      setErro(descreverErro(erroAtual, 'Falha ao exportar dados LGPD.'));
     } finally {
       setExportandoLgpd(false);
     }
@@ -728,7 +751,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       await carregar();
       setSucesso(`Solicitação LGPD registrada: ${solicitacao.protocolo}.`);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao registrar solicitação LGPD.');
+      setErro(descreverErro(erroAtual, 'Falha ao registrar solicitação LGPD.'));
     } finally {
       setSolicitandoLgpd(false);
     }
@@ -768,9 +791,17 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       maxWidth="72rem"
     >
         {erro && portal ? (
-          <div className="flex items-center gap-2 rounded-lg border border-perigo-borda bg-perigo-suave px-4 py-3 text-sm text-perigo">
-            <AlertTriangle size={16} />
-            {erro}
+          <div
+            ref={caixaErroRef}
+            role="alert"
+            tabIndex={-1}
+            className="flex items-start gap-2 rounded-lg border border-perigo-borda bg-perigo-suave px-4 py-3 text-sm text-perigo focus:outline-none focus-visible:ring-2 focus-visible:ring-primaria"
+          >
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <div className="grid min-w-0 gap-2">
+              <p className="break-words">{erro.mensagem}</p>
+              {erro.sessaoEncerrada ? <EntrarNovamente avisarTexto /> : null}
+            </div>
           </div>
         ) : null}
 
@@ -1563,11 +1594,19 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                       <textarea
                         id="mensagem-portal-paciente"
                         className={`${classeCampo} min-h-24 py-2`}
-                        maxLength={5000}
+                        maxLength={LIMITE_MENSAGEM}
                         required
+                        aria-describedby="contador-mensagem-portal"
                         value={textoConversa}
                         onChange={(evento) => setTextoConversa(evento.target.value)}
                       />
+                      <p id="contador-mensagem-portal" className="text-xs text-texto-suave">
+                        {formatarQuantidade(textoConversa.length)} de {formatarQuantidade(LIMITE_MENSAGEM)} caracteres
+                      </p>
+                      {/* Só o limite é anunciado: ler o contador a cada letra atrapalharia quem usa leitor de tela. */}
+                      <p role="status" className="text-sm text-alerta-forte">
+                        {textoConversa.length >= LIMITE_MENSAGEM ? 'Você chegou ao limite. Se colou um texto maior, o final ficou de fora.' : ''}
+                      </p>
                       <div className="flex justify-end">
                         <Botao type="submit" disabled={enviandoConversa || !textoConversa.trim()}>
                           <Send className="mr-2 h-4 w-4" />{enviandoConversa ? 'Enviando' : 'Enviar mensagem'}
@@ -1732,15 +1771,17 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                   <AlertTriangle size={18} />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-base font-semibold">Portal indisponível</h2>
-                  <p className="mt-1 break-words text-sm text-texto-suave">{erroCarregamento ?? 'Não foi possível carregar suas informações.'}</p>
+                  <h2 className="text-base font-semibold">{sessaoEncerrada ? 'Sua sessão terminou' : 'Portal indisponível'}</h2>
+                  <p className="mt-1 break-words text-sm text-texto-suave">{sessaoEncerrada ? 'Entre novamente para ver esta tela.' : erroCarregamento ?? 'Não foi possível carregar suas informações.'}</p>
                 </div>
               </div>
               <div>
-                <Botao type="button" variante="primario" onClick={() => void carregar()}>
-                  <RefreshCcw className="h-4 w-4" />
-                  Tentar novamente
-                </Botao>
+                {sessaoEncerrada ? <EntrarNovamente /> : (
+                  <Botao type="button" variante="primario" onClick={() => void carregar()}>
+                    <RefreshCcw className="h-4 w-4" />
+                    Tentar novamente
+                  </Botao>
+                )}
               </div>
             </Cartao>
           )
