@@ -1,0 +1,182 @@
+# FOOD06 CV-04 fatia 4: envio garantido dos avisos e do Google na agenda
+
+- Situação: **só planejamento** (2026-12-28). Nenhum código, migration ou configuração muda aqui. A implementação espera a
+  aprovação da #779 e as respostas do proprietário às cinco perguntas do fim.
+- Risco da implementação: **R4** (PHI, eliminação da ficha, provedor externo, migration).
+- Depende de: #778, #779 e #780, nessa ordem. Base: `food06-cv-04-entregas-assincronas.md` e
+  `food06-cv-04-fatia3-google-plano.md`.
+- As referências ao código foram lidas na ponta da #780 (`8c400a41`), que ainda não está na `main`. Conferir de novo ao começar.
+
+## Problema
+
+Hoje a consulta é gravada primeiro. Só depois do commit o servidor chama o Google e, em seguida, grava os avisos de e-mail e
+WhatsApp (`ServicoAgenda.criarConsulta`, `executarRemarcacao`, `executarCancelamento`).
+
+1. **Trabalho perdido.** Se o servidor cair ou for reiniciado nesse intervalo, a consulta existe, mas nada registra que
+   falta criar o evento ou avisar o paciente. O painel mostra "Pendente" e alguém precisa perceber e clicar em reprocessar.
+2. **Falha do Google sem nova tentativa.** Uma falha de alguns segundos vira "Falha" até alguém reprocessar à mão.
+3. **Janela residual da opção C** (`food06-cv-02a-escopo-paciente-ciclo-vida.md`, aceita até esta fatia). A eliminação não tem
+   como cancelar um envio que ainda não foi gravado em lugar nenhum.
+4. **Remoção compensatória de melhor esforço.** Se a ficha é eliminada com a criação do evento em andamento,
+   `compensarEventoGoogleCriado` tenta apagar uma vez e ignora a falha.
+5. **Série lenta.** A série cria as ocorrências uma a uma, e cada uma espera o Google (até 15 segundos
+   por chamada) antes da próxima.
+
+O que já está protegido e **não** muda: a mensagem gravada tem outbox e worker com novas tentativas; o worker relê a ficha antes
+do provedor; a eliminação cancela mensagens pendentes; e a fila da fatia 3 apaga do Google os eventos da ficha eliminada.
+
+## Comportamento proposto
+
+1. Se a consulta foi gravada, o pedido de sincronizar com o Google e os avisos também foram. Se a gravação falhar, nada fica.
+2. Ao criar, remarcar ou cancelar **uma** consulta, o servidor continua tentando o Google na hora, como hoje. Se não der certo, a
+   resposta informa que será tentado de novo, e a fila assume.
+3. Em série, a resposta não espera o Google: a fila envia cada ocorrência.
+4. **Vale o último estado.** Uma consulta tem no máximo um pedido pendente no Google. Remarcar três vezes antes do envio gera um
+   evento, com o último horário.
+5. Ficha `DELETION_PENDING`: criação e atualização não saem e o pedido espera. Cancelamento continua saindo, sem avisar
+   convidados (regra atual). Se a eliminação for cancelada, a fila retoma.
+6. Ficha `DELETED`: na mesma transação, o pedido pendente sai da fila e a fila de remoção da fatia 3 assume.
+7. O botão de reprocessar continua e passa a significar "tentar agora".
+
+## Desenho
+
+### Avisos: sem fila nova
+
+`mensagens_notificacao` e `outbox_eventos` já são duráveis. Falta gravá-las **na transação da consulta**.
+
+- `dispararAvisoAgenda` passa a aceitar a transação de quem chama. Hoje abre a própria. A trava da ficha é a que a consulta já tem.
+- Canal, modelo e contato são lidos antes ou dentro da transação, sem chamada externa. Canal, modelo ou contato ausente continua
+  resultando em "ignorado" e **nunca** desfaz a consulta.
+- A gravação dos avisos roda em um `savepoint`. Erro inesperado desfaz só o aviso e deixa `falhou` na consulta, reprocessável.
+- Publicar na fila continua depois do commit. Se falhar, a rodada da outbox (30 segundos) publica.
+- Chave de idempotência, versão do aviso e dedupe atuais ficam como estão. O aviso não depende do resultado do Google: o texto usa o
+  horário e o link gravados na consulta.
+
+### Google: tabela própria
+
+`outbox_eventos` não tem próxima tentativa nem unicidade por consulta, e guarda conteúdo em `payload`. Pelos mesmos motivos da
+fatia 3, a recomendação é uma tabela própria, `agenda_envios_google`, com:
+
+| Coluna | Uso |
+| --- | --- |
+| `tenant_id`, `consulta_id` | chave única: um pedido por consulta. FK composta com `on delete restrict` |
+| `pedido` | número que aumenta a cada mudança da consulta |
+| `escrita_seq_vista` | `google_escrita_seq` da consulta quando o pedido foi feito |
+| `estado` | `pendente` ou `bloqueado` |
+| `tentativas`, `proxima_tentativa_em`, `reserva`, `ultimo_erro` | iguais às da `agenda_remocoes_google`; `ultimo_erro` só aceita código |
+| `criado_em`, `atualizado_em` | relógio do banco |
+
+Sem nome, contato, horário ou título: o conteúdo é lido da consulta na hora do envio. RLS forçada e papel de runtime sem
+privilégio novo. Não reutilizar `agenda_remocoes_google`: lá a existência da linha significa "ficha eliminada, apagar", e misturar os
+dois sentidos poderia apagar o evento de uma ficha ativa.
+
+### Envio
+
+1. **Gravar o pedido.** Na transação da consulta, com as travas ficha → consulta → pedido, `insert ... on conflict` soma 1 ao
+   `pedido`, zera tentativas e volta a `pendente`. Sem conexão com o Google, não há pedido.
+2. **Reservar.** Uma transação curta grava a reserva com id próprio.
+3. **Decidir sob trava.** Reler ficha e consulta. A ação sai do estado atual: consulta aberta sem vínculo cria, com vínculo
+   atualiza, cancelada apaga; cancelada que nunca teve envio não chama o Google.
+4. **Numerar só agora.** `alocarSeqEscritaGoogle` passa a rodar no passo 3, e **não** na transação da consulta. Um número alocado e
+   nunca enviado apaga a marca `google_escritas_respondidas`, e a fatia 3 leria isso como "envio sem resposta": espera de 24 horas e
+   limpeza de 12 meses travada sem motivo.
+5. **Chamar o Google fora de transação**, com as proteções atuais: destino registrado antes da criação, id determinístico, conferência
+   depois do OAuth e `If-Match`.
+6. **Registrar.** O resultado passa pela precedência atual. A linha só sai se a `reserva` e o `pedido` ainda forem os lidos. Se a consulta
+   mudou durante o envio, a linha fica e é enviada de novo, já com o estado novo.
+7. **Falhar.** Esperas de 1 minuto, 5 minutos, 30 minutos, 2 horas, 6 horas e 24 horas. Depois da última, `bloqueado`. Conexão desligada
+   ou revogada bloqueia sem gastar tentativas e volta a `pendente` na reconexão.
+
+A tentativa imediata usa os mesmos passos 2 a 6, então ela e a rotina não disputam a mesma consulta: quem reservou envia.
+
+### Eliminação, adoção e compensação
+
+- A transação que grava `DELETED` apaga o pedido e, para a consulta que pode ter evento, cria a tarefa de remoção da fatia 3.
+- Envio em andamento nesse instante: o destino já foi registrado sob a trava, então a tarefa de remoção existe. Ela espera 10 minutos e
+  apaga, ou espera 24 horas quando não houve resposta (regras da #779).
+- Por isso `compensarEventoGoogleCriado` **deixa de existir**. A decisão "Coordenação na cv 4" (2026-12-11) fica atendida por um dono só
+  em cada estado: ficha ativa, a fila de envio e a adoção, sob a mesma trava; ficha `DELETED`, só a fila de remoção.
+- A adoção pela importação continua igual. Se ela gravar o vínculo antes, o envio encontra o evento e atualiza em vez de criar outro.
+- Quando a transição para `DELETION_PENDING` existir, ela precisa travar a ficha com `FOR UPDATE` (contrato já registrado na CV-04).
+
+### Outros caminhos que chamam o Google ou reenviam avisos
+
+- **Central operacional** (`reprocessarGoogleCalendar`): deixa de chamar o Google por conta própria e aciona a mesma fila.
+- **`reprocessarMensagemFalha`**: passa a reler a ficha sob trava e recusa a que não aceita escrita. Hoje quem barra é o worker.
+- **Agenda pública e API de integração**: usam `criarConsulta` e herdam a garantia. `desfazerConsultaCriada` cancela o pedido se
+  nada saiu.
+- **Cancelamento vindo do próprio Google**: não gera pedido, como hoje.
+- **Follow-ups, lembretes e reagendamento após falta** são da fatia 2. Fora daqui.
+- **Limpeza de 12 meses**: consulta com pedido na fila não é apagada.
+
+## Efeito para quem usa
+
+Simulação sequencial do agente principal, **não independente**. A etapa A formal do `docs/agents/ux/PROCEDIMENTO.md` roda no início da 4b.
+
+- **Nutricionista.** Hoje "Pendente" não diz se alguém precisa agir. Textos propostos: "Enviando ao Google", "Nova tentativa às
+  14:30" e "Precisa de atenção: reconecte o Google". O alerta de integração só aparece no terceiro caso.
+- **Paciente.** Pode receber o convite do Google alguns minutos ou horas depois, se o Google estiver fora do ar. A pergunta 2 limita
+  isso. E-mail e WhatsApp do OctaClin não esperam o Google.
+
+## Migration (1099, a conferir na hora)
+
+- Aditiva: cria a tabela, o índice da fila e a RLS. `@aplicacao fora-de-banda`, aplicada **antes** do deploy, porque a consulta passa a
+  gravar nela.
+- Não preenche nada do passado (pergunta 3).
+- `down` recusa se houver pedido na fila, como na 1097.
+- Linha nova em `food06-cv-03-matriz-retencao.md`, exigida pelo gate de retenção.
+
+## Voltar para a versão anterior
+
+- A versão anterior ignora a tabela e volta ao comportamento de hoje. Pedidos na fila param; o painel os mostra como pendentes e o
+  botão de reprocessar funciona.
+- Ao subir de novo, o pedido é antigo mas o conteúdo não: ele lê o estado atual. Se a versão anterior já sincronizou depois do pedido
+  (`google_escrita_seq` maior que `escrita_seq_vista` e último resultado certo), a linha sai sem chamar o Google, e o convidado
+  não recebe outro aviso.
+- Aviso já gravado segue o caminho da outbox, igual nas duas versões.
+
+## Testes previstos (falhando antes)
+
+- Queda simulada logo depois do commit: a rotina envia o evento e os avisos, uma vez cada.
+- Falha ao gravar o pedido desfaz a consulta. Falha ao gravar o aviso não desfaz.
+- Três remarcações antes do envio geram um evento, com o último horário.
+- Remarcação e cancelamento **durante** o envio: a linha fica e o Google termina com o estado final.
+- Criada e cancelada antes do envio: nenhuma chamada ao Google, e `google_escritas_respondidas` continua verdadeira.
+- Tentativa imediata e rotina ao mesmo tempo, e duas rotinas ao mesmo tempo: uma chamada só.
+- Eliminação contra envio, nas duas ordens, em PostgreSQL real: pendente sai da fila; em andamento vira tarefa de remoção.
+- `DELETION_PENDING`: criação e atualização esperam, cancelamento sai sem avisar, e a volta para ativa retoma.
+- Adoção contra envio, nas duas ordens: um evento só.
+- Conexão revogada bloqueia; reconexão libera. Depois da última espera, bloqueia.
+- Volta de versão: pedido antigo já sincronizado sai sem chamada.
+- Série de 12 ocorrências com o Google fora do ar: resposta sem esperar o Google e 12 pedidos na fila.
+- Isolamento entre clínicas com a role de runtime. Tabela, log e erro sem dado do paciente.
+
+## Fatiamento
+
+| Fatia | Conteúdo | Migration | Revisão |
+| --- | --- | --- | --- |
+| **4a** | Avisos na transação da consulta e `reprocessarMensagemFalha` relendo a ficha | não | Codex (R4) |
+| **4b** | Tabela, gravação do pedido, rotina de envio, tentativa imediata, eliminação e fim da compensação | 1099 | Codex (R4) |
+| **4c** | Central operacional pela fila, série sem espera e textos do painel | não | Codex (R4) |
+
+A 4a não depende da tabela nova e já fecha a perda de avisos. A 4b não pode ser dividida: gravar pedidos sem quem os envie, ou enviar sem
+a eliminação cancelar, deixaria a `main` pior do que hoje.
+
+## O que continua sem garantia
+
+- Entre a última releitura da ficha e a resposta do provedor existe um intervalo de segundos. Fechá-lo exigiria prender a ficha durante
+  uma chamada de internet, o que foi recusado por risco de travamento. O evento é apagado depois pela fatia 3; convite, e-mail ou WhatsApp já
+  entregue não volta.
+- "Uma vez" vale para o OctaClin. Se o Google criar o evento e a resposta se perder, a nova tentativa encontra o mesmo id e não cria
+  outro. Os provedores de e-mail e WhatsApp continuam com a regra atual da outbox.
+- A fila não cobre evento criado direto no Google pelo profissional.
+
+## Perguntas ao proprietário
+
+| # | Pergunta | Recomendação |
+| --- | --- | --- |
+| 1 | Ao marcar uma consulta, a tela deve continuar esperando o Google responder? | **Sim, para uma consulta**: o profissional vê o resultado na hora. Em série, não esperar |
+| 2 | Se o Google ficar fora do ar e a consulta já tiver começado, ainda criar o evento? | **Não.** Parar no horário de início. Apagar evento de consulta cancelada continua valendo depois |
+| 3 | Consultas antigas que estão "Pendente" ou "Falha" devem ser enviadas sozinhas quando isso entrar? | **Não.** O convite chegaria do nada a pacientes. Continuam com o botão |
+| 4 | Se o Google estiver desconectado quando a consulta for marcada, enviar tudo ao conectar? | **Não**, pelo mesmo motivo. Só retomar o que já estava na fila quando a conexão caiu |
+| 5 | Depois de quanto tempo de falha avisar o profissional? | **Quando a fila desistir (cerca de um dia e meio)** ou na hora, se for preciso reconectar o Google |
