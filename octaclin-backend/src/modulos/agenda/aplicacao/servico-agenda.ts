@@ -1532,6 +1532,7 @@ export class ServicoAgenda {
             // Ainda sem escrita no Google: a marca cai se alguma ficar sem resposta (R4-756-01).
             googleEscritasRespondidas: true,
             googleDestinos: [],
+            googleDestinosSeq: '0',
             notificacoes: {},
             payload: {
               pacienteNome,

@@ -58,6 +58,8 @@ const TENTATIVAS_PATCH_CONDICIONAL = 3;
 interface CancelarEventoGoogleEntrada {
   calendarId: string;
   eventId: string;
+  /** R4-779-08: apaga só esta versão do evento (`If-Match`). Mudou desde a leitura: o Google recusa (412). */
+  versao?: string;
   credenciais?: CredenciaisGoogleCalendar;
   /**
    * CV-02b lote 2 (R4-691-01): `false` cancela com `sendUpdates=none`, sem o aviso do Google aos convidados.
@@ -154,6 +156,7 @@ interface RespostaEventoGoogle {
 
 interface EventoGoogleBruto {
   id: string;
+  etag?: unknown;
   status: string;
   htmlLink?: string;
   description?: string;
@@ -373,9 +376,12 @@ export class ServicoGoogleCalendar {
       if (evento?.extendedProperties?.private?.octaclinConsultaId !== entrada.consultaId) {
         return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Evento do Google Calendar nao pertence a consulta.' };
       }
+      // R4-779-08: o DELETE vale só para a versão em que o marcador foi conferido. Sem ela, ou se mudou, confere de novo depois.
+      if (typeof evento.etag !== 'string' || !evento.etag) throw new InternalServerErrorException('Versao ausente ao conferir evento Google Calendar.');
       const cancelado = await this.cancelarEvento({
         calendarId,
         eventId,
+        versao: evento.etag,
         credenciais: entrada.credenciais,
         decidirAvisoNoEnvio: entrada.decidirAvisoNoEnvio
       });
@@ -532,7 +538,7 @@ export class ServicoGoogleCalendar {
         {
           ...opcoesSegurasFetchExterno(),
           method: 'DELETE',
-          headers: { Authorization: `Bearer ${accessToken}` }
+          headers: { Authorization: `Bearer ${accessToken}`, ...(entrada.versao ? { 'If-Match': entrada.versao } : {}) }
         }
       );
       if (!resposta.ok && resposta.status !== 410) {

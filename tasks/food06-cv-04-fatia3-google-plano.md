@@ -81,22 +81,30 @@ na matriz de retenção (gate da #723).
 
 | Situação | O que faz |
 | --- | --- |
+| Nenhum envio autorizado e sem vínculo (a eliminação chegou antes da decisão) | Encerra sem chamar o Google (R4-779-09) |
 | Envio feito só para a agenda de hoje | Procura pelo evento vinculado ou, sem vínculo, pelo id fixo da consulta. Só apaga com o marcador dela, sem avisar. Apagado, já cancelado, 410 ou ausente na lista completa: feito |
 | Envio feito para outra agenda | Não procura nem apaga na de hoje: `conexao_trocada` |
 | Envio feito para mais de uma agenda | Apaga na de hoje, se ela for uma delas, e bloqueia: `conexao_trocada` |
-| Não se sabe para onde foi (consulta anterior à 1098, ou agenda não identificada no envio) | Apaga o que achar na de hoje e bloqueia: `conta_desconhecida` |
+| Não se sabe para onde foi (consulta anterior à 1098, agenda não identificada no envio, ou escrita de versão que não registra o destino) | Apaga o que achar na de hoje e bloqueia: `conta_desconhecida` |
 | Profissional sem conexão | `sem_conexao`, sem chamar o Google. Com a agenda compartilhada antiga (`GOOGLE_CALENDAR_REFRESH_TOKEN`), valem as linhas acima |
-| Google desconectado | `google_desconectado`. Volta sozinha quando o profissional reconecta |
-| Falha (rede, 403, lista ilegível, marcador de outra consulta, acesso revogado) | Novas tentativas em 1, 4, 16 e 24 h (quatro vezes); a oitava falha bloqueia |
+| Google desconectado | `google_desconectado`. Volta sozinha quando o profissional reconecta, inclusive se foi durante a rodada (R4-779-05) |
+| Falha (rede, 403, lista ilegível, marcador de outra consulta, acesso revogado, evento mudou depois da conferência) | Novas tentativas em 1, 4, 16 e 24 h (quatro vezes); a oitava falha bloqueia |
 
-- **Migration 1098 (`agenda_consultas.google_destinos`).** Sob a mesma trava que autoriza a criação do evento, e antes do envio,
+- **Migration 1098, `agenda_consultas.google_destinos`.** Sob a mesma trava que autoriza a criação do evento, e antes do envio,
   a consulta guarda qual agenda vai recebê-lo. O valor é um hash da consulta com o id da agenda: serve para comparar envios da
-  mesma consulta, não identifica a conta nem liga consultas entre si. Nulo quer dizer "não se sabe"; vazio, "nada enviado"
-  (R4-779-01 e 04). Se o Google não informar o id da agenda, o evento é criado e o destino fica desconhecido.
+  mesma consulta, não identifica a conta nem liga consultas entre si. Vazio quer dizer "nada enviado" (R4-779-01 e 04). Se o
+  Google não informar o id da agenda, o evento é criado e a lista ganha o item `desconhecida`, que não sai mais.
+- **Migration 1098, `agenda_consultas.google_destinos_seq`.** Número da última escrita feita por uma versão que registra
+  destinos. A lista só vale quando ele é igual a `google_escrita_seq`: uma versão anterior soma a escrita e não mexe nele, e a
+  diferença aparece sozinha (R4-779-07). Negativo: escrita que já estava respondida quando a 1098 passou (ver limites).
+- **Migration 1098, `agenda_remocoes_google.conexao_vista`.** A conexão que a tentativa leu, ou nula se não havia. Uma conexão
+  ativa diferente dela reabre a tarefa bloqueada, sem comparar o relógio do servidor com o do banco (R4-779-05).
+- O DELETE leva a versão do evento em que o marcador foi conferido (`If-Match`). Se o evento mudou, o Google recusa e a próxima
+  tentativa confere tudo de novo. Sem a versão, não apaga (R4-779-08).
 - A mesma prova vale para a limpeza da agenda e para decidir se a eliminação grava a tarefa: "não achei" só libera a consulta que
   nunca teve envio, e a resposta de uma agenda não fala pelas outras.
 - Só começa 10 minutos depois da eliminação: uma criação em voo ainda pode chegar ao Google. O tempo conta desde a ficha já
-  travada, não desde o início da transação. Se um envio nunca teve resposta, "não achei" só vale 24 horas depois; até lá a tarefa
+  travada, não desde o início da transação. Se algum envio, mesmo que não o último, ficou sem resposta, "não achei" só vale 24 horas depois; até lá a tarefa
   tenta de novo (R4-779-06).
 - Reserva, espera e novas tentativas usam o relógio do banco, lido em cada passo. A reserva vale 30 minutos a partir dela, e não do
   início da rodada (R4-779-05).
@@ -109,15 +117,41 @@ na matriz de retenção (gate da #723).
 
 **Limites conhecidos:**
 
-- Consulta anterior à 1098, com vínculo, cancelada aqui e com a exclusão confirmada pelo Google: conta como sem evento, como na
-  R4-756-01, e não ganha tarefa. Se antes desse evento houve um envio sem resposta para outra conta, o banco não tem como saber.
+- Consulta com vínculo, cancelada, com a exclusão confirmada pelo Google **antes da 1098**: conta como sem evento, como na
+  R4-756-01, e não ganha tarefa. A migration grava quais são (`google_destinos_seq` negativo); qualquer escrita posterior tira a exceção. Se antes desse evento houve um envio sem resposta para outra conta, o banco não tem como saber.
 - A criação do evento avisa o paciente (`sendUpdates=all`). Uma criação enviada segundos antes da eliminação ainda pode gerar o
   convite; a rotina apaga o evento, não o e-mail.
-- Durante a troca de versão no deploy, a versão anterior ainda pode criar um evento sem gravar o destino. Se a consulta já tinha
-  destino gravado pela nova, só a troca de conta nesse mesmo intervalo deixaria um evento sem registro.
-- **Voltar o código para antes da 1098:** a versão anterior envia sem gravar o destino. Antes de publicar de novo a versão nova,
-  com a role owner e `row_security = off`, `update agenda_consultas set google_destinos = null where atualizado_em >= '<início da
-  volta>' or google_escrita_seq <> google_resumo_seq`.
+
+### Troca de versão e volta (R4-779-07)
+
+O risco é uma versão que não registra destinos escrever no Google. O banco mostra isso sozinho (`google_destinos_seq` diferente de
+`google_escrita_seq`, ou nulo): a versão nova trata o destino como desconhecido, não encerra a tarefa e não apaga a consulta. Não há
+`UPDATE` de ajuste a rodar. O que resta é a versão anterior apagar a consulta, porque a limpeza dela não olha os destinos. Por isso:
+
+**Na ida**
+
+1. Aplicar 1097 e 1098, nessa ordem, antes do deploy.
+2. `OCTACLIN_LIMPEZA_AGENDA_HABILITADA` desligada (é o padrão) até o último processo da versão anterior terminar.
+
+**Na volta para uma versão anterior à 1098**
+
+1. Desligar `OCTACLIN_LIMPEZA_AGENDA_HABILITADA` **antes** de publicar a versão anterior e manter assim. Desligada, nenhuma versão
+   apaga a consulta: nem a limpeza diária, nem a eliminação da ficha.
+2. Manter as migrations 1097 e 1098. O `down` da 1098 recusa se já houver destino registrado: refazer a migration depois daria
+   valor de prova a confirmações que não têm.
+3. A fila para: a versão anterior não tem a rotina. As tarefas ficam guardadas.
+
+**Ao publicar de novo a versão nova**
+
+1. Esperar o último processo da versão anterior terminar.
+2. Conferir, por clínica (`select set_config('app.tenant_id', '<clínica>', true)` dentro de uma transação), quantas fichas foram
+   eliminadas sem tarefa na volta. Só a contagem:
+   `select count(*) from agenda_consultas c join pacientes p on p.tenant_id = c.tenant_id and p.id = c.paciente_id where
+   p.status_ciclo_vida = 'DELETED' and (c.google_destinos is distinct from '{}' or c.google_destinos_seq is distinct from
+   c.google_escrita_seq or c.google_event_id is not null) and not exists (select 1 from agenda_remocoes_google t where t.tenant_id =
+   c.tenant_id and t.consulta_id = c.id)`.
+3. Religar a limpeza. Ela termina as fichas eliminadas sem tarefa e grava a tarefa de cada consulta que ainda pode ter evento.
+4. Repetir a contagem do passo 2 depois da rodada. O que sobrar são consultas com a exclusão já confirmada antes da 1098.
 
 ## O que a 3c entregou
 

@@ -60,17 +60,31 @@ export const ERRO_EVENTO_GOOGLE_INCERTO = 'Evento do Google pode ter sido criado
 export const ERRO_EVENTO_GOOGLE_CANCELADO =
   'O evento desta consulta foi excluído no Google Agenda e não é recriado automaticamente. Se precisar dele, crie o evento direto no Google Agenda.';
 
-/** R4-779-04: agenda que vai receber a criação do evento. Desconhecida uma vez, a história inteira fica desconhecida (nulo). */
+/** R4-779-01/07: em `google_destinos`, falta um pedaço da história: agenda não identificada, ou escrita que não a registrou. */
+export const DESTINO_GOOGLE_DESCONHECIDO = 'desconhecida';
+
+/** Agendas que receberam a criação do evento. `undefined`: a lista não conta a história inteira e não prova nada. */
+export function destinosGoogleConhecidos(consulta: AgendaConsultaOrm): string[] | undefined {
+  const { googleDestinos: destinos, googleDestinosSeq: seq, googleEscritaSeq: escrita } = consulta;
+  return destinos && seq === (escrita ?? '0') && !destinos.includes(DESTINO_GOOGLE_DESCONHECIDO) ? destinos : undefined;
+}
+
+/** R4-779-04: agenda que vai receber a criação do evento. */
 export const SQL_GRAVAR_DESTINO_GOOGLE = `UPDATE agenda_consultas SET google_destinos = CASE
-      WHEN google_destinos IS NULL OR $3::text IS NULL THEN NULL
-      WHEN $3 = ANY(google_destinos) THEN google_destinos
-      ELSE array_append(google_destinos, $3) END
+      WHEN COALESCE($3::text, 'desconhecida') = ANY(google_destinos) THEN google_destinos
+      ELSE array_append(COALESCE(google_destinos, '{desconhecida}'), COALESCE($3::text, 'desconhecida')) END
   WHERE id = $1 AND tenant_id = $2`;
 
-/** R4-756-01: escrita alocada com a anterior sem resposta gravada (servidor caiu, resultado superado) apaga a marca. */
+/** R4-756-01: escrita alocada com a anterior sem resposta gravada (servidor caiu, resultado superado) apaga a marca.
+ * R4-779-07: a lista de destinos só continua valendo se a escrita anterior também foi desta versão. */
 export const SQL_ALOCAR_SEQ_ESCRITA_GOOGLE = `WITH alocada AS (
     UPDATE agenda_consultas SET google_escrita_seq = google_escrita_seq + 1,
-      google_escritas_respondidas = google_escritas_respondidas AND google_escrita_seq = google_resumo_seq
+      google_escritas_respondidas = google_escritas_respondidas AND google_escrita_seq = google_resumo_seq,
+      google_destinos_seq = google_escrita_seq + 1,
+      google_destinos = CASE
+        WHEN google_destinos IS NOT NULL AND google_destinos_seq = google_escrita_seq THEN google_destinos
+        WHEN 'desconhecida' = ANY(google_destinos) THEN google_destinos
+        ELSE array_append(google_destinos, 'desconhecida') END
     WHERE id = $1 AND tenant_id = $2
     RETURNING google_escrita_seq
   )
@@ -99,7 +113,7 @@ export const SQL_GRAVAR_RESUMO_GOOGLE = `UPDATE agenda_consultas
  * deixa o resumo que já significa "excluído no Google": é ele que libera a consulta para a limpeza da agenda.
  */
 export const SQL_LIMPAR_GOOGLE_DA_FICHA_ELIMINADA = `UPDATE agenda_consultas
-    SET google_calendar_id = NULL, google_event_id = NULL, google_event_html_link = NULL, google_destinos = '{}',
+    SET google_calendar_id = NULL, google_event_id = NULL, google_event_html_link = NULL, google_destinos = '{}', google_destinos_seq = google_escrita_seq + 1,
       google_escrita_seq = google_escrita_seq + 1, google_resumo_seq = google_escrita_seq + 1, google_resumo = $3::jsonb,
       notificacoes = COALESCE(notificacoes, '{}'::jsonb) - '{googleCalendar,googleCalendarSeq}'::text[],
       payload = COALESCE(payload, '{}'::jsonb) - '{googleCalendar,googleCalendarSeq}'::text[],
