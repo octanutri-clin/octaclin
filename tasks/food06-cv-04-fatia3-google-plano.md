@@ -118,7 +118,8 @@ na matriz de retenção (gate da #723).
 - **Na sincronização, observar é tolerante e agir é estrito (R4-779-11 e R4-779-13).** Para registrar que o evento está lá, basta o
   id: um marcador de outro tipo conta como ausente. Para cancelar, adotar, mexer em bloqueios ou avançar o token, todas as páginas
   precisam seguir o contrato documentado pelo Google: itens em lista, cada um com id, situação conhecida e, se não estiver
-  excluído, início e fim legíveis (os dois com hora e fuso, ou os dois de dia inteiro). Cada página traz exatamente um token: o da
+  excluído, início e fim legíveis: os dois com hora, ou os dois de dia inteiro, e o fim não antes do início. O fuso da hora vem no
+  próprio horário ou no campo `timeZone` (R4-779-15). Cada página traz exatamente um token: o da
   página seguinte ou, só na última, o de sincronização (R4-779-14). Se uma página não seguir isso, nada da lista é aplicado e ela
   é pedida de novo com o mesmo token.
 - **O que foi visto é gravado mesmo quando o resultado é descartado (R4-779-11).** Se a ficha parou de aceitar escrita durante a

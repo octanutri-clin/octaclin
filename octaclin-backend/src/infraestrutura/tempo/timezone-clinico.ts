@@ -32,3 +32,29 @@ export async function obterTimezoneClinicoDoTenant(m: EntityManager, tenantId: s
 export function dataIsoNoTimezoneClinico(timezone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
 }
+
+/**
+ * Instante de um horário local `AAAA-MM-DDTHH:MM:SS` em um fuso IANA; indefinido se o fuso não existir. Na mudança de
+ * horário vale a regra do RFC 5545: a hora repetida é a primeira, e a pulada conta com o deslocamento anterior.
+ */
+export function instanteNoFuso(local: string, fuso: string): Date | undefined {
+  // O Intl também aceita `+03:00`, que não é nome de fuso.
+  if (!/^[A-Za-z]/.test(fuso)) return undefined;
+  let formatador: Intl.DateTimeFormat;
+  try {
+    formatador = new Intl.DateTimeFormat('en-US', {
+      timeZone: fuso, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric'
+    });
+  } catch {
+    return undefined;
+  }
+  const alvo = Date.parse(`${local}Z`);
+  const deslocamento = (instante: number) => {
+    const segundoCheio = Math.floor(instante / 1000) * 1000;
+    const p = Object.fromEntries(formatador.formatToParts(segundoCheio).map((parte) => [parte.type, Number(parte.value)]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - segundoCheio;
+  };
+  const DIA_MS = 24 * 60 * 60 * 1000;
+  const [antes, depois] = [alvo - deslocamento(alvo - DIA_MS), alvo - deslocamento(alvo + DIA_MS)];
+  return new Date([antes, depois].find((instante) => instante + deslocamento(instante) === alvo) ?? antes);
+}
