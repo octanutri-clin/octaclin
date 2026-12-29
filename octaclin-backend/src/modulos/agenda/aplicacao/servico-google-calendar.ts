@@ -240,29 +240,57 @@ function eventoAtivo(evento: { id?: string; status?: string } | null | undefined
 
 interface EventoLido { evento: EventoGoogleAlterado; completo: boolean }
 
+const SITUACOES_EVENTO_GOOGLE = ['confirmed', 'tentative', 'cancelled'];
+const FORMATO_DIA = /^\d{4}-\d{2}-\d{2}$/;
+/** O deslocamento do fuso é obrigatório: sem ele, o horário seria lido no fuso do servidor. */
+const FORMATO_INSTANTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** `new Date` aceita 30 de fevereiro e devolve março. */
+function diaExiste(dia: string): boolean {
+  const data = new Date(`${dia}T00:00:00Z`);
+  return !Number.isNaN(data.getTime()) && data.toISOString().startsWith(dia);
+}
+
+/** `start` ou `end`: hora marcada (`dateTime`) ou dia inteiro (`date`), nunca os dois. Indefinido: ilegível. */
+function lerMomento(valor: unknown): { instante?: Date } | undefined {
+  const { date, dateTime } = (valor ?? {}) as { date?: unknown; dateTime?: unknown };
+  if (dateTime === undefined) return typeof date === 'string' && FORMATO_DIA.test(date) && diaExiste(date) ? {} : undefined;
+  if (date !== undefined || typeof dateTime !== 'string' || !FORMATO_INSTANTE.test(dateTime) || !diaExiste(dateTime.slice(0, 10))) return undefined;
+  const instante = new Date(dateTime);
+  return Number.isNaN(instante.getTime()) ? undefined : { instante };
+}
+
+/** Os dois do mesmo tipo, e o fim não antes do início. */
+function intervaloLegivel(inicio: { instante?: Date } | undefined, fim: { instante?: Date } | undefined): boolean {
+  if (!inicio || !fim || Boolean(inicio.instante) !== Boolean(fim.instante)) return false;
+  return !inicio.instante || inicio.instante <= (fim.instante as Date);
+}
+
 /** R4-779-13: item da lista de alterações, com os campos conferidos. Sem id não há evento; `completo` diz se ele pode ser aplicado. */
 function lerEventoAlterado(item: unknown): EventoLido | undefined {
   const bruto = item as Partial<EventoGoogleBruto> | null | undefined;
   if (typeof bruto?.id !== 'string' || !bruto.id) return undefined;
   const texto = (valor: unknown) => (typeof valor === 'string' && valor ? valor : undefined);
-  const instantes = [bruto.start?.dateTime, bruto.end?.dateTime] as unknown[];
-  const [inicioEm, fimEm] = instantes.map((valor) => (texto(valor) ? new Date(valor as string) : undefined));
-  const htmlLink = texto(bruto.htmlLink);
+  const inicio = lerMomento(bruto.start), fim = lerMomento(bruto.end), htmlLink = texto(bruto.htmlLink);
   return {
     evento: {
       id: bruto.id,
       status: bruto.status as string,
       octaclinConsultaId: texto(bruto.extendedProperties?.private?.octaclinConsultaId),
-      inicioEm,
-      fimEm,
+      inicioEm: inicio?.instante,
+      fimEm: fim?.instante,
       ...(htmlLink ? { htmlLink } : {})
     },
-    completo: Boolean(texto(bruto.status)) && instantes.every((valor) => valor === undefined || !Number.isNaN(Date.parse(String(texto(valor)))))
+    // O excluído pode vir só com id e situação.
+    completo: SITUACOES_EVENTO_GOOGLE.includes(bruto.status as string) && (bruto.status === 'cancelled' || intervaloLegivel(inicio, fim))
   };
 }
 
-function tokenValido(token: unknown): boolean {
-  return token === undefined || (typeof token === 'string' && token !== '');
+/** R4-779-14: o Google manda exatamente um: o da página seguinte ou, só na última, o de sincronização. */
+function tokensDaPaginaValidos({ nextPageToken, nextSyncToken }: RespostaListaEventosGoogle): boolean {
+  if ((nextPageToken === undefined) === (nextSyncToken === undefined)) return false;
+  const token: unknown = nextPageToken ?? nextSyncToken;
+  return typeof token === 'string' && token !== '';
 }
 
 function textoComparavel(valor: unknown): string {
@@ -694,24 +722,23 @@ export class ServicoGoogleCalendar {
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(credenciais.calendarId)}/events?${parametros.toString()}`,
         { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
       );
-      const corpo = (await resposta.json()) as RespostaListaEventosGoogle;
-
       if (!resposta.ok) {
         if (resposta.status === 410) throw new SyncTokenExpiradoError();
         throw new InternalServerErrorException(`Falha ao listar eventos alterados: HTTP ${resposta.status}.`);
       }
 
-      const itens = Array.isArray(corpo?.items) ? (corpo.items as unknown[]) : [];
-      const lidos = itens.map(lerEventoAlterado);
+      const corpo = (await lerJsonSemConteudoRemoto(resposta)) as RespostaListaEventosGoogle | null | undefined;
+      const itens: unknown = corpo?.items;
+      const lidos = Array.isArray(itens) ? itens.map(lerEventoAlterado) : [];
       // R4-779-11: observar é tolerante, porque basta o id para saber que o evento está lá.
       await aoLerPagina?.(lidos.flatMap((lido) => (lido ? [lido.evento] : [])));
       // R4-779-13: agir é estrito. Uma página que não se lê por inteiro derruba a lista, e o chamador mantém o token.
-      if (!Array.isArray(corpo?.items) || !lidos.every((lido) => lido?.completo) || !tokenValido(corpo.nextPageToken) || !tokenValido(corpo.nextSyncToken)) {
+      if (!corpo || !Array.isArray(itens) || !lidos.every((lido) => lido?.completo) || !tokensDaPaginaValidos(corpo)) {
         throw new InternalServerErrorException('Listagem ilegivel ao sincronizar Google Calendar.');
       }
       eventos.push(...lidos.map((lido) => (lido as EventoLido).evento));
 
-      proximoSyncToken = corpo.nextSyncToken ?? proximoSyncToken;
+      proximoSyncToken = corpo.nextSyncToken;
       pageToken = corpo.nextPageToken;
     } while (pageToken);
 
