@@ -7,7 +7,7 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { criarOpcoesTypeOrm } from '../../../infraestrutura/banco-dados/opcoes-typeorm';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
-import { alocarSeqEscritaGoogle, decidirEscritaGoogle, ERRO_EVENTO_GOOGLE_INCERTO, iniciarEscritaGoogle, registrarResultadoGoogle, SQL_SEM_EVENTO_NO_GOOGLE } from './escrita-google';
+import { alocarSeqEscritaGoogle, decidirEscritaGoogle, ERRO_EVENTO_GOOGLE_INCERTO, iniciarCancelamentoGoogle, iniciarEscritaGoogle, registrarResultadoGoogle, SQL_SEM_EVENTO_NO_GOOGLE } from './escrita-google';
 import { ProcessadorLimpezaAgenda } from './processador-limpeza-agenda';
 import { ProcessadorRemocoesGoogle } from './processador-remocoes-google';
 import { ServicoAgenda } from './servico-agenda';
@@ -313,6 +313,12 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
     await expect(processador.processar()).resolves.toMatchObject({ apagados: 1, bloqueados: 0 });
     expect(await tarefa(id)).toBeUndefined();
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('ficha que não está eliminada: nada enviado também não encerra a tarefa', async () => {
+    const id = await pendente(a, {}, {}, 'RETENTION_HELD', []);
+    await expect(processador.processar()).resolves.toMatchObject({ apagados: 0, bloqueados: 1 });
+    expect(await tarefa(id)).toMatchObject({ estado: 'bloqueada', ultimo_erro: 'ficha_nao_eliminada' });
   });
 
   it('R4-779-07: escrita de uma versão que não registra destinos tira o valor de prova da lista', async () => {
@@ -961,6 +967,19 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
           itensListados = [{ ...ativo(id), id: 'evento-qualquer' }];
           await agenda().sincronizacao.reconciliar(a.tenantId, a.profissionalId);
           expect(await destinos(id)).toEqual([daAgenda(id)]);
+          await owner.query('update agenda_consultas set profissional_id=null where id=$1', [id]);
+          itensListados = [ativo(id)];
+          await agenda().sincronizacao.reconciliar(a.tenantId, a.profissionalId);
+          expect(await destinos(id)).toEqual([daAgenda(id)]);
+        });
+
+        it('adotado já como excluído, sem identificar a agenda: não vira desconhecida', async () => {
+          const id = await restaurada();
+          calendarios.set('token-da-conta-nova', undefined);
+          itensListados = [{ id: idFixo(id), status: 'cancelled', extendedProperties: { private: { octaclinConsultaId: id } } }];
+          await agenda().sincronizacao.reconciliar(a.tenantId, a.profissionalId);
+          expect(await um('select status, google_event_id e from agenda_consultas where id=$1', [id])).toEqual({ status: 'cancelada', e: idFixo(id) });
+          expect(await destinos(id)).toEqual([daAgenda(id)]);
         });
 
         it('POST que encontra o evento ativo (409) garante a agenda na lista na hora de gravar o vínculo', async () => {
@@ -976,6 +995,20 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
           await executor.executar(a.tenantId, async (g) => registrarResultadoGoogle(g, a.tenantId, await ler(), resultado, escrita));
           expect(await destinos(id)).toEqual([daAgenda(id), nova(id)]);
           expect(JSON.stringify(await um('select google_resumo r, payload p from agenda_consultas where id=$1', [id]))).not.toContain('destinoComEvento');
+        });
+
+        it('evento lido ativo e DELETE recusado: a agenda entra na lista, sem virar vínculo', async () => {
+          const id = await restaurada();
+          eventos.set(idFixo(id), { marcador: id, exclusao: 503 });
+          const conexao = { clientId: 'x', clientSecret: 'x', refreshToken: 'token-da-conta-nova', calendarId: 'primary' };
+          const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: id, credenciais: conexao, envioIncertoDesde: antes.toISOString() });
+          expect(resultado).toMatchObject({ sincronizado: false, destinoComEvento: nova(id) });
+          await new ExecutorTenant(runtime).executar(a.tenantId, async (g) => {
+            const consulta = await g.getRepository(AgendaConsultaOrm).findOneByOrFail({ id });
+            await registrarResultadoGoogle(g, a.tenantId, consulta, resultado, iniciarCancelamentoGoogle(consulta, await alocarSeqEscritaGoogle(g, a.tenantId, id)));
+          });
+          expect(await um('select google_event_id e from agenda_consultas where id=$1', [id])).toEqual({ e: null });
+          expect(await destinos(id)).toEqual([daAgenda(id), nova(id)]);
         });
 
         it('resposta atrasada de "excluído" não desfaz a adoção que veio depois dela', async () => {

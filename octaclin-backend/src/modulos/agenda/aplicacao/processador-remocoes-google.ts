@@ -184,7 +184,7 @@ export class ProcessadorRemocoesGoogle {
     }
     // Nesta agenda está resolvido. "Não achei" na lista completa dela, com os excluídos, só prova aqui: a ficha está eliminada,
     // nenhum envio novo sai, e o que estava em voo já teve tempo de chegar (R4-779-01).
-    return { agendaSemEvento: agenda ?? conferido.destinoSemEvento, bloqueio: conhecidos ? 'conexao_trocada' : 'conta_desconhecida' };
+    return { agendaSemEvento: agenda, bloqueio: conhecidos ? 'conexao_trocada' : 'conta_desconhecida' };
   }
 
   /** R4-779-03: só grava quem ainda tem a reserva. Devolve o que contar depois do commit. */
