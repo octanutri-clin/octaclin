@@ -399,6 +399,26 @@ describe('ServicoGoogleCalendar', () => {
       expect(metodos()[5]).toBe('DELETE');
     });
 
+    it('R4-779-11: um item quebrado na página não esconde o evento ativo que está nela', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [null, ativo] }))
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: true, status: 204 });
+      await expect(conferir({ decidirAvisoNoEnvio: async () => 'notificar' })).resolves.toMatchObject({ sincronizado: true, eventId });
+    });
+
+    it('R4-779-11: o evento excluído numa página com item quebrado continua sem provar nada', async () => {
+      configurar();
+      (fetch as jest.Mock)
+        .mockResolvedValueOnce(token)
+        .mockResolvedValueOnce({ ok: false, status: 404 })
+        .mockResolvedValueOnce(lista({ items: [null, { id: eventId, status: 'cancelled' }] }));
+      await expect(conferir()).resolves.toMatchObject({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true });
+    });
+
     it('R4-709-60: listagem com mais páginas que o teto → inconclusivo, sem DELETE', async () => {
       configurar();
       (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 404 });
@@ -1486,6 +1506,12 @@ describe('ServicoGoogleCalendar', () => {
         ['três conflitos de versão', [[200, ativo], [412, {}], [200, ativo], [412, {}], [200, ativo], [412, {}]], {}],
         ['escrita superada', [[200, ativo]], { confirmarVigencia: async () => 'superada' }],
         ['ficha indisponível', [[200, ativo]], { confirmarNoEnvio: async () => false }],
+        ['releitura incompleta', [[200, ativo], [412, {}], [200, {}]], {}],
+        ['releitura nula', [[200, ativo], [412, {}], [200, null]], {}],
+        ['releitura com o id e sem versão', [[200, ativo], [412, {}], [200, { id: 'event-1' }]], {}],
+        ['releitura de outro evento, excluído', [[200, ativo], [412, {}], [200, { ...ativo, id: 'outro', status: 'cancelled' }], [503, {}]], {}],
+        ['releitura que falha', [[200, ativo], [412, {}], [404, {}]], {}],
+        ['resposta do PATCH sobre outro evento', [[200, ativo], [200, { ...ativo, id: 'outro', status: 'cancelled' }]], {}],
         ['decisão que falha', [[200, ativo]], { confirmarVigencia: async () => { throw new Error('banco'); } }],
         ['envio sem leitura antes', [[200, ativo]], { confirmarVigencia: undefined }]
       ])('%s: diz a agenda; sem identificá-la, nula', async (_nome, passos, extra) => {
@@ -1497,6 +1523,8 @@ describe('ServicoGoogleCalendar', () => {
         ['excluído na leitura, e o PATCH falha', [[200, { ...ativo, status: 'cancelled' }], [503, {}]]],
         ['excluído na resposta do PATCH', [[200, ativo], [200, { ...ativo, status: 'cancelled' }]]],
         ['ativo e depois excluído na releitura', [[200, ativo], [412, {}], [200, { ...ativo, status: 'cancelled' }], [503, {}]]],
+        ['ativo e depois excluído, sem versão', [[200, ativo], [412, {}], [200, { id: 'event-1', status: 'cancelled' }]]],
+        ['excluído e depois releitura incompleta', [[200, { ...ativo, status: 'cancelled' }], [412, {}], [200, {}]]],
         ['não encontrado', [[404, {}]]],
         ['resposta de outro evento', [[200, { ...ativo, id: 'outro' }], [503, {}]]]
       ])('%s: não diz nada', async (_nome, passos) => {
