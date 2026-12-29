@@ -772,8 +772,9 @@ describe('ServicoAgenda', () => {
       paciente.statusCicloVida = 'DELETED';
       return { sincronizado: true, calendarId: 'primary', eventId: 'event-em-voo', htmlLink: 'https://calendar.google/event', criadoAgora: true };
     });
-    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
-      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
+    // R4-788-02: o retrato montado na criação não volta depois da eliminação.
+    await expect(servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador)).rejects.toThrow(NotFoundException);
     expect(googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
     expect(avisosForaDaTransacao(comunicacoes)).toEqual([]);
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
@@ -847,9 +848,10 @@ describe('ServicoAgenda', () => {
       paciente.statusCicloVida = 'DELETED';
       return conferir(...args);
     });
-    await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
+    // R4-788-02: o retrato montado na criação não volta depois da eliminação.
+    await expect(servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true, emailContato: 'sintetico@example.com' },
-      usuarioColaborador);
+      usuarioColaborador)).rejects.toThrow(NotFoundException);
     // Os dois saves são da mesma transação: a consulta e o resumo dos avisos gravados com ela.
     expect(repositorios.consulta.save).toHaveBeenCalledTimes(2);
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(

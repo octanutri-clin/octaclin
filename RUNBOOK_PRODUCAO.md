@@ -607,6 +607,14 @@ cliente desistir dela, a conferencia se repete a cada hora ate 24 horas e so
 entao encerra a linha (R4-742-07). Nesse periodo ela fica `processando` e nao
 conta no alerta de outbox parado.
 
+**Conferencia dos avisos da agenda (CV-04 fatia 4a):** criar uma consulta grava
+tambem um evento `agenda.avisos.conferir`, so com o id da consulta. A propria
+requisicao o encerra. Se o servidor cair antes, `ProcessadorConferenciaAvisos`
+o retoma a partir de 5 minutos, e o aviso sai com o horario atual. Um evento
+desse tipo em `falhou` pode ser reaberto na central de falhas. Se a API voltar
+para uma versao anterior a esta, um pedido aberto fica parado, sem efeito, ate
+a versao nova voltar; ele pode contar no alerta de outbox atrasado.
+
 A remocao apaga todas as versoes da chave e so vale quando a listagem volta
 vazia (R4-742-10): em bucket versionado, DELETE sem versao apenas esconde o
 arquivo. A credencial S3 precisa poder listar e apagar versoes; sem isso, a

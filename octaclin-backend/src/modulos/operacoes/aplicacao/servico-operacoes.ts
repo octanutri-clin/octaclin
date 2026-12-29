@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Between, EntityManager, FindOptionsWhere, In, IsNull, JsonContains, LessThanOrEqual, MoreThanOrEqual, Not } from 'typeorm';
 import { montarCsv } from '../../../infraestrutura/exportacao/csv';
@@ -59,6 +59,8 @@ const CHAVE_PLANO_SAAS = 'plano_saas';
 const CHAVE_INTERESSE_ASSINATURA = 'assinatura_interesse';
 const VERSAO_RETENCAO_DADOS = '2026-12';
 const MINUTOS_OUTBOX_ATRASADO = 15;
+/** R4-788-03: releituras da mensagem quando a ficha dela muda no meio do reprocessamento. */
+const LIMITE_RELEITURAS_VINCULO = 3;
 
 /**
  * Limiares dos dois alertas de observabilidade da trilha (PR 52, fase 3).
@@ -1241,6 +1243,17 @@ export class ServicoOperacoes {
   }
 
   private async reprocessarMensagemFalha(tenantId: string, mensagemId: string): Promise<FalhaComunicacaoOperacional> {
+    // R4-788-03: a associação manual do WhatsApp pode trocar a ficha da mensagem antes de a linha ser travada. A ficha
+    // nova só pode ser travada em outra transação, para manter a ordem ficha → mensagem.
+    for (let tentativa = 0; tentativa < LIMITE_RELEITURAS_VINCULO; tentativa += 1) {
+      const falha = await this.reprocessarMensagemDaFichaLida(tenantId, mensagemId);
+      if (falha) return falha;
+    }
+    throw new ConflictException('A mensagem mudou de paciente durante o reprocessamento. Tente de novo.');
+  }
+
+  /** `undefined`: o vínculo com a ficha (ou a própria falha) mudou depois da primeira leitura; nada foi gravado. */
+  private async reprocessarMensagemDaFichaLida(tenantId: string, mensagemId: string): Promise<FalhaComunicacaoOperacional | undefined> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
       const naoEncontrada = () => new NotFoundException('Mensagem falha nao encontrada.');
@@ -1258,10 +1271,11 @@ export class ServicoOperacoes {
         exigirFichaAceitaEscrita(ficha.statusCicloVida);
       }
       const mensagem = await repositorio.findOne({
-        where: { id: mensagemId, tenantId, status: 'falhou' },
+        where: { id: mensagemId, tenantId, status: 'falhou', pacienteId: previa.pacienteId ?? IsNull() },
         lock: { mode: 'pessimistic_write' }
       });
-      if (!mensagem || mensagem.payload?.conteudoEliminado) throw naoEncontrada();
+      if (!mensagem) return undefined;
+      if (mensagem.payload?.conteudoEliminado) throw naoEncontrada();
 
       mensagem.status = 'pendente';
       mensagem.erro = undefined;

@@ -20,8 +20,14 @@ eliminação, e travava a mensagem antes da ficha, na ordem contrária à da eli
 3. Canal, modelo ou contato ausente continua `ignorado`.
 4. Nada externo é chamado na transação. A publicação na fila vem no fim, depois do Google; se falhar, a rodada da
    outbox publica.
-5. A Central só devolve à fila mensagem de ficha que aceita escrita: `DELETION_PENDING` responde 409; `DELETED`, ausente
-   ou de outra clínica, 404. Mensagem sem ficha segue como antes.
+5. O aviso de agendamento **só sai depois da conferência** que segue o Google, com o horário que valer então. A entrega nasce
+   retida e, junto dela, fica gravado um pedido de conferência. Se a requisição não terminar, a rodada relê a consulta,
+   gera o aviso atual e encerra o pedido.
+6. Ficha eliminada durante a criação responde o 404 uniforme, sem nome, contato ou outro dado montado antes, e o evento que a
+   própria criação fez no Google é removido.
+7. A Central só devolve à fila mensagem de ficha que aceita escrita: `DELETION_PENDING` responde 409; `DELETED`, ausente
+   ou de outra clínica, 404. Mensagem sem ficha segue como antes. Se a associação manual do WhatsApp trocar a ficha no meio,
+   ela relê em outra transação (até 3 vezes; depois, 409).
 
 ## O que mudou
 
@@ -33,10 +39,24 @@ eliminação, e travava a mensagem antes da ficha, na ordem contrária à da eli
 | falha na conferência | derrubava a criação ou marcava o canal em falha | não muda o resumo; o worker confere cada mensagem antes de enviar |
 | consulta cancelada durante a criação | resumo `ignorado/consulta_encerrada` | resumo `pendente`; o worker suprime a mensagem |
 | `dispararAvisoAgenda` e leituras de canal, modelo e âncora | abriam a própria transação | aceitam a de quem chama |
+| entrega do aviso de agendamento | pela outbox, depois do Google | retida até a conferência; retomada em 5 a 6 minutos se o servidor cair |
+| criação com a ficha eliminada no meio | sucesso, com o retrato anterior | 404 |
 | `reprocessarMensagemFalha` | mensagem travada, ficha não lida | ficha `FOR SHARE`, depois mensagem |
 
 Chave de idempotência, versão do aviso e dedupe não mudaram: a conferência encontra a mesma mensagem que a transação gravou.
-O aviso pode sair enquanto o Google ainda responde; o texto não depende dele.
+
+## Retenção e retomada (R4-788-01)
+
+- Na transação da consulta, o evento `notificacao.enviar` de cada aviso nasce `processando`, com `reivindicado_em` de agora: é
+  uma reivindicação da requisição. A rodada de entrega já respeita esse prazo (5 minutos) e já retoma o que passou dele, nas
+  duas versões do código.
+- Junto entra um evento `agenda.avisos.conferir`, só com o id da consulta. A requisição o encerra depois de conferir, se nenhum
+  aviso ficou com conteúdo velho. Senão, ele fica `pendente` para a rodada seguinte.
+- `ProcessadorConferenciaAvisos` roda a cada minuto. Pega os pedidos pendentes e os retidos há mais de 5 minutos. Consulta encerrada,
+  passada ou de ficha que não aceita efeitos encerra o pedido sem criar nada. Após 5 tentativas, vai para a central de falhas,
+  onde pode ser reaberto.
+- A ordem entre as duas rodadas não importa: se a entrega vier antes, o worker suprime o aviso velho e a conferência o troca.
+- O cancelamento não é retido: a consulta cancelada não muda mais de horário.
 
 ## Não se aplica
 
@@ -51,11 +71,15 @@ O aviso pode sair enquanto o Google ainda responde; o texto não depende dele.
 - Ao reprocessar pela Central, o texto do erro anterior continua na linha da mensagem (`erro = undefined` não limpa a
   coluna). É anterior a esta fatia.
 - A gravação dos avisos alonga um pouco a transação da consulta (leituras e duas inserções no mesmo banco).
+- Remarcar depois que a conferência liberou o aviso e antes de o worker enviar (segundos) suprime o aviso, e o OctaClin não manda
+  outro. É anterior a esta fatia; mudar isso é criar aviso de remarcação.
+- Se o servidor cair, o aviso sai cerca de 5 minutos depois, e não na rodada seguinte.
 - Perder o evento do Google em uma queda continua possível: é a fatia 4b.
 
 ## Voltar para a versão anterior
 
-Sem dado novo nem formato novo. Os avisos já gravados seguem pela outbox nas duas versões.
+Os avisos já gravados seguem pela outbox nas duas versões. A anterior não conhece `agenda.avisos.conferir`: um pedido aberto no
+momento da volta fica parado, sem efeito, e pode contar no alerta de outbox atrasado. A versão nova o conclui quando voltar.
 
 ## Testes
 
