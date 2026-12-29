@@ -60,6 +60,12 @@ describe('instanteNoFuso', () => {
     ['depois da hora repetida', '2031-11-02T02:00:00', 'America/New_York', '2031-11-02T07:00:00.000Z'],
     ['hora pulada em fuso à frente de UTC', '2031-03-30T02:30:00', 'Europe/Berlin', '2031-03-30T01:30:00.000Z'],
     ['hora repetida em fuso à frente de UTC', '2031-10-26T02:30:00', 'Europe/Berlin', '2031-10-26T00:30:00.000Z'],
+    ['ano 0000', '0000-01-01T00:00:00', 'Etc/UTC', '0000-01-01T00:00:00.000Z'],
+    ['ano 0001', '0001-01-01T00:00:00', 'Asia/Kolkata', '0000-12-31T18:06:32.000Z'],
+    ['ano 0099', '0099-01-01T10:00:00', 'Etc/UTC', '0099-01-01T10:00:00.000Z'],
+    ['último segundo do ano 0099', '0099-12-31T23:59:59', 'Etc/UTC', '0099-12-31T23:59:59.000Z'],
+    ['começo do ano 0100', '0100-01-01T00:00:00', 'Etc/UTC', '0100-01-01T00:00:00.000Z'],
+    ['fim do ano 9999', '9999-12-31T23:59:59', 'Etc/UTC', '9999-12-31T23:59:59.000Z'],
     ['fuso mais adiantado, à meia-noite', '2031-01-01T00:00:00', 'Pacific/Kiritimati', '2030-12-31T10:00:00.000Z'],
     ['fuso mais atrasado', '2031-01-01T23:00:00', 'Pacific/Pago_Pago', '2031-01-02T10:00:00.000Z']
   ])('%s', (_nome, local, fuso, esperado) => {

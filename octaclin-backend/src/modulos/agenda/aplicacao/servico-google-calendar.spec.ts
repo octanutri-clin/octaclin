@@ -1341,6 +1341,10 @@ describe('ServicoGoogleCalendar', () => {
       ['dia inteiro que não existe', { start: { date: '2031-02-30' }, end: { date: '2031-03-05' } }], ['dia inteiro com hora', { start: { date: '2031-01-01T10:00:00Z' }, end: dia2 }],
       ['hora e dia no mesmo campo', { start: { ...h10, ...dia1 } }], ['início com hora e fim de dia inteiro', { end: dia2 }], ['início de dia inteiro e fim com hora', { start: dia1 }], ['hora que não existe', { start: { dateTime: '2031-01-01T25:00:00Z' } }], ['dia sem zeros', { start: { date: '2031-1-1' }, end: dia2 }], ['só o mês', { start: { date: '2031-01' }, end: dia2 }],
       ['fim antes do início', { start: h11, end: h10 }], ['dia inteiro com o fim antes do início', { start: dia2, end: dia1 }],
+      ['fim antes do início no mesmo milissegundo', { start: { dateTime: '2031-01-01T10:00:00.0009Z' }, end: { dateTime: '2031-01-01T10:00:00.0001Z' } }],
+      ['fim sem fração, antes do início', { start: { dateTime: '2031-01-01T10:00:00.0001Z' }, end: { dateTime: '2031-01-01T10:00:00Z' } }],
+      ['fim antes do início no mesmo milissegundo, com casas diferentes', { start: { dateTime: '2031-01-01T10:00:00.00020Z' }, end: { dateTime: '2031-01-01T10:00:00.00019Z' } }],
+      ['fim antes do início no mesmo milissegundo, em fusos diferentes', { start: { dateTime: '2031-01-01T10:00:00.0009Z' }, end: { dateTime: '2031-01-01T07:00:00.0001', timeZone: 'America/Sao_Paulo' } }],
       ['24:00', { start: { dateTime: '2031-01-01T24:00:00Z' }, end: { dateTime: '2031-01-02T01:00:00Z' } }], ['minuto 60', { start: { dateTime: '2031-01-01T10:60:00Z' }, end: { dateTime: '2031-01-02T01:00:00Z' } }],
       ['segundo 60', { start: { dateTime: '2031-01-01T10:00:60Z' }, end: { dateTime: '2031-01-02T01:00:00Z' } }],
       ['deslocamento de 24 horas', { start: { dateTime: '2031-01-01T10:00:00+24:00' } }], ['deslocamento de 60 minutos', { start: { dateTime: '2031-01-01T10:00:00+03:60' } }],
@@ -1357,7 +1361,11 @@ describe('ServicoGoogleCalendar', () => {
 
     it.each<[string, Record<string, unknown>]>([
       ['hora marcada', {}], ['provisório', { status: 'tentative' }], ['sem duração', { end: h10 }], ['com fração de segundo', { start: { dateTime: '2031-01-01T10:00:00.000Z', timeZone: 'UTC' }, end: { dateTime: '2031-01-01T10:30:00.000Z' } }],
-      ['dia inteiro', { start: dia1, end: dia2 }], ['dia inteiro com o fim no mesmo dia', { start: dia1, end: dia1 }], ['excluído sem horário', { status: 'cancelled', start: undefined, end: undefined }], ['excluído com horário', { status: 'cancelled' }]
+      ['dia inteiro', { start: dia1, end: dia2 }], ['início e fim iguais, escritos com casas diferentes', { start: { dateTime: '2031-01-01T10:00:00.00010Z' }, end: { dateTime: '2031-01-01T10:00:00.0001Z' } }],
+      ['início e fim iguais, um deles sem fração', { end: { dateTime: '2031-01-01T10:00:00.0-03:00' } }],
+      ['fim depois do início no mesmo milissegundo', { start: { dateTime: '2031-01-01T10:00:00.0001Z' }, end: { dateTime: '2031-01-01T10:00:00.00011Z' } }],
+      ['fim depois do início, com menos casas', { start: { dateTime: '2031-01-01T10:00:00.0019Z' }, end: { dateTime: '2031-01-01T10:00:00.002Z' } }],
+      ['dia inteiro com o fim no mesmo dia', { start: dia1, end: dia1 }], ['excluído sem horário', { status: 'cancelled', start: undefined, end: undefined }], ['excluído com horário', { status: 'cancelled' }]
     ])('evento %s: aceito', async (_nome, extra) => {
       await expect(listar([{ items: [{ ...bom, ...extra }], nextSyncToken: 's' }])).resolves.toMatchObject({ eventos: [{ id: 'bom' }], proximoSyncToken: 's' });
     });
