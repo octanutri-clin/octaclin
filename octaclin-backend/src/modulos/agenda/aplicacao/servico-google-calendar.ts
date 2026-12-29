@@ -252,18 +252,19 @@ function diaExiste(dia: string): boolean {
   return !Number.isNaN(data.getTime()) && data.toISOString().startsWith(dia);
 }
 
-interface MomentoLido { valor: Date; diaInteiro: boolean }
+/** `resto`: as casas depois do milissegundo, que o `Date` corta. */
+interface MomentoLido { valor: Date; resto: string; diaInteiro: boolean }
 
 /** `start` ou `end`: hora marcada (`dateTime`) ou dia inteiro (`date`), nunca os dois. Indefinido: ilegível. */
 function lerMomento(bruto: unknown): MomentoLido | undefined {
   const { date, dateTime, timeZone } = (bruto ?? {}) as { date?: unknown; dateTime?: unknown; timeZone?: unknown };
   if (dateTime === undefined) {
-    return typeof date === 'string' && FORMATO_DIA.test(date) && diaExiste(date) ? { valor: new Date(date), diaInteiro: true } : undefined;
+    return typeof date === 'string' && FORMATO_DIA.test(date) && diaExiste(date) ? { valor: new Date(date), resto: '', diaInteiro: true } : undefined;
   }
   const partes = date === undefined && typeof dateTime === 'string' ? FORMATO_INSTANTE.exec(dateTime.toUpperCase()) : null;
   if (!partes || !diaExiste(partes[1])) return undefined;
   const valor = partes[5] ? new Date(partes[0]) : typeof timeZone === 'string' ? instanteNoFuso(partes[0], timeZone) : undefined;
-  return valor && { valor, diaInteiro: false };
+  return valor && { valor, resto: (partes[4] ?? '').slice(4), diaInteiro: false };
 }
 
 /** O dia inteiro não ocupa horário. */
@@ -273,7 +274,9 @@ function instanteMarcado(momento: MomentoLido | undefined): Date | undefined {
 
 /** Os dois do mesmo tipo, e o fim não antes do início. */
 function intervaloLegivel(inicio: MomentoLido | undefined, fim: MomentoLido | undefined): boolean {
-  return Boolean(inicio && fim && inicio.diaInteiro === fim.diaInteiro && inicio.valor <= fim.valor);
+  if (!inicio || !fim || inicio.diaInteiro !== fim.diaInteiro) return false;
+  if (inicio.valor.getTime() !== fim.valor.getTime()) return inicio.valor < fim.valor;
+  return inicio.resto <= fim.resto.padEnd(inicio.resto.length, '0');
 }
 
 /** R4-779-13: item da lista de alterações, com os campos conferidos. Sem id não há evento; `completo` diz se ele pode ser aplicado. */

@@ -42,17 +42,16 @@ export function instanteNoFuso(local: string, fuso: string): Date | undefined {
   if (!/^[A-Za-z]/.test(fuso)) return undefined;
   let formatador: Intl.DateTimeFormat;
   try {
-    formatador = new Intl.DateTimeFormat('en-US', {
-      timeZone: fuso, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric'
-    });
+    formatador = new Intl.DateTimeFormat('en-US', { timeZone: fuso, timeZoneName: 'longOffset' });
   } catch {
     return undefined;
   }
   const alvo = Date.parse(`${local}Z`);
+  // O deslocamento vem pronto (`GMT-03:00`, com segundos nas datas antigas), sem remontar a data: `Date.UTC` lê os anos 0 a 99 como 1900.
   const deslocamento = (instante: number) => {
-    const segundoCheio = Math.floor(instante / 1000) * 1000;
-    const p = Object.fromEntries(formatador.formatToParts(segundoCheio).map((parte) => [parte.type, Number(parte.value)]));
-    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - segundoCheio;
+    const nome = formatador.formatToParts(instante).find((parte) => parte.type === 'timeZoneName')?.value ?? '';
+    const [, sinal, horas, minutos, segundos = '0'] = /([+-])(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(nome) ?? ['', '+', '0', '0'];
+    return Number(`${sinal}1`) * (Number(horas) * 3600 + Number(minutos) * 60 + Number(segundos)) * 1000;
   };
   const DIA_MS = 24 * 60 * 60 * 1000;
   const [antes, depois] = [alvo - deslocamento(alvo - DIA_MS), alvo - deslocamento(alvo + DIA_MS)];

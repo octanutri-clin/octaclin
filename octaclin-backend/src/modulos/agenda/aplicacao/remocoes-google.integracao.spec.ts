@@ -1254,6 +1254,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
               ['sem horário', { id: 'evento-qualquer', status: 'confirmed' }],
               ['de horário inválido', { id: 'evento-qualquer', status: 'confirmed', ...horario, start: { dateTime: 'ontem' } }],
               ['de dia inteiro com o fim antes do início', { id: 'evento-qualquer', status: 'confirmed', start: { date: '2031-01-02' }, end: { date: '2031-01-01' } }],
+              ['com o fim antes do início no mesmo milissegundo', { id: 'evento-qualquer', status: 'confirmed', start: { dateTime: '2031-01-01T10:00:00.0009Z' }, end: { dateTime: '2031-01-01T10:00:00.0001Z' } }],
               ['às 24:00', { id: 'evento-qualquer', status: 'confirmed', start: { dateTime: '2031-01-01T24:00:00Z' }, end: { dateTime: '2031-01-02T01:00:00Z' } }]
             ])('R4-779-13: item %s numa página: nada da lista é aplicado, e ela é pedida de novo', async (_nome, quebrado) => {
               const id = await criada();
