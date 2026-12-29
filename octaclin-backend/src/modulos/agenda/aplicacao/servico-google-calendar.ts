@@ -629,9 +629,11 @@ export class ServicoGoogleCalendar {
     }
   }
 
+  /** `aoLerPagina` recebe cada página antes de a seguinte ser pedida: o que ela mostrou vale mesmo que a lista falhe depois (R4-779-11). */
   async listarEventosAlterados(
     credenciais: CredenciaisGoogleCalendar,
-    syncToken?: string
+    syncToken?: string,
+    aoLerPagina?: (eventos: EventoGoogleAlterado[]) => Promise<void>
   ): Promise<{
     eventos: EventoGoogleAlterado[];
     proximoSyncToken?: string;
@@ -670,16 +672,16 @@ export class ServicoGoogleCalendar {
         throw new InternalServerErrorException(`Falha ao listar eventos alterados: HTTP ${resposta.status}.`);
       }
 
-      for (const evento of corpo.items ?? []) {
-        eventos.push({
-          id: evento.id,
-          status: evento.status,
-          octaclinConsultaId: evento.extendedProperties?.private?.octaclinConsultaId,
-          inicioEm: evento.start?.dateTime ? new Date(evento.start.dateTime) : undefined,
-          fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined,
-          ...(evento.htmlLink ? { htmlLink: evento.htmlLink } : {})
-        });
-      }
+      const daPagina = (corpo.items ?? []).map((evento) => ({
+        id: evento.id,
+        status: evento.status,
+        octaclinConsultaId: evento.extendedProperties?.private?.octaclinConsultaId,
+        inicioEm: evento.start?.dateTime ? new Date(evento.start.dateTime) : undefined,
+        fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined,
+        ...(evento.htmlLink ? { htmlLink: evento.htmlLink } : {})
+      }));
+      await aoLerPagina?.(daPagina);
+      eventos.push(...daPagina);
 
       proximoSyncToken = corpo.nextSyncToken ?? proximoSyncToken;
       pageToken = corpo.nextPageToken;
