@@ -1,7 +1,7 @@
 import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { ServicoAuditoria, zerarTotalFalhasAuditoriaParaTeste } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
-import { ERRO_EVENTO_GOOGLE_CANCELADO, ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO } from '../../agenda/aplicacao/escrita-google';
+import { ERRO_EVENTO_GOOGLE_CANCELADO, ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO, SQL_OBSERVAR_EVENTO_GOOGLE } from '../../agenda/aplicacao/escrita-google';
 import {
   registrarAutorizacaoNegada,
   reiniciarJanelaAutorizacaoNegada,
@@ -809,11 +809,13 @@ describe('ServicoOperacoes', () => {
       const montado = criarServico();
       montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
         montado.paciente.statusCicloVida = 'DELETION_PENDING';
-        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true, destinoComEvento: 'agenda-vista' } as never;
       });
       await expect(
         montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
       ).resolves.toEqual(expect.objectContaining({ referenciaId: 'consulta-google-1' }));
+      // R4-779-11: o resultado é descartado, mas a agenda em que o evento foi visto ativo fica registrada.
+      expect(montado.gerenciador.query).toHaveBeenCalledWith(SQL_OBSERVAR_EVENTO_GOOGLE, ['consulta-google-1', 'tenant-1', 'agenda-vista']);
       expect(montado.repositorios.consultas.save).not.toHaveBeenCalled();
       expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
     });

@@ -37,7 +37,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
   const contas = new Set<string>();
   /** Id real do calendário `primary` de cada token. Dois tokens podem ser da mesma conta. */
   const calendarios = new Map<string, string | undefined>();
-  let chamadas: Array<{ metodo: string; url: string; versao?: string }>, tokenRecusado: boolean, aoExcluir: (() => Promise<void>) | undefined, aoCriar: (() => Promise<void>) | undefined, aoListar: (() => Promise<void>) | undefined, itensListados: unknown[];
+  let chamadas: Array<{ metodo: string; url: string; versao?: string }>, tokenRecusado: boolean, aoExcluir: (() => Promise<void>) | undefined, aoCriar: (() => Promise<void>) | undefined, aoListar: (() => Promise<void>) | undefined, aoAtualizar: (() => Promise<void>) | undefined, itensListados: unknown[];
   const exclusoes = () => chamadas.filter(({ metodo }) => metodo === 'DELETE').map(({ url }) => url);
 
   beforeAll(async () => {
@@ -132,6 +132,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
     aoExcluir = undefined;
     aoCriar = undefined;
     aoListar = undefined;
+    aoAtualizar = undefined;
     itensListados = [];
     global.fetch = jest.fn(async (entrada: unknown, opcoes?: { method?: string; body?: unknown; headers?: Record<string, string> }) => {
       const url = String(entrada), metodo = opcoes?.method ?? 'GET';
@@ -163,6 +164,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
         return resposta(204);
       }
       if (!evento) return resposta(404);
+      if (metodo === 'PATCH') await aoAtualizar?.();
       return evento.leitura ? resposta(evento.leitura) : resposta(200, { id, ...(evento.versao === null ? {} : { etag: evento.versao ?? '"v1"' }), status: evento.status ?? 'confirmed', extendedProperties: { private: { octaclinConsultaId: evento.marcador } } });
     }) as never;
   });
@@ -1334,6 +1336,82 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
             const escrita = iniciarEscritaGoogle(await ler(), () => 'conteudo', '9');
             await executor.executar(a.tenantId, async (g) => registrarResultadoGoogle(g, a.tenantId, await ler(),
               { sincronizado: false, motivo: 'evento_google_cancelado', destinoSemEvento: daAgenda(id) }, escrita));
+            expect(await destinos(id)).toEqual([]);
+          });
+
+          describe('uma tentativa vê o evento ativo enquanto um aviso de exclusão anterior ainda não foi gravado', () => {
+            const conta = { calendario: 'profissional@exemplo.test' };
+            /** A sincronização lê "excluído", espera `durante` e só depois grava. */
+            const avisoAnterior = async (id: string, durante: () => Promise<unknown>) => {
+              itensListados = [excluido(id)];
+              aoListar = async () => { aoListar = undefined; itensListados = []; await durante(); };
+              await agenda().sincronizacao.reconciliar(a.tenantId, a.profissionalId);
+            };
+
+            it.each([
+              ['DELETE recusado', { exclusao: 503 }],
+              ['evento sem versão', { versao: null }],
+              ['marcador apagado por fora', { marcador: undefined }]
+            ])('na rotina (%s): a agenda fica, e a tarefa não encerra com o evento lá', async (_nome, situacao) => {
+              const id = await naFila();
+              eventos.set(idFixo(id), { marcador: id, ...conta, ...situacao });
+              await avisoAnterior(id, () => processador.processar());
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+              expect(await tarefa(id)).toMatchObject({ estado: 'pendente', ultimo_erro: 'falha_google_calendar' });
+              eventos.set(idFixo(id), { marcador: id, ...conta });
+              await passar(48);
+              await expect(processador.processar()).resolves.toMatchObject({ apagados: 1 });
+              expect(eventos.get(idFixo(id))).toMatchObject({ exclusao: 410 });
+            });
+
+            it('na rotina, sem conseguir reler a agenda: vale a identificada no começo da tentativa', async () => {
+              const id = await naFila();
+              eventos.set(idFixo(id), { marcador: id, ...conta, exclusao: 503 });
+              aoExcluir = async () => { calendarios.set('token-sintetico', undefined); };
+              await avisoAnterior(id, async () => { await processador.processar(); calendarios.set('token-sintetico', 'profissional@exemplo.test'); });
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+            });
+
+            it('na rotina, mesmo que ela tenha perdido a reserva', async () => {
+              const id = await naFila();
+              eventos.set(idFixo(id), { marcador: id, ...conta, exclusao: 503 });
+              aoExcluir = async () => { await owner.query('update agenda_remocoes_google set reserva=gen_random_uuid()'); };
+              await avisoAnterior(id, () => processador.processar());
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+            });
+
+            it('na remarcação confirmada pelo Google', async () => {
+              const id = await criada();
+              await avisoAnterior(id, () => agenda().servico.remarcarConsulta(a.tenantId, id, { inicioEm: '2031-01-01T13:00:00Z', fimEm: '2031-01-01T14:00:00Z' } as never, profissional()));
+              expect(chamadas.filter(({ metodo }) => metodo === 'PATCH')).toHaveLength(1);
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+              expect(JSON.stringify(await um('select google_resumo r, notificacoes n, payload p from agenda_consultas where id=$1', [id]))).not.toContain('destinoComEvento');
+            });
+
+            it.each(['DELETION_PENDING', 'DELETED'])('na remarcação, com a ficha em %s antes da resposta: o resultado não é gravado, mas o que foi visto vale', async (situacao) => {
+              const id = await criada();
+              aoAtualizar = async () => { await owner.query('update pacientes set status_ciclo_vida=$2 where id=(select paciente_id from agenda_consultas where id=$1)', [id, situacao]); };
+              await avisoAnterior(id, () => agenda().servico.remarcarConsulta(a.tenantId, id, { inicioEm: '2031-01-01T13:00:00Z', fimEm: '2031-01-01T14:00:00Z' } as never, profissional()).catch(() => undefined));
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+            });
+
+            it('no reprocessamento, com a ficha em eliminação antes da resposta', async () => {
+              const id = await criada();
+              aoAtualizar = async () => { await owner.query(`update pacientes set status_ciclo_vida='DELETION_PENDING' where id=(select paciente_id from agenda_consultas where id=$1)`, [id]); };
+              await avisoAnterior(id, () => agenda().servico.reprocessarIntegracoes(a.tenantId, id, profissional()).catch(() => undefined));
+              expect(chamadas.filter(({ metodo }) => metodo === 'PATCH')).toHaveLength(1);
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+            });
+          });
+
+          it.each([['apagado', {}], ['trocado', { private: { octaclinConsultaId: randomUUID() } }]])('na sincronização, com o marcador %s por fora: o id do evento diz de qual consulta ele é', async (_nome, extendedProperties) => {
+            const id = await criada();
+            await owner.query(`update agenda_consultas set google_destinos='{}' where id=$1`, [id]);
+            await sincronizar([{ ...ativo(id), extendedProperties }]);
+            expect(await destinos(id)).toEqual([daAgenda(id)]);
+            // De outro profissional, não.
+            await owner.query(`update agenda_consultas set google_destinos='{}', profissional_id=null where id=$1`, [id]);
+            await sincronizar([{ ...ativo(id), extendedProperties }]);
             expect(await destinos(id)).toEqual([]);
           });
 

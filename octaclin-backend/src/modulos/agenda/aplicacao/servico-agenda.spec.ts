@@ -12,7 +12,7 @@ import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-exte
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { ServicoAgenda } from './servico-agenda';
-import { ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO, ERRO_EVENTO_GOOGLE_PENDENTE } from './escrita-google';
+import { ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO, ERRO_EVENTO_GOOGLE_PENDENTE, SQL_OBSERVAR_EVENTO_GOOGLE } from './escrita-google';
 import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 
@@ -836,6 +836,33 @@ describe('ServicoAgenda', () => {
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
       expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' })
     );
+  });
+
+  describe('R4-779-11: a ficha muda e o resultado do Google é descartado, mas a agenda em que o evento foi visto fica registrada', () => {
+    const criado = { sincronizado: true, calendarId: 'primary', eventId: 'event-1', criadoAgora: true, destinoComEvento: 'agenda-vista' };
+    const novaConsulta = { pacienteId: 'paciente-1', profissionalId: 'profissional-1', inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60,
+      enviarNotificacoes: true, emailContato: 'sintetico@example.com' };
+    const observadas = (montado: ReturnType<typeof criarServico>) =>
+      montado.gerenciador.query.mock.calls.filter(([sql]) => sql === SQL_OBSERVAR_EVENTO_GOOGLE).map(([, parametros]) => (parametros as unknown[])[2]);
+
+    it.each([['na criação, durante o Google', false, false], ['na criação, durante os avisos', false, true], ['no reprocessamento, durante os avisos', true, true]])('%s', async (_nome, reprocessar, nosAvisos) => {
+      const paciente = pacienteSintetico('ACTIVE');
+      const consulta = { id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', profissionalId: 'profissional-1', titulo: 'Consulta sintetica', status: 'agendada',
+        inicioEm: new Date('2026-07-22T12:00:00.000Z'), fimEm: new Date('2026-07-22T13:00:00.000Z'), timezone: 'America/Sao_Paulo', payload: { emailContato: 'sintetico@example.com' } };
+      const montado = criarServico({ paciente, profissional: profissionalSintetico, ...(reprocessar ? { consultas: [consulta] } : {}) });
+      const bloquear = () => { paciente.statusCicloVida = 'DELETION_PENDING'; };
+      montado.googleCalendar.criarEvento.mockImplementation(async () => {
+        if (!nosAvisos) bloquear();
+        return criado;
+      });
+      const disparar = montado.comunicacoes.dispararAvisoAgenda.getMockImplementation()!;
+      montado.comunicacoes.dispararAvisoAgenda.mockImplementation(async (...args: Parameters<typeof disparar>) => { bloquear(); return disparar(...args); });
+      await (reprocessar ? montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)
+        : montado.servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador));
+      expect(paciente.statusCicloVida).toBe('DELETION_PENDING');
+      expect(montado.comunicacoes.dispararAvisoAgenda.mock.calls.length > 0).toBe(nosAvisos);
+      expect(observadas(montado)).toEqual(['agenda-vista']);
+    });
   });
 
   it('R4-691-44: ficha que entra em eliminação durante a busca da conexão não chega ao adaptador do Google', async () => {

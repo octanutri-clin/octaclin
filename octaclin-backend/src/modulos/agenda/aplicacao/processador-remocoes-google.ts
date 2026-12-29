@@ -7,7 +7,7 @@ import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-google-conexao.orm';
-import { destinosGoogleConhecidos, envioGoogleIncerto, limparGoogleDaFichaEliminada, SQL_SEM_EVENTO_NO_GOOGLE, SQL_TRAVAR_E_CONFERIR_PROVA_GOOGLE, tirarDestinoGoogle } from './escrita-google';
+import { destinosGoogleConhecidos, envioGoogleIncerto, limparGoogleDaFichaEliminada, observarEventoGoogle, SQL_SEM_EVENTO_NO_GOOGLE, SQL_TRAVAR_E_CONFERIR_PROVA_GOOGLE, tirarDestinoGoogle } from './escrita-google';
 import { FICHAS_FORA_DA_FILA_POR_LOTE, recomporRemocoesGoogle, SQL_FICHAS_ELIMINADAS_FORA_DA_FILA } from './limpar-agenda-ficha';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import { ServicoGoogleCalendar } from './servico-google-calendar';
@@ -29,7 +29,8 @@ type MotivoBloqueio = 'sem_conexao' | 'conta_desconhecida' | 'google_desconectad
  * `agendaSemEvento`: agenda em que a tentativa provou que o evento não existe. Quem encerra é a lista de agendas, relida sob a
  * trava; `falha` tenta de novo e `bloqueio` espera uma pessoa, se ainda faltar agenda.
  */
-type Desfecho = { agendaSemEvento?: string } & ({ falha: true } | { bloqueio: MotivoBloqueio });
+/** `agendaComEvento` (R4-779-11): o evento foi visto ativo nela; nula, a agenda não foi identificada. */
+type Desfecho = { agendaSemEvento?: string; agendaComEvento?: string | null } & ({ falha: true } | { bloqueio: MotivoBloqueio });
 const FALHA: Desfecho = { falha: true };
 /**
  * `esperouResposta`: passou o prazo para um envio sem resposta aparecer no Google.
@@ -181,6 +182,8 @@ export class ProcessadorRemocoesGoogle {
       consultaId, vinculo, credenciais, envioIncertoDesde: consulta.criadoEm.toISOString(), decidirAvisoNoEnvio: async () => 'silencioso'
     });
     if (!conferido.sincronizado) {
+      // R4-779-11: ele continua lá. Sem reler a agenda, vale a que foi identificada no começo, com a mesma credencial.
+      if (conferido.destinoComEvento !== undefined) return { falha: true, agendaComEvento: conferido.destinoComEvento ?? agenda ?? null };
       if (!conferido.conferidoNoGoogle) return FALHA;
       if (conferido.eventoNaoEncontrado && !esperouResposta && envioSemResposta(consulta)) return FALHA;
     }
@@ -196,6 +199,8 @@ export class ProcessadorRemocoesGoogle {
     const daConsulta = [tenantId, tarefa.consultaId];
     // Consulta antes da tarefa, a ordem da eliminação e da limpeza.
     const [prova] = await g.query<Array<{ vigente: boolean } | undefined>>(SQL_TRAVAR_E_CONFERIR_PROVA_GOOGLE, [tarefa.consultaId, tenantId, tarefa.vistoAtivo ?? '0']);
+    // R4-779-11: visto ativo vale mesmo de quem perdeu a reserva: só põe a agenda na lista, nunca tira.
+    if (desfecho.agendaComEvento !== undefined) await observarEventoGoogle(g, tenantId, tarefa.consultaId, desfecho.agendaComEvento);
     const [minha] = await g.query<unknown[]>('select 1 from agenda_remocoes_google where tenant_id = $1 and id = $2 and reserva = $3 for update',
       [tenantId, tarefa.id, tarefa.reserva]);
     if (!minha) return undefined;
