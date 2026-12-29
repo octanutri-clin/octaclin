@@ -115,6 +115,10 @@ na matriz de retenção (gate da #723).
 - **Resposta que não identifica o evento não apaga o que já foi visto (R4-779-11).** No PATCH condicional, só outra resposta com o
   id do evento muda a observação: uma releitura incompleta, de outro evento ou com erro deixa valer a anterior. Nas listas, um
   item quebrado não esconde o evento ativo que está na mesma página.
+- **Na sincronização, observar é tolerante e agir é estrito (R4-779-11 e R4-779-13).** Para registrar que o evento está lá, basta o
+  id: um marcador de outro tipo conta como ausente. Para cancelar, adotar, mexer em bloqueios ou avançar o token, todas as páginas
+  precisam ser válidas: itens em lista, cada um com id, situação e horários legíveis, e tokens em texto. Se uma não for, nada da
+  lista é aplicado e ela é pedida de novo com o mesmo token.
 - **O que foi visto é gravado mesmo quando o resultado é descartado (R4-779-11).** Se a ficha parou de aceitar escrita durante a
   chamada, ou se outra tentativa já pegou a tarefa da rotina, a consulta guarda só que o evento foi visto. Isso só acrescenta prova
   de que ele existe; nunca libera a consulta.

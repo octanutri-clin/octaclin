@@ -238,6 +238,33 @@ function eventoAtivo(evento: { id?: string; status?: string } | null | undefined
   return evento?.id === eventId && evento.status !== 'cancelled';
 }
 
+interface EventoLido { evento: EventoGoogleAlterado; completo: boolean }
+
+/** R4-779-13: item da lista de alterações, com os campos conferidos. Sem id não há evento; `completo` diz se ele pode ser aplicado. */
+function lerEventoAlterado(item: unknown): EventoLido | undefined {
+  const bruto = item as Partial<EventoGoogleBruto> | null | undefined;
+  if (typeof bruto?.id !== 'string' || !bruto.id) return undefined;
+  const texto = (valor: unknown) => (typeof valor === 'string' && valor ? valor : undefined);
+  const instantes = [bruto.start?.dateTime, bruto.end?.dateTime] as unknown[];
+  const [inicioEm, fimEm] = instantes.map((valor) => (texto(valor) ? new Date(valor as string) : undefined));
+  const htmlLink = texto(bruto.htmlLink);
+  return {
+    evento: {
+      id: bruto.id,
+      status: bruto.status as string,
+      octaclinConsultaId: texto(bruto.extendedProperties?.private?.octaclinConsultaId),
+      inicioEm,
+      fimEm,
+      ...(htmlLink ? { htmlLink } : {})
+    },
+    completo: Boolean(texto(bruto.status)) && instantes.every((valor) => valor === undefined || !Number.isNaN(Date.parse(String(texto(valor)))))
+  };
+}
+
+function tokenValido(token: unknown): boolean {
+  return token === undefined || (typeof token === 'string' && token !== '');
+}
+
 function textoComparavel(valor: unknown): string {
   return typeof valor === 'string' ? valor.trim() : '';
 }
@@ -674,18 +701,15 @@ export class ServicoGoogleCalendar {
         throw new InternalServerErrorException(`Falha ao listar eventos alterados: HTTP ${resposta.status}.`);
       }
 
-      const converter = (evento: EventoGoogleBruto): EventoGoogleAlterado => ({
-        id: evento.id,
-        status: evento.status,
-        octaclinConsultaId: evento.extendedProperties?.private?.octaclinConsultaId,
-        inicioEm: evento.start?.dateTime ? new Date(evento.start.dateTime) : undefined,
-        fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined,
-        ...(evento.htmlLink ? { htmlLink: evento.htmlLink } : {})
-      });
-      const itens = corpo.items ?? [];
-      // Um item quebrado ainda derruba a lista, mas só depois de os outros da página serem vistos.
-      await aoLerPagina?.(itens.filter((item) => typeof item?.id === 'string').map(converter));
-      eventos.push(...itens.map(converter));
+      const itens = Array.isArray(corpo?.items) ? (corpo.items as unknown[]) : [];
+      const lidos = itens.map(lerEventoAlterado);
+      // R4-779-11: observar é tolerante, porque basta o id para saber que o evento está lá.
+      await aoLerPagina?.(lidos.flatMap((lido) => (lido ? [lido.evento] : [])));
+      // R4-779-13: agir é estrito. Uma página que não se lê por inteiro derruba a lista, e o chamador mantém o token.
+      if (!Array.isArray(corpo?.items) || !lidos.every((lido) => lido?.completo) || !tokenValido(corpo.nextPageToken) || !tokenValido(corpo.nextSyncToken)) {
+        throw new InternalServerErrorException('Listagem ilegivel ao sincronizar Google Calendar.');
+      }
+      eventos.push(...lidos.map((lido) => (lido as EventoLido).evento));
 
       proximoSyncToken = corpo.nextSyncToken ?? proximoSyncToken;
       pageToken = corpo.nextPageToken;

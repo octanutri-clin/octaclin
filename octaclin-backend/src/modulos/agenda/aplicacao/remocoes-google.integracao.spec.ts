@@ -1471,6 +1471,46 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
               expect(await destinos(id)).toEqual([daAgenda(id)]);
             });
 
+            it.each<[string, unknown]>([['número', 7], ['objeto', { a: 1 }], ['lista', ['x']], ['verdadeiro', true], ['texto qualquer', 'x']])('marcador de tipo inválido (%s): vale o id do evento', async (_nome, octaclinConsultaId) => {
+              const id = await naFila();
+              eventos.set(idFixo(id), { marcador: id, calendario: 'profissional@exemplo.test' });
+              itensListados = [excluido(id)];
+              aoListar = () => sincronizar([{ ...ativo(id), extendedProperties: { private: { octaclinConsultaId } } }]);
+              await agenda().sincronizacao.reconciliar(a.tenantId, a.profissionalId);
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+              expect(await semEvento(id)).toBe(false);
+            });
+
+            it.each<[string, unknown]>([
+              ['sem id', { status: 'cancelled' }], ['de id vazio', { id: '', status: 'cancelled' }], ['de id numérico', { id: 7, status: 'cancelled' }], ['nulo', null],
+              ['sem situação', { id: 'evento-qualquer' }], ['de horário inválido', { id: 'evento-qualquer', status: 'confirmed', start: { dateTime: 'ontem' } }]
+            ])('R4-779-13: item %s numa página: nada da lista é aplicado, e ela é pedida de novo', async (_nome, quebrado) => {
+              const id = await criada();
+              await owner.query('delete from profissionais_google_conexao');
+              const outra = await criada();
+              await owner.query(`update profissionais_google_conexao set ultimo_sync_token='token-anterior'`);
+              await owner.query(`update agenda_consultas set google_destinos='{}' where id=$1`, [outra]);
+              await owner.query('delete from agenda_bloqueios_externos');
+              await owner.query(`insert into agenda_bloqueios_externos (tenant_id, profissional_id, google_event_id, inicio_em, fim_em) values ($1,$2,'evento-qualquer','2031-01-01T10:00Z','2031-01-01T11:00Z')`, [a.tenantId, a.profissionalId]);
+              segundaPagina = () => resposta(200, { items: [quebrado, ativo(outra)], nextSyncToken: 'token-novo' });
+              await expect(sincronizar([excluido(id), { id: 'evento-qualquer', status: 'cancelled' }])).rejects.toThrow('Listagem');
+              expect(await token()).toBe('token-anterior');
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+              expect(await um('select status from agenda_consultas where id=$1', [id])).toEqual({ status: 'agendada' });
+              expect(await um('select count(*)::int n from agenda_bloqueios_externos')).toEqual({ n: 1 });
+              // O que a página mostrou ativo vale mesmo assim.
+              expect(await destinos(outra)).toEqual([daAgenda(outra)]);
+            });
+
+            it('o próprio evento, sem situação ou com horário ilegível: é visto, mas a lista não é aplicada', async () => {
+              const id = await criada();
+              for (const extra of [{ status: undefined }, { start: { dateTime: 7 } }]) {
+                await owner.query(`update agenda_consultas set google_destinos='{}'`);
+                await expect(sincronizar([{ ...ativo(id), ...extra }])).rejects.toThrow('Listagem');
+                expect(await destinos(id)).toEqual([daAgenda(id)]);
+              }
+            });
+
             it('um item quebrado na mesma página não esconde o evento ativo', async () => {
               const id = await criada();
               await owner.query(`update agenda_consultas set google_destinos='{}'`);
