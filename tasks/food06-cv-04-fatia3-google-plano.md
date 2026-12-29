@@ -109,6 +109,9 @@ na matriz de retenção (gate da #723).
   ou trocado) e para toda leitura que mostrou o evento ativo, mesmo que a operação tenha falhado depois: DELETE recusado ou sem
   resposta, evento sem versão, marcador que não confere, remarcação confirmada ou recusada. Sem identificar a agenda, entra
   `desconhecida`, mesmo que já haja outra. A sincronização lê o id da agenda uma vez por rodada.
+- **A sincronização grava o visto ativo página a página, antes de pedir a seguinte (R4-779-11).** Se uma página falhar, o que as
+  anteriores mostraram já está na consulta. Os avisos de exclusão, a adoção, os bloqueios e o avanço do token esperam a lista
+  inteira. Se o banco falhar ao gravar uma observação, o token não avança e a lista é pedida de novo.
 - **O que foi visto é gravado mesmo quando o resultado é descartado (R4-779-11).** Se a ficha parou de aceitar escrita durante a
   chamada, ou se outra tentativa já pegou a tarefa da rotina, a consulta guarda só que o evento foi visto. Isso só acrescenta prova
   de que ele existe; nunca libera a consulta.

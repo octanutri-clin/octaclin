@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource, In, IsNull, Not } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { ServicoExclusaoProcessador } from '../../../infraestrutura/processamento/servico-exclusao-processador';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
@@ -72,8 +72,22 @@ export class ServicoSincronizacaoGoogleCalendar {
       proximoSyncToken?: string;
       janelaInicial?: JanelaSincronizacaoGoogleCalendar;
     };
+    let houveFalha = false;
+    // R4-779-11: o ativo é gravado página a página, porque a seguinte pode falhar. O resto espera a lista inteira.
+    const aoLerPagina = async (pagina: EventoGoogleAlterado[]) => {
+      for (const evento of pagina) {
+        try {
+          await this.registrarVistoAtivo(tenantId, profissionalId, evento, credenciais);
+        } catch (erro) {
+          houveFalha = true;
+          this.logger.warn(
+            `Falha ao registrar evento Google ${evento.id} visto na reconciliacao: ${erro instanceof Error ? erro.message : 'erro desconhecido'}`
+          );
+        }
+      }
+    };
     try {
-      resultado = await this.googleCalendar.listarEventosAlterados(credenciais, syncToken);
+      resultado = await this.googleCalendar.listarEventosAlterados(credenciais, syncToken, aoLerPagina);
     } catch (erro) {
       if (erro instanceof TokenRevogadoError) {
         this.logger.warn(`Refresh token revogado para profissional ${profissionalId}; desconectando integracao Google Agenda.`);
@@ -83,11 +97,10 @@ export class ServicoSincronizacaoGoogleCalendar {
       if (!(erro instanceof SyncTokenExpiradoError)) throw erro;
       this.logger.warn(`Sync token expirado para profissional ${profissionalId}; refazendo sincronizacao completa.`);
       await this.armazenarSyncTokenEResetarFalhas(tenantId, profissionalId, undefined);
-      resultado = await this.googleCalendar.listarEventosAlterados(credenciais, undefined);
+      resultado = await this.googleCalendar.listarEventosAlterados(credenciais, undefined, aoLerPagina);
     }
 
     const { eventos, proximoSyncToken, janelaInicial } = resultado;
-    let houveFalha = false;
 
     for (const evento of eventos) {
       try {
@@ -171,11 +184,6 @@ export class ServicoSincronizacaoGoogleCalendar {
     credenciais: CredenciaisGoogleCalendar,
     inicio: string
   ): Promise<void> {
-    // R4-779-11: o marcador pode ter sido apagado ou trocado por fora; o id do evento diz de qual consulta ele é.
-    if (evento.status !== 'cancelled' && FORMATO_ID_EVENTO_CONSULTA.test(evento.id)
-      && !(evento.octaclinConsultaId && identificadorEventoGoogleDaConsulta(evento.octaclinConsultaId) === evento.id)) {
-      await this.registrarVistoPeloId(tenantId, profissionalId, evento, credenciais, inicio);
-    }
     if (evento.octaclinConsultaId) {
       await this.aplicarEventoDeConsulta(tenantId, profissionalId, evento, credenciais, inicio);
       return;
@@ -235,10 +243,7 @@ export class ServicoSincronizacaoGoogleCalendar {
     const consultaId = evento.octaclinConsultaId as string;
     const excluido = evento.status === 'cancelled';
     const destino = await this.agendaDoEvento(consultaId, evento.id, credenciais);
-    // R4-779-11: adotado ou não, com qualquer ficha ou situação, o que o Google mostra decide se a agenda está na lista.
-    if (evento.id === identificadorEventoGoogleDaConsulta(consultaId)) {
-      await this.registrarVisto(tenantId, profissionalId, consultaId, excluido, inicio, destino);
-    }
+    if (excluido && destino) await this.registrarExcluido(tenantId, profissionalId, consultaId, destino, inicio);
     if (!(await this.vinculoPermiteAplicar(tenantId, profissionalId, consultaId, evento, credenciais.calendarId, destino))) return;
     if (excluido) {
       await this.servicoAgenda.cancelarConsultaComoSistema(
@@ -257,26 +262,36 @@ export class ServicoSincronizacaoGoogleCalendar {
   }
 
   /** Só a lista de destinos muda; a consulta precisa ser deste profissional. */
-  private async registrarVisto(
-    tenantId: string, profissionalId: string, consultaId: string, excluido: boolean, inicio: string, destino?: string
-  ): Promise<void> {
-    if (excluido && !destino) return;
+  private async registrarExcluido(tenantId: string, profissionalId: string, consultaId: string, destino: string, inicio: string): Promise<void> {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const propria = await gerenciador.getRepository(AgendaConsultaOrm).existsBy({ id: consultaId, tenantId, profissionalId });
-      if (!propria) return;
-      if (excluido) await tirarDestinoGoogle(gerenciador, tenantId, consultaId, destino as string, inicio);
-      else await observarEventoGoogle(gerenciador, tenantId, consultaId, destino ?? null);
+      if (propria) await tirarDestinoGoogle(gerenciador, tenantId, consultaId, destino, inicio);
     });
   }
 
-  private async registrarVistoPeloId(
-    tenantId: string, profissionalId: string, evento: { id: string }, credenciais: CredenciaisGoogleCalendar, inicio: string
+  /**
+   * R4-779-11: adotado ou não, com qualquer ficha ou situação, o evento ativo põe a agenda na lista. O marcador pode ter sido
+   * apagado ou trocado por fora: quem diz de qual consulta ele é, entre as deste profissional, é o id do evento.
+   */
+  private async registrarVistoAtivo(
+    tenantId: string, profissionalId: string, evento: EventoGoogleAlterado, credenciais: CredenciaisGoogleCalendar
   ): Promise<void> {
-    const dona = await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(AgendaConsultaOrm).createQueryBuilder('c')
-      .select('c.id', 'id').where('c.tenantId = :tenantId and c.profissionalId = :profissionalId', { tenantId, profissionalId })
-      .andWhere(`'octaclin' || encode(sha256(convert_to(c.id::text, 'UTF8')), 'hex') = :eventoId`, { eventoId: evento.id })
-      .getRawOne<{ id: string }>());
-    if (dona) await this.registrarVisto(tenantId, profissionalId, dona.id, false, inicio, await this.agendaDoEvento(dona.id, evento.id, credenciais));
+    if (evento.status === 'cancelled' || !FORMATO_ID_EVENTO_CONSULTA.test(evento.id)) return;
+    const marcada = evento.octaclinConsultaId;
+    const consultas = (gerenciador: EntityManager) => gerenciador.getRepository(AgendaConsultaOrm);
+    const consultaId = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      if (marcada && identificadorEventoGoogleDaConsulta(marcada) === evento.id) {
+        return (await consultas(gerenciador).existsBy({ id: marcada, tenantId, profissionalId })) ? marcada : undefined;
+      }
+      const dona = await consultas(gerenciador).createQueryBuilder('c').select('c.id', 'id')
+        .where('c.tenantId = :tenantId and c.profissionalId = :profissionalId', { tenantId, profissionalId })
+        .andWhere(`'octaclin' || encode(sha256(convert_to(c.id::text, 'UTF8')), 'hex') = :eventoId`, { eventoId: evento.id })
+        .getRawOne<{ id: string }>();
+      return dona?.id;
+    });
+    if (!consultaId) return;
+    const destino = await this.agendaDoEvento(consultaId, evento.id, credenciais);
+    await this.executorTenant.executar(tenantId, (gerenciador) => observarEventoGoogle(gerenciador, tenantId, consultaId, destino ?? null));
   }
 
   /** R4-779-01: em qual agenda o Google mostrou o evento. Sem identificar, o excluído não tira nada e o ativo deixa a lista incompleta. */
