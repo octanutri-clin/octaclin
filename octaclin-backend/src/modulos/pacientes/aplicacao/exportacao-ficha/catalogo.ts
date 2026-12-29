@@ -67,7 +67,7 @@ export const SECOES: Record<string, TabelaExportada> = {
     tabela: 'pacientes', titulo: 'Cadastro', ligacao: 'id',
     pdf: 'nome_criptografado contato_criptografado data_nascimento referencia_externa profissional_responsavel_id criado_em arquivado_em',
     dados: 'id status_ciclo_vida deletion_requested_at retention_reason retention_until legal_basis atualizado_em',
-    fora: 'usuario_id busca_hashes perfil_filtros_hashes status_adesao score_risco ultimo_checkin_em deleted_at'
+    fora: 'usuario_id busca_hashes perfil_filtros_hashes status_adesao score_risco ultimo_checkin_em deleted_at anexos_conferidos_em'
   },
   perfil: {
     tabela: 'pacientes_perfis', titulo: 'Dados complementares', ordem: 'paciente_id',

@@ -8,7 +8,7 @@ import {
   zerarTotalNegativasAutorizacaoParaTeste
 } from '../../auth/apresentacao/auditoria-autorizacao';
 import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
-import { Not } from 'typeorm';
+import { In, Not } from 'typeorm';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { MENSAGEM_ESCRITA_FICHA_BLOQUEADA } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
@@ -120,8 +120,9 @@ function criarServico(
   const paciente = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' };
   const repositorios: Record<string, any> = {
     outbox: {
-      count: jest.fn(async ({ where }: { where: { status: string } | unknown[] }) => {
+      count: jest.fn(async ({ where }: { where: { status: string; tipo?: unknown } | unknown[] }) => {
         if (Array.isArray(where)) return 4;
+        if (where.tipo === 'midia.copia.conferir') return 0;
         if ('criadoEm' in where) {
           if (where.status === 'pendente') return 4;
           if (where.status === 'processando') return 0;
@@ -547,7 +548,7 @@ describe('ServicoOperacoes', () => {
     const { servico, gerenciador } = criarServico();
     const original = gerenciador.query.getMockImplementation()!;
     gerenciador.query.mockImplementation(async (sql?: string, parametros: unknown[] = []) =>
-      sql?.includes('arquivos_midia') ? [parametros[0] === 'tenant-1' ? { total: '3', fichas: '1' } : { total: '0', fichas: '0' }] : original(sql, parametros));
+      sql?.includes('arquivos_midia') || sql?.includes('anexos_conferidos_em') ? [parametros[0] === 'tenant-1' ? { total: '3', fichas: '1' } : { total: '0', fichas: '0' }] : original(sql, parametros));
 
     const alerta = alertaPorId(await servico.listarAlertasOperacionais('tenant-1'), 'fila.anexos_ficha_eliminada.atrasado');
 
@@ -606,6 +607,27 @@ describe('ServicoOperacoes', () => {
       expect(repositorios.outbox.count).toHaveBeenCalledWith({
         where: expect.objectContaining({ status: 'processando', tipo: Not('midia.copia.conferir') })
       });
+    });
+
+    it('R4-781-05: a cópia que só espera a rotina desligada não vira alerta de fila parada', async () => {
+      const { servico, repositorios } = criarServico();
+      await servico.listarAlertasOperacionais('tenant-1');
+      const chamadas = (repositorios.outbox.count.mock.calls as unknown as Array<[{ where: { status: string; payload?: { getSql?(coluna: string): string } } }]>).map(([opcoes]) => opcoes.where);
+      expect(chamadas.find(({ status }) => status === 'pendente')!.payload?.getSql?.('p')).toBe("p ->> 'origem' is distinct from 'ficha_eliminada'");
+    });
+
+    it('R4-781-09: passadas 24 horas e a folga da repetição, a cópia ainda em processamento vira alerta', async () => {
+      const { servico, repositorios } = criarServico();
+      const antes = Date.now();
+      repositorios.outbox.count.mockImplementation(async ({ where }: { where: { tipo?: unknown } }) => (where.tipo === 'midia.copia.conferir' ? 2 : 0));
+      const { itens } = await servico.listarAlertasOperacionais('tenant-1') as unknown as { itens: Array<{ id: string; valor?: number }> };
+      const chamadas = (repositorios.outbox.count.mock.calls as unknown as Array<[{ where: { tipo?: unknown; criadoEm: { value: Date } } }]>).map(([opcoes]) => opcoes.where);
+      const chamada = chamadas.find(({ tipo }) => tipo === 'midia.copia.conferir')!;
+      expect(chamada).toMatchObject({ tenantId: 'tenant-1', status: In(['pendente', 'processando']) });
+      const corte = chamada.criadoEm.value.getTime();
+      expect(antes - corte).toBeGreaterThan(25.9 * 3_600_000);
+      expect(antes - corte).toBeLessThanOrEqual(26 * 3_600_000);
+      expect(itens.find(({ id }) => id === 'fila.copias_anexo.atrasada')).toMatchObject({ valor: 2 });
     });
 
     it('a lista preserva o id da mensagem dos demais eventos', async () => {

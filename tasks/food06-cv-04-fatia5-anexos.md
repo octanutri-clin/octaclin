@@ -2,7 +2,9 @@
 
 - Situação: em revisão. Risco **R4** (PHI, exclusão definitiva, storage clínico).
 - Decisão do proprietário: D10, "Arquivos no storage: apagar pelo envio durável da CV-04, depois do `DELETED`".
-- Sem migration. Variável nova `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA`, desligada por padrão (R4-781-05). Independe das PRs do Google (fatia 3).
+- Migration **1099** (`pacientes.anexos_conferidos_em`, aditiva), aplicada antes do deploy: a rotina e os alertas de Operações leem a
+  coluna. Não depende da 1097 nem da 1098.
+- Variável nova `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA`, desligada por padrão (R4-781-05). Independe das PRs do Google (fatia 3).
 - As consultas futuras de ficha em `RETENTION_HELD`, também da fatia 5, ficam para outra PR.
 
 ## Por que não há fila
@@ -35,16 +37,26 @@ confirmação do storage o registro não muda, e a rodada seguinte tenta de novo
   para tirar a guarda: antes da conferência por HEAD ele podia ser gravado com o arquivo ainda no storage (R4-781-01).
 - Falha do banco numa clínica conta como falha, e a rodada segue para a próxima. Cada passo no banco tem limite de 60 segundos
   (R4-781-04).
-- Cinco falhas seguidas encerram a clínica naquela rodada, e as outras seguem. Três clínicas seguidas assim param a rodada: o
-  storage deve estar fora. A ordem das clínicas muda a cada rodada, então uma com problema não segura as demais (R4-781-04).
-  Cada exclusão tem limite de 30 segundos.
+- Cinco falhas seguidas encerram a clínica naquela rodada, e as outras seguem, quantas clínicas com problema houver. A rodada só
+  para por tempo: aos 50 minutos ela não começa outra clínica, para não passar por cima da próxima. A ordem das clínicas muda a cada
+  rodada. Cada chamada ao storage tem limite de 30 segundos (R4-781-04).
+- A trava por clínica, usada também pela conferência de cópias, tem limite de 30 segundos para conectar, obter e liberar. Uma falha
+  aí conta só naquela clínica, e a conexão é derrubada, para a trava cair com a sessão. Vale para todas as rotinas que usam
+  `executarPorTenantAtivo` (R4-781-04).
 - Cópia em `confirmados/` que nunca virou anexo (o servidor caiu no meio da confirmação) sai pelo `ProcessadorCopiasAnexo`, que
   agora confere também as clínicas suspensas. Continua valendo a conferência de publicação e a janela de 24 horas (R4-781-03).
 - **Cópia antiga sem registro (R4-781-07).** Antes de `bcd0d18f`, uma confirmação interrompida deixava em `confirmados/` uma cópia
   que nenhuma tabela conhece. Uma vez por ficha eliminada, 24 horas depois da eliminação, a rotina lista `confirmados/` daquela
   ficha e compara com os anexos e com as tentativas em aberto. O que não tem dono vira uma tentativa a conferir, e quem apaga é o
   `ProcessadorCopiasAnexo`, com a conferência, a repetição e o alerta que já existem. Chave publicada nunca entra. Cópia com menos
-  de 24 horas espera a próxima rodada. A marca de feito fica em `metadados.copiasConferidasEm`; lista incompleta conta como falha.
+  de 24 horas espera a próxima rodada. Lista incompleta conta como falha.
+- Toda ficha eliminada entra nessa conferência, inclusive a que não tem nenhum anexo: excluir uma série de fotos tira a linha do
+  anexo antes da eliminação. Por isso a marca de feito fica na ficha, em `pacientes.anexos_conferidos_em`. A lista é feita no bucket
+  configurado hoje e em todos os que aparecem nos anexos ou nas tentativas da clínica (R4-781-07).
+- A tentativa criada assim leva `origem: ficha_eliminada`. Com a rotina desligada, ela espera, mesmo que já estivesse na fila; as
+  tentativas das confirmações seguem como antes (R4-781-05).
+- Cópia de anexo que continua `pendente` ou `processando` 26 horas depois (24 da janela de escrita atrasada e 2 de folga para a
+  repetição) aparece num alerta próprio em Operações. A que falha já aparece na lista de falhas (R4-781-09).
 - O log só tem contadores. O da conferência de cópias também: sem clínica e sem a mensagem do erro (R4-781-08). Depois de um dia sem conseguir, aparece um alerta em Operações, só com a contagem.
 
 ## Anexo na guarda de 20 anos em ficha eliminada
@@ -60,6 +72,10 @@ proprietário decide.
   ocultas depois de 30 dias, ele continua recuperável. Passo e conferência no `RUNBOOK_PRODUCAO.md`, "Exclusao".
 - Precisa do storage configurado no ambiente. Sem ele, a rodada falha, tenta de novo e o alerta aparece.
 - A resposta real do Backblaze à conferência ainda precisa ser vista em staging (`RUNBOOK_PRODUCAO.md`, "Exclusao").
+- Um bucket antigo do qual a clínica não tem mais nenhum anexo nem tentativa registrada não é conhecido pela rotina. Se o bucket
+  de anexos já foi trocado no ambiente, conferir `confirmados/` do antigo antes de ligar a variável.
+- **Voltar atrás:** desligar a variável para as exclusões. Voltar a versão do código não exige desfazer a 1099. Desfeita, perde-se só
+  o progresso da conferência.
 - Um envio que leve mais de uma hora cai na regra de 1 dia do prefixo `pendentes/`.
 - A ativação do ciclo de vida segue bloqueada por ATV-1..9.
 

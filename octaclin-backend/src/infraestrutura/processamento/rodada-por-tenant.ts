@@ -3,6 +3,8 @@ import { DataSource } from 'typeorm';
 import { TenantOrm } from '../../modulos/tenancy/infraestrutura/tenant.orm';
 
 export const TIMEOUT_PADRAO_TENANT_MS = 120_000;
+/** Cada passo da trava: abrir a conexão, obter e liberar (R4-781-04). */
+const LIMITE_TRAVA_MS = 30_000;
 
 export interface ResultadoRodadaPorTenant {
   tenantsAvaliados: number;
@@ -54,15 +56,19 @@ export async function executarPorTenantAtivo(
   let primeiroErro = '';
 
   for (const tenant of tenants) {
-    const trava = await tentarTravar(fonteDados, rotulo, tenant.id);
-    if (!trava) {
-      resultado.tenantsIgnoradosPorTrava += 1;
-      if (!anonimo) logger.log(`${rotulo}: tenant ${tenant.id} ja esta sendo processado por outra instancia.`);
-      continue;
-    }
-
     try {
-      await comTimeout(operacao(tenant.id), timeoutMs);
+      // R4-781-04: a falha da trava, ao obter ou ao liberar, tambem fica no tenant dela.
+      const trava = await tentarTravar(fonteDados, rotulo, tenant.id);
+      if (!trava) {
+        resultado.tenantsIgnoradosPorTrava += 1;
+        if (!anonimo) logger.log(`${rotulo}: tenant ${tenant.id} ja esta sendo processado por outra instancia.`);
+        continue;
+      }
+      try {
+        await comTimeout(operacao(tenant.id), timeoutMs);
+      } finally {
+        await trava.liberar();
+      }
     } catch (erro) {
       if (erro instanceof ErroTimeoutTenant) {
         resultado.tenantsExpirados += 1;
@@ -74,8 +80,6 @@ export async function executarPorTenantAtivo(
       if (!anonimo) logger.warn(
         `${rotulo}: falha no tenant ${tenant.id}: ${erro instanceof Error ? erro.message : 'erro desconhecido'}`
       );
-    } finally {
-      await trava.liberar();
     }
   }
 
@@ -137,6 +141,9 @@ export function descreverErroSemConteudo(erro: unknown): string {
  *
  * A chave e por (rotulo, tenant): rodadas diferentes do mesmo tenant nao se
  * bloqueiam.
+ *
+ * R4-781-04: cada passo tem limite de tempo. Se obter ou liberar falha, nao se sabe se a trava ficou: a conexao e
+ * derrubada, e a trava cai com a sessao.
  */
 async function tentarTravar(
   fonteDados: DataSource,
@@ -146,26 +153,36 @@ async function tentarTravar(
   const chaveRodada = hash32(rotulo);
   const chaveTenant = hash32(tenantId);
   const executor = fonteDados.createQueryRunner();
-  await executor.connect();
-
+  const conexao = executor.connect();
+  let cliente: unknown;
   try {
-    const linhas = await executor.query('SELECT pg_try_advisory_lock($1, $2) AS obtida', [chaveRodada, chaveTenant]);
-    if (!linhas?.[0]?.obtida) {
-      await executor.release();
-      return null;
-    }
+    cliente = await comTimeout(conexao, LIMITE_TRAVA_MS, new Error('Conexao da trava sem resposta.'));
   } catch (erro) {
-    await executor.release();
+    // Se ela ainda chegar, volta para o conjunto.
+    void conexao.then(() => executor.release()).catch(() => undefined);
     throw erro;
   }
 
+  const consultar = async (sql: string) => {
+    try {
+      return await comTimeout(executor.query(sql, [chaveRodada, chaveTenant]), LIMITE_TRAVA_MS, new Error('Trava da rodada sem resposta.'));
+    } catch (erro) {
+      // `end` do driver derruba o soquete quando ha consulta em curso, em vez de esperar por ela.
+      void (cliente as { end(): Promise<void> }).end().catch(() => undefined);
+      await executor.release();
+      throw erro;
+    }
+  };
+
+  const linhas = await consultar('SELECT pg_try_advisory_lock($1, $2) AS obtida');
+  if (!linhas?.[0]?.obtida) {
+    await executor.release();
+    return null;
+  }
   return {
     liberar: async () => {
-      try {
-        await executor.query('SELECT pg_advisory_unlock($1, $2)', [chaveRodada, chaveTenant]);
-      } finally {
-        await executor.release();
-      }
+      await consultar('SELECT pg_advisory_unlock($1, $2)');
+      await executor.release();
     }
   };
 }
@@ -180,10 +197,10 @@ function hash32(valor: string): number {
   return hash | 0;
 }
 
-function comTimeout<T>(promessa: Promise<T>, timeoutMs: number): Promise<T> {
+function comTimeout<T>(promessa: Promise<T>, timeoutMs: number, erro: Error = new ErroTimeoutTenant()): Promise<T> {
   let temporizador: NodeJS.Timeout;
   const expiracao = new Promise<never>((_, rejeitar) => {
-    temporizador = setTimeout(() => rejeitar(new ErroTimeoutTenant()), timeoutMs);
+    temporizador = setTimeout(() => rejeitar(erro), timeoutMs);
   });
 
   return Promise.race([promessa, expiracao]).finally(() => clearTimeout(temporizador)) as Promise<T>;

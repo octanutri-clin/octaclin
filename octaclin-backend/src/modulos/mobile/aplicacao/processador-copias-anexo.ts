@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { DataSource, IsNull, LessThan } from 'typeorm';
+import { DataSource, IsNull, LessThan, Raw } from 'typeorm';
 import { ServicoArmazenamentoObjetos } from '../../../infraestrutura/armazenamento/servico-armazenamento-objetos';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
@@ -17,7 +17,20 @@ const ESPERA_NOVA_TENTATIVA_MS = 60 * 60_000;
  * bem-sucedida. A tentativa não publicada é conferida de novo até esta idade, muito acima do tempo de uma cópia.
  */
 export const HORIZONTE_ESCRITA_TARDIA_MS = 24 * 60 * 60_000;
+/** Depois do horizonte, a tentativa ainda espera a próxima repetição, a rodada e a vez dela no lote (R4-781-09). */
+export const ATRASO_COPIA_MS = HORIZONTE_ESCRITA_TARDIA_MS + 2 * ESPERA_NOVA_TENTATIVA_MS;
 const LIMITE_POR_RODADA = 20;
+
+/** `payload.origem` da cópia que a rotina da ficha eliminada achou no storage. A tentativa de confirmação não tem origem. */
+export const ORIGEM_FICHA_ELIMINADA = 'ficha_eliminada';
+/** Filtro de `payload` que deixa essas cópias de fora. */
+export const semOrigemFichaEliminada = () => Raw((coluna) => `${coluna} ->> 'origem' is distinct from '${ORIGEM_FICHA_ELIMINADA}'`);
+
+/**
+ * R4-781-05: desligada por padrão. Só `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA=true` liga, depois de conferir no provedor a regra
+ * que elimina as versões ocultas: sem ela, o arquivo apagado continua recuperável. Vale também para as cópias que ela enfileirou.
+ */
+export const exclusaoAnexosHabilitada = (): boolean => process.env.OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA === 'true';
 
 /**
  * R4-742-02: remove a cópia de uma tentativa que não foi publicada quando a própria requisição não conseguiu
@@ -53,7 +66,10 @@ export class ProcessadorCopiasAnexo {
     const ultimaConferencia = LessThan(new Date(agora.getTime() - ESPERA_NOVA_TENTATIVA_MS));
     const reivindicados = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(OutboxEventoOrm);
-      const filtro = { tenantId, tipo: EVENTO_CONFERIR_COPIA };
+      const filtro = {
+        tenantId, tipo: EVENTO_CONFERIR_COPIA,
+        ...(!exclusaoAnexosHabilitada() && { payload: semOrigemFichaEliminada() })
+      };
       const eventos = await repositorio.find({
         where: [
           { ...filtro, status: 'pendente', criadoEm: LessThan(parada) },

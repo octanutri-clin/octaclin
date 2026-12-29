@@ -34,8 +34,8 @@ import {
   resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
 } from '../../agenda/aplicacao/escrita-google';
-import { contarAnexosAtrasados, exclusaoAnexosHabilitada } from '../../mobile/aplicacao/processador-anexos-ficha-eliminada';
-import { EVENTO_CONFERIR_COPIA } from '../../mobile/aplicacao/processador-copias-anexo';
+import { contarAnexosAtrasados } from '../../mobile/aplicacao/processador-anexos-ficha-eliminada';
+import { ATRASO_COPIA_MS, EVENTO_CONFERIR_COPIA, exclusaoAnexosHabilitada, semOrigemFichaEliminada } from '../../mobile/aplicacao/processador-copias-anexo';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
 import {
   CredenciaisGoogleCalendar,
@@ -516,16 +516,19 @@ export class ServicoOperacoes {
     const alertasTenant = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const corteOutbox = new Date(geradoEm.getTime() - MINUTOS_OUTBOX_ATRASADO * 60 * 1000);
       const outbox = gerenciador.getRepository(OutboxEventoOrm);
-      const [pendentesAtrasados, processandoAtrasados, falhasComunicacao, anexosAtrasados] = await Promise.all([
-        outbox.count({ where: { tenantId, status: 'pendente', criadoEm: LessThanOrEqual(corteOutbox) } }),
-        // A conferência de cópia espera 24 h em `processando` de propósito; quando não dá certo, vira `falhou`.
+      const [pendentesAtrasados, processandoAtrasados, copiasAtrasadas, falhasComunicacao, anexosAtrasados] = await Promise.all([
+        // A cópia achada pela rotina da ficha eliminada espera enquanto ela está desligada: não é fila parada (R4-781-05).
+        outbox.count({ where: { tenantId, status: 'pendente', payload: semOrigemFichaEliminada(), criadoEm: LessThanOrEqual(corteOutbox) } }),
+        // A conferência de cópia espera 24 h em `processando` de propósito, então tem o próprio limite (R4-781-09).
         outbox.count({ where: { tenantId, status: 'processando', tipo: Not(EVENTO_CONFERIR_COPIA), criadoEm: LessThanOrEqual(corteOutbox) } }),
+        outbox.count({ where: { tenantId, status: In(['pendente', 'processando']), tipo: EVENTO_CONFERIR_COPIA, criadoEm: LessThanOrEqual(new Date(geradoEm.getTime() - ATRASO_COPIA_MS)) } }),
         this.carregarFalhasComunicacao(gerenciador, tenantId, {}),
         contarAnexosAtrasados(gerenciador, tenantId, geradoEm)
       ]);
 
       return [
         ...this.montarAlertasOutbox(pendentesAtrasados, processandoAtrasados),
+        ...this.montarAlertaCopiasAnexo(copiasAtrasadas),
         ...this.montarAlertaAnexosEliminados(anexosAtrasados),
         ...this.montarAlertasFalhasComunicacao(falhasComunicacao)
       ];
@@ -1181,6 +1184,23 @@ export class ServicoOperacoes {
     }
 
     return alertas;
+  }
+
+  /** R4-781-09: cópia que nenhuma ficha usa e que o armazenamento ainda não confirmou apagada. */
+  private montarAlertaCopiasAnexo(atrasadas: number): AlertaOperacional[] {
+    if (!atrasadas) return [];
+    return [{
+      id: 'fila.copias_anexo.atrasada',
+      severidade: 'atencao',
+      origem: 'fila',
+      titulo: 'Cópias de anexos sem confirmação de exclusão',
+      mensagem: 'Há cópias de arquivos, que nenhuma ficha usa, sem confirmação do armazenamento há mais de um dia.',
+      acaoSugerida: exclusaoAnexosHabilitada()
+        ? 'O OctaClin tenta de novo a cada hora. Se o número não cair em um dia, fale com o suporte.'
+        : 'Parte delas pode estar parada porque a exclusão automática de arquivos está desligada neste ambiente. Fale com o suporte.',
+      metrica: 'copias_anexo_atrasadas',
+      valor: atrasadas
+    }];
   }
 
   /** CV-04 D10. Só a contagem: a chave do arquivo contém os identificadores da ficha. */

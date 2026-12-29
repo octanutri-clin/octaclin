@@ -644,7 +644,10 @@ novo. Anexo clinico de ficha cujo ultimo registro do prontuario tem menos de 20
 anos nao e apagado e aparece no log como `na guarda de 20 anos`: leve o numero
 ao proprietario. `copias sem dono` conta as copias antigas em `confirmados/` que
 nenhum registro conhecia (R4-781-07): elas viram eventos `midia.copia.conferir`,
-tratados como os outros. A credencial S3 precisa poder listar arquivos. O alerta
+que so andam com a rotina ligada (R4-781-05). Copia sem confirmacao ha mais de 26
+horas aparece no alerta "Copias de anexos sem confirmacao de exclusao". A
+migration `1720000001099-ConferenciaAnexosFicha` vai antes do deploy: a rotina e
+os alertas de Operacoes leem a coluna nova. A credencial S3 precisa poder listar arquivos. O alerta
 "Anexos de fichas eliminadas ainda no armazenamento" significa mais de um dia
 sem conseguir, ou a rotina desligada; verificar a configuracao e a permissao de exclusao do storage. A
 exclusao nao tem rollback pelo OctaClin: dentro de 30 dias, a versao antiga
@@ -661,19 +664,22 @@ eliminadas antes dela. Por isso, em cada ambiente, antes de
 2. Com um arquivo sintetico em `confirmados/`: ocultar, ver a versao oculta na
    lista de versoes e confirmar, depois do prazo, que ela saiu. Confirmar que
    outro arquivo sintetico, nao ocultado, continua la.
-3. Registrar data, ambiente e resultado, sem nome de bucket nem chave.
-4. Com a autorizacao do proprietario para o ambiente, ligar a variavel no web e
+3. Se o bucket de anexos ja foi trocado neste ambiente, conferir se ha arquivos em
+   `confirmados/` no antigo: a rotina so conhece o de hoje e os que ainda
+   aparecem nos registros da clinica (R4-781-07).
+4. Registrar data, ambiente e resultado, sem nome de bucket nem chave.
+5. Com a autorizacao do proprietario para o ambiente, ligar a variavel no web e
    no worker, com o mesmo valor.
 
-Sem os passos 1 a 3, a condicao fica pendente: o arquivo apagado continua
+Sem os passos 1 a 4, a condicao fica pendente: o arquivo apagado continua
 recuperavel no provedor.
 
 **Lifecycle:** a regra de 1 dia sobre `pendentes/` da Fase 200 continua
 correta sem alteracao — este PR nao muda em qual prefixo os objetos pendentes
 ficam, so a ordem entre promocao e inspecao.
 
-**Rollback:** reverter o deploy. Sem migration, sem dado a reverter; a versao
-anterior continua lendo qualquer arquivo ja confirmado normalmente. Para parar so
+**Rollback:** reverter o deploy. A migration 1099 pode ficar aplicada, sem dado a
+reverter; a versao anterior continua lendo qualquer arquivo ja confirmado normalmente. Para parar so
 a exclusao dos anexos de fichas eliminadas, desligar a variavel; o que ja saiu
 nao volta.
 

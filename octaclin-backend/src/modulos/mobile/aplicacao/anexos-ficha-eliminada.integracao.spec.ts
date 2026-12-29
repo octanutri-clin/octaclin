@@ -6,9 +6,11 @@ import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainer
 import { ServicoArmazenamentoObjetos } from '../../../infraestrutura/armazenamento/servico-armazenamento-objetos';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { criarOpcoesTypeOrm } from '../../../infraestrutura/banco-dados/opcoes-typeorm';
+import { ConferenciaAnexosFicha1720000001099 } from '../../../infraestrutura/banco-dados/migracoes/1720000001099-ConferenciaAnexosFicha';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { contarAnexosAtrasados, ProcessadorAnexosFichaEliminada } from './processador-anexos-ficha-eliminada';
-import { EVENTO_CONFERIR_COPIA, ProcessadorCopiasAnexo } from './processador-copias-anexo';
+import { EVENTO_CONFERIR_COPIA, ProcessadorCopiasAnexo, semOrigemFichaEliminada } from './processador-copias-anexo';
 
 const suite = process.env.RLS_TESTCONTAINERS === 'true' ? describe : describe.skip;
 
@@ -24,7 +26,7 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
   const apagar = jest.fn<Promise<void>, [string, string, AbortSignal?]>();
   const listar = jest.fn<Promise<Array<{ chave: string; modificadoEm: Date }>>, [string, string, AbortSignal?]>();
   const novo = (executor = new ExecutorTenant(runtime)) => new ProcessadorAnexosFichaEliminada(runtime, executor,
-    { excluirObjetoVerificado: apagar, listarObjetos: listar } as unknown as ServicoArmazenamentoObjetos);
+    { bucket: 'bucket-teste', excluirObjetoVerificado: apagar, listarObjetos: listar } as unknown as ServicoArmazenamentoObjetos);
   const chaves = () => apagar.mock.calls.map(([, chave]) => chave).sort();
 
   beforeAll(async () => {
@@ -66,7 +68,7 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
     apagar.mockReset().mockResolvedValue(undefined);
     listar.mockReset().mockResolvedValue([]);
   });
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => { jest.restoreAllMocks(); delete process.env.OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA; });
 
   const ficha = async (status = 'DELETED', tenant = a, eliminadaEm: Date | null = status === 'DELETED' ? horas(-30) : null) => (await um(
     `insert into pacientes(tenant_id,nome_criptografado,status_ciclo_vida,deleted_at,profissional_responsavel_id) values($1,'\\x00',$2,$3,$4) returning id`, [tenant, status, eliminadaEm, profissionais.get(tenant)])).id as string;
@@ -82,7 +84,8 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
     return { id, chave: String(linha.chave_objeto) };
   }
   const linha = (id: string) => um('select status, excluido_em, nome_original_criptografado nome, hash_conteudo hash, metadados from arquivos_midia where id=$1', [id]);
-  const limpa = { status: 'excluido', excluido_em: agora, nome: null, hash: null, metadados: { ausenciaConfirmadaEm: agora.toISOString(), copiasConferidasEm: agora.toISOString() } };
+  const limpa = { status: 'excluido', excluido_em: agora, nome: null, hash: null, metadados: { ausenciaConfirmadaEm: agora.toISOString() } };
+  const conferidaEm = async (pacienteId: string) => (await um('select anexos_conferidos_em as em from pacientes where id=$1', [pacienteId])).em as Date | null;
   const evolucao = (pacienteId: string, em: Date) => owner.query(
     `insert into evolucoes_clinicas(tenant_id,paciente_id,autor_usuario_id,conteudo_criptografado,criado_em,atualizado_em)
      select tenant_id, $1, usuario_id, 'sintetico'::bytea, $3, $3 from profissionais where id = $2`, [pacienteId, profissionais.get(a), em]);
@@ -161,37 +164,51 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
     expect(chaves().filter((chave) => chave.includes(a))).toHaveLength(30);
   });
 
-  it('R4-781-04: três clínicas seguidas sem conseguir param a rodada; um sucesso no meio recomeça a conta, e a ordem muda', async () => {
-    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+  describe('R4-781-04: várias clínicas com problema', () => {
     const extras: string[] = [];
-    for (let i = 0; i < 6; i += 1) extras.push(await clinica('ativo'));
-    try {
+    beforeAll(async () => { for (let i = 0; i < 6; i += 1) extras.push(await clinica('suspenso')); });
+    beforeEach(async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation();
       for (const tenant of extras) { const p = await ficha('DELETED', tenant); for (let i = 0; i < 5; i += 1) await anexo(p, {}, tenant); }
-      const daVez: string[] = [];
-      const clinicaDe = (chave: string) => chave.split('/')[1];
-      const responder = (falha: (posicao: number) => boolean) => apagar.mockImplementation(async (_bucket, chave) => {
-        if (!daVez.includes(clinicaDe(chave))) daVez.push(clinicaDe(chave));
-        if (falha(daVez.indexOf(clinicaDe(chave)))) throw new Error('fora');
-      });
-      responder(() => true);
+    });
+    afterAll(async () => {
+      await owner.query('delete from arquivos_midia'); await owner.query('delete from pacientes');
+      await owner.query('delete from profissionais where tenant_id = any($1)', [extras]);
+      await owner.query('delete from usuarios where tenant_id = any($1)', [extras]);
+      await owner.query('delete from tenants where id = any($1)', [extras]);
+    });
+
+    it('falhas dos buckets de cinco clínicas não tiram a vez da sexta, em qualquer ordem', async () => {
+      const boa = extras[5];
+      apagar.mockImplementation(async (_bucket, chave) => { if (!chave.includes(boa)) throw new Error('AccessDenied'); });
+      for (let i = 0; i < 6; i += 1) {
+        await owner.query(`update arquivos_midia set status='pendente', metadados='{}' where tenant_id=$1`, [boa]);
+        await expect(novo().apagar(agora)).resolves.toMatchObject({ clinicas: 8, apagados: 5, falhas: 25, completa: false });
+      }
+    });
+
+    it('rodada cortada pelo tempo nunca termina como completa, mesmo sem nenhuma falha', async () => {
+      let relogio = 0;
+      jest.spyOn(performance, 'now').mockImplementation(() => relogio);
+      apagar.mockImplementation(async () => { relogio += 50 * 60_000; });
+      await expect(novo().apagar(agora)).resolves.toMatchObject({ apagados: 5, falhas: 0, completa: false });
+    });
+
+    it('a rodada termina antes da próxima: com o tempo esgotado, o resto fica para depois, e a ordem muda', async () => {
       const visitadas = new Set<string>();
       for (let i = 0; i < 80 && visitadas.size < 6; i += 1) {
-        daVez.length = 0;
-        await expect(novo().apagar(agora)).resolves.toMatchObject({ apagados: 0, falhas: 15, completa: false });
-        expect(daVez).toHaveLength(3);
+        let relogio = 0;
+        jest.spyOn(performance, 'now').mockImplementation(() => relogio);
+        const daVez = new Set<string>();
+        apagar.mockImplementation(async (_bucket, chave) => { daVez.add(chave.split('/')[1]); relogio += 6 * 60_000; throw new Error('fora'); });
+        const r = await novo().apagar(agora);
+        expect(r).toMatchObject({ apagados: 0, completa: false });
+        expect(r.clinicas).toBeLessThan(8);
+        expect(daVez.size).toBe(2);
         daVez.forEach((tenant) => visitadas.add(tenant));
       }
       expect([...visitadas].sort()).toEqual([...extras].sort());
-
-      // Duas falham, uma consegue, duas falham, uma consegue: o storage está no ar, e a rodada vai até o fim.
-      daVez.length = 0;
-      responder((posicao) => posicao % 3 !== 2);
-      await expect(novo().apagar(agora)).resolves.toMatchObject({ apagados: 10, falhas: 20 });
-      expect(daVez).toHaveLength(6);
-    } finally {
-      await owner.query('delete from arquivos_midia'); await owner.query('delete from pacientes');
-      await owner.query(`update tenants set status='suspenso' where id = any($1)`, [extras]);
-    }
+    });
   });
 
   it('R4-781-03: cópia não publicada de clínica suspensa também sai; a publicada e a recente ficam', async () => {
@@ -245,6 +262,8 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
     apagar.mockRejectedValue(new Error('fora'));
     await expect(novo().apagar(agora)).resolves.toMatchObject({ apagados: 0, falhas: 10, completa: false });
     expect(apagar).toHaveBeenCalledTimes(10);
+    // Quem desistiu de apagar também não tenta listar nesta rodada.
+    expect(listar).not.toHaveBeenCalled();
   });
 
   it('chave que não é desta clínica e desta ficha nunca é apagada', async () => {
@@ -283,7 +302,7 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
     apagar.mockImplementationOnce(async () => { segundo = novo().apagar(horas(1)); await segundo; });
     await expect(novo().apagar(agora)).resolves.toMatchObject({ apagados: 0 });
     await expect(segundo).resolves.toMatchObject({ apagados: 1 });
-    expect(await linha(id)).toEqual({ ...limpa, excluido_em: horas(1), metadados: { ausenciaConfirmadaEm: horas(1).toISOString(), copiasConferidasEm: horas(1).toISOString() } });
+    expect(await linha(id)).toEqual({ ...limpa, excluido_em: horas(1), metadados: { ausenciaConfirmadaEm: horas(1).toISOString() } });
   });
 
   it('mais de um lote na mesma rodada', async () => {
@@ -300,13 +319,18 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
     await anexo(await ficha('DELETED', a, horas(-25)), { status: 'confirmado', confirmado_em: anos(2) });
     await anexo(await ficha('DELETED', a, horas(-25)), { status: 'excluido', metadados: JSON.stringify({ ausenciaConfirmadaEm: agora.toISOString() }) });
     // Fora da conta de arquivos, mas sem a conferência das cópias há mais de um dia além do prazo dela (R4-781-07).
-    const conferida = { ausenciaConfirmadaEm: agora.toISOString(), copiasConferidasEm: agora.toISOString() };
+    const semArquivo = { status: 'excluido', metadados: JSON.stringify({ ausenciaConfirmadaEm: agora.toISOString() }) };
     const atrasada = await ficha('DELETED', suspensa, horas(-49));
-    for (let i = 0; i < 2; i += 1) await anexo(atrasada, { status: 'excluido', metadados: JSON.stringify({ ausenciaConfirmadaEm: conferida.ausenciaConfirmadaEm }) }, suspensa);
-    await anexo(await ficha('DELETED', suspensa, horas(-49)), { status: 'excluido', metadados: JSON.stringify(conferida) }, suspensa);
+    for (let i = 0; i < 2; i += 1) await anexo(atrasada, semArquivo, suspensa);
+    const conferida = await ficha('DELETED', suspensa, horas(-49));
+    await anexo(conferida, semArquivo, suspensa);
+    await owner.query('update pacientes set anexos_conferidos_em=$2 where id=$1', [conferida, agora]);
     await anexo(await ficha('DELETED', suspensa, horas(-25)), {}, suspensa);
     await expect(contar(a)).resolves.toBe(1);
     await expect(contar(suspensa)).resolves.toBe(2);
+    // Sem nenhuma linha no catálogo, a ficha também espera a conferência.
+    await ficha('DELETED', suspensa, horas(-49)); await ficha('DELETED', suspensa, horas(-47)); await ficha('ACTIVE', suspensa);
+    await expect(contar(suspensa)).resolves.toBe(3);
   });
 
   it('R4-781-01: anexo clínico publicado continua na guarda depois de marcado como excluído; o envio que nunca foi publicado sai', async () => {
@@ -341,6 +365,7 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
       // A ordem é sorteada: em seis rodadas, a clínica com problema vem antes em alguma.
       for (let i = 0; i < 6; i += 1) {
         await owner.query(`update arquivos_midia set status='pendente', metadados='{}'`);
+        await owner.query('update pacientes set anexos_conferidos_em = null');
         await expect(novo(comFalha(n)).apagar(agora)).resolves.toMatchObject({ falhas: 1, completa: false });
         expect(await linha(outra.id)).toMatchObject({ status: 'excluido' });
       }
@@ -365,6 +390,24 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
     });
   });
 
+  it('migration 1099: desfeita e refeita, a ficha volta a ser conferida e nada mais muda', async () => {
+    const p = await ficha();
+    await owner.query('update pacientes set anexos_conferidos_em = $2 where id = $1', [p, agora]);
+    const q = owner.createQueryRunner();
+    try {
+      const migration = new ConferenciaAnexosFicha1720000001099();
+      await migration.down(q);
+      expect(await um('select status_ciclo_vida s, to_jsonb(p) ? \'anexos_conferidos_em\' as tem from pacientes p where id=$1', [p])).toEqual({ s: 'DELETED', tem: false });
+      // As leituras e gravações comuns da ficha não dependem da coluna.
+      const fichas = owner.getRepository(PacienteOrm);
+      const lida = await fichas.findOneByOrFail({ id: p });
+      await fichas.save({ ...lida, retentionReason: 'sintetico' });
+      await fichas.save(fichas.create({ tenantId: a, nomeCriptografado: Buffer.from('x'), profissionalResponsavelId: profissionais.get(a) }));
+      await migration.up(q);
+    } finally { await q.release(); }
+    expect(await conferidaEm(p)).toBeNull();
+  });
+
   describe('R4-781-07: cópia antiga em confirmados/ que nenhuma tabela conhece', () => {
     const copia = (pacienteId: string, tenant = a) => `confirmados/${tenant}/${pacienteId}/documento/${randomUUID()}/${randomUUID()}`;
     const velho = horas(-25);
@@ -382,13 +425,14 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
       expect(listar).toHaveBeenCalledWith('bucket-teste', `confirmados/${a}/${p}/`, expect.any(AbortSignal));
       expect(apagar).not.toHaveBeenCalled();
       expect((await tentativas()).map(({ status, payload }) => [status, payload.chaveObjeto]).sort()).toEqual([['falhou', registrada], ['pendente', orfa]].sort());
-      // O registro publicado só ganha a marca da conferência.
-      expect(await linha(publicada.id)).toMatchObject({ status: 'confirmado', hash: 'abc', metadados: { observacao: 'x', copiasConferidasEm: agora.toISOString() } });
+      expect(await linha(publicada.id)).toMatchObject({ status: 'confirmado', hash: 'abc', metadados: { observacao: 'x' } });
+      expect(await conferidaEm(p)).toEqual(agora);
 
       await expect(novo().apagar(horas(1))).resolves.toMatchObject({ copias: 0 });
       expect(listar).toHaveBeenCalledTimes(1);
 
       // Quem apaga é a rotina das cópias, com a conferência dela.
+      process.env.OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA = 'true';
       await owner.query(`update outbox_eventos set criado_em = now() - interval '25 hours'`);
       await owner.query(`delete from outbox_eventos where status = 'falhou'`);
       const versoes = jest.fn(async (_bucket: string, _chave: string) => undefined);
@@ -399,6 +443,7 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
 
     it('espera 24 horas depois da eliminação e da última escrita', async () => {
       const cedo = await ficha('DELETED', a, horas(-23)), p = await ficha();
+      expect(await conferidaEm(cedo)).toBeNull();
       await anexo(cedo); await anexo(p);
       const antiga = copia(p), nova = copia(p);
       listar.mockImplementation(async (_bucket, prefixo) => (prefixo.includes(p) ? [{ chave: antiga, modificadoEm: velho }, { chave: nova, modificadoEm: horas(-23) }] : []));
@@ -408,6 +453,64 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
       listar.mockClear();
       await expect(novo().apagar(horas(1.5))).resolves.toMatchObject({ copias: 1 });
       expect((await tentativas()).map(({ payload }) => payload.chaveObjeto).sort()).toEqual([antiga, nova].sort());
+    });
+
+    it('ficha que perdeu a última linha do catálogo também é conferida, no bucket de hoje e nos outros que a clínica já usou', async () => {
+      const p = await ficha(), orfa = copia(p), antiga = copia(p);
+      await anexo(await ficha('ACTIVE'), { bucket: 'bucket-antigo' });
+      await anexo(await ficha('ACTIVE', suspensa), { bucket: 'bucket-de-outra-clinica' }, suspensa);
+      await owner.query(`insert into outbox_eventos(tenant_id,tipo,status,payload) values($1,$2,'processado',$3)`, [a, EVENTO_CONFERIR_COPIA, JSON.stringify({ bucket: 'bucket-so-na-outbox', chaveObjeto: copia(p) })]);
+      listar.mockImplementation(async (bucket) => (bucket === 'bucket-teste' ? [{ chave: orfa, modificadoEm: velho }] : bucket === 'bucket-antigo' ? [{ chave: antiga, modificadoEm: velho }] : []));
+      await expect(novo().apagar(agora)).resolves.toMatchObject({ copias: 2, completa: true });
+      expect(listar.mock.calls.map(([bucket, prefixo]) => [bucket, prefixo]).sort()).toEqual(['bucket-antigo', 'bucket-so-na-outbox', 'bucket-teste'].map((bucket) => [bucket, `confirmados/${a}/${p}/`]));
+      expect((await tentativas()).filter(({ status }) => status === 'pendente').map(({ payload }) => payload)).toEqual(expect.arrayContaining([
+        { bucket: 'bucket-teste', chaveObjeto: orfa, origem: 'ficha_eliminada' }, { bucket: 'bucket-antigo', chaveObjeto: antiga, origem: 'ficha_eliminada' }]));
+      expect(await conferidaEm(p)).toEqual(agora);
+      listar.mockClear();
+      await novo().apagar(horas(1));
+      expect(listar).not.toHaveBeenCalled();
+    });
+
+    it('um bucket que não responde deixa a ficha por conferir', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const p = await ficha();
+      await anexo(await ficha('ACTIVE'), { bucket: 'bucket-antigo' });
+      listar.mockImplementation(async (bucket) => { if (bucket === 'bucket-antigo') throw new Error('fora'); return []; });
+      await expect(novo().apagar(agora)).resolves.toMatchObject({ falhas: 1, completa: false });
+      expect(await conferidaEm(p)).toBeNull();
+    });
+
+    it('R4-781-05: com a rotina desligada, a cópia que ela achou espera; a tentativa de confirmação segue como sempre', async () => {
+      const p = await ficha(), achada = copia(p), daConfirmacao = copia(p);
+      listar.mockResolvedValue([{ chave: achada, modificadoEm: velho }]);
+      await novo().apagar(agora);
+      await owner.query(`insert into outbox_eventos(tenant_id,tipo,status,payload) values($1,$2,'pendente',$3)`, [a, EVENTO_CONFERIR_COPIA, JSON.stringify({ arquivoId: randomUUID(), bucket: 'bucket-teste', chaveObjeto: daConfirmacao })]);
+      await owner.query(`update outbox_eventos set criado_em = now() - interval '25 hours'`);
+      const versoes = jest.fn(async (_bucket: string, _chave: string) => undefined);
+      const conferir = async () => {
+        versoes.mockClear();
+        await new ProcessadorCopiasAnexo(runtime, new ExecutorTenant(runtime), { excluirTodasAsVersoes: versoes } as unknown as ServicoArmazenamentoObjetos).conferirPendentes();
+        return versoes.mock.calls.map(([, chave]) => chave);
+      };
+      const status = async () => (await tentativas()).find(({ payload }) => payload.chaveObjeto === achada)!.status;
+      {
+        for (const valor of [undefined, 'false', 'TRUE', '1']) {
+          if (valor === undefined) delete process.env.OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA; else process.env.OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA = valor;
+          expect(await conferir()).toEqual(valor === undefined ? [daConfirmacao] : []);
+          expect(await status()).toBe('pendente');
+        }
+        // Nem o que já tinha sido reivindicado, falhado ou devolvido à conferência por Operações.
+        for (const [estado, reivindicado] of [['processando', null], ['processando', horas(-24 * 9999)], ['falhou', horas(-24 * 9999)]] as const) {
+          await owner.query(`update outbox_eventos set status=$1, reivindicado_em=$2 where payload ->> 'chaveObjeto' = $3`, [estado, reivindicado, achada]);
+          expect(await conferir()).toEqual([]);
+        }
+        // A fila geral não conta a cópia que só está esperando a rotina; as outras contam.
+        const paradas = () => owner.getRepository(OutboxEventoOrm).count({ where: { tenantId: a, payload: semOrigemFichaEliminada() } });
+        expect(await paradas()).toBe(1);
+        process.env.OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA = 'true';
+        expect(await conferir()).toEqual([achada]);
+        expect(await status()).toBe('processado');
+      }
     });
 
     it('tentativa antiga já encerrada não esconde uma cópia que ainda está lá', async () => {
@@ -448,12 +551,13 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
       const { id } = await anexo(p, {}, suspensa);
       listar.mockRejectedValueOnce(new Error(`AccessDenied ${p}`));
       await expect(novo().apagar(agora)).resolves.toMatchObject({ apagados: 1, copias: 0, falhas: 1, completa: false });
-      expect((await linha(id)).metadados).toEqual({ ausenciaConfirmadaEm: agora.toISOString() });
+      expect(await linha(id)).toEqual(limpa);
+      expect(await conferidaEm(p)).toBeNull();
       expect(JSON.stringify(erro.mock.calls)).not.toContain(p);
       const orfa = copia(p, suspensa);
       listar.mockResolvedValue([{ chave: orfa, modificadoEm: velho }]);
       await expect(novo().apagar(agora)).resolves.toMatchObject({ copias: 1, completa: true });
-      expect(await tentativas()).toEqual([{ tenant: suspensa, status: 'pendente', payload: { bucket: 'bucket-teste', chaveObjeto: orfa } }]);
+      expect(await tentativas()).toEqual([{ tenant: suspensa, status: 'pendente', payload: { bucket: 'bucket-teste', chaveObjeto: orfa, origem: 'ficha_eliminada' } }]);
     });
   });
 });
