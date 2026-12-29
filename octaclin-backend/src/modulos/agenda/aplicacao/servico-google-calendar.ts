@@ -459,6 +459,9 @@ export class ServicoGoogleCalendar {
       if (!resposta.ok) throw new InternalServerErrorException(`Calendario nao confirmado ao conferir evento Google Calendar: HTTP ${resposta.status}.`);
       const corpo = (await lerJsonSemConteudoRemoto(resposta)) as RespostaListaEventosGoogle | undefined;
       const itens = corpo && typeof corpo === 'object' && Array.isArray(corpo.items) ? (corpo.items as unknown[]) : undefined;
+      // R4-779-11: um item quebrado tira o valor da página como prova de ausência, não o do evento ativo que está nela.
+      const ativo = (itens as Array<EventoGoogleBruto | null> | undefined)?.find((item) => eventoAtivo(item, eventId));
+      if (ativo) return { evento: ativo, observadoEm };
       const proxima = corpo?.nextPageToken;
       if (
         !itens ||
@@ -480,16 +483,15 @@ export class ServicoGoogleCalendar {
     if (!configuracao) return { sincronizado: false, motivo: 'configuracao_ausente' };
 
     let accessToken = '';
-    // R4-779-11: a última leitura do evento, ou a resposta do PATCH, mostrou o evento ativo.
+    // R4-779-11: a última resposta que identificou o evento o mostrou ativo. Uma que não o identifica não muda isso.
     let visto = false;
+    const aoLer = (evento: RespostaEventoGoogle) => { if (evento.id === entrada.eventId) visto = evento.status !== 'cancelled'; };
     const enviar = async (): Promise<ResultadoGoogleCalendar> => {
       accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
       const urlEvento = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}`;
       const condicional = Boolean(entrada.confirmarVigencia);
       for (let tentativa = 1; ; tentativa += 1) {
-        const etag = condicional
-          ? await this.lerVersaoEvento(urlEvento, accessToken, (evento) => { visto = eventoAtivo(evento, entrada.eventId); })
-          : undefined;
+        const etag = condicional ? await this.lerVersaoEvento(urlEvento, accessToken, aoLer) : undefined;
         const bloqueio = await this.conferirAntesDoEnvio(entrada);
         if (bloqueio) return bloqueio;
         const resposta = await fetch(`${urlEvento}?sendUpdates=all`, {
@@ -503,7 +505,7 @@ export class ServicoGoogleCalendar {
           body: JSON.stringify(this.montarCorpoEvento(entrada))
         });
         if (condicional && resposta.status === 412 && tentativa < TENTATIVAS_PATCH_CONDICIONAL) continue;
-        return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento', (evento) => { visto = eventoAtivo(evento, entrada.eventId); });
+        return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento', aoLer);
       }
     };
     const resultado = await enviar().catch((erro: unknown) => ({
@@ -672,16 +674,18 @@ export class ServicoGoogleCalendar {
         throw new InternalServerErrorException(`Falha ao listar eventos alterados: HTTP ${resposta.status}.`);
       }
 
-      const daPagina = (corpo.items ?? []).map((evento) => ({
+      const converter = (evento: EventoGoogleBruto): EventoGoogleAlterado => ({
         id: evento.id,
         status: evento.status,
         octaclinConsultaId: evento.extendedProperties?.private?.octaclinConsultaId,
         inicioEm: evento.start?.dateTime ? new Date(evento.start.dateTime) : undefined,
         fimEm: evento.end?.dateTime ? new Date(evento.end.dateTime) : undefined,
         ...(evento.htmlLink ? { htmlLink: evento.htmlLink } : {})
-      }));
-      await aoLerPagina?.(daPagina);
-      eventos.push(...daPagina);
+      });
+      const itens = corpo.items ?? [];
+      // Um item quebrado ainda derruba a lista, mas só depois de os outros da página serem vistos.
+      await aoLerPagina?.(itens.filter((item) => typeof item?.id === 'string').map(converter));
+      eventos.push(...itens.map(converter));
 
       proximoSyncToken = corpo.nextSyncToken ?? proximoSyncToken;
       pageToken = corpo.nextPageToken;

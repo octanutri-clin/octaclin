@@ -33,11 +33,11 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
   const um = async (sql: string, parametros: unknown[] = []) => (await owner.query(sql, parametros))[0];
 
   /** Google de mentira: `eventos` responde ao GET e ao DELETE por id; o resto é 404. */
-  const eventos = new Map<string, { status?: string; marcador?: string; versao?: string | null; leitura?: number; exclusao?: number; calendario?: string }>();
+  const eventos = new Map<string, { status?: string; marcador?: string; versao?: string | null; leitura?: number; exclusao?: number; calendario?: string; corpo?: unknown }>();
   const contas = new Set<string>();
   /** Id real do calendário `primary` de cada token. Dois tokens podem ser da mesma conta. */
   const calendarios = new Map<string, string | undefined>();
-  let chamadas: Array<{ metodo: string; url: string; versao?: string }>, tokenRecusado: boolean, aoExcluir: (() => Promise<void>) | undefined, aoCriar: (() => Promise<void>) | undefined, aoListar: (() => Promise<void>) | undefined, aoAtualizar: (() => Promise<void>) | undefined, itensListados: unknown[], segundaPagina: (() => Response | Promise<Response>) | undefined;
+  let chamadas: Array<{ metodo: string; url: string; versao?: string }>, tokenRecusado: boolean, aoExcluir: (() => Promise<void>) | undefined, aoCriar: (() => Promise<void>) | undefined, aoListar: (() => Promise<void>) | undefined, aoAtualizar: (() => Promise<Response | void>) | undefined, itensListados: unknown[], segundaPagina: (() => Response | Promise<Response>) | undefined;
   const exclusoes = () => chamadas.filter(({ metodo }) => metodo === 'DELETE').map(({ url }) => url);
 
   beforeAll(async () => {
@@ -167,7 +167,9 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
         return resposta(204);
       }
       if (!evento) return resposta(404);
-      if (metodo === 'PATCH') await aoAtualizar?.();
+      const respostaDoPatch = metodo === 'PATCH' ? await aoAtualizar?.() : undefined;
+      if (respostaDoPatch) return respostaDoPatch;
+      if (evento.corpo) return resposta(200, evento.corpo);
       return evento.leitura ? resposta(evento.leitura) : resposta(200, { id, ...(evento.versao === null ? {} : { etag: evento.versao ?? '"v1"' }), status: evento.status ?? 'confirmed', extendedProperties: { private: { octaclinConsultaId: evento.marcador } } });
     }) as never;
   });
@@ -1391,6 +1393,15 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
               expect(JSON.stringify(await um('select google_resumo r, notificacoes n, payload p from agenda_consultas where id=$1', [id]))).not.toContain('destinoComEvento');
             });
 
+            it('na remarcação com conflito de versão, quando a releitura volta incompleta', async () => {
+              const id = await criada();
+              aoAtualizar = async () => { eventos.set(idFixo(id), { corpo: {} }); return resposta(412); };
+              await avisoAnterior(id, () => agenda().servico.remarcarConsulta(a.tenantId, id, { inicioEm: '2031-01-01T13:00:00Z', fimEm: '2031-01-01T14:00:00Z' } as never, profissional()));
+              expect(chamadas.filter(({ metodo }) => metodo === 'PATCH')).toHaveLength(1);
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+              expect(await semEvento(id)).toBe(false);
+            });
+
             it.each(['DELETION_PENDING', 'DELETED'])('na remarcação, com a ficha em %s antes da resposta: o resultado não é gravado, mas o que foi visto vale', async (situacao) => {
               const id = await criada();
               aoAtualizar = async () => { await owner.query('update pacientes set status_ciclo_vida=$2 where id=(select paciente_id from agenda_consultas where id=$1)', [id, situacao]); };
@@ -1457,6 +1468,13 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
               const id = await criada();
               await owner.query('update agenda_consultas set profissional_id=null');
               await sincronizar([excluido(id)]);
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+            });
+
+            it('um item quebrado na mesma página não esconde o evento ativo', async () => {
+              const id = await criada();
+              await owner.query(`update agenda_consultas set google_destinos='{}'`);
+              await expect(sincronizar([ativo(id), null])).rejects.toThrow();
               expect(await destinos(id)).toEqual([daAgenda(id)]);
             });
 
