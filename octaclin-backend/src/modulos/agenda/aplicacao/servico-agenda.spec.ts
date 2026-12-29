@@ -24,9 +24,16 @@ type DecisaoConferencia = {
 };
 const REVISAO_TEMPLATE_EMAIL = revisaoTemplateMensagem({ id: 'template-email', canal: 'email', nome: 'Agendamento email', conteudo: {} } as never);
 
-/** CV-04 fatia 4a: avisos criados fora da transação que grava a consulta (na conferência ou no reprocessamento). */
+/** CV-04 fatia 4a: avisos criados fora da transação que grava o resumo da consulta (na conferência ou no reprocessamento). */
 const avisosForaDaTransacao = (comunicacoes: { dispararAvisoAgenda: jest.Mock }) =>
   comunicacoes.dispararAvisoAgenda.mock.calls.filter(([, , opcoes]) => !(opcoes as { transacao?: unknown } | undefined)?.transacao);
+
+/** Roda `acao` depois da última leitura da ficha e antes de o resultado do Google ser gravado. */
+function antesDeGravarResultado(servico: ServicoAgenda, acao: () => void) {
+  const alvo = servico as unknown as { persistirResultadoIntegracoes: (...x: unknown[]) => Promise<unknown> };
+  const original = alvo.persistirResultadoIntegracoes.bind(servico);
+  jest.spyOn(alvo, 'persistirResultadoIntegracoes').mockImplementation(async (...x) => { acao(); return original(...x); });
+}
 
 const usuarioColaborador: UsuarioAutenticado = {
   usuarioId: 'usuario-colaborador-1',
@@ -208,6 +215,8 @@ function criarServico(dados: Record<string, unknown> = {}) {
     query: jest.fn(async (sql?: string, parametros: unknown[] = []) => {
       if (typeof sql !== 'string') return [];
       const [id] = parametros;
+      // CV-04 fatia 4a: o pedido de avisos da criação continua com quem o reivindicou, com os dois canais.
+      if (sql.includes("select payload->'canais'")) return [{ canais: ['email', 'whatsapp'] }];
       if (sql.includes('google_escrita_seq = google_escrita_seq + 1')) {
         // Como o SQL: parte do contador gravado na linha (google_escrita_seq + 1).
         const naLinha = Number(repositorios.consulta.linhas(id)[0]?.googleEscritaSeq ?? 0);
@@ -330,6 +339,16 @@ function criarServico(dados: Record<string, unknown> = {}) {
     criptografia
   };
 }
+
+/**
+ * As consultas destes testes são de julho de 2026 em diante. O aviso de agendamento depende de a consulta ainda não ter
+ * começado, então só o relógio (`Date`) fica parado antes delas.
+ */
+const TUDO_MENOS_DATE = [
+  'hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'
+] as const;
+beforeAll(() => { jest.useFakeTimers({ now: new Date('2026-07-01T12:00:00.000Z'), doNotFake: [...TUDO_MENOS_DATE] }); });
+afterAll(() => { jest.useRealTimers(); });
 
 describe('ServicoAgenda', () => {
   it('reutiliza a consulta vencedora em corrida pela mesma referencia externa', async () => {
@@ -728,8 +747,7 @@ describe('ServicoAgenda', () => {
     await expect(servico.criarConsultasRecorrentes('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, frequencia: 'semanal', totalOcorrencias: 2 } as never, usuarioColaborador))
       .rejects.toBeInstanceOf(ConflictException);
-    // Os dois saves são da mesma transação: a consulta e o resumo dos avisos gravados com ela.
-    expect(repositorios.consulta.save).toHaveBeenCalledTimes(2);
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
     expect(repositorios.recorrencia.delete).not.toHaveBeenCalled();
   });
 
@@ -758,10 +776,9 @@ describe('ServicoAgenda', () => {
     });
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
-    // Os dois saves são da mesma transação: a consulta e o resumo dos avisos gravados com ela.
-    expect(repositorios.consulta.save).toHaveBeenCalledTimes(2);
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
     expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
-    expect(avisosForaDaTransacao(comunicacoes)).toEqual([]);
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
   });
 
@@ -776,13 +793,12 @@ describe('ServicoAgenda', () => {
     await expect(servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador)).rejects.toThrow(NotFoundException);
     expect(googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
-    expect(avisosForaDaTransacao(comunicacoes)).toEqual([]);
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
       expect.objectContaining({ calendarId: 'primary', eventId: 'event-em-voo', notificarConvidados: false })
     );
-    // Os dois saves são da mesma transação: a consulta e o resumo dos avisos gravados com ela.
-    expect(repositorios.consulta.save).toHaveBeenCalledTimes(2);
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
   });
 
   it('R4-691-10: DELETION_PENDING durante a chamada ao Google bloqueia notificações sem remoção síncrona do evento', async () => {
@@ -794,18 +810,16 @@ describe('ServicoAgenda', () => {
     });
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
-    expect(avisosForaDaTransacao(comunicacoes)).toEqual([]);
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
     expect(googleCalendar.cancelarEvento).not.toHaveBeenCalled();
-    // Os dois saves são da mesma transação: a consulta e o resumo dos avisos gravados com ela.
-    expect(repositorios.consulta.save).toHaveBeenCalledTimes(2);
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
   });
 
   it('R4-691-15: remarcação importada antes do retorno do POST é a que vai na confirmação', async () => {
     const paciente = pacienteSintetico('ACTIVE');
     const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
     googleCalendar.criarEvento.mockImplementationOnce(async () => {
-      comunicacoes.conferirMensagemParaRepublicar.mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-email' });
       const gravada = (await repositorios.consulta.findOne({})) as Record<string, unknown>;
       await repositorios.consulta.save({ ...gravada, status: 'reagendada',
         inicioEm: new Date('2026-07-22T16:00:00.000Z'), fimEm: new Date('2026-07-22T17:00:00.000Z') });
@@ -814,14 +828,11 @@ describe('ServicoAgenda', () => {
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true, emailContato: 'sintetico@example.invalid' },
       usuarioColaborador);
-    // O aviso gravado com a consulta (12:00) é substituído na conferência.
-    const substitutos = avisosForaDaTransacao(comunicacoes);
-    expect(substitutos).toHaveLength(1);
-    for (const chamada of substitutos) {
-      const entrada = chamada[1] as unknown as { payload: Record<string, unknown> };
-      expect(entrada.payload.consultaInicioEm).toBe('2026-07-22T16:00:00.000Z');
-      expect(JSON.stringify(entrada.payload)).not.toContain('2026-07-22T12:00:00.000Z');
-    }
+    // R4-788-01: o aviso só nasce agora, uma vez, com o horário novo.
+    expect(comunicacoes.dispararAvisoAgenda).toHaveBeenCalledTimes(1);
+    const { payload } = comunicacoes.dispararAvisoAgenda.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
+    expect(payload.consultaInicioEm).toBe('2026-07-22T16:00:00.000Z');
+    expect(JSON.stringify(payload)).not.toContain('2026-07-22T12:00:00.000Z');
   });
 
   it('R4-691-15: consulta cancelada antes do retorno do POST não recebe confirmação de agendamento', async () => {
@@ -835,28 +846,23 @@ describe('ServicoAgenda', () => {
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true, emailContato: 'sintetico@example.invalid' },
       usuarioColaborador);
-    // O aviso gravado com a consulta fica: o worker relê a consulta e o suprime antes de enviar.
-    expect(avisosForaDaTransacao(comunicacoes)).toEqual([]);
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     expect(comunicacoes.conferirMensagemParaRepublicar).not.toHaveBeenCalled();
   });
 
-  it('CV-02a (R4-684-06, opção C; R4-691-10): eliminação confirmada durante as notificações descarta o resultado e remove o evento criado', async () => {
+  it('CV-02a (R4-684-06, opção C; R4-691-10): eliminação confirmada logo antes de gravar descarta o resultado e remove o evento criado', async () => {
     const paciente = pacienteSintetico('ACTIVE');
     const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
-    const conferir = comunicacoes.conferirMensagemParaRepublicar.getMockImplementation()!;
-    comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => {
-      paciente.statusCicloVida = 'DELETED';
-      return conferir(...args);
-    });
+    antesDeGravarResultado(servico, () => { paciente.statusCicloVida = 'DELETED'; });
     // R4-788-02: o retrato montado na criação não volta depois da eliminação.
     await expect(servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true, emailContato: 'sintetico@example.com' },
       usuarioColaborador)).rejects.toThrow(NotFoundException);
-    // Os dois saves são da mesma transação: a consulta e o resumo dos avisos gravados com ela.
-    expect(repositorios.consulta.save).toHaveBeenCalledTimes(2);
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
       expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' })
     );
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
   });
 
   describe('R4-779-11: a ficha muda e o resultado do Google é descartado, mas a agenda em que o evento foi visto fica registrada', () => {
@@ -866,22 +872,23 @@ describe('ServicoAgenda', () => {
     const observadas = (montado: ReturnType<typeof criarServico>) =>
       montado.gerenciador.query.mock.calls.filter(([sql]) => sql === SQL_OBSERVAR_EVENTO_GOOGLE).map(([, parametros]) => (parametros as unknown[])[2]);
 
-    it.each([['na criação, durante o Google', false, false], ['na criação, durante os avisos', false, true], ['no reprocessamento, durante os avisos', true, true]])('%s', async (_nome, reprocessar, nosAvisos) => {
+    it.each([['na criação, durante o Google', false, false], ['na criação, logo antes de gravar', false, true], ['no reprocessamento, durante os avisos', true, true]])('%s', async (_nome, reprocessar, depoisDoGoogle) => {
       const paciente = pacienteSintetico('ACTIVE');
       const consulta = { id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', profissionalId: 'profissional-1', titulo: 'Consulta sintetica', status: 'agendada',
         inicioEm: new Date('2026-07-22T12:00:00.000Z'), fimEm: new Date('2026-07-22T13:00:00.000Z'), timezone: 'America/Sao_Paulo', payload: { emailContato: 'sintetico@example.com' } };
       const montado = criarServico({ paciente, profissional: profissionalSintetico, ...(reprocessar ? { consultas: [consulta] } : {}) });
       const bloquear = () => { paciente.statusCicloVida = 'DELETION_PENDING'; };
       montado.googleCalendar.criarEvento.mockImplementation(async () => {
-        if (!nosAvisos) bloquear();
+        if (!depoisDoGoogle) bloquear();
         return criado;
       });
       const conferir = montado.comunicacoes.conferirMensagemParaRepublicar.getMockImplementation()!;
       montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => { bloquear(); return conferir(...args); });
+      if (depoisDoGoogle && !reprocessar) antesDeGravarResultado(montado.servico, bloquear);
       await (reprocessar ? montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)
         : montado.servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador));
       expect(paciente.statusCicloVida).toBe('DELETION_PENDING');
-      expect(montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls.length > 0).toBe(nosAvisos);
+      expect(montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls.length > 0).toBe(reprocessar);
       expect(observadas(montado)).toEqual(['agenda-vista']);
     });
   });
@@ -940,7 +947,7 @@ describe('ServicoAgenda', () => {
     const salvar = repositorios.consulta.save.getMockImplementation()!;
     repositorios.consulta.save.mockImplementation(async (entrada: Record<string, unknown>) => {
       const salva = await salvar(entrada);
-      // Terceiro save: o do resultado, a última gravação antes de publicar.
+      // Terceiro save: o do resumo dos avisos, a última gravação antes de publicar.
       if (repositorios.consulta.save.mock.calls.length === 3) paciente.statusCicloVida = 'DELETION_PENDING';
       return salva;
     });
@@ -982,28 +989,21 @@ describe('ServicoAgenda', () => {
     expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledWith('tenant-1', 'mensagem-whatsapp');
   });
 
-  it('R4-691-31: template editado antes de gravar o agendamento inicial não grava o pendente de T1', async () => {
-    const { servico, repositorios, comunicacoes, templatesBanco } = criarServico({
+  it('R4-788-04: o canal que não pôde ser gravado fica em falha e no pedido; o outro segue', async () => {
+    const { servico, repositorios, comunicacoes, gerenciador } = criarServico({
       paciente: pacienteSintetico('ACTIVE'), profissional: profissionalSintetico
     });
-    // O aviso que não pôde ser gravado com a consulta é criado na conferência, e o template muda logo depois.
     comunicacoes.dispararAvisoAgenda.mockRejectedValueOnce(new Error('falha sintetica'));
-    comunicacoes.publicarEventoNotificacao.mockImplementationOnce(async () => {
-      const template = templatesBanco.find((item) => item.id === 'template-email');
-      if (template) template.conteudo = { assunto: 'Texto revisado' };
-      return undefined;
-    });
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
       emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
     const chamadas = repositorios.consulta.save.mock.calls;
     const notificacoes = (chamadas[chamadas.length - 1][0] as { notificacoes: Record<string, unknown> }).notificacoes;
-    expect(avisosForaDaTransacao(comunicacoes)).toHaveLength(1);
     expect(notificacoes.email).toEqual({ status: 'falhou', erro: 'Falha ao gravar o aviso; reprocesse para tentar de novo.' });
     expect(notificacoes.whatsapp).toEqual({ status: 'pendente', mensagemId: 'mensagem-whatsapp' });
-    expect(repositorios.template.findOne).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'template-email', tenantId: 'tenant-1' }, lock: { mode: 'pessimistic_read' }
-    }));
+    const [, devolucao] = gerenciador.query.mock.calls.find(([sql]) => String(sql).startsWith('update outbox_eventos'))!;
+    expect(devolucao!.at(-1)).toBe('{"canais":["email"]}');
+    expect(comunicacoes.publicarEventoNotificacao.mock.calls).toEqual([['tenant-1', 'mensagem-whatsapp']]);
   });
 
   it('CV-02a (R4-684-06, opção C): ficha que segue aceitando escrita não aciona a compensação', async () => {
@@ -4673,8 +4673,7 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     const final = repositorios.consulta.save.mock.calls.at(-1)![0] as { notificacoes: Record<string, unknown> };
     expect(final.notificacoes.cancelamentoEmail).toEqual(cancelamentoEmail);
     expect(final.notificacoes.cancelamentoWhatsapp).toEqual(cancelamentoWhatsapp);
-    // O aviso gravado com a consulta fica no resumo: o worker o suprime, porque a consulta foi cancelada.
-    expect(final.notificacoes.email).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
+    expect(final.notificacoes.email).toEqual({ status: 'ignorado', motivo: 'consulta_encerrada' });
     // R4-709-10/19: o JSON legado só espelha a coluna; a resposta não leva o número interno.
     const linha = repositorios.consulta.linhas('consulta-1')[0] as Record<string, unknown> & { payload?: Record<string, unknown>; notificacoes?: Record<string, unknown> };
     for (const fonte of [linha.payload, linha.notificacoes]) {
@@ -4808,53 +4807,17 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
   const ultimoSave = (repositorios: ReturnType<typeof criarServico>['repositorios']) =>
     repositorios.consulta.save.mock.calls.at(-1)![0] as { notificacoes: Record<string, unknown> };
 
-  it('R4-703-01: conferência obsoleta na criação não sobrescreve o resultado mais recente do canal', async () => {
-    const { servico, repositorios, comunicacoes } = criarServico({ paciente: pacienteAtivo(), profissional });
-    const maisRecente = { status: 'pendente', mensagemId: 'mensagem-b' };
-    comunicacoes.conferirMensagemParaRepublicar.mockImplementationOnce(async (...args: unknown[]) => {
-      // Um reprocessamento grava o aviso da versão B enquanto esta criação confere o aviso A.
-      const gravada = (await repositorios.consulta.findOne({})) as Record<string, unknown>;
-      await repositorios.consulta.save({ ...gravada, notificacoes: { email: maisRecente } });
-      return { decisao: 'obsoleto', mensagemId: String(args[1]) };
+  it('R4-709-11: remarcada durante a criação: o evento, com o horário anterior, fica vinculado e reprocessável', async () => {
+    const { servico, repositorios } = criarServico({ paciente: pacienteAtivo(), profissional });
+    antesDeGravarResultado(servico, () => {
+      const linha = repositorios.consulta.linhas('consulta-1')[0];
+      linha.inicioEm = new Date('2026-07-23T12:00:00.000Z');
+      linha.fimEm = new Date('2026-07-23T13:00:00.000Z');
     });
+    // A escrita foi montada com o objeto da criação; a linha "do banco" precisa ser outro objeto para divergir dele.
+    const salvar = repositorios.consulta.save.getMockImplementation()!;
+    repositorios.consulta.save.mockImplementation(async (entrada) => ({ ...(await salvar(entrada)) }));
     await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
-    expect(ultimoSave(repositorios).notificacoes.email).toEqual(maisRecente);
-    expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-email');
-  });
-
-  it('R4-703-01: a criação não sobrescreve canal gravado por outra operação com outro id', async () => {
-    const { servico, repositorios, comunicacoes } = criarServico({ paciente: pacienteAtivo(), profissional });
-    const deOutraOperacao = { status: 'enviado', mensagemId: 'mensagem-b' };
-    const conferir = comunicacoes.conferirMensagemParaRepublicar.getMockImplementation()!;
-    comunicacoes.conferirMensagemParaRepublicar
-      .mockResolvedValueOnce({ decisao: 'enviada', mensagemId: 'mensagem-email' })
-      .mockImplementationOnce(async (...args: unknown[]) => {
-        const gravada = (await repositorios.consulta.findOne({})) as Record<string, unknown>;
-        await repositorios.consulta.save({ ...gravada, notificacoes: { ...(gravada.notificacoes as object), email: deOutraOperacao } });
-        return conferir(...args);
-      });
-    await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
-    const final = ultimoSave(repositorios).notificacoes;
-    expect(final.email).toEqual(deOutraOperacao);
-    expect(final.whatsapp).toEqual({ status: 'pendente', mensagemId: 'mensagem-whatsapp' });
-  });
-
-  it('R4-703-01: a criação não grava o resultado de uma versão que mudou antes da gravação', async () => {
-    const { servico, repositorios, comunicacoes } = criarServico({ paciente: pacienteAtivo(), profissional });
-    const conferir = comunicacoes.conferirMensagemParaRepublicar.getMockImplementation()!;
-    comunicacoes.conferirMensagemParaRepublicar
-      .mockResolvedValueOnce({ decisao: 'enviada', mensagemId: 'mensagem-email' })
-      .mockImplementationOnce(async (...args: unknown[]) => {
-        // Remarcação concorrente: a versão do aviso de agendamento muda depois das conferências.
-        const gravada = (await repositorios.consulta.findOne({})) as Record<string, unknown>;
-        await repositorios.consulta.save({ ...gravada, inicioEm: new Date('2026-07-23T12:00:00.000Z'), fimEm: new Date('2026-07-23T13:00:00.000Z') });
-        return conferir(...args);
-      });
-    await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
-    const final = ultimoSave(repositorios).notificacoes;
-    expect(final.email).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
-    expect(final.whatsapp).toEqual({ status: 'pendente', mensagemId: 'mensagem-whatsapp' });
-    // R4-709-11: remarcada durante a criação: o evento (horário anterior) fica vinculado e reprocessável.
     expect(repositorios.consulta.linhas('consulta-1')[0]).toEqual(expect.objectContaining({
       googleEventId: 'event-1',
       googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO }
@@ -4875,16 +4838,17 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual(enviado);
   });
 
-  it('R4-703-02: falha da conferência depois de gravar o aviso não derruba a criação', async () => {
-    const { servico, repositorios, comunicacoes } = criarServico({ paciente: pacienteAtivo(), profissional });
-    comunicacoes.conferirMensagemParaRepublicar.mockImplementationOnce(async () => { throw new Error('banco indisponivel'); });
+  it('CV-04 fatia 4a: falha ao atender o pedido de avisos não derruba a criação, e o resultado do Google fica', async () => {
+    const { servico, repositorios, comunicacoes, gerenciador } = criarServico({ paciente: pacienteAtivo(), profissional });
+    const consultar = gerenciador.query.getMockImplementation()!;
+    gerenciador.query.mockImplementation(async (sql?: string, parametros?: unknown[]) => {
+      if (sql?.includes("select payload->'canais'")) throw new Error('banco indisponivel');
+      return consultar(sql, parametros);
+    });
     await expect(servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador)).resolves.toBeDefined();
-    const final = ultimoSave(repositorios).notificacoes;
-    // Os avisos já estão gravados e o worker os confere: o resumo não muda, e o resultado do Google é registrado.
-    expect(final.email).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
     expect(repositorios.consulta.linhas('consulta-1')[0]).toEqual(expect.objectContaining({ googleEventId: 'event-1' }));
-    expect(final.whatsapp).toEqual({ status: 'pendente', mensagemId: 'mensagem-whatsapp' });
-    expect(comunicacoes.publicarEventoNotificacao).toHaveBeenCalledTimes(2);
+    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
+    expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
   });
 
   it('R4-703-02: falha da conferência no cancelamento não derruba o cancelamento', async () => {
@@ -4999,20 +4963,6 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
       where: { id: 'mensagem-email', tenantId: 'tenant-1' }
     }));
     expect(ultimoSave(montado.repositorios).notificacoes.cancelamentoEmail).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
-  });
-
-  it('R4-703-07: na criação, pendente atrasado também não esconde a falha gravada do mesmo id', async () => {
-    const { servico, repositorios, comunicacoes } = criarServico({ paciente: pacienteAtivo(), profissional });
-    const falha = { status: 'falhou', mensagemId: 'mensagem-email', erro: 'Envio anterior falhou; reprocesse para tentar de novo.' };
-    const conferir = comunicacoes.conferirMensagemParaRepublicar.getMockImplementation()!;
-    comunicacoes.conferirMensagemParaRepublicar.mockImplementationOnce(async (...args: unknown[]) => {
-      const gravada = (await repositorios.consulta.findOne({})) as Record<string, unknown>;
-      await repositorios.consulta.save({ ...gravada, notificacoes: { email: falha } });
-      repositorios.mensagem.findOne.mockResolvedValue({ id: 'mensagem-email', status: 'falhou' });
-      return conferir(...args);
-    });
-    await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
-    expect(ultimoSave(repositorios).notificacoes.email).toEqual(falha);
   });
 
   it('R4-703-04: a chave do primeiro aviso acompanha a última saída de outro aviso do canal (A → B → A)', async () => {

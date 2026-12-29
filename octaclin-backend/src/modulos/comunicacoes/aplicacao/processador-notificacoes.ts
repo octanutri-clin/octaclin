@@ -346,6 +346,11 @@ export class ProcessadorNotificacoes extends WorkerHost {
     if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
       return { tipo: 'ficha_indisponivel' };
     }
+    // R4-788-05: a mensagem pode ter esperado na fila até depois do início. A versão, já conferida com a consulta travada,
+    // garante que este é o horário dela.
+    if (marca.tipo === 'agendamento' && new Date(String(payload.consultaInicioEm)) <= new Date()) {
+      return { tipo: 'suprimir', motivo: 'consulta_passada' };
+    }
     return { tipo: 'segue', template: templateAtual };
   }
 

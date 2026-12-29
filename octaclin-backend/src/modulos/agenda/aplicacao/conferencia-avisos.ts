@@ -1,82 +1,69 @@
+import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
-import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 
 /**
- * CV-04 fatia 4a (R4-788-01): pedido durável de conferir os avisos de uma consulta criada. A requisição grava os avisos
- * junto com a consulta, mas só os entrega depois do Google, com o horário que valer então. Se ela não chegar até lá, a
- * rodada (`ProcessadorConferenciaAvisos`) relê a consulta e gera o aviso atual.
+ * CV-04 fatia 4a (R4-788-01): pedido durável de avisar o paciente de uma consulta criada. É só o pedido que entra na
+ * transação da consulta. A mensagem nasce depois do Google, com o conteúdo que a consulta tiver então, na mesma transação
+ * que encerra o pedido: até lá não existe nada que a rodada de entrega possa mandar. Se a requisição não chegar a esse
+ * ponto, a rodada `ProcessadorConferenciaAvisos` faz o mesmo passo.
  */
 export const EVENTO_CONFERIR_AVISOS = 'agenda.avisos.conferir';
 
-/** O mesmo prazo da rodada de entrega para dar uma reivindicação por perdida. Bem acima de uma criação. */
+/** Prazo para dar por perdida a reivindicação de um pedido. Bem acima de uma criação. */
 export const PRAZO_CONFERENCIA_MS = 5 * 60_000;
+const MAXIMO_TENTATIVAS = 5;
+const ERRO_AVISO_NAO_GRAVADO = 'aviso_nao_conferido';
 
-/** Entrega retida por uma requisição. O instante identifica quem reteve. */
-export interface EntregaRetida {
+export type CanalDoPedido = 'email' | 'whatsapp';
+const CANAIS_DO_PEDIDO: readonly CanalDoPedido[] = ['email', 'whatsapp'];
+
+/** Pedido nas mãos de alguém: o instante da reivindicação identifica quem. */
+export interface PedidoDeAvisos {
+  id: string;
   desde: Date;
-  mensagens: string[];
+}
+
+/** Grava o pedido na transação que cria a consulta, já reivindicado pela requisição. */
+export async function pedirAvisos(gerenciador: EntityManager, tenantId: string, consultaId: string): Promise<PedidoDeAvisos> {
+  const pedido = { id: randomUUID(), desde: new Date() };
+  await gerenciador.query(
+    `insert into outbox_eventos (id, tenant_id, tipo, status, reivindicado_em, payload)
+     values ($1, $2, $3, 'processando', $4, $5::jsonb)`,
+    [pedido.id, tenantId, EVENTO_CONFERIR_AVISOS, pedido.desde, JSON.stringify({ consultaId, canais: CANAIS_DO_PEDIDO })]
+  );
+  return pedido;
+}
+
+/** Trava o pedido e devolve os canais que faltam, ou `undefined` se outra tentativa já o assumiu ou encerrou. */
+export async function travarPedidoDeAvisos(
+  gerenciador: EntityManager, tenantId: string, pedido: PedidoDeAvisos
+): Promise<CanalDoPedido[] | undefined> {
+  const [linha] = await gerenciador.query<Array<{ canais: unknown }>>(
+    `select payload->'canais' as canais from outbox_eventos
+     where id = $1 and tenant_id = $2 and status = 'processando' and reivindicado_em = $3 for update`,
+    [pedido.id, tenantId, pedido.desde]
+  );
+  if (!linha) return undefined;
+  const { canais } = linha;
+  return Array.isArray(canais) ? CANAIS_DO_PEDIDO.filter((canal) => canais.includes(canal)) : [...CANAIS_DO_PEDIDO];
 }
 
 /**
- * Retém a entrega dos avisos recém-gravados, na transação que os gravou: o evento de cada um nasce reivindicado por esta
- * requisição. Nenhuma versão o entrega antes do prazo, e depois dele a rodada de entrega o retoma sozinha.
+ * Encerra o pedido, ou o devolve para a próxima rodada só com os canais que faltam. Na última tentativa ele fica em falha,
+ * visível na central. Sem `faltam` (a tentativa inteira falhou), os canais continuam os mesmos.
  */
-export async function reterEntregaAteConferencia(
-  gerenciador: EntityManager, tenantId: string, consultaId: string, mensagens: string[]
-): Promise<EntregaRetida> {
-  const desde = new Date();
-  await gerenciador.query(
-    `update outbox_eventos set status = 'processando', reivindicado_em = $2
-     where tenant_id = $1 and tipo = 'notificacao.enviar' and status = 'pendente' and payload->>'mensagemId' = any($3::text[])`,
-    [tenantId, desde, mensagens]
-  );
-  await gerenciador.query(
-    `insert into outbox_eventos (tenant_id, tipo, status, reivindicado_em, payload)
-     values ($1, $2, 'processando', $3, jsonb_build_object('consultaId', $4::text))`,
-    [tenantId, EVENTO_CONFERIR_AVISOS, desde, consultaId]
-  );
-  return { desde, mensagens };
-}
-
-/**
- * Libera a entrega e encerra o pedido, se os avisos estiverem resolvidos; senão, o pedido fica para a próxima rodada. Só
- * mexe no que ainda é desta requisição: passado o prazo, outra pode ter assumido.
- */
-export async function liberarEntregaConferida(
-  gerenciador: EntityManager, tenantId: string, consultaId: string, retida: EntregaRetida, resolvida: boolean
+export async function devolverOuEncerrarPedido(
+  gerenciador: EntityManager, tenantId: string, pedido: PedidoDeAvisos, faltam?: CanalDoPedido[]
 ): Promise<void> {
-  await gerenciador.query(
-    `update outbox_eventos set status = 'pendente', reivindicado_em = null
-     where tenant_id = $1 and tipo = 'notificacao.enviar' and status = 'processando' and reivindicado_em = $2
-       and payload->>'mensagemId' = any($3::text[])`,
-    [tenantId, retida.desde, retida.mensagens]
-  );
+  const encerrado = faltam?.length === 0;
   await gerenciador.query(
     `update outbox_eventos
-     set status = case when $5 then 'processado' else 'pendente' end,
-         processado_em = case when $5 then now() end,
-         reivindicado_em = case when $5 then reivindicado_em end
-     where tenant_id = $1 and tipo = $2 and status = 'processando' and reivindicado_em = $3 and payload->>'consultaId' = $4`,
-    [tenantId, EVENTO_CONFERIR_AVISOS, retida.desde, consultaId, resolvida]
+     set status = case when $4 then 'processado' when tentativas >= $5 then 'falhou' else 'pendente' end,
+         processado_em = case when $4 then now() end,
+         erro = case when $4 then null else $6 end,
+         reivindicado_em = null,
+         payload = payload || $7::jsonb
+     where id = $1 and tenant_id = $2 and status = 'processando' and reivindicado_em = $3`,
+    [pedido.id, tenantId, pedido.desde, encerrado, MAXIMO_TENTATIVAS, ERRO_AVISO_NAO_GRAVADO, JSON.stringify(faltam ? { canais: faltam } : {})]
   );
-}
-
-/**
- * Há aviso do resumo que não vai sair com o conteúdo de agora? É o que está na fila com outra versão, o que o worker
- * suprimiu por estar velho e o que ele ainda está decidindo. Quem chama trava a consulta, para ela não mudar no meio.
- */
-export async function temAvisoSuperado(
-  gerenciador: EntityManager, consulta: AgendaConsultaOrm, mensagens: string[], chaveVigente: string
-): Promise<boolean> {
-  if (!mensagens.length) return false;
-  const superados = await gerenciador.query<unknown[]>(
-    `select 1 from mensagens_notificacao
-     where tenant_id = $1 and id = any($2::uuid[]) and (
-       status = 'processando'
-       or (status = 'pendente' and chave_aviso_logico is distinct from $3)
-       or (status = 'cancelado' and erro in ('conteudo_obsoleto', 'template_alterado'))
-     ) limit 1`,
-    [consulta.tenantId, mensagens, chaveVigente]
-  );
-  return superados.length > 0;
 }

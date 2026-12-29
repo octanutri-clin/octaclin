@@ -4,15 +4,14 @@ import { DataSource, LessThan } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
-import { EVENTO_CONFERIR_AVISOS, PRAZO_CONFERENCIA_MS } from './conferencia-avisos';
+import { devolverOuEncerrarPedido, EVENTO_CONFERIR_AVISOS, PRAZO_CONFERENCIA_MS } from './conferencia-avisos';
 import { ServicoAgenda } from './servico-agenda';
 
 const LIMITE_POR_RODADA = 20;
-const MAXIMO_TENTATIVAS = 5;
 
 /**
- * CV-04 fatia 4a (R4-788-01): conclui a conferência dos avisos que a requisição de criar a consulta não concluiu
- * (servidor encerrado, erro, ou consulta alterada no último instante). Só o id da consulta fica no pedido.
+ * CV-04 fatia 4a (R4-788-01): grava os avisos que a requisição de criar a consulta não chegou a gravar (servidor encerrado
+ * ou erro). O pedido guarda só o id da consulta e os canais que faltam.
  */
 @Injectable()
 export class ProcessadorConferenciaAvisos {
@@ -49,20 +48,14 @@ export class ProcessadorConferenciaAvisos {
     for (const evento of eventos) await this.conferir(tenantId, evento, agora);
   }
 
-  private async conferir(tenantId: string, evento: OutboxEventoOrm, agora: Date): Promise<void> {
-    const { consultaId } = evento.payload;
-    let resolvida = false;
+  private async conferir(tenantId: string, evento: OutboxEventoOrm, desde: Date): Promise<void> {
+    const pedido = { id: evento.id, desde };
     try {
-      resolvida = typeof consultaId === 'string' && await this.agenda.retomarConferenciaAvisos(tenantId, consultaId);
+      await this.agenda.emitirAvisosPedidos(tenantId, String(evento.payload.consultaId), pedido);
     } catch {
       // Sem o erro: a mensagem do banco pode repetir valores da linha.
+      this.logger.warn('Conferencia de avisos da agenda falhou nesta rodada.');
+      await this.executorTenant.executar(tenantId, (gerenciador) => devolverOuEncerrarPedido(gerenciador, tenantId, pedido));
     }
-    const desistiu = !resolvida && evento.tentativas >= MAXIMO_TENTATIVAS;
-    if (desistiu) this.logger.warn('Conferencia de avisos da agenda sem conclusao; disponivel na central de falhas.');
-    await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(OutboxEventoOrm).update(
-      { id: evento.id, tenantId, status: 'processando', reivindicadoEm: agora },
-      resolvida ? { status: 'processado', processadoEm: new Date(), erro: null as never }
-        : { status: desistiu ? 'falhou' : 'pendente', erro: 'aviso_nao_conferido' }
-    ));
   }
 }

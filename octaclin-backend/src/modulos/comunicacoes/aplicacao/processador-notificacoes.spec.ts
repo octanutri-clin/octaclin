@@ -462,6 +462,23 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
     expect(mensagem.erro).toBe('conteudo_obsoleto');
   });
 
+  it.each([
+    ['agendamento', -1, 'cancelado', 'consulta_passada'],
+    ['agendamento', 60_000, 'enviado', undefined],
+    ['cancelamento', -1, 'enviado', undefined]
+  ] as const)('R4-788-05: aviso de %s com início em %i ms: %s', async (tipo, faltam, status, erro) => {
+    const { processador, mensagem, consulta, email } = prepararAviso(tipo, 'pendente');
+    consulta.inicioEm = new Date(Date.now() + faltam);
+    const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString());
+    mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({
+      ...conteudo, versaoAviso: versaoAvisoConsulta(consulta as never, tipo), consultaInicioEm: consulta.inicioEm.toISOString()
+    }));
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(mensagem.status).toBe(status);
+    expect(mensagem.erro).toBe(erro);
+    expect(email.enviar).toHaveBeenCalledTimes(status === 'enviado' ? 1 : 0);
+  });
+
   it('controles: aviso vigente de agendamento e de cancelamento saem, com a consulta lida sob lock compartilhado', async () => {
     for (const tipo of ['agendamento', 'cancelamento'] as const) {
       const { processador, mensagem, email, repoConsulta } = prepararAviso(tipo, 'pendente');
