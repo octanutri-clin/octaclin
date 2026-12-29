@@ -163,6 +163,7 @@ interface RespostaTokenGoogle {
 
 interface RespostaEventoGoogle {
   id?: string;
+  status?: string;
   htmlLink?: string;
   error?: { message?: string };
 }
@@ -232,6 +233,11 @@ async function lerJsonSemConteudoRemoto(resposta: Response): Promise<unknown> {
   }
 }
 
+/** R4-779-11: o Google mostrou este evento e ele não está excluído. */
+function eventoAtivo(evento: { id?: string; status?: string } | null | undefined, eventId: string): boolean {
+  return evento?.id === eventId && evento.status !== 'cancelled';
+}
+
 function textoComparavel(valor: unknown): string {
   return typeof valor === 'string' ? valor.trim() : '';
 }
@@ -283,6 +289,7 @@ export class ServicoGoogleCalendar {
 
     let enviado = false;
     let enviadoEm = '';
+    let visto: { destinoComEvento?: string | null } = {};
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
       // Sem identificar a agenda o evento sai mesmo assim: o destino fica desconhecido e a remoção pede conferência.
@@ -309,8 +316,10 @@ export class ServicoGoogleCalendar {
         }
       );
       if (resposta.status === 409) {
-        const recuperado = await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada, accessToken);
-        if (recuperado.sincronizado) return { ...recuperado, destinoComEvento: destino ?? null };
+        const recuperado = await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada, accessToken, () => {
+          visto = { destinoComEvento: destino ?? null };
+        });
+        if (recuperado.sincronizado) return { ...recuperado, ...visto };
         return destino && recuperado.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO ? { ...recuperado, destinoSemEvento: destino } : recuperado;
       }
       const criado = await this.lerRespostaEvento(resposta, configuracao.calendarId, 'criar evento');
@@ -320,7 +329,8 @@ export class ServicoGoogleCalendar {
         sincronizado: false,
         motivo: 'falha_google_calendar',
         erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao sincronizar Google Calendar.',
-        ...(enviado ? { envioIncerto: true as const, envioIniciadoEm: enviadoEm } : {})
+        ...(enviado ? { envioIncerto: true as const, envioIniciadoEm: enviadoEm } : {}),
+        ...visto
       };
     }
   }
@@ -389,11 +399,17 @@ export class ServicoGoogleCalendar {
         }
       }
       if (evento.status === 'cancelled') return await excluido();
-      if (evento?.extendedProperties?.private?.octaclinConsultaId !== entrada.consultaId) {
-        return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Evento do Google Calendar nao pertence a consulta.' };
+      // R4-779-11: daqui em diante o evento foi visto ativo. Sem o DELETE confirmado, todo resultado leva isso junto.
+      const continuaLa = async (falha: { erro?: string; motivo: string; envioIncerto?: true }) => ({
+        ...falha, sincronizado: false as const, destinoComEvento: await this.agendaDoEventoVisto(entrada.consultaId, calendarId, accessToken)
+      });
+      if (evento.extendedProperties?.private?.octaclinConsultaId !== entrada.consultaId) {
+        return await continuaLa({ motivo: 'falha_google_calendar', erro: 'Evento do Google Calendar nao pertence a consulta.' });
       }
       // R4-779-08: o DELETE vale só para a versão em que o marcador foi conferido. Sem ela, ou se mudou, confere de novo depois.
-      if (typeof evento.etag !== 'string' || !evento.etag) throw new InternalServerErrorException('Versao ausente ao conferir evento Google Calendar.');
+      if (typeof evento.etag !== 'string' || !evento.etag) {
+        return await continuaLa({ motivo: 'falha_google_calendar', erro: 'Versao ausente ao conferir evento Google Calendar.', envioIncerto: true });
+      }
       const cancelado = await this.cancelarEvento({
         consultaId: entrada.consultaId,
         calendarId,
@@ -402,9 +418,7 @@ export class ServicoGoogleCalendar {
         credenciais: entrada.credenciais,
         decidirAvisoNoEnvio: entrada.decidirAvisoNoEnvio
       });
-      if (cancelado.sincronizado) return cancelado;
-      const { destinoSemEvento: ondeFoiVisto } = await this.confirmarDestino(entrada.consultaId, calendarId, eventId, accessToken);
-      return { ...cancelado, envioIncerto: true, destinoComEvento: ondeFoiVisto ?? null };
+      return cancelado.sincronizado ? cancelado : await continuaLa({ ...cancelado, envioIncerto: true });
     } catch (erro) {
       return {
         sincronizado: false,
@@ -465,12 +479,17 @@ export class ServicoGoogleCalendar {
     const configuracao = this.obterConfiguracao(entrada.credenciais, entrada.calendarId);
     if (!configuracao) return { sincronizado: false, motivo: 'configuracao_ausente' };
 
-    try {
-      const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
+    let accessToken = '';
+    // R4-779-11: a última leitura do evento, ou a resposta do PATCH, mostrou o evento ativo.
+    let visto = false;
+    const enviar = async (): Promise<ResultadoGoogleCalendar> => {
+      accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
       const urlEvento = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}`;
       const condicional = Boolean(entrada.confirmarVigencia);
       for (let tentativa = 1; ; tentativa += 1) {
-        const etag = condicional ? await this.lerVersaoEvento(urlEvento, accessToken) : undefined;
+        const etag = condicional
+          ? await this.lerVersaoEvento(urlEvento, accessToken, (evento) => { visto = eventoAtivo(evento, entrada.eventId); })
+          : undefined;
         const bloqueio = await this.conferirAntesDoEnvio(entrada);
         if (bloqueio) return bloqueio;
         const resposta = await fetch(`${urlEvento}?sendUpdates=all`, {
@@ -484,15 +503,15 @@ export class ServicoGoogleCalendar {
           body: JSON.stringify(this.montarCorpoEvento(entrada))
         });
         if (condicional && resposta.status === 412 && tentativa < TENTATIVAS_PATCH_CONDICIONAL) continue;
-        return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento');
+        return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento', (evento) => { visto = eventoAtivo(evento, entrada.eventId); });
       }
-    } catch (erro) {
-      return {
-        sincronizado: false,
-        motivo: 'falha_google_calendar',
-        erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao atualizar Google Calendar.'
-      };
-    }
+    };
+    const resultado = await enviar().catch((erro: unknown) => ({
+      sincronizado: false as const,
+      motivo: 'falha_google_calendar',
+      erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao atualizar Google Calendar.'
+    }));
+    return visto ? { ...resultado, destinoComEvento: await this.agendaDoEventoVisto(entrada.consultaId, entrada.calendarId, accessToken) } : resultado;
   }
 
   /**
@@ -540,6 +559,11 @@ export class ServicoGoogleCalendar {
     return this.lerDestino(consultaId, calendarId, accessToken).then((destinoSemEvento) => ({ destinoSemEvento }), () => ({}));
   }
 
+  /** R4-779-11: a agenda em que o evento acabou de ser visto ativo, com a mesma credencial. Nula: não deu para identificá-la. */
+  private agendaDoEventoVisto(consultaId: string, calendarId: string, accessToken: string): Promise<string | null> {
+    return this.lerDestino(consultaId, calendarId, accessToken).catch(() => null);
+  }
+
   private async lerDestino(consultaId: string, calendarId: string, accessToken: string): Promise<string> {
     return marcaDestinoGoogle(consultaId, await this.lerIdDaAgenda(calendarId, accessToken));
   }
@@ -558,7 +582,7 @@ export class ServicoGoogleCalendar {
   }
 
   /** R4-691-43: etag atual do evento, para o PATCH condicional. Sem etag, a escrita não é feita. */
-  private async lerVersaoEvento(urlEvento: string, accessToken: string): Promise<string> {
+  private async lerVersaoEvento(urlEvento: string, accessToken: string, aoLer: (evento: RespostaEventoGoogle) => void): Promise<string> {
     const resposta = await fetch(urlEvento, {
       ...opcoesSegurasFetchExterno(),
       headers: { Authorization: `Bearer ${accessToken}` }
@@ -566,7 +590,8 @@ export class ServicoGoogleCalendar {
     const falha = new InternalServerErrorException(`Falha ao ler versao do evento Google Calendar: HTTP ${resposta.status}.`);
     // R4-709-05: status antes do corpo; corpo que não é JSON vira a mesma mensagem fixa, sem conteúdo remoto.
     if (!resposta.ok) throw falha;
-    const corpo = (await lerJsonSemConteudoRemoto(resposta)) as { etag?: unknown } | undefined;
+    const corpo = (await lerJsonSemConteudoRemoto(resposta)) as (RespostaEventoGoogle & { etag?: unknown }) | undefined;
+    if (corpo && typeof corpo === 'object') aoLer(corpo);
     if (typeof corpo?.etag !== 'string' || !corpo.etag) throw falha;
     return corpo.etag;
   }
@@ -733,7 +758,8 @@ export class ServicoGoogleCalendar {
     calendarId: string,
     eventId: string,
     entrada: CriarEventoGoogleEntrada,
-    accessToken: string
+    accessToken: string,
+    aoVerAtivo: () => void
   ): Promise<ResultadoGoogleCalendar> {
     const consultaId = entrada.consultaId;
     const resposta = await fetch(
@@ -746,6 +772,8 @@ export class ServicoGoogleCalendar {
         `Falha ao recuperar evento Google Calendar idempotente: HTTP ${resposta.status}.`
       );
     }
+    // R4-779-11: vale mesmo que o marcador tenha sido trocado: o id é o da consulta.
+    if (eventoAtivo(evento, eventId)) aoVerAtivo();
     const marcador = evento.extendedProperties?.private?.octaclinConsultaId;
     // R4-709-24/29: evento cancelado no Google não é um evento ativo da consulta: sem vínculo e com resultado
     // próprio, não reprocessável (o mesmo id continua cancelado; repetir o POST só repete o 409).
@@ -773,12 +801,15 @@ export class ServicoGoogleCalendar {
     };
   }
 
-  private async lerRespostaEvento(resposta: Response, calendarId: string, acao: string): Promise<ResultadoGoogleCalendar> {
+  private async lerRespostaEvento(
+    resposta: Response, calendarId: string, acao: string, aoLer?: (evento: RespostaEventoGoogle) => void
+  ): Promise<ResultadoGoogleCalendar> {
     const falha = new InternalServerErrorException(`Falha ao ${acao} Google Calendar: HTTP ${resposta.status}.`);
     // R4-709-05: status antes do corpo; corpo que não é JSON vira a mesma mensagem fixa, sem conteúdo remoto.
     if (!resposta.ok) throw falha;
     const corpo = (await lerJsonSemConteudoRemoto(resposta)) as RespostaEventoGoogle | undefined;
     if (!corpo?.id) throw falha;
+    aoLer?.(corpo);
     return { sincronizado: true, calendarId, eventId: corpo.id, htmlLink: corpo.htmlLink };
   }
 

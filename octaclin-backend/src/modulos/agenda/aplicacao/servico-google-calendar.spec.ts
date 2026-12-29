@@ -820,7 +820,8 @@ describe('ServicoGoogleCalendar', () => {
       .mockResolvedValueOnce({
         ok: true,
         json: jest.fn(async () => ({ id: 'google-event-1', htmlLink: 'https://calendar.google/event-editado' }))
-      });
+      })
+      .mockResolvedValueOnce({ ok: true, json: jest.fn(async () => ({ id: 'conta@exemplo.test' })) });
 
     const servico = new ServicoGoogleCalendar();
     const resultado = await servico.atualizarEvento({
@@ -857,7 +858,8 @@ describe('ServicoGoogleCalendar', () => {
       sincronizado: true,
       calendarId: 'octaclinsys@gmail.com',
       eventId: 'google-event-1',
-      htmlLink: 'https://calendar.google/event-editado'
+      htmlLink: 'https://calendar.google/event-editado',
+      destinoComEvento: marcaDestinoGoogle('consulta-1', 'conta@exemplo.test')
     });
   });
 
@@ -1346,6 +1348,7 @@ describe('ServicoGoogleCalendar', () => {
       descricao: 'Sintetico', inicioEm: new Date('2026-07-22T16:00:00.000Z'), fimEm: new Date('2026-07-22T17:00:00.000Z'),
       timezone: 'America/Sao_Paulo', credenciais: { clientId: 'c', clientSecret: 's', refreshToken: 'r', calendarId: 'primary' }
     };
+    const visto = { destinoComEvento: marcaDestinoGoogle('consulta-1', 'conta@exemplo.test') };
     type Requisicao = { metodo: string; url: string; ifMatch?: string; corpo?: Record<string, unknown> };
     type RespostaFalsa = number | { status: number; texto: string };
 
@@ -1362,6 +1365,8 @@ describe('ServicoGoogleCalendar', () => {
       let versao = 0;
       global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
         const metodo = init?.method ?? 'GET';
+        // R4-779-11: a leitura que identifica a agenda, depois do evento visto ativo.
+        if (/\/calendars\/[^/]+$/.test(String(url))) return new Response(JSON.stringify({ id: 'conta@exemplo.test' }), { status: 200 });
         const cabecalhos = (init?.headers ?? {}) as Record<string, string>;
         requisicoes.push({
           metodo, url: String(url), ifMatch: cabecalhos['If-Match'],
@@ -1395,7 +1400,7 @@ describe('ServicoGoogleCalendar', () => {
       expect(ordem).toEqual(['ficha@2', 'vigencia@2']);
       expect(requisicoes[2].ifMatch).toBe('"v1"');
       expect(resultado).toEqual({
-        sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined
+        sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined, ...visto
       });
     });
 
@@ -1408,7 +1413,7 @@ describe('ServicoGoogleCalendar', () => {
         confirmarVigencia: async () => (fichaAceita ? 'vigente' : 'ficha_indisponivel')
       });
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET']);
-      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel', ...visto });
     });
 
     it('R4-709-03: depois de um 412, a ficha é reconferida antes do novo PATCH', async () => {
@@ -1420,14 +1425,14 @@ describe('ServicoGoogleCalendar', () => {
         confirmarVigencia: async () => 'vigente'
       });
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET']);
-      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel', ...visto });
     });
 
     it('decisão sob lock com ficha indisponível não chega ao PATCH', async () => {
       const requisicoes = googleFalso([]);
       const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'ficha_indisponivel' });
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET']);
-      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel' });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'ficha_indisponivel', ...visto });
     });
 
     it('412: relê a versão, decide de novo e repete com a versão nova', async () => {
@@ -1437,7 +1442,7 @@ describe('ServicoGoogleCalendar', () => {
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET', 'PATCH']);
       expect(requisicoes.filter((r) => r.metodo === 'PATCH').map((r) => r.ifMatch)).toEqual(['"v1"', '"v2"']);
       expect(confirmarVigencia).toHaveBeenCalledTimes(2);
-      expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined });
+      expect(resultado).toEqual({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined, ...visto });
     });
 
     it('412 depois de uma remarcação local mais nova: não repete e não escreve o horário velho', async () => {
@@ -1445,21 +1450,69 @@ describe('ServicoGoogleCalendar', () => {
       const confirmarVigencia = jest.fn().mockResolvedValueOnce('vigente').mockResolvedValueOnce('superada');
       const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia });
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET', 'PATCH', 'GET']);
-      expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada', ...visto });
     });
 
     it('estado local já superado antes do primeiro PATCH: nada é escrito', async () => {
       const requisicoes = googleFalso([]);
       const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'superada' });
       expect(requisicoes.map((r) => r.metodo)).toEqual(['POST', 'GET']);
-      expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada' });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'remarcacao_superada', ...visto });
     });
 
     it('412 persistente: desiste depois de 3 tentativas com falha sanitizada', async () => {
       const requisicoes = googleFalso([412, 412, 412, 412]);
       const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
       expect(requisicoes.filter((r) => r.metodo === 'PATCH')).toHaveLength(3);
-      expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 412') });
+      expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 412'), ...visto });
+    });
+
+    describe('R4-779-11: o resultado diz em que agenda o evento foi visto ativo', () => {
+      const ativo = { id: 'event-1', etag: '"v1"', status: 'confirmed' };
+      type Passo = [number, unknown];
+      const pedir = (passos: Passo[], agenda: Passo = [200, { id: 'conta@exemplo.test' }], extra: Record<string, unknown> = {}) => {
+        global.fetch = jest.fn(async (url: string) => {
+          const [status, corpo] = String(url).includes('/token') ? [200, { access_token: 't' }] : String(url).includes('/events/') ? passos.shift() as Passo : agenda;
+          return new Response(JSON.stringify(corpo), { status });
+        }) as unknown as typeof fetch;
+        return new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente', ...extra });
+      };
+
+      it.each<[string, Passo[], Record<string, unknown>]>([
+        ['PATCH confirmado', [[200, ativo], [200, ativo]], {}],
+        ['PATCH recusado', [[200, ativo], [503, {}]], {}],
+        ['PATCH com resposta ilegível', [[200, ativo], [200, {}]], {}],
+        ['versão ausente', [[200, { ...ativo, etag: undefined }]], {}],
+        ['três conflitos de versão', [[200, ativo], [412, {}], [200, ativo], [412, {}], [200, ativo], [412, {}]], {}],
+        ['escrita superada', [[200, ativo]], { confirmarVigencia: async () => 'superada' }],
+        ['ficha indisponível', [[200, ativo]], { confirmarNoEnvio: async () => false }],
+        ['decisão que falha', [[200, ativo]], { confirmarVigencia: async () => { throw new Error('banco'); } }],
+        ['envio sem leitura antes', [[200, ativo]], { confirmarVigencia: undefined }]
+      ])('%s: diz a agenda; sem identificá-la, nula', async (_nome, passos, extra) => {
+        await expect(pedir([...passos], undefined, extra)).resolves.toHaveProperty('destinoComEvento', visto.destinoComEvento);
+        await expect(pedir([...passos], [403, {}], extra)).resolves.toHaveProperty('destinoComEvento', null);
+      });
+
+      it.each<[string, Passo[]]>([
+        ['excluído na leitura, e o PATCH falha', [[200, { ...ativo, status: 'cancelled' }], [503, {}]]],
+        ['excluído na resposta do PATCH', [[200, ativo], [200, { ...ativo, status: 'cancelled' }]]],
+        ['ativo e depois excluído na releitura', [[200, ativo], [412, {}], [200, { ...ativo, status: 'cancelled' }], [503, {}]]],
+        ['não encontrado', [[404, {}]]],
+        ['resposta de outro evento', [[200, { ...ativo, id: 'outro' }], [503, {}]]]
+      ])('%s: não diz nada', async (_nome, passos) => {
+        await expect(pedir(passos)).resolves.not.toHaveProperty('destinoComEvento');
+      });
+
+      it('POST que encontra um evento ativo com outro marcador também diz a agenda', async () => {
+        const id = identificadorEventoGoogleDaConsulta('consulta-1');
+        global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+          if (String(url).includes('/token')) return new Response(JSON.stringify({ access_token: 't' }), { status: 200 });
+          if (init?.method === 'POST') return new Response('{}', { status: 409 });
+          return new Response(JSON.stringify(String(url).includes('/events/') ? { id, status: 'confirmed' } : { id: 'conta@exemplo.test' }), { status: 200 });
+        }) as unknown as typeof fetch;
+        const resultado = await new ServicoGoogleCalendar().criarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
+        expect(resultado).toMatchObject({ sincronizado: false, envioIncerto: true, ...visto });
+      });
     });
 
     it('R4-709-05: GET de versão com corpo não JSON vira mensagem fixa, sem conteúdo remoto', async () => {
@@ -1478,7 +1531,7 @@ describe('ServicoGoogleCalendar', () => {
       const texto = { status: 412, texto: 'CANARIO_REMOTO_412' };
       googleFalso([texto, texto, texto]);
       const final = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, confirmarVigencia: async () => 'vigente' });
-      expect(final).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 412') });
+      expect(final).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('HTTP 412'), ...visto });
       expect(JSON.stringify(final)).not.toContain('CANARIO_REMOTO_412');
     });
   });

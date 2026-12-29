@@ -105,9 +105,13 @@ na matriz de retenção (gate da #723).
   central, sincronização) "não achei" não tira nada. A retirada e o encerramento acontecem juntos, com a consulta e a tarefa
   travadas e a reserva conferida.
 - **Evento visto ativo recoloca a agenda na lista (R4-779-11).** Vale para a resposta da criação, para o evento que a sincronização
-  recebe com o id fixo da consulta (adotado ou não, em qualquer situação da consulta e da ficha) e para o DELETE recusado depois de
-  o evento ser lido. Sem identificar a agenda, entra `desconhecida`, mesmo que já haja outra. A sincronização lê o id da agenda uma
-  vez por rodada.
+  recebe com o id fixo da consulta (adotado ou não, em qualquer situação da consulta e da ficha, com o marcador do OctaClin apagado
+  ou trocado) e para toda leitura que mostrou o evento ativo, mesmo que a operação tenha falhado depois: DELETE recusado ou sem
+  resposta, evento sem versão, marcador que não confere, remarcação confirmada ou recusada. Sem identificar a agenda, entra
+  `desconhecida`, mesmo que já haja outra. A sincronização lê o id da agenda uma vez por rodada.
+- **O que foi visto é gravado mesmo quando o resultado é descartado (R4-779-11).** Se a ficha parou de aceitar escrita durante a
+  chamada, ou se outra tentativa já pegou a tarefa da rotina, a consulta guarda só que o evento foi visto. Isso só acrescenta prova
+  de que ele existe; nunca libera a consulta.
 - **A observação mais nova vence (R4-779-11). Migration 1098, `agenda_consultas.google_visto_ativo`.** Cada vez que o Google mostra o
   evento ativo, a consulta guarda um número novo da sequência `google_observacoes_seq`, mesmo que a agenda já esteja na lista. Quem
   pergunta ao Google (a rotina, um envio, um cancelamento ou a sincronização) guarda o número que conhecia **antes** da chamada. A
@@ -156,6 +160,10 @@ na matriz de retenção (gate da #723).
 - **Consulta anterior à 1098 não tem mais exceção (R4-779-01).** A cancelada com vínculo e exclusão confirmada antes da 1098 também
   espera: a limpeza de 12 meses a mantém, e na eliminação da ficha ela ganha tarefa. O banco não separa, para essas linhas, a
   confirmação da criação da confirmação do cancelamento, nem diz em qual agenda foi.
+- Se o servidor cair entre a resposta do Google e a gravação, o que aquela resposta mostrou se perde. Se foi uma restauração, a
+  sincronização ainda a entrega.
+- Remarcar faz uma leitura a mais no Google, para saber em qual agenda o evento está. Se só ela falhar, entra `desconhecida`, e na
+  eliminação a consulta pede uma conferência à mão.
 - Se o Google confirmar a exclusão e a agenda não puder ser identificada logo depois, a consulta fica como se o evento ainda pudesse
   existir. Cancelar de novo pela tela não é necessário: na eliminação, a rotina confere e encerra.
 - Evento excluído pelo OctaClin e restaurado à mão na lixeira do Google volta para a lista quando a sincronização desta versão o

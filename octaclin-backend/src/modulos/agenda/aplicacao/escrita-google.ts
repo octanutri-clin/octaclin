@@ -443,9 +443,17 @@ export async function registrarResultadoGoogle(
   escrita: EscritaGoogle
 ): Promise<boolean> {
   const gravou = await registrarResultado(gerenciador, tenantId, consulta, resultado, escrita);
-  if (resultado.destinoComEvento !== undefined) await observarEventoGoogle(gerenciador, tenantId, consulta.id, resultado.destinoComEvento);
+  await observarEventoDoResultado(gerenciador, tenantId, consulta.id, resultado);
   if (resultado.destinoSemEvento) await tirarDestinoGoogle(gerenciador, tenantId, consulta.id, resultado.destinoSemEvento, escrita.vistoAtivo);
   return gravou;
+}
+
+/**
+ * R4-779-11: o que o Google mostrou vale em qualquer situação da ficha. Quem descarta o resultado porque ela deixou de aceitar
+ * escrita ainda registra que o evento foi visto ativo. Só a lista de destinos e o número de observação mudam.
+ */
+export async function observarEventoDoResultado(gerenciador: EntityManager, tenantId: string, consultaId: string, resultado: ResultadoGoogleCalendar): Promise<void> {
+  if (resultado.destinoComEvento !== undefined) await observarEventoGoogle(gerenciador, tenantId, consultaId, resultado.destinoComEvento);
 }
 
 /** `destino` nulo: evento ativo numa agenda que o Google não identificou. */

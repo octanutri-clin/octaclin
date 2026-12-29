@@ -70,6 +70,7 @@ import {
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
   prepararCancelamentoDoEventoVinculado,
+  observarEventoDoResultado,
   registrarResultadoGoogle,
   reconhecerVinculoAdotadoGoogle,
   resultadoGoogleSemVinculo,
@@ -465,6 +466,7 @@ export class ServicoAgenda {
     // CV-02a (R4-684-06, opção C): a ficha é relida antes de cada efeito externo. Se ela entrou em
     // eliminação durante a chamada ao Google, as notificações não saem e o evento recém-criado é removido.
     if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
+      await this.observarSemGravar(tenantId, contexto.consulta.id, google);
       await this.compensarEventoGoogleCriado(tenantId, contexto.consulta, google, credenciais);
       return this.mapearResposta(contexto.consulta, contexto.pacienteNome, contexto.profissionalNome);
     }
@@ -904,6 +906,7 @@ export class ServicoAgenda {
     // é removido (a compensação confere `criadoAgora` e se outra operação já o vinculou).
     const estadoDepois = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
     if (estadoDepois !== 'aceita') {
+      await this.observarSemGravar(tenantId, consulta.id, google);
       await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
       return this.responderSemEfeito(consulta, estadoDepois);
     }
@@ -1646,6 +1649,7 @@ export class ServicoAgenda {
       // se ela passou na frente, devolve a consulta como está, sem gravar.
       const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, { finalidade: 'escrita', ignorarFichaBloqueada: true });
       if (!consulta) {
+        await observarEventoDoResultado(gerenciador, tenantId, consultaId, google);
         const atual = await repositorio.findOne({ where: { id: consultaId, tenantId } });
         if (!atual) throw new NotFoundException('Consulta nao encontrada.');
         return { consulta: atual, gravado: false };
@@ -1706,11 +1710,20 @@ export class ServicoAgenda {
         ignorarFichaBloqueada: true
       });
       // R4-691-11: sem gravar. DELETION_PENDING devolve a consulta; DELETED ou ausente, undefined.
-      if (!consulta) return lerConsultaSemGravar(gerenciador, tenantId, consultaId);
+      if (!consulta) {
+        await observarEventoDoResultado(gerenciador, tenantId, consultaId, google);
+        return lerConsultaSemGravar(gerenciador, tenantId, consultaId);
+      }
       // R4-709-02/07/10/13: vínculo e resumo só por SQL explícito e com a precedência da escrita.
       await registrarResultadoGoogle(gerenciador, tenantId, consulta, google, escrita);
       return consulta;
     });
+  }
+
+  /** R4-779-11: o resultado não será gravado, mas o evento foi visto ativo. */
+  private async observarSemGravar(tenantId: string, consultaId: string, google: ResultadoGoogleCalendar): Promise<void> {
+    if (google.destinoComEvento === undefined) return;
+    await this.executorTenant.executar(tenantId, (gerenciador) => observarEventoDoResultado(gerenciador, tenantId, consultaId, google));
   }
 
   private async validarConflitoHorario(
@@ -1771,7 +1784,10 @@ export class ServicoAgenda {
         ignorarFichaBloqueada: true
       });
       // R4-691-11: sem gravar, a consulta só volta se a ficha não foi eliminada (undefined → 404 no chamador).
-      if (!consulta) return { consulta: await lerConsultaSemGravar(gerenciador, tenantId, consultaId), gravado: false };
+      if (!consulta) {
+        await observarEventoDoResultado(gerenciador, tenantId, consultaId, google);
+        return { consulta: await lerConsultaSemGravar(gerenciador, tenantId, consultaId), gravado: false };
+      }
       // R4-709-02/07/10/13: sem escrita (avisos do cancelamento), o Google já foi registrado por quem o chamou.
       if (escrita) await registrarResultadoGoogle(gerenciador, tenantId, consulta, google, escrita);
       consulta.notificacoes = avisos

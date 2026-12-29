@@ -30,6 +30,7 @@ import {
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
   prepararCancelamentoDoEventoVinculado,
+  observarEventoDoResultado,
   registrarResultadoGoogle,
   resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
@@ -1306,6 +1307,8 @@ export class ServicoOperacoes {
         mensagemNaoEncontrada,
         ignorarFichaBloqueada: true
       });
+      // R4-779-11: o que o Google mostrou vale mesmo sem gravar o resultado.
+      if (!atual) await observarEventoDoResultado(gerenciador, tenantId, consultaId, google);
       if (!atual) return { salvo: undefined, visivel: await lerConsultaSemGravar(gerenciador, tenantId, consultaId, mensagemNaoEncontrada) };
 
       // R4-709-02/07/10/11/13: vínculo e resumo só por SQL explícito, com a precedência da escrita (resultado

@@ -171,6 +171,11 @@ export class ServicoSincronizacaoGoogleCalendar {
     credenciais: CredenciaisGoogleCalendar,
     inicio: string
   ): Promise<void> {
+    // R4-779-11: o marcador pode ter sido apagado ou trocado por fora; o id do evento diz de qual consulta ele é.
+    if (evento.status !== 'cancelled' && FORMATO_ID_EVENTO_CONSULTA.test(evento.id)
+      && !(evento.octaclinConsultaId && identificadorEventoGoogleDaConsulta(evento.octaclinConsultaId) === evento.id)) {
+      await this.registrarVistoPeloId(tenantId, profissionalId, evento, credenciais, inicio);
+    }
     if (evento.octaclinConsultaId) {
       await this.aplicarEventoDeConsulta(tenantId, profissionalId, evento, credenciais, inicio);
       return;
@@ -262,6 +267,16 @@ export class ServicoSincronizacaoGoogleCalendar {
       if (excluido) await tirarDestinoGoogle(gerenciador, tenantId, consultaId, destino as string, inicio);
       else await observarEventoGoogle(gerenciador, tenantId, consultaId, destino ?? null);
     });
+  }
+
+  private async registrarVistoPeloId(
+    tenantId: string, profissionalId: string, evento: { id: string }, credenciais: CredenciaisGoogleCalendar, inicio: string
+  ): Promise<void> {
+    const dona = await this.executorTenant.executar(tenantId, (gerenciador) => gerenciador.getRepository(AgendaConsultaOrm).createQueryBuilder('c')
+      .select('c.id', 'id').where('c.tenantId = :tenantId and c.profissionalId = :profissionalId', { tenantId, profissionalId })
+      .andWhere(`'octaclin' || encode(sha256(convert_to(c.id::text, 'UTF8')), 'hex') = :eventoId`, { eventoId: evento.id })
+      .getRawOne<{ id: string }>());
+    if (dona) await this.registrarVisto(tenantId, profissionalId, dona.id, false, inicio, await this.agendaDoEvento(dona.id, evento.id, credenciais));
   }
 
   /** R4-779-01: em qual agenda o Google mostrou o evento. Sem identificar, o excluído não tira nada e o ativo deixa a lista incompleta. */
