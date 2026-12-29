@@ -1252,7 +1252,9 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
               ['de situação desconhecida', { id: 'evento-qualquer', status: 'outra', start: { date: '2031-01-01' }, end: { date: '2031-01-02' } }],
               ['com início em texto', { id: 'evento-qualquer', status: 'confirmed', ...horario, start: '2031-01-01T10:00:00Z' }],
               ['sem horário', { id: 'evento-qualquer', status: 'confirmed' }],
-              ['de horário inválido', { id: 'evento-qualquer', status: 'confirmed', ...horario, start: { dateTime: 'ontem' } }]
+              ['de horário inválido', { id: 'evento-qualquer', status: 'confirmed', ...horario, start: { dateTime: 'ontem' } }],
+              ['de dia inteiro com o fim antes do início', { id: 'evento-qualquer', status: 'confirmed', start: { date: '2031-01-02' }, end: { date: '2031-01-01' } }],
+              ['às 24:00', { id: 'evento-qualquer', status: 'confirmed', start: { dateTime: '2031-01-01T24:00:00Z' }, end: { dateTime: '2031-01-02T01:00:00Z' } }]
             ])('R4-779-13: item %s numa página: nada da lista é aplicado, e ela é pedida de novo', async (_nome, quebrado) => {
               const id = await criada();
               await owner.query('delete from profissionais_google_conexao');
@@ -1301,6 +1303,16 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
               expect(await bloqueios()).toBe(1);
               await sincronizar([{ id: 'evento-qualquer', status: 'confirmed', start: { date: '2031-01-01' }, end: { date: '2031-01-02' } }]);
               expect(await bloqueios()).toBe(0);
+            });
+
+            it('R4-779-15: horário sem deslocamento é lido no fuso que veio em timeZone', async () => {
+              await criada();
+              await owner.query('delete from agenda_bloqueios_externos');
+              await owner.query(`update profissionais_google_conexao set ultimo_sync_token='token-anterior'`);
+              const timeZone = 'Asia/Kolkata';
+              await sincronizar([{ id: 'evento-qualquer', status: 'confirmed', start: { dateTime: '2031-01-01T10:00:00', timeZone }, end: { dateTime: '2031-01-01T11:00:00', timeZone } }]);
+              expect(await um('select inicio_em, fim_em from agenda_bloqueios_externos')).toEqual({ inicio_em: new Date('2031-01-01T04:30:00Z'), fim_em: new Date('2031-01-01T05:30:00Z') });
+              expect(await token()).toBe('token-da-lista');
             });
 
             it('um item quebrado na mesma página não esconde o evento ativo', async () => {

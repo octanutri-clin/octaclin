@@ -5,6 +5,7 @@ import {
   opcoesSegurasFetchExterno
 } from '../../../infraestrutura/seguranca/seguranca-integracoes-externas';
 import type { DecisaoEscritaGoogle } from './escrita-google';
+import { instanteNoFuso } from '../../../infraestrutura/tempo/timezone-clinico';
 
 export interface CredenciaisGoogleCalendar {
   clientId: string;
@@ -242,8 +243,8 @@ interface EventoLido { evento: EventoGoogleAlterado; completo: boolean }
 
 const SITUACOES_EVENTO_GOOGLE = ['confirmed', 'tentative', 'cancelled'];
 const FORMATO_DIA = /^\d{4}-\d{2}-\d{2}$/;
-/** O deslocamento do fuso é obrigatório: sem ele, o horário seria lido no fuso do servidor. */
-const FORMATO_INSTANTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+/** RFC 3339. `new Date` aceitaria 24:00 e devolveria o dia seguinte. O deslocamento pode faltar se vier o fuso (R4-779-15). */
+const FORMATO_INSTANTE = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3])(:[0-5]\d){2}(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)?$/;
 
 /** `new Date` aceita 30 de fevereiro e devolve março. */
 function diaExiste(dia: string): boolean {
@@ -251,19 +252,28 @@ function diaExiste(dia: string): boolean {
   return !Number.isNaN(data.getTime()) && data.toISOString().startsWith(dia);
 }
 
+interface MomentoLido { valor: Date; diaInteiro: boolean }
+
 /** `start` ou `end`: hora marcada (`dateTime`) ou dia inteiro (`date`), nunca os dois. Indefinido: ilegível. */
-function lerMomento(valor: unknown): { instante?: Date } | undefined {
-  const { date, dateTime } = (valor ?? {}) as { date?: unknown; dateTime?: unknown };
-  if (dateTime === undefined) return typeof date === 'string' && FORMATO_DIA.test(date) && diaExiste(date) ? {} : undefined;
-  if (date !== undefined || typeof dateTime !== 'string' || !FORMATO_INSTANTE.test(dateTime) || !diaExiste(dateTime.slice(0, 10))) return undefined;
-  const instante = new Date(dateTime);
-  return Number.isNaN(instante.getTime()) ? undefined : { instante };
+function lerMomento(bruto: unknown): MomentoLido | undefined {
+  const { date, dateTime, timeZone } = (bruto ?? {}) as { date?: unknown; dateTime?: unknown; timeZone?: unknown };
+  if (dateTime === undefined) {
+    return typeof date === 'string' && FORMATO_DIA.test(date) && diaExiste(date) ? { valor: new Date(date), diaInteiro: true } : undefined;
+  }
+  const partes = date === undefined && typeof dateTime === 'string' ? FORMATO_INSTANTE.exec(dateTime.toUpperCase()) : null;
+  if (!partes || !diaExiste(partes[1])) return undefined;
+  const valor = partes[5] ? new Date(partes[0]) : typeof timeZone === 'string' ? instanteNoFuso(partes[0], timeZone) : undefined;
+  return valor && { valor, diaInteiro: false };
+}
+
+/** O dia inteiro não ocupa horário. */
+function instanteMarcado(momento: MomentoLido | undefined): Date | undefined {
+  return momento?.diaInteiro ? undefined : momento?.valor;
 }
 
 /** Os dois do mesmo tipo, e o fim não antes do início. */
-function intervaloLegivel(inicio: { instante?: Date } | undefined, fim: { instante?: Date } | undefined): boolean {
-  if (!inicio || !fim || Boolean(inicio.instante) !== Boolean(fim.instante)) return false;
-  return !inicio.instante || inicio.instante <= (fim.instante as Date);
+function intervaloLegivel(inicio: MomentoLido | undefined, fim: MomentoLido | undefined): boolean {
+  return Boolean(inicio && fim && inicio.diaInteiro === fim.diaInteiro && inicio.valor <= fim.valor);
 }
 
 /** R4-779-13: item da lista de alterações, com os campos conferidos. Sem id não há evento; `completo` diz se ele pode ser aplicado. */
@@ -277,8 +287,8 @@ function lerEventoAlterado(item: unknown): EventoLido | undefined {
       id: bruto.id,
       status: bruto.status as string,
       octaclinConsultaId: texto(bruto.extendedProperties?.private?.octaclinConsultaId),
-      inicioEm: inicio?.instante,
-      fimEm: fim?.instante,
+      inicioEm: instanteMarcado(inicio),
+      fimEm: instanteMarcado(fim),
       ...(htmlLink ? { htmlLink } : {})
     },
     // O excluído pode vir só com id e situação.
@@ -304,13 +314,12 @@ function textoComparavel(valor: unknown): string {
  * diferente (comparar geraria divergência falsa entre dois POSTs da mesma consulta).
  */
 function conteudoRecuperadoConfere(evento: EventoGoogleBruto, entrada: CriarEventoGoogleEntrada): boolean {
-  const mesmoInstante = (valor: string | undefined, esperado: Date) =>
-    typeof valor === 'string' && Date.parse(valor) === esperado.getTime();
+  const mesmoInstante = (bruto: unknown, esperado: Date) => instanteMarcado(lerMomento(bruto))?.getTime() === esperado.getTime();
   const convidado = textoComparavel(entrada.emailConvidado).toLowerCase();
   const convidados = (evento.attendees ?? []).map((pessoa) => textoComparavel(pessoa?.email).toLowerCase());
   return (
-    mesmoInstante(evento.start?.dateTime, entrada.inicioEm) &&
-    mesmoInstante(evento.end?.dateTime, entrada.fimEm) &&
+    mesmoInstante(evento.start, entrada.inicioEm) &&
+    mesmoInstante(evento.end, entrada.fimEm) &&
     textoComparavel(evento.description) === textoComparavel(entrada.descricao) &&
     textoComparavel(evento.location) === textoComparavel(entrada.local) &&
     (!convidado || convidados.includes(convidado))

@@ -754,7 +754,13 @@ describe('ServicoGoogleCalendar', () => {
       });
     });
 
+    it('R4-779-15: o mesmo horário, com o fuso no campo separado, não é divergente', async () => {
+      const noFuso = (dateTime: string) => ({ dateTime, timeZone: 'America/Sao_Paulo' });
+      expect(await recuperar({ ...eventoIgual, start: noFuso('2026-07-22T12:00:00'), end: noFuso('2026-07-22T13:00:00') })).not.toHaveProperty('conteudoDivergente');
+    });
+
     it.each([
+      ['relógio igual em outro fuso', { start: { dateTime: '2026-07-22T15:00:00', timeZone: 'America/Sao_Paulo' }, end: { dateTime: '2026-07-22T16:00:00', timeZone: 'America/Sao_Paulo' } }],
       ['local diferente', { location: 'Outra sala sintetica' }],
       ['sem local', { location: undefined }],
       ['instruções diferentes', { description: 'Link antigo sintetico' }],
@@ -1334,7 +1340,14 @@ describe('ServicoGoogleCalendar', () => {
       ['início numérico', { start: { dateTime: 7 } }], ['início nulo por dentro', { start: { dateTime: null } }], ['dia que não existe', { start: { dateTime: '2031-02-30T10:00:00Z' }, end: { dateTime: '2031-03-05T10:00:00Z' } }],
       ['dia inteiro que não existe', { start: { date: '2031-02-30' }, end: { date: '2031-03-05' } }], ['dia inteiro com hora', { start: { date: '2031-01-01T10:00:00Z' }, end: dia2 }],
       ['hora e dia no mesmo campo', { start: { ...h10, ...dia1 } }], ['início com hora e fim de dia inteiro', { end: dia2 }], ['início de dia inteiro e fim com hora', { start: dia1 }], ['hora que não existe', { start: { dateTime: '2031-01-01T25:00:00Z' } }], ['dia sem zeros', { start: { date: '2031-1-1' }, end: dia2 }], ['só o mês', { start: { date: '2031-01' }, end: dia2 }],
-      ['fim antes do início', { start: h11, end: h10 }],
+      ['fim antes do início', { start: h11, end: h10 }], ['dia inteiro com o fim antes do início', { start: dia2, end: dia1 }],
+      ['24:00', { start: { dateTime: '2031-01-01T24:00:00Z' }, end: { dateTime: '2031-01-02T01:00:00Z' } }], ['minuto 60', { start: { dateTime: '2031-01-01T10:60:00Z' }, end: { dateTime: '2031-01-02T01:00:00Z' } }],
+      ['segundo 60', { start: { dateTime: '2031-01-01T10:00:60Z' }, end: { dateTime: '2031-01-02T01:00:00Z' } }],
+      ['deslocamento de 24 horas', { start: { dateTime: '2031-01-01T10:00:00+24:00' } }], ['deslocamento de 60 minutos', { start: { dateTime: '2031-01-01T10:00:00+03:60' } }],
+      ['fuso inexistente', { start: { dateTime: '2031-01-01T10:00:00', timeZone: 'Nao/Existe' } }], ['minuto 60 com fuso separado', { start: { dateTime: '2031-01-01T10:60:00', timeZone: 'Asia/Kolkata' } }], ['fuso vazio', { start: { dateTime: '2031-01-01T10:00:00', timeZone: '' } }],
+      ['fuso numérico', { start: { dateTime: '2031-01-01T10:00:00', timeZone: 3 } }], ['deslocamento no lugar do nome do fuso', { start: { dateTime: '2031-01-01T10:00:00', timeZone: '+03:00' } }],
+      ['fuso informado só no outro horário', { start: { dateTime: '2031-01-01T10:00:00' }, end: { dateTime: '2031-01-01T11:00:00', timeZone: 'America/Sao_Paulo' } }],
+      ['fim antes do início por causa dos fusos', { start: { dateTime: '2031-01-01T10:00:00', timeZone: 'America/Sao_Paulo' }, end: { dateTime: '2031-01-01T11:00:00', timeZone: 'Asia/Kolkata' } }],
       ['situação desconhecida', { status: 'outra' }], ['situação em outra caixa', { status: 'Cancelled' }], ['situação numérica', { status: 7 }]
     ])('evento com %s: é visto, e a lista é recusada', async (_nome, extra) => {
       const vistos: unknown[] = [];
@@ -1344,9 +1357,19 @@ describe('ServicoGoogleCalendar', () => {
 
     it.each<[string, Record<string, unknown>]>([
       ['hora marcada', {}], ['provisório', { status: 'tentative' }], ['sem duração', { end: h10 }], ['com fração de segundo', { start: { dateTime: '2031-01-01T10:00:00.000Z', timeZone: 'UTC' }, end: { dateTime: '2031-01-01T10:30:00.000Z' } }],
-      ['dia inteiro', { start: dia1, end: dia2 }], ['excluído sem horário', { status: 'cancelled', start: undefined, end: undefined }], ['excluído com horário', { status: 'cancelled' }]
+      ['dia inteiro', { start: dia1, end: dia2 }], ['dia inteiro com o fim no mesmo dia', { start: dia1, end: dia1 }], ['excluído sem horário', { status: 'cancelled', start: undefined, end: undefined }], ['excluído com horário', { status: 'cancelled' }]
     ])('evento %s: aceito', async (_nome, extra) => {
       await expect(listar([{ items: [{ ...bom, ...extra }], nextSyncToken: 's' }])).resolves.toMatchObject({ eventos: [{ id: 'bom' }], proximoSyncToken: 's' });
+    });
+
+    it.each<[string, Record<string, unknown>, string, string]>([
+      ['fuso no campo separado', { start: { dateTime: '2031-01-01T10:00:00', timeZone: 'Asia/Kolkata' }, end: { dateTime: '2031-01-01T11:00:00.500', timeZone: 'Asia/Kolkata' } }, '2031-01-01T04:30:00.000Z', '2031-01-01T05:30:00.500Z'],
+      ['um fuso em cada ponta', { start: { dateTime: '2031-01-01T10:00:00', timeZone: 'Asia/Kolkata' }, end: { dateTime: '2031-01-01T10:00:00', timeZone: 'America/Sao_Paulo' } }, '2031-01-01T04:30:00.000Z', '2031-01-01T13:00:00.000Z'],
+      ['deslocamento e fuso: vale o deslocamento', { start: { dateTime: '2031-01-01T10:00:00Z', timeZone: 'Asia/Kolkata' }, end: { dateTime: '2031-01-01T11:00:00Z', timeZone: 'Nao/Existe' } }, '2031-01-01T10:00:00.000Z', '2031-01-01T11:00:00.000Z'],
+      ['letras minúsculas', { start: { dateTime: '2031-01-01t10:00:00z' }, end: { dateTime: '2031-01-01T11:00:00Z' } }, '2031-01-01T10:00:00.000Z', '2031-01-01T11:00:00.000Z'],
+      ['último segundo do dia', { start: { dateTime: '2031-01-01T23:59:59Z' }, end: { dateTime: '2031-01-02T00:00:00Z' } }, '2031-01-01T23:59:59.000Z', '2031-01-02T00:00:00.000Z']
+    ])('R4-779-15: evento com %s é lido no instante certo', async (_nome, extra, inicio, fim) => {
+      await expect(listar([{ items: [{ ...bom, ...extra }], nextSyncToken: 's' }])).resolves.toMatchObject({ eventos: [{ inicioEm: new Date(inicio), fimEm: new Date(fim) }] });
     });
 
     it.each([[410, SyncTokenExpiradoError], [503, 'HTTP 503']])('HTTP %s com corpo que não é JSON é reconhecido pelo código', async (status, erro) => {
