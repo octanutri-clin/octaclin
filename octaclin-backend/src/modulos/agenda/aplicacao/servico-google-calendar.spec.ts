@@ -1284,13 +1284,13 @@ describe('ServicoGoogleCalendar', () => {
       if (chamada === 1) {
         expect(String(url)).not.toContain('pageToken');
         return new Response(
-          JSON.stringify({ items: [{ id: 'evento-pagina-1', status: 'confirmed' }], nextPageToken: 'pagina-2' }),
+          JSON.stringify({ items: [{ id: 'evento-pagina-1', status: 'confirmed', start: { date: '2026-08-01' }, end: { date: '2026-08-02' } }], nextPageToken: 'pagina-2' }),
           { status: 200 }
         );
       }
       expect(String(url)).toContain('pageToken=pagina-2');
       return new Response(
-        JSON.stringify({ items: [{ id: 'evento-pagina-2', status: 'confirmed' }], nextSyncToken: 'sync-final' }),
+        JSON.stringify({ items: [{ id: 'evento-pagina-2', status: 'confirmed', start: { date: '2026-08-01' }, end: { date: '2026-08-02' } }], nextSyncToken: 'sync-final' }),
         { status: 200 }
       );
     }) as unknown as typeof fetch;
@@ -1309,12 +1309,15 @@ describe('ServicoGoogleCalendar', () => {
         new Response(JSON.stringify(String(url).includes('/token') ? { access_token: 't' } : paginas.shift()), { status: 200 })) as unknown as typeof fetch;
       return new ServicoGoogleCalendar().listarEventosAlterados(credenciais, 'token', async (pagina) => { vistos.push(...pagina); });
     };
-    const bom = { id: 'bom', status: 'confirmed' };
+    const [h10, h11] = [{ dateTime: '2031-01-01T10:00:00-03:00' }, { dateTime: '2031-01-01T11:00:00-03:00' }];
+    const [dia1, dia2] = [{ date: '2031-01-01' }, { date: '2031-01-02' }];
+    const bom = { id: 'bom', status: 'confirmed', start: h10, end: h11 };
 
     it.each<[string, unknown]>([
       ['nula', null], ['sem a lista de itens', { nextSyncToken: 's' }], ['com itens que não são lista', { items: {}, nextSyncToken: 's' }],
       ['com token de página vazio', { items: [], nextPageToken: '' }], ['com token de página numérico', { items: [], nextPageToken: 7 }],
-      ['com token de sincronização vazio', { items: [], nextSyncToken: '' }], ['com token de sincronização numérico', { items: [], nextSyncToken: 7 }]
+      ['com token de sincronização vazio', { items: [], nextSyncToken: '' }], ['com token de sincronização numérico', { items: [], nextSyncToken: 7 }],
+      ['com os dois tokens', { items: [], nextPageToken: 'p3', nextSyncToken: 's' }], ['sem nenhum dos dois tokens', { items: [] }]
     ])('página %s: recusada', async (_nome, pagina) => {
       await expect(listar([{ items: [bom], nextPageToken: 'p2' }, pagina])).rejects.toThrow('Listagem');
     });
@@ -1325,9 +1328,35 @@ describe('ServicoGoogleCalendar', () => {
       expect(vistos).toEqual([expect.objectContaining({ id: 'bom' })]);
     });
 
+    it.each<[string, Record<string, unknown>]>([
+      ['início ausente', { start: undefined }], ['início nulo', { start: null }], ['início em texto', { start: '2031-01-01' }], ['início em lista', { start: [h10] }],
+      ['início vazio', { start: {} }], ['fim ausente', { end: undefined }], ['fim vazio', { end: {} }], ['início sem fuso', { start: { dateTime: '2031-01-01T10:00:00' } }],
+      ['início numérico', { start: { dateTime: 7 } }], ['início nulo por dentro', { start: { dateTime: null } }], ['dia que não existe', { start: { dateTime: '2031-02-30T10:00:00Z' }, end: { dateTime: '2031-03-05T10:00:00Z' } }],
+      ['dia inteiro que não existe', { start: { date: '2031-02-30' }, end: { date: '2031-03-05' } }], ['dia inteiro com hora', { start: { date: '2031-01-01T10:00:00Z' }, end: dia2 }],
+      ['hora e dia no mesmo campo', { start: { ...h10, ...dia1 } }], ['início com hora e fim de dia inteiro', { end: dia2 }], ['início de dia inteiro e fim com hora', { start: dia1 }], ['hora que não existe', { start: { dateTime: '2031-01-01T25:00:00Z' } }], ['dia sem zeros', { start: { date: '2031-1-1' }, end: dia2 }], ['só o mês', { start: { date: '2031-01' }, end: dia2 }],
+      ['fim antes do início', { start: h11, end: h10 }],
+      ['situação desconhecida', { status: 'outra' }], ['situação em outra caixa', { status: 'Cancelled' }], ['situação numérica', { status: 7 }]
+    ])('evento com %s: é visto, e a lista é recusada', async (_nome, extra) => {
+      const vistos: unknown[] = [];
+      await expect(listar([{ items: [{ ...bom, ...extra }], nextSyncToken: 's' }], vistos)).rejects.toThrow('Listagem');
+      expect(vistos).toEqual([expect.objectContaining({ id: 'bom' })]);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['hora marcada', {}], ['provisório', { status: 'tentative' }], ['sem duração', { end: h10 }], ['com fração de segundo', { start: { dateTime: '2031-01-01T10:00:00.000Z', timeZone: 'UTC' }, end: { dateTime: '2031-01-01T10:30:00.000Z' } }],
+      ['dia inteiro', { start: dia1, end: dia2 }], ['excluído sem horário', { status: 'cancelled', start: undefined, end: undefined }], ['excluído com horário', { status: 'cancelled' }]
+    ])('evento %s: aceito', async (_nome, extra) => {
+      await expect(listar([{ items: [{ ...bom, ...extra }], nextSyncToken: 's' }])).resolves.toMatchObject({ eventos: [{ id: 'bom' }], proximoSyncToken: 's' });
+    });
+
+    it.each([[410, SyncTokenExpiradoError], [503, 'HTTP 503']])('HTTP %s com corpo que não é JSON é reconhecido pelo código', async (status, erro) => {
+      global.fetch = jest.fn(async (url: string) => String(url).includes('/token') ? new Response(JSON.stringify({ access_token: 't' })) : new Response('<html>', { status })) as unknown as typeof fetch;
+      await expect(new ServicoGoogleCalendar().listarEventosAlterados(credenciais, 'token')).rejects.toThrow(erro as string);
+    });
+
     it('campo de tipo inesperado que não decide nada vira ausente; evento de dia inteiro continua aceito', async () => {
       const { eventos } = await listar([{
-        items: [{ ...bom, htmlLink: 7, extendedProperties: { private: { octaclinConsultaId: 7 } }, start: { date: '2031-01-01' }, end: { date: '2031-01-02' } }],
+        items: [{ ...bom, htmlLink: 7, extendedProperties: { private: { octaclinConsultaId: 7 } }, start: dia1, end: dia2 }],
         nextSyncToken: 's'
       }]);
       expect(eventos).toEqual([{ id: 'bom', status: 'confirmed', octaclinConsultaId: undefined, inicioEm: undefined, fimEm: undefined }]);

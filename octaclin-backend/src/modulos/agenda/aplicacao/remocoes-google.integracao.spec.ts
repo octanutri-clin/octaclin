@@ -36,7 +36,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
   const contas = new Set<string>();
   /** Id real do calendário `primary` de cada token. Dois tokens podem ser da mesma conta. */
   const calendarios = new Map<string, string | undefined>();
-  let chamadas: Array<{ metodo: string; url: string; versao?: string }>, tokenRecusado: boolean, aoExcluir: (() => Promise<void>) | undefined, aoCriar: (() => Promise<void>) | undefined, aoListar: (() => Promise<void>) | undefined, aoAtualizar: (() => Promise<Response | void>) | undefined, itensListados: unknown[], segundaPagina: (() => Response | Promise<Response>) | undefined;
+  let chamadas: Array<{ metodo: string; url: string; versao?: string }>, tokenRecusado: boolean, aoExcluir: (() => Promise<void>) | undefined, aoCriar: (() => Promise<void>) | undefined, aoListar: (() => Promise<void>) | undefined, aoAtualizar: (() => Promise<Response | void>) | undefined, itensListados: unknown[], segundaPagina: (() => Response | Promise<Response>) | undefined, tokenIntermediario: string | undefined;
   const exclusoes = () => chamadas.filter(({ metodo }) => metodo === 'DELETE').map(({ url }) => url);
 
   beforeAll(async () => {
@@ -133,7 +133,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
     aoListar = undefined;
     aoAtualizar = undefined;
     itensListados = [];
-    segundaPagina = undefined;
+    segundaPagina = tokenIntermediario = undefined;
     global.fetch = jest.fn(async (entrada: unknown, opcoes?: { method?: string; body?: unknown; headers?: Record<string, string> }) => {
       const url = String(entrada), metodo = opcoes?.method ?? 'GET';
       if (url.includes('oauth2') || url.includes('/token')) return tokenRecusado ? resposta(400, { error: 'invalid_grant', error_description: 'Conta de Ana' }) : resposta(200, { access_token: String(new URLSearchParams(String(opcoes?.body)).get('refresh_token')) });
@@ -153,7 +153,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
         if (url.includes('pageToken=')) return segundaPagina!();
         const lidos = itensListados;
         await aoListar?.();
-        return resposta(200, { items: lidos, ...(segundaPagina ? { nextPageToken: 'pagina-2' } : {}) });
+        return resposta(200, { items: lidos, ...(segundaPagina ? { nextPageToken: 'pagina-2', nextSyncToken: tokenIntermediario } : { nextSyncToken: 'token-da-lista' }) });
       }
       const guardado = eventos.get(id), evento = guardado?.calendario && guardado.calendario !== calendario ? undefined : guardado;
       if (metodo === 'DELETE') {
@@ -921,7 +921,8 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
 
       describe('R4-779-11: evento restaurado em uma agenda que já tinha saído da lista', () => {
         const nova = (id: string) => daAgenda(id, 'nova@exemplo.test');
-        const ativo = (id: string) => ({ id: idFixo(id), status: 'confirmed', extendedProperties: { private: { octaclinConsultaId: id } } });
+        const horario = { start: { dateTime: '2031-01-01T10:00:00Z' }, end: { dateTime: '2031-01-01T11:00:00Z' } };
+        const ativo = (id: string) => ({ id: idFixo(id), status: 'confirmed', ...horario, extendedProperties: { private: { octaclinConsultaId: id } } });
         /** Enviado para duas contas; a nova confirmou a exclusão e depois o evento foi restaurado nela. */
         const restaurada = async (extra?: string) => {
           const id = await criada();
@@ -1186,7 +1187,9 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
             const token = async () => (await um('select ultimo_sync_token t from profissionais_google_conexao')).t;
             const sincronizarComFalha = async (itens: unknown[], falha: () => Response) => {
               segundaPagina = falha;
+              const anterior = await token();
               await expect(sincronizar(itens)).rejects.toThrow();
+              expect(await token()).toBe(anterior);
               segundaPagina = undefined;
             };
 
@@ -1198,7 +1201,6 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
               aoListar = () => sincronizarComFalha([ativo(id)], falha);
               await agenda().sincronizacao.reconciliar(a.tenantId, a.profissionalId);
               expect(await destinos(id)).toEqual([daAgenda(id)]);
-              expect(await token()).toBe('token-anterior');
               await passar(48);
               itensListados = [];
               await expect(processador.processar()).resolves.toMatchObject({ apagados: 1 });
@@ -1246,7 +1248,11 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
 
             it.each<[string, unknown]>([
               ['sem id', { status: 'cancelled' }], ['de id vazio', { id: '', status: 'cancelled' }], ['de id numérico', { id: 7, status: 'cancelled' }], ['nulo', null],
-              ['sem situação', { id: 'evento-qualquer' }], ['de horário inválido', { id: 'evento-qualquer', status: 'confirmed', start: { dateTime: 'ontem' } }]
+              ['sem situação', { id: 'evento-qualquer', ...horario }],
+              ['de situação desconhecida', { id: 'evento-qualquer', status: 'outra', start: { date: '2031-01-01' }, end: { date: '2031-01-02' } }],
+              ['com início em texto', { id: 'evento-qualquer', status: 'confirmed', ...horario, start: '2031-01-01T10:00:00Z' }],
+              ['sem horário', { id: 'evento-qualquer', status: 'confirmed' }],
+              ['de horário inválido', { id: 'evento-qualquer', status: 'confirmed', ...horario, start: { dateTime: 'ontem' } }]
             ])('R4-779-13: item %s numa página: nada da lista é aplicado, e ela é pedida de novo', async (_nome, quebrado) => {
               const id = await criada();
               await owner.query('delete from profissionais_google_conexao');
@@ -1272,6 +1278,29 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
                 await expect(sincronizar([{ ...ativo(id), ...extra }])).rejects.toThrow('Listagem');
                 expect(await destinos(id)).toEqual([daAgenda(id)]);
               }
+            });
+
+            it('R4-779-14: token de sincronização numa página intermediária: a lista é recusada e a posição não muda', async () => {
+              const id = await criada();
+              await owner.query(`update profissionais_google_conexao set ultimo_sync_token='token-anterior'`);
+              await owner.query(`update agenda_consultas set google_destinos='{}'`);
+              tokenIntermediario = 'token-do-meio';
+              segundaPagina = () => resposta(200, { items: [], nextSyncToken: 'token-novo' });
+              await expect(sincronizar([ativo(id)])).rejects.toThrow('Listagem');
+              expect(await token()).toBe('token-anterior');
+              expect(await destinos(id)).toEqual([daAgenda(id)]);
+            });
+
+            it('evento de dia inteiro continua liberando o horário, e o de hora marcada continua ocupando', async () => {
+              await criada();
+              const bloqueios = async () => (await um('select count(*)::int n from agenda_bloqueios_externos')).n;
+              await owner.query('delete from agenda_bloqueios_externos');
+              // Já sincronizado antes: a primeira lista só importa os próximos meses.
+              await owner.query(`update profissionais_google_conexao set ultimo_sync_token='token-anterior'`);
+              await sincronizar([{ id: 'evento-qualquer', status: 'tentative', ...horario }]);
+              expect(await bloqueios()).toBe(1);
+              await sincronizar([{ id: 'evento-qualquer', status: 'confirmed', start: { date: '2031-01-01' }, end: { date: '2031-01-02' } }]);
+              expect(await bloqueios()).toBe(0);
             });
 
             it('um item quebrado na mesma página não esconde o evento ativo', async () => {
