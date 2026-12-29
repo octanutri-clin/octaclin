@@ -643,8 +643,8 @@ por HEAD. Sem confirmacao, o registro nao muda e a rodada seguinte tenta de
 novo. Anexo clinico de ficha cujo ultimo registro do prontuario tem menos de 20
 anos nao e apagado e aparece no log como `na guarda de 20 anos`: leve o numero
 ao proprietario. `copias sem dono` conta as copias antigas em `confirmados/` que
-nenhum registro conhecia (R4-781-07): elas viram eventos `midia.copia.conferir`,
-que so andam com a rotina ligada (R4-781-05). Copia sem confirmacao ha mais de 26
+nenhum registro conhecia (R4-781-07): elas viram eventos `midia.copia.ficha_eliminada`,
+que so andam com a rotina ligada e que uma versao anterior nao consome (R4-781-05). Copia sem confirmacao ha mais de 26
 horas aparece no alerta "Copias de anexos sem confirmacao de exclusao". A
 migration `1720000001099-ConferenciaAnexosFicha` vai antes do deploy: a rotina e
 os alertas de Operacoes leem a coluna nova. A credencial S3 precisa poder listar arquivos. O alerta

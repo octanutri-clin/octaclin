@@ -10,7 +10,7 @@ import { ConferenciaAnexosFicha1720000001099 } from '../../../infraestrutura/ban
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { contarAnexosAtrasados, ProcessadorAnexosFichaEliminada } from './processador-anexos-ficha-eliminada';
-import { EVENTO_CONFERIR_COPIA, ProcessadorCopiasAnexo, semOrigemFichaEliminada } from './processador-copias-anexo';
+import { EVENTO_CONFERIR_COPIA, EVENTO_COPIA_FICHA_ELIMINADA, ProcessadorCopiasAnexo, TIPOS_COPIA_ANEXO } from './processador-copias-anexo';
 
 const suite = process.env.RLS_TESTCONTAINERS === 'true' ? describe : describe.skip;
 
@@ -191,7 +191,10 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
       let relogio = 0;
       jest.spyOn(performance, 'now').mockImplementation(() => relogio);
       apagar.mockImplementation(async () => { relogio += 50 * 60_000; });
-      await expect(novo().apagar(agora)).resolves.toMatchObject({ apagados: 5, falhas: 0, completa: false });
+      // Para no primeiro arquivo, já com a prova dele gravada, e não abre outra clínica.
+      await expect(novo().apagar(agora)).resolves.toMatchObject({ apagados: 1, falhas: 0, completa: false });
+      expect(apagar).toHaveBeenCalledTimes(1);
+      expect((await um(`select count(*)::int n from arquivos_midia where status = 'excluido'`)).n).toBe(1);
     });
 
     it('a rodada termina antes da próxima: com o tempo esgotado, o resto fica para depois, e a ordem muda', async () => {
@@ -204,10 +207,67 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
         const r = await novo().apagar(agora);
         expect(r).toMatchObject({ apagados: 0, completa: false });
         expect(r.clinicas).toBeLessThan(8);
+        // Cinco falhas numa clínica e quatro na outra: 54 minutos seria a chamada seguinte.
         expect(daVez.size).toBe(2);
+        expect(apagar.mock.calls.length).toBe(9);
+        apagar.mockClear();
         daVez.forEach((tenant) => visitadas.add(tenant));
       }
       expect([...visitadas].sort()).toEqual([...extras].sort());
+    });
+  });
+
+  describe('R4-781-04: o tempo da rodada vale também dentro de uma clínica', () => {
+    let relogio = 0;
+    const minutos = (n: number) => { relogio += n * 60_000; };
+    beforeEach(() => { relogio = 0; jest.spyOn(performance, 'now').mockImplementation(() => relogio); jest.spyOn(Logger.prototype, 'error').mockImplementation(); });
+
+    it('na última clínica, com arquivos demorados: para aos 50 minutos e fica incompleta', async () => {
+      const p = await ficha();
+      for (let i = 0; i < 120; i += 1) await anexo(p);
+      apagar.mockImplementation(async () => minutos(0.45));
+      const r = await novo().apagar(agora);
+      expect(r).toMatchObject({ falhas: 0, completa: false });
+      // 50 / 0,45, com o arquivo que atravessou o limite.
+      expect(r.apagados).toBe(112);
+      expect(listar).not.toHaveBeenCalled();
+    });
+
+    it('cortada dentro da última clínica da ordem, sem nenhuma falha: ainda assim incompleta', async () => {
+      const p = await ficha();
+      apagar.mockImplementation(async () => minutos(50));
+      let foiAUltima = false;
+      // A ordem é sorteada: repete até a clínica com arquivos sair por último.
+      for (let i = 0; i < 60 && !foiAUltima; i += 1) {
+        relogio = 0;
+        await owner.query('delete from arquivos_midia');
+        await anexo(p); await anexo(p);
+        const r = await novo().apagar(agora);
+        expect(r).toMatchObject({ apagados: 1, falhas: 0, completa: false });
+        foiAUltima = r.clinicas === 2;
+      }
+      expect(foiAUltima).toBe(true);
+    });
+
+    it('na conferência das cópias: não passa para outro bucket nem para outra ficha, e a ficha pela metade não é marcada', async () => {
+      const fichas = [await ficha(), await ficha()];
+      await anexo(await ficha('ACTIVE'), { bucket: 'bucket-antigo' });
+      listar.mockImplementation(async (bucket, prefixo) => { minutos(50); return [{ chave: `${prefixo}documento/${bucket}`, modificadoEm: horas(-25) }]; });
+      await expect(novo().apagar(agora)).resolves.toMatchObject({ copias: 1, falhas: 0, completa: false });
+      expect(listar).toHaveBeenCalledTimes(1);
+      for (const id of fichas) expect(await conferidaEm(id)).toBeNull();
+    });
+
+    it('a chamada em curso só tem o tempo que resta', async () => {
+      const limite = jest.spyOn(AbortSignal, 'timeout');
+      const p = await ficha();
+      await anexo(p); await anexo(p);
+      apagar.mockImplementationOnce(async () => minutos(49.9));
+      await novo().apagar(agora);
+      const daChamada = apagar.mock.calls.map(([, , sinal]) => limite.mock.calls[limite.mock.results.findIndex(({ value }) => value === sinal)][0]);
+      expect(daChamada).toEqual([30_000, 6_000]);
+      const daLista = limite.mock.calls[limite.mock.results.findIndex(({ value }) => value === listar.mock.calls[0][2])][0];
+      expect(daLista).toBe(6_000);
     });
   });
 
@@ -411,8 +471,8 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
   describe('R4-781-07: cópia antiga em confirmados/ que nenhuma tabela conhece', () => {
     const copia = (pacienteId: string, tenant = a) => `confirmados/${tenant}/${pacienteId}/documento/${randomUUID()}/${randomUUID()}`;
     const velho = horas(-25);
-    const tentativas = () => owner.query<Array<{ tenant: string; status: string; payload: { chaveObjeto: string; bucket: string } }>>(
-      `select tenant_id as tenant, status, payload from outbox_eventos where tipo = $1 order by criado_em`, [EVENTO_CONFERIR_COPIA]);
+    const tentativas = () => owner.query<Array<{ tenant: string; status: string; tipo: string; payload: { chaveObjeto: string; bucket: string } }>>(
+      `select tenant_id as tenant, status, tipo, payload from outbox_eventos where tipo = any($1) order by criado_em`, [TIPOS_COPIA_ANEXO]);
 
     it('entrega a cópia sem dono ao processador de cópias, uma vez, e preserva a publicada e a já registrada', async () => {
       const p = await ficha();
@@ -464,20 +524,99 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
       await expect(novo().apagar(agora)).resolves.toMatchObject({ copias: 2, completa: true });
       expect(listar.mock.calls.map(([bucket, prefixo]) => [bucket, prefixo]).sort()).toEqual(['bucket-antigo', 'bucket-so-na-outbox', 'bucket-teste'].map((bucket) => [bucket, `confirmados/${a}/${p}/`]));
       expect((await tentativas()).filter(({ status }) => status === 'pendente').map(({ payload }) => payload)).toEqual(expect.arrayContaining([
-        { bucket: 'bucket-teste', chaveObjeto: orfa, origem: 'ficha_eliminada' }, { bucket: 'bucket-antigo', chaveObjeto: antiga, origem: 'ficha_eliminada' }]));
+        { bucket: 'bucket-teste', chaveObjeto: orfa }, { bucket: 'bucket-antigo', chaveObjeto: antiga }]));
       expect(await conferidaEm(p)).toEqual(agora);
       listar.mockClear();
       await novo().apagar(horas(1));
       expect(listar).not.toHaveBeenCalled();
     });
 
-    it('um bucket que não responde deixa a ficha por conferir', async () => {
+    it('um bucket que não responde deixa a ficha por conferir, sem perder o que os outros mostraram', async () => {
       jest.spyOn(Logger.prototype, 'error').mockImplementation();
-      const p = await ficha();
+      const p = await ficha(), noBucketDeHoje = copia(p), noAntigo = copia(p);
       await anexo(await ficha('ACTIVE'), { bucket: 'bucket-antigo' });
-      listar.mockImplementation(async (bucket) => { if (bucket === 'bucket-antigo') throw new Error('fora'); return []; });
-      await expect(novo().apagar(agora)).resolves.toMatchObject({ falhas: 1, completa: false });
+      listar.mockImplementation(async (bucket) => {
+        if (bucket === 'bucket-antigo') throw new Error('fora');
+        return [{ chave: noBucketDeHoje, modificadoEm: velho }];
+      });
+      await expect(novo().apagar(agora)).resolves.toMatchObject({ copias: 1, falhas: 1, completa: false });
+      expect((await tentativas()).map(({ payload }) => payload)).toEqual([{ bucket: 'bucket-teste', chaveObjeto: noBucketDeHoje }]);
       expect(await conferidaEm(p)).toBeNull();
+      // Continua fora: nada se repete. Quando volta, a ficha termina.
+      await expect(novo().apagar(horas(1))).resolves.toMatchObject({ copias: 0, falhas: 1 });
+      listar.mockImplementation(async (bucket) => [{ chave: bucket === 'bucket-antigo' ? noAntigo : noBucketDeHoje, modificadoEm: velho }]);
+      await expect(novo().apagar(horas(2))).resolves.toMatchObject({ copias: 1, falhas: 0, completa: true });
+      expect((await tentativas()).map(({ payload }) => payload.chaveObjeto).sort()).toEqual([noBucketDeHoje, noAntigo].sort());
+      expect(await conferidaEm(p)).toEqual(horas(2));
+    });
+
+    it('um bucket sempre fora do ar não tira a vez das outras fichas nos buckets que respondem', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const fichas = [];
+      for (let i = 0; i < 8; i += 1) fichas.push(await ficha());
+      await anexo(await ficha('ACTIVE'), { bucket: 'bucket-antigo' });
+      listar.mockImplementation(async (bucket, prefixo) => { if (bucket === 'bucket-antigo') throw new Error('fora'); return [{ chave: `${prefixo}documento/x`, modificadoEm: velho }]; });
+      await expect(novo().apagar(agora)).resolves.toMatchObject({ copias: 8, falhas: 5, completa: false });
+      expect(listar.mock.calls.filter(([bucket]) => bucket === 'bucket-antigo')).toHaveLength(5);
+      for (const id of fichas) expect(await conferidaEm(id)).toBeNull();
+    });
+
+    it('um bucket que recusa as exclusões não segura os arquivos e as cópias dos outros', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation();
+      const p = await ficha(), orfa = copia(p);
+      for (let i = 0; i < 60; i += 1) await anexo(p, { bucket: 'bucket-antigo' });
+      const bons = [await anexo(p), await anexo(p), await anexo(p)];
+      apagar.mockImplementation(async (bucket) => { if (bucket === 'bucket-antigo') throw new Error('AccessDenied'); });
+      listar.mockResolvedValue([{ chave: orfa, modificadoEm: velho }]);
+      await expect(novo().apagar(agora)).resolves.toMatchObject({ apagados: 3, falhas: 5, copias: 1, completa: false });
+      for (const { id } of bons) expect(await linha(id)).toEqual(limpa);
+      // Quem já desistiu do bucket não o lista, e por isso a ficha fica por conferir.
+      expect(listar.mock.calls.map(([bucket]) => bucket)).toEqual(['bucket-teste']);
+      expect(await conferidaEm(p)).toBeNull();
+    });
+
+    it('R4-781-10: dois processos na mesma ficha registram cada cópia uma vez', async () => {
+      const p = await ficha(), orfa = copia(p);
+      // Os dois listam antes de qualquer um gravar.
+      let juntos!: () => void, chegaram = 0;
+      const ambos = new Promise<void>((resolver) => { juntos = resolver; });
+      listar.mockImplementation(async () => { if ((chegaram += 1) === 2) juntos(); await ambos; return [{ chave: orfa, modificadoEm: velho }]; });
+      // Segura a ficha até os dois chegarem à gravação.
+      const trava = owner.createQueryRunner();
+      await trava.connect(); await trava.startTransaction();
+      await trava.query('select 1 from pacientes where id = $1 for update', [p]);
+      const rodadas = [novo().apagar(agora), novo().apagar(agora)];
+      try {
+        for (let i = 0; i < 200; i += 1) {
+          const { n } = await um(`select count(*)::int n from pg_stat_activity where usename = 'anexos_eliminados_runtime' and wait_event_type = 'Lock'`);
+          if (n === 2) break;
+          await new Promise((resolver) => { setTimeout(resolver, 25); });
+        }
+      } finally { await trava.commitTransaction(); await trava.release(); }
+      const resultados = await Promise.all(rodadas);
+      expect(resultados.map(({ copias }) => copias).sort()).toEqual([0, 1]);
+      for (const r of resultados) expect(r).toMatchObject({ falhas: 0, completa: true });
+      expect(await tentativas()).toHaveLength(1);
+      expect(await conferidaEm(p)).toEqual(agora);
+    });
+
+    it('R4-781-10: ficha que deixou de estar eliminada, ou que outro processo já conferiu, não recebe tentativa', async () => {
+      for (const mudanca of [`status_ciclo_vida = 'ACTIVE', deleted_at = null`, 'anexos_conferidos_em = now()']) {
+        const p = await ficha();
+        listar.mockImplementation(async () => { await owner.query(`update pacientes set ${mudanca} where id = $1`, [p]); return [{ chave: copia(p), modificadoEm: velho }]; });
+        await expect(novo().apagar(agora)).resolves.toMatchObject({ copias: 0, falhas: 0 });
+      }
+      expect(await tentativas()).toEqual([]);
+    });
+
+    it('R4-781-05: a cópia achada tem tipo próprio, que uma versão anterior não consome', async () => {
+      const p = await ficha(), achada = copia(p);
+      listar.mockResolvedValue([{ chave: achada, modificadoEm: velho }]);
+      await novo().apagar(agora);
+      expect((await tentativas()).map(({ tipo }) => tipo)).toEqual(['midia.copia.ficha_eliminada']);
+      expect(EVENTO_COPIA_FICHA_ELIMINADA).toBe('midia.copia.ficha_eliminada');
+      // O filtro que a versão anterior usa: só o tipo que ela conhece.
+      expect(await owner.getRepository(OutboxEventoOrm).count({ where: { tenantId: a, tipo: EVENTO_CONFERIR_COPIA } })).toBe(0);
     });
 
     it('R4-781-05: com a rotina desligada, a cópia que ela achou espera; a tentativa de confirmação segue como sempre', async () => {
@@ -504,9 +643,6 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
           await owner.query(`update outbox_eventos set status=$1, reivindicado_em=$2 where payload ->> 'chaveObjeto' = $3`, [estado, reivindicado, achada]);
           expect(await conferir()).toEqual([]);
         }
-        // A fila geral não conta a cópia que só está esperando a rotina; as outras contam.
-        const paradas = () => owner.getRepository(OutboxEventoOrm).count({ where: { tenantId: a, payload: semOrigemFichaEliminada() } });
-        expect(await paradas()).toBe(1);
         process.env.OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA = 'true';
         expect(await conferir()).toEqual([achada]);
         expect(await status()).toBe('processado');
@@ -557,7 +693,7 @@ suite('CV-04 D10: apagar do storage os anexos da ficha eliminada (PostgreSQL des
       const orfa = copia(p, suspensa);
       listar.mockResolvedValue([{ chave: orfa, modificadoEm: velho }]);
       await expect(novo().apagar(agora)).resolves.toMatchObject({ copias: 1, completa: true });
-      expect(await tentativas()).toEqual([{ tenant: suspensa, status: 'pendente', payload: { bucket: 'bucket-teste', chaveObjeto: orfa, origem: 'ficha_eliminada' } }]);
+      expect(await tentativas()).toEqual([{ tenant: suspensa, status: 'pendente', tipo: EVENTO_COPIA_FICHA_ELIMINADA, payload: { bucket: 'bucket-teste', chaveObjeto: orfa } }]);
     });
   });
 });

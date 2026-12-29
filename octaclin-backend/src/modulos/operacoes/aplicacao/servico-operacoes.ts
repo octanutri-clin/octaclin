@@ -35,7 +35,7 @@ import {
   resumoGoogleDaConsulta
 } from '../../agenda/aplicacao/escrita-google';
 import { contarAnexosAtrasados } from '../../mobile/aplicacao/processador-anexos-ficha-eliminada';
-import { ATRASO_COPIA_MS, EVENTO_CONFERIR_COPIA, exclusaoAnexosHabilitada, semOrigemFichaEliminada } from '../../mobile/aplicacao/processador-copias-anexo';
+import { ATRASO_COPIA_MS, EVENTO_COPIA_FICHA_ELIMINADA, exclusaoAnexosHabilitada, TIPOS_COPIA_ANEXO } from '../../mobile/aplicacao/processador-copias-anexo';
 import { ServicoConexaoGoogleCalendar } from '../../agenda/aplicacao/servico-conexao-google-calendar';
 import {
   CredenciaisGoogleCalendar,
@@ -462,7 +462,7 @@ export class ServicoOperacoes {
       if (!evento) throw new NotFoundException('Evento de outbox falho nao encontrado.');
 
       // R4-742-09: na conferência de cópia, `pendente` autoriza publicar a chave. O reprocesso só antecipa a conferência.
-      if (evento.tipo === EVENTO_CONFERIR_COPIA) Object.assign(evento, { status: 'processando', reivindicadoEm: null });
+      if (TIPOS_COPIA_ANEXO.includes(evento.tipo)) Object.assign(evento, { status: 'processando', reivindicadoEm: null });
       else evento.status = 'pendente';
       evento.erro = undefined;
       evento.processadoEm = undefined;
@@ -518,10 +518,10 @@ export class ServicoOperacoes {
       const outbox = gerenciador.getRepository(OutboxEventoOrm);
       const [pendentesAtrasados, processandoAtrasados, copiasAtrasadas, falhasComunicacao, anexosAtrasados] = await Promise.all([
         // A cópia achada pela rotina da ficha eliminada espera enquanto ela está desligada: não é fila parada (R4-781-05).
-        outbox.count({ where: { tenantId, status: 'pendente', payload: semOrigemFichaEliminada(), criadoEm: LessThanOrEqual(corteOutbox) } }),
+        outbox.count({ where: { tenantId, status: 'pendente', tipo: Not(EVENTO_COPIA_FICHA_ELIMINADA), criadoEm: LessThanOrEqual(corteOutbox) } }),
         // A conferência de cópia espera 24 h em `processando` de propósito, então tem o próprio limite (R4-781-09).
-        outbox.count({ where: { tenantId, status: 'processando', tipo: Not(EVENTO_CONFERIR_COPIA), criadoEm: LessThanOrEqual(corteOutbox) } }),
-        outbox.count({ where: { tenantId, status: In(['pendente', 'processando']), tipo: EVENTO_CONFERIR_COPIA, criadoEm: LessThanOrEqual(new Date(geradoEm.getTime() - ATRASO_COPIA_MS)) } }),
+        outbox.count({ where: { tenantId, status: 'processando', tipo: Not(In(TIPOS_COPIA_ANEXO)), criadoEm: LessThanOrEqual(corteOutbox) } }),
+        outbox.count({ where: { tenantId, status: In(['pendente', 'processando']), tipo: In(TIPOS_COPIA_ANEXO), criadoEm: LessThanOrEqual(new Date(geradoEm.getTime() - ATRASO_COPIA_MS)) } }),
         this.carregarFalhasComunicacao(gerenciador, tenantId, {}),
         contarAnexosAtrasados(gerenciador, tenantId, geradoEm)
       ]);

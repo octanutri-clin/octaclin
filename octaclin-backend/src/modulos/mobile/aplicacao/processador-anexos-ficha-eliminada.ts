@@ -5,7 +5,7 @@ import { ServicoArmazenamentoObjetos } from '../../../infraestrutura/armazenamen
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { obterDataUltimoRegistroProntuario, PRAZO_RETENCAO_PRONTUARIO_MS } from '../../pacientes/aplicacao/ultimo-registro-prontuario';
 import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
-import { EVENTO_CONFERIR_COPIA, exclusaoAnexosHabilitada, HORIZONTE_ESCRITA_TARDIA_MS, ORIGEM_FICHA_ELIMINADA } from './processador-copias-anexo';
+import { EVENTO_COPIA_FICHA_ELIMINADA, exclusaoAnexosHabilitada, HORIZONTE_ESCRITA_TARDIA_MS, TIPOS_COPIA_ANEXO } from './processador-copias-anexo';
 
 const HORA_MS = 60 * 60_000;
 /** Bem acima da validade da URL de envio (5 min): quem já a tinha quando a ficha foi eliminada ainda pode enviar. */
@@ -14,9 +14,9 @@ const ATRASO_ALERTA_MS = 24 * HORA_MS;
 const LIMITE_CHAMADA_MS = 30_000;
 /** Cada passo no banco de uma clínica. Depois disso a conexão é descartada e a rodada segue (R4-781-04). */
 const LIMITE_BANCO_MS = 60_000;
-/** Falhas seguidas que encerram a clínica nesta rodada: o problema não é de um arquivo (R4-781-04). */
+/** Falhas seguidas que encerram o bucket naquela clínica, nesta rodada: o problema não é de um arquivo (R4-781-04 e 07). */
 const MAXIMO_FALHAS_SEGUIDAS = 5;
-/** Com o storage fora do ar, a rodada não passa por cima da próxima, que começa em uma hora (R4-781-04). */
+/** Vale para tudo que a rodada começa, até cada chamada: ela não passa por cima da próxima, em uma hora (R4-781-04). */
 const LIMITE_RODADA_MS = 50 * 60_000;
 const LOTE = 50;
 
@@ -70,6 +70,31 @@ export interface ResultadoAnexosFichaEliminada {
   completa: boolean;
 }
 
+/** O tempo e os contadores de uma rodada. */
+class Rodada {
+  readonly total: ResultadoAnexosFichaEliminada = { clinicas: 0, apagados: 0, falhas: 0, retidos: 0, copias: 0, completa: false };
+  private readonly fim = performance.now() + LIMITE_RODADA_MS;
+
+  constructor(readonly agora: Date) {}
+
+  get esgotada(): boolean { return performance.now() >= this.fim; }
+
+  /** O que a operação pode durar: o próprio limite ou o que resta da rodada. */
+  sinal(limiteMs: number): AbortSignal {
+    return AbortSignal.timeout(Math.max(0, Math.ceil(Math.min(limiteMs, this.fim - performance.now()))));
+  }
+}
+
+/** Falhas seguidas de cada bucket numa clínica. Um bucket fora do ar não segura o que está nos outros (R4-781-07). */
+class FalhasPorBucket {
+  private readonly seguidas = new Map<string, number>();
+
+  falhou(bucket: string): void { this.seguidas.set(bucket, (this.seguidas.get(bucket) ?? 0) + 1); }
+  respondeu(bucket: string): void { this.seguidas.delete(bucket); }
+  desistiu(bucket: string): boolean { return (this.seguidas.get(bucket) ?? 0) >= MAXIMO_FALHAS_SEGUIDAS; }
+  get desistidos(): string[] { return [...this.seguidas.keys()].filter((bucket) => this.desistiu(bucket)); }
+}
+
 /**
  * CV-04 D10 (decisão do proprietário): os anexos da ficha eliminada saem do storage depois do DELETED.
  *
@@ -95,22 +120,24 @@ export class ProcessadorAnexosFichaEliminada {
   }
 
   async apagar(agora: Date): Promise<ResultadoAnexosFichaEliminada> {
-    const r: ResultadoAnexosFichaEliminada = { clinicas: 0, apagados: 0, falhas: 0, retidos: 0, copias: 0, completa: false };
-    const inicio = performance.now();
+    const rodada = new Rodada(agora);
+    const r = rodada.total;
     try {
       // Toda clínica entra, inclusive suspensa. Ordem aleatória: se o tempo acabar no meio, a próxima rodada não para nas mesmas.
       const tenants = await this.fonteDados.getRepository(TenantOrm).createQueryBuilder('t').select('t.id', 'id').orderBy('random()').getRawMany<{ id: string }>();
+      let cortada = false;
       for (const { id } of tenants) {
-        if (performance.now() - inicio >= LIMITE_RODADA_MS) break;
+        if (rodada.esgotada) break;
         r.clinicas += 1;
         try {
-          if (!(await this.apagarDaClinica(id, agora, r))) await this.conferirCopiasDaClinica(id, agora, r);
+          const falhas = new FalhasPorBucket();
+          cortada = !(await this.apagarDaClinica(id, rodada, falhas)) || !(await this.conferirCopiasDaClinica(id, rodada, falhas));
         } catch {
           // Banco: só esta clínica fica para a próxima rodada (R4-781-04).
           r.falhas += 1;
         }
       }
-      r.completa = r.falhas === 0 && r.clinicas === tenants.length;
+      r.completa = r.falhas === 0 && !cortada && r.clinicas === tenants.length;
     } catch {
       // Nem a lista de clínicas saiu: o que falta continua marcado e volta na próxima rodada.
       r.falhas += 1;
@@ -121,28 +148,35 @@ export class ProcessadorAnexosFichaEliminada {
     return r;
   }
 
-  private noBanco<T>(tenantId: string, operacao: (g: EntityManager) => Promise<T>): Promise<T> {
+  private ler<T>(tenantId: string, rodada: Rodada, operacao: (g: EntityManager) => Promise<T>): Promise<T> {
+    return this.executorTenant.executar(tenantId, operacao, undefined, rodada.sinal(LIMITE_BANCO_MS));
+  }
+
+  /** Grava o que o storage acabou de responder. Não perde a resposta porque a rodada acabou durante ela: tem o limite inteiro. */
+  private gravar<T>(tenantId: string, operacao: (g: EntityManager) => Promise<T>): Promise<T> {
     return this.executorTenant.executar(tenantId, operacao, undefined, AbortSignal.timeout(LIMITE_BANCO_MS));
   }
 
-  /** Verdadeiro: desistiu da clínica nesta rodada, por falhas seguidas. */
-  private async apagarDaClinica(tenantId: string, agora: Date, r: ResultadoAnexosFichaEliminada): Promise<boolean> {
-    const naGuarda = await this.noBanco(tenantId, async (g) => {
+  /** Falso: o tempo da rodada acabou antes de terminar a clínica. */
+  private async apagarDaClinica(tenantId: string, rodada: Rodada, falhas: FalhasPorBucket): Promise<boolean> {
+    const { agora, total: r } = rodada;
+    const naGuarda = await this.ler(tenantId, rodada, async (g) => {
       const fichas = await fichasNaGuarda(g, tenantId, agora);
       const [{ total }] = await g.query<Array<{ total: number }>>(`select count(*)::int as total ${POR_APAGAR} and ${EM_GUARDA}`, [tenantId, fichas]);
       r.retidos += total;
       return fichas;
     });
     const tentados: string[] = [];
-    let seguidas = 0;
-    while (true) {
-      const anexos = await this.noBanco(tenantId, (g) => g.query<Array<{ id: string; pacienteId: string; bucket: string; chave: string }>>(
+    while (!rodada.esgotada) {
+      const anexos = await this.ler(tenantId, rodada, (g) => g.query<Array<{ id: string; pacienteId: string; bucket: string; chave: string }>>(
         // Ordem aleatória: arquivos que sempre falham não ficam para sempre na frente dos outros.
         `select a.id, a.paciente_id as "pacienteId", a.bucket, a.chave_objeto as chave ${POR_APAGAR} and not ${EM_GUARDA}
-           and coalesce(p.deleted_at, '-infinity') <= $3 and a.id <> all($4::uuid[]) order by random() limit ${LOTE}`,
-        [tenantId, naGuarda, new Date(agora.getTime() - ESPERA_ENVIO_TARDIO_MS), tentados]));
-      if (!anexos.length) return false;
+           and coalesce(p.deleted_at, '-infinity') <= $3 and a.id <> all($4::uuid[]) and a.bucket <> all($5::text[]) order by random() limit ${LOTE}`,
+        [tenantId, naGuarda, new Date(agora.getTime() - ESPERA_ENVIO_TARDIO_MS), tentados, falhas.desistidos]));
+      if (!anexos.length) return true;
       for (const anexo of anexos) {
+        if (rodada.esgotada) return false;
+        if (falhas.desistiu(anexo.bucket)) continue;
         tentados.push(anexo.id);
         // Só a chave desta clínica e desta ficha: um registro errado não apaga o arquivo de outra.
         const daFicha = ['pendentes', 'confirmados'].some((prefixo) => anexo.chave.startsWith(`${prefixo}/${tenantId}/${anexo.pacienteId}/`));
@@ -151,16 +185,15 @@ export class ProcessadorAnexosFichaEliminada {
           continue;
         }
         try {
-          await this.armazenamento.excluirObjetoVerificado(anexo.bucket, anexo.chave, AbortSignal.timeout(LIMITE_CHAMADA_MS));
-          seguidas = 0;
+          await this.armazenamento.excluirObjetoVerificado(anexo.bucket, anexo.chave, rodada.sinal(LIMITE_CHAMADA_MS));
+          falhas.respondeu(anexo.bucket);
         } catch {
           // A mensagem do storage traz a chave, que contém os identificadores da ficha.
           r.falhas += 1;
-          seguidas += 1;
-          if (seguidas >= MAXIMO_FALHAS_SEGUIDAS) return true;
+          falhas.falhou(anexo.bucket);
           continue;
         }
-        const [, gravados] = await this.noBanco(tenantId, (g) => g.query<[unknown[], number]>(
+        const [, gravados] = await this.gravar(tenantId, (g) => g.query<[unknown[], number]>(
           `update arquivos_midia a set status = 'excluido', excluido_em = case when status = 'excluido' then coalesce(excluido_em, $4::timestamptz) else $4::timestamptz end,
              nome_original_criptografado = null, hash_conteudo = null, metadados = jsonb_build_object('ausenciaConfirmadaEm', $5::text)
            where tenant_id = $1 and id = $2 and chave_objeto = $3 and not (status = 'excluido' and metadados ? 'ausenciaConfirmadaEm')`,
@@ -168,6 +201,7 @@ export class ProcessadorAnexosFichaEliminada {
         r.apagados += gravados;
       }
     }
+    return false;
   }
 
   /**
@@ -175,48 +209,66 @@ export class ProcessadorAnexosFichaEliminada {
    * cópia que nenhuma tabela conhece. Uma vez por ficha eliminada, compara o que existe no storage com o catálogo e a outbox.
    * A cópia sem dono vira uma tentativa a conferir: quem apaga, tenta de novo e aparece na central é o `ProcessadorCopiasAnexo`,
    * que confere outra vez se a chave não foi publicada.
+   *
+   * O que um bucket mostrou é registrado mesmo que outro não responda. A ficha só fica conferida quando todos responderam.
+   * Falso: o tempo da rodada acabou antes de terminar a clínica.
    */
-  private async conferirCopiasDaClinica(tenantId: string, agora: Date, r: ResultadoAnexosFichaEliminada): Promise<void> {
+  private async conferirCopiasDaClinica(tenantId: string, rodada: Rodada, falhas: FalhasPorBucket): Promise<boolean> {
+    const { agora, total: r } = rodada;
+    if (rodada.esgotada) return false;
     // Eliminação e cópia têm de ser mais velhas que isto: uma escrita atrasada ainda pode aparecer.
     const parada = new Date(agora.getTime() - HORIZONTE_ESCRITA_TARDIA_MS);
-    const fichas = await this.noBanco(tenantId, (g) => g.query<Array<{ id: string }>>(`select p.id ${SEM_CONFERENCIA} order by random() limit ${LOTE}`, [tenantId, parada]));
-    if (!fichas.length) return;
+    const fichas = await this.ler(tenantId, rodada, (g) => g.query<Array<{ id: string }>>(`select p.id ${SEM_CONFERENCIA} order by random() limit ${LOTE}`, [tenantId, parada]));
+    if (!fichas.length) return true;
     // O bucket de hoje e os outros em que a clínica já teve arquivo ou tentativa: a linha da própria ficha pode não existir mais.
-    const conhecidos = await this.noBanco(tenantId, (g) => g.query<Array<{ bucket: string }>>(
+    const conhecidos = await this.ler(tenantId, rodada, (g) => g.query<Array<{ bucket: string }>>(
       `select bucket from arquivos_midia where tenant_id = $1
-       union select payload ->> 'bucket' from outbox_eventos where tenant_id = $1 and tipo = $2 and payload ->> 'bucket' <> ''`, [tenantId, EVENTO_CONFERIR_COPIA]));
-    const buckets = new Set([this.armazenamento.bucket, ...conhecidos.map(({ bucket }) => bucket)]);
-    let seguidas = 0;
+       union select payload ->> 'bucket' from outbox_eventos where tenant_id = $1 and tipo = any($2) and payload ->> 'bucket' <> ''`, [tenantId, TIPOS_COPIA_ANEXO]));
+    const buckets = [...new Set([this.armazenamento.bucket, ...conhecidos.map(({ bucket }) => bucket)])];
     for (const { id } of fichas) {
       const antigas: Array<{ bucket: string; chave: string }> = [];
-      let recente = false;
-      try {
-        for (const bucket of buckets) {
-          for (const objeto of await this.armazenamento.listarObjetos(bucket, `confirmados/${tenantId}/${id}/`, AbortSignal.timeout(LIMITE_CHAMADA_MS))) {
-            if (objeto.modificadoEm > parada) recente = true;
+      let terminou = true;
+      for (const bucket of buckets) {
+        if (rodada.esgotada || falhas.desistiu(bucket)) {
+          terminou = false;
+          continue;
+        }
+        try {
+          for (const objeto of await this.armazenamento.listarObjetos(bucket, `confirmados/${tenantId}/${id}/`, rodada.sinal(LIMITE_CHAMADA_MS))) {
+            if (objeto.modificadoEm > parada) terminou = false;
             else antigas.push({ bucket, chave: objeto.chave });
           }
+          falhas.respondeu(bucket);
+        } catch {
+          r.falhas += 1;
+          falhas.falhou(bucket);
+          terminou = false;
         }
-        seguidas = 0;
-      } catch {
-        r.falhas += 1;
-        seguidas += 1;
-        if (seguidas >= MAXIMO_FALHAS_SEGUIDAS) return;
-        continue;
       }
-      r.copias += await this.noBanco(tenantId, async (g) => {
-        const novas = await g.query<unknown[]>(
-          `insert into outbox_eventos(tenant_id, tipo, status, payload)
-           select $1::uuid, $2::text, 'pendente', jsonb_build_object('bucket', o.bucket, 'chaveObjeto', o.chave, 'origem', $4::text)
-             from jsonb_to_recordset($3::jsonb) as o(bucket text, chave text)
-            where not exists (select 1 from arquivos_midia a where a.tenant_id = $1 and a.bucket = o.bucket and a.chave_objeto = o.chave)
-              and not exists (select 1 from outbox_eventos e where e.tenant_id = $1 and e.tipo = $2 and e.status <> 'processado'
-                and e.payload ->> 'bucket' = o.bucket and e.payload ->> 'chaveObjeto' = o.chave)
-           returning id`, [tenantId, EVENTO_CONFERIR_COPIA, JSON.stringify(antigas), ORIGEM_FICHA_ELIMINADA]);
-        if (!recente) await g.query('update pacientes set anexos_conferidos_em = $3 where tenant_id = $1 and id = $2', [tenantId, id, agora]);
-        return novas.length;
-      });
+      if (antigas.length || terminou) r.copias += await this.gravar(tenantId, (g) => this.registrarCopias(g, tenantId, id, antigas, terminou ? agora : undefined));
+      if (rodada.esgotada) return false;
     }
+    return true;
+  }
+
+  /**
+   * R4-781-10: a ficha fica travada até o fim, então dois processos não registram a mesma cópia. Quem chega depois relê a ficha e,
+   * no comando seguinte, o que o primeiro gravou.
+   */
+  private async registrarCopias(g: EntityManager, tenantId: string, pacienteId: string, copias: Array<{ bucket: string; chave: string }>, conferidaEm?: Date): Promise<number> {
+    const [porConferir] = await g.query<unknown[]>(
+      `select 1 from pacientes where tenant_id = $1 and id = $2 and status_ciclo_vida = 'DELETED' and anexos_conferidos_em is null for no key update`, [tenantId, pacienteId]);
+    if (!porConferir) return 0;
+    const novas = await g.query<unknown[]>(
+      `insert into outbox_eventos(tenant_id, tipo, status, payload)
+       select $1::uuid, $2::text, 'pendente', jsonb_build_object('bucket', o.bucket, 'chaveObjeto', o.chave)
+         from jsonb_to_recordset($3::jsonb) as o(bucket text, chave text)
+        where not exists (select 1 from arquivos_midia a where a.tenant_id = $1 and a.bucket = o.bucket and a.chave_objeto = o.chave)
+          and not exists (select 1 from outbox_eventos e where e.tenant_id = $1 and e.tipo = any($4) and e.status <> 'processado'
+            and e.payload ->> 'bucket' = o.bucket and e.payload ->> 'chaveObjeto' = o.chave)
+       returning id`, [tenantId, EVENTO_COPIA_FICHA_ELIMINADA, JSON.stringify(copias), TIPOS_COPIA_ANEXO]);
+    if (conferidaEm) await g.query('update pacientes set anexos_conferidos_em = $3 where tenant_id = $1 and id = $2', [tenantId, pacienteId, conferidaEm]);
+    return novas.length;
   }
 }
 

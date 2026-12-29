@@ -79,6 +79,7 @@ suite('CV-03 D9: purga da fila de eventos em PostgreSQL descartável', () => {
       await evento(ativo, 'falhou', null, ha(400), 'auditoria.pendente'),
       // R4-754-01: a chave da cópia que ainda está no armazenamento só existe neste evento.
       await evento(ativo, 'falhou', null, ha(400), 'midia.copia.conferir'),
+      await evento(ativo, 'falhou', null, ha(400), 'midia.copia.ficha_eliminada'),
       await evento(ativo, 'pendente', null, ha(400)), await evento(ativo, 'processando', null, ha(400))
     ];
     await new ProcessadorPurgaOutbox(runtime, executor).purgar(agora);

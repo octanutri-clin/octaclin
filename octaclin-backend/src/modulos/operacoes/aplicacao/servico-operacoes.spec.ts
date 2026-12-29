@@ -122,7 +122,7 @@ function criarServico(
     outbox: {
       count: jest.fn(async ({ where }: { where: { status: string; tipo?: unknown } | unknown[] }) => {
         if (Array.isArray(where)) return 4;
-        if (where.tipo === 'midia.copia.conferir') return 0;
+        if (JSON.stringify(where.tipo ?? '').includes('midia.copia') && Array.isArray((where.status as unknown as { value?: unknown }).value)) return 0;
         if ('criadoEm' in where) {
           if (where.status === 'pendente') return 4;
           if (where.status === 'processando') return 0;
@@ -605,24 +605,26 @@ describe('ServicoOperacoes', () => {
       const { servico, repositorios } = criarServico();
       await servico.listarAlertasOperacionais('tenant-1');
       expect(repositorios.outbox.count).toHaveBeenCalledWith({
-        where: expect.objectContaining({ status: 'processando', tipo: Not('midia.copia.conferir') })
+        where: expect.objectContaining({ status: 'processando', tipo: Not(In(['midia.copia.conferir', 'midia.copia.ficha_eliminada'])) })
       });
     });
 
     it('R4-781-05: a cópia que só espera a rotina desligada não vira alerta de fila parada', async () => {
       const { servico, repositorios } = criarServico();
       await servico.listarAlertasOperacionais('tenant-1');
-      const chamadas = (repositorios.outbox.count.mock.calls as unknown as Array<[{ where: { status: string; payload?: { getSql?(coluna: string): string } } }]>).map(([opcoes]) => opcoes.where);
-      expect(chamadas.find(({ status }) => status === 'pendente')!.payload?.getSql?.('p')).toBe("p ->> 'origem' is distinct from 'ficha_eliminada'");
+      expect(repositorios.outbox.count).toHaveBeenCalledWith({
+        where: expect.objectContaining({ status: 'pendente', tipo: Not('midia.copia.ficha_eliminada'), criadoEm: expect.anything() })
+      });
     });
 
     it('R4-781-09: passadas 24 horas e a folga da repetição, a cópia ainda em processamento vira alerta', async () => {
       const { servico, repositorios } = criarServico();
       const antes = Date.now();
-      repositorios.outbox.count.mockImplementation(async ({ where }: { where: { tipo?: unknown } }) => (where.tipo === 'midia.copia.conferir' ? 2 : 0));
+      const ehCopias = (tipo: unknown) => JSON.stringify(tipo) === JSON.stringify(In(['midia.copia.conferir', 'midia.copia.ficha_eliminada']));
+      repositorios.outbox.count.mockImplementation(async ({ where }: { where: { tipo?: unknown } }) => (ehCopias(where.tipo) ? 2 : 0));
       const { itens } = await servico.listarAlertasOperacionais('tenant-1') as unknown as { itens: Array<{ id: string; valor?: number }> };
       const chamadas = (repositorios.outbox.count.mock.calls as unknown as Array<[{ where: { tipo?: unknown; criadoEm: { value: Date } } }]>).map(([opcoes]) => opcoes.where);
-      const chamada = chamadas.find(({ tipo }) => tipo === 'midia.copia.conferir')!;
+      const chamada = chamadas.find(({ tipo }) => ehCopias(tipo))!;
       expect(chamada).toMatchObject({ tenantId: 'tenant-1', status: In(['pendente', 'processando']) });
       const corte = chamada.criadoEm.value.getTime();
       expect(antes - corte).toBeGreaterThan(25.9 * 3_600_000);
@@ -636,9 +638,9 @@ describe('ServicoOperacoes', () => {
       expect(item).toMatchObject({ id: 'evento-1', mensagemId: expect.any(String) });
     });
 
-    it.each(['outbox', 'central'])('reprocessar pela %s devolve à conferência e nunca a pendente, que liberaria a publicação', async (origem) => {
+    it.each([['outbox', 'midia.copia.conferir'], ['central', 'midia.copia.conferir'], ['outbox', 'midia.copia.ficha_eliminada']])('reprocessar pela %s (%s) devolve à conferência e nunca a pendente, que liberaria a publicação', async (origem, tipo) => {
       const { servico, repositorios } = criarServico();
-      repositorios.outbox.findOne.mockResolvedValue(eventoDeCopia());
+      repositorios.outbox.findOne.mockResolvedValue({ ...eventoDeCopia(), tipo });
       if (origem === 'outbox') await servico.reprocessarOutbox('tenant-1', 'evento-1');
       else await servico.reprocessarFalhaComunicacao('tenant-1', 'outbox:evento-1');
       expect(repositorios.outbox.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'evento-1', status: 'processando', reivindicadoEm: null }));

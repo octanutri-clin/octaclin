@@ -37,9 +37,12 @@ confirmação do storage o registro não muda, e a rodada seguinte tenta de novo
   para tirar a guarda: antes da conferência por HEAD ele podia ser gravado com o arquivo ainda no storage (R4-781-01).
 - Falha do banco numa clínica conta como falha, e a rodada segue para a próxima. Cada passo no banco tem limite de 60 segundos
   (R4-781-04).
-- Cinco falhas seguidas encerram a clínica naquela rodada, e as outras seguem, quantas clínicas com problema houver. A rodada só
-  para por tempo: aos 50 minutos ela não começa outra clínica, para não passar por cima da próxima. A ordem das clínicas muda a cada
-  rodada. Cada chamada ao storage tem limite de 30 segundos (R4-781-04).
+- Cinco falhas seguidas encerram aquele bucket naquela clínica, na rodada. Os outros buckets e as outras clínicas seguem
+  (R4-781-04 e 07).
+- A rodada para aos 50 minutos, para não passar por cima da próxima. O tempo é conferido antes de cada clínica, arquivo, ficha e
+  bucket, e cada chamada ao storage ou leitura do banco recebe o próprio limite (30 e 60 segundos) ou o que resta, o que for menor.
+  Só a gravação do que o storage acabou de responder tem os 60 segundos inteiros, para não perder a resposta. Rodada cortada pelo
+  tempo termina como incompleta, mesmo na última clínica. A ordem das clínicas muda a cada rodada (R4-781-04).
 - A trava por clínica, usada também pela conferência de cópias, tem limite de 30 segundos para conectar, obter e liberar. Uma falha
   aí conta só naquela clínica, e a conexão é derrubada, para a trava cair com a sessão. Vale para todas as rotinas que usam
   `executarPorTenantAtivo` (R4-781-04).
@@ -50,11 +53,15 @@ confirmação do storage o registro não muda, e a rodada seguinte tenta de novo
   ficha e compara com os anexos e com as tentativas em aberto. O que não tem dono vira uma tentativa a conferir, e quem apaga é o
   `ProcessadorCopiasAnexo`, com a conferência, a repetição e o alerta que já existem. Chave publicada nunca entra. Cópia com menos
   de 24 horas espera a próxima rodada. Lista incompleta conta como falha.
+- O que um bucket mostrou vira tentativa mesmo que outro não responda. A ficha só fica conferida numa rodada em que todos
+  responderam; até lá, os buckets que já responderam são listados de novo, sem repetir tentativa (R4-781-07).
+- Dois processos na mesma ficha não registram a mesma cópia: a ficha é travada, relida e só então a tentativa entra (R4-781-10).
 - Toda ficha eliminada entra nessa conferência, inclusive a que não tem nenhum anexo: excluir uma série de fotos tira a linha do
   anexo antes da eliminação. Por isso a marca de feito fica na ficha, em `pacientes.anexos_conferidos_em`. A lista é feita no bucket
   configurado hoje e em todos os que aparecem nos anexos ou nas tentativas da clínica (R4-781-07).
-- A tentativa criada assim leva `origem: ficha_eliminada`. Com a rotina desligada, ela espera, mesmo que já estivesse na fila; as
-  tentativas das confirmações seguem como antes (R4-781-05).
+- A tentativa criada assim tem tipo próprio, `midia.copia.ficha_eliminada`. Só a consome a versão que conhece a variável, e só com
+  ela ligada; uma versão anterior, no ar durante um deploy ou uma volta, procura `midia.copia.conferir` e não a vê. As tentativas das
+  confirmações seguem como antes (R4-781-05).
 - Cópia de anexo que continua `pendente` ou `processando` 26 horas depois (24 da janela de escrita atrasada e 2 de folga para a
   repetição) aparece num alerta próprio em Operações. A que falha já aparece na lista de falhas (R4-781-09).
 - O log só tem contadores. O da conferência de cópias também: sem clínica e sem a mensagem do erro (R4-781-08). Depois de um dia sem conseguir, aparece um alerta em Operações, só com a contagem.
@@ -76,6 +83,9 @@ proprietário decide.
   de anexos já foi trocado no ambiente, conferir `confirmados/` do antigo antes de ligar a variável.
 - **Voltar atrás:** desligar a variável para as exclusões. Voltar a versão do código não exige desfazer a 1099. Desfeita, perde-se só
   o progresso da conferência.
+- **Volta para a versão anterior com cópias na fila:** elas esperam, e a versão anterior as mostra no alerta geral de fila parada. A
+  purga dela apaga a tentativa que falhou há mais de 90 dias, porque não conhece o tipo. Se a volta durar tanto, limpar
+  `pacientes.anexos_conferidos_em` das fichas eliminadas antes de religar a rotina, para a conferência refazer a fila.
 - Um envio que leve mais de uma hora cai na regra de 1 dia do prefixo `pendentes/`.
 - A ativação do ciclo de vida segue bloqueada por ATV-1..9.
 
