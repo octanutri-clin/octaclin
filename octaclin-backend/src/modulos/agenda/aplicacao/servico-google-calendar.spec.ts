@@ -1302,6 +1302,38 @@ describe('ServicoGoogleCalendar', () => {
     expect(resultado.proximoSyncToken).toBe('sync-final');
   });
 
+  describe('R4-779-13: a lista só é entregue se todas as páginas forem válidas', () => {
+    const credenciais = { clientId: 'c', clientSecret: 's', refreshToken: 'r', calendarId: 'cal-1' };
+    const listar = async (paginas: unknown[], vistos: unknown[] = []) => {
+      global.fetch = jest.fn(async (url: string) =>
+        new Response(JSON.stringify(String(url).includes('/token') ? { access_token: 't' } : paginas.shift()), { status: 200 })) as unknown as typeof fetch;
+      return new ServicoGoogleCalendar().listarEventosAlterados(credenciais, 'token', async (pagina) => { vistos.push(...pagina); });
+    };
+    const bom = { id: 'bom', status: 'confirmed' };
+
+    it.each<[string, unknown]>([
+      ['nula', null], ['sem a lista de itens', { nextSyncToken: 's' }], ['com itens que não são lista', { items: {}, nextSyncToken: 's' }],
+      ['com token de página vazio', { items: [], nextPageToken: '' }], ['com token de página numérico', { items: [], nextPageToken: 7 }],
+      ['com token de sincronização vazio', { items: [], nextSyncToken: '' }], ['com token de sincronização numérico', { items: [], nextSyncToken: 7 }]
+    ])('página %s: recusada', async (_nome, pagina) => {
+      await expect(listar([{ items: [bom], nextPageToken: 'p2' }, pagina])).rejects.toThrow('Listagem');
+    });
+
+    it('página com token inválido ainda entrega o que mostrou, antes de ser recusada', async () => {
+      const vistos: unknown[] = [];
+      await expect(listar([{ items: [bom], nextPageToken: 7 }], vistos)).rejects.toThrow('Listagem');
+      expect(vistos).toEqual([expect.objectContaining({ id: 'bom' })]);
+    });
+
+    it('campo de tipo inesperado que não decide nada vira ausente; evento de dia inteiro continua aceito', async () => {
+      const { eventos } = await listar([{
+        items: [{ ...bom, htmlLink: 7, extendedProperties: { private: { octaclinConsultaId: 7 } }, start: { date: '2031-01-01' }, end: { date: '2031-01-02' } }],
+        nextSyncToken: 's'
+      }]);
+      expect(eventos).toEqual([{ id: 'bom', status: 'confirmed', octaclinConsultaId: undefined, inicioEm: undefined, fimEm: undefined }]);
+    });
+  });
+
   it('listarEventosAlterados lanca SyncTokenExpiradoError quando o Google responde 410', async () => {
     global.fetch = jest.fn(async (url: string) => {
       if (String(url).includes('/token')) {
