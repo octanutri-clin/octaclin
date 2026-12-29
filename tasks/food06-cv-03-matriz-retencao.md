@@ -106,7 +106,7 @@ O que a rotina mantém, mesmo vencido:
   com `google_destinos` vazio e em dia (migration 1098): nenhum evento foi enviado, ou o Google confirmou a exclusão em cada agenda
   que recebeu o envio (R4-756-01, R4-779-01 e 04). **Toda consulta criada antes da 1098 fica**, com vínculo ou sem, mesmo na clínica
   que nunca usou o Google: não há como provar a ausência só pelo banco. Escrita de uma versão que não registra destinos aparece
-  sozinha (`google_destinos_seq`), mas a limpeza dessa versão não confere: mantenha a rotina desligada enquanto ela estiver no
+  sozinha (`google_destinos_seq`, `google_vinculo_registrado`), mas a limpeza dessa versão não confere: mantenha a rotina desligada enquanto ela estiver no
   ar (roteiro em `food06-cv-04-fatia3-google-plano.md`, R4-779-07);
 - `pacotes_sessao`: saem com a ficha, em `eliminarAgendaDaFicha`.
 

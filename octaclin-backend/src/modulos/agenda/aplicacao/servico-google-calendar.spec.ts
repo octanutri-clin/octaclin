@@ -98,7 +98,8 @@ describe('ServicoGoogleCalendar', () => {
       calendarId: 'octaclinsys@gmail.com',
       eventId: 'google-event-1',
       htmlLink: 'https://calendar.google/event',
-      criadoAgora: true
+      criadoAgora: true,
+      destinoComEvento: null
     });
   });
 
@@ -150,7 +151,8 @@ describe('ServicoGoogleCalendar', () => {
       sincronizado: true,
       calendarId: 'primary',
       eventId,
-      htmlLink: 'https://calendar.google/evento-idempotente'
+      htmlLink: 'https://calendar.google/evento-idempotente',
+      destinoComEvento: null
     });
   });
 
@@ -190,7 +192,8 @@ describe('ServicoGoogleCalendar', () => {
       calendarId: 'primary',
       eventId,
       htmlLink: 'https://calendar.google/evento-idempotente',
-      conteudoDivergente: true
+      conteudoDivergente: true,
+      destinoComEvento: null
     });
   });
 
@@ -316,7 +319,9 @@ describe('ServicoGoogleCalendar', () => {
         .mockResolvedValueOnce({ ok: false, status: 412 });
       const resultado = await new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1' });
       expect(resultado).toEqual(expect.objectContaining({ sincronizado: false, motivo: 'falha_google_calendar', envioIncerto: true }));
-      expect(metodos()).toEqual(['POST', 'GET', 'POST', 'DELETE']);
+      expect(metodos()).toEqual(['POST', 'GET', 'POST', 'DELETE', 'GET']);
+      // R4-779-11: o evento foi visto ativo; sem identificar a agenda, isso também fica dito.
+      expect(resultado).toMatchObject({ destinoComEvento: null });
     });
 
     it.each([['ausente', undefined], ['vazia', ''], ['que não é texto', 7]])('R4-779-08: versão %s na conferência, pelo id ou pela lista → sem DELETE', async (_caso, etag) => {
@@ -725,7 +730,7 @@ describe('ServicoGoogleCalendar', () => {
 
     it('controle: mesmo conteúdo (horário, título, local, instruções e convidado) não é divergente', async () => {
       expect(await recuperar(eventoIgual)).toEqual({
-        sincronizado: true, calendarId: 'primary', eventId, htmlLink: 'https://calendar.google/sintetico'
+        sincronizado: true, calendarId: 'primary', eventId, htmlLink: 'https://calendar.google/sintetico', destinoComEvento: null
       });
     });
 
@@ -1170,6 +1175,7 @@ describe('ServicoGoogleCalendar', () => {
       calendarId: 'profissional-calendar-id',
       eventId: 'evento-2',
       htmlLink: undefined,
+      destinoComEvento: null,
       criadoAgora: true
     });
     expect(chamadas.some((url) => url.includes('profissional-calendar-id'))).toBe(true);

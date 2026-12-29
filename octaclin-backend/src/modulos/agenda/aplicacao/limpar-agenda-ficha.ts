@@ -218,13 +218,14 @@ async function registrarRemocoesGoogle(gerenciador: EntityManager, tenantId: str
 
 /**
  * R4-779-07: fichas eliminadas com consulta que ainda pode ter evento e não está na fila, de qualquer situação. Eliminadas por uma
- * versão que não grava a tarefa, ou antes da 1097.
+ * versão que não grava a tarefa, ou antes da 1097. `$2`: a última ficha do lote anterior, tenha ela dado certo ou não.
  */
+export const FICHAS_FORA_DA_FILA_POR_LOTE = 200;
 export const SQL_FICHAS_ELIMINADAS_FORA_DA_FILA = `select distinct c.paciente_id as id from agenda_consultas c
   join pacientes p on p.tenant_id = c.tenant_id and p.id = c.paciente_id and p.status_ciclo_vida = 'DELETED'
-  where c.tenant_id = $1 and not ${SQL_SEM_EVENTO_NO_GOOGLE}
+  where c.tenant_id = $1 and ($2::uuid is null or c.paciente_id > $2) and not ${SQL_SEM_EVENTO_NO_GOOGLE}
     and not exists (select 1 from agenda_remocoes_google t where t.tenant_id = c.tenant_id and t.consulta_id = c.id)
-  order by 1 limit 200`;
+  order by 1 limit ${FICHAS_FORA_DA_FILA_POR_LOTE}`;
 
 /** Põe na fila os eventos de uma ficha já eliminada, numa transação só dela. */
 export async function recomporRemocoesGoogle(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<number> {

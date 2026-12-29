@@ -90,6 +90,10 @@ export class AgendaConsultaOrm {
   @Column({ name: 'google_destinos_seq', type: 'bigint', nullable: true, update: false })
   googleDestinosSeq?: string | null;
 
+  /** R4-779-11: o vínculo atual foi gravado por uma versão que põe a agenda dele em `googleDestinos`. */
+  @Column({ name: 'google_vinculo_registrado', type: 'boolean', nullable: true, update: false })
+  googleVinculoRegistrado?: boolean | null;
+
   /** Dinheiro em centavos inteiros. Zero quando a consulta sai de pacote. */
   @Column({ name: 'valor_centavos', type: 'int', default: 0 })
   valorCentavos: number;
