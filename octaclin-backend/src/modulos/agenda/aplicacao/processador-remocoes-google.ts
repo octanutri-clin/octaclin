@@ -7,7 +7,7 @@ import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-google-conexao.orm';
-import { destinosGoogleConhecidos, envioGoogleIncerto, limparGoogleDaFichaEliminada, SQL_SEM_EVENTO_NO_GOOGLE, tirarDestinoGoogle } from './escrita-google';
+import { destinosGoogleConhecidos, envioGoogleIncerto, limparGoogleDaFichaEliminada, SQL_SEM_EVENTO_NO_GOOGLE, SQL_TRAVAR_E_CONFERIR_PROVA_GOOGLE, tirarDestinoGoogle } from './escrita-google';
 import { FICHAS_FORA_DA_FILA_POR_LOTE, recomporRemocoesGoogle, SQL_FICHAS_ELIMINADAS_FORA_DA_FILA } from './limpar-agenda-ficha';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import { ServicoGoogleCalendar } from './servico-google-calendar';
@@ -36,8 +36,9 @@ const FALHA: Desfecho = { falha: true };
  * `conexaoVista`: sha256 da credencial cifrada que esta tentativa leu, ou a versão da agenda compartilhada, usada por quem não tem
  * conexão própria. Nula: não havia nenhuma. Cada reconexão grava outra cifra, mesmo com o mesmo horário: bloqueada a tarefa, a
  * credencial diferente a reabre (R4-779-05).
+ * `vistoAtivo`: última observação do evento ativo que esta tentativa conhecia antes de chamar o Google (R4-779-11).
  */
-interface Tarefa { id: string; consultaId: string; tentativas: number; reserva: string; esperouResposta: boolean; conexaoVista?: Buffer | null }
+interface Tarefa { id: string; consultaId: string; tentativas: number; reserva: string; esperouResposta: boolean; conexaoVista?: Buffer | null; vistoAtivo?: string }
 
 /** Só contadores: nada identifica clínica, ficha, consulta ou evento. */
 export interface ResultadoRemocoesGoogle {
@@ -103,7 +104,7 @@ export class ProcessadorRemocoesGoogle {
     try {
       await this.recomporFila(tenantId, r);
       const compartilhada = this.google.versaoDaAgendaCompartilhada() ?? null;
-      await this.executorTenant.executar(tenantId, (g) => liberarReconectadas(g, tenantId, compartilhada));
+      await this.executorTenant.executar(tenantId, (g) => reabrirBloqueadas(g, tenantId, compartilhada));
       for (let i = 0; i < TAREFAS_POR_RODADA; i += 1) {
         const tarefa = await this.executorTenant.executar(tenantId, (g) => reservar(g, tenantId));
         if (!tarefa) return;
@@ -154,6 +155,7 @@ export class ProcessadorRemocoesGoogle {
         eliminada: await g.getRepository(PacienteOrm).existsBy({ id: consulta.pacienteId, tenantId, statusCicloVida: 'DELETED' })
       };
     });
+    tarefa.vistoAtivo = consulta.googleVistoAtivo ?? '0';
     const compartilhada = conexao ? undefined : this.google.versaoDaAgendaCompartilhada();
     tarefa.conexaoVista = conexao && !conexao.desconectadoEm
       ? createHash('sha256').update(conexao.refreshTokenCriptografado).digest() : compartilhada ?? null;
@@ -193,12 +195,14 @@ export class ProcessadorRemocoesGoogle {
   ): Promise<'apagados' | 'adiados' | 'bloqueados' | undefined> {
     const daConsulta = [tenantId, tarefa.consultaId];
     // Consulta antes da tarefa, a ordem da eliminação e da limpeza.
-    await g.query('select 1 from agenda_consultas where tenant_id = $1 and id = $2 for no key update', daConsulta);
+    const [prova] = await g.query<Array<{ vigente: boolean } | undefined>>(SQL_TRAVAR_E_CONFERIR_PROVA_GOOGLE, [tarefa.consultaId, tenantId, tarefa.vistoAtivo ?? '0']);
     const [minha] = await g.query<unknown[]>('select 1 from agenda_remocoes_google where tenant_id = $1 and id = $2 and reserva = $3 for update',
       [tenantId, tarefa.id, tarefa.reserva]);
     if (!minha) return undefined;
-    if (desfecho.agendaSemEvento) await tirarDestinoGoogle(g, tenantId, tarefa.consultaId, desfecho.agendaSemEvento);
-    const bloqueio = 'bloqueio' in desfecho ? desfecho.bloqueio : undefined;
+    if (desfecho.agendaSemEvento) await tirarDestinoGoogle(g, tenantId, tarefa.consultaId, desfecho.agendaSemEvento, tarefa.vistoAtivo ?? '0');
+    // R4-779-11: o evento foi visto ativo durante a conferência. Não se sabe qual resposta é a mais nova: confere de novo.
+    const reconferir = Boolean(desfecho.agendaSemEvento) && prova?.vigente === false;
+    const bloqueio = 'bloqueio' in desfecho && !reconferir ? desfecho.bloqueio : undefined;
     const [semEvento] = bloqueio === 'ficha_nao_eliminada' ? []
       : await g.query<unknown[]>(`select 1 from agenda_consultas c where c.tenant_id = $1 and c.id = $2 and ${SQL_SEM_EVENTO_NO_GOOGLE}`, daConsulta);
     if (semEvento) {
@@ -206,7 +210,7 @@ export class ProcessadorRemocoesGoogle {
       await limparGoogleDaFichaEliminada(g, tenantId, tarefa.consultaId);
       return 'apagados';
     }
-    const espera = bloqueio ? undefined : ESPERAS_HORAS[tarefa.tentativas - 1];
+    const espera = bloqueio ? undefined : reconferir ? ESPERAS_HORAS[0] : ESPERAS_HORAS[tarefa.tentativas - 1];
     await g.query(`
       update agenda_remocoes_google set estado = $3, ultimo_erro = $4, reserva = null, conexao_vista = $6, bloqueio = case when $7 then reserva end,
         proxima_tentativa_em = clock_timestamp() + $5 * interval '1 hour', atualizado_em = clock_timestamp()
@@ -217,15 +221,19 @@ export class ProcessadorRemocoesGoogle {
 }
 
 /**
- * Há uma credencial ativa que não é a que a tentativa bloqueada leu: tenta de novo, do começo (R4-779-05). Sem conexão própria, a
- * credencial é a da agenda compartilhada; conexão própria desconectada não a usa.
+ * Tarefa bloqueada que volta para a fila, do começo:
+ * - há uma credencial ativa que não é a que a tentativa leu (R4-779-05). Sem conexão própria, a credencial é a da agenda
+ *   compartilhada; conexão própria desconectada não a usa;
+ * - a prova ficou completa depois do bloqueio, por exemplo porque a sincronização viu a exclusão (R4-779-12). Com a lista vazia a
+ *   tentativa não chama o Google, e quem encerra é o `registrar`, que confere tudo de novo com a consulta e a tarefa travadas.
  */
-async function liberarReconectadas(g: EntityManager, tenantId: string, compartilhada: Buffer | null): Promise<void> {
+async function reabrirBloqueadas(g: EntityManager, tenantId: string, compartilhada: Buffer | null): Promise<void> {
   await g.query(`update agenda_remocoes_google t set estado = 'pendente', bloqueio = null, tentativas = 0, proxima_tentativa_em = clock_timestamp(), atualizado_em = clock_timestamp()
-    from agenda_consultas c left join profissionais_google_conexao x on x.tenant_id = c.tenant_id and x.profissional_id = c.profissional_id
+    from agenda_consultas c join pacientes p on p.tenant_id = c.tenant_id and p.id = c.paciente_id
+      left join profissionais_google_conexao x on x.tenant_id = c.tenant_id and x.profissional_id = c.profissional_id
     where t.tenant_id = $1 and t.estado = 'bloqueada' and c.tenant_id = t.tenant_id and c.id = t.consulta_id
-      and x.desconectado_em is null
-      and coalesce(sha256(x.refresh_token_criptografado), $2::bytea) <> coalesce(t.conexao_vista, '')`, [tenantId, compartilhada]);
+      and ((x.desconectado_em is null and coalesce(sha256(x.refresh_token_criptografado), $2::bytea) <> coalesce(t.conexao_vista, ''))
+        or (p.status_ciclo_vida = 'DELETED' and ${SQL_SEM_EVENTO_NO_GOOGLE}))`, [tenantId, compartilhada]);
 }
 
 /** Uma por vez, para a reserva não vencer esperando as anteriores. */

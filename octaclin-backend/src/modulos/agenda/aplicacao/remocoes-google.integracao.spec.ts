@@ -37,7 +37,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
   const contas = new Set<string>();
   /** Id real do calendário `primary` de cada token. Dois tokens podem ser da mesma conta. */
   const calendarios = new Map<string, string | undefined>();
-  let chamadas: Array<{ metodo: string; url: string; versao?: string }>, tokenRecusado: boolean, aoExcluir: (() => Promise<void>) | undefined, aoCriar: (() => Promise<void>) | undefined, itensListados: unknown[];
+  let chamadas: Array<{ metodo: string; url: string; versao?: string }>, tokenRecusado: boolean, aoExcluir: (() => Promise<void>) | undefined, aoCriar: (() => Promise<void>) | undefined, aoListar: (() => Promise<void>) | undefined, itensListados: unknown[];
   const exclusoes = () => chamadas.filter(({ metodo }) => metodo === 'DELETE').map(({ url }) => url);
 
   beforeAll(async () => {
@@ -131,6 +131,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
     tokenRecusado = false;
     aoExcluir = undefined;
     aoCriar = undefined;
+    aoListar = undefined;
     itensListados = [];
     global.fetch = jest.fn(async (entrada: unknown, opcoes?: { method?: string; body?: unknown; headers?: Record<string, string> }) => {
       const url = String(entrada), metodo = opcoes?.method ?? 'GET';
@@ -146,7 +147,11 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
         const novo = JSON.parse(String(opcoes?.body)).id;
         return eventos.get(novo)?.calendario === calendario && calendario ? resposta(409) : resposta(200, { id: novo });
       }
-      if (!id) return resposta(200, { items: itensListados });
+      if (!id) {
+        const lidos = itensListados;
+        await aoListar?.();
+        return resposta(200, { items: lidos });
+      }
       const guardado = eventos.get(id), evento = guardado?.calendario && guardado.calendario !== calendario ? undefined : guardado;
       if (metodo === 'DELETE') {
         await aoExcluir?.();
@@ -1259,6 +1264,87 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
           expect(await destinos(id)).toEqual([daAgenda(id), nova(id)]);
         });
 
+        describe('o evento é visto ativo enquanto outra resposta diz que ele saiu', () => {
+          const excluido = (id: string) => ({ id: idFixo(id), status: 'cancelled', extendedProperties: { private: { octaclinConsultaId: id } } });
+          const sincronizar = async (itens: unknown[]) => {
+            const guardados = itensListados;
+            itensListados = itens;
+            aoListar = undefined;
+            await agenda().sincronizacao.reconciliar(a.tenantId, a.profissionalId);
+            itensListados = guardados;
+          };
+          /** Eliminada, com o evento só na agenda de hoje e a tarefa na vez. */
+          const naFila = async () => {
+            const id = await criada();
+            itensListados = [];
+            await eliminar(id);
+            await processador.processar();
+            await passar(48);
+            return id;
+          };
+
+          it('na rotina: a exclusão confirmada antes não encerra a tarefa; ela confere de novo em uma hora, mesmo na última tentativa', async () => {
+            const id = await naFila();
+            await owner.query('update agenda_remocoes_google set tentativas=7');
+            aoExcluir = async () => {
+              await sincronizar([excluido(id)]);
+              expect(await destinos(id)).toEqual([]);
+              await sincronizar([ativo(id)]);
+            };
+            await expect(processador.processar()).resolves.toMatchObject({ apagados: 0, adiados: 1, bloqueados: 0 });
+            expect(await destinos(id)).toEqual([daAgenda(id)]);
+            expect(await tarefa(id)).toMatchObject({ estado: 'pendente', tentativas: 8, ultimo_erro: 'falha_google_calendar' });
+
+            aoExcluir = undefined;
+            eventos.set(idFixo(id), { marcador: id, calendario: 'profissional@exemplo.test' });
+            await passar(1.01);
+            await expect(processador.processar()).resolves.toMatchObject({ apagados: 1 });
+            expect(eventos.get(idFixo(id))).toMatchObject({ exclusao: 410 });
+            expect(await tarefa(id)).toBeUndefined();
+          });
+
+          it('na rotina: a agenda que nunca saiu da lista também conta como vista de novo', async () => {
+            const id = await naFila();
+            aoExcluir = () => sincronizar([ativo(id)]);
+            await expect(processador.processar()).resolves.toMatchObject({ apagados: 0, adiados: 1 });
+            expect(await destinos(id)).toEqual([daAgenda(id)]);
+          });
+
+          it('no cancelamento pela agenda: a agenda continua na lista', async () => {
+            const id = await criada();
+            aoExcluir = () => sincronizar([ativo(id)]);
+            await agenda().servico.cancelarConsulta(a.tenantId, id, {}, profissional());
+            expect(exclusoes()).toHaveLength(1);
+            expect(await destinos(id)).toEqual([daAgenda(id)]);
+          });
+
+          it('na sincronização: um aviso de exclusão lido antes não vale', async () => {
+            const id = await criada();
+            itensListados = [excluido(id)];
+            aoListar = () => sincronizar([ativo(id)]);
+            await agenda().sincronizacao.reconciliar(a.tenantId, a.profissionalId);
+            expect(await destinos(id)).toEqual([daAgenda(id)]);
+          });
+
+          it('no envio: "excluído" respondido depois da última observação tira a agenda', async () => {
+            const id = await criada();
+            await sincronizar([ativo(id)]);
+            const executor = new ExecutorTenant(runtime);
+            const ler = () => executor.executar(a.tenantId, (g) => g.getRepository(AgendaConsultaOrm).findOneByOrFail({ id }));
+            const escrita = iniciarEscritaGoogle(await ler(), () => 'conteudo', '9');
+            await executor.executar(a.tenantId, async (g) => registrarResultadoGoogle(g, a.tenantId, await ler(),
+              { sincronizado: false, motivo: 'evento_google_cancelado', destinoSemEvento: daAgenda(id) }, escrita));
+            expect(await destinos(id)).toEqual([]);
+          });
+
+          it('visto ativo antes de a conferência começar não a invalida', async () => {
+            const id = await criada();
+            await sincronizar([ativo(id)]);
+            await agenda().servico.cancelarConsulta(a.tenantId, id, {}, profissional());
+            expect(await destinos(id)).toEqual([]);
+          });
+        });
+
         it.each([['com outra agenda na lista', false], ['com a lista vazia e o resumo de sucesso', true]])('adotado por uma versão que não registra: a lista não prova nada (%s)', async (_nome, vazia) => {
           const id = await restaurada(vazia ? `google_destinos='{}'` : undefined);
           await owner.query(`update agenda_consultas set google_calendar_id='primary', google_event_id=$2, google_resumo='{"sincronizado":true}' where id=$1`, [id, idFixo(id)]);
@@ -1271,6 +1357,45 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
           await expect(processador.processar()).resolves.toMatchObject({ apagados: 0, bloqueados: 1 });
           expect(await tarefa(id)).toMatchObject({ ultimo_erro: 'conta_desconhecida' });
         });
+      });
+    });
+
+    describe('R4-779-12: tarefa bloqueada que passou a ter a prova completa', () => {
+      const bloqueada = async (status = 'DELETED', lista = ['profissional@exemplo.test']) => {
+        if (!(await um('select 1 from profissionais_google_conexao'))) await conectar(a, antes);
+        const id = await pendente(a, {}, { tentativas: 7 }, status, lista);
+        eventos.set(idFixo(id), { marcador: id, exclusao: 503 });
+        await expect(processador.processar()).resolves.toMatchObject({ bloqueados: 1 });
+        return id;
+      };
+      const semNinguem = (id: string) => owner.query(`update agenda_consultas set google_destinos='{}' where id=$1`, [id]);
+
+      it('a sincronização viu a exclusão na última agenda: a rodada seguinte encerra, sem chamar o Google', async () => {
+        const id = await bloqueada();
+        itensListados = [{ id: idFixo(id), status: 'cancelled', extendedProperties: { private: { octaclinConsultaId: id } } }];
+        const executor = new ExecutorTenant(runtime), google = new ServicoGoogleCalendar();
+        const conexoes = new ServicoConexaoGoogleCalendar(executor, new CriptografiaDadosSensiveis(), {} as never, google, runtime);
+        await new ServicoSincronizacaoGoogleCalendar(runtime, executor, conexoes, google,
+          new ServicoAgenda(executor, new CriptografiaDadosSensiveis(), google, {} as never, conexoes, {} as never)).reconciliar(a.tenantId, a.profissionalId);
+        expect(await destinos(id)).toEqual([]);
+        chamadas = [];
+        await expect(processador.processar()).resolves.toMatchObject({ apagados: 1, completa: true });
+        expect(await tarefa(id)).toBeUndefined();
+        expect(chamadas).toEqual([]);
+      });
+
+      it('vale mesmo com o Google desconectado', async () => {
+        const id = await bloqueada();
+        await owner.query('update profissionais_google_conexao set desconectado_em=now()');
+        await semNinguem(id);
+        await expect(processador.processar()).resolves.toMatchObject({ apagados: 1 });
+        expect(await tarefa(id)).toBeUndefined();
+      });
+
+      it('com uma agenda ainda na lista, ou com a ficha fora de DELETED, continua bloqueada', async () => {
+        const faltaUma = await bloqueada(), viva = await bloqueada('ACTIVE', []);
+        await expect(processador.processar()).resolves.toMatchObject({ apagados: 0, adiados: 0, bloqueados: 0 });
+        for (const id of [faltaUma, viva]) expect(await tarefa(id)).toMatchObject({ estado: 'bloqueada' });
       });
     });
 

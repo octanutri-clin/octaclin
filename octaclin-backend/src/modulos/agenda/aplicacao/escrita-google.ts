@@ -35,6 +35,8 @@ export interface EscritaGoogle<P = unknown> {
   vinculoInicial?: VinculoEventoGoogle;
   chave: string;
   projetar: (consulta: AgendaConsultaOrm) => P;
+  /** R4-779-11: última observação do evento ativo antes desta escrita. */
+  vistoAtivo: string;
 }
 
 /** Erro fixo da falha reprocessável de evento desatualizado (sem dado do paciente nem texto do Google). */
@@ -76,13 +78,25 @@ export const SQL_GRAVAR_DESTINO_GOOGLE = `UPDATE agenda_consultas SET google_des
       ELSE array_append(COALESCE(google_destinos, '{desconhecida}'), COALESCE($3::text, 'desconhecida')) END
   WHERE id = $1 AND tenant_id = $2`;
 
-/** R4-779-11: o Google mostrou, nesta agenda, o evento da consulta ativo. Lista nula já não prova nada. */
-export const SQL_OBSERVAR_EVENTO_GOOGLE = `UPDATE agenda_consultas SET google_destinos = array_append(google_destinos, COALESCE($3::text, 'desconhecida'))
-  WHERE id = $1 AND tenant_id = $2 AND NOT COALESCE($3::text, 'desconhecida') = ANY(google_destinos)`;
+/**
+ * R4-779-11: o Google mostrou, nesta agenda, o evento da consulta ativo. Lista nula já não prova nada. A observação ganha um
+ * número mesmo com a agenda já na lista: ele vence qualquer exclusão cuja conferência começou antes.
+ */
+export const SQL_OBSERVAR_EVENTO_GOOGLE = `UPDATE agenda_consultas SET google_visto_ativo = nextval('google_observacoes_seq'),
+    google_destinos = CASE WHEN COALESCE($3::text, 'desconhecida') = ANY(google_destinos) THEN google_destinos
+      WHEN google_destinos IS NOT NULL THEN array_append(google_destinos, COALESCE($3::text, 'desconhecida')) END
+  WHERE id = $1 AND tenant_id = $2`;
+
+/** R4-779-11: `$n` é o número de observação que a conferência conhecia ao começar. Depois dela, ninguém viu o evento ativo. */
+const sqlProvaVigente = (n: number) => `COALESCE(google_visto_ativo, 0) <= $${n}::bigint`;
 
 /** R4-779-01: o Google confirmou, nesta agenda, que o evento da consulta não existe mais. */
 export const SQL_TIRAR_DESTINO_GOOGLE = `UPDATE agenda_consultas SET google_destinos = array_remove(google_destinos, $3::text)
-  WHERE id = $1 AND tenant_id = $2 AND $3::text = ANY(google_destinos)`;
+  WHERE id = $1 AND tenant_id = $2 AND $3::text = ANY(google_destinos) AND ${sqlProvaVigente(4)}`;
+
+/** Trava a consulta e diz se a prova de uma conferência ainda vale. */
+export const SQL_TRAVAR_E_CONFERIR_PROVA_GOOGLE = `SELECT ${sqlProvaVigente(3)} AS vigente FROM agenda_consultas
+  WHERE id = $1 AND tenant_id = $2 FOR NO KEY UPDATE`;
 
 /**
  * Nada desta consulta pode estar no Google (`c` é a consulta): a lista conta a história inteira e está vazia, porque nada foi
@@ -182,12 +196,12 @@ export function iniciarEscritaGoogle<P>(
   projetar: (consulta: AgendaConsultaOrm) => P,
   seq: string
 ): EscritaGoogle<P> {
-  return { seq, tipo: 'evento', vinculoInicial: vinculoDaConsulta(consulta), chave: chaveConteudo(consulta, projetar), projetar };
+  return { seq, tipo: 'evento', vinculoInicial: vinculoDaConsulta(consulta), chave: chaveConteudo(consulta, projetar), projetar, vistoAtivo: consulta.googleVistoAtivo ?? '0' };
 }
 
 /** Escrita de cancelamento do evento (DELETE, ou constatação de que não há evento). */
 export function iniciarCancelamentoGoogle(consulta: AgendaConsultaOrm, seq: string): EscritaGoogle {
-  return { seq, tipo: 'cancelamento', vinculoInicial: vinculoDaConsulta(consulta), chave: '', projetar: () => undefined };
+  return { seq, tipo: 'cancelamento', vinculoInicial: vinculoDaConsulta(consulta), chave: '', projetar: () => undefined, vistoAtivo: consulta.googleVistoAtivo ?? '0' };
 }
 
 /**
@@ -418,8 +432,8 @@ export async function reconhecerVinculoAdotadoGoogle(
  * 5. Qualquer outro caso: nada muda.
  * Devolve `true` quando gravou algo.
  * R4-779-01: a exclusão confirmada pelo Google numa agenda tira essa agenda da lista de destinos, seja qual for a precedência da
- * escrita: o id do evento é fixo por consulta e não volta a ser criado depois de excluído. Menos a resposta de um POST que partiu
- * sem vínculo, se a consulta já ganhou um: o evento foi visto ativo depois dela (R4-779-11). Visto ativo, a agenda volta à lista.
+ * escrita: o id do evento é fixo por consulta e não volta a ser criado depois de excluído. Menos se ele foi visto ativo depois de a
+ * escrita começar: não dá para saber qual resposta é a mais nova, e a agenda fica (R4-779-11). Visto ativo, a agenda volta à lista.
  */
 export async function registrarResultadoGoogle(
   gerenciador: EntityManager,
@@ -428,10 +442,9 @@ export async function registrarResultadoGoogle(
   resultado: ResultadoGoogleCalendar,
   escrita: EscritaGoogle
 ): Promise<boolean> {
-  const adotadoDepois = escrita.tipo === 'evento' && !escrita.vinculoInicial && Boolean(vinculoDaConsulta(consulta));
   const gravou = await registrarResultado(gerenciador, tenantId, consulta, resultado, escrita);
   if (resultado.destinoComEvento !== undefined) await observarEventoGoogle(gerenciador, tenantId, consulta.id, resultado.destinoComEvento);
-  if (resultado.destinoSemEvento && !adotadoDepois) await tirarDestinoGoogle(gerenciador, tenantId, consulta.id, resultado.destinoSemEvento);
+  if (resultado.destinoSemEvento) await tirarDestinoGoogle(gerenciador, tenantId, consulta.id, resultado.destinoSemEvento, escrita.vistoAtivo);
   return gravou;
 }
 
@@ -440,8 +453,17 @@ export async function observarEventoGoogle(gerenciador: EntityManager, tenantId:
   await gerenciador.query(SQL_OBSERVAR_EVENTO_GOOGLE, [consultaId, tenantId, destino]);
 }
 
-export async function tirarDestinoGoogle(gerenciador: EntityManager, tenantId: string, consultaId: string, destino: string): Promise<void> {
-  await gerenciador.query(SQL_TIRAR_DESTINO_GOOGLE, [consultaId, tenantId, destino]);
+/** `vistoAtivo`: o número de observação que quem conferiu conhecia **antes** de perguntar ao Google. */
+export async function tirarDestinoGoogle(
+  gerenciador: EntityManager, tenantId: string, consultaId: string, destino: string, vistoAtivo: string
+): Promise<void> {
+  await gerenciador.query(SQL_TIRAR_DESTINO_GOOGLE, [consultaId, tenantId, destino, vistoAtivo]);
+}
+
+/** Para quem confere várias consultas de uma vez: um número maior que o de toda observação já gravada. */
+export async function marcarInicioDaConferencia(gerenciador: EntityManager): Promise<string> {
+  const [{ numero }] = await gerenciador.query<Array<{ numero: string }>>(`SELECT nextval('google_observacoes_seq')::text AS numero`);
+  return numero;
 }
 
 async function registrarResultado(

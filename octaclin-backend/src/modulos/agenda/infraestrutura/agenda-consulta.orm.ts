@@ -94,6 +94,10 @@ export class AgendaConsultaOrm {
   @Column({ name: 'google_vinculo_registrado', type: 'boolean', nullable: true, update: false })
   googleVinculoRegistrado?: boolean | null;
 
+  /** R4-779-11: número da última vez em que o Google mostrou o evento ativo. Nulo: nenhuma desde a 1098. */
+  @Column({ name: 'google_visto_ativo', type: 'bigint', nullable: true, insert: false, update: false })
+  googleVistoAtivo?: string | null;
+
   /** Dinheiro em centavos inteiros. Zero quando a consulta sai de pacote. */
   @Column({ name: 'valor_centavos', type: 'int', default: 0 })
   valorCentavos: number;

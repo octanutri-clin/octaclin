@@ -72,7 +72,6 @@ import {
   prepararCancelamentoDoEventoVinculado,
   registrarResultadoGoogle,
   reconhecerVinculoAdotadoGoogle,
-  tirarDestinoGoogle,
   resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
 } from './escrita-google';
@@ -1283,11 +1282,9 @@ export class ServicoAgenda {
     consultaId: string,
     dados: CancelarConsultaAgendaDto,
     profissionalId: string,
-    googleEventId: string,
-    /** R4-779-01: a agenda que avisou da exclusão. */
-    destinoSemEvento?: string
+    googleEventId: string
   ): Promise<ConsultaAgendaRespostaDto | undefined> {
-    return this.executarCancelamento(tenantId, consultaId, dados, { profissionalId, googleEventId, destinoSemEvento }, 'google', false);
+    return this.executarCancelamento(tenantId, consultaId, dados, { profissionalId, googleEventId }, 'google', false);
   }
 
   private async executarCancelamento(
@@ -1295,7 +1292,7 @@ export class ServicoAgenda {
     consultaId: string,
     dados: CancelarConsultaAgendaDto,
     escopo: {
-      profissionalId?: string; pacienteId?: string; googleEventId?: string; destinoSemEvento?: string; pacienteResponsavelId?: string;
+      profissionalId?: string; pacienteId?: string; googleEventId?: string; pacienteResponsavelId?: string;
       aindaCabe?: (gerenciador: EntityManager) => Promise<boolean>;
     },
     origem: OrigemCancelamentoConsulta,
@@ -1316,7 +1313,6 @@ export class ServicoAgenda {
         ignorarFichaBloqueada: origem === 'google'
       });
       if (!atual || (escopo.aindaCabe && !(await escopo.aindaCabe(gerenciador)))) return undefined;
-      if (escopo.destinoSemEvento) await tirarDestinoGoogle(gerenciador, tenantId, atual.id, escopo.destinoSemEvento);
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) {
         if (propagarParaGoogle) seqEscrita = await alocarSeqEscritaGoogle(gerenciador, tenantId, atual.id);
