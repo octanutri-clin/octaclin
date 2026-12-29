@@ -107,7 +107,17 @@ na matriz de retenção (gate da #723).
 - **Evento visto ativo recoloca a agenda na lista (R4-779-11).** Vale para a resposta da criação, para o evento que a sincronização
   recebe com o id fixo da consulta (adotado ou não, em qualquer situação da consulta e da ficha) e para o DELETE recusado depois de
   o evento ser lido. Sem identificar a agenda, entra `desconhecida`, mesmo que já haja outra. A sincronização lê o id da agenda uma
-  vez por rodada. A resposta atrasada de uma criação que diz "excluído" não tira a agenda se a consulta ganhou vínculo depois dela.
+  vez por rodada.
+- **A observação mais nova vence (R4-779-11). Migration 1098, `agenda_consultas.google_visto_ativo`.** Cada vez que o Google mostra o
+  evento ativo, a consulta guarda um número novo da sequência `google_observacoes_seq`, mesmo que a agenda já esteja na lista. Quem
+  pergunta ao Google (a rotina, um envio, um cancelamento ou a sincronização) guarda o número que conhecia **antes** da chamada. A
+  confirmação de exclusão só tira a agenda se, com a consulta travada, ninguém viu o evento ativo depois disso. Se alguém viu, não se
+  sabe qual resposta é a mais nova: a agenda fica, e a rotina confere de novo em uma hora, mesmo que fosse a última tentativa. É um
+  contador, não um relógio. A sequência não guarda dado, e o uso dela é liberado a qualquer role do banco, para não depender do nome
+  da role da aplicação.
+- **Tarefa bloqueada com a prova completa volta sozinha (R4-779-12).** Se a sincronização vê a exclusão na última agenda depois do
+  bloqueio, a rodada seguinte reabre a tarefa e a encerra sem chamar o Google, com a consulta e a tarefa travadas e só com a ficha em
+  `DELETED`.
 - **Migration 1098, `agenda_consultas.google_vinculo_registrado`.** Verdadeiro quando o vínculo atual foi gravado por uma versão que
   põe a agenda dele na lista. Uma versão anterior adota o evento sem mexer na lista nem no número da escrita; a coluna fica nula
   e a lista não prova nada, vazia ou não, qualquer que seja o resumo (R4-779-11).
@@ -120,7 +130,7 @@ na matriz de retenção (gate da #723).
   credencial ativa diferente reabre a tarefa bloqueada (R4-779-05).
 - **Migration 1098, `agenda_remocoes_google.bloqueio`.** Um identificador novo a cada bloqueio, nulo fora dele. A fatia 3c usa para
   a conferência à mão valer só para o bloqueio que a pessoa leu.
-- **A migration 1098 só acrescenta colunas que aceitam nulo.** Nenhuma linha é reescrita: uma leitura que já estava aberta (exportação
+- **A migration 1098 só acrescenta colunas que aceitam nulo e a sequência.** Nenhuma linha é reescrita: uma leitura que já estava aberta (exportação
   da ficha, relatório) continua vendo as consultas (R4-779-10).
 - **A fila se recompõe sozinha (R4-779-07).** A cada rodada, toda consulta de ficha `DELETED` que ainda pode ter evento e não tem
   tarefa ganha uma, em qualquer situação, inclusive concluída, com a limpeza da agenda ligada ou não. Vale para fichas eliminadas por
@@ -151,6 +161,8 @@ na matriz de retenção (gate da #723).
 - Evento excluído pelo OctaClin e restaurado à mão na lixeira do Google volta para a lista quando a sincronização desta versão o
   vê. Se ela não o vê (conta desconectada ou trocada, ou restauração enquanto uma versão anterior sincronizava), o OctaClin não o
   acompanha.
+- Evento restaurado no Google depois que a tarefa já encerrou: se a consulta ainda existe e a sincronização vê o evento, ela volta
+  para a fila. Se a limpeza já apagou a consulta, não há mais o que ligar ao evento.
 - A criação do evento avisa o paciente (`sendUpdates=all`). Uma criação enviada segundos antes da eliminação ainda pode gerar o
   convite; a rotina apaga o evento, não o e-mail.
 

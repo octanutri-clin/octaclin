@@ -63,11 +63,14 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
       .withEnvironment({ POSTGRES_USER: 'owner', POSTGRES_PASSWORD: 'owner-synthetic', POSTGRES_DB: 'agenda_test' })
       .withExposedPorts(5432).withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/i, 2)).start();
     conn = { host: container.getHost(), port: container.getMappedPort(5432), database: 'agenda_test' };
-    // A tabela nasce do próprio ORM e perde as colunas da 1090: a migration é aplicada sobre o esquema anterior.
+    // A tabela nasce do próprio ORM e perde as colunas da 1090: a migration é aplicada sobre o esquema anterior. A sequência é da
+    // 1098 e o ORM não a conhece: o código de hoje precisa dela para gravar o vínculo.
     const esquema = new DataSource({ type: 'postgres', ...conn, username: 'owner', password: 'owner-synthetic', entities: [AgendaConsultaOrm], synchronize: true, logging: false });
     await esquema.initialize(); await esquema.destroy();
     owner = new Client({ ...conn, user: 'owner', password: 'owner-synthetic' }); await owner.connect();
     await owner.query(`alter table agenda_consultas drop column google_resumo, drop column google_resumo_seq, drop column google_escrita_seq;
+      create sequence google_observacoes_seq as bigint;
+      grant usage on sequence google_observacoes_seq to public;
       create role app_runtime login password 'runtime-synthetic' nosuperuser nobypassrls;
       alter table agenda_consultas enable row level security;
       alter table agenda_consultas force row level security;
