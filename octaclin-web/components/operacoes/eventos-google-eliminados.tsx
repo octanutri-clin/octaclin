@@ -106,7 +106,7 @@ export function EventosGoogleEliminados() {
             </p>
           ) : null}
         </div>
-        <Botao type="button" onClick={() => abrirPagina(posicoes)} carregando={carregando} aria-label="Atualizar eventos do Google">
+        <Botao type="button" onClick={() => abrirPagina([])} carregando={carregando} aria-label="Atualizar eventos do Google">
           <RefreshCcw size={16} aria-hidden="true" />
           Atualizar
         </Botao>

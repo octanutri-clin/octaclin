@@ -7,7 +7,7 @@ import { GET } from '../app/api/operacoes/lgpd/eventos-google/route';
 const { __clearCookies, __setCookies } = nextHeaders as typeof nextHeaders & { __clearCookies: () => void; __setCookies: (cookies: Record<string, string>) => void };
 const ID = '11111111-1111-4111-8111-111111111111';
 const VERSAO = '22222222-2222-4222-8222-222222222222';
-const POSICAO = `${ID}_1782918000000000_${VERSAO}`;
+const POSICAO = 'Aa0_-'.repeat(50);
 const LER = 'operacoes.auditoria.ler', ENCERRAR = 'operacoes.outbox.reprocessar';
 
 const entrar = (permissoes: string[]) => __setCookies({
@@ -39,7 +39,10 @@ test('recusa sem chamar o backend: sessão, permissão, origem e id', async () =
     [[LER, ENCERRAR], () => encerrar(ID, undefined, { versao: '1798458698121000' }), 400],
     [[LER, ENCERRAR], () => encerrar(ID, undefined, 'nao é json'), 400],
     [[LER, ENCERRAR], () => listar('?depoisDe='), 400],
-    [[LER, ENCERRAR], () => listar(`?depoisDe=${POSICAO}%26x=2`), 400]
+    [[LER, ENCERRAR], () => listar(`?depoisDe=${POSICAO}%26x=2`), 400],
+    [[LER, ENCERRAR], () => listar(`?depoisDe=${'a'.repeat(401)}`), 400],
+    // R4-780-07: a posição legível, com profissional, horário e tarefa, não passa.
+    [[LER, ENCERRAR], () => listar(`?depoisDe=x_1_y`), 400]
   ] as const) {
     if (permissoes) entrar([...permissoes]); else __clearCookies();
     await comBackend(() => Response.json({}), async (chamadas) => {

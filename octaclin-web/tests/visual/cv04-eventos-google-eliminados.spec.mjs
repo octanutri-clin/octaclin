@@ -154,6 +154,19 @@ test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
     expect(pedidas.at(-1)).toBe(null);
   });
 
+  test('R4-780-04: Atualizar recomeça a lista e mostra o que foi bloqueado antes da página aberta', async ({ page }) => {
+    let novo = false;
+    const secao = await abrir(page, (depoisDe) => depoisDe
+      ? lista([evento(5, 'google_desconectado')], { total: novo ? 52 : 51, depoisDe })
+      : lista([...(novo ? [evento(1, 'conexao_trocada')] : []), evento(2, 'google_desconectado')], { total: novo ? 52 : 51, proxima: 'posicao-1' }));
+    await secao.getByRole('button', { name: 'Próxima' }).click();
+    await expect(secao.getByRole('navigation')).toContainText('Página 2');
+    novo = true;
+    await secao.getByRole('button', { name: 'Atualizar eventos do Google' }).click();
+    await expect(secao.getByRole('navigation')).toContainText('Página 1 | 52 eventos no total');
+    await expect(secao.getByRole('listitem').first()).toContainText('Consulta de 01/07/2026');
+  });
+
   test('R4-780-04: o último da segunda página saiu: volta à primeira, sem dizer que não há eventos', async ({ page }) => {
     let encerrado = false;
     const secao = await abrir(page, (depoisDe) => {

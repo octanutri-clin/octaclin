@@ -784,7 +784,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
       await pendente(a);
       await pendente(b, {}, bloqueada('google_desconectado'));
 
-      const lista = await central().listar(a.tenantId);
+      const lista = await central().listar(a.tenantId, autor.usuarioId);
 
       expect(lista).toMatchObject({ aguardando: 1, total: 3, depoisDe: null, proxima: null });
       const comum = { versao: expect.stringMatching(/^[0-9a-f-]{36}$/), bloqueadoEm: desde.toISOString(), podeEncerrar: true, conferirDepoisDe: expect.any(String) };
@@ -799,7 +799,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
 
     it('nome do profissional ilegível não derruba a lista', async () => {
       await pendente(b, {}, bloqueada('google_desconectado'));
-      await expect(central().listar(b.tenantId)).resolves.toMatchObject({ total: 1, itens: [{ profissional: null }] });
+      await expect(central().listar(b.tenantId, autor.usuarioId)).resolves.toMatchObject({ total: 1, itens: [{ profissional: null }] });
     });
 
     /** Mais bloqueadas iguais à da consulta `id`, para encher páginas. */
@@ -811,19 +811,33 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
     it('R4-780-04: 50 por página, sem repetir nem pular, mesmo com profissional vazio e consultas no mesmo minuto', async () => {
       await encher(await pendente(a, {}, bloqueada('ficha_nao_eliminada')), 60);
       await encher(await pendente(a, { profissional_id: null }, bloqueada('sem_conexao')), 40);
-      const primeira = await central().listar(a.tenantId);
-      const segunda = await central().listar(a.tenantId, primeira.proxima!);
-      const terceira = await central().listar(a.tenantId, segunda.proxima!);
+      const primeira = await central().listar(a.tenantId, autor.usuarioId);
+      const segunda = await central().listar(a.tenantId, autor.usuarioId, primeira.proxima!);
+      const terceira = await central().listar(a.tenantId, autor.usuarioId, segunda.proxima!);
       expect([primeira, segunda, terceira].map((p) => [p.total, p.itens.length, p.depoisDe, p.proxima === null])).toEqual([[102, 50, null, false], [102, 50, primeira.proxima, false], [102, 2, segunda.proxima, true]]);
       expect(new Set([primeira, segunda, terceira].flatMap(ids)).size).toBe(102);
-      for (const ruim of ['2', 'x', `${randomUUID()}_1`, `${'-'.repeat(36)}_1_${randomUUID()}`]) await expect(central().listar(a.tenantId, ruim)).rejects.toMatchObject({ status: 400 });
+      for (const ruim of ['2', 'x', `${randomUUID()}_1`, `${'-'.repeat(36)}_1_${randomUUID()}`]) await expect(central().listar(a.tenantId, autor.usuarioId, ruim)).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('R4-780-07: a posição da página não diz nada sobre a consulta e só serve a quem a recebeu', async () => {
+      await encher(await pendente(a, {}, bloqueada('google_desconectado')), 50);
+      const { proxima, itens } = await central().listar(a.tenantId, autor.usuarioId);
+      expect(proxima).toMatch(/^[A-Za-z0-9_-]{40,400}$/);
+      const aberta = `${proxima}${Buffer.from(proxima!, 'base64url').toString('latin1')}`;
+      for (const dado of [a.profissionalId, itens[49].id, String(new Date(itens[49].consultaInicioEm).getTime())]) expect(aberta).not.toContain(dado);
+      await expect(central().listar(a.tenantId, autor.usuarioId, proxima!)).resolves.toMatchObject({ depoisDe: proxima, itens: [expect.anything()] });
+      await expect(central().listar(a.tenantId, randomUUID(), proxima!)).rejects.toMatchObject({ status: 400 });
+      await expect(central().listar(b.tenantId, autor.usuarioId, proxima!)).rejects.toMatchObject({ status: 400 });
+      const adulterada = Buffer.from(proxima!, 'base64url'); adulterada[adulterada.length - 1] ^= 1;
+      const deOutroUso = new CriptografiaDadosSensiveis().criptografar(`${a.profissionalId}_1_${randomUUID()}`);
+      for (const ruim of [adulterada, deOutroUso]) await expect(central().listar(a.tenantId, autor.usuarioId, ruim.toString('base64url'))).rejects.toMatchObject({ status: 400 });
     });
 
     it('R4-780-04: outra pessoa encerra itens já vistos, e a página seguinte não pula nenhum', async () => {
       await encher(await pendente(a, {}, bloqueada('google_desconectado')), 50);
-      const primeira = await central().listar(a.tenantId);
+      const primeira = await central().listar(a.tenantId, autor.usuarioId);
       for (const { id, versao } of primeira.itens.slice(0, 2)) await central().encerrar(a.tenantId, id, versao, autor.usuarioId);
-      const segunda = await central().listar(a.tenantId, primeira.proxima!);
+      const segunda = await central().listar(a.tenantId, autor.usuarioId, primeira.proxima!);
       expect([segunda.total, segunda.itens.length]).toEqual([49, 1]);
       expect(ids(primeira)).not.toContain(segunda.itens[0].id);
     });
@@ -831,13 +845,13 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
     it('R4-780-04: os seguintes saíram e ainda há itens: volta ao começo, nunca uma página vazia', async () => {
       const id = await pendente(a, {}, bloqueada('google_desconectado'));
       await encher(id, 50);
-      const { proxima } = await central().listar(a.tenantId);
-      const [ultima] = (await central().listar(a.tenantId, proxima!)).itens;
+      const { proxima } = await central().listar(a.tenantId, autor.usuarioId);
+      const [ultima] = (await central().listar(a.tenantId, autor.usuarioId, proxima!)).itens;
       await central().encerrar(a.tenantId, ultima.id, ultima.versao, autor.usuarioId);
-      const lista = await central().listar(a.tenantId, proxima!);
+      const lista = await central().listar(a.tenantId, autor.usuarioId, proxima!);
       expect([lista.total, lista.itens.length, lista.depoisDe, lista.proxima]).toEqual([50, 50, null, null]);
       await owner.query('truncate agenda_remocoes_google');
-      await expect(central().listar(a.tenantId, proxima!)).resolves.toMatchObject({ total: 0, itens: [], depoisDe: null });
+      await expect(central().listar(a.tenantId, autor.usuarioId, proxima!)).resolves.toMatchObject({ total: 0, itens: [], depoisDe: null });
     });
 
     it('R4-780-04: total e itens saem da mesma visão, mesmo com um encerramento entre as duas leituras', async () => {
@@ -852,7 +866,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
         });
         return operacao(g);
       }, isolamento));
-      const lista = await new ServicoRemocoesGoogleBloqueadas(executor, new CriptografiaDadosSensiveis()).listar(a.tenantId);
+      const lista = await new ServicoRemocoesGoogleBloqueadas(executor, new CriptografiaDadosSensiveis()).listar(a.tenantId, autor.usuarioId);
       expect([lista.total, lista.itens.length]).toEqual([1, 1]);
       expect(await tarefa(id)).toBeUndefined();
     });
@@ -863,28 +877,45 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
       ['criação que ficou incerta', { google_calendar_id: null, google_event_id: null, google_resumo: JSON.stringify({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_INCERTO }) }]
     ])('R4-780-06: %s: só dá para confirmar depois das 24 horas da rotina', async (_, extra) => {
       const id = await pendente(a, { ...vinculo(), google_escritas_respondidas: true, ...extra }, { ...bloqueada('sem_conexao'), criado_em: horas(-23) });
-      const [cedo] = (await central().listar(a.tenantId)).itens;
+      const [cedo] = (await central().listar(a.tenantId, autor.usuarioId)).itens;
       expect(cedo.podeEncerrar).toBe(false);
-      expect(Math.abs(new Date(cedo.conferirDepoisDe!).getTime() - horas(1).getTime())).toBeLessThan(60_000);
+      expect(Math.abs(new Date(cedo.conferirDepoisDe!).getTime() - horas(1).getTime())).toBeLessThan(61_000);
       await expect(encerrar(id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('ainda pode aparecer') });
       expect(await tarefa(id)).toMatchObject({ estado: 'bloqueada' });
       expect(await trilha(id)).toEqual([]);
 
-      await owner.query(`update agenda_remocoes_google set criado_em = criado_em - interval '61 minutes'`);
+      await owner.query(`update agenda_remocoes_google set criado_em = criado_em - interval '62 minutes'`);
       // Continua dizendo a hora: a busca feita antes dela não vale.
-      const [depois] = (await central().listar(a.tenantId)).itens;
+      const [depois] = (await central().listar(a.tenantId, autor.usuarioId)).itens;
       expect(depois).toMatchObject({ podeEncerrar: true, conferirDepoisDe: expect.any(String) });
       await expect(encerrar(id)).resolves.toBeUndefined();
     });
 
+    it.each([['no meio do minuto', '59.5 seconds', 60], ['no minuto exato', '0 seconds', 0]])('R4-780-06: o prazo mostrado é um minuto cheio, nunca antes do real, e é o mesmo que o servidor cobra (%s)', async (_, resto, folga) => {
+      const id = await pendente(a, { ...vinculo(), google_escritas_respondidas: false }, bloqueada('sem_conexao'));
+      const criar = (atraso: string) => owner.query(`update agenda_remocoes_google set criado_em = date_trunc('minute', clock_timestamp()) - interval '24 hours' + $1::interval + $2::interval`, [atraso, resto]);
+      await criar('10 minutes');
+      const real = (await um(`select criado_em + interval '24 hours' as d from agenda_remocoes_google where consulta_id=$1`, [id])).d as Date;
+      const [{ conferirDepoisDe }] = (await central().listar(a.tenantId, autor.usuarioId)).itens;
+      const mostrado = new Date(conferirDepoisDe!);
+      expect([mostrado.getUTCSeconds(), mostrado.getUTCMilliseconds()]).toEqual([0, 0]);
+      expect(mostrado.getTime() - real.getTime()).toBe(folga && folga * 1000 - 59_500);
+      // O prazo real já passou, o mostrado ainda não: a lista e a confirmação dizem o mesmo.
+      if (!folga) return;
+      if (new Date().getSeconds() > 50) await new Promise((seguir) => setTimeout(seguir, 11_000));
+      await owner.query(`update agenda_remocoes_google set criado_em = clock_timestamp() - interval '24 hours'`);
+      expect((await central().listar(a.tenantId, autor.usuarioId)).itens[0].podeEncerrar).toBe(false);
+      await expect(encerrar(id)).rejects.toMatchObject({ status: 409 });
+    }, 20_000);
+
     it('ficha não eliminada: a lista já diz que não dá para confirmar', async () => {
       await pendente(a, {}, bloqueada('ficha_nao_eliminada'), 'RETENTION_HELD');
-      await expect(central().listar(a.tenantId)).resolves.toMatchObject({ itens: [{ podeEncerrar: false }] });
+      await expect(central().listar(a.tenantId, autor.usuarioId)).resolves.toMatchObject({ itens: [{ podeEncerrar: false }] });
     });
 
     it('R4-780-06: todas as escritas respondidas: não precisa esperar', async () => {
       const id = await pendente(a, { ...vinculo(), google_escritas_respondidas: true }, { ...bloqueada('google_desconectado'), criado_em: horas(-1) });
-      await expect(central().listar(a.tenantId)).resolves.toMatchObject({ itens: [{ podeEncerrar: true, conferirDepoisDe: null }] });
+      await expect(central().listar(a.tenantId, autor.usuarioId)).resolves.toMatchObject({ itens: [{ podeEncerrar: true, conferirDepoisDe: null }] });
       await expect(encerrar(id)).resolves.toBeUndefined();
     });
 
@@ -892,7 +923,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
       await conectar(a, antes, antes, horas(-100));
       const id = await vinculada(a, 'evt', {}, {}, ['anterior@exemplo.test']);
       await processador.processar();
-      const [lido] = (await central().listar(a.tenantId)).itens;
+      const [lido] = (await central().listar(a.tenantId, autor.usuarioId)).itens;
       expect(lido).toMatchObject({ motivo: 'google_desconectado' });
       // Com o modal aberto, o profissional reconecta e a rotina para por outro motivo.
       await owner.query('update profissionais_google_conexao set desconectado_em=null, conectado_em=$1', [horas(-1)]);
@@ -900,14 +931,14 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
       expect(await tarefa(id)).toMatchObject({ estado: 'bloqueada', ultimo_erro: 'conexao_trocada' });
       await expect(central().encerrar(a.tenantId, lido.id, lido.versao, autor.usuarioId)).rejects.toMatchObject({ status: 409 });
       expect(await trilha(id)).toEqual([]);
-      const [relido] = (await central().listar(a.tenantId)).itens;
+      const [relido] = (await central().listar(a.tenantId, autor.usuarioId)).itens;
       await expect(central().encerrar(a.tenantId, relido.id, relido.versao, autor.usuarioId)).resolves.toBeUndefined();
       expect(await trilha(id)).toMatchObject([{ metadados: { motivoTecnico: 'conexao_trocada' } }]);
     });
 
     it('R4-780-03: o mesmo motivo, no mesmo instante, ainda é outro bloqueio', async () => {
       const id = await pendente(a, vinculo(), bloqueada('google_desconectado'));
-      const [lido] = (await central().listar(a.tenantId)).itens;
+      const [lido] = (await central().listar(a.tenantId, autor.usuarioId)).itens;
       await owner.query('update agenda_remocoes_google set bloqueio = gen_random_uuid()');
       await expect(central().encerrar(a.tenantId, lido.id, lido.versao, autor.usuarioId)).rejects.toMatchObject({ status: 409 });
       expect(await tarefa(id)).toBeDefined();
@@ -956,7 +987,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
       const tarefaId = await idTarefa(id);
       await expect(encerrar(id, randomUUID())).rejects.toThrow();
       expect(await tarefa(id)).toBeDefined();
-      const [{ versao }] = (await central().listar(a.tenantId)).itens;
+      const [{ versao }] = (await central().listar(a.tenantId, autor.usuarioId)).itens;
       const dois = await Promise.allSettled([1, 2].map(() => central().encerrar(a.tenantId, tarefaId, versao, autor.usuarioId)));
       expect(dois.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
       expect(dois.find(({ status }) => status === 'rejected')).toMatchObject({ reason: { status: 404 } });

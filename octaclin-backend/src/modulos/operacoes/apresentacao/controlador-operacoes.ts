@@ -422,7 +422,7 @@ export class ControladorOperacoes {
   @Get('lgpd/eventos-google')
   @Header('Cache-Control', 'private, no-store')
   listarEventosGoogleEliminados(@UsuarioAtual() usuario: UsuarioAutenticado, @Query('depoisDe') depoisDe?: string) {
-    return this.remocoesGoogle.listar(usuario.tenantId, depoisDe);
+    return this.remocoesGoogle.listar(usuario.tenantId, usuario.usuarioId, depoisDe);
   }
 
   /** A trilha e gravada na mesma transacao: sem ela, a pendencia continua. */

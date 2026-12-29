@@ -3,7 +3,8 @@ import { ErroPermissaoAusente, ErroSessaoAusente, exigirPermissaoBff, requisitar
 
 const PRIVADOS = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
 
-const POSICAO = /^[0-9a-f-]{36}_-?\d{1,16}_[0-9a-f-]{36}$/;
+/** Cifrada pelo backend: a posição passa pela URL e não pode dizer nada da consulta (R4-780-07). */
+const POSICAO = /^[A-Za-z0-9_-]{40,400}$/;
 
 export async function GET(request: Request) {
   try {

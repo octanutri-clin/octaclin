@@ -44,11 +44,17 @@ export interface EventosGoogleBloqueados {
 
 /**
  * Posição na lista: profissional, início da consulta (µs) e tarefa. É o valor do último item visto, e não quantos vieram antes:
- * quando alguém encerra um item já visto, os seguintes não mudam de lugar (R4-780-04).
+ * quando alguém encerra um item já visto, os seguintes não mudam de lugar (R4-780-04). Vai cifrada para a tela, com a clínica e a
+ * pessoa: ela passa pela URL, que pode ficar em registros de acesso (R4-780-07).
  */
 const PROFISSIONAL = `coalesce(c.profissional_id, 'ffffffff-ffff-ffff-ffff-ffffffffffff')`;
 const POSICAO = /^([0-9a-f-]{36})_(-?\d{1,16})_([0-9a-f-]{36})$/;
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/**
+ * O fim da espera, no minuto cheio seguinte: a tela mostra horas e minutos, e o que ela mostra nunca pode vir antes do prazo real.
+ * A lista e a confirmação usam este mesmo limite (R4-780-06).
+ */
+const LIBERADA_EM = `date_trunc('minute', criado_em + ${ESPERA_ENVIO_SEM_RESPOSTA_HORAS} * interval '1 hour' + interval '1 minute' - interval '1 microsecond')`;
 
 interface LinhaBloqueada {
   id: string; consultaId: string; bloqueio: string | null; fuso: string; ultimo_erro: string | null; atualizado_em: Date;
@@ -64,9 +70,9 @@ export class ServicoRemocoesGoogleBloqueadas {
   ) {}
 
   /** Total e página saem da mesma visão do banco. Se tudo depois da posição já saiu, volta ao começo. */
-  async listar(tenantId: string, depoisDe?: string): Promise<EventosGoogleBloqueados> {
-    const posicao = depoisDe ? POSICAO.exec(depoisDe) : null;
-    if (depoisDe && !(posicao && UUID.test(posicao[1]) && UUID.test(posicao[3]))) throw new BadRequestException('Posição da lista inválida.');
+  async listar(tenantId: string, usuarioId: string, depoisDe?: string): Promise<EventosGoogleBloqueados> {
+    const dono = `eventos-google-eliminados/${tenantId}/${usuarioId}/`;
+    const posicao = depoisDe ? this.abrirPosicao(dono, depoisDe) : null;
     return this.executorTenant.executar(tenantId, async (g) => {
       const [totais] = await g.query<Array<{ aguardando: number; total: number }>>(
         `select count(*) filter (where estado = 'pendente')::int as aguardando, count(*) filter (where estado = 'bloqueada')::int as total
@@ -74,14 +80,14 @@ export class ServicoRemocoesGoogleBloqueadas {
       const buscar = (desde: string[] | null) => g.query<LinhaBloqueada[]>(
         `select t.id, t.consulta_id as "consultaId", t.bloqueio, c.timezone as fuso, t.ultimo_erro, t.atualizado_em, c.inicio_em, c.fim_em, p.nome_criptografado as nome,
             ${PROFISSIONAL} || '_' || (extract(epoch from c.inicio_em) * 1000000)::bigint || '_' || t.id as posicao,
-            t.criado_em + $2 * interval '1 hour' as liberada_em, t.criado_em + $2 * interval '1 hour' <= clock_timestamp() as liberada
-          from agenda_remocoes_google t
+            t.liberada_em, t.liberada_em <= clock_timestamp() as liberada
+          from (select *, ${LIBERADA_EM} as liberada_em from agenda_remocoes_google) t
           join agenda_consultas c on c.tenant_id = t.tenant_id and c.id = t.consulta_id
           left join profissionais p on p.tenant_id = c.tenant_id and p.id = c.profissional_id
           where t.tenant_id = $1 and t.estado = 'bloqueada'
-            and ($3::uuid is null or (${PROFISSIONAL}, c.inicio_em, t.id) > ($3::uuid, timestamptz 'epoch' + $4::bigint * interval '1 microsecond', $5::uuid))
-          order by ${PROFISSIONAL}, c.inicio_em, t.id limit ${LIMITE + 1}`, [tenantId, ESPERA_ENVIO_SEM_RESPOSTA_HORAS, ...(desde ?? [null, null, null])]);
-      let desde = posicao ? posicao.slice(1) : null;
+            and ($2::uuid is null or (${PROFISSIONAL}, c.inicio_em, t.id) > ($2::uuid, timestamptz 'epoch' + $3::bigint * interval '1 microsecond', $4::uuid))
+          order by ${PROFISSIONAL}, c.inicio_em, t.id limit ${LIMITE + 1}`, [tenantId, ...(desde ?? [null, null, null])]);
+      let desde = posicao;
       let linhas = await buscar(desde);
       if (desde && !linhas.length) linhas = await buscar(desde = null);
       const temMais = linhas.length > LIMITE;
@@ -94,7 +100,8 @@ export class ServicoRemocoesGoogleBloqueadas {
         where: { tenantId, id: In(linhas.map((linha) => linha.consultaId)) }
       })).map((consulta) => [consulta.id, consulta]));
       return {
-        ...totais, depoisDe: desde && depoisDe ? depoisDe : null, proxima: temMais ? linhas[LIMITE - 1].posicao : null,
+        ...totais, depoisDe: desde && depoisDe ? depoisDe : null,
+        proxima: temMais ? this.criptografia.criptografar(dono + linhas[LIMITE - 1].posicao).toString('base64url') : null,
         itens: linhas.map((linha) => {
           const semResposta = envioSemResposta(consultas.get(linha.consultaId)!);
           const motivo = linha.ultimo_erro ?? 'falha_google_calendar';
@@ -128,8 +135,8 @@ export class ServicoRemocoesGoogleBloqueadas {
           where c.tenant_id = $1 and c.id = (select consulta_id from agenda_remocoes_google where tenant_id = $1 and id = $2)
           for no key update of c`, [tenantId, tarefaId]);
       const [tarefa] = consulta ? await g.query<Array<{ estado: string; bloqueio: string | null; ultimo_erro: string | null; liberada: boolean }>>(
-        `select estado, bloqueio, ultimo_erro, criado_em + $3 * interval '1 hour' <= clock_timestamp() as liberada
-          from agenda_remocoes_google where tenant_id = $1 and id = $2 for update`, [tenantId, tarefaId, ESPERA_ENVIO_SEM_RESPOSTA_HORAS]) : [];
+        `select estado, bloqueio, ultimo_erro, ${LIBERADA_EM} <= clock_timestamp() as liberada
+          from agenda_remocoes_google where tenant_id = $1 and id = $2 for update`, [tenantId, tarefaId]) : [];
       if (!tarefa) throw new NotFoundException('Este evento já saiu da lista.');
       if (tarefa.estado !== 'bloqueada') throw new ConflictException('O OctaClin voltou a tentar apagar este evento. Atualize a lista.');
       if (tarefa.bloqueio !== versao.toLowerCase()) throw new ConflictException('O OctaClin tentou de novo depois que você abriu a lista. Leia o item outra vez antes de confirmar.');
@@ -145,6 +152,16 @@ export class ServicoRemocoesGoogleBloqueadas {
         metadados: { motivoTecnico: tarefa.ultimo_erro }
       });
     });
+  }
+
+  private abrirPosicao(dono: string, cifrada: string): string[] {
+    let aberta = '';
+    try {
+      aberta = this.criptografia.descriptografar(Buffer.from(cifrada, 'base64url'));
+    } catch { /* cai na recusa abaixo, sem dizer o motivo */ }
+    const partes = aberta.startsWith(dono) ? POSICAO.exec(aberta.slice(dono.length)) : null;
+    if (!partes) throw new BadRequestException('Posição da lista inválida.');
+    return partes.slice(1);
   }
 
   private lerNome(valor: Buffer | null): string | null {
