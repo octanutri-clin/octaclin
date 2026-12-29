@@ -82,12 +82,12 @@ na matriz de retenção (gate da #723).
 | Situação | O que faz |
 | --- | --- |
 | Nenhum envio autorizado e sem vínculo (a eliminação chegou antes da decisão) | Encerra sem chamar o Google (R4-779-09) |
-| Envio feito só para a agenda de hoje | Procura pelo evento vinculado ou, sem vínculo, pelo id fixo da consulta. Só apaga com o marcador dela, sem avisar. Apagado, já cancelado, 410 ou ausente na lista completa: feito |
+| Só falta conferir a agenda de hoje | Procura pelo evento vinculado ou, sem vínculo, pelo id fixo da consulta. Só apaga com o marcador dela, sem avisar. Apagado, já cancelado, 410 ou ausente na lista completa: feito |
 | Envio feito para outra agenda | Não procura nem apaga na de hoje: `conexao_trocada` |
-| Envio feito para mais de uma agenda | Apaga na de hoje, se ela for uma delas, e bloqueia: `conexao_trocada` |
-| Não se sabe para onde foi (consulta anterior à 1098, agenda não identificada no envio, ou escrita de versão que não registra o destino) | Apaga o que achar na de hoje e bloqueia: `conta_desconhecida` |
+| Faltam a de hoje e outras | Confere e apaga na de hoje, tira só ela da lista e bloqueia: `conexao_trocada`. Conectada a outra conta, a rotina confere a que falta. Quando não falta nenhuma, encerra, mesmo que cada uma tenha sido conferida em uma rodada |
+| Não se sabe para onde foi (consulta anterior à 1098, agenda não identificada no envio ou na adoção, ou escrita ou vínculo de versão que não registra) | Apaga o que achar na de hoje e bloqueia: `conta_desconhecida` |
 | Profissional sem conexão | `sem_conexao`, sem chamar o Google. Com a agenda compartilhada antiga (`GOOGLE_CALENDAR_REFRESH_TOKEN`), valem as linhas acima |
-| Google desconectado | `google_desconectado`. Volta sozinha quando o profissional reconecta, inclusive se foi durante a rodada (R4-779-05) |
+| Google desconectado | `google_desconectado`. Volta sozinha quando o profissional reconecta, inclusive se foi durante a rodada (R4-779-05). Não usa a agenda compartilhada |
 | Falha (rede, 403, lista ilegível, marcador de outra consulta, acesso revogado, evento mudou depois da conferência) | Novas tentativas em 1, 4, 16 e 24 h (quatro vezes); a oitava falha bloqueia |
 
 - **Migration 1098, `agenda_consultas.google_destinos`.** Sob a mesma trava que autoriza a criação do evento, e antes do envio,
@@ -96,14 +96,27 @@ na matriz de retenção (gate da #723).
   e a lista ganha o item `desconhecida`, que não sai mais (R4-779-01 e 04).
 - **A agenda sai da lista quando o próprio Google confirma ali a exclusão** (R4-779-01): DELETE aceito, 410, evento lido como
   cancelado, ou o aviso de exclusão que a sincronização recebeu daquela agenda. A agenda é identificada de novo, com a mesma
-  credencial; se não der, continua na lista. "Não achei" não tira. Vazia quer dizer "o evento não está em nenhuma agenda", e é a
+  credencial; se não der, continua na lista. Vazia quer dizer "o evento não está em nenhuma agenda", e é a
   única prova que libera a consulta. O resumo `sincronizado` e a situação `cancelada` não provam nada sozinhos: o primeiro pode
-  ser o da criação, e a segunda pode ter vindo de outra agenda. Evento restaurado no Google e adotado de novo recoloca `desconhecida`.
+  ser o da criação, e a segunda pode ter vindo de outra agenda.
+- **"Não achei" só tira a agenda da lista na rotina da ficha eliminada** (R4-779-01). Ali a prova é a listagem completa daquela
+  agenda desde a criação da consulta, com os excluídos, sem nenhum evento dela. Vale porque a ficha está em `DELETED`, nenhum envio
+  novo é autorizado, e a rotina já esperou 10 minutos ou, com envio sem resposta, 24 horas. Em qualquer outro lugar (cancelamento,
+  central, sincronização) "não achei" não tira nada. A retirada e o encerramento acontecem juntos, com a consulta e a tarefa
+  travadas e a reserva conferida.
+- **Evento visto ativo recoloca a agenda na lista (R4-779-11).** Vale para a resposta da criação, para o evento que a sincronização
+  recebe com o id fixo da consulta (adotado ou não, em qualquer situação da consulta e da ficha) e para o DELETE recusado depois de
+  o evento ser lido. Sem identificar a agenda, entra `desconhecida`, mesmo que já haja outra. A sincronização lê o id da agenda uma
+  vez por rodada. A resposta atrasada de uma criação que diz "excluído" não tira a agenda se a consulta ganhou vínculo depois dela.
+- **Migration 1098, `agenda_consultas.google_vinculo_registrado`.** Verdadeiro quando o vínculo atual foi gravado por uma versão que
+  põe a agenda dele na lista. Uma versão anterior adota o evento sem mexer na lista nem no número da escrita; a coluna fica nula
+  e a lista não prova nada, vazia ou não, qualquer que seja o resumo (R4-779-11).
 - **Migration 1098, `agenda_consultas.google_destinos_seq`.** Número da última escrita feita por uma versão que registra
   destinos. A lista só vale quando ele é igual a `google_escrita_seq`: uma versão anterior soma a escrita e não mexe nele, e a
   diferença aparece sozinha (R4-779-07).
 - **Migration 1098, `agenda_remocoes_google.conexao_vista`.** O sha256 da credencial cifrada que a tentativa leu, ou nula se não
-  havia conexão. Cada reconexão grava uma cifra nova, então é ela a geração da conexão, em qualquer versão do código e sem relógio:
+  havia nenhuma. Sem conexão própria, é o sha256 da configuração da agenda compartilhada (cliente, credencial e agenda): configurar
+  ou trocar qualquer uma reabre as tarefas desses profissionais. Configuração incompleta conta como nenhuma. Cada reconexão grava uma cifra nova, então é ela a geração da conexão, em qualquer versão do código e sem relógio:
   credencial ativa diferente reabre a tarefa bloqueada (R4-779-05).
 - **Migration 1098, `agenda_remocoes_google.bloqueio`.** Um identificador novo a cada bloqueio, nulo fora dele. A fatia 3c usa para
   a conferência à mão valer só para o bloqueio que a pessoa leu.
@@ -111,7 +124,8 @@ na matriz de retenção (gate da #723).
   da ficha, relatório) continua vendo as consultas (R4-779-10).
 - **A fila se recompõe sozinha (R4-779-07).** A cada rodada, toda consulta de ficha `DELETED` que ainda pode ter evento e não tem
   tarefa ganha uma, em qualquer situação, inclusive concluída, com a limpeza da agenda ligada ou não. Vale para fichas eliminadas por
-  uma versão anterior e para as de antes da 1097. O log conta quantas (`recompostas`).
+  uma versão anterior e para as de antes da 1097. A rodada passa por todas as fichas da clínica, em lotes de 200, e a que falha não
+  impede as seguintes. O log conta quantas entraram (`recompostas`) e quantas fichas falharam (`com erro`).
 - O DELETE leva a versão do evento em que o marcador foi conferido (`If-Match`). Se o evento mudou, o Google recusa e a próxima
   tentativa confere tudo de novo. Sem a versão, não apaga (R4-779-08).
 - A mesma prova (`SQL_SEM_EVENTO_NO_GOOGLE`) vale para a limpeza da agenda, para a eliminação e para a recomposição da fila.
@@ -134,14 +148,16 @@ na matriz de retenção (gate da #723).
   confirmação da criação da confirmação do cancelamento, nem diz em qual agenda foi.
 - Se o Google confirmar a exclusão e a agenda não puder ser identificada logo depois, a consulta fica como se o evento ainda pudesse
   existir. Cancelar de novo pela tela não é necessário: na eliminação, a rotina confere e encerra.
-- Evento excluído pelo OctaClin e restaurado à mão na lixeira do Google, com a consulta já encerrada: o OctaClin não o acompanha.
+- Evento excluído pelo OctaClin e restaurado à mão na lixeira do Google volta para a lista quando a sincronização desta versão o
+  vê. Se ela não o vê (conta desconectada ou trocada, ou restauração enquanto uma versão anterior sincronizava), o OctaClin não o
+  acompanha.
 - A criação do evento avisa o paciente (`sendUpdates=all`). Uma criação enviada segundos antes da eliminação ainda pode gerar o
   convite; a rotina apaga o evento, não o e-mail.
 
 ### Troca de versão e volta (R4-779-07)
 
 O risco é uma versão que não registra destinos escrever no Google. O banco mostra isso sozinho (`google_destinos_seq` diferente de
-`google_escrita_seq`, ou nulo): a versão nova trata o destino como desconhecido, não encerra a tarefa e não apaga a consulta. Não há
+`google_escrita_seq`, ou nulo, ou vínculo com `google_vinculo_registrado` nulo): a versão nova trata o destino como desconhecido, não encerra a tarefa e não apaga a consulta. Não há
 `UPDATE` de ajuste a rodar. O que resta é a versão anterior apagar a consulta, porque a limpeza dela não olha os destinos. Por isso:
 
 **Na ida**
@@ -160,13 +176,13 @@ O risco é uma versão que não registra destinos escrever no Google. O banco mo
 **Ao publicar de novo a versão nova**
 
 1. Esperar o último processo da versão anterior terminar.
-2. Esperar uma rodada da rotina (de hora em hora). Ela grava a tarefa de cada consulta que ainda pode ter evento nas fichas
-   eliminadas durante a volta.
+2. Esperar uma rodada da rotina (de hora em hora) terminar sem `com erro` no log. Ela grava a tarefa de cada consulta que ainda
+   pode ter evento nas fichas eliminadas durante a volta. Com erro, esperar a próxima.
 3. Conferir, por clínica (`select set_config('app.tenant_id', '<clínica>', true)` dentro de uma transação), quantas consultas
-   ficaram sem tarefa. O esperado é zero:
+   ficaram sem tarefa. Só siga com zero:
    `select count(*) from agenda_consultas c join pacientes p on p.tenant_id = c.tenant_id and p.id = c.paciente_id where
    p.status_ciclo_vida = 'DELETED' and not coalesce(c.google_destinos = '{}' and c.google_destinos_seq = c.google_escrita_seq and
-   (c.google_event_id is null or c.google_resumo ->> 'sincronizado' = 'true'), false) and not exists
+   (c.google_event_id is null or c.google_vinculo_registrado), false) and not exists
    (select 1 from agenda_remocoes_google t where t.tenant_id = c.tenant_id and t.consulta_id = c.id)`.
 4. Religar a limpeza, se ela estava ligada antes.
 

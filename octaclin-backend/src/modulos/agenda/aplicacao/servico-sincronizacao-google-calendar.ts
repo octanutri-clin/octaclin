@@ -7,6 +7,7 @@ import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { GoogleCanalWatchOrm } from '../infraestrutura/google-canal-watch.orm';
 import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-google-conexao.orm';
 import { ServicoAgenda, STATUS_CONSULTA_TERMINAIS } from './servico-agenda';
+import { observarEventoGoogle, tirarDestinoGoogle } from './escrita-google';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import {
   CredenciaisGoogleCalendar,
@@ -14,6 +15,7 @@ import {
   JanelaSincronizacaoGoogleCalendar,
   ServicoGoogleCalendar,
   identificadorEventoGoogleDaConsulta,
+  marcaDestinoGoogle,
   SyncTokenExpiradoError,
   TokenRevogadoError
 } from './servico-google-calendar';
@@ -26,6 +28,8 @@ const FORMATO_ID_EVENTO_CONSULTA = /^octaclin[0-9a-f]{64}$/;
 @Injectable()
 export class ServicoSincronizacaoGoogleCalendar {
   private readonly logger = new Logger(ServicoSincronizacaoGoogleCalendar.name);
+  /** Uma leitura por rodada: cada rodada lê a conexão de novo e tem o próprio objeto de credenciais. */
+  private readonly agendaDaRodada = new WeakMap<CredenciaisGoogleCalendar, string>();
 
   constructor(
     private readonly fonteDados: DataSource,
@@ -220,15 +224,21 @@ export class ServicoSincronizacaoGoogleCalendar {
     credenciais: CredenciaisGoogleCalendar
   ): Promise<void> {
     const consultaId = evento.octaclinConsultaId as string;
-    if (!(await this.vinculoPermiteAplicar(tenantId, profissionalId, consultaId, evento, credenciais.calendarId))) return;
-    if (evento.status === 'cancelled') {
+    const excluido = evento.status === 'cancelled';
+    const destino = await this.agendaDoEvento(consultaId, evento.id, credenciais);
+    // R4-779-11: adotado ou não, com qualquer ficha ou situação, o que o Google mostra decide se a agenda está na lista.
+    if (evento.id === identificadorEventoGoogleDaConsulta(consultaId)) {
+      await this.registrarVisto(tenantId, profissionalId, consultaId, excluido, destino);
+    }
+    if (!(await this.vinculoPermiteAplicar(tenantId, profissionalId, consultaId, evento, credenciais.calendarId, destino))) return;
+    if (excluido) {
       await this.servicoAgenda.cancelarConsultaComoSistema(
         tenantId,
         consultaId,
         { motivo: 'Cancelado direto na Google Agenda.' },
         profissionalId,
         evento.id,
-        await this.agendaDaExclusao(consultaId, evento.id, credenciais)
+        destino
       );
       return;
     }
@@ -238,11 +248,24 @@ export class ServicoSincronizacaoGoogleCalendar {
     // remarcação do OctaClin (eco, resposta perdida ou criação ainda em curso).
   }
 
-  /** R4-779-01: em qual agenda o Google mostrou o evento excluído. Sem identificar, o cancelamento vale e o destino fica. */
-  private async agendaDaExclusao(consultaId: string, eventoId: string, credenciais: CredenciaisGoogleCalendar): Promise<string | undefined> {
+  /** Só a lista de destinos muda; a consulta precisa ser deste profissional. */
+  private async registrarVisto(tenantId: string, profissionalId: string, consultaId: string, excluido: boolean, destino?: string): Promise<void> {
+    if (excluido && !destino) return;
+    await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const propria = await gerenciador.getRepository(AgendaConsultaOrm).existsBy({ id: consultaId, tenantId, profissionalId });
+      if (!propria) return;
+      if (excluido) await tirarDestinoGoogle(gerenciador, tenantId, consultaId, destino as string);
+      else await observarEventoGoogle(gerenciador, tenantId, consultaId, destino ?? null);
+    });
+  }
+
+  /** R4-779-01: em qual agenda o Google mostrou o evento. Sem identificar, o excluído não tira nada e o ativo deixa a lista incompleta. */
+  private async agendaDoEvento(consultaId: string, eventoId: string, credenciais: CredenciaisGoogleCalendar): Promise<string | undefined> {
     if (eventoId !== identificadorEventoGoogleDaConsulta(consultaId)) return undefined;
     try {
-      return await this.googleCalendar.identificarDestino({ consultaId, credenciais });
+      const agenda = this.agendaDaRodada.get(credenciais) ?? await this.googleCalendar.lerAgenda(credenciais);
+      this.agendaDaRodada.set(credenciais, agenda);
+      return marcaDestinoGoogle(consultaId, agenda);
     } catch {
       return undefined;
     }
@@ -266,7 +289,8 @@ export class ServicoSincronizacaoGoogleCalendar {
     profissionalId: string,
     consultaId: string,
     evento: { id: string; status: string; htmlLink?: string },
-    calendarId: string
+    calendarId: string,
+    destino?: string
   ): Promise<boolean> {
     const consulta = await this.executorTenant.executar(tenantId, (gerenciador) =>
       gerenciador.getRepository(AgendaConsultaOrm).findOne({
@@ -289,7 +313,8 @@ export class ServicoSincronizacaoGoogleCalendar {
       evento.id,
       calendarId,
       evento.status === 'cancelled' ? 'cancelamento' : 'escrita',
-      evento.htmlLink
+      evento.htmlLink,
+      destino
     );
   }
 

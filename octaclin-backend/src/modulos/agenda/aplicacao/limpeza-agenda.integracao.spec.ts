@@ -200,7 +200,7 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     const p = await ficha(a);
     const evento = { google_calendar_id: 'cal', google_event_id: 'evt' };
     const resumo = (valor: object, seqResumo: number, seqEscrita: number) => ({ google_resumo: JSON.stringify(valor), google_resumo_seq: seqResumo, google_escrita_seq: seqEscrita });
-    const semDestino = { google_destinos: [] };
+    const semDestino = { google_destinos: [], google_vinculo_registrado: true };
     await consulta(a, p, 'cancelada', { ...evento, ...resumo({ sincronizado: true }, 2, 2), ...semDestino });
     await consulta(a, p, 'falta', { ...resumo({ sincronizado: false, motivo: 'evento_google_cancelado' }, 1, 1), ...semDestino });
     const ficam = [
@@ -262,7 +262,7 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
     const p = await ficha(a);
     const ausente = { google_escrita_seq: 2, google_resumo_seq: 2, google_resumo: JSON.stringify({ sincronizado: false, motivo: 'evento_google_ausente' }) };
     const cancelado = { ...ausente, google_resumo: JSON.stringify({ sincronizado: false, motivo: 'evento_google_cancelado' }) };
-    const vinculado = { google_calendar_id: 'primary', google_event_id: 'evt', google_escrita_seq: 2, google_resumo_seq: 2, google_resumo: JSON.stringify({ sincronizado: true }) };
+    const vinculado = { google_calendar_id: 'primary', google_event_id: 'evt', google_vinculo_registrado: true, google_escrita_seq: 2, google_resumo_seq: 2, google_resumo: JSON.stringify({ sincronizado: true }) };
     const ficam = [
       // Enviado, resposta perdida, e a conferência não achou: pode ter sido em outra conta.
       await consulta(a, p, 'cancelada', { ...ausente, google_destinos: ['x'] }),
@@ -277,8 +277,8 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
       await consulta(a, p, 'cancelada', { ...cancelado, google_destinos: ['x'] }),
       await consulta(a, p, 'cancelada', { ...vinculado, google_destinos: ['x'] }),
       // Lista vazia, e uma versão anterior adotou sem registrar o evento restaurado no Google.
-      await consulta(a, p, 'cancelada', { ...vinculado, google_destinos: [], google_resumo: JSON.stringify({ sincronizado: false, motivo: 'falha_google_calendar' }) }),
-      await consulta(a, p, 'cancelada', { ...vinculado, google_destinos: [], google_resumo_seq: 0, google_resumo: null }),
+      await consulta(a, p, 'cancelada', { ...vinculado, google_destinos: [], google_vinculo_registrado: null }),
+      await consulta(a, p, 'cancelada', { ...vinculado, google_destinos: [], google_vinculo_registrado: null, google_resumo_seq: 0, google_resumo: null }),
       await consulta(a, p, 'cancelada', { ...vinculado, google_destinos: null }),
       // R4-779-07: a última escrita foi de uma versão que não registra destinos.
       await consulta(a, p, 'cancelada', { ...cancelado, google_destinos: ['x'], google_destinos_seq: 1 }),
@@ -1152,7 +1152,7 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         ].sort();
         // Provadamente sem evento: nunca houve, ou o Google confirmou que saiu.
         await consulta(a, p, 'cancelada');
-        await consulta(a, p, 'cancelada', { ...evento, ...resumo({ sincronizado: true }, 2, 2), google_destinos: [] });
+        await consulta(a, p, 'cancelada', { ...evento, ...resumo({ sincronizado: true }, 2, 2), google_destinos: [], google_vinculo_registrado: true });
         await consulta(a, p, 'falta', { ...resumo({ sincronizado: false, motivo: 'evento_google_cancelado' }, 1, 1), google_destinos: [] });
         // R4-779-09: a eliminação chegou antes da decisão que autorizaria o envio.
         await consulta(a, p, 'agendada', { ...futura, inicio_em: new Date('2030-03-10T13:00:00Z'), fim_em: new Date('2030-03-10T14:00:00Z'), google_escrita_seq: 1, google_resumo_seq: 0, google_resumo: null, google_destinos: [] });
@@ -1385,7 +1385,7 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
       await q.query('update agenda_consultas set google_destinos = null');
       await new DestinosGoogleConsulta1720000001098().down(q);
       await new DestinosGoogleConsulta1720000001098().up(q);
-      expect(await q.query('select distinct google_destinos as d, google_destinos_seq as s from agenda_consultas')).toEqual([{ d: null, s: null }]);
+      expect(await q.query('select distinct google_destinos as d, google_destinos_seq as s, google_vinculo_registrado as v from agenda_consultas')).toEqual([{ d: null, s: null, v: null }]);
     } finally { await q.rollbackTransaction(); await q.release(); }
     const semTransacao = owner.createQueryRunner();
     await expect(new DestinosGoogleConsulta1720000001098().down(semTransacao)).rejects.toThrow('execute em transacao');

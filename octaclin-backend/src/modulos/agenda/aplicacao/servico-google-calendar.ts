@@ -83,6 +83,11 @@ export type ResultadoGoogleCalendar = {
    * excluído. Ausente quando ela não foi identificada. "Não encontrado" não confirma.
    */
   destinoSemEvento?: string;
+  /**
+   * R4-779-11: marca interna (nunca gravada no resumo) da agenda em que o Google mostrou agora o evento da consulta ativo. Nula: a
+   * agenda não foi identificada. Ausente: nada foi visto.
+   */
+  destinoComEvento?: string | null;
 } & (
   | {
       sincronizado: true;
@@ -305,11 +310,11 @@ export class ServicoGoogleCalendar {
       );
       if (resposta.status === 409) {
         const recuperado = await this.recuperarEventoCriado(configuracao.calendarId, eventId, entrada, accessToken);
-        return destino && !recuperado.sincronizado && recuperado.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO
-          ? { ...recuperado, destinoSemEvento: destino } : recuperado;
+        if (recuperado.sincronizado) return { ...recuperado, destinoComEvento: destino ?? null };
+        return destino && recuperado.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO ? { ...recuperado, destinoSemEvento: destino } : recuperado;
       }
       const criado = await this.lerRespostaEvento(resposta, configuracao.calendarId, 'criar evento');
-      return criado.sincronizado ? { ...criado, criadoAgora: true } : criado;
+      return criado.sincronizado ? { ...criado, criadoAgora: true, destinoComEvento: destino ?? null } : criado;
     } catch (erro) {
       return {
         sincronizado: false,
@@ -397,7 +402,9 @@ export class ServicoGoogleCalendar {
         credenciais: entrada.credenciais,
         decidirAvisoNoEnvio: entrada.decidirAvisoNoEnvio
       });
-      return cancelado.sincronizado ? cancelado : { ...cancelado, envioIncerto: true };
+      if (cancelado.sincronizado) return cancelado;
+      const { destinoSemEvento: ondeFoiVisto } = await this.confirmarDestino(entrada.consultaId, calendarId, eventId, accessToken);
+      return { ...cancelado, envioIncerto: true, destinoComEvento: ondeFoiVisto ?? null };
     } catch (erro) {
       return {
         sincronizado: false,
@@ -503,10 +510,26 @@ export class ServicoGoogleCalendar {
 
   /** R4-779-04: marca da agenda que estas credenciais alcançam em `calendarId`. Lança erro se o Google não a identificar. */
   async identificarDestino(entrada: { consultaId: string; calendarId?: string; credenciais?: CredenciaisGoogleCalendar }): Promise<string> {
-    const configuracao = this.obterConfiguracao(entrada.credenciais, entrada.calendarId);
+    return marcaDestinoGoogle(entrada.consultaId, await this.lerAgenda(entrada.credenciais, entrada.calendarId));
+  }
+
+  /** Id real da agenda (é o e-mail da conta): só em memória, para calcular a marca de várias consultas com uma leitura. */
+  async lerAgenda(credenciais?: CredenciaisGoogleCalendar, calendarId?: string): Promise<string> {
+    const configuracao = this.obterConfiguracao(credenciais, calendarId);
     if (!configuracao) throw new InternalServerErrorException('Google Calendar sem configuracao.');
     const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
-    return this.lerDestino(entrada.consultaId, entrada.calendarId ?? configuracao.calendarId, accessToken);
+    return this.lerIdDaAgenda(calendarId ?? configuracao.calendarId, accessToken);
+  }
+
+  /**
+   * R4-779-05: identifica a configuração da agenda compartilhada em uso. Qualquer troca (cliente, credencial ou agenda) muda o valor.
+   * Ausente: ela não está configurada por inteiro.
+   */
+  versaoDaAgendaCompartilhada(): Buffer | undefined {
+    const configuracao = this.obterConfiguracao();
+    if (!configuracao) return undefined;
+    const { clientId, clientSecret, refreshToken, calendarId } = configuracao;
+    return createHash('sha256').update(JSON.stringify(['agenda-compartilhada', clientId, clientSecret, refreshToken, calendarId])).digest();
   }
 
   /** A agenda em que a exclusão acabou de ser confirmada, com a mesma credencial. Só vale para o id que o OctaClin envia. */
@@ -518,6 +541,10 @@ export class ServicoGoogleCalendar {
   }
 
   private async lerDestino(consultaId: string, calendarId: string, accessToken: string): Promise<string> {
+    return marcaDestinoGoogle(consultaId, await this.lerIdDaAgenda(calendarId, accessToken));
+  }
+
+  private async lerIdDaAgenda(calendarId: string, accessToken: string): Promise<string> {
     const resposta = await fetch(
       `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}`,
       { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
@@ -527,7 +554,7 @@ export class ServicoGoogleCalendar {
     if (typeof corpo?.id !== 'string' || !corpo.id.trim() || corpo.id === 'primary') {
       throw new InternalServerErrorException(`Falha ao identificar agenda Google Calendar: HTTP ${resposta.status}.`);
     }
-    return marcaDestinoGoogle(consultaId, corpo.id);
+    return corpo.id;
   }
 
   /** R4-691-43: etag atual do evento, para o PATCH condicional. Sem etag, a escrita não é feita. */

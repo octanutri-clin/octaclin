@@ -993,7 +993,9 @@ export class ServicoAgenda {
     googleEventId: string,
     googleCalendarId: string,
     finalidade: FinalidadeEscritaConsulta,
-    googleEventHtmlLink?: string
+    googleEventHtmlLink?: string,
+    /** R4-779-11: a agenda em que o evento foi visto. Sem ela, um evento ativo deixa a lista de destinos incompleta. */
+    destino?: string
   ): Promise<boolean> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
@@ -1010,7 +1012,7 @@ export class ServicoAgenda {
         calendarId: googleCalendarId,
         eventId: googleEventId,
         htmlLink: googleEventHtmlLink
-      });
+      }, { destino, excluido: finalidade === 'cancelamento' });
       // R4-709-16: com o vínculo, "evento ausente" deixa de ser verdade; o conteúdo do evento não foi confirmado.
       // R4-709-47: evento ativo adotado também desmente a exclusão (evento restaurado no Google).
       await reconhecerVinculoAdotadoGoogle(gerenciador, tenantId, consulta, { eventoAtivo: finalidade === 'escrita' });
