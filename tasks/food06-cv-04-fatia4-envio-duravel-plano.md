@@ -1,7 +1,7 @@
 # FOOD06 CV-04 fatia 4: envio garantido dos avisos e do Google na agenda
 
 - Situação: **só planejamento** (2026-12-28). Nenhum código, migration ou configuração muda aqui. A implementação espera a
-  aprovação da #779 e as respostas do proprietário às cinco perguntas do fim.
+  aprovação da #779. As cinco perguntas do fim foram respondidas pelo proprietário em 2026-12-28.
 - Risco da implementação: **R4** (PHI, eliminação da ficha, provedor externo, migration).
 - Depende de: #778, #779 e #780, nessa ordem. Base: `food06-cv-04-entregas-assincronas.md` e
   `food06-cv-04-fatia3-google-plano.md`.
@@ -37,6 +37,9 @@ do provedor; a eliminação cancela mensagens pendentes; e a fila da fatia 3 apa
    convidados (regra atual). Se a eliminação for cancelada, a fila retoma.
 6. Ficha `DELETED`: na mesma transação, o pedido pendente sai da fila e a fila de remoção da fatia 3 assume.
 7. O botão de reprocessar continua e passa a significar "tentar agora".
+8. Criação e atualização param no horário de início da consulta (decisão 2). Cancelamento não tem esse limite.
+9. Nada do passado entra na fila: nem consulta antiga pendente (decisão 3), nem consulta marcada sem conexão com o Google
+   (decisão 4).
 
 ## Desenho
 
@@ -115,14 +118,14 @@ Simulação sequencial do agente principal, **não independente**. A etapa A for
 
 - **Nutricionista.** Hoje "Pendente" não diz se alguém precisa agir. Textos propostos: "Enviando ao Google", "Nova tentativa às
   14:30" e "Precisa de atenção: reconecte o Google". O alerta de integração só aparece no terceiro caso.
-- **Paciente.** Pode receber o convite do Google alguns minutos ou horas depois, se o Google estiver fora do ar. A pergunta 2 limita
+- **Paciente.** Pode receber o convite do Google alguns minutos ou horas depois, se o Google estiver fora do ar. A decisão 2 limita
   isso. E-mail e WhatsApp do OctaClin não esperam o Google.
 
 ## Migration (1099, a conferir na hora)
 
 - Aditiva: cria a tabela, o índice da fila e a RLS. `@aplicacao fora-de-banda`, aplicada **antes** do deploy, porque a consulta passa a
   gravar nela.
-- Não preenche nada do passado (pergunta 3).
+- Não preenche nada do passado (decisão 3).
 - `down` recusa se houver pedido na fila, como na 1097.
 - Linha nova em `food06-cv-03-matriz-retencao.md`, exigida pelo gate de retenção.
 
@@ -137,6 +140,8 @@ Simulação sequencial do agente principal, **não independente**. A etapa A for
 
 ## Testes previstos (falhando antes)
 
+- Consulta que já começou: criação e atualização saem da fila sem chamar o Google; cancelamento ainda sai.
+- Conectar o Google não envia consultas marcadas antes; reconectar retoma só o que já estava na fila.
 - Queda simulada logo depois do commit: a rotina envia o evento e os avisos, uma vez cada.
 - Falha ao gravar o pedido desfaz a consulta. Falha ao gravar o aviso não desfaz.
 - Três remarcações antes do envio geram um evento, com o último horário.
@@ -171,9 +176,11 @@ a eliminação cancelar, deixaria a `main` pior do que hoje.
   outro. Os provedores de e-mail e WhatsApp continuam com a regra atual da outbox.
 - A fila não cobre evento criado direto no Google pelo profissional.
 
-## Perguntas ao proprietário
+## Decisões do proprietário (2026-12-28)
 
-| # | Pergunta | Recomendação |
+Aceitas as cinco recomendações: "Aceito as cinco sugestões do plano".
+
+| # | Pergunta | Decisão |
 | --- | --- | --- |
 | 1 | Ao marcar uma consulta, a tela deve continuar esperando o Google responder? | **Sim, para uma consulta**: o profissional vê o resultado na hora. Em série, não esperar |
 | 2 | Se o Google ficar fora do ar e a consulta já tiver começado, ainda criar o evento? | **Não.** Parar no horário de início. Apagar evento de consulta cancelada continua valendo depois |
