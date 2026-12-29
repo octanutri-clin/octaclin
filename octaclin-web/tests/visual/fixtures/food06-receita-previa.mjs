@@ -30,9 +30,9 @@ export async function prepararReceitaPrevia(page,compartilhado){
  await page.reload({waitUntil:'domcontentloaded'});
  return {...c,porcionamentos,falhar:status=>{falha=status;}};
 }
-export async function abrirReceita(page){
+export async function abrirReceita(page,porcoes='1.5'){
  await page.getByRole('combobox',{name:'Biblioteca',exact:true}).selectOption({label:'Receita sintética M04 - Lanche - Receita - 1 item(ns)'});
- await page.getByLabel(/Porções para inserir/).fill('1.5');
+ await page.getByLabel(/Porções para inserir/).fill(porcoes);
  await page.getByRole('button',{name:'Inserir',exact:true}).click();
  return page.getByRole('dialog',{name:'Conferir inserção da receita'});
 }

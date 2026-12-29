@@ -486,7 +486,7 @@ test.describe('portal do paciente', () => {
     await page.getByRole('button', { name: 'Confirmar troca' }).click();
     const aviso = page.getByRole('status').filter({ hasText: 'Não conseguimos confirmar se sua troca foi registrada.' });
     await expect(aviso).toBeVisible();
-    await expect(aviso).toContainText('Quando a internet voltar, recarregue a página');
+    await expect(aviso).toContainText('Quando a internet voltar, toque em “Atualizar plano”');
     await expect(aviso).toContainText('Se não aparecer, escolha de novo.');
     await expect(page.getByText(/não foi registrada|Failed to fetch|NetworkError|Load failed/)).toHaveCount(0);
   });

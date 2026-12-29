@@ -14,6 +14,7 @@ import {
   type FalhaRestricoesPortal
 } from '@/lib/restricoes-portal-api';
 import type { ItemResumoPortal, PedidosPortalTela, PessoaSeletorPortal, ResumoPortalTela } from '@/lib/restricoes-portal';
+import { EntrarNovamente } from '@/components/portal/entrar-novamente';
 import { BotaoCancelarPedido, FormularioInformarRestricao, FormularioPedido } from '@/components/portal/restricoes-portal-escrita';
 import {
   ERROS_RESTRICOES,
@@ -91,7 +92,12 @@ export function RestricoesPortal() {
   }
   if (inicial.fase === 'indisponivel') return <EstadoVazio titulo={T.titulo} descricao={T.indisponivel} />;
   if (inicial.fase === 'falha') {
-    return <EstadoFalha titulo={T.titulo} descricao={mensagemFalha(inicial.tipo, 'geral')} aoTentarNovamente={inicial.tipo === 'leitura' ? () => setTentativa((n) => n + 1) : undefined} />;
+    return (
+      <div className="grid gap-3">
+        <EstadoFalha titulo={T.titulo} descricao={mensagemFalha(inicial.tipo, 'geral')} aoTentarNovamente={inicial.tipo === 'leitura' ? () => setTentativa((n) => n + 1) : undefined} />
+        {inicial.tipo === 'sessao' ? <EntrarNovamente className="justify-items-center" /> : null}
+      </div>
+    );
   }
   if (inicial.pessoas.length === 0) return <EstadoFalha titulo={T.titulo} descricao={mensagemFalha('semAcesso', 'geral')} />;
 
@@ -187,7 +193,10 @@ function ResumoPessoa({ pessoa }: { pessoa: PessoaSeletorPortal }) {
         {estado.fase === 'carregando' ? (
           <div role="status" aria-live="polite" className="grid gap-2"><span className="sr-only">Carregando</span><Esqueleto className="h-20" /></div>
         ) : estado.fase === 'falha' ? (
-          <EstadoFalha titulo="Não foi possível mostrar" descricao={mensagemFalha(estado.tipo, 'resumo')} aoTentarNovamente={estado.tipo === 'leitura' ? () => setTentativa((n) => n + 1) : undefined} />
+          <>
+            <EstadoFalha titulo="Não foi possível mostrar" descricao={mensagemFalha(estado.tipo, 'resumo')} aoTentarNovamente={estado.tipo === 'leitura' ? () => setTentativa((n) => n + 1) : undefined} />
+            {estado.tipo === 'sessao' ? <EntrarNovamente className="justify-items-center" /> : null}
+          </>
         ) : (
           <>
             <p className="text-tinta">{T.abertura(ctx)}</p>
@@ -278,6 +287,7 @@ function PedidosPessoa({ itensResumo, envioDisponivel, pedidos, falha, ctx, paci
         <div className="grid gap-2">
           <p role="alert" className="text-sm text-tinta">{mensagemFalha(falha, 'geral')}</p>
           {falha === 'leitura' ? <Botao variante="secundario" onClick={aoTentarNovamente}>Tentar novamente</Botao> : null}
+          {falha === 'sessao' ? <EntrarNovamente /> : null}
         </div>
       ) : !pedidos || pedidos.itens.length === 0 ? (
         <p className="text-sm text-texto-suave">{T.pedidosVazio}</p>

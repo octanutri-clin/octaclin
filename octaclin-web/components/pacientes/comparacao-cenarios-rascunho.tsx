@@ -31,6 +31,8 @@ interface Props {
  pacienteId:string;planoId:string;base:BaseCenarios;cenarios:CenarioDefinido[];
  bloqueio?:string;conferirBase:()=>boolean;
  aoRemover:(chave:string)=>void;
+ /** NUX-B-04: tira uma alteração de um cenário com duas ou mais; ele volta a "Ainda não calculado". */
+ aoRemoverAlteracao:(chave:string,indice:number)=>void;
  /** Resultados e conflitos ficam no editor para sobreviver ao recarregamento depois de aplicar. */
  aoAtualizar:(atualizar:Atualizacao)=>void;
  /** Sucesso: o editor remove o cenário e avisa. O painel pode ser remontado no recarregamento. */
@@ -61,10 +63,13 @@ function celulaReferencia(atual:ComparacaoNutrienteFactual|undefined,ul:Comparac
 }
 const TEXTO_INCOMPATIBILIDADE={escopo_diferente:'Escopo diferente do rascunho salvo.',cenario_sem_itens:'Sem itens calculáveis neste cenário ou no rascunho salvo.',cobertura_incompleta:'A cobertura de micronutrientes muda em relação ao rascunho salvo; compare com cautela.'};
 
-export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,bloqueio,conferirBase,aoRemover,aoAtualizar,aoAplicar,aoInvalidar,referencias,aoMudarReferencias}:Props){
+export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,bloqueio,conferirBase,aoRemover,aoRemoverAlteracao,aoAtualizar,aoAplicar,aoInvalidar,referencias,aoMudarReferencias}:Props){
  const id=useId();
  const [ajuda,setAjuda]=useState<AjudaDietetica|null|undefined>(undefined);
  const [erro,setErro]=useState<string|null>(null);
+ // O botão usado some com a alteração: o foco vai para o aviso, que diz o que mudou.
+ const [aviso,setAviso]=useState<{chave:string;texto:string}|null>(null);const avisoRef=useRef<HTMLParagraphElement>(null);
+ useEffect(()=>{if(aviso)avisoRef.current?.focus();},[aviso]);
  const [ocupado,setOcupado]=useState<string|null>(null),[selecionada,setSelecionada]=useState<string|null>(null);
  const controle=useRef<AbortController|null>(null),geracao=useRef(0);
  const conferirRef=useRef(conferirBase);useLayoutEffect(()=>{conferirRef.current=conferirBase;});
@@ -90,7 +95,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
   const pedirRefs=refs.ativa&&situacaoRespostas(refs.respostas,refs.diaCompleto).completo;
   const chaveRef=pedirRefs?chaveReferencias(refs):undefined;
   controle.current?.abort();const c=new AbortController();controle.current=c;const seq=++geracao.current;
-  setOcupado('comparar');setErro(null);
+  setOcupado('comparar');setErro(null);setAviso(null);
   const baseUsada={...base},chave=chaveBase(baseUsada);
   try{
    const r=await compararCenariosRascunhoPlano(pacienteId,planoId,baseUsada,alvo.map(x=>x.alteracoes.map(a=>a.operacao)),c.signal,pedirRefs?montarConfirmacoesReferencias(refs.respostas,refs.diaCompleto):undefined);
@@ -102,7 +107,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
    const status=typeof e==='object'&&e?Number(Reflect.get(e,'status')):0;
    if(status===409){
     marcar(alvo,x=>({...x,conflito:true}));
-    setErro(alvo.length===1?(alvo[0].alteracoes.length>1?`O rascunho ou um dos itens mudou: pelo menos uma das ${alvo[0].alteracoes.length} alterações da ${alvo[0].rotulo} não pode mais ser calculada. Confira os itens listados, remova a alternativa e monte outra.`:`O rascunho ou um dos itens mudou: não foi possível calcular ${alvo[0].rotulo}. Remova o cenário ou monte outro.`):'O rascunho ou um dos itens mudou. Recalcule cada cenário para encontrar o que não pode mais ser calculado.');
+    setErro(alvo.length===1?(alvo[0].alteracoes.length>1?`O rascunho ou um dos itens mudou: pelo menos uma das ${alvo[0].alteracoes.length} alterações do ${alvo[0].rotulo} não pode mais ser calculada. Confira os itens listados e remova a alteração que não vale mais, ou monte outro cenário.`:`O rascunho ou um dos itens mudou: não foi possível calcular ${alvo[0].rotulo}. Remova o cenário ou monte outro.`):'O rascunho ou um dos itens mudou. Recalcule cada cenário para encontrar o que não pode mais ser calculado.');
    }else{
     setErro('Não foi possível comparar os cenários. Confira o acesso e o rascunho antes de tentar novamente.');
     if([401,403,404].includes(status))aoInvalidar(status);
@@ -114,7 +119,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
   if(!r||!fresco(cenario)||ocupado||!conferirRef.current())return;
   // Fora de controle.current de propósito: aplicar recarrega o editor e remonta o painel; abortar aqui cancelaria a
   // confirmação já aceita. O editor confere paciente, plano e base depois de cada await (confirmarPreviaEditor).
-  const c=new AbortController();const seq=++geracao.current;setOcupado(`aplicar:${cenario.chave}`);setErro(null);
+  const c=new AbortController();const seq=++geracao.current;setOcupado(`aplicar:${cenario.chave}`);setErro(null);setAviso(null);
   let salvo=false;
   try{salvo=await aoAplicar(cenario,r.alternativa.fingerprint,c.signal);}catch{salvo=false;}
   if(!salvo)marcar([cenario],x=>({...x,conflito:true}));
@@ -123,6 +128,12 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
   setOcupado(null);
  }
  function remover(cenario:CenarioDefinido){geracao.current++;controle.current?.abort();setOcupado(null);aoRemover(cenario.chave);}
+
+ function removerAlteracao(cenario:CenarioDefinido,indice:number){
+  if(ocupado?.startsWith('aplicar:'))return;
+  aoRemoverAlteracao(cenario.chave,indice);setErro(null);
+  setAviso({chave:cenario.chave,texto:`Alteração ${indice+1} removida do ${cenario.rotulo}: ${cenario.alteracoes[indice].literal}. Recalcule antes de aplicar.`});
+ }
 
  if(!cenarios.length)return null;
  const classeColuna=(c:CenarioDefinido)=>c.chave===exibida?'p-2 align-top':'hidden p-2 align-top sm:table-cell';
@@ -137,7 +148,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
 
  return <section aria-label="Comparar cenários" className="grid min-w-0 gap-3 rounded-md border border-linha bg-white p-4">
   <h3 className="font-semibold">Comparar cenários</h3>
-  <p className="text-sm">Simulação não gravada. Compare até três alternativas com o rascunho salvo; cada uma pode juntar até quatro alterações. Aplicar uma alternativa grava todas as alterações dela de uma vez, ou nenhuma, e desatualiza as demais; a publicação continua separada.</p>
+  <p className="text-sm">Simulação não gravada. Compare até três cenários com o rascunho salvo; cada um pode juntar até quatro alterações. Aplicar um cenário grava todas as alterações dele de uma vez, ou nenhuma, e desatualiza os demais; a publicação continua separada.</p>
   <p className="text-xs text-texto-suave">Os cenários são descartados ao sair do editor ou trocar de paciente. A diferença mostra a variação em relação ao rascunho salvo; o percentual das referências DRI só aparece quando a comparação abaixo é aplicada.</p>
   {bloqueio?<p role="status" className="text-sm">{bloqueio} Os cenários calculados ficam desatualizados até recalcular.</p>:null}
   {!bloqueio&&desatualizados.length?<p role="status" className="text-sm">{desatualizados.length===1?'Um cenário está desatualizado':`${desatualizados.length} cenários estão desatualizados`}: o rascunho mudou depois do cálculo. Recalcule antes de aplicar.</p>:null}
@@ -159,18 +170,20 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
     return <li key={c.chave} className="grid gap-1 rounded-md border border-linha p-3 text-sm">
      {c.alteracoes.length===1?<p><span className="font-semibold">{c.rotulo}</span> · {c.alteracoes[0].literal}</p>:<>
       <p><span className="font-semibold">{c.rotulo}</span> · Combinação de {c.alteracoes.length} alterações, gravadas juntas:</p>
-      <ol className="list-decimal pl-5" aria-label={`Alterações de ${c.rotulo}`}>{c.alteracoes.map((a,i)=><li key={i}>{a.literal}</li>)}</ol></>}
+      <ol className="list-decimal pl-5" aria-label={`Alterações do ${c.rotulo}`}>{c.alteracoes.map((a,i)=><li key={i} className="py-1"><span className="flex flex-wrap items-center gap-2"><span className="min-w-0 break-words">{a.literal}</span>
+       <Botao type="button" tamanho="sm" variante="secundario" aria-label={`Remover alteração ${i+1} do ${c.rotulo}: ${a.literal}`} onClick={()=>removerAlteracao(c,i)} disabled={ocupado?.startsWith('aplicar:')}>Remover alteração</Botao></span></li>)}</ol></>}
+     {aviso?.chave===c.chave?<p ref={avisoRef} role="status" tabIndex={-1}>{aviso.texto}</p>:null}
      <p id={`${id}-${c.chave}-estado`}>{estado}</p>
      {ok&&r&&r.alternativa.incompatibilidades.length?<ul className="list-disc pl-5 text-xs">{r.alternativa.incompatibilidades.map(i=><li key={i}>{TEXTO_INCOMPATIBILIDADE[i]}</li>)}</ul>:null}
      <div className="flex flex-wrap gap-2">
       <Botao type="button" tamanho="sm" aria-describedby={`${id}-${c.chave}-estado`} onClick={()=>void aplicar(c)} disabled={!ok||Boolean(ocupado)}>Aplicar {c.rotulo} ao rascunho{c.alteracoes.length>1?` (${c.alteracoes.length} alterações)`:''}</Botao>
       {(r&&!ok)||c.conflito?<Botao type="button" tamanho="sm" variante="secundario" aria-label={`Recalcular este cenário: ${c.rotulo}`} onClick={()=>void calcular([c])} disabled={Boolean(ocupado)||Boolean(bloqueio)}>Recalcular este cenário</Botao>:null}
-      <Botao type="button" tamanho="sm" variante="secundario" aria-label={`Remover ${c.rotulo}`} onClick={()=>remover(c)} disabled={ocupado?.startsWith('aplicar:')}>Remover</Botao>
+      <Botao type="button" tamanho="sm" variante="secundario" aria-label={`Remover ${c.rotulo}`} onClick={()=>remover(c)} disabled={ocupado?.startsWith('aplicar:')}>Remover cenário</Botao>
      </div>
     </li>;})}
   </ul>
   {linhasOriginal?<>
-   {cenarios.length>1?<div className="grid gap-1 text-sm sm:hidden"><label htmlFor={`${id}-exibida`}>Alternativa exibida</label>
+   {cenarios.length>1?<div className="grid gap-1 text-sm sm:hidden"><label htmlFor={`${id}-exibida`}>Cenário exibido</label>
     <Selecao id={`${id}-exibida`} value={exibida} onChange={e=>setSelecionada(e.target.value)}>{cenarios.map(c=><option key={c.chave} value={c.chave}>{c.rotulo}</option>)}</Selecao></div>:null}
    <AjudaInterpretacaoMicronutrientes ajuda={ajuda}/>
    {refsOriginal?<AvisosReferencias referencias={refsOriginal}/>:null}
