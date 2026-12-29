@@ -500,11 +500,12 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
    * Janela perigosa: a rota lê a mensagem, a eliminação confirma, e a rota grava a entidade lida antes. Sem trava na
    * leitura, a limpeza termina no meio e o `save` devolve o conteúdo; com a trava, a limpeza espera e roda depois.
    */
-  async function comEliminacaoDepoisDaLeitura(fichaId: string, transacaoAlvo: number, rota: (executor: ExecutorTenant) => Promise<unknown>): Promise<void> {
+  async function comEliminacaoDepoisDaLeitura(fichaId: string, transacaoAlvo: number, rota: (executor: ExecutorTenant) => Promise<unknown>, leituraAlvo = 1): Promise<void> {
     let transacoes = 0;
+    let leituras = 0;
     let eliminacao: Promise<unknown> | undefined;
     const aoLer = async () => {
-      if (eliminacao) return;
+      if ((leituras += 1) !== leituraAlvo) return;
       eliminacao = eliminar(clinicaA, fichaId);
       await Promise.race([eliminacao, esperarBloqueio()]);
     };
@@ -538,13 +539,19 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect(await contar('notificacoes', alvo.id)).toBe(0);
   });
 
-  it('reprocessamento manual de uma falha não devolve o conteúdo eliminado', async () => {
+  it.each([
+    // Antes de a ficha ser travada, a eliminação passa na frente e o pedido é recusado: a mensagem não volta à fila.
+    ['antes da trava da ficha', 1, { status: 'falhou', erro: null }],
+    // Depois, a eliminação espera o pedido e cancela a mensagem que ele devolveu à fila.
+    ['depois da trava da ficha', 2, { status: 'cancelado', erro: 'ficha_indisponivel' }]
+  ])('reprocessamento manual de uma falha não devolve o conteúdo eliminado (%s)', async (_nome, leitura, final) => {
     const alvo = await semear(clinicaA);
     const id = await mensagem(clinicaA, alvo.id, { status: 'falhou', payload: { destino: 'a@b.test' }, erro: 'falha' });
     await comEliminacaoDepoisDaLeitura(alvo.id, 1, (intercalado) => (Object.assign(Object.create(ServicoOperacoes.prototype), {
       executorTenant: intercalado, comunicacoes: { retomarEventoNotificacao: async () => 'retomada' }
-    }) as { reprocessarMensagemFalha: (t: string, id: string) => Promise<unknown> }).reprocessarMensagemFalha(clinicaA.tenantId, id));
-    expect(await conteudoDaMensagem(id)).toEqual({ payload: { conteudoEliminado: true, destinoMascarado: 'a***@b***.test' }, conteudo: null, erro: 'ficha_indisponivel' });
+    }) as { reprocessarMensagemFalha: (t: string, id: string) => Promise<unknown> }).reprocessarMensagemFalha(clinicaA.tenantId, id), leitura);
+    expect(await conteudoDaMensagem(id)).toEqual({ payload: { conteudoEliminado: true, destinoMascarado: 'a***@b***.test' }, conteudo: null, erro: final.erro });
+    expect(await um('select status from mensagens_notificacao where id=$1', [id])).toEqual({ status: final.status });
   });
 
   it('mensagem recebida que o WhatsApp entrega de novo depois da eliminação não volta, nem em outra clínica do mesmo número', async () => {

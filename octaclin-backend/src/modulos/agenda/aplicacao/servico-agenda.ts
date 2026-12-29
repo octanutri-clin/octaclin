@@ -129,9 +129,6 @@ function pendenteContraFalha(
   return gravado.mensagemId === resultado.mensagemId ? gravado.mensagemId : undefined;
 }
 
-/** R4-703-01: resultado dos canais da criação; null (conferência obsoleta) mantém o que estiver gravado. */
-type ResultadoCanaisCriacao = { email?: ResultadoNotificacaoAgenda | null; whatsapp?: ResultadoNotificacaoAgenda | null };
-
 /** R4-691-35: só o reprocessamento explícito (reprocessarIntegracoes) pode retomar job de aviso esgotado. */
 type IntencaoPublicacaoAviso = 'reprocessamento' | 'automatica';
 
@@ -140,6 +137,9 @@ interface NotificacoesReprocessadas {
   whatsapp: ResultadoNotificacaoAgenda | null;
   templates: { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso };
 }
+
+const NENHUM_AVISO_CONFERIDO: NotificacoesReprocessadas = { email: null, whatsapp: null, templates: {} };
+
 type OrigemCancelamentoConsulta = 'profissional' | 'paciente' | 'google';
 const CONSTRAINT_SOBREPOSICAO_AGENDA = 'ex_agenda_consultas_profissional_horario_ativo';
 const CONSTRAINT_REFERENCIA_EXTERNA_AGENDA = 'ux_agenda_consultas_referencia_externa';
@@ -472,32 +472,33 @@ export class ServicoAgenda {
     }
     // R4-691-15: a sincronização pode ter adotado o evento e remarcado (ou a consulta pode ter sido cancelada)
     // enquanto o POST estava em voo. A confirmação usa o estado atual, nunca o contexto montado antes do Google.
+    // CV-04 fatia 4a: os avisos já estão gravados. Aqui só se confere se ainda valem: a mensagem de um horário que mudou
+    // no meio é trocada, e a que falhou ao gravar ganha outra chance.
     const contextoAtual = await this.contextoAtualParaConfirmacao(tenantId, contexto);
-    const enviadas =
-      dados.enviarNotificacoes !== false && contextoAtual
-        ? await this.enviarNotificacoes(tenantId, contextoAtual, EVENTO_CONSULTA_AGENDADA, () =>
-            this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
-          )
-        : undefined;
-    const notificacoes: ResultadoCanaisCriacao =
-      dados.enviarNotificacoes === false
-        ? { email: { status: 'ignorado', motivo: 'notificacoes_desativadas' }, whatsapp: { status: 'ignorado', motivo: 'notificacoes_desativadas' } }
-        : !enviadas
-          ? { email: { status: 'ignorado', motivo: 'consulta_encerrada' }, whatsapp: { status: 'ignorado', motivo: 'consulta_encerrada' } }
-          : { email: enviadas.email, whatsapp: enviadas.whatsapp };
+    const atuais = (contextoAtual?.consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
+    const conferidos = contextoAtual
+      ? await this.conferirAvisosGravados(tenantId, contextoAtual, EVENTO_CONSULTA_AGENDADA, atuais)
+      : NENHUM_AVISO_CONFERIDO;
 
-    const { consulta: consultaAtualizada, gravado } = await this.atualizarResultadoIntegracoes(
-      tenantId, contexto.consulta.id, google, notificacoes,
-      enviadas?.versao ?? versaoAvisoConsulta(contextoAtual?.consulta ?? contexto.consulta, 'agendamento'),
-      enviadas?.templates ?? {},
+    const { consulta: gravada, gravado } = await this.persistirResultadoIntegracoes(
+      tenantId, contexto.consulta.id, google,
+      {
+        tipo: 'agendamento',
+        versao: versaoAvisoConsulta(contextoAtual?.consulta ?? contexto.consulta, 'agendamento'),
+        canais: { email: conferidos.email, whatsapp: conferidos.whatsapp },
+        templates: conferidos.templates,
+        origens: { email: idMensagemResultado(atuais.email), whatsapp: idMensagemResultado(atuais.whatsapp) }
+      },
       escritaCriacao
     );
+    const consultaAtualizada = gravada ?? contexto.consulta;
     // Resultado descartado porque a ficha entrou em eliminação durante as notificações: o id do evento
     // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
     if (!gravado) await this.compensarEventoGoogleCriado(tenantId, contexto.consulta, google, credenciais);
     // R4-709-42: o POST saiu antes de um cancelamento concorrente (que não tinha evento para cancelar). O evento
     // ficou vinculado à consulta cancelada e é cancelado no Google pelo fluxo de cancelamento.
     const final = gravado ? await this.cancelarEventoVinculadoAposCancelamento(tenantId, consultaAtualizada, google, credenciais, escritaCriacao) : undefined;
+    if (gravado) await this.publicarAvisosGravados(tenantId, consultaAtualizada, ['email', 'whatsapp']);
     return this.mapearResposta(final ?? consultaAtualizada, contexto.pacienteNome, contexto.profissionalNome);
   }
 
@@ -940,7 +941,6 @@ export class ServicoAgenda {
       tenantId,
       consulta.id,
       google,
-      {},
       {
         tipo: tipoAviso,
         versao: versaoAvisoConsulta(atual, tipoAviso),
@@ -1356,7 +1356,8 @@ export class ServicoAgenda {
           status: cancelada.status
         }
       });
-      return cancelada;
+      if (origem !== 'profissional') return cancelada;
+      return this.gravarAvisosDoCancelamento(gerenciador, tenantId, cancelada);
     });
 
     if (!consulta) return undefined;
@@ -1431,33 +1432,18 @@ export class ServicoAgenda {
     const estadoFicha = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
     if (estadoFicha === 'indisponivel') return undefined;
     if (estadoFicha !== 'aceita') return consulta;
-    const payload = (consulta.payload ?? {}) as Record<string, unknown>;
-    const emailContato = typeof payload.emailContato === 'string' ? payload.emailContato : undefined;
-    const whatsappContato = typeof payload.whatsappContato === 'string' ? payload.whatsappContato : undefined;
-    if (!emailContato && !whatsappContato) return consulta;
-
-    const pacienteNome = this.nomePacientePayload(consulta);
-    const contexto: ContextoConsultaCriada = {
-      consulta,
-      pacienteNome,
-      profissionalNome: this.nomeProfissionalPayload(consulta),
-      emailContato,
-      whatsappContato,
-      textoMensagem: this.montarTextoMensagemCancelamento(pacienteNome, consulta.inicioEm)
-    };
+    const contexto = this.contextoDeConsultaExistente(consulta, true);
+    if (!contexto.emailContato && !contexto.whatsappContato) return consulta;
     const atuais = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
     // R4-691-05: a ficha é relida antes de criar e antes de publicar cada canal, não só uma vez para o bloco.
-    const resultados = await this.reprocessarNotificacoes(
+    const resultados = await this.conferirAvisosGravados(
       tenantId,
       contexto,
       EVENTO_CONSULTA_CANCELADA,
-      { email: atuais.cancelamentoEmail, whatsapp: atuais.cancelamentoWhatsapp },
-      // R4-691-35: o cancelamento (inclusive repetido) não é reprocessamento explícito.
-      'automatica',
-      () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId)
+      { email: atuais.cancelamentoEmail, whatsapp: atuais.cancelamentoWhatsapp }
     );
     // O resultado do Google já foi registrado pelo cancelamento; aqui só os avisos.
-    const { consulta: gravada } = await this.persistirResultadoIntegracoes(tenantId, consulta.id, google, {}, {
+    const { consulta: gravada } = await this.persistirResultadoIntegracoes(tenantId, consulta.id, google, {
       tipo: 'cancelamento',
       versao: versaoAvisoConsulta(consulta, 'cancelamento'),
       canais: { cancelamentoEmail: resultados.email, cancelamentoWhatsapp: resultados.whatsapp },
@@ -1467,7 +1453,22 @@ export class ServicoAgenda {
         cancelamentoWhatsapp: idMensagemResultado(atuais.cancelamentoWhatsapp)
       }
     });
+    if (gravada) await this.publicarAvisosGravados(tenantId, gravada, ['cancelamentoEmail', 'cancelamentoWhatsapp']);
     return gravada;
+  }
+
+  /** CV-04 fatia 4a: como na criação. Ficha em eliminação cancela sem avisar, e o resumo não muda. */
+  private async gravarAvisosDoCancelamento(
+    gerenciador: EntityManager,
+    tenantId: string,
+    consulta: AgendaConsultaOrm
+  ): Promise<AgendaConsultaOrm> {
+    const contexto = this.contextoDeConsultaExistente(consulta, true);
+    if (!contexto.emailContato && !contexto.whatsappContato) return consulta;
+    if (!(await fichaAceitaEfeitosExternos(gerenciador, tenantId, consulta.pacienteId))) return consulta;
+    const { email, whatsapp } = await this.gravarAvisosNaTransacao(gerenciador, tenantId, contexto, EVENTO_CONSULTA_CANCELADA);
+    consulta.notificacoes = { ...(consulta.notificacoes ?? {}), cancelamentoEmail: email, cancelamentoWhatsapp: whatsapp };
+    return gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
   }
 
   private async criarRegistroInterno(
@@ -1571,7 +1572,12 @@ export class ServicoAgenda {
       });
 
       const seqEscritaGoogle = await alocarSeqEscritaGoogle(gerenciador, tenantId, consulta.id);
-      return { consulta, pacienteNome, profissionalNome, emailContato, whatsappContato, textoMensagem, seqEscritaGoogle };
+      const contexto = { consulta, pacienteNome, profissionalNome, emailContato, whatsappContato, textoMensagem, seqEscritaGoogle };
+      const desativada: ResultadoNotificacaoAgenda = { status: 'ignorado', motivo: 'notificacoes_desativadas' };
+      consulta.notificacoes = dados.enviarNotificacoes === false
+        ? { email: desativada, whatsapp: desativada }
+        : await this.gravarAvisosNaTransacao(gerenciador, tenantId, contexto, EVENTO_CONSULTA_AGENDADA);
+      return { ...contexto, consulta: await repositorio.save(consulta) };
     });
   }
 
@@ -1632,64 +1638,6 @@ export class ServicoAgenda {
       pagoEm: pacote.statusPagamento === 'pago' ? (pacote.pagoEm ?? new Date()) : undefined,
       pacoteId: pacote.id
     };
-  }
-
-  private async atualizarResultadoIntegracoes(
-    tenantId: string,
-    consultaId: string,
-    google: ResultadoGoogleCalendar,
-    notificacoes: ResultadoCanaisCriacao,
-    versaoDoAviso: string,
-    templates: { email?: TemplateDoAviso; whatsapp?: TemplateDoAviso } = {},
-    escrita?: EscritaGoogle
-  ): Promise<{ consulta: AgendaConsultaOrm; gravado: boolean }> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      // CV-02a (R4-684-06): gravar o resultado é escrita na ficha. R4-778-01: trava ficha → consulta, a ordem da eliminação;
-      // se ela passou na frente, devolve a consulta como está, sem gravar.
-      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, { finalidade: 'escrita', ignorarFichaBloqueada: true });
-      if (!consulta) {
-        await observarEventoDoResultado(gerenciador, tenantId, consultaId, google);
-        const atual = await repositorio.findOne({ where: { id: consultaId, tenantId } });
-        if (!atual) throw new NotFoundException('Consulta nao encontrada.');
-        return { consulta: atual, gravado: false };
-      }
-
-      // R4-709-10/11: vínculo e resumo do Google só por SQL explícito, com a precedência da escrita.
-      if (escrita) await registrarResultadoGoogle(gerenciador, tenantId, consulta, google, escrita);
-      // R4-691-31: como no reprocessamento (R4-691-30), um aviso criado com template editado ou removido antes
-      // desta gravação não entra como pendente (o worker o suprime); o canal fica como estava, reprocessável.
-      const superados = await this.canaisComTemplateSuperado(gerenciador, tenantId, {
-        tipo: 'agendamento',
-        versao: '',
-        canais: { email: notificacoes.email ?? null, whatsapp: notificacoes.whatsapp ?? null },
-        templates
-      });
-      const anteriores = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
-      // R4-691-42: a criação atualiza só os próprios canais sobre o que está gravado sob este lock. Um
-      // cancelamento concorrente (cancelamentoEmail/cancelamentoWhatsapp) continua registrado.
-      const mescladas: NotificacoesConsultaAgenda = { ...anteriores };
-      const versaoVale = versaoAvisoConsulta(consulta, 'agendamento') === versaoDoAviso;
-      const falhas = await this.canaisComFalhaVigente(gerenciador, tenantId, { email: anteriores.email, whatsapp: anteriores.whatsapp }, notificacoes);
-      for (const canal of ['email', 'whatsapp'] as const) {
-        const resultado = notificacoes[canal];
-        // Conferência obsoleta (null) ou template superado: o canal fica como está.
-        if (!resultado || superados.has(canal)) continue;
-        const gravado = anteriores[canal];
-        const gravadoId = idMensagemResultado(gravado);
-        const resultadoId = idMensagemResultado(resultado);
-        // R4-703-01: a criação partiu do canal vazio (origem sem id, como R4-691-46). Um id diferente gravado
-        // depois é de outra operação, mais recente, e não é sobrescrito.
-        if (gravadoId && gravadoId !== resultadoId) continue;
-        // R4-703-01: aviso montado com uma versão que já não vale (remarcação no meio) não entra no resumo; o
-        // worker suprime a mensagem e o próximo reprocessamento parte do canal como está.
-        if (resultadoId && !versaoVale) continue;
-        if (naoRebaixaEnvio(gravado, resultado) || falhas.has(canal)) continue;
-        mescladas[canal] = resultado;
-      }
-      consulta.notificacoes = { ...mescladas };
-      return { consulta: await repositorio.save(consulta), gravado: true };
-    });
   }
 
   /**
@@ -1771,8 +1719,7 @@ export class ServicoAgenda {
     tenantId: string,
     consultaId: string,
     google: ResultadoGoogleCalendar,
-    notificacoes: NotificacoesConsultaAgenda,
-    avisos?: ResultadoAvisosReprocessados,
+    avisos: ResultadoAvisosReprocessados,
     escrita?: EscritaGoogle
   ): Promise<{ consulta: AgendaConsultaOrm | undefined; gravado: boolean }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -1790,16 +1737,14 @@ export class ServicoAgenda {
       }
       // R4-709-02/07/10/13: sem escrita (avisos do cancelamento), o Google já foi registrado por quem o chamou.
       if (escrita) await registrarResultadoGoogle(gerenciador, tenantId, consulta, google, escrita);
-      consulta.notificacoes = avisos
-        ? {
-            ...this.mesclarAvisosReprocessados(
-              consulta,
-              avisos,
-              await this.canaisComTemplateSuperado(gerenciador, tenantId, avisos),
-              await this.canaisComFalhaVigente(gerenciador, tenantId, (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda, avisos.canais)
-            )
-          }
-        : { ...notificacoes };
+      consulta.notificacoes = {
+        ...this.mesclarAvisosReprocessados(
+          consulta,
+          avisos,
+          await this.canaisComTemplateSuperado(gerenciador, tenantId, avisos),
+          await this.canaisComFalhaVigente(gerenciador, tenantId, (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda, avisos.canais)
+        )
+      };
       return { consulta: await repositorio.save(consulta), gravado: true };
     });
   }
@@ -1962,29 +1907,72 @@ export class ServicoAgenda {
   }
 
   /**
-   * `podeDespachar` (CV-02a, R4-684-10): quando informado, a ficha é relida antes de criar e antes de
-   * publicar a mensagem de cada canal. Se ela deixou de aceitar efeitos, o canal e os seguintes não saem.
+   * CV-04 fatia 4a: grava os avisos na transação que grava a consulta, já com a ficha travada por ela. Cada canal roda
+   * em um savepoint: um erro desfaz só aquele aviso e deixa `falhou` no resumo, sem desfazer a consulta. Todas as
+   * leituras usam a mesma transação; nada externo é chamado, e a publicação na fila fica para depois do commit.
    */
-  private async enviarNotificacoes(
+  private async gravarAvisosNaTransacao(
+    gerenciador: EntityManager,
+    tenantId: string,
+    contexto: ContextoConsultaCriada,
+    evento: string
+  ): Promise<{ email: ResultadoNotificacaoAgenda; whatsapp: ResultadoNotificacaoAgenda }> {
+    const gravar = async (tipo: 'email' | 'whatsapp'): Promise<ResultadoNotificacaoAgenda> => {
+      try {
+        return await gerenciador.transaction(async (savepoint) => {
+          const canais = await this.comunicacoes.listarCanais(tenantId, savepoint);
+          const templates = await this.comunicacoes.listarTemplates(tenantId, savepoint);
+          const preparado = this.prepararAviso(tipo, contexto, canais, templates, evento);
+          if ('ignorado' in preparado) return preparado.ignorado;
+          const { dados } = preparado;
+          const chaveIdempotencia = await this.chaveAvisoInicial(tenantId, contexto.consulta, this.tipoAviso(evento), dados.canalId, savepoint);
+          const mensagem = await this.comunicacoes.dispararAvisoAgenda(tenantId, { ...dados, chaveIdempotencia }, { transacao: savepoint });
+          return mensagem ? { status: 'pendente', mensagemId: mensagem.id } : { status: 'ignorado', motivo: 'ficha_indisponivel' };
+        });
+      } catch {
+        // Texto fixo: o erro do banco pode citar o conteúdo da linha.
+        return { status: 'falhou', erro: 'Falha ao gravar o aviso; reprocesse para tentar de novo.' };
+      }
+    };
+    return { email: await gravar('email'), whatsapp: await gravar('whatsapp') };
+  }
+
+  /**
+   * CV-04 fatia 4a: publica na fila os avisos que o resumo gravado mostra pendentes. É só um adiantamento: a mensagem
+   * tem outbox, e a rodada dela publica o que faltar. Por isso a falha não vira erro nem muda o resumo.
+   */
+  private async publicarAvisosGravados(tenantId: string, consulta: AgendaConsultaOrm, canais: CanalAvisoAgenda[]): Promise<void> {
+    const resumo = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
+    try {
+      for (const canal of canais) {
+        const mensagemId = resumo[canal]?.status === 'pendente' ? idMensagemResultado(resumo[canal]) : undefined;
+        if (!mensagemId) continue;
+        if (!(await this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId))) return;
+        await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagemId);
+      }
+    } catch {
+      // Sem log: a rodada da outbox publica.
+    }
+  }
+
+  /**
+   * CV-04 fatia 4a: confere, depois das chamadas externas, os avisos gravados com a consulta. R4-691-35: criar e
+   * cancelar (inclusive de novo) não são reprocessamento explícito. A falha aqui não derruba a operação: a consulta e
+   * os avisos já estão no banco, o resumo fica como está e o worker confere cada mensagem antes de enviar.
+   */
+  private async conferirAvisosGravados(
     tenantId: string,
     contexto: ContextoConsultaCriada,
     evento: string,
-    podeDespachar?: () => Promise<boolean>
-  ) {
-    const [canais, templates] = await Promise.all([
-      this.comunicacoes.listarCanais(tenantId),
-      this.comunicacoes.listarTemplates(tenantId)
-    ]);
-
-    const email = await this.criarPrimeiroAviso(tenantId, 'email', contexto, canais, templates, evento, podeDespachar);
-    const whatsapp = await this.criarPrimeiroAviso(tenantId, 'whatsapp', contexto, canais, templates, evento, podeDespachar);
-    return {
-      email,
-      whatsapp,
-      templates: this.templatesDoAviso(templates, evento),
-      // R4-703-01: versão com que os avisos foram montados; a gravação confere se ela ainda vale.
-      versao: versaoAvisoConsulta(contexto.consulta, this.tipoAviso(evento))
-    };
+    atuais: { email?: ResultadoNotificacaoAgenda; whatsapp?: ResultadoNotificacaoAgenda }
+  ): Promise<NotificacoesReprocessadas> {
+    try {
+      return await this.reprocessarNotificacoes(tenantId, contexto, evento, atuais, 'automatica', () =>
+        this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId)
+      );
+    } catch {
+      return NENHUM_AVISO_CONFERIDO;
+    }
   }
 
   private async reprocessarNotificacoes(
@@ -2102,13 +2090,14 @@ export class ServicoAgenda {
     tenantId: string,
     consulta: AgendaConsultaOrm,
     tipoAviso: TipoAvisoConsulta,
-    canalId: string
+    canalId: string,
+    transacao?: EntityManager
   ): Promise<string> {
     const versao = versaoAvisoConsulta(consulta, tipoAviso);
     const indice = this.criptografia.gerarChaveAvisoConsulta(tenantId, { consultaId: consulta.id, tipo: tipoAviso, versao });
     const ancora = await this.comunicacoes.ancoraOcorrenciaAvisoConsulta(tenantId, {
       consultaId: consulta.id, canalId, tipo: tipoAviso, versao
-    });
+    }, transacao);
     return `aviso-inicial:${createHash('sha256').update(`aviso-inicial:v2\0${canalId}\0${indice}\0${ancora ?? '-'}`).digest('hex')}`;
   }
 
@@ -2282,6 +2271,32 @@ export class ServicoAgenda {
     };
   }
 
+  /** Canal, template e conteúdo do aviso, ou o motivo de não haver aviso. Não lê nem grava nada. */
+  private prepararAviso(
+    tipo: 'email' | 'whatsapp',
+    contexto: ContextoConsultaCriada,
+    canais: CanalNotificacaoOrm[],
+    templates: TemplateMensagemOrm[],
+    evento: string
+  ): { ignorado: ResultadoNotificacaoAgenda } | { dados: { pacienteId: string; canalId: string; templateId: string; payload: Record<string, unknown> } } {
+    const destino = tipo === 'email' ? contexto.emailContato : contexto.whatsappContato;
+    if (!destino) return { ignorado: { status: 'ignorado', motivo: 'contato_ausente' } };
+
+    const canal = canais.find((item) => item.tipo === tipo && item.ativo);
+    if (!canal) return { ignorado: { status: 'ignorado', motivo: 'canal_ausente' } };
+
+    const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
+    if (!template) return { ignorado: { status: 'ignorado', motivo: 'template_ausente' } };
+    return {
+      dados: {
+        pacienteId: contexto.consulta.pacienteId,
+        canalId: canal.id,
+        templateId: template.id,
+        payload: this.montarPayloadNotificacao(tipo, template, contexto, destino, evento)
+      }
+    };
+  }
+
   private async enviarNotificacao(
     tenantId: string,
     tipo: 'email' | 'whatsapp',
@@ -2294,27 +2309,17 @@ export class ServicoAgenda {
     publicar = true,
     reenvioExplicito = false
   ): Promise<ResultadoNotificacaoAgenda> {
-    const destino = tipo === 'email' ? contexto.emailContato : contexto.whatsappContato;
-    if (!destino) return { status: 'ignorado', motivo: 'contato_ausente' };
-
-    const canal = canais.find((item) => item.tipo === tipo && item.ativo);
-    if (!canal) return { status: 'ignorado', motivo: 'canal_ausente' };
-
-    const template = this.selecionarTemplateNotificacao(templates, tipo, evento);
-    if (!template) return { status: 'ignorado', motivo: 'template_ausente' };
-    const payload = this.montarPayloadNotificacao(tipo, template, contexto, destino, evento);
+    const preparado = this.prepararAviso(tipo, contexto, canais, templates, evento);
+    if ('ignorado' in preparado) return preparado.ignorado;
     if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
 
     try {
       // R4-703-04: a chave do primeiro aviso lê a âncora da ocorrência; falha nessa leitura deixa o canal em falha
       // sem id (reprocessável pela primeira criação), sem derrubar a operação.
-      const chaveIdempotencia = typeof chave === 'function' ? await chave(canal.id) : chave;
+      const chaveIdempotencia = typeof chave === 'function' ? await chave(preparado.dados.canalId) : chave;
       // R4-691-40: a gravação da mensagem e da outbox trava a ficha até o commit; ficha bloqueada devolve null.
       const mensagem = await this.comunicacoes.dispararAvisoAgenda(tenantId, {
-        pacienteId: contexto.consulta.pacienteId,
-        canalId: canal.id,
-        templateId: template.id,
-        payload,
+        ...preparado.dados,
         ...(chaveIdempotencia ? { chaveIdempotencia } : {})
       }, ...(reenvioExplicito ? [{ reenvioExplicito: true }] : []));
       if (!mensagem) return { status: 'ignorado', motivo: 'ficha_indisponivel' };

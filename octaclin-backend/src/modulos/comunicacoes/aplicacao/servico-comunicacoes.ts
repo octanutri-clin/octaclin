@@ -97,6 +97,8 @@ type OpcoesEscopoFicha = {
   travarParaAtualizar?: boolean;
   /** R4-711-02: repeticao de chave no disparo manual passa pela ficha e pela carteira. */
   repeticaoNoEscopo?: boolean;
+  /** CV-04 fatia 4a: grava na transação de quem chama, que já trava a ficha. */
+  transacao?: EntityManager;
 };
 
 /** R4-691-40: sinal interno de `dispararMensagemSistema`; nunca sai do serviço. */
@@ -156,8 +158,13 @@ export class ServicoComunicacoes {
     );
   }
 
-  async listarCanais(tenantId: string): Promise<CanalNotificacaoOrm[]> {
-    return this.executorTenant.executar(tenantId, (gerenciador) =>
+  /** Na transação de quem chama, quando informada (CV-04 fatia 4a); senão, em uma própria. */
+  private noTenant<T>(tenantId: string, transacao: EntityManager | undefined, operacao: (g: EntityManager) => Promise<T>): Promise<T> {
+    return transacao ? operacao(transacao) : this.executorTenant.executar(tenantId, operacao);
+  }
+
+  async listarCanais(tenantId: string, transacao?: EntityManager): Promise<CanalNotificacaoOrm[]> {
+    return this.noTenant(tenantId, transacao, (gerenciador) =>
       gerenciador.getRepository(CanalNotificacaoOrm).find({ where: { tenantId }, order: { nome: 'ASC' } })
     );
   }
@@ -177,8 +184,8 @@ export class ServicoComunicacoes {
     );
   }
 
-  async listarTemplates(tenantId: string): Promise<TemplateMensagemOrm[]> {
-    return this.executorTenant.executar(tenantId, (gerenciador) =>
+  async listarTemplates(tenantId: string, transacao?: EntityManager): Promise<TemplateMensagemOrm[]> {
+    return this.noTenant(tenantId, transacao, (gerenciador) =>
       gerenciador.getRepository(TemplateMensagemOrm).find({ where: { tenantId }, order: { nome: 'ASC' } })
     );
   }
@@ -725,14 +732,15 @@ export class ServicoComunicacoes {
   async dispararMensagemSistema(
     tenantId: string,
     dados: DispararMensagemDto,
-    opcoes: { reenvioExplicito?: boolean } = {}
+    opcoes: { reenvioExplicito?: boolean; transacao?: EntityManager } = {}
   ): Promise<MensagemNotificacaoOrm | null> {
     try {
       // R4-691-39: só o reprocessamento explícito da agenda marca a mensagem; o worker não a suprime por entrega anterior.
       return await this.dispararMensagemNoEscopo(tenantId, dados, undefined, {
         reenvioExplicito: opcoes.reenvioExplicito === true,
         exigirFichaAceitaEscrita: true,
-        fichaBloqueadaSemErro: true
+        fichaBloqueadaSemErro: true,
+        transacao: opcoes.transacao
       });
     } catch (erro) {
       if (erro instanceof FichaIndisponivelParaAviso) return null;
@@ -744,11 +752,14 @@ export class ServicoComunicacoes {
    * R4-691-40: avisos da agenda (agendamento, cancelamento e reprocessamento). Mesmo caminho e mesma garantia de
    * `dispararMensagemSistema`; `null` é "nada a avisar" (`ficha_indisponivel`). Mensagem devolvida não autoriza
    * publicar: a agenda confere a ficha de novo antes de publicar (R4-701-01).
+   *
+   * CV-04 fatia 4a: com `transacao`, a mensagem e a outbox entram na transação que grava a consulta e só existem se ela
+   * for confirmada. Quem chama abre um savepoint: qualquer erro aqui deixa a transação inutilizável até voltar a ele.
    */
   async dispararAvisoAgenda(
     tenantId: string,
     dados: DispararMensagemDto,
-    opcoes: { reenvioExplicito?: boolean } = {}
+    opcoes: { reenvioExplicito?: boolean; transacao?: EntityManager } = {}
   ): Promise<MensagemNotificacaoOrm | null> {
     return this.dispararMensagemSistema(tenantId, dados, opcoes);
   }
@@ -870,14 +881,15 @@ export class ServicoComunicacoes {
     const chaveIdempotencia = dados.chaveIdempotencia?.trim() || undefined;
 
     if (chaveIdempotencia) {
-      const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia);
+      const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia, opcoes.transacao);
       if (existente) return this.repeticaoNoEscopo(tenantId, existente, dados, usuario, opcoes);
     }
 
     try {
       return await this.criarMensagemNoEscopo(tenantId, dados, chaveIdempotencia, usuario, opcoes);
     } catch (erro) {
-      if (!chaveIdempotencia || !this.ehConflitoIdempotenciaMensagem(erro)) throw erro;
+      // Dentro da transação de quem chama, o conflito já a interrompeu: não dá para reler aqui.
+      if (opcoes.transacao || !chaveIdempotencia || !this.ehConflitoIdempotenciaMensagem(erro)) throw erro;
       const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia);
       if (!existente) throw erro;
       return this.repeticaoNoEscopo(tenantId, existente, dados, usuario, opcoes);
@@ -903,9 +915,10 @@ export class ServicoComunicacoes {
 
   private async buscarMensagemPorChaveIdempotencia(
     tenantId: string,
-    chaveIdempotencia: string
+    chaveIdempotencia: string,
+    transacao?: EntityManager
   ): Promise<MensagemNotificacaoOrm | null> {
-    return this.executorTenant.executar(tenantId, (gerenciador) =>
+    return this.noTenant(tenantId, transacao, (gerenciador) =>
       gerenciador.getRepository(MensagemNotificacaoOrm).findOne({ where: { tenantId, chaveIdempotencia } })
     );
   }
@@ -917,7 +930,7 @@ export class ServicoComunicacoes {
     usuario?: UsuarioAutenticado,
     opcoes: OpcoesEscopoFicha = {}
   ): Promise<MensagemNotificacaoOrm> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+    return this.noTenant(tenantId, opcoes.transacao, async (gerenciador) => {
       if (dados.payload.evento === 'agenda.consulta.lembrete' && chaveIdempotencia?.startsWith('agenda-followup:')) {
         await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`followup-padrao:${tenantId}`]);
         const novoMotor = await gerenciador.query('select 1 from politicas_followup_agenda where tenant_id = $1 and consulta_id is null limit 1', [tenantId]);
@@ -1296,9 +1309,10 @@ export class ServicoComunicacoes {
    */
   async ancoraOcorrenciaAvisoConsulta(
     tenantId: string,
-    aviso: { consultaId: string; canalId: string; tipo: TipoAvisoConsulta; versao: string }
+    aviso: { consultaId: string; canalId: string; tipo: TipoAvisoConsulta; versao: string },
+    transacao?: EntityManager
   ): Promise<string | undefined> {
-    return this.executorTenant.executar(tenantId, (gerenciador) => ultimaSaidaDeOutroAvisoConsulta(
+    return this.noTenant(tenantId, transacao, (gerenciador) => ultimaSaidaDeOutroAvisoConsulta(
       gerenciador.getRepository(MensagemNotificacaoOrm),
       {
         tenantId,

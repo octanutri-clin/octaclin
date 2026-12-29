@@ -1267,6 +1267,23 @@ describe('ServicoComunicacoes', () => {
       expect(repositorios.outbox.save).not.toHaveBeenCalled();
     });
 
+    it('CV-04 fatia 4a: na transacao de quem chama, o conflito volta a quem chama sem nova leitura', async () => {
+      const { servico, repositorios, gerenciador } = criarServico({
+        canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+        template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
+        paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
+      });
+      const conflito = new QueryFailedError('insert into mensagens_notificacao', [], Object.assign(new Error('duplicate key'), {
+        code: '23505', constraint: 'uq_mensagens_notificacao_tenant_chave_idempotencia'
+      }));
+      repositorios.mensagem.findOne.mockResolvedValue(null);
+      repositorios.mensagem.save.mockRejectedValueOnce(conflito);
+      await expect(servico.dispararAvisoAgenda('tenant-1', {
+        pacienteId: 'paciente-1', canalId: 'canal-1', templateId: 'template-1', payload: { destino: 'paciente@example.com' }, chaveIdempotencia: 'aviso-1'
+      }, { transacao: gerenciador as never })).rejects.toBe(conflito);
+      expect(repositorios.mensagem.findOne).toHaveBeenCalledTimes(1);
+    });
+
     it('deve propagar outros erros de gravacao sem tratar como conflito de idempotencia', async () => {
       const { servico, repositorios } = criarServico({
         canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },

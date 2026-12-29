@@ -48,6 +48,8 @@ import { PlanoSaasId, resolverPlanoSaas } from '../../clientes/dominio/planos-sa
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
+import { exigirFichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
+import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { SincronizacaoMobileOrm } from '../../mobile/infraestrutura/sincronizacao-mobile.orm';
 import { ArquivoMidiaOrm } from '../../mobile/infraestrutura/arquivo-midia.orm';
 import { CheckHealth, HealthDetalhado, ServicoSaude } from '../../saude/servico-saude';
@@ -1241,8 +1243,25 @@ export class ServicoOperacoes {
   private async reprocessarMensagemFalha(tenantId: string, mensagemId: string): Promise<FalhaComunicacaoOperacional> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
-      const mensagem = await repositorio.findOne({ where: { id: mensagemId, tenantId, status: 'falhou' }, lock: { mode: 'pessimistic_write' } });
-      if (!mensagem || mensagem.payload?.conteudoEliminado) throw new NotFoundException('Mensagem falha nao encontrada.');
+      const naoEncontrada = () => new NotFoundException('Mensagem falha nao encontrada.');
+      // CV-04 fatia 4a: mensagem de ficha só volta à fila se a ficha aceita escrita (DELETED ou ausente, 404;
+      // DELETION_PENDING, 409). A ficha é travada antes da mensagem, a ordem da eliminação, até o commit.
+      const previa = await repositorio.findOne({ select: { id: true, pacienteId: true }, where: { id: mensagemId, tenantId, status: 'falhou' } });
+      if (!previa) throw naoEncontrada();
+      if (previa.pacienteId) {
+        const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
+          select: { id: true, statusCicloVida: true },
+          where: { id: previa.pacienteId, tenantId, statusCicloVida: Not('DELETED') },
+          lock: { mode: 'pessimistic_read' }
+        });
+        if (!ficha) throw naoEncontrada();
+        exigirFichaAceitaEscrita(ficha.statusCicloVida);
+      }
+      const mensagem = await repositorio.findOne({
+        where: { id: mensagemId, tenantId, status: 'falhou' },
+        lock: { mode: 'pessimistic_write' }
+      });
+      if (!mensagem || mensagem.payload?.conteudoEliminado) throw naoEncontrada();
 
       mensagem.status = 'pendente';
       mensagem.erro = undefined;
