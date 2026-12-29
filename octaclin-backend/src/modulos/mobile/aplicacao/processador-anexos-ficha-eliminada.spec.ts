@@ -11,7 +11,8 @@ describe('R4-781-05: a exclusão de anexos fica desligada por padrão', () => {
     if (valor === undefined) delete process.env.OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA;
     else process.env.OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA = valor;
     const consulta = { select: () => consulta, orderBy: () => consulta, getRawMany: jest.fn(async () => []) };
-    await new ProcessadorAnexosFichaEliminada({ getRepository: () => ({ createQueryBuilder: () => consulta }) } as never, {} as never, {} as never).executarRodada();
+    const conexao = { connect: async () => ({ end: async () => undefined }), release: async () => undefined, manager: { getRepository: () => ({ createQueryBuilder: () => consulta }) } };
+    await new ProcessadorAnexosFichaEliminada({ createQueryRunner: () => conexao } as never, {} as never, {} as never).executarRodada();
     expect(consulta.getRawMany).toHaveBeenCalledTimes(vezes);
   });
 });

@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { DataSource, type EntityManager } from 'typeorm';
 import { ServicoArmazenamentoObjetos } from '../../../infraestrutura/armazenamento/servico-armazenamento-objetos';
-import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { comConexaoCancelavel, ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { obterDataUltimoRegistroProntuario, PRAZO_RETENCAO_PRONTUARIO_MS } from '../../pacientes/aplicacao/ultimo-registro-prontuario';
 import { TenantOrm } from '../../tenancy/infraestrutura/tenant.orm';
 import { EVENTO_COPIA_FICHA_ELIMINADA, exclusaoAnexosHabilitada, HORIZONTE_ESCRITA_TARDIA_MS, TIPOS_COPIA_ANEXO } from './processador-copias-anexo';
@@ -14,7 +14,7 @@ const ATRASO_ALERTA_MS = 24 * HORA_MS;
 const LIMITE_CHAMADA_MS = 30_000;
 /** Cada passo no banco de uma clínica. Depois disso a conexão é descartada e a rodada segue (R4-781-04). */
 const LIMITE_BANCO_MS = 60_000;
-/** Falhas seguidas que encerram o bucket naquela clínica, nesta rodada: o problema não é de um arquivo (R4-781-04 e 07). */
+/** Falhas seguidas que encerram o bucket naquela etapa da clínica, nesta rodada: o problema não é de um arquivo (R4-781-04 e 07). */
 const MAXIMO_FALHAS_SEGUIDAS = 5;
 /** Vale para tudo que a rodada começa, até cada chamada: ela não passa por cima da próxima, em uma hora (R4-781-04). */
 const LIMITE_RODADA_MS = 50 * 60_000;
@@ -85,7 +85,7 @@ class Rodada {
   }
 }
 
-/** Falhas seguidas de cada bucket numa clínica. Um bucket fora do ar não segura o que está nos outros (R4-781-07). */
+/** Falhas seguidas de cada bucket numa etapa de uma clínica. Um bucket fora do ar não segura o que está nos outros (R4-781-07). */
 class FalhasPorBucket {
   private readonly seguidas = new Map<string, number>();
 
@@ -124,17 +124,20 @@ export class ProcessadorAnexosFichaEliminada {
     const r = rodada.total;
     try {
       // Toda clínica entra, inclusive suspensa. Ordem aleatória: se o tempo acabar no meio, a próxima rodada não para nas mesmas.
-      const tenants = await this.fonteDados.getRepository(TenantOrm).createQueryBuilder('t').select('t.id', 'id').orderBy('random()').getRawMany<{ id: string }>();
+      const tenants = await comConexaoCancelavel(this.fonteDados, rodada.sinal(LIMITE_BANCO_MS), (g) =>
+        g.getRepository(TenantOrm).createQueryBuilder('t').select('t.id', 'id').orderBy('random()').getRawMany<{ id: string }>());
       let cortada = false;
       for (const { id } of tenants) {
         if (rodada.esgotada) break;
         r.clinicas += 1;
-        try {
-          const falhas = new FalhasPorBucket();
-          cortada = !(await this.apagarDaClinica(id, rodada, falhas)) || !(await this.conferirCopiasDaClinica(id, rodada, falhas));
-        } catch {
-          // Banco: só esta clínica fica para a próxima rodada (R4-781-04).
-          r.falhas += 1;
+        // R4-781-07: uma etapa não impede a outra. Um bucket que recusa exclusões ainda pode responder à listagem.
+        for (const etapa of [this.apagarDaClinica, this.conferirCopiasDaClinica]) {
+          try {
+            if (!(await etapa.call(this, id, rodada, new FalhasPorBucket()))) cortada = true;
+          } catch {
+            // Banco: só esta etapa desta clínica fica para a próxima rodada (R4-781-04).
+            r.falhas += 1;
+          }
         }
       }
       r.completa = r.falhas === 0 && !cortada && r.clinicas === tenants.length;

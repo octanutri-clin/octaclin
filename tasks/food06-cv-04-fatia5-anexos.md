@@ -35,17 +35,19 @@ confirmação do storage o registro não muda, e a rodada seguinte tenta de novo
 - Só apaga chave da própria clínica e da própria ficha.
 - "Foi publicado" quer dizer: estado `confirmado`, data de confirmação ou chave em `confirmados/`. O estado `excluido` não basta
   para tirar a guarda: antes da conferência por HEAD ele podia ser gravado com o arquivo ainda no storage (R4-781-01).
-- Falha do banco numa clínica conta como falha, e a rodada segue para a próxima. Cada passo no banco tem limite de 60 segundos
-  (R4-781-04).
-- Cinco falhas seguidas encerram aquele bucket naquela clínica, na rodada. Os outros buckets e as outras clínicas seguem
-  (R4-781-04 e 07).
+- Falha do banco numa clínica conta como falha, e a rodada segue para a próxima. Cada passo no banco, inclusive ler a lista de
+  clínicas, tem limite de 60 segundos, que conta também a espera por uma conexão livre. A conexão que chega depois do limite volta
+  para o conjunto (R4-781-04).
+- Cada clínica tem duas etapas, apagar e conferir as cópias, e a falha de uma não impede a outra. Cinco falhas seguidas encerram
+  aquele bucket só naquela etapa: um bucket que recusa exclusões ainda pode ser listado. Os outros buckets e as outras clínicas
+  seguem (R4-781-04 e 07).
 - A rodada para aos 50 minutos, para não passar por cima da próxima. O tempo é conferido antes de cada clínica, arquivo, ficha e
   bucket, e cada chamada ao storage ou leitura do banco recebe o próprio limite (30 e 60 segundos) ou o que resta, o que for menor.
   Só a gravação do que o storage acabou de responder tem os 60 segundos inteiros, para não perder a resposta. Rodada cortada pelo
   tempo termina como incompleta, mesmo na última clínica. A ordem das clínicas muda a cada rodada (R4-781-04).
 - A trava por clínica, usada também pela conferência de cópias, tem limite de 30 segundos para conectar, obter e liberar. Uma falha
   aí conta só naquela clínica, e a conexão é derrubada, para a trava cair com a sessão. Vale para todas as rotinas que usam
-  `executarPorTenantAtivo` (R4-781-04).
+  `executarPorTenantAtivo` (R4-781-04). A lista de clínicas dessas outras rotinas segue sem limite próprio, como em `main`.
 - Cópia em `confirmados/` que nunca virou anexo (o servidor caiu no meio da confirmação) sai pelo `ProcessadorCopiasAnexo`, que
   agora confere também as clínicas suspensas. Continua valendo a conferência de publicação e a janela de 24 horas (R4-781-03).
 - **Cópia antiga sem registro (R4-781-07).** Antes de `bcd0d18f`, uma confirmação interrompida deixava em `confirmados/` uma cópia
