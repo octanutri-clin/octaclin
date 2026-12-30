@@ -3,6 +3,7 @@ import {
   AuditoriaOperacional,
   DadosOperacionais,
   FalhaComunicacaoOperacional,
+  MotivoEventoGoogleBloqueado,
   SolicitacaoAssinaturaOperacional,
   SolicitacaoLgpdOperacional,
   StatusSolicitacaoLgpd
@@ -18,6 +19,22 @@ export function formatarData(valor?: string) {
   }).format(data);
 }
 
+/** Data e hora no fuso da consulta, com o nome do fuso: "01/07/2026, 12:00 (Horário Padrão de Brasília)". */
+export function formatarDataNoFuso(valor: string, fuso: string) {
+  const partes = (timeZone: string) => {
+    const data = new Date(valor);
+    const texto = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone }).format(data);
+    const nome = new Intl.DateTimeFormat('pt-BR', { timeZone, timeZoneName: 'longGeneric' }).formatToParts(data).find(({ type }) => type === 'timeZoneName')?.value;
+    return `${texto} (${nome ?? timeZone})`;
+  };
+  try {
+    return partes(fuso);
+  } catch {
+    // Fuso que o navegador não conhece: mostra um que ele conhece, com o nome.
+    return partes('UTC');
+  }
+}
+
 export function rotuloOrigemFalha(origem: FalhaComunicacaoOperacional['origem']) {
   const mapa: Record<FalhaComunicacaoOperacional['origem'], string> = {
     mensagem: 'Mensagem',
@@ -25,6 +42,27 @@ export function rotuloOrigemFalha(origem: FalhaComunicacaoOperacional['origem'])
     google_calendar: 'Google Calendar'
   };
   return mapa[origem];
+}
+
+/** Uma tentativa posterior pode ter usado outra agenda: a data da consulta não limita a busca (R4-780-01). */
+export const ONDE_PROCURAR_EVENTO_GOOGLE = 'em todas as agendas do Google que o OctaClin possa ter usado, de qualquer época e de qualquer conta';
+
+/** O que aconteceu e o que fazer com o evento que o OctaClin não conseguiu apagar no Google. */
+export function orientacaoEventoGoogle(motivo: MotivoEventoGoogleBloqueado) {
+  const mapa: Record<MotivoEventoGoogleBloqueado, string> = {
+    sem_conexao:
+      `Não há Google Agenda conectado para esta consulta, e o OctaClin não sabe se um evento chegou a ser criado. Se a clínica nunca usou o Google Agenda com o OctaClin, não há o que apagar. Se já usou, procure o evento ${ONDE_PROCURAR_EVENTO_GOOGLE}, e apague onde achar.`,
+    google_desconectado:
+      `O Google Agenda do profissional está desconectado. Peça para ele reconectar na tela Agenda: o OctaClin tenta apagar de novo. Ou ele mesmo procura o evento ${ONDE_PROCURAR_EVENTO_GOOGLE}, e apaga onde achar.`,
+    conexao_trocada:
+      `O OctaClin usou outra agenda do Google nas tentativas de criar este evento, e só alcança a que está conectada hoje. Peça para o profissional procurar o evento ${ONDE_PROCURAR_EVENTO_GOOGLE}, e apagar onde achar. Se ele reconectar a anterior, o OctaClin tenta de novo.`,
+    conta_desconhecida:
+      `O OctaClin não conseguiu confirmar se este evento chegou a ser criado, nem em qual agenda ele pode estar. Peça para o profissional procurar ${ONDE_PROCURAR_EVENTO_GOOGLE}, e apagar onde achar. Se não der para conferir todas, deixe o evento nesta lista.`,
+    falha_google_calendar:
+      `A remoção deste evento ficou sem confirmação, mesmo depois de várias tentativas. Peça para o profissional procurar o evento ${ONDE_PROCURAR_EVENTO_GOOGLE}, e apagar onde achar.`,
+    ficha_nao_eliminada: 'A ficha desta consulta não consta como eliminada. Não apague nada no Google e fale com o suporte.'
+  };
+  return mapa[motivo] ?? mapa.falha_google_calendar;
 }
 
 export function rotuloCanalFalha(canal: FalhaComunicacaoOperacional['canal']) {

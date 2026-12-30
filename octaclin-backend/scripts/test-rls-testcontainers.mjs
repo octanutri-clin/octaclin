@@ -57,6 +57,7 @@ const argumentosJest = [
   'src/infraestrutura/outbox/purga-outbox.integracao.spec.ts',
   'src/modulos/auth/aplicacao/servico-concessoes-permissao.integracao.spec.ts',
   'src/modulos/pacientes/aplicacao/portal-ciclo-vida.postgres.integracao.spec.ts',
+  'src/modulos/mobile/aplicacao/anexos-ficha-eliminada.integracao.spec.ts',
   'src/modulos/pacientes/aplicacao/eliminar-dados-ficha.integracao.spec.ts',
   'src/modulos/agenda/aplicacao/limpeza-agenda.integracao.spec.ts',
   'src/modulos/agenda/aplicacao/remocoes-google.integracao.spec.ts',

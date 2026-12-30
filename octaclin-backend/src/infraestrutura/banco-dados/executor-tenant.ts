@@ -23,19 +23,38 @@ export class ExecutorTenant {
       isolamento ? gerenciador.transaction(isolamento, noTenant) : gerenciador.transaction(noTenant);
     if (!sinal) return transacao(this.fonteDados.manager);
 
+    return comConexaoCancelavel(this.fonteDados, sinal, transacao);
+  }
+}
+
+/**
+ * `sinal` limita tudo, inclusive a espera por uma conexão livre (R4-781-04). Ao disparar, descarta a conexão em uso (R4-759-08); a
+ * que ainda não tinha chegado volta para o conjunto quando chegar.
+ */
+export async function comConexaoCancelavel<T>(fonteDados: DataSource, sinal: AbortSignal, operacao: (gerenciador: EntityManager) => Promise<T>): Promise<T> {
+  sinal.throwIfAborted();
+  const conexao = fonteDados.createQueryRunner();
+  const aberta = conexao.connect() as Promise<{ end(): Promise<void> }>;
+  let desistir: () => void = () => undefined;
+  const desistiu = new Promise<never>((_, rejeitar) => { desistir = () => rejeitar(sinal.reason); });
+  sinal.addEventListener('abort', desistir, { once: true });
+  let cliente: { end(): Promise<void> };
+  try {
+    cliente = await Promise.race([aberta, desistiu]);
+  } catch (erro) {
+    void aberta.catch(() => undefined).then(() => conexao.release()).catch(() => undefined);
+    throw erro;
+  } finally {
+    sinal.removeEventListener('abort', desistir);
+  }
+  // `end` do driver derruba o soquete quando há consulta em curso, em vez de esperar por ela.
+  const descartar = () => { void cliente.end().catch(() => undefined); };
+  try {
     sinal.throwIfAborted();
-    const conexao = this.fonteDados.createQueryRunner();
-    // `end` do driver derruba o soquete quando há consulta em curso, em vez de esperar por ela.
-    const descartar = () => { void (cliente as { end(): Promise<void> }).end().catch(() => undefined); };
-    let cliente: unknown;
-    try {
-      cliente = await conexao.connect();
-      sinal.throwIfAborted();
-      sinal.addEventListener('abort', descartar, { once: true });
-      return await transacao(conexao.manager);
-    } finally {
-      sinal.removeEventListener('abort', descartar);
-      await conexao.release();
-    }
+    sinal.addEventListener('abort', descartar, { once: true });
+    return await operacao(conexao.manager);
+  } finally {
+    sinal.removeEventListener('abort', descartar);
+    await conexao.release();
   }
 }
