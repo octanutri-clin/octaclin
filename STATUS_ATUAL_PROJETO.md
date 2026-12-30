@@ -1,8 +1,8 @@
 # OctaClin - Status atual do projeto
 
-**FOOD06 — vigente (2026-12-28): ciclo de vida e eliminação da ficha.**
+**FOOD06 — vigente (2026-12-30): ciclo de vida e eliminação da ficha.**
 
-Observado em 2026-12-28 em `main` (`99c8863f`), nas PRs, no banco do staging e nos deploys do Render. Merge não prova deploy.
+Observado em 2026-12-30 em `main` (`52f5afa7`), nas PRs, no banco do staging e nos deploys do Render. Merge não prova deploy.
 
 - **Regra do ciclo de vida:** ficha em `DELETION_PENDING` recusa novas escritas (409) e mantém leitura; ficha `DELETED` responde
   como registro inexistente. Hoje nenhum fluxo põe a ficha em `DELETION_PENDING`.
@@ -14,20 +14,22 @@ Observado em 2026-12-28 em `main` (`99c8863f`), nas PRs, no banco do staging e n
 | CV-01 eliminação limpa a ficha | #680, #681, conta do portal desativada (#717), resíduos (#750), pedidos à IA (#755) | |
 | CV-02 módulos síncronos | CV-02a (#684); lotes 1 a 4 (#688, #691, #711, #735, #742); conversa do responsável atual (#745) | |
 | CV-03 retenção | Política (#722), gate da matriz (#723), 20 anos (#744), base legal (#751), purga da fila (#752, #754), provedores (#753), registro financeiro (#756), agenda (#758), exportar a ficha (#759, #760) | Backups em até 30 dias (#724) e backup econômico (#749) |
-| CV-04 entregas assíncronas | Fatias 1 (#718) e 2 (#741) | Google: #778, #779 e #780, nesta ordem. Anexos no storage: #781 |
+| CV-04 entregas assíncronas | Fatias 1 (#718), 2 (#741) e 3, Google (#778, #779, #780); anexos no storage (#781); plano da fatia 4 (#785, #787) | Fatia 4a, avisos na transação: #788 |
 
-- **Revisão independente:** #778, #749 e #724 com parecer favorável. #779, #780 e #781 corrigidas e aguardando novo parecer.
-- **Staging:** backend no ar em `99c8863f` e web em `845f4ca1` (os merges seguintes não mudaram o web). Migrations 1083 a 1094 e
-  1096 registradas no banco. Não existe 1095.
-- **Produção:** o web está em `845f4ca1`. Os deploys do backend falham desde que a cota do banco acabou; a previsão é voltar em
-  2027-01-01. O banco não foi consultado.
-- **Migrations pendentes:** 1093, 1096 e, depois do deploy, 1094 em produção, na ordem do
-  [runbook](RUNBOOK_PRODUCAO.md#excecao-a-migration-1094-vem-depois-do-deploy). 1097 (#778) e 1098 (#779) não foram aplicadas em
-  nenhum ambiente e vêm antes do merge delas.
+- **Revisão independente:** #778 a #781, #749 e #724 com parecer favorável. #788 corrigida e aguardando novo parecer.
+- **Staging:** backend no ar em `52f5afa7` e web em `124297c4` (o merge seguinte não mudou o web). Migrations 1083 a 1094 e 1096 a
+  1099 aplicadas. Não existe 1095.
+- **Rotinas automáticas em dobro:** o backend registra cada `@Cron` duas vezes, defeito anterior a estas PRs. Correção na #792
+  (Draft).
+- **Produção:** o web está em `124297c4`. Os deploys do backend falham desde que a cota do banco acabou, então web e backend estão em
+  versões diferentes; a previsão é voltar em 2027-01-01. O banco não foi consultado.
+- **Migrations pendentes em produção:** 1093, 1096, 1097, 1098 e 1099 antes do deploy do backend; 1094 só depois dele. A `main` já
+  registra todas, e `migration:run` nela aplicaria a 1094 cedo: o passo a passo do
+  [runbook](RUNBOOK_PRODUCAO.md#excecao-a-migration-1094-vem-depois-do-deploy) precisa ser revisto para esse conjunto antes de usar.
 - **Todo merge na `main` publica também em produção.** De 2027-01-01 em diante, nenhum merge antes de concluída a sequência acima.
-- **Próximo:** pareceres da #779, #780 e #781; 1097 e 1098 no staging, com autorização; sequência de produção; depois #778, #779,
-  #780 e #781. A #724 e a #749 esperam o banco de produção.
-- **Desligado, à espera de conferência e autorização:** limpeza da agenda de fichas arquivadas (`OCTACLIN_LIMPEZA_AGENDA_HABILITADA`).
+- **Próximo:** parecer da #788; revisão do passo a passo de produção; depois do deploy de produção, #724 e #749, nesta ordem.
+- **Desligado, à espera de conferência e autorização:** limpeza da agenda de fichas arquivadas (`OCTACLIN_LIMPEZA_AGENDA_HABILITADA`)
+  e exclusão no storage dos anexos de fichas eliminadas (`OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA`).
 
 Referências: [critérios](tasks/food06-pendencias-por-criterio.md), [ciclo de vida por módulo](tasks/food06-cv-02b-ciclo-vida-modulos.md),
 [retenção](tasks/food06-cv-03-matriz-retencao.md), [decisões do proprietário](tasks/food06-cv-03-p5-p6-decisoes.md),
