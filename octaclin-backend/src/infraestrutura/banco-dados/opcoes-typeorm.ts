@@ -8,6 +8,7 @@ import { DeduplicacaoDescarteWebhook1720000001092 } from './migracoes/1720000001
 import { RegistrosFinanceiros1720000001096 } from './migracoes/1720000001096-RegistrosFinanceiros';
 import { RemocoesGoogleAgenda1720000001097 } from './migracoes/1720000001097-RemocoesGoogleAgenda';
 import { DestinosGoogleConsulta1720000001098 } from './migracoes/1720000001098-DestinosGoogleConsulta';
+import { ConferenciaAnexosFicha1720000001099 } from './migracoes/1720000001099-ConferenciaAnexosFicha';
 import { IndicesConsultaRespostasQuestionario1720000001087 } from './migracoes/1720000001087-IndicesConsultaRespostasQuestionario';
 import { ConcessaoPermissaoUsuarioOrm } from '../../modulos/auth/infraestrutura/concessao-permissao-usuario.orm';
 import { ConcessoesPermissaoUsuario1720000001084 } from './migracoes/1720000001084-ConcessoesPermissaoUsuario';
@@ -539,7 +540,8 @@ export function criarOpcoesTypeOrm(): TypeOrmModuleOptions & DataSourceOptions {
         BaseLegalGuardaProntuario1720000001094,
         RegistrosFinanceiros1720000001096,
         RemocoesGoogleAgenda1720000001097,
-        DestinosGoogleConsulta1720000001098
+        DestinosGoogleConsulta1720000001098,
+        ConferenciaAnexosFicha1720000001099
       ],
     migrationsRun: executarMigracoesNoBoot(),
     synchronize: false,

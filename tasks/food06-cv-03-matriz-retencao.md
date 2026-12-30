@@ -143,7 +143,8 @@ O que a rotina mantém, mesmo vencido:
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| `arquivos_midia` (coluna `chave_objeto`, binário no storage), `logs_diario_rapido`, `sincronizacoes_mobile` | mantém, inclusive o objeto no storage | O binário não é apagado. Mobile segue NO-GO, mas pode haver dado de piloto. Purga de storage é efeito externo (CV-04) |
+| `arquivos_midia` (coluna `chave_objeto`, binário no storage) | apaga o binário e limpa nome, hash e metadados; a linha fica como `excluido`, com a data. A ficha guarda só quando os arquivos foram conferidos (`pacientes.anexos_conferidos_em`) | D10, pela rotina `ProcessadorAnexosFichaEliminada` (CV-04). Anexo clínico fica enquanto o último registro do prontuário tiver menos de 20 anos (só existe em ficha eliminada antes da #744) |
+| `logs_diario_rapido`, `sincronizacoes_mobile` | mantém | Mobile segue NO-GO, mas pode haver dado de piloto |
 | `comandos_ia318` | apaga (decisão 13) | Pedidos feitos à IA; decidido em 2026-12-24 |
 | `proveniencias_ia318` | mantém | Origem da evolução; segue o prontuário (decisão 13) |
 | `ai_sentiment_analysis`, `food_recognition_cache` | apaga (D3) | Dado derivado por IA a partir de conteúdo do paciente: apagar no `DELETED`? |
@@ -160,7 +161,7 @@ O que a rotina mantém, mesmo vencido:
 
 | Onde | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| Storage de objetos (fotos, documentos, mídia) | mantém | Apagar os objetos é efeito externo: entra no envio durável da CV-04 |
+| Storage de objetos (fotos, documentos, mídia) | com `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA=true`, apaga, de hora em hora, a partir de uma hora depois do `DELETED` | D10. Desligada, nada sai e o alerta em Operações avisa. As versões antigas ficam 30 dias no bucket (decisão 15) |
 | Google Calendar (eventos da agenda) | mantém | CV-04 (remoção dos eventos da ficha, decisão de 2026-12-11) |
 | Provedores de e-mail e WhatsApp, logs de provedores, backups | fora do alcance do código | Prazo de retenção dos backups e dos provedores: ATV-2 e runbook |
 
@@ -169,7 +170,7 @@ O que a rotina mantém, mesmo vencido:
 1. **`obterDataUltimoRegistroClinico` não vê condutas, planos, restrições, gestação nem questionários.** Se o
    proprietário confirmar que esses registros são prontuário, uma ficha com plano recente pode hoje chegar a `DELETED`
    sem guarda. É o primeiro item a decidir, porque muda o resultado da própria eliminação.
-2. **Dado externo não é removido** (storage, Google). Isso fica na CV-04.
+2. **Dado externo:** os arquivos do storage saem pela rotina da D10. Os eventos do Google ficam na CV-04, fatia 3.
 3. **A conta do portal continua ativa** depois do `DELETED`. Já há uma PR planejada para isso.
 
 ## Decisão do proprietário: política de retenção v1 (2026-12-17)
