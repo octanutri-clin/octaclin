@@ -1267,7 +1267,7 @@ describe('ServicoComunicacoes', () => {
       expect(repositorios.outbox.save).not.toHaveBeenCalled();
     });
 
-    it('CV-04 fatia 4a: na transacao de quem chama, o conflito volta a quem chama sem nova leitura', async () => {
+    it('CV-04 fatia 4a: na transacao de quem chama, o conflito volta a quem chama sem nenhuma leitura pela chave', async () => {
       const { servico, repositorios, gerenciador } = criarServico({
         canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
         template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
@@ -1281,7 +1281,7 @@ describe('ServicoComunicacoes', () => {
       await expect(servico.dispararAvisoAgenda('tenant-1', {
         pacienteId: 'paciente-1', canalId: 'canal-1', templateId: 'template-1', payload: { destino: 'paciente@example.com' }, chaveIdempotencia: 'aviso-1'
       }, { transacao: gerenciador as never })).rejects.toBe(conflito);
-      expect(repositorios.mensagem.findOne).toHaveBeenCalledTimes(1);
+      expect(repositorios.mensagem.findOne).not.toHaveBeenCalled();
     });
 
     it('deve propagar outros erros de gravacao sem tratar como conflito de idempotencia', async () => {

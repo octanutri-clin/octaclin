@@ -17,7 +17,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { resolverPacienteIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-paciente';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
-import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
+import { ehConflitoIdempotenciaMensagem, ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
 import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
@@ -1912,6 +1912,7 @@ export class ServicoAgenda {
    *
    * R4-788-06: a chave pode devolver um aviso que um reenvio manual já criou. Ele só vale com o conteúdo de agora; senão,
    * vale o substituto dele, e assim por diante. O aviso que não vale fica como está: o worker o confere e não o envia.
+   * R4-788-09: se a chave aparecer entre a busca e a gravação, ela é procurada de novo e o aviso passa pela mesma conferência.
    */
   private async gravarAvisoNaTransacao(
     gerenciador: EntityManager,
@@ -1932,7 +1933,13 @@ export class ServicoAgenda {
         for (let lidos = 0; lidos < LIMITE_AVISOS_LIDOS; lidos += 1) {
           const existente = await mensagens.findOne({ where: { tenantId, chaveIdempotencia } });
           if (!existente) {
-            const criada = await this.comunicacoes.dispararAvisoAgenda(tenantId, { ...dados, chaveIdempotencia }, { transacao: savepoint });
+            const criada = await savepoint
+              .transaction((transacao) => this.comunicacoes.dispararAvisoAgenda(tenantId, { ...dados, chaveIdempotencia }, { transacao }))
+              .catch((erro: unknown) => {
+                if (ehConflitoIdempotenciaMensagem(erro)) return undefined;
+                throw erro;
+              });
+            if (criada === undefined) continue;
             if (!criada) return { resultado: { status: 'ignorado', motivo: 'ficha_indisponivel' }, novo: false };
             return { resultado: resultadoDaMensagem(criada), novo: true };
           }
@@ -1952,7 +1959,8 @@ export class ServicoAgenda {
    * CV-04 fatia 4a (R4-788-06/08): o que o resumo deve mostrar de um aviso que já existe, ou `undefined` se ele não serve
    * mais. O conteúdo precisa ser o de agora. O aviso que saiu, ou pode ter saído, vale enquanto for o último que o paciente
    * recebeu no canal: nada é reenviado sem novo pedido, nem se ele foi cancelado depois. O que ainda não saiu vale se não
-   * foi cancelado e se o modelo dele não mudou.
+   * foi cancelado e se o modelo dele não mudou nem perdeu a aprovação (R4-788-10; a revisão do modelo não inclui a
+   * aprovação, e o worker recusa WhatsApp sem ela). Consulta que já começou também não recebe mais agendamento.
    */
   private async resultadoSeAindaVale(
     gerenciador: EntityManager,
@@ -1970,9 +1978,10 @@ export class ServicoAgenda {
       });
       return ultima?.chaveAvisoLogico === chaveVigente ? resultadoDaMensagem(ultima) : undefined;
     }
-    if (mensagem.status === 'cancelado') return undefined;
+    if (mensagem.status === 'cancelado' || (tipo === 'agendamento' && consulta.inicioEm <= new Date())) return undefined;
     const modelo = templates.find(({ id }) => id === mensagem.templateId);
-    if (!modelo || lerPayloadMensagem(mensagem, this.criptografia).revisaoTemplate !== revisaoTemplateMensagem(modelo)) return undefined;
+    if (!modelo || (modelo.canal === 'whatsapp' && !modelo.aprovado)) return undefined;
+    if (lerPayloadMensagem(mensagem, this.criptografia).revisaoTemplate !== revisaoTemplateMensagem(modelo)) return undefined;
     return resultadoDaMensagem(mensagem);
   }
 
@@ -1981,7 +1990,8 @@ export class ServicoAgenda {
    * consulta e o pedido travados: relê a consulta, grava as mensagens com o conteúdo de agora e encerra o pedido. Quem
    * remarca, cancela ou elimina vem inteiro antes ou inteiro depois. O canal que falhar continua no pedido, sozinho; os
    * outros não são refeitos. Se outra tentativa assumiu o pedido, não faz nada. R4-788-08: depois do commit, só vai para a
-   * fila o aviso que nasceu aqui; o que já existia tem a própria outbox, e o que falhou espera um novo pedido da clínica.
+   * fila o aviso que nasceu aqui; o que já existia tem a própria outbox (e, se a fila o perdeu, a recuperação de
+   * `ProcessadorOutboxComunicacoes`), e o que falhou espera um novo pedido da clínica.
    */
   async emitirAvisosPedidos(tenantId: string, consultaId: string, pedido: PedidoDeAvisos): Promise<void> {
     const emitida = await this.executorTenant.executar(tenantId, async (gerenciador) => {

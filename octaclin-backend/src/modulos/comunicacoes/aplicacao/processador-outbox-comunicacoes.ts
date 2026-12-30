@@ -3,10 +3,24 @@ import { Injectable, Logger } from '@nestjs/common';
 import { DataSource, In, IsNull, LessThan } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
-import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
+import { executarPorItem, executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { redisConfigurado } from './configuracao-redis';
 import { ProcessadorNotificacoes } from './processador-notificacoes';
 import { ServicoComunicacoes } from './servico-comunicacoes';
+
+/**
+ * Avisos da agenda que a fila pode ter perdido. Dez minutos passam de qualquer espera normal do worker; se o job ainda
+ * existir, retomá-lo não o duplica. Os limites de sete dias e de consulta futura evitam avisar fora de hora.
+ */
+const SQL_AVISOS_PARADOS = `select m.id from mensagens_notificacao m
+  join agenda_consultas c on c.id = m.aviso_consulta_id and c.tenant_id = m.tenant_id
+  where m.tenant_id = $1 and m.status = 'pendente' and m.tentativa_externa_em is null
+    and m.criado_em > now() - interval '7 days' and c.inicio_em > now()
+    and not exists (
+      select 1 from outbox_eventos o
+      where o.tenant_id = m.tenant_id and o.tipo = 'notificacao.enviar' and o.payload->>'mensagemId' = m.id::text
+        and (o.status <> 'processado' or o.processado_em > now() - interval '10 minutes'))
+  order by m.criado_em, m.id limit 20`;
 
 @Injectable()
 export class ProcessadorOutboxComunicacoes {
@@ -45,6 +59,33 @@ export class ProcessadorOutboxComunicacoes {
       },
       { timeoutMs: 25_000 }
     );
+  }
+
+  /**
+   * CV-04 fatia 4a (R4-788-11): a outbox encerra quando a fila aceita o job. Se a fila o perder antes de o worker pegar a
+   * mensagem, nada mais a entregaria, e a agenda mostraria `Pendente` para sempre. Esta rodada retoma pelo mesmo id o aviso
+   * da agenda que segue pendente, sem tentativa externa e sem evento de entrega aberto. Não autoriza reenvio: o worker
+   * confere tudo de novo. Entrega que falhou na outbox fica de fora, porque já aparece na central.
+   */
+  @Cron('45 */5 * * * *')
+  async recuperarAvisosParados(): Promise<void> {
+    await executarPorTenantAtivo(this.fonteDados, this.logger, 'Avisos da agenda parados', async (tenantId) => {
+      const parados = await this.executorTenant.executar(tenantId, (gerenciador) =>
+        gerenciador.query<Array<{ id: string }>>(SQL_AVISOS_PARADOS, [tenantId]));
+      let direto = this.deveProcessarDiretamente();
+      await executarPorItem(this.logger, 'Avisos da agenda parados', parados, async ({ id }) => {
+        if (!direto) {
+          try {
+            await this.servicoComunicacoes.recuperarEventoNotificacao(tenantId, id);
+            return;
+          } catch {
+            direto = true;
+            this.logger.warn('Fila de notificacoes indisponivel; entregando avisos parados diretamente.');
+          }
+        }
+        await this.processadorNotificacoes.processarMensagem(tenantId, id, { falhaExigeAutorizacao: true });
+      });
+    }, { timeoutMs: 25_000 });
   }
 
   async processarMensagemPendente(tenantId: string, mensagemId: string): Promise<void> {

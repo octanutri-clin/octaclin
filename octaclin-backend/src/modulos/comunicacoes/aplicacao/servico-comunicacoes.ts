@@ -61,6 +61,13 @@ const LIMITE_CADEIA_SUBSTITUTOS = 20;
 const LIMITE_VOLTAS_PUBLICACAO = 3;
 
 const CONSTRAINT_IDEMPOTENCIA_MENSAGEM = 'uq_mensagens_notificacao_tenant_chave_idempotencia';
+
+/** A chave de idempotência já é de outra mensagem, gravada por outra operação. */
+export function ehConflitoIdempotenciaMensagem(erro: unknown): boolean {
+  if (!(erro instanceof QueryFailedError)) return false;
+  const postgres = erro.driverError as { code?: string; constraint?: string } | undefined;
+  return postgres?.code === '23505' && postgres.constraint === CONSTRAINT_IDEMPOTENCIA_MENSAGEM;
+}
 export const EVENTO_TEMPLATE_AUTOMACAO = 'automacao.regra.template';
 const INTERVALO_MINIMO_LEMBRETE_MATERIAL_HORAS = 72;
 
@@ -754,7 +761,8 @@ export class ServicoComunicacoes {
    * publicar: a agenda confere a ficha de novo antes de publicar (R4-701-01).
    *
    * CV-04 fatia 4a: com `transacao`, a mensagem e a outbox entram na transação que grava a consulta e só existem se ela
-   * for confirmada. Quem chama abre um savepoint: qualquer erro aqui deixa a transação inutilizável até voltar a ele.
+   * for confirmada. Quem chama abre um savepoint: qualquer erro aqui deixa a transação inutilizável até voltar a ele. A
+   * mensagem devolvida é sempre nova; chave já usada é erro (`ehConflitoIdempotenciaMensagem`).
    */
   async dispararAvisoAgenda(
     tenantId: string,
@@ -880,8 +888,10 @@ export class ServicoComunicacoes {
   ): Promise<MensagemNotificacaoOrm> {
     const chaveIdempotencia = dados.chaveIdempotencia?.trim() || undefined;
 
-    if (chaveIdempotencia) {
-      const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia, opcoes.transacao);
+    // R4-788-09: na transação de quem chama, só uma mensagem nova é devolvida. Quem chama já procurou a chave; achar aqui a
+    // de outra operação e devolvê-la a faria passar por nova, sem conferência. O índice único acusa a corrida.
+    if (chaveIdempotencia && !opcoes.transacao) {
+      const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia);
       if (existente) return this.repeticaoNoEscopo(tenantId, existente, dados, usuario, opcoes);
     }
 
@@ -889,7 +899,7 @@ export class ServicoComunicacoes {
       return await this.criarMensagemNoEscopo(tenantId, dados, chaveIdempotencia, usuario, opcoes);
     } catch (erro) {
       // Dentro da transação de quem chama, o conflito já a interrompeu: não dá para reler aqui.
-      if (opcoes.transacao || !chaveIdempotencia || !this.ehConflitoIdempotenciaMensagem(erro)) throw erro;
+      if (opcoes.transacao || !chaveIdempotencia || !ehConflitoIdempotenciaMensagem(erro)) throw erro;
       const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia);
       if (!existente) throw erro;
       return this.repeticaoNoEscopo(tenantId, existente, dados, usuario, opcoes);
@@ -915,10 +925,9 @@ export class ServicoComunicacoes {
 
   private async buscarMensagemPorChaveIdempotencia(
     tenantId: string,
-    chaveIdempotencia: string,
-    transacao?: EntityManager
+    chaveIdempotencia: string
   ): Promise<MensagemNotificacaoOrm | null> {
-    return this.noTenant(tenantId, transacao, (gerenciador) =>
+    return this.executorTenant.executar(tenantId, (gerenciador) =>
       gerenciador.getRepository(MensagemNotificacaoOrm).findOne({ where: { tenantId, chaveIdempotencia } })
     );
   }
@@ -1081,12 +1090,6 @@ export class ServicoComunicacoes {
       })
     );
     return mensagemCriada;
-  }
-
-  private ehConflitoIdempotenciaMensagem(erro: unknown): boolean {
-    if (!(erro instanceof QueryFailedError)) return false;
-    const postgres = erro.driverError as { code?: string; constraint?: string } | undefined;
-    return postgres?.code === '23505' && postgres.constraint === CONSTRAINT_IDEMPOTENCIA_MENSAGEM;
   }
 
   private async obterPacienteNoEscopo(

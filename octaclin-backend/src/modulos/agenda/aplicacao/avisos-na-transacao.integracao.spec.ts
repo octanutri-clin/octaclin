@@ -105,6 +105,8 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
     resultadoGoogle = { sincronizado: false, motivo: 'configuracao_ausente' };
     await owner.query('truncate outbox_eventos, mensagens_notificacao, agenda_consultas cascade');
     await owner.query('update canais_notificacao set ativo = true');
+    await owner.query(`delete from templates_mensagem where codigo_externo = 'outro'`);
+    await owner.query('update templates_mensagem set aprovado = true');
   });
 
   async function criarClinica(): Promise<Clinica> {
@@ -637,6 +639,132 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
       });
     });
 
+    it('a consulta começou antes de o aviso do reenvio sair: a tela mostra isso, e o reenvio volta a valer se ela for remarcada', async () => {
+      await criarECair(a);
+      await reenviar();
+      await owner.query(`update outbox_eventos set status='processado', processado_em=now() where tipo='notificacao.enviar'`);
+      const h = await horario();
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'], now: new Date(h.fimEm) });
+      try { await conferencia.processarPendentes(); } finally { jest.useRealTimers(); }
+      const passada = { status: 'ignorado', motivo: 'consulta_passada' };
+      expect((await consultas(a))[0].notificacoes).toMatchObject({ email: passada, whatsapp: passada });
+      expect(await conferencias()).toEqual(['processado']);
+      const novo = await remarcar(a);
+      await reenviar();
+      await rodadas();
+      expect(horarios).toEqual([novo, novo]);
+    });
+
+    describe('R4-788-09: o reenvio grava o aviso de outro horário enquanto a rodada procura', () => {
+      /** Os avisos de B já existem, mas a chave deles só aparece quando `aoGravar` a devolve, por outra conexão. */
+      const prepararCorrida = async () => {
+        await criarECair(a);
+        const h = await horario();
+        await reenviar();
+        const novo = await remarcar(a);
+        await reenviar();
+        const deB = await ids() as string[];
+        const chaves = await owner.query('select id, chave_idempotencia as chave from mensagens_notificacao where id = any($1)', [deB]) as Array<{ id: string; chave: string }>;
+        await owner.query(`update mensagens_notificacao set chave_idempotencia = 'fora:' || id where id = any($1)`, [deB]);
+        await irPara(h);
+        await envelhecer();
+        return { h, novo, deB, chaves };
+      };
+      const conferirQueSaiuA = async (h: { inicioEm: string }, deB: string[]) => {
+        expect(await conferencias()).toEqual(['processado']);
+        expect((await ids()).filter((id) => deB.includes(id as string))).toEqual([]);
+        await rodadas();
+        expect(saidas()).toEqual(OS_DOIS);
+        expect(horarios).toEqual([h.inicioEm, h.inicioEm]);
+        expect(await resumoDosDois()).toEqual(['pendente', 'pendente']);
+        expect((await avisos(a)).filter(({ status }) => status === 'enviado').map(({ id }) => id)).toEqual(await ids());
+      };
+      const resumoDosDois = async () => { const { email, whatsapp } = (await consultas(a))[0].notificacoes; return [email?.status, whatsapp?.status]; };
+
+      it('gravado entre a busca e a criação: o pedido não fecha com ele', async () => {
+        const { h, deB, chaves } = await prepararCorrida();
+        const original = comunicacoes.dispararAvisoAgenda.bind(comunicacoes);
+        const espiao = jest.spyOn(comunicacoes, 'dispararAvisoAgenda').mockImplementation(async (...x) => {
+          for (const { id, chave } of chaves) if (chave === x[1].chaveIdempotencia) await owner.query('update mensagens_notificacao set chave_idempotencia=$2 where id=$1', [id, chave]);
+          return original(...x);
+        });
+        try { await conferencia.processarPendentes(); } finally { espiao.mockRestore(); }
+        await conferirQueSaiuA(h, deB);
+      });
+
+      it('ainda sem commit quando a rodada grava: ela espera, confere e grava o aviso de agora', async () => {
+        const { h, deB, chaves } = await prepararCorrida();
+        const outra = owner.createQueryRunner();
+        await outra.connect();
+        try {
+          await outra.startTransaction();
+          for (const { id, chave } of chaves) await outra.query('update mensagens_notificacao set chave_idempotencia=$2 where id=$1', [id, chave]);
+          const rodada = conferencia.processarPendentes();
+          await esperarTrava();
+          await outra.commitTransaction();
+          await rodada;
+        } finally {
+          if (outra.isTransactionActive) await outra.rollbackTransaction();
+          await outra.release();
+        }
+        await conferirQueSaiuA(h, deB);
+      });
+
+      it('se o aviso gravado no meio é o de agora, a rodada o aproveita', async () => {
+        await criarECair(a);
+        await reenviar();
+        const deA = await ids();
+        const chaves = await owner.query('select id, chave_idempotencia as chave from mensagens_notificacao') as Array<{ id: string; chave: string }>;
+        await owner.query(`update mensagens_notificacao set chave_idempotencia = 'fora:' || id`);
+        await owner.query(`update agenda_consultas set notificacoes='{}'`);
+        await envelhecer();
+        const original = comunicacoes.dispararAvisoAgenda.bind(comunicacoes);
+        const espiao = jest.spyOn(comunicacoes, 'dispararAvisoAgenda').mockImplementation(async (...x) => {
+          for (const { id, chave } of chaves) if (chave === x[1].chaveIdempotencia) await owner.query('update mensagens_notificacao set chave_idempotencia=$2 where id=$1', [id, chave]);
+          return original(...x);
+        });
+        try { await conferencia.processarPendentes(); } finally { espiao.mockRestore(); }
+        expect(await ids()).toEqual(deA);
+        expect(await avisos(a)).toHaveLength(2);
+        await rodadas();
+        expect(saidas()).toEqual(OS_DOIS);
+      });
+    });
+
+    describe('R4-788-10: modelo do WhatsApp que perdeu a aprovação depois do reenvio', () => {
+      const revogar = async () => {
+        await criarECair(a);
+        await reenviar();
+        const antes = await ids();
+        // A aprovação só existe no WhatsApp: no e-mail, o mesmo campo não muda nada.
+        await owner.query('update templates_mensagem set aprovado = false where tenant_id=$1', [a.tenantId]);
+        return antes;
+      };
+
+      it('com outro modelo aprovado, o paciente recebe por ele', async () => {
+        const antes = await revogar();
+        await owner.query(`insert into templates_mensagem(tenant_id,canal,codigo_externo,nome,conteudo,aprovado) values($1,'whatsapp','outro','outro','{}',true)`, [a.tenantId]);
+        await concluir();
+        await rodadas();
+        const depois = await ids();
+        expect(depois[0]).toBe(antes[0]);
+        expect(depois[1]).not.toBe(antes[1]);
+        expect(saidas()).toEqual(OS_DOIS);
+        expect((await avisos(a)).filter(({ status }) => status === 'enviado').map(({ id }) => id).sort()).toEqual([...depois].sort());
+      });
+
+      it('sem outro modelo, a tela mostra o motivo e aceita o reenvio depois da nova aprovação', async () => {
+        await revogar();
+        await concluir();
+        expect((await consultas(a))[0].notificacoes.whatsapp).toEqual({ status: 'ignorado', motivo: 'template_ausente' });
+        expect(saidas()).toEqual(['email:agendamento']);
+        await owner.query('update templates_mensagem set aprovado = true');
+        await reenviar();
+        await rodadas();
+        expect(saidas()).toEqual(OS_DOIS);
+      });
+    });
+
     describe('R4-788-08: a rodada não repete o que o reenvio já tentou', () => {
       it('o reenvio de B falhou no provedor: a rodada não publica de novo, e a falha aparece', async () => {
         await criarECair(a);
@@ -697,6 +825,101 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
         expect(await avisos(a)).toHaveLength(2);
         expect((await consultas(a))[0].notificacoes).toMatchObject({ email: { status: 'enviado' }, whatsapp: { status: 'enviado' } });
       });
+    });
+  });
+
+  describe('R4-788-11: a fila perdeu o job depois que a entrega foi dada por publicada', () => {
+    /** A outbox publicou e encerrou; o job sumiu antes de o worker pegar a mensagem. */
+    const perderJobs = (ha = '11 minutes') => owner.query(
+      `update outbox_eventos set status='processado', processado_em = now() - $1::interval where tipo='notificacao.enviar'`, [ha]);
+    const fila = () => jest.spyOn(comunicacoes as unknown as { enfileirarNotificacao: (...x: unknown[]) => Promise<void> }, 'enfileirarNotificacao');
+    const comRedis = async (acao: () => Promise<void>) => {
+      process.env.REDIS_URL = 'redis://sintetico.invalid';
+      try { await acao(); } finally { delete process.env.REDIS_URL; }
+    };
+
+    it('aviso reenviado com o pedido aberto: a recuperação o entrega uma vez', async () => {
+      await criarECair(a);
+      await agenda.reprocessarIntegracoes(a.tenantId, (await consultas(a))[0].id, a.admin);
+      await perderJobs();
+      await envelhecer();
+      await rodadas();
+      expect(enviados).toEqual([]);
+      expect(await conferencias()).toEqual(['processado']);
+      await outbox.recuperarAvisosParados();
+      await outbox.recuperarAvisosParados();
+      expect(saidas()).toEqual(OS_DOIS);
+      expect(await avisos(a)).toHaveLength(2);
+    });
+
+    it('com a fila no ar, recupera o job pelo mesmo id; sem resposta dela, entrega direto', async () => {
+      await criar(a, await ficha(a));
+      const mensagens = (await avisos(a)).map((aviso) => aviso.id);
+      await perderJobs();
+      const processar = jest.spyOn(worker, 'processarMensagem');
+      await comRedis(async () => {
+        const enfileirar = fila().mockResolvedValue(undefined);
+        try {
+          await outbox.recuperarAvisosParados();
+          expect(enfileirar.mock.calls.map(([tenantId, mensagemId, retomar]) => [tenantId, mensagemId, retomar])).toEqual([...mensagens].sort().map((mensagem) => [a.tenantId, mensagem, true]));
+          expect(enviados).toEqual([]);
+          enfileirar.mockClear();
+          enfileirar.mockRejectedValue(new Error('fila fora'));
+          await outbox.recuperarAvisosParados();
+          // Uma falha da fila basta: o resto da rodada não espera por ela.
+          expect(enfileirar).toHaveBeenCalledTimes(1);
+        } finally { enfileirar.mockRestore(); }
+      });
+      // Se a mensagem falhar nesse meio-tempo, a recuperação não pode reenviá-la sem autorização.
+      const chamadas = processar.mock.calls.map((x) => x[2]);
+      processar.mockRestore();
+      expect(chamadas).toEqual([{ falhaExigeAutorizacao: true }, { falhaExigeAutorizacao: true }]);
+      expect(saidas()).toEqual(OS_DOIS);
+      expect((await avisos(a)).map((aviso) => aviso.id)).toEqual(mensagens);
+    });
+
+    it('aviso de cancelamento também é recuperado', async () => {
+      const { id } = await criar(a, await ficha(a));
+      await rodadas();
+      await agenda.cancelarConsulta(a.tenantId, id, {}, a.admin);
+      await perderJobs();
+      await outbox.recuperarAvisosParados();
+      expect(saidas()).toEqual([...OS_DOIS, 'email:cancelamento', 'whatsapp:cancelamento'].sort());
+    });
+
+    it.each([
+      ['a entrega foi publicada há pouco', () => perderJobs('9 minutes')],
+      ['a entrega ainda está na outbox', async () => undefined],
+      ['a entrega falhou e já aparece na central', () => owner.query(`update outbox_eventos set status='falhou' where tipo='notificacao.enviar'`)],
+      ['o provedor já foi chamado', async () => { await perderJobs(); await owner.query('update mensagens_notificacao set tentativa_externa_em = now()'); }],
+      ['a mensagem falhou', async () => { await perderJobs(); await owner.query(`update mensagens_notificacao set status='falhou'`); }],
+      ['a mensagem é antiga', async () => { await perderJobs(); await owner.query(`update mensagens_notificacao set criado_em = now() - interval '8 days'`); }],
+      ['a consulta já começou', async () => { await perderJobs(); await owner.query(`update agenda_consultas set inicio_em = now() - interval '1 hour', fim_em = now()`); }]
+    ])('não mexe quando %s', async (_nome, preparar) => {
+      await criar(a, await ficha(a));
+      await preparar();
+      const antes = await avisos(a);
+      const processar = jest.spyOn(worker, 'processarMensagem');
+      try {
+        await outbox.recuperarAvisosParados();
+        expect(processar).not.toHaveBeenCalled();
+      } finally { processar.mockRestore(); }
+      expect(await avisos(a)).toEqual(antes);
+    });
+
+    it('a consulta mudou enquanto o aviso estava parado: ele não sai; a ficha em eliminação também o segura', async () => {
+      await criar(a, await ficha(a));
+      await criar(b, await ficha(b));
+      await perderJobs();
+      await remarcar(a);
+      await owner.query(`update pacientes set status_ciclo_vida='DELETION_PENDING' where tenant_id=$1`, [b.tenantId]);
+      try {
+        await outbox.recuperarAvisosParados();
+        expect(tentativas).toEqual([]);
+        expect([...await avisos(a), ...await avisos(b)].map(({ status }) => status)).toEqual(['cancelado', 'cancelado', 'cancelado', 'cancelado']);
+      } finally {
+        await owner.query(`update pacientes set status_ciclo_vida='ACTIVE' where tenant_id=$1`, [b.tenantId]);
+      }
     });
   });
 

@@ -63,6 +63,10 @@ Chave de idempotência, versão do aviso e dedupe não mudaram.
 - Um reenvio manual pode ter gravado avisos com o pedido aberto. Cada aviso encontrado é conferido antes de valer (R4-788-06):
   precisa ter o conteúdo da consulta e o modelo de agora. O que não serve é deixado para o worker suprimir, e a busca segue para o
   substituto dele, até achar um que valha ou criar um. Depois de 20 avisos sem resposta, o canal continua no pedido.
+- "Serve" acompanha o que o worker recusa: além do conteúdo e da revisão do modelo, o modelo de WhatsApp precisa continuar aprovado
+  (R4-788-10), e a consulta não pode ter começado.
+- Se um reenvio gravar um aviso entre a busca e a gravação da rodada, o índice único acusa o conflito; a rodada procura a chave de
+  novo e confere esse aviso como qualquer outro (R4-788-09). `dispararAvisoAgenda`, dentro de uma transação, só devolve mensagem nova.
 - O aviso atual que já saiu, ou pode ter saído, vale enquanto for o último que o paciente recebeu no canal. Tentativa sem resposta
   do provedor aparece como falha e espera novo pedido da clínica (R4-788-08).
 - O resumo recebe a situação da mensagem lida na transação. Depois do commit, só vai direto para a fila a mensagem que nasceu ali; a
@@ -71,6 +75,18 @@ Chave de idempotência, versão do aviso e dedupe não mudaram.
 
 A versão anterior desta fatia gravava a mensagem com a consulta e retinha a entrega. O parecer mostrou que a retenção podia
 vencer e que a mensagem podia sair velha (R4-788-01). Agora não há o que reter.
+
+## Aviso que a fila perdeu (R4-788-11)
+
+A outbox encerra quando a fila aceita o job. Se o Redis perder o job antes de o worker pegar a mensagem, ninguém mais a entregaria.
+`ProcessadorOutboxComunicacoes.recuperarAvisosParados` roda a cada 5 minutos e retoma, pelo mesmo id, o aviso da agenda que:
+
+- segue `pendente`, sem tentativa externa, com a entrega publicada há mais de 10 minutos e nenhuma outra aberta;
+- tem até 7 dias e é de uma consulta que ainda não começou.
+
+Vale para todo aviso de agendamento ou cancelamento, com ou sem pedido aberto. Se a fila não responder, a entrega é feita direto. Não
+autoriza reenvio: o worker confere ficha, conteúdo, modelo e repetição como sempre. Entrega em `falhou` fica de fora, porque já aparece
+na central. Na primeira execução depois do deploy, avisos parados que cumprem essas condições também saem.
 
 ## Não se aplica
 
@@ -85,9 +101,9 @@ vencer e que a mensagem podia sair velha (R4-788-01). Agora não há o que reter
   mostrar `pendente` depois disso, como já acontecia.
 - Ao reprocessar pela Central, o texto do erro anterior continua na linha da mensagem (`erro = undefined` não limpa a
   coluna). É anterior a esta fatia.
-- Remarcar depois que o aviso nasceu e antes de o worker enviar (segundos) suprime o aviso, e o OctaClin não manda outro. É anterior
-  a esta fatia; mudar isso é criar aviso de remarcação. O botão de reenviar continua disponível.
-- O modelo editado depois que o aviso nasceu e antes de o worker enviar suprime o aviso, como antes. O reenvio pela tela resolve.
+- Remarcar a consulta, ou editar o modelo, depois que o aviso nasceu e antes de o worker enviar (segundos) suprime o aviso, e o
+  OctaClin não manda outro. É anterior a esta fatia; mudar isso é criar aviso de remarcação. Como o resumo continua `pendente`, a agenda
+  só mostra o botão de reenviar se houver outra pendência na consulta.
 - No reprocessamento, se a consulta for apagada entre a leitura da ficha e a da consulta, o 404 pode sair antes da remoção imediata
   do evento do Google. A remoção durável da eliminação (fatia 3a) cobre esse evento.
 - A eliminação que termina entre a última leitura e o envio da resposta HTTP não tem como ser vista.
@@ -103,5 +119,5 @@ voltar, se a consulta ainda não tiver começado.
 ## Testes
 
 `avisos-na-transacao.integracao.spec.ts` (PostgreSQL real, papel sem `BYPASSRLS`, uma única conexão no pool: qualquer
-leitura fora da transação trava o teste), `servico-agenda.spec.ts`, `limpeza-agenda.integracao.spec.ts` e, na tela,
+leitura fora da transação trava o teste), `servico-agenda.spec.ts`, `servico-comunicacoes.spec.ts`, `limpeza-agenda.integracao.spec.ts` e, na tela,
 `console-regression.spec.mjs` (R4-788-07).
