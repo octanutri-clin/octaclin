@@ -1,7 +1,7 @@
 import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { ServicoAuditoria, zerarTotalFalhasAuditoriaParaTeste } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
-import { ERRO_EVENTO_GOOGLE_CANCELADO, ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO } from '../../agenda/aplicacao/escrita-google';
+import { ERRO_EVENTO_GOOGLE_CANCELADO, ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO, SQL_OBSERVAR_EVENTO_GOOGLE } from '../../agenda/aplicacao/escrita-google';
 import {
   registrarAutorizacaoNegada,
   reiniciarJanelaAutorizacaoNegada,
@@ -264,6 +264,10 @@ function criarServico(
         if (!linha) return [];
         linha.googleEscritaSeq = String(Number(linha.googleEscritaSeq ?? '0') + 1);
         return [{ seq: linha.googleEscritaSeq }];
+      }
+      if (typeof sql === 'string' && sql.includes('SET google_destinos')) {
+        if (linha) linha.googleDestinos = [...((linha.googleDestinos as string[]) ?? []), parametros[2]];
+        return [];
       }
       if (typeof sql === 'string' && sql.includes('SET google_calendar_id')) {
         // Campos explícitos em vez de Object.assign com os parâmetros do SQL (Semgrep insecure-object-assign).
@@ -805,11 +809,13 @@ describe('ServicoOperacoes', () => {
       const montado = criarServico();
       montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
         montado.paciente.statusCicloVida = 'DELETION_PENDING';
-        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true, destinoComEvento: 'agenda-vista' } as never;
       });
       await expect(
         montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
       ).resolves.toEqual(expect.objectContaining({ referenciaId: 'consulta-google-1' }));
+      // R4-779-11: o resultado é descartado, mas a agenda em que o evento foi visto ativo fica registrada.
+      expect(montado.gerenciador.query).toHaveBeenCalledWith(SQL_OBSERVAR_EVENTO_GOOGLE, ['consulta-google-1', 'tenant-1', 'agenda-vista']);
       expect(montado.repositorios.consultas.save).not.toHaveBeenCalled();
       expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
     });
@@ -934,15 +940,15 @@ describe('ServicoOperacoes', () => {
     it('R4-709-38: o POST da central decide sob lock depois do OAuth; exclusão gravada por outra tentativa o supera', async () => {
       const montado = criarServico();
       const decisoes: string[] = [];
-      montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: () => Promise<string> }) => {
-        decisoes.push(String(await entrada.confirmarVigencia?.()));
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: (destino?: string) => Promise<string> }) => {
+        decisoes.push(String(await entrada.confirmarVigencia?.('marca-da-agenda')));
         // Outra tentativa confirma a exclusão no Google enquanto a central espera o OAuth.
         Object.assign(montado.consultas[0], {
           googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' },
           googleResumoSeq: '7',
           googleEscritaSeq: '7'
         });
-        const decisao = String(await entrada.confirmarVigencia?.());
+        const decisao = String(await entrada.confirmarVigencia?.('marca-de-outra'));
         decisoes.push(decisao);
         return decisao === 'vigente'
           ? { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', criadoAgora: true }
@@ -950,6 +956,8 @@ describe('ServicoOperacoes', () => {
       }) as never);
       await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
       expect(decisoes).toEqual(['vigente', 'superada']);
+      // R4-779-04: só a decisão que autoriza o envio grava o destino.
+      expect(montado.consultas[0]).toEqual(expect.objectContaining({ googleDestinos: ['marca-da-agenda'] }));
       expect((montado.consultas[0] as { googleEventId?: string | null }).googleEventId).toBeFalsy();
       expect(montado.consultas[0]).toEqual(
         expect.objectContaining({ googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' }, googleResumoSeq: '7' })

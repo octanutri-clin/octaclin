@@ -26,6 +26,7 @@ import { ServicoFollowupsAgenda } from './aplicacao/servico-followups-agenda';
 import { ProcessadorFollowupsAgenda } from './aplicacao/processador-followups-agenda';
 import { ProcessadorReagendamentoAposFalta } from './aplicacao/processador-reagendamento-apos-falta';
 import { ProcessadorLimpezaAgenda } from './aplicacao/processador-limpeza-agenda';
+import { ProcessadorRemocoesGoogle } from './aplicacao/processador-remocoes-google';
 import { ServicoExpedientes } from './aplicacao/servico-expedientes';
 import { ServicoTiposAtendimento } from './aplicacao/servico-tipos-atendimento';
 import { REDIS_OAUTH_STATE_GOOGLE, ServicoConexaoGoogleCalendar } from './aplicacao/servico-conexao-google-calendar';
@@ -47,7 +48,7 @@ import { GoogleCanalWatchOrm } from './infraestrutura/google-canal-watch.orm';
 import { ProfissionalGoogleConexaoOrm } from './infraestrutura/profissional-google-conexao.orm';
 
 const processadores = deveExecutarProcessadores()
-  ? [ProcessadorSincronizacaoGoogleCalendar, ProcessadorRenovacaoGoogleCalendar, ProcessadorFollowupsAgenda, ProcessadorReagendamentoAposFalta, ProcessadorLimpezaAgenda]
+  ? [ProcessadorSincronizacaoGoogleCalendar, ProcessadorRenovacaoGoogleCalendar, ProcessadorFollowupsAgenda, ProcessadorReagendamentoAposFalta, ProcessadorLimpezaAgenda, ProcessadorRemocoesGoogle]
   : [];
 
 @Module({

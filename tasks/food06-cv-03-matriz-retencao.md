@@ -71,7 +71,7 @@ recomendação jurídica.
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
 | `agenda_consultas` (não concluídas), `agenda_recorrencias`, `agenda_solicitacoes`, `pacotes_sessao` | apaga; o pagamento vai antes para `registros_financeiros` (decisão 9) | Nenhuma. Ficam a consulta que ainda pode ter evento no Google (CV-04) e a ligada ao prontuário, sem pacote e sem série |
-| `agenda_remocoes_google` (sem `paciente_id`; migration 1097) | cria uma tarefa por consulta que ainda pode ter evento no Google | Nenhuma. Só identificadores. A tarefa sai quando o Google confirma a exclusão do evento (CV-04 fatia 3b) |
+| `agenda_remocoes_google` (sem `paciente_id`; migration 1097) | cria uma tarefa por consulta que ainda pode ter evento no Google | Nenhuma. Só identificadores. A tarefa sai quando o Google confirma a exclusão do evento (`ProcessadorRemocoesGoogle`); bloqueada, fica até o profissional reconectar ou alguém conferir |
 | `registros_financeiros` (sem `paciente_id`; migration 1096) | não é tocado: sobrevive à ficha | Nenhuma. 6 anos (decisão 11, em outra fatia) |
 
 **Decisões 7 a 10 (2026-12-24).** A agenda sai 12 meses depois do arquivamento da ficha, sem esperar a eliminação:
@@ -102,11 +102,12 @@ O que a rotina mantém, mesmo vencido:
   (R4-756-05). Erra para o lado de manter: um rascunho editado por meses segura as consultas em aberto desses meses.
   Também contam excluir, arquivar, descartar, cancelar ou enviar o registro no dia;
 - falta em pacote não cancelado: é a prova da sessão consumida;
-- consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). Sem vínculo gravado, a
-  consulta só sai se toda escrita no Google teve resposta desde a criação (`google_escritas_respondidas`, migration 1096)
-  ou se o Google confirmou a exclusão (R4-756-01). **Toda consulta criada antes da 1096 fica**, mesmo na clínica que
-  nunca usou o Google: não há como provar a ausência só pelo banco. Se o código voltar à versão anterior depois da 1096,
-  essa versão não atualiza a marca: antes de ligar a rotina, desmarcar as consultas alteradas no período da volta;
+- consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). A consulta só sai
+  com `google_destinos` vazio e em dia (migration 1098): nenhum evento foi enviado, ou o Google confirmou a exclusão em cada agenda
+  que recebeu o envio (R4-756-01, R4-779-01 e 04). **Toda consulta criada antes da 1098 fica**, com vínculo ou sem, mesmo na clínica
+  que nunca usou o Google: não há como provar a ausência só pelo banco. Escrita de uma versão que não registra destinos aparece
+  sozinha (`google_destinos_seq`, `google_vinculo_registrado`), mas a limpeza dessa versão não confere: mantenha a rotina desligada enquanto ela estiver no
+  ar (roteiro em `food06-cv-04-fatia3-google-plano.md`, R4-779-07);
 - `pacotes_sessao`: saem com a ficha, em `eliminarAgendaDaFicha`.
 
 ### 4. Comunicações e notificações
