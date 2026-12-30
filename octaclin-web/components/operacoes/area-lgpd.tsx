@@ -3,6 +3,7 @@ import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho } from '@/components/ui/cartao';
 import { EstadoVazio } from '@/components/ui/feedback';
 import { FiltrosSolicitacoesLgpd } from '@/lib/operacoes-api';
+import { EventosGoogleEliminados } from './eventos-google-eliminados';
 import {
   classeStatusLgpd,
   formatarData,
@@ -85,6 +86,7 @@ export function AreaLgpd({ controlador }: { controlador: PainelOperacoesControla
           </Botao>
         </form>
       </CartaoCabecalho>
+      <EventosGoogleEliminados />
       <div className="border-b border-linha bg-superficie px-4 py-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div>

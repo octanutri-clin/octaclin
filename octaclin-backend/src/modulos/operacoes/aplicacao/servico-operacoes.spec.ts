@@ -1,14 +1,14 @@
 import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { ServicoAuditoria, zerarTotalFalhasAuditoriaParaTeste } from '../../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../../infraestrutura/auditoria/user-action-log.orm';
-import { ERRO_EVENTO_GOOGLE_CANCELADO, ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO } from '../../agenda/aplicacao/escrita-google';
+import { ERRO_EVENTO_GOOGLE_CANCELADO, ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO, SQL_OBSERVAR_EVENTO_GOOGLE } from '../../agenda/aplicacao/escrita-google';
 import {
   registrarAutorizacaoNegada,
   reiniciarJanelaAutorizacaoNegada,
   zerarTotalNegativasAutorizacaoParaTeste
 } from '../../auth/apresentacao/auditoria-autorizacao';
 import { ConsentimentoLgpdOrm } from '../../../infraestrutura/lgpd/consentimento-lgpd.orm';
-import { Not } from 'typeorm';
+import { In, Not } from 'typeorm';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { MENSAGEM_ESCRITA_FICHA_BLOQUEADA } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
@@ -120,8 +120,9 @@ function criarServico(
   const paciente = { id: 'paciente-1', tenantId: 'tenant-1', statusCicloVida: 'ACTIVE' };
   const repositorios: Record<string, any> = {
     outbox: {
-      count: jest.fn(async ({ where }: { where: { status: string } | unknown[] }) => {
+      count: jest.fn(async ({ where }: { where: { status: string; tipo?: unknown } | unknown[] }) => {
         if (Array.isArray(where)) return 4;
+        if (JSON.stringify(where.tipo ?? '').includes('midia.copia') && Array.isArray((where.status as unknown as { value?: unknown }).value)) return 0;
         if ('criadoEm' in where) {
           if (where.status === 'pendente') return 4;
           if (where.status === 'processando') return 0;
@@ -264,6 +265,10 @@ function criarServico(
         if (!linha) return [];
         linha.googleEscritaSeq = String(Number(linha.googleEscritaSeq ?? '0') + 1);
         return [{ seq: linha.googleEscritaSeq }];
+      }
+      if (typeof sql === 'string' && sql.includes('SET google_destinos')) {
+        if (linha) linha.googleDestinos = [...((linha.googleDestinos as string[]) ?? []), parametros[2]];
+        return [];
       }
       if (typeof sql === 'string' && sql.includes('SET google_calendar_id')) {
         // Campos explícitos em vez de Object.assign com os parâmetros do SQL (Semgrep insecure-object-assign).
@@ -543,6 +548,19 @@ describe('ServicoOperacoes', () => {
     );
   });
 
+  it('avisa quando o anexo de uma ficha eliminada continua no armazenamento, só com a contagem', async () => {
+    const { servico, gerenciador } = criarServico();
+    const original = gerenciador.query.getMockImplementation()!;
+    gerenciador.query.mockImplementation(async (sql?: string, parametros: unknown[] = []) =>
+      sql?.includes('arquivos_midia') || sql?.includes('anexos_conferidos_em') ? [parametros[0] === 'tenant-1' ? { total: '3', fichas: '1' } : { total: '0', fichas: '0' }] : original(sql, parametros));
+
+    const alerta = alertaPorId(await servico.listarAlertasOperacionais('tenant-1'), 'fila.anexos_ficha_eliminada.atrasado');
+
+    expect(alerta).toMatchObject({ origem: 'fila', severidade: 'atencao', metrica: 'anexos_ficha_eliminada_atrasados', valor: 4 });
+    // R4-781-05: com a rotina desligada, o aviso não promete uma nova tentativa.
+    expect(alerta!.acaoSugerida).toContain('desligada neste ambiente');
+  });
+
   it('deve consolidar resumo operacional por tenant', async () => {
     const { servico } = criarServico();
 
@@ -591,8 +609,31 @@ describe('ServicoOperacoes', () => {
       const { servico, repositorios } = criarServico();
       await servico.listarAlertasOperacionais('tenant-1');
       expect(repositorios.outbox.count).toHaveBeenCalledWith({
-        where: expect.objectContaining({ status: 'processando', tipo: Not('midia.copia.conferir') })
+        where: expect.objectContaining({ status: 'processando', tipo: Not(In(['midia.copia.conferir', 'midia.copia.ficha_eliminada'])) })
       });
+    });
+
+    it('R4-781-05: a cópia que só espera a rotina desligada não vira alerta de fila parada', async () => {
+      const { servico, repositorios } = criarServico();
+      await servico.listarAlertasOperacionais('tenant-1');
+      expect(repositorios.outbox.count).toHaveBeenCalledWith({
+        where: expect.objectContaining({ status: 'pendente', tipo: Not('midia.copia.ficha_eliminada'), criadoEm: expect.anything() })
+      });
+    });
+
+    it('R4-781-09: passadas 24 horas e a folga da repetição, a cópia ainda em processamento vira alerta', async () => {
+      const { servico, repositorios } = criarServico();
+      const antes = Date.now();
+      const ehCopias = (tipo: unknown) => JSON.stringify(tipo) === JSON.stringify(In(['midia.copia.conferir', 'midia.copia.ficha_eliminada']));
+      repositorios.outbox.count.mockImplementation(async ({ where }: { where: { tipo?: unknown } }) => (ehCopias(where.tipo) ? 2 : 0));
+      const { itens } = await servico.listarAlertasOperacionais('tenant-1') as unknown as { itens: Array<{ id: string; valor?: number }> };
+      const chamadas = (repositorios.outbox.count.mock.calls as unknown as Array<[{ where: { tipo?: unknown; criadoEm: { value: Date } } }]>).map(([opcoes]) => opcoes.where);
+      const chamada = chamadas.find(({ tipo }) => ehCopias(tipo))!;
+      expect(chamada).toMatchObject({ tenantId: 'tenant-1', status: In(['pendente', 'processando']) });
+      const corte = chamada.criadoEm.value.getTime();
+      expect(antes - corte).toBeGreaterThan(25.9 * 3_600_000);
+      expect(antes - corte).toBeLessThanOrEqual(26 * 3_600_000);
+      expect(itens.find(({ id }) => id === 'fila.copias_anexo.atrasada')).toMatchObject({ valor: 2 });
     });
 
     it('a lista preserva o id da mensagem dos demais eventos', async () => {
@@ -601,9 +642,9 @@ describe('ServicoOperacoes', () => {
       expect(item).toMatchObject({ id: 'evento-1', mensagemId: expect.any(String) });
     });
 
-    it.each(['outbox', 'central'])('reprocessar pela %s devolve à conferência e nunca a pendente, que liberaria a publicação', async (origem) => {
+    it.each([['outbox', 'midia.copia.conferir'], ['central', 'midia.copia.conferir'], ['outbox', 'midia.copia.ficha_eliminada']])('reprocessar pela %s (%s) devolve à conferência e nunca a pendente, que liberaria a publicação', async (origem, tipo) => {
       const { servico, repositorios } = criarServico();
-      repositorios.outbox.findOne.mockResolvedValue(eventoDeCopia());
+      repositorios.outbox.findOne.mockResolvedValue({ ...eventoDeCopia(), tipo });
       if (origem === 'outbox') await servico.reprocessarOutbox('tenant-1', 'evento-1');
       else await servico.reprocessarFalhaComunicacao('tenant-1', 'outbox:evento-1');
       expect(repositorios.outbox.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'evento-1', status: 'processando', reivindicadoEm: null }));
@@ -805,11 +846,13 @@ describe('ServicoOperacoes', () => {
       const montado = criarServico();
       montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
         montado.paciente.statusCicloVida = 'DELETION_PENDING';
-        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true };
+        return { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true, destinoComEvento: 'agenda-vista' } as never;
       });
       await expect(
         montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
       ).resolves.toEqual(expect.objectContaining({ referenciaId: 'consulta-google-1' }));
+      // R4-779-11: o resultado é descartado, mas a agenda em que o evento foi visto ativo fica registrada.
+      expect(montado.gerenciador.query).toHaveBeenCalledWith(SQL_OBSERVAR_EVENTO_GOOGLE, ['consulta-google-1', 'tenant-1', 'agenda-vista']);
       expect(montado.repositorios.consultas.save).not.toHaveBeenCalled();
       expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
     });
@@ -934,15 +977,15 @@ describe('ServicoOperacoes', () => {
     it('R4-709-38: o POST da central decide sob lock depois do OAuth; exclusão gravada por outra tentativa o supera', async () => {
       const montado = criarServico();
       const decisoes: string[] = [];
-      montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: () => Promise<string> }) => {
-        decisoes.push(String(await entrada.confirmarVigencia?.()));
+      montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: (destino?: string) => Promise<string> }) => {
+        decisoes.push(String(await entrada.confirmarVigencia?.('marca-da-agenda')));
         // Outra tentativa confirma a exclusão no Google enquanto a central espera o OAuth.
         Object.assign(montado.consultas[0], {
           googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' },
           googleResumoSeq: '7',
           googleEscritaSeq: '7'
         });
-        const decisao = String(await entrada.confirmarVigencia?.());
+        const decisao = String(await entrada.confirmarVigencia?.('marca-de-outra'));
         decisoes.push(decisao);
         return decisao === 'vigente'
           ? { sincronizado: true, calendarId: 'primary', eventId: 'google-event-1', criadoAgora: true }
@@ -950,6 +993,8 @@ describe('ServicoOperacoes', () => {
       }) as never);
       await montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1');
       expect(decisoes).toEqual(['vigente', 'superada']);
+      // R4-779-04: só a decisão que autoriza o envio grava o destino.
+      expect(montado.consultas[0]).toEqual(expect.objectContaining({ googleDestinos: ['marca-da-agenda'] }));
       expect((montado.consultas[0] as { googleEventId?: string | null }).googleEventId).toBeFalsy();
       expect(montado.consultas[0]).toEqual(
         expect.objectContaining({ googleResumo: { sincronizado: false, motivo: 'evento_google_cancelado' }, googleResumoSeq: '7' })

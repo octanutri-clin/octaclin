@@ -15,7 +15,7 @@ eliminação dela. A lista de retenção de Operações dizia 180 dias, mas era 
 - Evento sem data de processamento usa a data de criação.
 - O `falhou` sai **90 dias** depois de criado (decisão de 2026-12-24). Até lá, aparece no painel para reprocessar.
 - Auditoria que falhou (`auditoria.pendente`) **fica**: é a única cópia daquele registro, cujo prazo é o da auditoria.
-- Conferência de cópia de anexo que falhou (`midia.copia.conferir`, da #742) também **fica**: o evento é a única referência à
+- Conferência de cópia de anexo que falhou (`midia.copia.conferir`, da #742, e `midia.copia.ficha_eliminada`, da #781) também **fica**: o evento é a única referência à
   cópia que ainda está no armazenamento. Sai quando a conferência terminar, pelo prazo do `processado`.
 - Reprocessar trava o evento: a purga o pula; se ela chegou antes, a resposta é 404 e nada volta.
 - `pendente` e `processando` **ficam**: ainda são trabalho.

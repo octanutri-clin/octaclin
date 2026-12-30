@@ -1,13 +1,14 @@
 import { createHash } from 'crypto';
 import { addAbortSignal, Readable } from 'node:stream';
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectVersionsCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectVersionsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { TipoMidiaMobile } from '../../modulos/mobile/dominio/validacao-midia';
 
 const LIMITE_ARQUIVO_BYTES = 25 * 1024 * 1024;
 const EXPIRACAO_URL_SEGUNDOS = 300;
 const LIMITE_PAGINAS_VERSOES = 10;
+const LIMITE_PAGINAS_LISTAGEM = 10;
 
 const MIME_POR_TIPO: Record<TipoMidiaMobile, ReadonlySet<string>> = {
   imagem: new Set(['image/jpeg', 'image/png', 'image/webp']),
@@ -150,11 +151,12 @@ export class ServicoArmazenamentoObjetos {
    * objeto nunca tenha existido, e um provedor com falha silenciosa poderia
    * aceitar o DELETE sem remover o dado. Erro de rede/permissao no HEAD de
    * verificacao propaga em vez de ser interpretado como "objeto ausente".
+   * `sinal` limita o tempo das duas chamadas juntas.
    */
-  async excluirObjetoVerificado(bucket: string, chaveObjeto: string): Promise<void> {
+  async excluirObjetoVerificado(bucket: string, chaveObjeto: string, sinal?: AbortSignal): Promise<void> {
     const { cliente } = this.obterConfiguracao();
-    await cliente.send(new DeleteObjectCommand({ Bucket: bucket, Key: chaveObjeto }));
-    if (!(await this.objetoAusente(cliente, bucket, chaveObjeto))) {
+    await cliente.send(new DeleteObjectCommand({ Bucket: bucket, Key: chaveObjeto }), { abortSignal: sinal });
+    if (!(await this.objetoAusente(cliente, bucket, chaveObjeto, sinal))) {
       throw new Error('Exclusao fisica do objeto nao pode ser confirmada.');
     }
   }
@@ -182,9 +184,30 @@ export class ServicoArmazenamentoObjetos {
     throw new Error('Exclusao das versoes do objeto nao pode ser confirmada.');
   }
 
-  private async objetoAusente(cliente: S3Client, bucket: string, chaveObjeto: string): Promise<boolean> {
+  /**
+   * R4-781-07: as chaves que existem hoje sob o prefixo. Lista completa ou erro: uma lista cortada pareceria ausência.
+   * `sinal` limita o tempo de todas as páginas juntas.
+   */
+  async listarObjetos(bucket: string, prefixo: string, sinal?: AbortSignal): Promise<Array<{ chave: string; modificadoEm: Date }>> {
+    const { cliente } = this.obterConfiguracao();
+    const objetos: Array<{ chave: string; modificadoEm: Date }> = [];
+    let continuacao: string | undefined;
+    for (let pagina = 0; pagina < LIMITE_PAGINAS_LISTAGEM; pagina += 1) {
+      const resposta = await cliente.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefixo, ContinuationToken: continuacao }), { abortSignal: sinal });
+      for (const { Key, LastModified } of resposta.Contents ?? []) {
+        if (!Key || !LastModified) throw new Error('Listagem do armazenamento incompleta.');
+        objetos.push({ chave: Key, modificadoEm: LastModified });
+      }
+      if (!resposta.IsTruncated) return objetos;
+      continuacao = resposta.NextContinuationToken;
+      if (!continuacao) throw new Error('Listagem do armazenamento incompleta.');
+    }
+    throw new Error('Listagem do armazenamento incompleta.');
+  }
+
+  private async objetoAusente(cliente: S3Client, bucket: string, chaveObjeto: string, sinal?: AbortSignal): Promise<boolean> {
     try {
-      await cliente.send(new HeadObjectCommand({ Bucket: bucket, Key: chaveObjeto }));
+      await cliente.send(new HeadObjectCommand({ Bucket: bucket, Key: chaveObjeto }), { abortSignal: sinal });
       return false;
     } catch (erro) {
       const detalhe = erro as { name?: string; $metadata?: { httpStatusCode?: number } };

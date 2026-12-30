@@ -82,7 +82,7 @@ import { PrioridadeAcompanhamentoPacienteOrm } from '../infraestrutura/prioridad
 import { condicaoFaixaEfetivaPrioridade, consultarPrioridadesOperacionais, PrioridadeOperacional } from './projecao-prioridade-acompanhamento';
 import { eliminarAgendaDaFicha } from '../../agenda/aplicacao/limpar-agenda-ficha';
 import { eliminarDadosForaDoProntuario } from './eliminar-dados-ficha';
-import { obterDataUltimoRegistroProntuario } from './ultimo-registro-prontuario';
+import { obterDataUltimoRegistroProntuario, PRAZO_RETENCAO_PRONTUARIO_MS } from './ultimo-registro-prontuario';
 import { TombstoneExclusaoLgpdOrm } from '../../../infraestrutura/lgpd/tombstone-exclusao-lgpd.orm';
 import { UsuarioOrm } from '../../usuarios/infraestrutura/usuario.orm';
 import { RefreshTokenOrm } from '../../auth/infraestrutura/refresh-token.orm';
@@ -104,13 +104,6 @@ const LIMITE_PADRAO_TIMELINE = 20;
 const LIMITE_MAXIMO_TIMELINE = 50;
 const LIMITE_RESPOSTAS_POR_FORMULARIO_LEITURA_LONGITUDINAL = 100;
 const CONSTRAINT_REFERENCIA_EXTERNA_PACIENTE = 'ux_pacientes_referencia_externa';
-/**
- * Prazo de guarda do prontuario (Fase 261, decisao de produto LGPD): 20 anos
- * a partir do ultimo registro assistencial. Aproximado em milissegundos por
- * ano de 365.25 dias -- suficiente para uma decisao de reter/eliminar, nao
- * para calculo de calendario civil.
- */
-const PRAZO_RETENCAO_PRONTUARIO_MS = 20 * 365.25 * 24 * 60 * 60 * 1000;
 
 interface CursorTimeline {
   data: string;

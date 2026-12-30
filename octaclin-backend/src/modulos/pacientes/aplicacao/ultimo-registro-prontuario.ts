@@ -1,6 +1,14 @@
 import type { EntityManager } from 'typeorm';
 
 /**
+ * Prazo de guarda do prontuario (Fase 261, decisao de produto LGPD): 20 anos
+ * a partir do ultimo registro assistencial. Aproximado em milissegundos por
+ * ano de 365.25 dias -- suficiente para uma decisao de reter/eliminar, nao
+ * para calculo de calendario civil.
+ */
+export const PRAZO_RETENCAO_PRONTUARIO_MS = 20 * 365.25 * 24 * 60 * 60 * 1000;
+
+/**
  * Consulta concluída sem data válida do desfecho é anterior a este instante: a `main` já datava todo desfecho em
  * 2026-12-03. É um limite fixo e conservador (R4-744-04): `atualizado_em` avançaria a cada pagamento registrado.
  */

@@ -67,7 +67,7 @@ export const SECOES: Record<string, TabelaExportada> = {
     tabela: 'pacientes', titulo: 'Cadastro', ligacao: 'id',
     pdf: 'nome_criptografado contato_criptografado data_nascimento referencia_externa profissional_responsavel_id criado_em arquivado_em',
     dados: 'id status_ciclo_vida deletion_requested_at retention_reason retention_until legal_basis atualizado_em',
-    fora: 'usuario_id busca_hashes perfil_filtros_hashes status_adesao score_risco ultimo_checkin_em deleted_at'
+    fora: 'usuario_id busca_hashes perfil_filtros_hashes status_adesao score_risco ultimo_checkin_em deleted_at anexos_conferidos_em'
   },
   perfil: {
     tabela: 'pacientes_perfis', titulo: 'Dados complementares', ordem: 'paciente_id',
@@ -227,7 +227,7 @@ export const SECOES: Record<string, TabelaExportada> = {
     tabela: 'agenda_consultas', titulo: 'Consultas', ordem: 'inicio_em, id',
     pdf: 'inicio_em fim_em titulo status modalidade local profissional_id observacoes motivo_cancelamento_criptografado valor_centavos forma_pagamento status_pagamento pago_em',
     dados: 'id timezone pacote_id recorrencia_id criado_em atualizado_em',
-    fora: 'paciente_id link_teleconsulta referencia_externa google_calendar_id google_event_id google_event_html_link google_resumo google_resumo_seq google_escrita_seq google_escritas_respondidas '
+    fora: 'paciente_id link_teleconsulta referencia_externa google_calendar_id google_event_id google_event_html_link google_resumo google_resumo_seq google_escrita_seq google_escritas_respondidas google_destinos google_destinos_seq google_vinculo_registrado google_visto_ativo '
       + 'notificacoes followup_politica_id followup_versao payload'
   },
   recorrencias: {

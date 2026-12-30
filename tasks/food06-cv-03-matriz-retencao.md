@@ -71,6 +71,7 @@ recomendação jurídica.
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
 | `agenda_consultas` (não concluídas), `agenda_recorrencias`, `agenda_solicitacoes`, `pacotes_sessao` | apaga; o pagamento vai antes para `registros_financeiros` (decisão 9) | Nenhuma. Ficam a consulta que ainda pode ter evento no Google (CV-04) e a ligada ao prontuário, sem pacote e sem série |
+| `agenda_remocoes_google` (sem `paciente_id`; migration 1097) | cria uma tarefa por consulta que ainda pode ter evento no Google | Nenhuma. Só identificadores. A tarefa sai quando o Google confirma a exclusão do evento (`ProcessadorRemocoesGoogle`); bloqueada, fica até o profissional reconectar ou alguém confirmar em Operações que o evento não existe mais |
 | `registros_financeiros` (sem `paciente_id`; migration 1096) | não é tocado: sobrevive à ficha | Nenhuma. 6 anos (decisão 11, em outra fatia) |
 
 **Decisões 7 a 10 (2026-12-24).** A agenda sai 12 meses depois do arquivamento da ficha, sem esperar a eliminação:
@@ -101,11 +102,12 @@ O que a rotina mantém, mesmo vencido:
   (R4-756-05). Erra para o lado de manter: um rascunho editado por meses segura as consultas em aberto desses meses.
   Também contam excluir, arquivar, descartar, cancelar ou enviar o registro no dia;
 - falta em pacote não cancelado: é a prova da sessão consumida;
-- consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). Sem vínculo gravado, a
-  consulta só sai se toda escrita no Google teve resposta desde a criação (`google_escritas_respondidas`, migration 1096)
-  ou se o Google confirmou a exclusão (R4-756-01). **Toda consulta criada antes da 1096 fica**, mesmo na clínica que
-  nunca usou o Google: não há como provar a ausência só pelo banco. Se o código voltar à versão anterior depois da 1096,
-  essa versão não atualiza a marca: antes de ligar a rotina, desmarcar as consultas alteradas no período da volta;
+- consulta cujo evento ainda pode existir no Google: espera a remoção dos eventos (CV-04). A consulta só sai
+  com `google_destinos` vazio e em dia (migration 1098): nenhum evento foi enviado, ou o Google confirmou a exclusão em cada agenda
+  que recebeu o envio (R4-756-01, R4-779-01 e 04). **Toda consulta criada antes da 1098 fica**, com vínculo ou sem, mesmo na clínica
+  que nunca usou o Google: não há como provar a ausência só pelo banco. Escrita de uma versão que não registra destinos aparece
+  sozinha (`google_destinos_seq`, `google_vinculo_registrado`), mas a limpeza dessa versão não confere: mantenha a rotina desligada enquanto ela estiver no
+  ar (roteiro em `food06-cv-04-fatia3-google-plano.md`, R4-779-07);
 - `pacotes_sessao`: saem com a ficha, em `eliminarAgendaDaFicha`.
 
 ### 4. Comunicações e notificações
@@ -141,7 +143,8 @@ O que a rotina mantém, mesmo vencido:
 
 | Tabelas | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| `arquivos_midia` (coluna `chave_objeto`, binário no storage), `logs_diario_rapido`, `sincronizacoes_mobile` | mantém, inclusive o objeto no storage | O binário não é apagado. Mobile segue NO-GO, mas pode haver dado de piloto. Purga de storage é efeito externo (CV-04) |
+| `arquivos_midia` (coluna `chave_objeto`, binário no storage) | apaga o binário e limpa nome, hash e metadados; a linha fica como `excluido`, com a data. A ficha guarda só quando os arquivos foram conferidos (`pacientes.anexos_conferidos_em`) | D10, pela rotina `ProcessadorAnexosFichaEliminada` (CV-04). Anexo clínico fica enquanto o último registro do prontuário tiver menos de 20 anos (só existe em ficha eliminada antes da #744) |
+| `logs_diario_rapido`, `sincronizacoes_mobile` | mantém | Mobile segue NO-GO, mas pode haver dado de piloto |
 | `comandos_ia318` | apaga (decisão 13) | Pedidos feitos à IA; decidido em 2026-12-24 |
 | `proveniencias_ia318` | mantém | Origem da evolução; segue o prontuário (decisão 13) |
 | `ai_sentiment_analysis`, `food_recognition_cache` | apaga (D3) | Dado derivado por IA a partir de conteúdo do paciente: apagar no `DELETED`? |
@@ -158,7 +161,7 @@ O que a rotina mantém, mesmo vencido:
 
 | Onde | Hoje no `DELETED` | Pergunta |
 | --- | --- | --- |
-| Storage de objetos (fotos, documentos, mídia) | mantém | Apagar os objetos é efeito externo: entra no envio durável da CV-04 |
+| Storage de objetos (fotos, documentos, mídia) | com `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA=true`, apaga, de hora em hora, a partir de uma hora depois do `DELETED` | D10. Desligada, nada sai e o alerta em Operações avisa. As versões antigas ficam 30 dias no bucket (decisão 15) |
 | Google Calendar (eventos da agenda) | mantém | CV-04 (remoção dos eventos da ficha, decisão de 2026-12-11) |
 | Provedores de e-mail e WhatsApp, logs de provedores, backups | fora do alcance do código | Prazo de retenção dos backups e dos provedores: ATV-2 e runbook |
 
@@ -167,7 +170,7 @@ O que a rotina mantém, mesmo vencido:
 1. **`obterDataUltimoRegistroClinico` não vê condutas, planos, restrições, gestação nem questionários.** Se o
    proprietário confirmar que esses registros são prontuário, uma ficha com plano recente pode hoje chegar a `DELETED`
    sem guarda. É o primeiro item a decidir, porque muda o resultado da própria eliminação.
-2. **Dado externo não é removido** (storage, Google). Isso fica na CV-04.
+2. **Dado externo:** os arquivos do storage saem pela rotina da D10. Os eventos do Google ficam na CV-04, fatia 3.
 3. **A conta do portal continua ativa** depois do `DELETED`. Já há uma PR planejada para isso.
 
 ## Decisão do proprietário: política de retenção v1 (2026-12-17)
