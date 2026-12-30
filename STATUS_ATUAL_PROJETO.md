@@ -23,11 +23,10 @@ Observado em 2026-12-30 em `main` (`52f5afa7`), nas PRs, no banco do staging e n
   (Draft).
 - **Produção:** o web está em `124297c4`. Os deploys do backend falham desde que a cota do banco acabou, então web e backend estão em
   versões diferentes; a previsão é voltar em 2027-01-01. O banco não foi consultado.
-- **Migrations pendentes em produção:** 1093, 1096, 1097, 1098 e 1099 antes do deploy do backend; 1094 só depois dele. A `main` já
-  registra todas, e `migration:run` nela aplicaria a 1094 cedo: o passo a passo do
-  [runbook](RUNBOOK_PRODUCAO.md#excecao-a-migration-1094-vem-depois-do-deploy) precisa ser revisto para esse conjunto antes de usar.
+- **Migrations pendentes em produção:** 1093, 1094, 1096, 1097, 1098 e 1099. Entram juntas, com o sistema parado, pela
+  [sequência única do runbook](RUNBOOK_PRODUCAO.md#producao-parada-antes-da-1093-sequencia-unica).
 - **Todo merge na `main` publica também em produção.** De 2027-01-01 em diante, nenhum merge antes de concluída a sequência acima.
-- **Próximo:** parecer da #788; revisão do passo a passo de produção; depois do deploy de produção, #724 e #749, nesta ordem.
+- **Próximo:** parecer da #788; sequência única em produção, com autorização no dia; depois do deploy de produção, #724 e #749, nesta ordem.
 - **Desligado, à espera de conferência e autorização:** limpeza da agenda de fichas arquivadas (`OCTACLIN_LIMPEZA_AGENDA_HABILITADA`)
   e exclusão no storage dos anexos de fichas eliminadas (`OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA`).
 

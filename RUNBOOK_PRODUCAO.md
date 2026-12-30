@@ -357,97 +357,100 @@ Dois limites que precisam ser lidos junto:
 
 ### Producao parada antes da 1093: sequencia unica
 
-Vale enquanto o banco de producao estiver na `1092` e a `main` ja registrar da `1093` a `1099`. Nesse caso **esta secao substitui a
-sequencia da 1094** abaixo: `migration:run` aplica a 1094 junto com as outras, e o passo 7 corrige o que a versao antiga gravar
-ate sair do ar. Executar exige a autorizacao do proprietario no dia.
+Vale enquanto o banco de producao estiver na `1092` e a versao no ar for a `a8d36eb7` (#720). Leva o banco a `1099` e publica a
+versao nova. Executar exige a autorizacao do proprietario no dia e um **commit aprovado**: um so, completo, usado em todas as etapas.
 
-1. **Antes de o banco voltar:** no Render, desligar o Auto-Deploy do backend e do web de producao. Sem isso, qualquer merge
-   publica antes da hora. Conferir que `BANCO_EXECUTAR_MIGRACOES` nao esta em `true`.
-2. **Banco de volta:** criar no Neon uma branch de backup do projeto de producao. Confirmar projeto, branch e banco. No SQL Editor,
-   com a role owner, `rolbypassrls` tem de ser `true`; se vier `false`, parar:
+O sistema fica fora do ar da etapa A ate o fim da etapa C. Isso tira de cena quem poderia gravar ou segurar as tabelas durante a
+migration, e quem poderia gravar o rotulo antigo depois dela. Se algo sair diferente do descrito, parar e deixar suspenso.
 
-   ```sql
-   select current_database(), current_user, rolbypassrls from pg_roles where rolname = current_user;
-   ```
-3. Em um checkout atualizado da `main`, anotar o commit e listar as migrations:
+**Etapa A. No Render, antes de o banco voltar**
 
-   ```powershell
-   git switch main; git pull --ff-only; git rev-parse HEAD
-   $env:DATABASE_URL='<url owner do banco explicitamente confirmado>'
-   pnpm --dir octaclin-backend install --frozen-lockfile
-   pnpm --dir octaclin-backend run typeorm migration:show
-   ```
+1. No backend e no web de producao, desligar o Auto-Deploy e **suspender os dois servicos**. Conferir na lista de servicos que nao
+   ha outro de producao, como um worker; se houver, suspender tambem.
+2. No backend, abrir as variaveis de ambiente. O servico esta suspenso, entao salvar nao publica nada.
+   - `OCTACLIN_PROCESSO`: anotar o valor atual, ou que ela nao existe, e deixar em `web`. Com `web`, as rotinas que apagam dados nao
+     rodam; elas so voltam na etapa D.
+   - `BANCO_EXECUTAR_MIGRACOES`, `OCTACLIN_LIMPEZA_AGENDA_HABILITADA` e `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA`: nenhuma pode estar em `true`.
+   - `DATABASE_URL`: anotar so o **endpoint**, o primeiro pedaco do endereco (`ep-...`), sem o final `-pooler`. Nao copiar a senha.
 
-   Pendentes (`[ ]`) tem de ser exatamente seis: 1093, 1094, 1096, 1097, 1098 e 1099. Nao existe 1095. Se faltar ou sobrar
-   alguma, parar e nao rodar o passo 4.
-4. Aplicar, conferir que nenhuma ficou `[ ]` e apagar a URL da sessao:
+**Etapa B. Banco de volta**
+
+3. No Neon, no projeto de producao, criar uma branch de backup a partir da branch de producao.
+4. No Neon, copiar a URL da branch de producao com a role owner e **sem** connection pooling. Fechar o SQL Editor.
+5. No PowerShell 7, na pasta do repositorio, trocar os dois valores do comeco e colar o bloco inteiro. Ele pede a URL sem
+   mostra-la, confere tudo e so entao aplica:
 
    ```powershell
-   pnpm --dir octaclin-backend migration:run
-   pnpm --dir octaclin-backend run typeorm migration:show
-   Remove-Item Env:DATABASE_URL
+   & {
+     $commit = '<commit aprovado, 40 caracteres>'
+     $endpoint = '<ep-... anotado no Render>'
+     $modos = 'conferir', 'aplicar'
+     $ErrorActionPreference = 'Stop'
+     function Exigir($passo) { if ($LASTEXITCODE -ne 0) { throw "PAROU em: $passo" } }
+     $pasta = Join-Path (Split-Path (Get-Location) -Parent) 'octaclin-producao'
+     if (-not (Test-Path $pasta)) {
+       git fetch origin main; Exigir 'git fetch'
+       git worktree add --detach $pasta $commit; Exigir 'git worktree'
+     }
+     Push-Location $pasta
+     try {
+       pnpm --dir octaclin-backend install --frozen-lockfile; Exigir 'instalar dependencias'
+       $env:DATABASE_URL = Read-Host 'URL da role owner' -MaskInput
+       foreach ($modo in $modos) {
+         pnpm --dir octaclin-backend run producao:1099 $modo $commit $endpoint; Exigir $modo
+       }
+       Write-Host 'CONCLUIDO' -ForegroundColor Green
+     } finally {
+       Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+       Pop-Location
+     }
+   }
    ```
 
-   As seis entram em uma transacao so: se uma falhar, nenhuma fica.
-5. No Render, publicar o backend manualmente no commit anotado e esperar `live`. **Este deploy apaga sem volta** os eventos ja
-   processados ha mais de 30 dias e os que falharam ha mais de 90, na primeira rodada diaria da purga (CV-03 D9).
-6. Conferir que o web esta no mesmo commit, ou em um que so difira dele fora do web, que a instancia antiga do backend foi
-   encerrada e que `/health/detalhado` responde.
-7. Com a instancia antiga encerrada, repetir a correcao da 1094 no SQL Editor, com a role owner. O resultado exigido e **zero**:
+   So seguir com `As seis migrations foram aplicadas.`, `Fichas com o rotulo antigo: 0.` e `CONCLUIDO`. Anotar o numero de
+   `Migrations registradas nesta versao`.
 
-   ```sql
-   begin; set local row_security = off;
-   update pacientes set legal_basis = 'cfn_594_2017_lei_13787_2018' where legal_basis = 'cfm_guarda_prontuario';
-   select count(*) from pacientes where legal_basis = 'cfm_guarda_prontuario'; -- exigido: 0
-   commit; -- se nao deu zero: rollback
-   ```
-8. So entao religar o Auto-Deploy, se o proprietario quiser, e liberar merges na `main`.
+O comando para sozinho, sem alterar nada, se: a pasta nao estiver no commit aprovado ou tiver alteracao; a URL for de outro
+endpoint ou do pooler; a role nao alcancar todas as clinicas; as pendentes nao forem 1093, 1094, 1096, 1097, 1098 e 1099 (nao
+existe 1095); ou houver outra sessao que possa gravar fichas. Conferencia e alteracao usam a mesma conexao. As seis entram em uma
+transacao so e cada espera por uma tabela em uso para em 10 segundos: ou entram todas, ou nenhuma.
 
-**Rollback:** antes do passo 5, nada muda para a versao antiga: ela ignora as tabelas e colunas novas. Depois dele, voltar o deploy
-anterior e manter as migrations; nao usar `migration:revert`. O que a purga apagou so volta pela branch do passo 2.
+**Etapa C. Publicar, ainda sem rotinas automaticas**
 
-### Excecao: a migration 1094 vem depois do deploy
+6. Retomar **so o backend**. A versao antiga sobe junto, porque o Render nao publica em servico suspenso. Em seguida, `Manual Deploy`
+   e `Deploy a specific commit`, com o commit aprovado. Esperar `Live` e a instancia antiga ser encerrada.
+7. Conferir a versao. Nos eventos do Render, o commit no ar e o aprovado. Em `/health/pronto`, o `status` e `ok` e o numero em
+   `migracoes` e o anotado no passo 5.
+8. Repetir o bloco do passo 5 com `$modos = @('rotulo')`. Ele corrige o que a versao antiga possa ter gravado ao subir. Se sobrar
+   algum rotulo antigo, desfaz e para. So seguir com `Rotulo conferido.` e `CONCLUIDO`.
+9. Retomar o web e publicar nele o **mesmo commit**, do mesmo jeito. Conferir o commit nos eventos do Render.
+10. Em `/health/detalhado`, `banco` e `migracoes` tem de estar `ok` e nenhum item pode estar em `falha`. Item `degradado` so passa se
+    for uma integracao que ja nao era configurada em producao. Depois, com um usuario administrador, entrar e abrir Agenda, Pacientes,
+    os recebimentos da agenda e Operacoes. Essas telas usam, com a role da aplicacao, as tabelas novas ou alteradas. Nenhuma pode dar erro.
 
-A `1720000001094-BaseLegalGuardaProntuario` corrige um rotulo que o codigo anterior ainda grava. Aplicada antes, uma
-instancia antiga volta a gravar o rotulo velho, e repetir `migration:run` nao ajuda: ela ja consta como aplicada.
+**Etapa D. Liberar as rotinas. Daqui em diante, dado e apagado sem volta**
 
-Em um banco ainda na `1092`, usar a [sequencia unica](#producao-parada-antes-da-1093-sequencia-unica), acima.
+11. Conferir de novo que as duas variaveis de limpeza do passo 2 nao estao em `true`. Voltar `OCTACLIN_PROCESSO` ao valor anotado, ou
+    apagar a variavel se ela nao existia, e publicar o mesmo commit. Passam a rodar:
+    - a purga diaria da fila: apaga eventos processados ha mais de 30 dias e os que falharam ha mais de 90. Ficam os que falharam de
+      auditoria, de conferencia de copia e de copia de ficha eliminada (CV-03 D9);
+    - a exclusao, no Google, dos eventos de fichas eliminadas (CV-04), de hora em hora;
+    - a exclusao, no storage, das copias de anexo que nao chegaram a ser publicadas, a cada 5 minutos.
+12. So entao religar o Auto-Deploy, se o proprietario quiser, e liberar merges na `main`. Remover a copia de trabalho com
+    `git worktree remove ../octaclin-producao`.
 
-1. **Antes do merge da PR da 1094:** aplicar a `1093` e a `1096`.
-   - Usar um checkout que registre as duas e ainda nao tenha a 1094: a branch `claude/registro-financeiro-agenda`
-     (PR #756) ou, depois do merge dela, a `main`. A branch da #750 nao serve, porque nao tem a `1096`.
-   - Rodar `migration:show`. A lista completa tem de trazer a `1093` e a `1096`, aplicadas ou pendentes, e nao pode
-     trazer a 1094. Fora as duas, nenhuma pode estar pendente. Se algo diferir, parar: o checkout ou o banco esta errado.
-   - Rodar `migration:run`, que aplica todas as pendentes de uma vez, e `migration:show` de novo. O merge so pode
-     acontecer com as duas marcadas `[X]` e nenhuma pendente.
-2. **Depois do merge:** confirmar no Render que o deploy novo do backend e do worker esta no ar e que as instancias
-   antigas foram encerradas. Todo processo que grava ficha precisa estar no codigo novo.
-3. Confirmar projeto, branch, banco e role na mesma sessao. A role precisa ser a owner e ter `BYPASSRLS`:
+**Se precisar voltar atras**
 
-   ```sql
-   select current_database(), current_user, rolbypassrls from pg_roles where rolname = current_user;
-   ```
+| Onde parou | O que fazer |
+| --- | --- |
+| Passo 5 falhou | Nada mudou, salvo se a mensagem disser outra coisa. Manter suspenso, resolver a causa e repetir. |
+| Passo 5 concluiu, com aviso de permissao | As migrations ficam. Nao publicar: corrigir a permissao da role da aplicacao primeiro. |
+| Entre os passos 6 e 10 | Pode publicar de novo a `a8d36eb7`: ela funciona com as tabelas e colunas novas, sem usa-las. Ela volta a gravar o rotulo antigo; ao retomar a versao nova, repetir o passo 8. |
+| Depois do passo 11 | Preferir corrigir para a frente. Voltar a versao nao devolve o que as rotinas apagaram. Primeiro, `OCTACLIN_PROCESSO=web`, para parar as rotinas. |
 
-   Parar se `rolbypassrls` vier `false`.
-4. `migration:show` deve listar so a 1094 como pendente. Se listar outra, parar: o passo 1 nao foi concluido. Rodar `migration:run`.
-5. Conferir. O resultado exigido e **zero**:
-
-   ```sql
-   begin; set local row_security = off;
-   select count(*) from pacientes where legal_basis = 'cfm_guarda_prontuario'; commit;
-   ```
-
-**Se a contagem nao der zero, ou se a 1094 foi aplicada cedo:** nao usar `migration:revert` nem apagar o registro da
-migration. Repetir os passos 2 e 3 e, com autorizacao do proprietario para aquele banco, rodar o mesmo comando dela:
-
-```sql
-begin; set local row_security = off;
-update pacientes set legal_basis = 'cfn_594_2017_lei_13787_2018' where legal_basis = 'cfm_guarda_prontuario';
-select count(*) from pacientes where legal_basis = 'cfm_guarda_prontuario'; -- exigido: 0
-commit; -- se nao deu zero: rollback
-```
-
-O comando muda so o rotulo, em todas as clinicas, e pode ser repetido. Prazo, estado e datas nao mudam.
+Em qualquer caso: nao usar `migration:revert`, e **nunca** colocar a branch de backup no lugar do banco em uso, porque se perderia tudo o
+que foi gravado depois dela. Dela se copiam so as linhas que faltam, em procedimento proprio e autorizado. Evento apagado no Google e
+arquivo apagado no storage nao voltam por ela.
 
 ### Paridade entre integracao e producao
 
