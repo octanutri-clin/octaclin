@@ -1,36 +1,37 @@
 # OctaClin - Status atual do projeto
 
-**FOOD06 — vigente (2026-12-22): ciclo de vida e eliminação da ficha.**
+**FOOD06 — vigente (2026-12-28): ciclo de vida e eliminação da ficha.**
 
-Observado em `main` e nas PRs em 2026-12-22. Merge não prova deploy nem estado de produção.
+Observado em 2026-12-28 em `main` (`99c8863f`), nas PRs, no banco do staging e nos deploys do Render. Merge não prova deploy.
 
-- **Restrições clínicas e M12:** código integrado, inclusive a tela da alternativa composta (#648) e as lacunas L1 a L5 da
-  reauditoria. A flag `restricoes.clinicas` continua desligada e a ativação segue bloqueada por ATV-1..9.
 - **Regra do ciclo de vida:** ficha em `DELETION_PENDING` recusa novas escritas (409) e mantém leitura; ficha `DELETED` responde
   como registro inexistente. Hoje nenhum fluxo põe a ficha em `DELETION_PENDING`.
-
-| Frente | Em `main` | Em PR aberta |
-| --- | --- | --- |
-| CV-01 eliminação grava nulo e limpa resíduos | #680, #681 | Conta do portal desativada na eliminação: #717 |
-| CV-02 módulos síncronos | CV-02a (#684); lotes 1 a 3 (#688, #691, #711, #735) | Lote 4, portal e formulário público: #742 |
-| CV-03 retenção | Matriz (#715) | Política v1 (#722), gate da matriz (#723), backups em até 30 dias (#724), prazo de 20 anos sobre todo o prontuário (D1, #744) |
-| CV-04 entregas assíncronas | Plano (#715) | Fatia 1 (#718) e fatia 2 (#741) |
-
-- **Revisão independente:** #717, #718 e #724 têm parecer favorável; depois dele só receberam `main`. Pendente na #741, na #742, na #744 e na #745.
-- **Migrations fora de banda** (quem aplica é o proprietário, com role owner):
-  - 1087 a 1089: aplicadas em staging e produção ([registro](tasks/registro-migracoes-1087-1089.md)).
-  - 1083 a 1086: ver o [plano por ambiente](tasks/food06-atv8-plano-por-ambiente.md). A #744 exige a 1083 aplicada antes do deploy.
-  - 1090 (agenda, #709): sem registro de aplicação no repositório. Precisa estar aplicada antes do deploy desse código.
-  - 1091 (#717) e 1092 (#718): ainda em PR. Cada uma é aplicada antes do merge da sua PR.
-- **Backups:** a regra de 30 dias no bucket ainda não foi aplicada. Depende do merge da #724.
+- **Restrições clínicas:** a flag `restricoes.clinicas` continua desligada e a ativação segue bloqueada por ATV-1..9.
 - **Mobile:** segue NO-GO para distribuição.
-- **Próximo:** merge das PRs revisadas, nesta ordem: #720, #722, #723, #724, #717, #718. Em paralelo, revisão da
-  #741, da #742, da #744 e da #745 (empilhada na #742: a conversa do portal segue o responsável atual da ficha).
-- **Decisões do proprietário (2026-12-22):** encerrar conversa de ficha em eliminação continua bloqueado; registro antigo
-  lançado hoje conta pela data do lançamento no prazo de 20 anos (#744).
+
+| Frente | Em `main` | Em PR aberta (Draft) |
+| --- | --- | --- |
+| CV-01 eliminação limpa a ficha | #680, #681, conta do portal desativada (#717), resíduos (#750), pedidos à IA (#755) | |
+| CV-02 módulos síncronos | CV-02a (#684); lotes 1 a 4 (#688, #691, #711, #735, #742); conversa do responsável atual (#745) | |
+| CV-03 retenção | Política (#722), gate da matriz (#723), 20 anos (#744), base legal (#751), purga da fila (#752, #754), provedores (#753), registro financeiro (#756), agenda (#758), exportar a ficha (#759, #760) | Backups em até 30 dias (#724) e backup econômico (#749) |
+| CV-04 entregas assíncronas | Fatias 1 (#718) e 2 (#741) | Google: #778, #779 e #780, nesta ordem. Anexos no storage: #781 |
+
+- **Revisão independente:** #778, #749 e #724 com parecer favorável. #779, #780 e #781 corrigidas e aguardando novo parecer.
+- **Staging:** backend no ar em `99c8863f` e web em `845f4ca1` (os merges seguintes não mudaram o web). Migrations 1083 a 1094 e
+  1096 registradas no banco. Não existe 1095.
+- **Produção:** o web está em `845f4ca1`. Os deploys do backend falham desde que a cota do banco acabou; a previsão é voltar em
+  2027-01-01. O banco não foi consultado.
+- **Migrations pendentes:** 1093, 1096 e, depois do deploy, 1094 em produção, na ordem do
+  [runbook](RUNBOOK_PRODUCAO.md#excecao-a-migration-1094-vem-depois-do-deploy). 1097 (#778) e 1098 (#779) não foram aplicadas em
+  nenhum ambiente e vêm antes do merge delas.
+- **Todo merge na `main` publica também em produção.** De 2027-01-01 em diante, nenhum merge antes de concluída a sequência acima.
+- **Próximo:** pareceres da #779, #780 e #781; 1097 e 1098 no staging, com autorização; sequência de produção; depois #778, #779,
+  #780 e #781. A #724 e a #749 esperam o banco de produção.
+- **Desligado, à espera de conferência e autorização:** limpeza da agenda de fichas arquivadas (`OCTACLIN_LIMPEZA_AGENDA_HABILITADA`).
 
 Referências: [critérios](tasks/food06-pendencias-por-criterio.md), [ciclo de vida por módulo](tasks/food06-cv-02b-ciclo-vida-modulos.md),
-[retenção](tasks/food06-cv-03-matriz-retencao.md), [entregas assíncronas](tasks/food06-cv-04-entregas-assincronas.md).
+[retenção](tasks/food06-cv-03-matriz-retencao.md), [decisões do proprietário](tasks/food06-cv-03-p5-p6-decisoes.md),
+[entregas assíncronas](tasks/food06-cv-04-entregas-assincronas.md).
 
 Fases canônicas (conferidas por `scripts/validar-fase-atual.ps1`):
 

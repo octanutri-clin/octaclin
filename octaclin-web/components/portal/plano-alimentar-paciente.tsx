@@ -4,6 +4,7 @@ import { CalendarDays, Printer, Target } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { Etiqueta } from '@/components/ui/etiqueta';
+import { ehSessaoEncerrada, EntrarNovamente } from '@/components/portal/entrar-novamente';
 import { TrocasLiberadasItem } from '@/components/portal/trocas-liberadas-item';
 import {
   listarPlanosAlimentaresPortalPaciente,
@@ -11,7 +12,7 @@ import {
   type PlanoAlimentarPacienteApi,
   type PlanoAlimentarPortalResumoApi
 } from '@/lib/portal-api';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface PlanoAlimentarPacienteProps {
   plano?: PlanoAlimentarPacienteApi;
@@ -21,6 +22,9 @@ interface PlanoAlimentarPacienteProps {
   usarLista?: boolean;
   habilitado?: boolean;
 }
+
+/** Relê o plano aberto sem tirá-lo da tela. `null`: o plano saiu da lista, que já foi atualizada. */
+type AtualizarPlanoAberto = () => Promise<PlanoAlimentarPacienteApi | null>;
 
 function formatarNumero(valor: number, casasDecimais = 0) {
   return new Intl.NumberFormat('pt-BR', {
@@ -45,8 +49,9 @@ function ConteudoPlanoAlimentarPaciente({
   plano,
   rotuloPreview,
   impressaoSomente = false,
-  mostrarBotaoImprimir = true
-}: PlanoAlimentarPacienteProps) {
+  mostrarBotaoImprimir = true,
+  aoAtualizarPlano
+}: PlanoAlimentarPacienteProps & { aoAtualizarPlano?: AtualizarPlanoAberto }) {
   if (!plano) {
     return (
       <Cartao className="print:hidden">
@@ -143,11 +148,12 @@ function ConteudoPlanoAlimentarPaciente({
                       <p className="break-words text-sm font-medium text-tinta">{item.descricao}</p>
                       <p className="mt-1 text-xs text-texto-suave">{descreverPorcao(item.quantidade, item.unidade, item.porcaoGramas)}</p>
                       <TrocasLiberadasItem
-                        key={`${item.id}:${item.escolhaAtualSubstituicaoId ?? 'principal'}:${plano.apresentacaoEstado === 'configurada' ? String(preferencias?.substituicoesExpandidas) : 'legado'}`}
+                        key={`${item.id}:${plano.apresentacaoEstado === 'configurada' ? String(preferencias?.substituicoesExpandidas) : 'legado'}`}
                         item={item}
                         descricaoPorcao={descreverPorcao}
                         substituicoesExpandidas={plano.apresentacaoEstado === 'configurada' ? preferencias?.substituicoesExpandidas : undefined}
                         somenteLeitura={Boolean(rotuloPreview || impressaoSomente)}
+                        aoAtualizarPlano={aoAtualizarPlano}
                       />
                     </li>
                   ))}
@@ -164,6 +170,11 @@ function ConteudoPlanoAlimentarPaciente({
 }
 
 const LIMITE_PLANOS_PORTAL = 10;
+const MENSAGEM_SESSAO = 'Sua sessão terminou. Entre novamente.';
+
+const ehPlanoIndisponivel = (erro: unknown) => typeof erro === 'object' && erro !== null && 'status' in erro && erro.status === 404;
+const idsComTroca = (plano: PlanoAlimentarPacienteApi | null) =>
+  plano?.refeicoes.flatMap((refeicao) => refeicao.itens).filter((item) => item.substituicoes.length).map((item) => item.id) ?? [];
 
 export function PlanoAlimentarPaciente({
   plano,
@@ -177,12 +188,15 @@ export function PlanoAlimentarPaciente({
   const [paginaPlanos, setPaginaPlanos] = useState<{ itens: PlanoAlimentarPortalResumoApi[]; total: number; chaveConsulta: string } | null>(null);
   const [planoSelecionadoId, setPlanoSelecionadoId] = useState('');
   const [planoSelecionado, setPlanoSelecionado] = useState<{ chave: string; dados: PlanoAlimentarPacienteApi } | null>(null);
-  const [erroLista, setErroLista] = useState<{ chave: string; mensagem: string } | null>(null);
+  const [erroLista, setErroLista] = useState<{ chave: string; mensagem: string; sessaoEncerrada?: boolean } | null>(null);
   const [atualizacao, setAtualizacao] = useState(0);
+  const [avisoPlanoMudou, setAvisoPlanoMudou] = useState<string | null>(null);
+  const caixaAvisoRef = useRef<HTMLParagraphElement>(null);
   const chaveConsulta = `${usarLista ? 'lista' : 'detalhe'}:${habilitado ? 'habilitado' : 'desabilitado'}:${pagina}:${atualizacao}`;
-  const mensagemErroLista = erroLista && (erroLista.chave === chaveConsulta || erroLista.chave === `${chaveConsulta}:${planoSelecionadoId}`)
-    ? erroLista.mensagem
+  const erroListaAtual = erroLista && (erroLista.chave === chaveConsulta || erroLista.chave === `${chaveConsulta}:${planoSelecionadoId}`)
+    ? erroLista
     : null;
+  const mensagemErroLista = erroListaAtual?.mensagem ?? null;
   const chaveDetalheAtual = `${chaveConsulta}:${planoSelecionadoId}`;
   const detalheAtual = planoSelecionado?.chave === chaveDetalheAtual ? planoSelecionado.dados : null;
   const dadosPaginaAtual = paginaPlanos?.chaveConsulta === chaveConsulta ? paginaPlanos : null;
@@ -204,8 +218,11 @@ export function PlanoAlimentarPaciente({
         setPlanoSelecionadoId((atual) => resultado.itens.some((item) => item.id === atual) ? atual : resultado.itens[0]?.id ?? '');
         if (!resultado.itens.length) setPlanoSelecionado(null);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setErroLista({ chave: chaveConsulta, mensagem: 'Não foi possível carregar seus planos alimentares. Tente novamente.' });
+      .catch((erro: unknown) => {
+        if (controller.signal.aborted) return;
+        setErroLista(ehSessaoEncerrada(erro)
+          ? { chave: chaveConsulta, mensagem: MENSAGEM_SESSAO, sessaoEncerrada: true }
+          : { chave: chaveConsulta, mensagem: 'Não foi possível carregar seus planos alimentares. Tente novamente.' });
       });
     return () => controller.abort();
   }, [usarLista, habilitado, pagina, atualizacao, chaveConsulta]);
@@ -220,16 +237,43 @@ export function PlanoAlimentarPaciente({
       .catch((erro: unknown) => {
         if (controller.signal.aborted) return;
         setPlanoSelecionado(null);
-        if (typeof erro === 'object' && erro !== null && 'status' in erro && erro.status === 404) {
+        if (ehPlanoIndisponivel(erro)) {
           setErroLista({ chave: `${chaveConsulta}:${planoSelecionadoId}`, mensagem: 'Este plano deixou de estar disponível. A lista foi atualizada.' });
           setPlanoSelecionadoId('');
           setAtualizacao((valor) => valor + 1);
+        } else if (ehSessaoEncerrada(erro)) {
+          setErroLista({ chave: `${chaveConsulta}:${planoSelecionadoId}`, mensagem: MENSAGEM_SESSAO, sessaoEncerrada: true });
         } else {
           setErroLista({ chave: `${chaveConsulta}:${planoSelecionadoId}`, mensagem: 'Não foi possível abrir este plano. Tente novamente.' });
         }
       });
     return () => controller.abort();
   }, [usarLista, habilitado, planoSelecionadoId, chaveConsulta, chaveDetalheAtual]);
+
+  useEffect(() => { if (avisoPlanoMudou) caixaAvisoRef.current?.focus(); }, [avisoPlanoMudou]);
+
+  /**
+   * Depois de uma troca que falhou: lê o plano de novo e o substitui no lugar, sem recarregar a lista nem perder a posição na
+   * tela. Se o paciente abriu outro plano enquanto a leitura corria, o resultado antigo é descartado.
+   */
+  async function atualizarPlanoAberto(): Promise<PlanoAlimentarPacienteApi | null> {
+    const chave = chaveDetalheAtual;
+    const comTrocaAntes = idsComTroca(detalheAtual);
+    try {
+      const dados = await obterPlanoAlimentarPortalPaciente(planoSelecionadoId);
+      setPlanoSelecionado((atual) => (atual?.chave === chave ? { chave, dados } : atual));
+      const comTrocaDepois = idsComTroca(dados);
+      if (comTrocaAntes.some((id) => !comTrocaDepois.includes(id))) setAvisoPlanoMudou('Seu plano mudou desde que você abriu esta tela. Confira as refeições e as trocas liberadas.');
+      return dados;
+    } catch (erro) {
+      if (!ehPlanoIndisponivel(erro)) throw erro;
+      setAvisoPlanoMudou('Este plano deixou de estar disponível. A lista foi atualizada.');
+      setPlanoSelecionado(null);
+      setPlanoSelecionadoId('');
+      setAtualizacao((valor) => valor + 1);
+      return null;
+    }
+  }
 
   if (!usarLista) return <ConteudoPlanoAlimentarPaciente plano={plano} rotuloPreview={rotuloPreview} impressaoSomente={impressaoSomente} mostrarBotaoImprimir={mostrarBotaoImprimir} />;
 
@@ -244,17 +288,21 @@ export function PlanoAlimentarPaciente({
             <p className="text-xs text-texto-suave">Planos publicados que estão disponíveis para você.</p>
           </div>
           {dadosPaginaAtual && dadosPaginaAtual.total > LIMITE_PLANOS_PORTAL ? <nav className="flex items-center gap-2" aria-label="Paginação dos planos alimentares">
-            <Botao type="button" tamanho="sm" disabled={pagina <= 1 || carregandoLista} onClick={() => { setErroLista(null); setPagina((atual) => Math.max(1, atual - 1)); }}>Anterior</Botao>
+            <Botao type="button" tamanho="sm" disabled={pagina <= 1 || carregandoLista} onClick={() => { setErroLista(null); setAvisoPlanoMudou(null); setPagina((atual) => Math.max(1, atual - 1)); }}>Anterior</Botao>
             <span role="status" aria-live="polite" className="text-xs text-texto-suave">Página {pagina} de {totalPaginas}</span>
-            <Botao type="button" tamanho="sm" disabled={pagina >= totalPaginas || carregandoLista} onClick={() => { setErroLista(null); setPagina((atual) => Math.min(totalPaginas, atual + 1)); }}>Próxima</Botao>
+            <Botao type="button" tamanho="sm" disabled={pagina >= totalPaginas || carregandoLista} onClick={() => { setErroLista(null); setAvisoPlanoMudou(null); setPagina((atual) => Math.min(totalPaginas, atual + 1)); }}>Próxima</Botao>
           </nav> : null}
         </div>
-        {mensagemErroLista ? <p role="alert" className="rounded-md border border-alerta-borda bg-alerta-suave p-3 text-sm text-alerta-forte">{mensagemErroLista}</p> : null}
+        {mensagemErroLista ? <div role="alert" className="grid gap-2 rounded-md border border-alerta-borda bg-alerta-suave p-3 text-sm text-alerta-forte">
+          <p>{mensagemErroLista}</p>
+          {erroListaAtual?.sessaoEncerrada ? <EntrarNovamente /> : null}
+        </div> : null}
+        {avisoPlanoMudou ? <p ref={caixaAvisoRef} role="status" tabIndex={-1} className="rounded-md border border-alerta-borda bg-alerta-suave p-3 text-sm text-alerta-forte focus:outline-none focus-visible:ring-2 focus-visible:ring-primaria">{avisoPlanoMudou}</p> : null}
         {carregandoLista && !dadosPaginaAtual ? <p role="status" className="text-sm text-texto-suave">Carregando planos disponíveis…</p> : null}
         {dadosPaginaAtual?.itens.length ? <ul className="grid gap-2 sm:grid-cols-2">
           {dadosPaginaAtual.itens.map((item) => <li key={item.id}>
             <button type="button" aria-current={planoSelecionadoId === item.id ? 'true' : undefined}
-              onClick={() => { setErroLista(null); setPlanoSelecionadoId(item.id); }}
+              onClick={() => { setErroLista(null); setAvisoPlanoMudou(null); setPlanoSelecionadoId(item.id); }}
               className={`min-h-11 w-full rounded-md border p-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaria ${planoSelecionadoId === item.id ? 'border-primaria bg-primaria-suave' : 'border-linha bg-white'}`}>
               <span className="block break-words text-sm font-semibold text-tinta">{item.titulo}</span>
               <span className="mt-1 block text-xs text-texto-suave">Versão {item.numeroVersao} · publicado em {formatarData(item.publicadoEm)}</span>
@@ -263,7 +311,7 @@ export function PlanoAlimentarPaciente({
         </ul> : dadosPaginaAtual && !dadosPaginaAtual.itens.length && !carregandoLista && !mensagemErroLista ? <p className="rounded-md border border-linha bg-superficie p-3 text-sm text-texto-suave">Não há planos alimentares disponíveis no momento.</p> : null}
       </section>
       {habilitado && detalheAtual && detalheAtual.id === planoSelecionadoId && dadosPaginaAtual?.itens.some((item) => item.id === planoSelecionadoId)
-        ? <ConteudoPlanoAlimentarPaciente plano={detalheAtual} impressaoSomente={impressaoSomente} mostrarBotaoImprimir={mostrarBotaoImprimir} />
+        ? <ConteudoPlanoAlimentarPaciente plano={detalheAtual} impressaoSomente={impressaoSomente} mostrarBotaoImprimir={mostrarBotaoImprimir} aoAtualizarPlano={atualizarPlanoAberto} />
         : habilitado && planoSelecionadoId ? <p role="status" className="text-sm text-texto-suave">Carregando o plano selecionado…</p>
           : habilitado ? <ConteudoPlanoAlimentarPaciente plano={undefined} impressaoSomente={impressaoSomente} mostrarBotaoImprimir={false} /> : null}
     </div>
