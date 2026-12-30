@@ -1,5 +1,6 @@
 import { createTransport } from 'nodemailer';
 import { AdaptadorEmailSmtp } from './adaptador-email-smtp';
+import { FalhaSemEnvio } from './adaptador-notificacao';
 
 jest.mock('nodemailer', () => ({
   createTransport: jest.fn()
@@ -217,5 +218,53 @@ describe('AdaptadorEmailSmtp', () => {
 
     const [[argumentos]] = sendMail.mock.calls;
     expect(argumentos.html).toBe('<p>Ola &lt;script&gt;alert(1)&lt;/script&gt;</p>');
+  });
+
+  describe('R4-788-16: só a falha que prova que nada saiu permite repetir sozinho', () => {
+    const enviar = () => new AdaptadorEmailSmtp().enviar({
+      canal: { configuracao: {} }, template: { nome: 'Aviso', conteudo: { corpo: 'Mensagem sintetica' } }, payload: { destino: 'paciente@example.com' }
+    } as never).catch((erro: unknown) => erro);
+    const gmail = () => {
+      process.env.EMAIL_PROVEDOR = 'gmail_api';
+      process.env.GMAIL_CLIENT_ID = 'client-id';
+      process.env.GMAIL_CLIENT_SECRET = 'client-secret';
+      process.env.GMAIL_REFRESH_TOKEN = 'refresh-token';
+      fetchMock.mockReset();
+    };
+    const token = { ok: true, status: 200, json: async () => ({ access_token: 'token-sintetico' }) };
+
+    it('sem token do Gmail (recusa, resposta perdida ou resposta ilegível) nada saiu', async () => {
+      gmail();
+      fetchMock.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) });
+      expect(await enviar()).toBeInstanceOf(FalhaSemEnvio);
+      fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+      expect(await enviar()).toBeInstanceOf(FalhaSemEnvio);
+      fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => { throw new SyntaxError('ilegivel'); } });
+      expect(await enviar()).toBeInstanceOf(FalhaSemEnvio);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([[400, true], [429, true], [408, false], [500, false], [503, false]])('envio pelo Gmail com HTTP %s: recusado = %s', async (status, recusado) => {
+      gmail();
+      fetchMock.mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status, json: async () => ({}) });
+      expect((await enviar()) instanceof FalhaSemEnvio).toBe(recusado);
+    });
+
+    it('envio aceito sem id, ou resposta perdida, pode ter saído', async () => {
+      gmail();
+      fetchMock.mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+      expect(await enviar()).not.toBeInstanceOf(FalhaSemEnvio);
+      fetchMock.mockResolvedValueOnce(token).mockRejectedValueOnce(new TypeError('fetch failed'));
+      expect(await enviar()).not.toBeInstanceOf(FalhaSemEnvio);
+    });
+
+    it('SMTP: configuração ausente não envia; erro do servidor pode ter saído', async () => {
+      sendMail.mockRejectedValueOnce(new Error('conexao encerrada'));
+      const erro = await enviar();
+      expect(erro).toBeInstanceOf(Error);
+      expect(erro).not.toBeInstanceOf(FalhaSemEnvio);
+      delete process.env.EMAIL_SMTP_SENHA;
+      expect(await enviar()).toBeInstanceOf(FalhaSemEnvio);
+    });
   });
 });

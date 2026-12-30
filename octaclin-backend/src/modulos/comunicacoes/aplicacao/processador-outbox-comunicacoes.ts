@@ -23,6 +23,21 @@ const SQL_AVISOS_PARADOS = `select m.id from mensagens_notificacao m
         and (o.status <> 'processado' or o.processado_em > now() - interval '10 minutes'))
   order by (m.id <= $2::uuid), m.id limit 20`;
 
+/**
+ * R4-788-17: o aviso de agendamento que ficou parado até a consulta começar não sai mais. O desfecho fica registrado na
+ * própria mensagem, sem depender da fila. Mensagem que o worker está usando fica para a próxima rodada.
+ */
+const SQL_ENCERRAR_AVISOS_PASSADOS = `update mensagens_notificacao set status = 'cancelado', erro = 'consulta_passada'
+  where tenant_id = $1 and id in (
+    select m.id from mensagens_notificacao m
+    join agenda_consultas c on c.id = m.aviso_consulta_id and c.tenant_id = m.tenant_id
+    where m.tenant_id = $1 and m.status = 'pendente' and c.inicio_em <= now() and c.status <> 'cancelada'
+      and not exists (
+        select 1 from outbox_eventos o
+        where o.tenant_id = m.tenant_id and o.tipo = 'notificacao.enviar' and o.payload->>'mensagemId' = m.id::text
+          and (o.status in ('pendente', 'processando') or o.processado_em > now() - interval '10 minutes'))
+    limit 200 for update of m skip locked)`;
+
 @Injectable()
 export class ProcessadorOutboxComunicacoes {
   private readonly logger = new Logger(ProcessadorOutboxComunicacoes.name);
@@ -72,12 +87,15 @@ export class ProcessadorOutboxComunicacoes {
    *
    * R4-788-12: com fila configurada, só o job envia. Uma entrega direta enquanto a fila não responde deixaria dois
    * caminhos para a mesma mensagem, e a falha sem resposta de um poderia ser repetida pelo outro. A próxima rodada tenta.
+   * Enquanto isso, a agenda mostra o aviso como parado (R4-788-17, `situacao-avisos.ts`).
    */
   @Cron('45 */5 * * * *')
   async recuperarAvisosParados(): Promise<void> {
     await executarPorTenantAtivo(this.fonteDados, this.logger, 'Avisos da agenda parados', async (tenantId) => {
-      const parados = await this.executorTenant.executar(tenantId, (gerenciador) =>
-        gerenciador.query<Array<{ id: string }>>(SQL_AVISOS_PARADOS, [tenantId, this.ultimoAvisoParado.get(tenantId) ?? null]));
+      const parados = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        await gerenciador.query(SQL_ENCERRAR_AVISOS_PASSADOS, [tenantId]);
+        return gerenciador.query<Array<{ id: string }>>(SQL_AVISOS_PARADOS, [tenantId, this.ultimoAvisoParado.get(tenantId) ?? null]);
+      });
       let filaFora = false;
       await executarPorItem(this.logger, 'Avisos da agenda parados', parados, async ({ id }) => {
         if (filaFora) return;

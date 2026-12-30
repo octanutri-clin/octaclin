@@ -289,3 +289,9 @@ avisos da gestação e das conquistas. Nutricionista N/A. Simulações sequencia
 Ajuste no cartão da agenda. Sem P0; P1 aplicado (NUX-01). BACKLOG, para decisão do proprietário: lembrar a clínica, ao remarcar, de que o paciente não
 recebe aviso automático do horário novo (NUX-03). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/FOOD06-CV04-REENVIO-CONSULTA-PASSADA-2026-12-30/consolidado.md).
+
+## FOOD06 CV-04 4a — aviso parado e aviso não confirmado na agenda, revisões A, B e C, 2026-12-30
+
+Textos e botão no cartão da agenda. Sem P0; P1 aplicados (NUX-01, NUX-02, NUX-03). BACKLOG, para decisão do proprietário: avisar a clínica também
+fora da agenda quando um aviso ficar parado (NUX-05). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/FOOD06-CV04-AVISO-PARADO-2026-12-30/consolidado.md).

@@ -14,7 +14,8 @@ import {
 import type { ResultadoGoogleCalendar } from './servico-google-calendar';
 
 export type ResultadoNotificacaoAgenda =
-  | { status: 'pendente'; mensagemId: string }
+  /** `envio_parado` só aparece na resposta: a entrega não anda há mais de 10 minutos (R4-788-17). */
+  | { status: 'pendente'; mensagemId: string; motivo?: 'envio_parado' }
   | { status: 'enviado'; mensagemId: string }
   | { status: 'ignorado'; motivo: string }
   | { status: 'falhou'; erro: string; mensagemId?: string };

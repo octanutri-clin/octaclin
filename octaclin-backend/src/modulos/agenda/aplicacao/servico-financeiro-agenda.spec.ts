@@ -140,7 +140,7 @@ function montarServico(opcoes: {
       operacao(gerenciador)
     )
   };
-  const servicoAgenda = { mapearRespostaPublica: jest.fn((registro: AgendaConsultaOrm) => registro) };
+  const servicoAgenda = { mapearRespostaAtual: jest.fn(async (_gerenciador: unknown, registro: AgendaConsultaOrm) => registro) };
 
   return {
     servico: new ServicoFinanceiroAgenda(

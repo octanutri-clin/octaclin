@@ -18,7 +18,7 @@ import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
 import { FILA_NOTIFICACOES } from './servico-comunicacoes';
 import { AdaptadorEmailSmtp } from '../infraestrutura/adaptadores/adaptador-email-smtp';
-import { AdaptadorNotificacao } from '../infraestrutura/adaptadores/adaptador-notificacao';
+import { AdaptadorNotificacao, FalhaSemEnvio } from '../infraestrutura/adaptadores/adaptador-notificacao';
 import { AdaptadorPushPlaceholder } from '../infraestrutura/adaptadores/adaptador-push-placeholder';
 import { AdaptadorWhatsAppMeta } from '../infraestrutura/adaptadores/adaptador-whatsapp-meta';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
@@ -36,7 +36,7 @@ interface JobEnvioNotificacao {
 
 interface OpcoesProcessamentoNotificacao {
   propagarErro?: boolean;
-  /** R4-703-10: só o job do BullMQ informa; reivindicar `falhou` passa a exigir `reenvioExplicito`. */
+  /** R4-703-10: só o job do BullMQ informa; reivindicar `falhou` passa a exigir `reenvioExplicito`. Para aviso da agenda, sempre vale (R4-788-16). */
   falhaExigeAutorizacao?: boolean;
   /** R4-788-12: recuperação automática. Só reivindica `pendente` sem tentativa externa; reenvio já usado não autoriza outro. */
   somenteSemTentativa?: boolean;
@@ -62,7 +62,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
     // R4-703-10: na primeira execução do job (inclusive depois de `retry` com as tentativas zeradas), uma mensagem
     // em `falhou` só é reivindicada com autorização explícita ou sem tentativa externa registrada (R4-703-12). A falha pode ter tido tentativa externa ambígua;
     // um job retomado para um pendente (recuperação) ou um retry tardio não a reenvia. As novas tentativas do
-    // próprio job (`attemptsMade` > 0) continuam como antes.
+    // próprio job (`attemptsMade` > 0) continuam como antes, menos para o aviso da agenda (R4-788-16).
     await this.processarMensagem(job.data.tenantId, job.data.mensagemId, {
       falhaExigeAutorizacao: !(job.attemptsMade > 0)
     });
@@ -77,9 +77,11 @@ export class ProcessadorNotificacoes extends WorkerHost {
 
     // A reserva de contatos automaticos precisa estar COMMITADA antes do adaptador.
     // Se o processo morrer apos a chamada externa, a proxima rodada nao reenvia.
+    let avisoDaAgenda = false;
     const reservaFollowup = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repo = gerenciador.getRepository(MensagemNotificacaoOrm);
       const atual = await repo.findOne({ where: { id: mensagemId, tenantId } });
+      avisoDaAgenda = Boolean(atual?.avisoConsultaId);
       const lembreteAcompanhamento = atual?.chaveIdempotencia?.startsWith('plano-acompanhamento:') ||
         atual?.chaveIdempotencia?.startsWith('tarefa-acompanhamento:');
       if (!lembreteAcompanhamento && !['agenda.consulta.followup', 'agenda.consulta.reagendamento_proativo', EVENTO_RETORNO].includes(String(atual?.payload?.evento))) return 'legado' as const;
@@ -96,12 +98,14 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // quando a falha foi anterior ao provedor. R4-703-12: `tentativa_externa_em` é gravada imediatamente antes do
         // adaptador (R4-691-38) e preservada na falha; nula prova que nenhuma tentativa chegou ao provedor (ex.:
         // fallback direto da outbox que falhou antes e um job novo depois que o Redis voltou).
+        // R4-788-16: o aviso da agenda segue essa regra em todo caminho, inclusive nas novas tentativas do mesmo job e da
+        // outbox. A autorização de um reenvio vale para uma tentativa: é consumida logo antes do adaptador.
         const reivindicacao = opcoes.somenteSemTentativa
           ? (await repositorioMensagens.update(
             { id: mensagemId, tenantId, status: 'pendente', tentativaExternaEm: IsNull() },
             { status: 'processando' }
           )).affected
-          : opcoes.falhaExigeAutorizacao
+          : opcoes.falhaExigeAutorizacao || avisoDaAgenda
           ? (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'pendente' }, { status: 'processando' })).affected ||
             (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', reenvioExplicito: true }, { status: 'processando' })).affected ||
             (await repositorioMensagens.update(
@@ -237,13 +241,19 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // supressão posterior (que só troca status e erro). A conferência da agenda usa a marca para não criar,
         // sem ação explícita, outro aviso para uma mensagem que pode ter chegado ao provedor. Os fluxos com
         // reserva própria (follow-up, retorno, acompanhamento) já gravam a marca ao reservar.
+        const antesDaTentativa = { tentativaExternaEm: mensagem.tentativaExternaEm ?? null, reenvioExplicito: mensagem.reenvioExplicito };
         if (reservaFollowup === 'legado') mensagem.tentativaExternaEm = new Date();
+        if (avisoDaAgenda) mensagem.reenvioExplicito = false;
         // Payload remontado vai so para o adaptador; a entidade continua com o
         // conteudo cifrado a parte, entao o save abaixo nao o escreve em claro.
         const resultado = await adaptador.enviar({
           canal,
           template: templateEnvio,
           payload
+        }).catch((erro: unknown) => {
+          // R4-788-16: nada saiu; a tentativa não conta, e as repetições continuam permitidas.
+          if (avisoDaAgenda && erro instanceof FalhaSemEnvio) Object.assign(mensagem, antesDaTentativa);
+          throw erro;
         });
 
         mensagem.status = 'enviado';

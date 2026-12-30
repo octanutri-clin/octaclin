@@ -1153,7 +1153,8 @@ export class ServicoComunicacoes {
     mensagemId: string,
     esperado: Record<string, string>,
     templateId?: string,
-    opcoes: { preservarFalha?: boolean } = {}
+    /** `pacienteId`: a ficha da consulta. Mensagem não enviada que passou para outra ficha é substituída (R4-788-18). */
+    opcoes: { preservarFalha?: boolean; pacienteId?: string } = {}
   ): Promise<DecisaoConferenciaMensagem> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       if (!(await this.esperadoAindaVigente(gerenciador, tenantId, esperado, templateId))) {
@@ -1210,6 +1211,7 @@ export class ServicoComunicacoes {
         if (opcoes.preservarFalha && !entregueId && mensagem.status === 'enviado') entregueId = atualId;
         const payload = lerPayloadMensagem(mensagem, this.criptografia);
         const confere = !payload.conteudoIlegivel &&
+          (!opcoes.pacienteId || mensagem.status === 'enviado' || mensagem.pacienteId === opcoes.pacienteId) &&
           Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
         let status = mensagem.status;
         let tentouSair = Boolean(mensagem.tentativaExternaEm);

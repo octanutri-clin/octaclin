@@ -1,7 +1,7 @@
 # CV-04 fatia 4a: avisos da consulta sem perda
 
 Plano: `food06-cv-04-fatia4-envio-duravel-plano.md`, seção "Avisos: sem fila nova". Risco R4 (PHI/PII, eliminação da
-ficha, avisos ao paciente). Sem migration, sem rota e sem configuração nova; na tela, só o reenvio da consulta passada. Data da
+ficha, avisos ao paciente). Sem migration, sem rota e sem configuração nova; na tela, só o reenvio da consulta passada e o aviso parado. Data da
 evidência local: 2026-12-30.
 
 ## Problema
@@ -95,6 +95,49 @@ também saem.
 - **Lote que gira (R4-788-14).** Cada rodada examina até 20 avisos por clínica e continua do último examinado, então avisos que ainda têm
   job não ocupam sempre as mesmas vagas. A posição fica na memória de cada instância; reiniciar apenas recomeça a volta.
 
+## Falha do provedor: um pedido, uma tentativa (R4-788-16)
+
+O provedor pode aceitar a mensagem e a resposta se perder. Repetir sozinho avisaria o paciente duas vezes.
+
+- Para aviso da agenda, nenhuma repetição automática (nova tentativa do mesmo job, outbox direta ou recuperação) reenvia o que
+  pode ter saído. A mensagem fica `falhou`, e só um pedido da clínica, na agenda ou na Central, tenta de novo.
+- O pedido da clínica vale para uma tentativa: a autorização é consumida antes de chamar o provedor.
+- `FalhaSemEnvio` marca o que prova que nada saiu: configuração ausente, falha ao obter o token do Gmail e recusa 4xx do Gmail
+  ou da Meta (menos 408). Só nesses casos, e nas falhas antes do provedor, as novas tentativas do job continuam.
+- Erro de SMTP é tratado como resposta perdida, porque a biblioteca não separa os dois casos com segurança.
+- As outras mensagens (lembretes, acompanhamento, plano) seguem como antes.
+
+**Consequência:** queda do provedor (5xx ou tempo esgotado) antes resolvia sozinha em até três tentativas. Agora o aviso da agenda
+aparece como não confirmado e espera a clínica.
+
+## Situação do aviso na agenda (R4-788-17)
+
+O resumo gravado na consulta só muda em uma conferência. Nas respostas da agenda, o canal que ele mostra em aberto (`pendente` ou
+`falhou`) passa a acompanhar a mensagem (`situacao-avisos.ts`). É só leitura, em uma consulta ao banco por resposta.
+
+| Mensagem | A agenda mostra |
+| --- | --- |
+| enviada | enviado |
+| falhou | falha; se o provedor foi chamado, diz que pode ter chegado |
+| suprimida porque a consulta, o contato ou o modelo mudou | falha, com reenvio |
+| suprimida, ou parada, com o horário já passado | não enviado: a consulta já tinha começado |
+| pendente há mais de 10 minutos, sem entrega criada nem publicada nesse tempo | `envio_parado`, com reenvio |
+
+- `envio_parado` cobre a fila fora do ar: a clínica vê antes do horário da consulta que precisa avisar por outro meio.
+- A rodada de recuperação também encerra como `consulta_passada` o aviso de agendamento que ficou parado até a consulta começar.
+  Não envia nada e não depende da fila. O de cancelamento não entra.
+
+## WhatsApp associado a outra ficha (R4-788-18)
+
+A associação manual de um contato passa as mensagens dele para a ficha escolhida, e o worker recusa um aviso cuja ficha não é a da
+consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido aberto e para o reenvio:
+
+- se o contato guardado na consulta ainda é o da ficha dela (famílias dividem número), nasce um substituto, em nome da ficha da consulta;
+- se não é, ou se a ficha não tem contato, nada sai sozinho. O canal fica em falha e pede para conferir o contato;
+- no reenvio pela tela, o contato atual da ficha passa a valer para a consulta. Fica em `payload.whatsappContatoConfirmado`, fora da
+  versão do aviso: trocar o contato original faria o e-mail já enviado sair de novo;
+- o aviso que já saiu continua valendo e não se repete.
+
 ## Não se aplica
 
 - **Remarcação:** o OctaClin não envia aviso próprio ao remarcar. Criar um seria mudança de produto.
@@ -104,18 +147,22 @@ também saem.
 
 ## Limites conhecidos
 
-- O resumo da consulta só muda em uma conferência. O worker que envia ou suprime a mensagem não o atualiza, então ele pode
-  mostrar `pendente` depois disso, como já acontecia.
+- O resumo gravado na consulta continua mudando só em uma conferência; a resposta da agenda é que acompanha a mensagem. Quem lê
+  direto no banco vê o gravado.
+- `enviado` quer dizer que o aviso saiu, não que ele traz o horário atual: a remarcação não envia aviso.
+- A associação do WhatsApp não altera o contato guardado nas consultas. Sem reenvio pela tela, um aviso novo, como o de cancelamento,
+  usa o contato guardado, como antes.
 - Ao reprocessar pela Central, o texto do erro anterior continua na linha da mensagem (`erro = undefined` não limpa a
   coluna). É anterior a esta fatia.
 - Remarcar a consulta, ou editar o modelo, depois que o aviso nasceu e antes de o worker enviar (segundos) suprime o aviso, e o
-  OctaClin não manda outro. É anterior a esta fatia; mudar isso é criar aviso de remarcação. Como o resumo continua `pendente`, a agenda
-  só mostra o botão de reenviar se houver outra pendência na consulta.
+  OctaClin não manda outro sozinho. É anterior a esta fatia; mudar isso é criar aviso de remarcação. A agenda mostra que não foi enviado
+  e oferece o reenvio.
 - No reprocessamento, se a consulta for apagada entre a leitura da ficha e a da consulta, o 404 pode sair antes da remoção imediata
   do evento do Google. A remoção durável da eliminação (fatia 3a) cobre esse evento.
 - O aviso que já teve tentativa externa, foi reaberto pela Central e perdeu o job na fila não é recuperado sozinho: a rodada não
   distingue esse caso de uma tentativa com resposta perdida.
-- Enquanto a fila configurada não responder, os avisos parados esperam por ela.
+- Enquanto a fila configurada não responder, os avisos parados esperam por ela. A agenda mostra que estão parados, mas o OctaClin não
+  avisa a clínica por outro meio: é preciso olhar a agenda.
 - A eliminação que termina entre a última leitura e o envio da resposta HTTP não tem como ser vista.
 - Se o servidor cair, o aviso sai cerca de 5 minutos depois, e não na rodada seguinte.
 - Perder o evento do Google em uma queda continua possível: é a fatia 4b.
@@ -129,5 +176,5 @@ voltar, se a consulta ainda não tiver começado.
 ## Testes
 
 `avisos-na-transacao.integracao.spec.ts` (PostgreSQL real, papel sem `BYPASSRLS`, uma única conexão no pool: qualquer
-leitura fora da transação trava o teste), `servico-agenda.spec.ts`, `servico-comunicacoes.spec.ts`, `limpeza-agenda.integracao.spec.ts` e, na tela,
-`console-regression.spec.mjs` (R4-788-07).
+leitura fora da transação trava o teste), `servico-agenda.spec.ts`, `servico-comunicacoes.spec.ts`, `limpeza-agenda.integracao.spec.ts`,
+`processador-notificacoes.spec.ts`, os testes dos adaptadores de e-mail e WhatsApp e, na tela, `console-regression.spec.mjs` (R4-788-07 e R4-788-17).

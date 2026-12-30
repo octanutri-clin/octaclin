@@ -2723,6 +2723,48 @@ test.describe('agenda de producao', () => {
     await assertSemOverflowHorizontal(page);
   });
 
+  test('R4-788-17: aviso parado na fila aparece no cartão e pode ser reenviado; o que está no prazo, não', async ({ page }) => {
+    await prepararDashboardMockado(page);
+    const inicio = Date.now() + 3 * 60 * 60 * 1000;
+    const consulta = (id, pacienteNome, notificacoes, status = 'agendada') => ({
+      id, tenantId: 'tenant-1', pacienteId: `paciente-${id}`, pacienteNome, profissionalId: 'profissional-1', profissionalNome: 'Dra. Carla',
+      titulo: 'Consulta', inicioEm: new Date(inicio).toISOString(), fimEm: new Date(inicio + 60 * 60 * 1000).toISOString(),
+      timezone: 'America/Sao_Paulo', status, payload: {}, notificacoes: { ...notificacoes, googleCalendar: { sincronizado: true } },
+      googleEventId: `evento-${id}`, criadoEm: '2026-07-20T10:00:00.000Z', atualizadoEm: '2026-07-20T10:00:00.000Z'
+    });
+    const pendente = { status: 'pendente', mensagemId: 'mensagem-1' };
+    const parado = { ...pendente, motivo: 'envio_parado' };
+    const enviado = { status: 'enviado', mensagemId: 'mensagem-1' };
+    await page.route('**/api/agenda/consultas', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          consulta('parada', 'Paciente Sem Aviso', { email: parado, whatsapp: parado }),
+          consulta('prazo', 'Paciente No Prazo', { email: pendente, whatsapp: enviado }),
+          consulta('cancelada', 'Paciente Cancelada', { email: enviado, whatsapp: enviado, cancelamentoEmail: parado, cancelamentoWhatsapp: enviado }, 'cancelada')
+        ])
+      });
+    });
+    await page.route('**/api/agenda/consultas/parada/integracoes/reprocessar', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify(consulta('parada', 'Paciente Sem Aviso', { email: pendente, whatsapp: pendente }))
+    }));
+    await page.goto('/agenda');
+    const cartao = (nome) => page.locator('article').filter({ hasText: nome });
+    const botao = (nome) => cartao(nome).getByRole('button', { name: 'Tentar integrações novamente' });
+    const texto = 'Envio parado há mais de 10 minutos: avise o paciente ou tente de novo';
+    await expect(cartao('Paciente Sem Aviso').getByText(texto)).toHaveCount(2);
+    await expect(botao('Paciente No Prazo')).toHaveCount(0);
+    await expect(botao('Paciente Cancelada')).toBeVisible();
+    await expect(page.getByText('envio_parado')).toHaveCount(0);
+    await assertSemOverflowHorizontal(page);
+    await botao('Paciente Sem Aviso').click();
+    await expect(cartao('Paciente Sem Aviso').getByText(texto)).toHaveCount(0);
+    await expect(botao('Paciente Sem Aviso')).toHaveCount(0);
+  });
+
   test('filtra consultas nao confirmadas nas proximas 48 horas', async ({ page }) => {
     await prepararDashboardMockado(page);
     const agora = Date.now();

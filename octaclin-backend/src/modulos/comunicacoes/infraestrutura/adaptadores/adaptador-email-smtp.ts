@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, InternalServerErrorException } from '@
 import { createTransport } from 'nodemailer';
 import type { SMTPTransportOptions } from 'nodemailer/lib/smtp-transport';
 import { ResultadoEnvioNotificacao } from '../../dominio/canal-notificacao';
-import { AdaptadorNotificacao, ContextoEnvioNotificacao } from './adaptador-notificacao';
+import { AdaptadorNotificacao, ContextoEnvioNotificacao, FalhaSemEnvio, provedorRecusou } from './adaptador-notificacao';
 import {
   endpointTokenGoogleSeguro,
   opcoesSegurasFetchExterno,
@@ -179,8 +179,8 @@ export class AdaptadorEmailSmtp implements AdaptadorNotificacao {
       textoConfiguracao(contexto.template.conteudo.corpo);
 
     if (!destino) throw new BadRequestException('Destino de email nao informado.');
-    if (!remetente) throw new InternalServerErrorException('Remetente de email nao configurado.');
-    if (!htmlBase && !textoBase) throw new InternalServerErrorException('Template de email sem conteudo.');
+    if (!remetente) throw new FalhaSemEnvio('Remetente de email nao configurado.');
+    if (!htmlBase && !textoBase) throw new FalhaSemEnvio('Template de email sem conteudo.');
 
     /*
      * So o texto do template passa pela substituicao. Rodar de novo sobre o
@@ -219,7 +219,7 @@ export class AdaptadorEmailSmtp implements AdaptadorNotificacao {
       textoConfiguracao(contexto.canal.configuracao.smtpUsuario) ?? textoConfiguracao(process.env.EMAIL_SMTP_USUARIO);
     const pass = textoConfiguracao(contexto.canal.configuracao.smtpSenha) ?? textoConfiguracao(process.env.EMAIL_SMTP_SENHA);
 
-    if (!user || !pass) throw new InternalServerErrorException('Configuracao SMTP incompleta.');
+    if (!user || !pass) throw new FalhaSemEnvio('Configuracao SMTP incompleta.');
 
     const opcoesTransporte: OpcoesSmtpOctaClin = {
       host,
@@ -264,7 +264,7 @@ export class AdaptadorEmailSmtp implements AdaptadorNotificacao {
     const tokenUri = endpointTokenGoogleSeguro(textoConfiguracao(process.env.GMAIL_TOKEN_URI));
 
     if (!clientId || !clientSecret || !refreshToken) {
-      throw new InternalServerErrorException('Configuracao Gmail API incompleta.');
+      throw new FalhaSemEnvio('Configuracao Gmail API incompleta.');
     }
 
     const resposta = await fetch(tokenUri, {
@@ -281,7 +281,7 @@ export class AdaptadorEmailSmtp implements AdaptadorNotificacao {
     const corpo = (await resposta.json()) as RespostaTokenGoogle;
 
     if (!resposta.ok || !corpo.access_token) {
-      throw new InternalServerErrorException(`Falha ao renovar token Gmail API: HTTP ${resposta.status}.`);
+      throw new FalhaSemEnvio(`Falha ao renovar token Gmail API: HTTP ${resposta.status}.`);
     }
 
     return corpo.access_token;
@@ -289,7 +289,10 @@ export class AdaptadorEmailSmtp implements AdaptadorNotificacao {
 
   private async enviarViaGmailApi(conteudo: ConteudoEmail): Promise<ResultadoEnvioNotificacao> {
     const usuario = textoConfiguracao(process.env.GMAIL_USUARIO) ?? 'me';
-    const accessToken = await this.obterAccessTokenGmail();
+    const accessToken = await this.obterAccessTokenGmail().catch((erro: unknown) => {
+      // Sem token, nada foi enviado (R4-788-16).
+      throw new FalhaSemEnvio(erro instanceof Error ? erro.message : 'Falha ao renovar token Gmail API.');
+    });
     const resposta = await fetch(
       `https://gmail.googleapis.com/gmail/v1/users/${encodeURIComponent(usuario)}/messages/send`,
       {
@@ -305,7 +308,8 @@ export class AdaptadorEmailSmtp implements AdaptadorNotificacao {
     const corpo = (await resposta.json()) as RespostaEnvioGmail;
 
     if (!resposta.ok || !corpo.id) {
-      throw new InternalServerErrorException(`Falha ao enviar email via Gmail API: HTTP ${resposta.status}`);
+      const texto = `Falha ao enviar email via Gmail API: HTTP ${resposta.status}`;
+      throw provedorRecusou(resposta.status) ? new FalhaSemEnvio(texto) : new InternalServerErrorException(texto);
     }
 
     return {
