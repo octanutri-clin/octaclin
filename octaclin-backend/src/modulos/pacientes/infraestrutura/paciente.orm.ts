@@ -70,6 +70,10 @@ export class PacienteOrm {
   @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })
   deletedAt?: Date;
 
+  /** Migration 1099. Só o SQL da rotina de anexos lê e grava: fora das leituras e gravações comuns da ficha. */
+  @Column({ name: 'anexos_conferidos_em', type: 'timestamptz', nullable: true, select: false, insert: false, update: false })
+  anexosConferidosEm?: Date;
+
   @CreateDateColumn({ name: 'criado_em', type: 'timestamptz' })
   criadoEm: Date;
 

@@ -517,6 +517,12 @@ No CORS, permitir `PUT`, `GET` e `HEAD` e os headers `content-type`,
 1 dia, apenas objetos com prefixo `pendentes/`; nunca aplicar essa regra ao
 prefixo `confirmados/`.
 
+Em bucket com versoes (padrao do Backblaze), criar tambem a regra do prefixo
+`confirmados/` que elimina **somente as versoes ocultas** 30 dias depois de
+ocultadas (`daysFromHidingToDeleting: 30`, com `daysFromUploadingToHiding`
+vazio; no S3, `NoncurrentVersionExpiration` de 30 dias, sem `Expiration`). A
+versao atual dos anexos ativos nao pode ter prazo.
+
 Com `BANCO_EXECUTAR_MIGRACOES=false`, aplicar a migration `1014` com role
 `neondb_owner`; a `DATABASE_URL` permanente do backend continua usando a role
 sem `BYPASSRLS` `octaclin_app_producao`.
@@ -644,12 +650,52 @@ de fato — validar esse comportamento em staging antes de depender dele em
 producao; a falha e sempre no sentido seguro (nunca marca como excluido por
 engano).
 
+**Ficha eliminada (CV-04 D10):** com `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA=true`
+(desligada por padrao), `ProcessadorAnexosFichaEliminada` roda de hora em hora e
+apaga os arquivos das fichas em `DELETED`, com a mesma conferencia
+por HEAD. Sem confirmacao, o registro nao muda e a rodada seguinte tenta de
+novo. Anexo clinico de ficha cujo ultimo registro do prontuario tem menos de 20
+anos nao e apagado e aparece no log como `na guarda de 20 anos`: leve o numero
+ao proprietario. `copias sem dono` conta as copias antigas em `confirmados/` que
+nenhum registro conhecia (R4-781-07): elas viram eventos `midia.copia.ficha_eliminada`,
+que so andam com a rotina ligada e que uma versao anterior nao consome (R4-781-05). Copia sem confirmacao ha mais de 26
+horas aparece no alerta "Copias de anexos sem confirmacao de exclusao". A
+migration `1720000001099-ConferenciaAnexosFicha` vai antes do deploy: a rotina e
+os alertas de Operacoes leem a coluna nova. A credencial S3 precisa poder listar arquivos. O alerta
+"Anexos de fichas eliminadas ainda no armazenamento" significa mais de um dia
+sem conseguir, ou a rotina desligada; verificar a configuracao e a permissao de exclusao do storage. A
+exclusao nao tem rollback pelo OctaClin: dentro de 30 dias, a versao antiga
+ainda existe no bucket.
+
+**Condicao para ligar a rotina e ativar a eliminacao de fichas (R4-781-05):** o
+HEAD so prova que a versao atual sumiu. Ligada, a rotina ja age sobre as fichas
+eliminadas antes dela. Por isso, em cada ambiente, antes de
+`OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA=true`:
+
+1. Abrir as regras de lifecycle do bucket de anexos e confirmar a regra de 30
+   dias das versoes ocultas de `confirmados/` (Fase 200) e que nenhuma regra
+   da prazo a versao atual.
+2. Com um arquivo sintetico em `confirmados/`: ocultar, ver a versao oculta na
+   lista de versoes e confirmar, depois do prazo, que ela saiu. Confirmar que
+   outro arquivo sintetico, nao ocultado, continua la.
+3. Se o bucket de anexos ja foi trocado neste ambiente, conferir se ha arquivos em
+   `confirmados/` no antigo: a rotina so conhece o de hoje e os que ainda
+   aparecem nos registros da clinica (R4-781-07).
+4. Registrar data, ambiente e resultado, sem nome de bucket nem chave.
+5. Com a autorizacao do proprietario para o ambiente, ligar a variavel no web e
+   no worker, com o mesmo valor.
+
+Sem os passos 1 a 4, a condicao fica pendente: o arquivo apagado continua
+recuperavel no provedor.
+
 **Lifecycle:** a regra de 1 dia sobre `pendentes/` da Fase 200 continua
 correta sem alteracao — este PR nao muda em qual prefixo os objetos pendentes
 ficam, so a ordem entre promocao e inspecao.
 
-**Rollback:** reverter o deploy. Sem migration, sem dado a reverter; a versao
-anterior continua lendo qualquer arquivo ja confirmado normalmente.
+**Rollback:** reverter o deploy. A migration 1099 pode ficar aplicada, sem dado a
+reverter; a versao anterior continua lendo qualquer arquivo ja confirmado normalmente. Para parar so
+a exclusao dos anexos de fichas eliminadas, desligar a variavel; o que ja saiu
+nao volta.
 
 Depois do deploy, validar com arquivo sintetico: solicitar URL, enviar,
 confirmar (observar o log de auditoria `mobile.midia.upload_confirmar`),

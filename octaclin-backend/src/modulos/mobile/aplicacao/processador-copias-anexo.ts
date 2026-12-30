@@ -1,10 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { DataSource, IsNull, LessThan } from 'typeorm';
+import { DataSource, In, IsNull, LessThan } from 'typeorm';
 import { ServicoArmazenamentoObjetos } from '../../../infraestrutura/armazenamento/servico-armazenamento-objetos';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
-import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
+import { descreverErroSemConteudo, executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { ArquivoMidiaOrm } from '../infraestrutura/arquivo-midia.orm';
 
 /** Uma linha por tentativa de confirmar anexo, gravada antes da cópia para `confirmados/` (R4-742-02). */
@@ -16,8 +16,23 @@ const ESPERA_NOVA_TENTATIVA_MS = 60 * 60_000;
  * R4-742-07: uma escrita que o cliente deu por perdida ainda pode ser concluída pelo storage depois de uma remoção
  * bem-sucedida. A tentativa não publicada é conferida de novo até esta idade, muito acima do tempo de uma cópia.
  */
-const HORIZONTE_ESCRITA_TARDIA_MS = 24 * 60 * 60_000;
+export const HORIZONTE_ESCRITA_TARDIA_MS = 24 * 60 * 60_000;
+/** Depois do horizonte, a tentativa ainda espera a próxima repetição, a rodada e a vez dela no lote (R4-781-09). */
+export const ATRASO_COPIA_MS = HORIZONTE_ESCRITA_TARDIA_MS + 2 * ESPERA_NOVA_TENTATIVA_MS;
 const LIMITE_POR_RODADA = 20;
+
+/**
+ * R4-781-05: cópia que a rotina da ficha eliminada achou no storage. Tem tipo próprio porque a versão anterior do
+ * `ProcessadorCopiasAnexo` consome `EVENTO_CONFERIR_COPIA` sem conhecer a variável: a este ela não toca.
+ */
+export const EVENTO_COPIA_FICHA_ELIMINADA = 'midia.copia.ficha_eliminada';
+export const TIPOS_COPIA_ANEXO = [EVENTO_CONFERIR_COPIA, EVENTO_COPIA_FICHA_ELIMINADA];
+
+/**
+ * R4-781-05: desligada por padrão. Só `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA=true` liga, depois de conferir no provedor a regra
+ * que elimina as versões ocultas: sem ela, o arquivo apagado continua recuperável. Vale também para as cópias que ela enfileirou.
+ */
+export const exclusaoAnexosHabilitada = (): boolean => process.env.OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA === 'true';
 
 /**
  * R4-742-02: remove a cópia de uma tentativa que não foi publicada quando a própria requisição não conseguiu
@@ -37,9 +52,15 @@ export class ProcessadorCopiasAnexo {
     private readonly armazenamento: ServicoArmazenamentoObjetos
   ) {}
 
+  /** R4-781-03: clínica suspensa também entra. A cópia não publicada é resto de uma requisição, e ninguém mais a encontra. */
   @Cron('0 */5 * * * *')
   async conferirPendentes(): Promise<void> {
-    await executarPorTenantAtivo(this.fonteDados, this.logger, 'Copias de anexos', (tenantId) => this.processarTenant(tenantId), { timeoutMs: 60_000 });
+    try {
+      await executarPorTenantAtivo(this.fonteDados, this.logger, 'Copias de anexos', (tenantId) => this.processarTenant(tenantId),
+        { timeoutMs: 60_000, incluirInativos: true, logSemIdentificacao: true });
+    } catch (erro) {
+      this.logger.error(`Copias de anexos: rodada interrompida (${descreverErroSemConteudo(erro)}).`);
+    }
   }
 
   async processarTenant(tenantId: string, agora = new Date()): Promise<void> {
@@ -47,7 +68,7 @@ export class ProcessadorCopiasAnexo {
     const ultimaConferencia = LessThan(new Date(agora.getTime() - ESPERA_NOVA_TENTATIVA_MS));
     const reivindicados = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(OutboxEventoOrm);
-      const filtro = { tenantId, tipo: EVENTO_CONFERIR_COPIA };
+      const filtro = { tenantId, tipo: exclusaoAnexosHabilitada() ? In(TIPOS_COPIA_ANEXO) : EVENTO_CONFERIR_COPIA };
       const eventos = await repositorio.find({
         where: [
           { ...filtro, status: 'pendente', criadoEm: LessThan(parada) },

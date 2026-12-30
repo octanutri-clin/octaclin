@@ -20,11 +20,11 @@ interface Props {
  /** M12-2: entrada para a comparação de cenários; ausente, o botão não aparece. */
  aoAdicionarCenario?:(operacao:OperacaoCenario,literal:string,destino?:string)=>ResultadoAdicionarCenario;
  cenariosCheios?:boolean;
- /** M12-3: alternativas com menos de quatro alterações, que podem receber esta alteração. */
- alternativasReceptoras?:{chave:string;rotulo:string;resumo:string}[];
+ /** M12-3: cenários com menos de quatro alterações, que podem receber esta alteração. */
+ cenariosReceptores?:{chave:string;rotulo:string;resumo:string}[];
 }
 function numero(v:string){return /^\d+(?:[.,]\d{1,3})?$/.test(v.trim())?Number(v.trim().replace(',','.')):NaN;}
-export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios,alternativasReceptoras}:Props){
+export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios,cenariosReceptores}:Props){
  const id=useId();
  const [aberto,setAberto]=useState(false),[tipo,setTipo]=useState<'definir_porcao_manual'|'substituir_catalogo'>('definir_porcao_manual');
  const [gramas,setGramas]=useState(String(pedido.operacao.porcaoGramas).replace('.',',')),[quantidade,setQuantidade]=useState(String(pedido.operacao.quantidade).replace('.',',')),[unidade,setUnidade]=useState(pedido.operacao.unidade);
@@ -55,7 +55,7 @@ export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,
    ?`${refeicaoNome}: ${descricao} → ${alimento!.nome}${alimento!.preparacao?` · ${alimento!.preparacao}`:''} ${f(p.operacao.porcaoGramas)} g`
    :`${refeicaoNome}: ${descricao} ${f(pedido.operacao.porcaoGramas)} g → ${f(p.operacao.porcaoGramas)} g`;
   const r=aoAdicionarCenario(p.operacao,literal,destino);
-  if(r.ok)setCenarioAdicionado(destino?`Alteração adicionada à ${r.rotulo}. Recalcule no painel “Comparar cenários” do editor.`:`Cenário adicionado: ${r.rotulo}. Compare no painel “Comparar cenários” do editor.`);else setErro(r.motivo);
+  if(r.ok)setCenarioAdicionado(destino?`Alteração adicionada ao ${r.rotulo}. Recalcule no painel “Comparar cenários” do editor.`:`${r.rotulo} adicionado. Compare no painel “Comparar cenários” do editor.`);else setErro(r.motivo);
  }
  async function calcular(){
   if(!podeRef.current||bloqueio||!conferirBase())return;
@@ -105,10 +105,10 @@ export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,
      <div className="flex flex-wrap gap-2">
       <Botao type="button" onClick={()=>void calcular()} disabled={Boolean(ocupado)||Boolean(bloqueio)}>{ocupado==='previa'?'Calculando prévia…':'Calcular prévia'}</Botao>
       {aoAdicionarCenario?<Botao type="button" variante="secundario" onClick={()=>adicionarCenario()} disabled={Boolean(ocupado)||Boolean(bloqueio)||cenariosCheios} aria-describedby={cenariosCheios?`${id}-limite`:undefined}>Adicionar como cenário</Botao>:null}
-      {aoAdicionarCenario?alternativasReceptoras?.map(a=><Botao key={a.chave} type="button" variante="secundario" onClick={()=>adicionarCenario(a.chave)} disabled={Boolean(ocupado)||Boolean(bloqueio)}>Adicionar à {a.rotulo}</Botao>):null}
+      {aoAdicionarCenario?cenariosReceptores?.map(a=><Botao key={a.chave} type="button" variante="secundario" onClick={()=>adicionarCenario(a.chave)} disabled={Boolean(ocupado)||Boolean(bloqueio)}>Adicionar ao {a.rotulo}</Botao>):null}
      </div>
-     {aoAdicionarCenario&&alternativasReceptoras?.length?<ul className="grid gap-1 text-xs text-texto-suave" aria-label="Conteúdo das alternativas">{alternativasReceptoras.map(a=><li key={a.chave}>{a.rotulo}: {a.resumo}</li>)}</ul>:null}
-     {aoAdicionarCenario&&cenariosCheios?<p id={`${id}-limite`} className="text-xs text-texto-suave">{alternativasReceptoras?.length?'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a uma alternativa existente.':'Limite de três cenários atingido. Remova um cenário no painel “Comparar cenários” para adicionar outro.'}</p>:null}
+     {aoAdicionarCenario&&cenariosReceptores?.length?<ul className="grid gap-1 text-xs text-texto-suave" aria-label="Conteúdo dos cenários">{cenariosReceptores.map(a=><li key={a.chave}>{a.rotulo}: {a.resumo}</li>)}</ul>:null}
+     {aoAdicionarCenario&&cenariosCheios?<p id={`${id}-limite`} className="text-xs text-texto-suave">{cenariosReceptores?.length?'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a um cenário existente.':'Limite de três cenários atingido. Remova um cenário no painel “Comparar cenários” para adicionar outro.'}</p>:null}
     </fieldset>
     {erro?<p role="alert" className="text-sm">{erro}</p>:null}
     {cenarioAdicionado?<p role="status" className="text-sm">{cenarioAdicionado}</p>:null}

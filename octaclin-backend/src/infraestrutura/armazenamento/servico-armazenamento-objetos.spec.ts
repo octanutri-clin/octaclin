@@ -382,4 +382,27 @@ describe('ServicoArmazenamentoObjetos - operacoes reais contra S3 (fake em memor
       await expect(new ServicoArmazenamentoObjetos().excluirTodasAsVersoes('bucket-teste', 'confirmados/x/1')).rejects.toThrow('nao pode ser confirmada');
     });
   });
+
+  describe('listarObjetos (R4-781-07)', () => {
+    const LastModified = new Date('2026-01-01T00:00:00.000Z');
+
+    it('junta todas as páginas do prefixo', async () => {
+      const send = jest.fn(async (comando: { input: Record<string, unknown> }) => comando.input.ContinuationToken
+        ? { Contents: [{ Key: 'p/2', LastModified }] }
+        : { Contents: [{ Key: 'p/1', LastModified }], IsTruncated: true, NextContinuationToken: 'x' });
+      enviar.mockImplementation(send as never);
+      await expect(new ServicoArmazenamentoObjetos().listarObjetos('bucket-teste', 'p/')).resolves.toEqual([{ chave: 'p/1', modificadoEm: LastModified }, { chave: 'p/2', modificadoEm: LastModified }]);
+      expect(send.mock.calls.map(([comando]) => comando.input)).toEqual([
+        { Bucket: 'bucket-teste', Prefix: 'p/', ContinuationToken: undefined }, { Bucket: 'bucket-teste', Prefix: 'p/', ContinuationToken: 'x' }]);
+    });
+
+    it.each([
+      ['página cortada sem continuação', { Contents: [], IsTruncated: true }],
+      ['páginas demais', { Contents: [], IsTruncated: true, NextContinuationToken: 'x' }],
+      ['objeto sem data', { Contents: [{ Key: 'p/1' }] }]
+    ])('%s é erro, nunca lista completa', async (_caso, resposta) => {
+      enviar.mockImplementation((async () => resposta) as never);
+      await expect(new ServicoArmazenamentoObjetos().listarObjetos('bucket-teste', 'p/')).rejects.toThrow('incompleta');
+    });
+  });
 });

@@ -17,6 +17,7 @@ import { EvolucaoFotograficaOrm } from '../pacientes/infraestrutura/evolucao-fot
 import { ModuloTenancy } from '../tenancy/modulo-tenancy';
 import { OutboxEventoOrm } from '../../infraestrutura/outbox/outbox-evento.orm';
 import { deveExecutarProcessadores } from '../../infraestrutura/processamento/papel-processo';
+import { ProcessadorAnexosFichaEliminada } from './aplicacao/processador-anexos-ficha-eliminada';
 import { ProcessadorCopiasAnexo } from './aplicacao/processador-copias-anexo';
 import { ServicoMobile } from './aplicacao/servico-mobile';
 import { ControladorMobile } from './apresentacao/controlador-mobile';
@@ -25,7 +26,7 @@ import { ArquivoMidiaOrm } from './infraestrutura/arquivo-midia.orm';
 import { LogDiarioRapidoOrm } from './infraestrutura/log-diario-rapido.orm';
 import { SincronizacaoMobileOrm } from './infraestrutura/sincronizacao-mobile.orm';
 
-const processadores = deveExecutarProcessadores() ? [ProcessadorCopiasAnexo] : [];
+const processadores = deveExecutarProcessadores() ? [ProcessadorCopiasAnexo, ProcessadorAnexosFichaEliminada] : [];
 
 @Module({
   imports: [

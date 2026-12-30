@@ -27,7 +27,11 @@ overrides:
   # (<=1.4.2) corrigidos em 1.4.3, publicada em 2026-11-04 (fora da janela de maturacao
   # de 24h). Chega transitivo por @expo/cli > @expo/code-signing-certificates.
   # GHSA-w73w-hhm4-q25p (2026-12-01): node-forge corrigido em 1.4.4.
-  node-forge@<1.4.4: 1.4.4
+  # GHSA-4f24-j528-49r3 e GHSA-8vcw-c7rf-mfwq (baixas, 2026-12-28): corrigidos em 1.5.0.
+  node-forge@<1.5.0: 1.5.0
+  # GHSA-xmcr-vgrj-vxj8 (moderate, 2026-12-30): ReDoS no ua-parser-js 1.x, corrigido em 1.0.42,
+  # publicada em 2026-12-03 com provenance. Chega por react-native-web > fbjs.
+  'ua-parser-js@>=1.0.0 <1.0.42': 1.0.42
   # glob 14.0.6 corrige GHSA-qxr8-q827-836c (vulneravel de 13.0.5 a 14.0.5);
   # 14.0.2 ja corrigia cancelamento e usa minimatch 11 corrigido.
   glob@>=13.0.0 <14.0.6: 14.0.6
@@ -36,13 +40,15 @@ overrides:
   '@expo/config@57.0.9>deepmerge': '-'
   # GHSA-g3hv-75wg-m249: a versao do Expo fingerprint declara minimatch 10,
   # mas o caminho precisa da correcao publicada em 11.0.1 ou superior.
-  '@expo/fingerprint@0.20.13>minimatch': 11.0.10
+  '@expo/fingerprint@0.20.13>minimatch': 11.0.25
   # Seguranca (2026-12-01): minimatch 11 (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
   # GHSA-hqmv-qgp3-jx75) corrigido em 11.0.8; ws (GHSA-37g9-w4hg-h9qr) em 8.23.0 e
   # 7.5.14; terser (GHSA-6jpm-p5cq-9q44) em 5.51.3. Todos no toolchain Expo/Metro.
   # GHSA-3924-r96c-gp9w (2026-12-05): minimatch 11.0.6 a 11.0.9 (chave __proto__ no cache
   # compartilhado de matchers), corrigido em 11.0.10.
-  minimatch@>=11.0.0 <11.0.10: 11.0.10
+  # GHSA-p9q2-3w37-w9wr (moderate, 2026-12-30): custo de CPU ao compilar padroes, corrigido em
+  # 11.0.25, publicada em 2026-12-25 com provenance.
+  minimatch@>=11.0.0 <11.0.25: 11.0.25
   ws@>=8.0.0 <8.23.0: 8.23.0
   ws@>=7.0.0 <7.5.14: 7.5.14
   terser@>=5.0.0 <5.51.3: 5.51.3
@@ -98,9 +104,6 @@ minimumReleaseAge: 1440
 minimumReleaseAgeStrict: true
 
 trustPolicy: no-downgrade
-# Excecoes datadas e com owner no ledger de supply chain.
-trustPolicyExclude:
-  - ua-parser-js@1.0.41
 
 blockExoticSubdeps: true
 

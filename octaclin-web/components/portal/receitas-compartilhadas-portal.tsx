@@ -5,6 +5,7 @@ import { BookOpenCheck, Bell, ChevronDown, ChevronUp } from 'lucide-react';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { Botao } from '@/components/ui/botao';
 import { Aviso } from '@/components/ui/feedback';
+import { ehSessaoEncerrada, EntrarNovamente } from '@/components/portal/entrar-novamente';
 import { usePortalPaciente } from '@/components/portal/portal-contexto';
 import {
   atualizarConsentimentoReceitasPortal,
@@ -51,8 +52,14 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
   const [carregando, setCarregando] = useState(true);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [sessaoEncerrada, setSessaoEncerrada] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const geracaoContexto = useRef(0);
+
+  const registrarFalha = useCallback((falha: unknown, padrao: string) => {
+    setErro(falha instanceof Error ? falha.message : padrao);
+    setSessaoEncerrada(ehSessaoEncerrada(falha));
+  }, []);
 
   const carregar = useCallback(async () => {
     const geracao = ++geracaoContexto.current;
@@ -64,9 +71,9 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
       setReceitas(lista);
       setConsentimento(preferencias);
     } catch (falha) {
-      if (geracao === geracaoContexto.current) setErro(falha instanceof Error ? falha.message : 'Não foi possível carregar as receitas.');
+      if (geracao === geracaoContexto.current) registrarFalha(falha, 'Não foi possível carregar as receitas.');
     } finally { if (geracao === geracaoContexto.current) setCarregando(false); }
-  }, []);
+  }, [registrarFalha]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void carregar(), 0);
@@ -83,7 +90,7 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
       if (geracao !== geracaoContexto.current) return;
       setSelecionada(id); setDetalhe(resultado);
       setReceitas((atuais) => atuais.map((item) => item.id === id ? { ...item, visualizadoEm: new Date().toISOString() } : item));
-    } catch (falha) { if (geracao === geracaoContexto.current) setErro(falha instanceof Error ? falha.message : 'Não foi possível abrir esta receita.'); }
+    } catch (falha) { if (geracao === geracaoContexto.current) registrarFalha(falha, 'Não foi possível abrir esta receita.'); }
     finally { if (geracao === geracaoContexto.current) setOcupado(false); }
   }
 
@@ -119,7 +126,7 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
   async function alterar(canal: keyof ConsentimentoReceitaApi, ativo: boolean) {
     setOcupado(true); setErro(null); setAviso(null);
     try { await salvarConsentimento(canal, ativo); }
-    catch (falha) { setErro(falha instanceof Error ? falha.message : 'Não foi possível atualizar sua preferência.'); }
+    catch (falha) { registrarFalha(falha, 'Não foi possível atualizar sua preferência.'); }
     finally { setOcupado(false); }
   }
 
@@ -131,6 +138,7 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
         <CartaoConteudo className="grid gap-4">
           <p className="text-sm text-texto-suave">Receitas enviadas pela sua equipe ficam disponíveis apenas nesta área autenticada.</p>
           {erro ? <Aviso variante="erro" mensagem={erro} /> : null}
+          {erro && sessaoEncerrada ? <EntrarNovamente /> : null}
           {aviso ? <Aviso variante="sucesso" mensagem={aviso} /> : null}
           {carregando || carregandoPortal ? <p role="status">Carregando receitas...</p> : receitas.length ? receitas.map((receita) => (
             <article key={receita.id} className="rounded-md border border-linha p-3">

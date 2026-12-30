@@ -11,9 +11,9 @@ export const DIAS_RETENCAO_OUTBOX_PROCESSADO = 30;
 export const DIAS_RETENCAO_OUTBOX_FALHO = 90;
 /**
  * O que falhou e não sai por prazo, porque o evento é a única cópia do que falta resolver: o registro de auditoria e a
- * chave da cópia de anexo que ainda está no armazenamento (R4-754-01; `EVENTO_CONFERIR_COPIA`, da #742).
+ * chave da cópia de anexo que ainda está no armazenamento (R4-754-01; `TIPOS_COPIA_ANEXO`).
  */
-export const TIPOS_FALHOS_SEM_PRAZO = [TIPO_OUTBOX_AUDITORIA, 'midia.copia.conferir'];
+export const TIPOS_FALHOS_SEM_PRAZO = [TIPO_OUTBOX_AUDITORIA, 'midia.copia.conferir', 'midia.copia.ficha_eliminada'];
 const DIA_MS = 24 * 60 * 60 * 1000;
 const LOTE = 1000;
 const TENANTS_POR_PAGINA = 100;

@@ -113,4 +113,4 @@ as outras rotas da ficha já devolvem.
 - Recibos do piloto em nome de profissional seguem o prazo próprio de 90 dias.
 - Tabelas com `paciente_id` criadas só por migration não são vistas pelo gate da matriz (D15). `anotacoes_voz`,
   `eventos_timeline` e `metricas_temporais` não têm código que as use e seguem sem decisão.
-- Fora desta PR: fila de eventos (D9) e arquivos no storage (D10).
+- Fora desta PR: fila de eventos (D9) e arquivos no storage (D10, `food06-cv-04-fatia5-anexos.md`).

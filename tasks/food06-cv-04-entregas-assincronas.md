@@ -104,7 +104,8 @@ Uma PR por fatia, nesta ordem. Cada uma com TDD (teste negativo primeiro), gates
    (fila ou estado de remoção). Precisa de ensaio em banco descartável.
 4. **Envio durável**: Google e notificações gravados na transação da consulta; a eliminação cancela o pendente. Encerra
    a janela residual da CV-02a. Provável migration.
-5. **Storage e consultas futuras**: purga e cancelamento, depois da decisão da CV-03.
+5. **Storage e consultas futuras**: purga e cancelamento, depois da decisão da CV-03. A purga está em
+   `food06-cv-04-fatia5-anexos.md`; o cancelamento ainda não começou.
 
 As fatias 3 a 5 dependem de decisões da CV-03 e do proprietário. As fatias 1 e 2 não dependem.
 
