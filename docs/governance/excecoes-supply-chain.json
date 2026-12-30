@@ -46,27 +46,6 @@
       "approvedBy": "Proprietario do repositorio em 2026-12-01 (renovacao por 90 dias com nova analise; original: PR 49 da governanca de seguranca)",
       "source": "docs/governance/REVISAO_EXCECOES_SUPPLY_CHAIN_2026-12-01.md",
       "condicaoDeRemocao": "Remover quando eslint-config-next resolver o resolver TypeScript na linha 4.x."
-    },
-    {
-      "id": "SC-2026-004",
-      "tipo": "trustPolicy",
-      "componente": "octaclin-mobile",
-      "package": "ua-parser-js",
-      "version": "1.0.41",
-      "motivo": "Versao publicada em 2025-08-19 sem atestado; ua-parser-js@2.0.10 (2026-05-21) ja publica provenance. A linha 1.x e fixada por fbjs dentro de react-native-web.",
-      "severidade": "media",
-      "reachability": "na main de 2026-12-01 vem de fbjs@3.0.5 (cadeia react-native-web) no aplicativo mobile, que permanece NO-GO para distribuicao. Nao executa lifecycle script.",
-      "controlesCompensatorios": [
-        "strictDepBuilds: true nega lifecycle script do pacote",
-        "mobile permanece bloqueado para distribuicao",
-        "lockfile congelado em CI impede troca silenciosa de versao"
-      ],
-      "owner": "octanutri-clin/octaclin (proprietario do repositorio)",
-      "createdAt": "2026-12-01",
-      "expiresAt": "2027-03-01",
-      "approvedBy": "Proprietario do repositorio em 2026-12-01 (renovacao por 90 dias com nova analise; original: PR 49 da governanca de seguranca)",
-      "source": "docs/governance/REVISAO_EXCECOES_SUPPLY_CHAIN_2026-12-01.md",
-      "condicaoDeRemocao": "Remover quando react-native-web/fbjs resolver ua-parser-js na linha 2.x."
     }
   ]
 }
