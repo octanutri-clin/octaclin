@@ -34,7 +34,10 @@ assert.match(fila, /resposta\.status === 401[\s\S]*purgarDadosPrivadosPwa/, 'ses
 assert.match(auth, /finally[\s\S]*purgarDadosPrivadosPwa/, 'logout deve purgar dados privados mesmo quando a rede falhar');
 
 assert.match(portalApi, /idLocal = criarIdOperacaoPwa\('checkin'\)/, 'check-in offline deve ter chave idempotente');
-assert.match(portalBackend, /lock: \{ mode: 'pessimistic_write' \}/, 'check-in deve serializar repeticoes concorrentes');
+// A trava fica em travarFichaDoUsuario; o check-in precisa pedir a de escrita antes de conferir a chave idempotente.
+const checkinRapido = portalBackend.match(/async registrarCheckinRapido\([\s\S]*?\n  \}\n/)?.[0] ?? '';
+assert.match(checkinRapido, /travarFichaDoUsuario\(gerenciador, tenantId, usuarioId, 'pessimistic_write'\)[\s\S]*SincronizacaoMobileOrm/, 'check-in deve serializar repeticoes concorrentes');
+assert.match(portalBackend, /private async travarFichaDoUsuario\([\s\S]*?lock: \{ mode: modo \}/, 'a trava da ficha deve usar o modo pedido');
 assert.match(portalBackend, /SincronizacaoMobileOrm/, 'check-in deve registrar idempotencia persistente');
 assert.match(portalBackend, /pacienteIdEsperado !== paciente\.id/, 'fila autenticada deve permanecer vinculada ao paciente original');
 assert.match(formularioApi, /Reconecte-se antes de enviar um formulario com anexos/, 'anexo nao pode entrar na fila offline');

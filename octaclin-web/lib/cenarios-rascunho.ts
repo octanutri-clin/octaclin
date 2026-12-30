@@ -63,9 +63,9 @@ function corpoOperacao(o:OperacaoCenario){
 function alvoOperacao(o:OperacaoCenario){return o.tipo==='inserir_receita'?JSON.stringify(['receita',o.refeicaoChave,o.receitaId,o.receitaVersaoEsperada,o.porcoesDesejadas]):JSON.stringify(['item',o.refeicaoChave,o.itemChave]);}
 /** M12-3: motivo para recusar adicionar `nova` a uma alternativa que já tem `operacoes`; null se pode. */
 export function motivoRecusaOperacaoCenario(operacoes:OperacaoCenario[],nova:OperacaoCenario):string|null{
- if(operacoes.length>=LIMITE_OPERACOES_CENARIO)return 'Esta alternativa já tem quatro alterações. Monte outra alternativa ou remova esta.';
+ if(operacoes.length>=LIMITE_OPERACOES_CENARIO)return 'Este cenário já tem quatro alterações. Remova uma delas no painel “Comparar cenários” ou monte outro cenário.';
  const alvo=alvoOperacao(nova);
- if(operacoes.some(o=>alvoOperacao(o)===alvo))return nova.tipo==='inserir_receita'?'Esta alternativa já insere a mesma receita nesta refeição.':'Esta alternativa já altera o mesmo alimento. Monte outra alternativa para comparar.';
+ if(operacoes.some(o=>alvoOperacao(o)===alvo))return nova.tipo==='inserir_receita'?'Este cenário já insere a mesma receita nesta refeição.':'Este cenário já altera o mesmo alimento. Monte outro cenário para comparar.';
  return null;
 }
 /**
