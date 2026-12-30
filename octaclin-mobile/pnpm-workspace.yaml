@@ -29,6 +29,9 @@ overrides:
   # GHSA-w73w-hhm4-q25p (2026-12-01): node-forge corrigido em 1.4.4.
   # GHSA-4f24-j528-49r3 e GHSA-8vcw-c7rf-mfwq (baixas, 2026-12-28): corrigidos em 1.5.0.
   node-forge@<1.5.0: 1.5.0
+  # GHSA-xmcr-vgrj-vxj8 (moderate, 2026-12-30): ReDoS no ua-parser-js 1.x, corrigido em 1.0.42,
+  # publicada em 2026-12-03 com provenance. Chega por react-native-web > fbjs.
+  'ua-parser-js@>=1.0.0 <1.0.42': 1.0.42
   # glob 14.0.6 corrige GHSA-qxr8-q827-836c (vulneravel de 13.0.5 a 14.0.5);
   # 14.0.2 ja corrigia cancelamento e usa minimatch 11 corrigido.
   glob@>=13.0.0 <14.0.6: 14.0.6
@@ -99,9 +102,6 @@ minimumReleaseAge: 1440
 minimumReleaseAgeStrict: true
 
 trustPolicy: no-downgrade
-# Excecoes datadas e com owner no ledger de supply chain.
-trustPolicyExclude:
-  - ua-parser-js@1.0.41
 
 blockExoticSubdeps: true
 
