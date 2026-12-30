@@ -6,7 +6,7 @@ import { avaliarAuditoria } from './audit-seguranca-lib.mjs';
 
 const totaisZerados = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
 
-test('lockfile Expo resolve releases upstream corrigidos para node-forge, glob, minimatch, cross-spawn, ws e terser', () => {
+test('lockfile Expo resolve releases upstream corrigidos para node-forge, glob, minimatch, cross-spawn, ws, terser e ua-parser-js', () => {
   const lock = readFileSync(new URL('../pnpm-lock.yaml', import.meta.url), 'utf8');
   // GHSA-4f24-j528-49r3 e GHSA-8vcw-c7rf-mfwq: node-forge vulneravel antes de 1.5.0.
   assert.ok(/^  node-forge@1\.(?:[5-9]|[1-9][0-9]+)\.\d+:/m.test(lock), 'node-forge upstream corrigido (>=1.5.0) deve estar no lockfile');
@@ -21,6 +21,8 @@ test('lockfile Expo resolve releases upstream corrigidos para node-forge, glob, 
   assert.ok(/^  terser@5\.(?:51\.(?:[3-9]|[1-9][0-9]+)|5[2-9]\.\d+|[6-9][0-9]\.\d+):/m.test(lock), 'terser corrigido (>=5.51.3) deve estar no lockfile');
   // GHSA-ghv9-86vm-4v8m: cross-spawn vulneravel de 7.0.0 a 7.0.x, corrigido em 7.1.0.
   assert.ok(/^  cross-spawn@7\.(?:[1-9]|[1-9][0-9]+)\.\d+:/m.test(lock), 'cross-spawn upstream corrigido (>=7.1.0) deve estar no lockfile');
+  // GHSA-xmcr-vgrj-vxj8: ua-parser-js 1.x vulneravel ate 1.0.41, corrigido em 1.0.42.
+  assert.ok(/^  ua-parser-js@1\.0\.(?:4[2-9]|[5-9][0-9]):/m.test(lock), 'ua-parser-js corrigido (>=1.0.42) deve estar no lockfile');
   assert.ok(
     !/node-forge@1\.[0-4]\.|glob@13\.0\.(?:[5-9]|[1-9][0-9]+)\b|glob@14\.0\.[0-5]\b|cross-spawn@7\.0\.|minimatch@10\.2\.6|minimatch@11\.0\.[0-9]\b|ws@8\.(?:[0-9]|1[0-9]|2[0-2])\.\d+\b|ws@7\.(?:[0-4]\.\d+|5\.(?:[0-9]|1[0-3]))\b|terser@5\.(?:[0-9]|[1-4][0-9]|50)\.\d+\b|terser@5\.51\.[0-2]\b|deepmerge@4\.3\.1/.test(lock),
     'lockfile nao deve incluir releases vulneraveis nem deepmerge removido do consumidor Expo',
