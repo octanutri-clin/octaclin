@@ -14,8 +14,8 @@ const migrations = (criarOpcoesTypeOrm().migrations as Array<new () => { name: s
 
 describe('atualização de produção: alvo', () => {
   const sha = 'a'.repeat(40);
-  const senha = 'sintetica';
-  const url = `postgresql://dona:${senha}@ep-certo-123.us-east-1.aws.neon.tech/banco?sslmode=require`;
+  const url = Object.assign(new URL('postgresql://ep-certo-123.us-east-1.aws.neon.tech/banco?sslmode=require'),
+    { username: 'dona', password: 'sintetica' }).href;
   const repo = (head = sha, sujo = '') => (args: string[]) => (args[0] === 'rev-parse' ? head : sujo);
 
   it('aceita o commit aprovado, limpo, e o endpoint esperado', () => {
