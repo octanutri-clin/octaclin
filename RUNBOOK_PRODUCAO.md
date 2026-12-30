@@ -392,7 +392,8 @@ migration, e quem poderia gravar o rotulo antigo depois dela. Se algo sair difer
        git fetch origin main; Exigir 'git fetch'
        git worktree add --detach $pasta $commit; Exigir 'git worktree'
      }
-     Push-Location $pasta
+     Push-Location
+     Set-Location $pasta
      try {
        pnpm --dir octaclin-backend install --frozen-lockfile; Exigir 'instalar dependencias'
        $env:DATABASE_URL = Read-Host 'URL da role owner' -MaskInput

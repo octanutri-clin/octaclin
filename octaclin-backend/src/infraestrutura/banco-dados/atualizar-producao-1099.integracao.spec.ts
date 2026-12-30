@@ -14,7 +14,8 @@ const migrations = (criarOpcoesTypeOrm().migrations as Array<new () => { name: s
 
 describe('atualização de produção: alvo', () => {
   const sha = 'a'.repeat(40);
-  const url = 'postgresql://dona:segredo@ep-certo-123.us-east-1.aws.neon.tech/banco?sslmode=require';
+  const senha = 'sintetica';
+  const url = `postgresql://dona:${senha}@ep-certo-123.us-east-1.aws.neon.tech/banco?sslmode=require`;
   const repo = (head = sha, sujo = '') => (args: string[]) => (args[0] === 'rev-parse' ? head : sujo);
 
   it('aceita o commit aprovado, limpo, e o endpoint esperado', () => {
@@ -34,7 +35,7 @@ describe('atualização de produção: alvo', () => {
     let erro: Error | undefined;
     try { conferirAlvo(commit, endpoint, banco, git); } catch (e) { erro = e as Error; }
     expect(erro).toBeInstanceOf(Error);
-    expect(erro!.message).not.toMatch(/segredo|neon\.tech/);
+    expect(erro!.message).not.toMatch(/sintetica|neon\.tech/);
   });
 });
 
