@@ -11,6 +11,9 @@ Desde 2026-12-30 o override seleciona `ua-parser-js@1.0.42` (`GHSA-xmcr-vgrj-vxj
 media). A versao tem provenance, entao a excecao `SC-2026-004` da `1.0.41` foi removida do ledger
 e do `trustPolicyExclude`.
 
+Desde 2026-12-30 os overrides de `minimatch` selecionam a `11.0.25` (`GHSA-p9q2-3w37-w9wr`,
+severidade media), usada so no toolchain do Expo.
+
 ## Remediacoes upstream da auditoria Mobile (2026-11-04)
 
 O CI da PR #446 encontrou 12 advisories de `node-forge`, um de `glob` e um de
