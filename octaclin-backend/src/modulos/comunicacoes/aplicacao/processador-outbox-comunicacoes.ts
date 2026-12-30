@@ -5,7 +5,8 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
 import { executarPorItem, executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { redisConfigurado } from './configuracao-redis';
-import { ProcessadorNotificacoes } from './processador-notificacoes';
+import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
+import { ERRO_ENTREGA_INCERTA, ProcessadorNotificacoes } from './processador-notificacoes';
 import { ServicoComunicacoes } from './servico-comunicacoes';
 
 /**
@@ -37,6 +38,18 @@ const SQL_ENCERRAR_AVISOS_PASSADOS = `update mensagens_notificacao set status = 
         where o.tenant_id = m.tenant_id and o.tipo = 'notificacao.enviar' and o.payload->>'mensagemId' = m.id::text
           and (o.status in ('pendente', 'processando') or o.processado_em > now() - interval '10 minutes'))
     limit 200 for update of m skip locked)`;
+
+/**
+ * R4-788-19: aviso reservado há mais de dez minutos, sem ninguém com a linha travada. O processo parou, ou o banco não aceitou o
+ * resultado; o provedor pode ter recebido. Vira falha com a marca da tentativa: a agenda avisa, e só um novo pedido reenvia.
+ */
+const SQL_ENCERRAR_RESERVAS_VENCIDAS = `update mensagens_notificacao set status = 'falhou', erro = $2
+  where tenant_id = $1 and id in (
+    select id from mensagens_notificacao
+    where tenant_id = $1 and status = 'processando' and aviso_consulta_id is not null
+      and tentativa_externa_em < now() - interval '10 minutes'
+    limit 200 for update skip locked)
+  returning id, paciente_id`;
 
 @Injectable()
 export class ProcessadorOutboxComunicacoes {
@@ -93,6 +106,10 @@ export class ProcessadorOutboxComunicacoes {
   async recuperarAvisosParados(): Promise<void> {
     await executarPorTenantAtivo(this.fonteDados, this.logger, 'Avisos da agenda parados', async (tenantId) => {
       const parados = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        const [incertas] = await gerenciador.query<[Array<{ id: string; paciente_id: string | null }>, number]>(SQL_ENCERRAR_RESERVAS_VENCIDAS, [tenantId, ERRO_ENTREGA_INCERTA]);
+        for (const { id, paciente_id: pacienteId } of incertas) {
+          await registrarNotificacao(gerenciador, tenantId, { tipo: 'falha_envio', recursoTipo: 'mensagem_notificacao', recursoId: id, pacienteId });
+        }
         await gerenciador.query(SQL_ENCERRAR_AVISOS_PASSADOS, [tenantId]);
         return gerenciador.query<Array<{ id: string }>>(SQL_AVISOS_PARADOS, [tenantId, this.ultimoAvisoParado.get(tenantId) ?? null]);
       });

@@ -2470,7 +2470,7 @@ describe('ServicoAgenda', () => {
             avisoConsulta: 'agendamento',
             versaoAviso: versaoAvisoConsulta(montado.consulta as never, 'agendamento'),
             revisaoTemplate: REVISAO_TEMPLATE_EMAIL
-          }, 'template-email', { preservarFalha: false, pacienteId: 'paciente-1' });
+          }, 'template-email', { preservarFalha: false, pacienteId: 'paciente-1', destino: 'sintetico@example.invalid' });
           expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
           expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalledTimes(1);
           const entrada = montado.comunicacoes.dispararAvisoAgenda.mock.calls[0][1] as unknown as { payload: Record<string, unknown> };
@@ -2686,7 +2686,7 @@ describe('ServicoAgenda', () => {
           const montado = cenario('ACTIVE', falhaAntiga());
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.conferirMensagemParaRepublicar)
-            .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false, pacienteId: 'paciente-1' });
+            .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false, pacienteId: 'paciente-1', destino: 'sintetico@example.invalid' });
           expect(ultimoEmailGravado(montado)).toEqual({ status: 'pendente', mensagemId: 'mensagem-antiga' });
         });
       });
@@ -2796,7 +2796,7 @@ describe('ServicoAgenda', () => {
             ));
             await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
             expect(montado.comunicacoes.conferirMensagemParaRepublicar)
-              .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: true, pacienteId: 'paciente-1' });
+              .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: true, pacienteId: 'paciente-1', destino: 'sintetico@example.invalid' });
             expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
             expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalledWith('tenant-1', 'mensagem-antiga');
             expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
@@ -2823,7 +2823,7 @@ describe('ServicoAgenda', () => {
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             const chamada = montado.comunicacoes.dispararAvisoAgenda.mock.calls[0] as unknown[];
             expect((chamada[1] as { chaveIdempotencia?: string }).chaveIdempotencia).toBe('mensagem-substituta:mensagem-antiga');
-            expect(chamada[2]).toEqual({ reenvioExplicito: true });
+            expect(chamada[2]).toEqual({ reenvioExplicito: true, conferirDestino: expect.any(Function) });
           });
 
           it('R4-691-39 (rodada 23): substituto do caminho automático não é reenvio explícito', async () => {
@@ -2837,14 +2837,14 @@ describe('ServicoAgenda', () => {
             const substituto = (montado.comunicacoes.dispararAvisoAgenda.mock.calls as unknown[][])
               .find((chamada) => (chamada[1] as { chaveIdempotencia?: string }).chaveIdempotencia === 'mensagem-substituta:mensagem-antiga');
             expect(substituto).toBeDefined();
-            expect(substituto?.[2]).toBeUndefined();
+            expect(substituto?.[2]).toEqual({ conferirDestino: expect.any(Function) });
           });
 
           it('R4-691-36: reprocessamento explícito confere sem preservar a falha', async () => {
             const montado = cenario('ACTIVE', falha('cancelada', 'cancelamentoEmail', 'cancelamentoWhatsapp'));
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             expect(montado.comunicacoes.conferirMensagemParaRepublicar)
-              .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false, pacienteId: 'paciente-1' });
+              .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false, pacienteId: 'paciente-1', destino: 'sintetico@example.invalid' });
           });
 
           it('R4-691-37: falha observada antes não rebaixa enviado gravado depois para o mesmo id', async () => {
@@ -2918,7 +2918,7 @@ describe('ServicoAgenda', () => {
               ));
               await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
               expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledWith(
-                'tenant-1', 'mensagem-t2', expect.anything(), expect.anything(), { preservarFalha: false, pacienteId: 'paciente-1' }
+                'tenant-1', 'mensagem-t2', expect.anything(), expect.anything(), { preservarFalha: false, pacienteId: 'paciente-1', destino: 'sintetico@example.invalid' }
               );
               expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalled();
             });
@@ -3029,9 +3029,9 @@ describe('ServicoAgenda', () => {
             .mockResolvedValueOnce({ decisao: 'substituir', mensagemId: 'mensagem-antiga' });
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(montado.comunicacoes.conferirMensagemParaRepublicar)
-            .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false, pacienteId: 'paciente-1' });
+            .toHaveBeenCalledWith('tenant-1', 'mensagem-antiga', expect.any(Object), 'template-email', { preservarFalha: false, pacienteId: 'paciente-1', destino: 'sintetico@example.invalid' });
           expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalledWith('tenant-1',
-            expect.objectContaining({ chaveIdempotencia: 'mensagem-substituta:mensagem-antiga' }), { reenvioExplicito: true });
+            expect.objectContaining({ chaveIdempotencia: 'mensagem-substituta:mensagem-antiga' }), { reenvioExplicito: true, conferirDestino: expect.any(Function) });
           expect(ultimoEmail(montado)).toEqual({ status: 'pendente', mensagemId: 'mensagem-email' });
         });
 
@@ -5020,7 +5020,7 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
     expect(montado.comunicacoes.conferirMensagemParaRepublicar).toHaveBeenCalledTimes(2);
     for (const chamada of montado.comunicacoes.conferirMensagemParaRepublicar.mock.calls) {
-      expect(chamada[4]).toEqual({ preservarFalha: true, pacienteId: 'paciente-1' });
+      expect(chamada[4]).toEqual({ preservarFalha: true, pacienteId: 'paciente-1', destino: expect.any(String) });
     }
     expect(montado.comunicacoes.retomarEventoNotificacao).not.toHaveBeenCalled();
   });

@@ -629,7 +629,12 @@ parado". O de agendamento que ficou parado ate a consulta comecar e encerrado
 como `consulta_passada`, sem sair. No primeiro deploy, as duas regras valem para
 os avisos que ja estavam parados. Se o provedor cair (5xx ou sem resposta), o
 aviso da agenda nao se repete sozinho, porque pode ter chegado: ele fica em
-`falhou`, na agenda e na central, e cada pedido da clinica faz uma tentativa.
+`falhou`, na agenda e na central, e cada pedido da clinica faz uma tentativa. O
+mesmo vale se a API ou o banco cair durante o envio: a mensagem fica em
+`processando` e, depois de 10 minutos, a rodada a encerra em `falhou` com
+"Entrega nao confirmada; pode ter chegado.". Nao a devolva a mao para `pendente`:
+o paciente pode receber duas vezes. Antes de voltar a API para uma versao
+anterior a esta, espere essas mensagens encerrarem, porque ela nao as encerra.
 
 A remocao apaga todas as versoes da chave e so vale quando a listagem volta
 vazia (R4-742-10): em bucket versionado, DELETE sem versao apenas esconde o

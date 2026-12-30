@@ -101,7 +101,7 @@ O provedor pode aceitar a mensagem e a resposta se perder. Repetir sozinho avisa
 
 - Para aviso da agenda, nenhuma repetição automática (nova tentativa do mesmo job, outbox direta ou recuperação) reenvia o que
   pode ter saído. A mensagem fica `falhou`, e só um pedido da clínica, na agenda ou na Central, tenta de novo.
-- O pedido da clínica vale para uma tentativa: a autorização é consumida antes de chamar o provedor.
+- O pedido da clínica vale para uma tentativa: a autorização é consumida, e gravada, antes de chamar o provedor.
 - `FalhaSemEnvio` marca o que prova que nada saiu: configuração ausente, falha ao obter o token do Gmail e recusa 4xx do Gmail
   ou da Meta (menos 408). Só nesses casos, e nas falhas antes do provedor, as novas tentativas do job continuam.
 - Erro de SMTP é tratado como resposta perdida, porque a biblioteca não separa os dois casos com segurança.
@@ -109,6 +109,27 @@ O provedor pode aceitar a mensagem e a resposta se perder. Repetir sozinho avisa
 
 **Consequência:** queda do provedor (5xx ou tempo esgotado) antes resolvia sozinha em até três tentativas. Agora o aviso da agenda
 aparece como não confirmado e espera a clínica.
+
+### O banco cai no meio do envio (R4-788-19)
+
+Se a marca da tentativa só entrasse no banco junto com o resultado, uma queda depois da chamada apagaria as duas, e a nova tentativa do
+job avisaria o paciente outra vez. O envio do aviso da agenda usa duas transações:
+
+1. **Reserva.** Confere tudo e grava a mensagem como `processando`, com a hora da tentativa e a autorização consumida.
+2. **Envio.** Trava a linha, confirma que a reserva ainda é a sua, confere tudo de novo (ficha, consulta, modelo, contato) e chama o
+   provedor. O resultado entra nesta transação.
+
+Se a segunda transação cair, o que se sabe vai para a linha em outra, só se ela ainda estiver com aquela reserva:
+
+| O que se sabe | A mensagem fica |
+| --- | --- |
+| o provedor nem foi chamado, ou recusou | como antes da reserva; o job tenta de novo |
+| o provedor aceitou | `enviado` |
+| o provedor foi chamado e não respondeu | `falhou`, como não confirmado, com aviso na central |
+
+Se nem isso puder ser gravado, ou se o servidor parar no meio, a linha continua `processando`, que nenhuma repetição automática pega.
+A rodada de 5 minutos a encerra como não confirmada quando a reserva passa de 10 minutos e ninguém está com a linha travada. Isso vale
+também para a queda entre a reserva e a chamada: o aviso não saiu, mas não há como provar, então a clínica decide.
 
 ## Situação do aviso na agenda (R4-788-17)
 
@@ -118,7 +139,8 @@ O resumo gravado na consulta só muda em uma conferência. Nas respostas da agen
 | Mensagem | A agenda mostra |
 | --- | --- |
 | enviada | enviado |
-| falhou | falha; se o provedor foi chamado, diz que pode ter chegado |
+| falhou | falha; se o provedor foi chamado, diz que pode ter chegado, mesmo que o resumo guarde uma falha anterior, como a da fila (R4-788-20) |
+| em envio | pendente; depois de 10 minutos sem resultado, diz que pode ter chegado |
 | suprimida porque a consulta, o contato ou o modelo mudou | falha, com reenvio |
 | suprimida, ou parada, com o horário já passado | não enviado: a consulta já tinha começado |
 | pendente há mais de 10 minutos, sem entrega criada nem publicada nesse tempo | `envio_parado`, com reenvio |
@@ -137,6 +159,16 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
 - no reenvio pela tela, o contato atual da ficha passa a valer para a consulta. Fica em `payload.whatsappContatoConfirmado`, fora da
   versão do aviso: trocar o contato original faria o e-mail já enviado sair de novo;
 - o aviso que já saiu continua valendo e não se repete.
+
+### O contato muda durante o reenvio (R4-788-21)
+
+- O contato é conferido na mesma transação que trava a ficha e grava o substituto. Se ele mudou desde a leitura, nada é gravado.
+- O aviso criado assim guarda, no conteúdo cifrado, que o destino é o contato da ficha (`destinoDaFicha`). Os seguintes da mesma consulta
+  também. Antes de chamar o provedor, o worker relê a ficha: contato trocado, removido ou canal recusado pelo paciente encerra o aviso
+  sem sair (`contato_alterado`), e o próximo reenvio usa o contato novo.
+- A associação de um contato espera quem estiver gravando mensagem na outra ficha e leva essa mensagem junto.
+- O destino digitado no agendamento, que ninguém associou a outra ficha, continua valendo como foi informado, mesmo diferente do da ficha.
+- O e-mail já enviado não entra nessa conferência.
 
 ## Não se aplica
 
@@ -165,13 +197,17 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
   avisa a clínica por outro meio: é preciso olhar a agenda.
 - A eliminação que termina entre a última leitura e o envio da resposta HTTP não tem como ser vista.
 - Se o servidor cair, o aviso sai cerca de 5 minutos depois, e não na rodada seguinte.
+- As outras mensagens (lembretes, acompanhamento, plano, avisos manuais) ainda chamam o provedor antes de gravar o resultado, como antes
+  desta fatia. O acompanhamento e o retorno já têm reserva própria.
+- Se o contato da ficha mudar durante a chamada ao provedor, o aviso sai para o contato lido imediatamente antes dela.
 - Perder o evento do Google em uma queda continua possível: é a fatia 4b.
 
 ## Voltar para a versão anterior
 
 Os avisos já gravados seguem pela outbox nas duas versões. A anterior não conhece `agenda.avisos.conferir`: um pedido aberto no
 momento da volta fica parado, sem aviso ao paciente, e pode contar no alerta de outbox atrasado. A versão nova o atende quando
-voltar, se a consulta ainda não tiver começado.
+voltar, se a consulta ainda não tiver começado. Ela também não encerra uma reserva vencida: espere não haver aviso da agenda em
+`processando` antes de voltar.
 
 ## Testes
 

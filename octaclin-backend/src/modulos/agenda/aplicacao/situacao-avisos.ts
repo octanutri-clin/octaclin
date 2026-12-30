@@ -19,6 +19,8 @@ interface SituacaoDaMensagem {
   tentou: boolean;
   /** Na fila há mais de 10 minutos, sem entrega criada nem publicada nesse tempo. */
   parado: boolean;
+  /** R4-788-19: em envio há mais de 10 minutos, sem resultado gravado. */
+  semResultado: boolean;
 }
 
 const SQL_SITUACAO = `with recentes as (
@@ -28,7 +30,8 @@ const SQL_SITUACAO = `with recentes as (
         or status in ('pendente', 'processando') and criado_em > now() - interval '10 minutes'))
   select m.id, m.status, m.erro, m.tentativa_externa_em is not null as tentou,
     m.status = 'pendente' and m.criado_em < now() - interval '10 minutes'
-      and m.id::text not in (select mensagem from recentes where mensagem is not null) as parado
+      and m.id::text not in (select mensagem from recentes where mensagem is not null) as parado,
+    m.status = 'processando' and m.tentativa_externa_em < now() - interval '10 minutes' as "semResultado"
   from mensagens_notificacao m where m.tenant_id = $1 and m.id = any($2::uuid[])`;
 
 const NAO_CONFIRMADO = 'O envio não foi confirmado e pode ter chegado. Confirme com o paciente antes de tentar de novo.';
@@ -60,7 +63,7 @@ export async function comSituacaoDosAvisos(
 
 function situacaoDoAviso(
   gravado: ResultadoNotificacaoAgenda,
-  { id, status, erro, tentou, parado }: SituacaoDaMensagem,
+  { id, status, erro, tentou, parado, semResultado }: SituacaoDaMensagem,
   consulta: AgendaConsultaOrm,
   canal: Canal,
   mostrarParado: boolean
@@ -69,11 +72,14 @@ function situacaoDoAviso(
   const agendamento = canal === 'email' || canal === 'whatsapp';
   if (status === 'enviado') return { status, mensagemId: id };
   if (status === 'cancelado' && erro === 'consulta_passada' && !tentou) return { status: 'ignorado', motivo: erro };
-  // A falha gravada explica o que a clínica pediu; só o envio ou o fim do prazo a substituem.
+  // R4-788-20: a tentativa sem confirmação vale mais do que uma falha gravada antes dela, como a da fila.
+  if (semResultado || (tentou && (status === 'falhou' || status === 'cancelado'))) return falhou(NAO_CONFIRMADO);
+  if (status === 'processando') return { status: 'pendente', mensagemId: id };
+  // Sem tentativa, a falha gravada ainda explica o que a clínica pediu; só o envio ou o fim do prazo a substituem.
   if (gravado.status === 'falhou') return gravado;
-  if (status === 'falhou') return falhou(tentou ? NAO_CONFIRMADO : 'Envio anterior falhou; reprocesse para tentar de novo.');
+  if (status === 'falhou') return falhou('Envio anterior falhou; reprocesse para tentar de novo.');
   if (status === 'cancelado') {
-    if (tentou || erro === 'aviso_ja_entregue') return falhou(NAO_CONFIRMADO);
+    if (erro === 'aviso_ja_entregue') return falhou(NAO_CONFIRMADO);
     if (erro === 'aviso_explicito_pendente') return gravado;
     if (erro === 'ficha_indisponivel') return { status: 'ignorado', motivo: erro };
     if (agendamento && STATUS_CONSULTA_TERMINAIS.includes(consulta.status as never)) return { status: 'ignorado', motivo: 'consulta_encerrada' };

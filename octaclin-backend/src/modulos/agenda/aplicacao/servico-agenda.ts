@@ -17,7 +17,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { resolverPacienteIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-paciente';
 import { resolverProfissionalIdDoUsuario } from '../../../infraestrutura/seguranca/escopo-profissional';
 import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
-import { ehConflitoIdempotenciaMensagem, ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
+import { ContatoNaoConfirmado, ehConflitoIdempotenciaMensagem, OrigemDoDestino, ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
 import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
 import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
@@ -1938,16 +1938,19 @@ export class ServicoAgenda {
         const preparado = this.prepararAviso(tipo, contexto, canais, templates, evento);
         if ('ignorado' in preparado) return { resultado: preparado.ignorado, novo: false };
         const { dados } = preparado;
-        const contatoDeOutraFicha = (mensagemId: string) =>
-          ({ resultado: { status: 'falhou' as const, mensagemId, erro: ERRO_CONTATO_DE_OUTRA_FICHA }, novo: false });
-        if (anterior && await this.avisoPerdeuODestino(savepoint, tenantId, contexto.consulta, tipo, anterior)) return contatoDeOutraFicha(anterior.id);
+        const contatoDeOutraFicha = (mensagemId?: string) => ({
+          resultado: { status: 'falhou' as const, ...(mensagemId ? { mensagemId } : {}), erro: ERRO_CONTATO_DE_OUTRA_FICHA }, novo: false
+        });
+        let origem = await this.origemDoDestino(savepoint, tenantId, contexto.consulta, tipo, anterior);
+        if (origem === 'perdido') return contatoDeOutraFicha(anterior?.id);
         const mensagens = savepoint.getRepository(MensagemNotificacaoOrm);
         let chaveIdempotencia = await this.chaveAvisoInicial(tenantId, contexto.consulta, this.tipoAviso(evento), dados.canalId, savepoint);
         for (let lidos = 0; lidos < LIMITE_AVISOS_LIDOS; lidos += 1) {
           const existente = await mensagens.findOne({ where: { tenantId, chaveIdempotencia } });
           if (!existente) {
+            const conferirDestino = async () => origem;
             const criada = await savepoint
-              .transaction((transacao) => this.comunicacoes.dispararAvisoAgenda(tenantId, { ...dados, chaveIdempotencia }, { transacao }))
+              .transaction((transacao) => this.comunicacoes.dispararAvisoAgenda(tenantId, { ...dados, chaveIdempotencia }, { transacao, conferirDestino }))
               .catch((erro: unknown) => {
                 if (ehConflitoIdempotenciaMensagem(erro)) return undefined;
                 throw erro;
@@ -1958,7 +1961,8 @@ export class ServicoAgenda {
           }
           const resultado = await this.resultadoSeAindaVale(savepoint, tenantId, existente, contexto.consulta, this.tipoAviso(evento), templates);
           if (resultado) return { resultado, novo: false };
-          if (await this.avisoPerdeuODestino(savepoint, tenantId, contexto.consulta, tipo, existente)) return contatoDeOutraFicha(existente.id);
+          origem = await this.origemDoDestino(savepoint, tenantId, contexto.consulta, tipo, existente);
+          if (origem === 'perdido') return contatoDeOutraFicha(existente.id);
           chaveIdempotencia = chaveMensagemSubstituta(existente.id);
         }
         return { resultado: { status: 'falhou', erro: 'Avisos anteriores demais para conferir; reprocesse para tentar de novo.' }, novo: false };
@@ -2006,18 +2010,23 @@ export class ServicoAgenda {
    * R4-788-18: o aviso passou para outra ficha porque alguém associou o contato dele a ela. Antes de avisar de novo, o
    * destino guardado na consulta precisa ser o contato que a ficha da consulta tem agora: famílias dividem o número, e ele
    * pode continuar certo. Senão, nada sai para quem pode ser outra pessoa.
+   *
+   * R4-788-21: a partir daí, o aviso depende do contato da ficha até sair (`da_ficha`), e os próximos também: os que substituem
+   * um aviso assim e os de uma consulta com o contato confirmado. Quem grava chama isto com a ficha travada.
    */
-  private async avisoPerdeuODestino(
+  private async origemDoDestino(
     gerenciador: EntityManager,
     tenantId: string,
     consulta: AgendaConsultaOrm,
     tipo: 'email' | 'whatsapp',
-    mensagem: Pick<MensagemNotificacaoOrm, 'pacienteId'>
-  ): Promise<boolean> {
-    if (!mensagem.pacienteId || mensagem.pacienteId === consulta.pacienteId) return false;
+    anterior?: MensagemNotificacaoOrm | null
+  ): Promise<OrigemDoDestino> {
+    const deOutraFicha = Boolean(anterior?.pacienteId) && anterior!.pacienteId !== consulta.pacienteId;
+    const confirmado = tipo === 'whatsapp' && consulta.payload?.whatsappContatoConfirmado !== undefined;
+    if (!deOutraFicha && !confirmado && (!anterior || lerPayloadMensagem(anterior, this.criptografia).destinoDaFicha !== true)) return 'livre';
     const naFicha = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo);
     const usado = tipo === 'email' ? this.normalizarEmail(this.emailContatoPayload(consulta)) : this.normalizarWhatsapp(this.whatsappContatoPayload(consulta));
-    return !naFicha || naFicha !== usado;
+    return naFicha && naFicha === usado ? 'da_ficha' : 'perdido';
   }
 
   private async contatoDaFicha(gerenciador: EntityManager, tenantId: string, pacienteId: string, tipo: 'email' | 'whatsapp') {
@@ -2031,17 +2040,15 @@ export class ServicoAgenda {
 
   /**
    * R4-788-18: no reenvio pedido pela clínica, o WhatsApp da ficha passa a ser o da consulta quando o aviso não enviado passou
-   * para outra ficha. Sem contato na ficha, nada muda, e o canal continua em falha. Roda com a ficha e a consulta travadas.
+   * para outra ficha, ou quando a ficha trocou o contato já confirmado (R4-788-21). Sem contato na ficha, nada muda, e o canal
+   * continua em falha. Roda com a ficha e a consulta travadas.
    * Fica em campo próprio: `whatsappContato` entra na versão dos avisos, e trocá-lo faria o e-mail já enviado sair de novo.
    */
   private async adotarContatoDaFicha(gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm): Promise<void> {
     const resumo = (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda;
     const mensagemId = idMensagemResultado(consulta.status === 'cancelada' ? resumo.cancelamentoWhatsapp : resumo.whatsapp);
-    if (!mensagemId) return;
-    const mensagem = await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({
-      select: { id: true, pacienteId: true, status: true }, where: { id: mensagemId, tenantId }
-    });
-    if (!mensagem || mensagem.status === 'enviado' || !(await this.avisoPerdeuODestino(gerenciador, tenantId, consulta, 'whatsapp', mensagem))) return;
+    const mensagem = mensagemId ? await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({ where: { id: mensagemId, tenantId } }) : null;
+    if (mensagem?.status === 'enviado' || (await this.origemDoDestino(gerenciador, tenantId, consulta, 'whatsapp', mensagem)) !== 'perdido') return;
     const whatsappContatoConfirmado = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, 'whatsapp');
     if (!whatsappContatoConfirmado) return;
     consulta.payload = { ...consulta.payload, whatsappContatoConfirmado };
@@ -2297,9 +2304,11 @@ export class ServicoAgenda {
     const esperado = this.camposConferidosDoAviso(contexto, evento, template);
     let elo = eloInicial;
     for (let tentativa = 0; tentativa < LIMITE_SUBSTITUICOES_AVISO; tentativa += 1) {
-      const { decisao, mensagemId, situacao } = await this.comunicacoes.conferirMensagemParaRepublicar(
-        tenantId, elo, esperado, template?.id, { preservarFalha: intencao !== 'reprocessamento', pacienteId: contexto.consulta.pacienteId }
-      );
+      const { decisao, mensagemId, situacao } = await this.comunicacoes.conferirMensagemParaRepublicar(tenantId, elo, esperado, template?.id, {
+        preservarFalha: intencao !== 'reprocessamento',
+        pacienteId: contexto.consulta.pacienteId,
+        destino: tipo === 'email' ? contexto.emailContato : contexto.whatsappContato
+      });
       // R4-691-36: no caminho automático, o elo em falha com conteúdo divergente não é substituído; o canal
       // fica em falha, reprocessável pela ação explícita.
       if (decisao === 'falha_preservada') {
@@ -2373,21 +2382,13 @@ export class ServicoAgenda {
           };
         }
       }
-      // R4-788-18: o aviso que passou para outra ficha só ganha substituto com o destino confirmado.
-      if (!('ignorado' in this.prepararAviso(tipo, contexto, canais, templates, evento)) &&
-          await this.executorTenant.executar(tenantId, async (gerenciador) => {
-            const substituida = await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({
-              select: { id: true, pacienteId: true }, where: { id: mensagemId, tenantId }
-            });
-            return Boolean(substituida) && this.avisoPerdeuODestino(gerenciador, tenantId, contexto.consulta, tipo, substituida!);
-          })) return { status: 'falhou', mensagemId, erro: ERRO_CONTATO_DE_OUTRA_FICHA };
       // R4-691-21/24/25: cada mensagem tem no máximo um substituto, com chave opaca derivada só do id dela.
       // R4-691-27: a chave pode devolver um substituto gravado por outra operação com outro conteúdo; ele
       // não é publicado nem gravado como pendente sem passar de novo pela conferência (próxima volta).
       const criado = await this.enviarNotificacao(
         tenantId, tipo, contexto, canais, templates, evento, podeDespachar, chaveMensagemSubstituta(mensagemId), false,
         // R4-691-39 (rodada 23): o worker não suprime o substituto pedido pela ação explícita.
-        intencao === 'reprocessamento'
+        intencao === 'reprocessamento', mensagemId
       );
       if (criado.status !== 'pendente' || !criado.mensagemId) return criado;
       elo = criado.mensagemId;
@@ -2492,7 +2493,9 @@ export class ServicoAgenda {
     podeDespachar?: () => Promise<boolean>,
     chave?: string | ((canalId: string) => string | Promise<string>),
     publicar = true,
-    reenvioExplicito = false
+    reenvioExplicito = false,
+    /** Mensagem que o novo aviso substitui. */
+    anteriorId?: string
   ): Promise<ResultadoNotificacaoAgenda> {
     const preparado = this.prepararAviso(tipo, contexto, canais, templates, evento);
     if ('ignorado' in preparado) return preparado.ignorado;
@@ -2506,7 +2509,13 @@ export class ServicoAgenda {
       const mensagem = await this.comunicacoes.dispararAvisoAgenda(tenantId, {
         ...preparado.dados,
         ...(chaveIdempotencia ? { chaveIdempotencia } : {})
-      }, ...(reenvioExplicito ? [{ reenvioExplicito: true }] : []));
+      }, {
+        ...(reenvioExplicito ? { reenvioExplicito } : {}),
+        // R4-788-18/21: o destino é conferido na transação que trava a ficha e grava o aviso.
+        conferirDestino: async (gerenciador) => this.origemDoDestino(gerenciador, tenantId, contexto.consulta, tipo, anteriorId
+          ? await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({ where: { id: anteriorId, tenantId } })
+          : undefined)
+      });
       if (!mensagem) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
       // Sem mensagemId: um resultado 'falhou' com id seria republicado pelo reprocessamento.
       if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
@@ -2523,6 +2532,9 @@ export class ServicoAgenda {
       }
       return { status: 'pendente', mensagemId: mensagem.id };
     } catch (erro) {
+      if (erro instanceof ContatoNaoConfirmado) {
+        return { status: 'falhou', ...(anteriorId ? { mensagemId: anteriorId } : {}), erro: ERRO_CONTATO_DE_OUTRA_FICHA };
+      }
       return { status: 'falhou', erro: erro instanceof Error ? erro.message : 'Falha ao disparar notificacao.' };
     }
   }

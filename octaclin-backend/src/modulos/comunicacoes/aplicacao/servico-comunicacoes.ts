@@ -93,6 +93,14 @@ export type ResultadoMensagemAutomacao =
         | 'contato_ilegivel';
     };
 
+/**
+ * R4-788-21: de onde vem o destino do aviso. `da_ficha`: precisa continuar sendo o contato da ficha até sair, e a mensagem guarda
+ * isso em `destinoDaFicha`. `livre`: foi informado no agendamento. `perdido`: a ficha tem outro contato, e nada é gravado.
+ */
+export type OrigemDoDestino = 'da_ficha' | 'livre' | 'perdido';
+type ConferenciaDeDestino = (gerenciador: EntityManager) => Promise<OrigemDoDestino>;
+export class ContatoNaoConfirmado extends Error {}
+
 /** Opção interna (nunca vem do DTO HTTP): exige que a ficha aceite escrita clínica. */
 type OpcoesEscopoFicha = {
   exigirFichaAceitaEscrita?: boolean;
@@ -106,6 +114,8 @@ type OpcoesEscopoFicha = {
   repeticaoNoEscopo?: boolean;
   /** CV-04 fatia 4a: grava na transação de quem chama, que já trava a ficha. */
   transacao?: EntityManager;
+  /** R4-788-21: conferido com a ficha travada, na transação que grava a mensagem. */
+  conferirDestino?: ConferenciaDeDestino;
 };
 
 /** R4-691-40: sinal interno de `dispararMensagemSistema`; nunca sai do serviço. */
@@ -587,8 +597,9 @@ export class ServicoComunicacoes {
         .filter((id): id is string => Boolean(id) && id !== escopo.paciente.id))];
 
       // CV-02b lote 3: associar contato grava na ficha (FOR UPDATE) e nas mensagens dela.
-      // R4-711-01: mensagem ligada a outra ficha so muda de dono se aquela ficha aceitar escrita (FOR SHARE na mesma
-      // transacao). DELETED, DELETION_PENDING ou ficha sumida ficam como estao.
+      // R4-711-01: mensagem ligada a outra ficha so muda de dono se aquela ficha aceitar escrita (travada na mesma
+      // transacao). R4-788-21: FOR NO KEY UPDATE, para esperar quem estiver gravando uma mensagem nela (FOR SHARE) e, na releitura,
+      // levar essa mensagem junto. DELETED, DELETION_PENDING ou ficha sumida ficam como estao.
       let destino: Awaited<ReturnType<typeof this.obterPacienteNoEscopo>> | undefined;
       const outrasAceitas = new Set<string>();
       for (const id of [escopo.paciente.id, ...outrasFichas].sort()) {
@@ -605,7 +616,7 @@ export class ServicoComunicacoes {
         const [outra] = (await repositorioPacientes.find({
           select: { id: true, statusCicloVida: true },
           where: { tenantId, id: In([id]) },
-          lock: { mode: 'pessimistic_read' }
+          lock: { mode: 'for_no_key_update' }
         })).filter((ficha) => ficha.id === id);
         if (outra && fichaAceitaEscrita(outra.statusCicloVida)) outrasAceitas.add(id);
       }
@@ -739,7 +750,7 @@ export class ServicoComunicacoes {
   async dispararMensagemSistema(
     tenantId: string,
     dados: DispararMensagemDto,
-    opcoes: { reenvioExplicito?: boolean; transacao?: EntityManager } = {}
+    opcoes: Pick<OpcoesEscopoFicha, 'reenvioExplicito' | 'transacao' | 'conferirDestino'> = {}
   ): Promise<MensagemNotificacaoOrm | null> {
     try {
       // R4-691-39: só o reprocessamento explícito da agenda marca a mensagem; o worker não a suprime por entrega anterior.
@@ -747,7 +758,8 @@ export class ServicoComunicacoes {
         reenvioExplicito: opcoes.reenvioExplicito === true,
         exigirFichaAceitaEscrita: true,
         fichaBloqueadaSemErro: true,
-        transacao: opcoes.transacao
+        transacao: opcoes.transacao,
+        conferirDestino: opcoes.conferirDestino
       });
     } catch (erro) {
       if (erro instanceof FichaIndisponivelParaAviso) return null;
@@ -767,7 +779,7 @@ export class ServicoComunicacoes {
   async dispararAvisoAgenda(
     tenantId: string,
     dados: DispararMensagemDto,
-    opcoes: { reenvioExplicito?: boolean; transacao?: EntityManager } = {}
+    opcoes: Pick<OpcoesEscopoFicha, 'reenvioExplicito' | 'transacao' | 'conferirDestino'> = {}
   ): Promise<MensagemNotificacaoOrm | null> {
     return this.dispararMensagemSistema(tenantId, dados, opcoes);
   }
@@ -970,6 +982,9 @@ export class ServicoComunicacoes {
       // A decisao humana autoriza apenas o fluxo; preferencias e janela podem mudar
       // entre a aprovacao e a gravacao atomica da mensagem/outbox.
       let payload = dados.payload;
+      const origemDoDestino = await opcoes.conferirDestino?.(gerenciador);
+      if (origemDoDestino === 'perdido') throw new ContatoNaoConfirmado();
+      if (origemDoDestino === 'da_ficha') payload = { ...payload, destinoDaFicha: true };
       if (dados.payload.evento === EVENTO_RETORNO) {
         await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`retorno:${tenantId}:${dados.pacienteId}`]);
         const impedimento = await impedimentoRetorno(gerenciador, tenantId, dados.pacienteId);
@@ -1153,8 +1168,11 @@ export class ServicoComunicacoes {
     mensagemId: string,
     esperado: Record<string, string>,
     templateId?: string,
-    /** `pacienteId`: a ficha da consulta. Mensagem não enviada que passou para outra ficha é substituída (R4-788-18). */
-    opcoes: { preservarFalha?: boolean; pacienteId?: string } = {}
+    /**
+     * `pacienteId`: a ficha da consulta. Mensagem não enviada que passou para outra ficha é substituída (R4-788-18).
+     * `destino`: o contato de agora. Mensagem não enviada com o contato anterior da ficha também é (R4-788-21).
+     */
+    opcoes: { preservarFalha?: boolean; pacienteId?: string; destino?: string } = {}
   ): Promise<DecisaoConferenciaMensagem> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       if (!(await this.esperadoAindaVigente(gerenciador, tenantId, esperado, templateId))) {
@@ -1211,7 +1229,8 @@ export class ServicoComunicacoes {
         if (opcoes.preservarFalha && !entregueId && mensagem.status === 'enviado') entregueId = atualId;
         const payload = lerPayloadMensagem(mensagem, this.criptografia);
         const confere = !payload.conteudoIlegivel &&
-          (!opcoes.pacienteId || mensagem.status === 'enviado' || mensagem.pacienteId === opcoes.pacienteId) &&
+          (mensagem.status === 'enviado' ||
+            ((!opcoes.pacienteId || mensagem.pacienteId === opcoes.pacienteId) && (payload.destinoDaFicha !== true || payload.destino === opcoes.destino))) &&
           Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
         let status = mensagem.status;
         let tentouSair = Boolean(mensagem.tentativaExternaEm);
