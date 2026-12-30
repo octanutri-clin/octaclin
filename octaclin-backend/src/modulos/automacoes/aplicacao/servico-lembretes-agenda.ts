@@ -159,10 +159,10 @@ export class ServicoLembretesAgenda {
       return { status: 'ignorado', motivo: 'canal_nao_preferido' };
     }
 
-    const destino =
-      tipo === 'email'
-        ? preferencias.contatos.email ?? this.textoPayload(consulta, 'emailContato')
-        : preferencias.contatos.whatsapp ?? this.textoPayload(consulta, 'whatsappContato');
+    // R4-788-22: o contato guardado na consulta só substitui o da ficha se foi digitado à parte. O que veio dela e foi removido
+    // de lá pode já ser de outra pessoa.
+    const digitado = consulta.payload?.[`${tipo}ContatoConfirmado`] === undefined ? this.textoPayload(consulta, `${tipo}Contato`) : undefined;
+    const destino = preferencias.contatos[tipo] ?? digitado;
     if (!destino) return { status: 'ignorado', motivo: 'contato_ausente' };
 
     const canal = canais.find((item) => item.tipo === tipo && item.ativo);

@@ -205,6 +205,23 @@ describe('ServicoLembretesAgenda', () => {
     );
   });
 
+  it.each([
+    ['veio da ficha e foi removido de lá: não sai', { emailContatoConfirmado: 'ana@example.com', whatsappContatoConfirmado: '5511992362080' }, []],
+    ['só o e-mail foi digitado à parte: sai para ele', { whatsappContatoConfirmado: '5511992362080' }, ['ana@example.com']],
+    ['só o WhatsApp foi digitado à parte: sai para ele', { emailContatoConfirmado: 'ana@example.com' }, ['5511992362080']]
+  ])('R4-788-22: contato guardado na consulta com a ficha sem contato; %s', async (_nome, confirmados, destinos) => {
+    const consulta = {
+      id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', titulo: 'Consulta - Ana Paula',
+      inicioEm: new Date('2026-07-23T12:00:00.000Z'), fimEm: new Date('2026-07-23T13:00:00.000Z'),
+      timezone: 'America/Sao_Paulo', status: 'agendada', notificacoes: {},
+      payload: { pacienteNome: 'Ana Paula', emailContato: 'ana@example.com', whatsappContato: '5511992362080', ...confirmados }
+    };
+    const { servico, comunicacoes } = criarServico({ consultas: [consulta] });
+    await servico.processarLembretesConsulta('tenant-1', new Date('2026-07-22T12:00:00.000Z'));
+    const chamadas = comunicacoes.dispararMensagemSistema.mock.calls as unknown as Array<[string, { payload: { destino: string } }]>;
+    expect(chamadas.map(([, { payload }]) => payload.destino)).toEqual(destinos);
+  });
+
   it('deve ignorar consulta com lembrete ja processado sem reenviar mensagens', async () => {
     const { servico, repositorioConsultas, comunicacoes } = criarServico({
       consultas: [

@@ -168,7 +168,18 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
   sem sair (`contato_alterado`), e o próximo reenvio usa o contato novo.
 - A associação de um contato espera quem estiver gravando mensagem na outra ficha e leva essa mensagem junto.
 - O destino digitado no agendamento, que ninguém associou a outra ficha, continua valendo como foi informado, mesmo diferente do da ficha.
-- O e-mail já enviado não entra nessa conferência.
+- O aviso já enviado não entra nessa conferência.
+
+### A consulta sabe que o contato é o da ficha (R4-788-22)
+
+- A origem fica na consulta, por canal, em `payload.emailContatoConfirmado` e `payload.whatsappContatoConfirmado`. É gravada ao criar a
+  consulta, quando o campo ficou vazio ou foi preenchido com o mesmo contato da ficha, e também na emissão, no cancelamento e no reenvio,
+  quando o contato guardado é o da ficha. Os campos originais não mudam, porque entram na versão do aviso.
+- Antes de cada aviso novo, com a ficha travada, a consulta com essa origem acompanha o contato atual da ficha. O aviso nasce para ele, com
+  `destinoDaFicha`, e o worker confere de novo. O que já saiu não se repete.
+- Se a ficha ficou sem contato, ou se o paciente recusou o canal, nada sai: a agenda mostra falha e pede para conferir a ficha.
+- O contato digitado à parte não acompanha a ficha.
+- O lembrete de 24 horas já usava o contato da ficha. Quando ela não tem nenhum, ele só usa o da consulta se foi digitado à parte.
 
 ## Não se aplica
 
@@ -182,8 +193,9 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
 - O resumo gravado na consulta continua mudando só em uma conferência; a resposta da agenda é que acompanha a mensagem. Quem lê
   direto no banco vê o gravado.
 - `enviado` quer dizer que o aviso saiu, não que ele traz o horário atual: a remarcação não envia aviso.
-- A associação do WhatsApp não altera o contato guardado nas consultas. Sem reenvio pela tela, um aviso novo, como o de cancelamento,
-  usa o contato guardado, como antes.
+- Consulta criada antes desta versão, cuja ficha já trocou de contato, não tem como mostrar de onde veio o contato guardado: ele vale
+  como digitado à parte, como antes. Se ainda for o da ficha, o próximo aviso ou reenvio registra a origem.
+- O convite do Google só passa ao e-mail novo da ficha na próxima escrita do evento, depois de um aviso ou reenvio.
 - Ao reprocessar pela Central, o texto do erro anterior continua na linha da mensagem (`erro = undefined` não limpa a
   coluna). É anterior a esta fatia.
 - Remarcar a consulta, ou editar o modelo, depois que o aviso nasceu e antes de o worker enviar (segundos) suprime o aviso, e o
