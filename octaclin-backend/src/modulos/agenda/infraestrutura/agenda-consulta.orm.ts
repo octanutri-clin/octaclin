@@ -82,6 +82,22 @@ export class AgendaConsultaOrm {
   @Column({ name: 'google_escritas_respondidas', type: 'boolean', default: false, update: false })
   googleEscritasRespondidas?: boolean;
 
+  /** R4-779-04: agendas em que o evento ainda pode estar (`marcaDestinoGoogle`). Ler por `destinosGoogleConhecidos`. */
+  @Column({ name: 'google_destinos', type: 'text', array: true, nullable: true, update: false })
+  googleDestinos?: string[] | null;
+
+  /** R4-779-07: última escrita coberta por `googleDestinos`. */
+  @Column({ name: 'google_destinos_seq', type: 'bigint', nullable: true, update: false })
+  googleDestinosSeq?: string | null;
+
+  /** R4-779-11: o vínculo atual foi gravado por uma versão que põe a agenda dele em `googleDestinos`. */
+  @Column({ name: 'google_vinculo_registrado', type: 'boolean', nullable: true, update: false })
+  googleVinculoRegistrado?: boolean | null;
+
+  /** R4-779-11: número da última vez em que o Google mostrou o evento ativo. Nulo: nenhuma desde a 1098. */
+  @Column({ name: 'google_visto_ativo', type: 'bigint', nullable: true, insert: false, update: false })
+  googleVistoAtivo?: string | null;
+
   /** Dinheiro em centavos inteiros. Zero quando a consulta sai de pacote. */
   @Column({ name: 'valor_centavos', type: 'int', default: 0 })
   valorCentavos: number;

@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource, In, IsNull, Not } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, Not } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { ServicoExclusaoProcessador } from '../../../infraestrutura/processamento/servico-exclusao-processador';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
@@ -7,12 +7,15 @@ import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { GoogleCanalWatchOrm } from '../infraestrutura/google-canal-watch.orm';
 import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-google-conexao.orm';
 import { ServicoAgenda, STATUS_CONSULTA_TERMINAIS } from './servico-agenda';
+import { marcarInicioDaConferencia, observarEventoGoogle, tirarDestinoGoogle } from './escrita-google';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import {
+  CredenciaisGoogleCalendar,
   EventoGoogleAlterado,
   JanelaSincronizacaoGoogleCalendar,
   ServicoGoogleCalendar,
   identificadorEventoGoogleDaConsulta,
+  marcaDestinoGoogle,
   SyncTokenExpiradoError,
   TokenRevogadoError
 } from './servico-google-calendar';
@@ -25,6 +28,8 @@ const FORMATO_ID_EVENTO_CONSULTA = /^octaclin[0-9a-f]{64}$/;
 @Injectable()
 export class ServicoSincronizacaoGoogleCalendar {
   private readonly logger = new Logger(ServicoSincronizacaoGoogleCalendar.name);
+  /** Uma leitura por rodada: cada rodada lê a conexão de novo e tem o próprio objeto de credenciais. */
+  private readonly agendaDaRodada = new WeakMap<CredenciaisGoogleCalendar, string>();
 
   constructor(
     private readonly fonteDados: DataSource,
@@ -59,14 +64,30 @@ export class ServicoSincronizacaoGoogleCalendar {
     if (!credenciais) return;
 
     const syncToken = await this.obterSyncTokenArmazenado(tenantId, profissionalId);
+    // R4-779-11: antes de perguntar ao Google. O evento visto ativo depois disto vence um aviso de exclusão desta lista.
+    const inicio = await this.executorTenant.executar(tenantId, marcarInicioDaConferencia);
 
     let resultado: {
       eventos: EventoGoogleAlterado[];
       proximoSyncToken?: string;
       janelaInicial?: JanelaSincronizacaoGoogleCalendar;
     };
+    let houveFalha = false;
+    // R4-779-11: o ativo é gravado página a página, porque a seguinte pode falhar. O resto espera a lista inteira.
+    const aoLerPagina = async (pagina: EventoGoogleAlterado[]) => {
+      for (const evento of pagina) {
+        try {
+          await this.registrarVistoAtivo(tenantId, profissionalId, evento, credenciais);
+        } catch (erro) {
+          houveFalha = true;
+          this.logger.warn(
+            `Falha ao registrar evento Google ${evento.id} visto na reconciliacao: ${erro instanceof Error ? erro.message : 'erro desconhecido'}`
+          );
+        }
+      }
+    };
     try {
-      resultado = await this.googleCalendar.listarEventosAlterados(credenciais, syncToken);
+      resultado = await this.googleCalendar.listarEventosAlterados(credenciais, syncToken, aoLerPagina);
     } catch (erro) {
       if (erro instanceof TokenRevogadoError) {
         this.logger.warn(`Refresh token revogado para profissional ${profissionalId}; desconectando integracao Google Agenda.`);
@@ -76,15 +97,14 @@ export class ServicoSincronizacaoGoogleCalendar {
       if (!(erro instanceof SyncTokenExpiradoError)) throw erro;
       this.logger.warn(`Sync token expirado para profissional ${profissionalId}; refazendo sincronizacao completa.`);
       await this.armazenarSyncTokenEResetarFalhas(tenantId, profissionalId, undefined);
-      resultado = await this.googleCalendar.listarEventosAlterados(credenciais, undefined);
+      resultado = await this.googleCalendar.listarEventosAlterados(credenciais, undefined, aoLerPagina);
     }
 
     const { eventos, proximoSyncToken, janelaInicial } = resultado;
-    let houveFalha = false;
 
     for (const evento of eventos) {
       try {
-        await this.aplicarEvento(tenantId, profissionalId, evento, credenciais.calendarId);
+        await this.aplicarEvento(tenantId, profissionalId, evento, credenciais, inicio);
       } catch (erro) {
         houveFalha = true;
         this.logger.warn(
@@ -161,10 +181,11 @@ export class ServicoSincronizacaoGoogleCalendar {
     tenantId: string,
     profissionalId: string,
     evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date },
-    calendarId: string
+    credenciais: CredenciaisGoogleCalendar,
+    inicio: string
   ): Promise<void> {
     if (evento.octaclinConsultaId) {
-      await this.aplicarEventoDeConsulta(tenantId, profissionalId, evento, calendarId);
+      await this.aplicarEventoDeConsulta(tenantId, profissionalId, evento, credenciais, inicio);
       return;
     }
     // R4-691-16: o Google pode devolver o evento excluído só com id e status, sem as propriedades privadas.
@@ -172,7 +193,7 @@ export class ServicoSincronizacaoGoogleCalendar {
     if (evento.status === 'cancelled') {
       const consultaId = await this.consultaDoCancelamentoSemMarcador(tenantId, profissionalId, evento.id);
       if (consultaId) {
-        await this.aplicarEventoDeConsulta(tenantId, profissionalId, { ...evento, octaclinConsultaId: consultaId }, calendarId);
+        await this.aplicarEventoDeConsulta(tenantId, profissionalId, { ...evento, octaclinConsultaId: consultaId }, credenciais, inicio);
         return;
       }
     }
@@ -216,11 +237,15 @@ export class ServicoSincronizacaoGoogleCalendar {
     tenantId: string,
     profissionalId: string,
     evento: { id: string; status: string; octaclinConsultaId?: string; inicioEm?: Date; fimEm?: Date },
-    calendarId: string
+    credenciais: CredenciaisGoogleCalendar,
+    inicio: string
   ): Promise<void> {
     const consultaId = evento.octaclinConsultaId as string;
-    if (!(await this.vinculoPermiteAplicar(tenantId, profissionalId, consultaId, evento, calendarId))) return;
-    if (evento.status === 'cancelled') {
+    const excluido = evento.status === 'cancelled';
+    const destino = await this.agendaDoEvento(consultaId, evento.id, credenciais);
+    if (excluido && destino) await this.registrarExcluido(tenantId, profissionalId, consultaId, destino, inicio);
+    if (!(await this.vinculoPermiteAplicar(tenantId, profissionalId, consultaId, evento, credenciais.calendarId, destino))) return;
+    if (excluido) {
       await this.servicoAgenda.cancelarConsultaComoSistema(
         tenantId,
         consultaId,
@@ -234,6 +259,51 @@ export class ServicoSincronizacaoGoogleCalendar {
     // horário. A alteração de horário feita no Google não é importada (o vínculo acima ainda é adotado); ela vale
     // até a próxima escrita do OctaClin no evento. Assim a importação nunca reaplica um retrato anterior a uma
     // remarcação do OctaClin (eco, resposta perdida ou criação ainda em curso).
+  }
+
+  /** Só a lista de destinos muda; a consulta precisa ser deste profissional. */
+  private async registrarExcluido(tenantId: string, profissionalId: string, consultaId: string, destino: string, inicio: string): Promise<void> {
+    await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const propria = await gerenciador.getRepository(AgendaConsultaOrm).existsBy({ id: consultaId, tenantId, profissionalId });
+      if (propria) await tirarDestinoGoogle(gerenciador, tenantId, consultaId, destino, inicio);
+    });
+  }
+
+  /**
+   * R4-779-11: adotado ou não, com qualquer ficha ou situação, o evento ativo põe a agenda na lista. O marcador pode ter sido
+   * apagado ou trocado por fora: quem diz de qual consulta ele é, entre as deste profissional, é o id do evento.
+   */
+  private async registrarVistoAtivo(
+    tenantId: string, profissionalId: string, evento: EventoGoogleAlterado, credenciais: CredenciaisGoogleCalendar
+  ): Promise<void> {
+    if (evento.status === 'cancelled' || !FORMATO_ID_EVENTO_CONSULTA.test(evento.id)) return;
+    const marcada = evento.octaclinConsultaId;
+    const consultas = (gerenciador: EntityManager) => gerenciador.getRepository(AgendaConsultaOrm);
+    const consultaId = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+      if (marcada && identificadorEventoGoogleDaConsulta(marcada) === evento.id) {
+        return (await consultas(gerenciador).existsBy({ id: marcada, tenantId, profissionalId })) ? marcada : undefined;
+      }
+      const dona = await consultas(gerenciador).createQueryBuilder('c').select('c.id', 'id')
+        .where('c.tenantId = :tenantId and c.profissionalId = :profissionalId', { tenantId, profissionalId })
+        .andWhere(`'octaclin' || encode(sha256(convert_to(c.id::text, 'UTF8')), 'hex') = :eventoId`, { eventoId: evento.id })
+        .getRawOne<{ id: string }>();
+      return dona?.id;
+    });
+    if (!consultaId) return;
+    const destino = await this.agendaDoEvento(consultaId, evento.id, credenciais);
+    await this.executorTenant.executar(tenantId, (gerenciador) => observarEventoGoogle(gerenciador, tenantId, consultaId, destino ?? null));
+  }
+
+  /** R4-779-01: em qual agenda o Google mostrou o evento. Sem identificar, o excluído não tira nada e o ativo deixa a lista incompleta. */
+  private async agendaDoEvento(consultaId: string, eventoId: string, credenciais: CredenciaisGoogleCalendar): Promise<string | undefined> {
+    if (eventoId !== identificadorEventoGoogleDaConsulta(consultaId)) return undefined;
+    try {
+      const agenda = this.agendaDaRodada.get(credenciais) ?? await this.googleCalendar.lerAgenda(credenciais);
+      this.agendaDaRodada.set(credenciais, agenda);
+      return marcaDestinoGoogle(consultaId, agenda);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -254,7 +324,8 @@ export class ServicoSincronizacaoGoogleCalendar {
     profissionalId: string,
     consultaId: string,
     evento: { id: string; status: string; htmlLink?: string },
-    calendarId: string
+    calendarId: string,
+    destino?: string
   ): Promise<boolean> {
     const consulta = await this.executorTenant.executar(tenantId, (gerenciador) =>
       gerenciador.getRepository(AgendaConsultaOrm).findOne({
@@ -277,7 +348,8 @@ export class ServicoSincronizacaoGoogleCalendar {
       evento.id,
       calendarId,
       evento.status === 'cancelled' ? 'cancelamento' : 'escrita',
-      evento.htmlLink
+      evento.htmlLink,
+      destino
     );
   }
 

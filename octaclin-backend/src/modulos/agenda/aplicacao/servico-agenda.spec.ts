@@ -12,7 +12,7 @@ import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-exte
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { ServicoAgenda } from './servico-agenda';
-import { ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO, ERRO_EVENTO_GOOGLE_PENDENTE } from './escrita-google';
+import { ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO, ERRO_EVENTO_GOOGLE_PENDENTE, SQL_OBSERVAR_EVENTO_GOOGLE } from './escrita-google';
 import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 
@@ -210,6 +210,10 @@ function criarServico(dados: Record<string, unknown> = {}) {
         for (const linha of repositorios.consulta.linhas(id)) linha.googleEscritaSeq = String(proxima);
         return [{ seq: String(proxima) }];
       }
+      if (sql.includes('SET google_destinos')) {
+        for (const linha of repositorios.consulta.linhas(id)) linha.googleDestinos = [...((linha.googleDestinos as string[] | undefined) ?? []), parametros[2] as string];
+        return [];
+      }
       if (sql.includes('SET google_calendar_id')) {
         for (const linha of repositorios.consulta.linhas(id)) {
           // Campos explícitos em vez de Object.assign com os parâmetros do SQL (Semgrep insecure-object-assign).
@@ -372,7 +376,7 @@ describe('ServicoAgenda', () => {
     );
 
     // R4-756-01: a consulta nova nasce marcada; a limpeza da agenda depende disso.
-    expect(repositorios.consulta.save).toHaveBeenCalledWith(expect.objectContaining({ googleEscritasRespondidas: true }));
+    expect(repositorios.consulta.save).toHaveBeenCalledWith(expect.objectContaining({ googleEscritasRespondidas: true, googleDestinos: [] }));
     expect(resposta.id).toBe('consulta-existente');
     expect(googleCalendar.criarEvento).not.toHaveBeenCalled();
     expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
@@ -832,6 +836,33 @@ describe('ServicoAgenda', () => {
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
       expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' })
     );
+  });
+
+  describe('R4-779-11: a ficha muda e o resultado do Google é descartado, mas a agenda em que o evento foi visto fica registrada', () => {
+    const criado = { sincronizado: true, calendarId: 'primary', eventId: 'event-1', criadoAgora: true, destinoComEvento: 'agenda-vista' };
+    const novaConsulta = { pacienteId: 'paciente-1', profissionalId: 'profissional-1', inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60,
+      enviarNotificacoes: true, emailContato: 'sintetico@example.com' };
+    const observadas = (montado: ReturnType<typeof criarServico>) =>
+      montado.gerenciador.query.mock.calls.filter(([sql]) => sql === SQL_OBSERVAR_EVENTO_GOOGLE).map(([, parametros]) => (parametros as unknown[])[2]);
+
+    it.each([['na criação, durante o Google', false, false], ['na criação, durante os avisos', false, true], ['no reprocessamento, durante os avisos', true, true]])('%s', async (_nome, reprocessar, nosAvisos) => {
+      const paciente = pacienteSintetico('ACTIVE');
+      const consulta = { id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', profissionalId: 'profissional-1', titulo: 'Consulta sintetica', status: 'agendada',
+        inicioEm: new Date('2026-07-22T12:00:00.000Z'), fimEm: new Date('2026-07-22T13:00:00.000Z'), timezone: 'America/Sao_Paulo', payload: { emailContato: 'sintetico@example.com' } };
+      const montado = criarServico({ paciente, profissional: profissionalSintetico, ...(reprocessar ? { consultas: [consulta] } : {}) });
+      const bloquear = () => { paciente.statusCicloVida = 'DELETION_PENDING'; };
+      montado.googleCalendar.criarEvento.mockImplementation(async () => {
+        if (!nosAvisos) bloquear();
+        return criado;
+      });
+      const disparar = montado.comunicacoes.dispararAvisoAgenda.getMockImplementation()!;
+      montado.comunicacoes.dispararAvisoAgenda.mockImplementation(async (...args: Parameters<typeof disparar>) => { bloquear(); return disparar(...args); });
+      await (reprocessar ? montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)
+        : montado.servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador));
+      expect(paciente.statusCicloVida).toBe('DELETION_PENDING');
+      expect(montado.comunicacoes.dispararAvisoAgenda.mock.calls.length > 0).toBe(nosAvisos);
+      expect(observadas(montado)).toEqual(['agenda-vista']);
+    });
   });
 
   it('R4-691-44: ficha que entra em eliminação durante a busca da conexão não chega ao adaptador do Google', async () => {
@@ -1347,7 +1378,7 @@ describe('ServicoAgenda', () => {
 
       describe('R4-709-38/39: exclusão confirmada por outra tentativa durante o OAuth ou a chamada ao Google', () => {
         const cancelado = { sincronizado: false, motivo: 'evento_google_cancelado' };
-        type EntradaCriar = { confirmarVigencia?: () => Promise<Decisao> };
+        type EntradaCriar = { confirmarVigencia?: (destino?: string) => Promise<Decisao> };
         const semVinculo = (montado: ReturnType<typeof cenario>) =>
           Object.assign(estadoBanco(montado), {
             googleCalendarId: null,
@@ -1383,7 +1414,8 @@ describe('ServicoAgenda', () => {
           semVinculo(montado);
           let decisao: Decisao | undefined;
           montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: EntradaCriar) => {
-            decisao = await entrada.confirmarVigencia?.();
+            decisao = await entrada.confirmarVigencia?.('marca-da-agenda');
+            expect(estadoBanco(montado).googleDestinos).toEqual(['marca-da-agenda']);
             return sucesso('a');
           }) as never);
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
@@ -1805,7 +1837,7 @@ describe('ServicoAgenda', () => {
       const consulta = await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
       expect(consulta.status).toBe('cancelada');
       expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith({
-        calendarId: 'primary', eventId: 'event-1', notificarConvidados: false, decidirAvisoNoEnvio: expect.any(Function)
+        consultaId: 'consulta-1', calendarId: 'primary', eventId: 'event-1', notificarConvidados: false, decidirAvisoNoEnvio: expect.any(Function)
       });
       expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
       expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
@@ -3926,7 +3958,7 @@ describe('ServicoAgenda', () => {
     );
 
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith({
-      calendarId: 'primary', eventId: 'event-1', decidirAvisoNoEnvio: expect.any(Function)
+      consultaId: 'consulta-1', calendarId: 'primary', eventId: 'event-1', decidirAvisoNoEnvio: expect.any(Function)
     });
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
       where: { pacienteId: 'paciente-1', id: 'consulta-1', tenantId: 'tenant-1' },
@@ -4201,7 +4233,7 @@ describe('ServicoAgenda', () => {
     );
 
     expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith({
-      calendarId: 'primary', eventId: 'event-1', decidirAvisoNoEnvio: expect.any(Function)
+      consultaId: 'consulta-1', calendarId: 'primary', eventId: 'event-1', decidirAvisoNoEnvio: expect.any(Function)
     });
     expect(repositorios.consulta.findOne).toHaveBeenCalledWith({
       where: { pacienteId: 'paciente-1', id: 'consulta-1', tenantId: 'tenant-1' },
@@ -4645,8 +4677,10 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
   it('R4-709-42: controle — sem concorrência, a decisão do POST inicial é "vigente" e o evento fica vinculado', async () => {
     const { servico, repositorios, googleCalendar } = criarServico({ consultas: [], paciente: pacienteAtivo(), profissional });
     let decisao: unknown;
-    googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: () => Promise<unknown> }) => {
-      decisao = await entrada.confirmarVigencia?.();
+    googleCalendar.criarEvento.mockImplementationOnce((async (entrada: { confirmarVigencia?: (destino?: string) => Promise<unknown> }) => {
+      decisao = await entrada.confirmarVigencia?.('marca-da-agenda');
+      // R4-779-04: gravado antes do envio.
+      expect(repositorios.consulta.linhas('consulta-1')[0]).toEqual(expect.objectContaining({ googleDestinos: ['marca-da-agenda'] }));
       return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', criadoAgora: true };
     }) as never);
     await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);

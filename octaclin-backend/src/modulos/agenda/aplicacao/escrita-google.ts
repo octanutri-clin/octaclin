@@ -35,6 +35,8 @@ export interface EscritaGoogle<P = unknown> {
   vinculoInicial?: VinculoEventoGoogle;
   chave: string;
   projetar: (consulta: AgendaConsultaOrm) => P;
+  /** R4-779-11: última observação do evento ativo antes desta escrita. */
+  vistoAtivo: string;
 }
 
 /** Erro fixo da falha reprocessável de evento desatualizado (sem dado do paciente nem texto do Google). */
@@ -60,17 +62,70 @@ export const ERRO_EVENTO_GOOGLE_INCERTO = 'Evento do Google pode ter sido criado
 export const ERRO_EVENTO_GOOGLE_CANCELADO =
   'O evento desta consulta foi excluído no Google Agenda e não é recriado automaticamente. Se precisar dele, crie o evento direto no Google Agenda.';
 
-/** R4-756-01: escrita alocada com a anterior sem resposta gravada (servidor caiu, resultado superado) apaga a marca. */
+/** R4-779-01/07: em `google_destinos`, falta um pedaço da história: agenda não identificada, ou escrita que não a registrou. */
+export const DESTINO_GOOGLE_DESCONHECIDO = 'desconhecida';
+
+/** Agendas em que o evento ainda pode estar. `undefined`: a lista não conta a história inteira e não prova nada. */
+export function destinosGoogleConhecidos(consulta: AgendaConsultaOrm): string[] | undefined {
+  const { googleDestinos: destinos, googleDestinosSeq: seq, googleEscritaSeq: escrita } = consulta;
+  const vinculoRegistrado = !consulta.googleEventId || consulta.googleVinculoRegistrado;
+  return destinos && seq === (escrita ?? '0') && vinculoRegistrado && !destinos.includes(DESTINO_GOOGLE_DESCONHECIDO) ? destinos : undefined;
+}
+
+/** R4-779-04: agenda que vai receber a criação do evento. */
+export const SQL_GRAVAR_DESTINO_GOOGLE = `UPDATE agenda_consultas SET google_destinos = CASE
+      WHEN COALESCE($3::text, 'desconhecida') = ANY(google_destinos) THEN google_destinos
+      ELSE array_append(COALESCE(google_destinos, '{desconhecida}'), COALESCE($3::text, 'desconhecida')) END
+  WHERE id = $1 AND tenant_id = $2`;
+
+/**
+ * R4-779-11: o Google mostrou, nesta agenda, o evento da consulta ativo. Lista nula já não prova nada. A observação ganha um
+ * número mesmo com a agenda já na lista: ele vence qualquer exclusão cuja conferência começou antes.
+ */
+export const SQL_OBSERVAR_EVENTO_GOOGLE = `UPDATE agenda_consultas SET google_visto_ativo = nextval('google_observacoes_seq'),
+    google_destinos = CASE WHEN COALESCE($3::text, 'desconhecida') = ANY(google_destinos) THEN google_destinos
+      WHEN google_destinos IS NOT NULL THEN array_append(google_destinos, COALESCE($3::text, 'desconhecida')) END
+  WHERE id = $1 AND tenant_id = $2`;
+
+/** R4-779-11: `$n` é o número de observação que a conferência conhecia ao começar. Depois dela, ninguém viu o evento ativo. */
+const sqlProvaVigente = (n: number) => `COALESCE(google_visto_ativo, 0) <= $${n}::bigint`;
+
+/** R4-779-01: o Google confirmou, nesta agenda, que o evento da consulta não existe mais. */
+export const SQL_TIRAR_DESTINO_GOOGLE = `UPDATE agenda_consultas SET google_destinos = array_remove(google_destinos, $3::text)
+  WHERE id = $1 AND tenant_id = $2 AND $3::text = ANY(google_destinos) AND ${sqlProvaVigente(4)}`;
+
+/** Trava a consulta e diz se a prova de uma conferência ainda vale. */
+export const SQL_TRAVAR_E_CONFERIR_PROVA_GOOGLE = `SELECT ${sqlProvaVigente(3)} AS vigente FROM agenda_consultas
+  WHERE id = $1 AND tenant_id = $2 FOR NO KEY UPDATE`;
+
+/**
+ * Nada desta consulta pode estar no Google (`c` é a consulta): a lista conta a história inteira e está vazia, porque nada foi
+ * enviado ou porque cada agenda saiu com prova. Com vínculo, só vale se ele foi gravado por uma versão que registra, que põe a
+ * agenda dele na lista: uma versão anterior pode ter adotado, sem registrar, um evento restaurado no Google (R4-779-11).
+ */
+export const SQL_SEM_EVENTO_NO_GOOGLE = `coalesce(c.google_destinos = '{}' and c.google_destinos_seq = c.google_escrita_seq
+    and (c.google_event_id is null or c.google_vinculo_registrado), false)`;
+
+/** R4-756-01: escrita alocada com a anterior sem resposta gravada (servidor caiu, resultado superado) apaga a marca.
+ * R4-779-07: a lista de destinos só continua valendo se a escrita anterior e o vínculo atual também são de uma versão que
+ * registra. */
 export const SQL_ALOCAR_SEQ_ESCRITA_GOOGLE = `WITH alocada AS (
     UPDATE agenda_consultas SET google_escrita_seq = google_escrita_seq + 1,
-      google_escritas_respondidas = google_escritas_respondidas AND google_escrita_seq = google_resumo_seq
+      google_escritas_respondidas = google_escritas_respondidas AND google_escrita_seq = google_resumo_seq,
+      google_destinos_seq = google_escrita_seq + 1,
+      google_destinos = CASE
+        WHEN google_destinos_seq = google_escrita_seq AND (google_event_id IS NULL OR google_vinculo_registrado) THEN google_destinos
+        WHEN 'desconhecida' = ANY(google_destinos) THEN google_destinos
+        ELSE array_append(google_destinos, 'desconhecida') END
     WHERE id = $1 AND tenant_id = $2
     RETURNING google_escrita_seq
   )
   SELECT google_escrita_seq::text AS seq FROM alocada`;
 
+/** R4-779-11: vínculo novo fica registrado (a agenda dele entra na lista logo depois, sob o mesmo lock). O que já existia, não muda. */
 export const SQL_GRAVAR_VINCULO_GOOGLE = `UPDATE agenda_consultas
-    SET google_calendar_id = $3, google_event_id = $4, google_event_html_link = $5, atualizado_em = now()
+    SET google_calendar_id = $3, google_event_id = $4, google_event_html_link = $5, atualizado_em = now(),
+      google_vinculo_registrado = CASE WHEN google_event_id IS NULL THEN true ELSE google_vinculo_registrado END
   WHERE id = $1 AND tenant_id = $2`;
 
 /**
@@ -86,6 +141,23 @@ export const SQL_GRAVAR_RESUMO_GOOGLE = `UPDATE agenda_consultas
       payload = (COALESCE(payload, '{}'::jsonb) - 'googleCalendarSeq') || jsonb_build_object('googleCalendar', $3::jsonb),
       atualizado_em = now()
   WHERE id = $1 AND tenant_id = $2`;
+
+/**
+ * CV-04 fatia 3b: o evento da consulta de uma ficha eliminada não existe mais. Tira o vínculo, o link e as cópias legadas, e
+ * deixa o resumo que já significa "excluído no Google": é ele que libera a consulta para a limpeza da agenda.
+ */
+export const SQL_LIMPAR_GOOGLE_DA_FICHA_ELIMINADA = `UPDATE agenda_consultas
+    SET google_calendar_id = NULL, google_event_id = NULL, google_event_html_link = NULL, google_vinculo_registrado = NULL,
+      google_destinos = '{}', google_destinos_seq = google_escrita_seq + 1, google_escrita_seq = google_escrita_seq + 1, google_resumo_seq = google_escrita_seq + 1, google_resumo = $3::jsonb,
+      notificacoes = COALESCE(notificacoes, '{}'::jsonb) - '{googleCalendar,googleCalendarSeq}'::text[],
+      payload = COALESCE(payload, '{}'::jsonb) - '{googleCalendar,googleCalendarSeq}'::text[],
+      atualizado_em = now()
+  WHERE id = $1 AND tenant_id = $2`;
+
+export async function limparGoogleDaFichaEliminada(gerenciador: EntityManager, tenantId: string, consultaId: string): Promise<void> {
+  await gerenciador.query(SQL_LIMPAR_GOOGLE_DA_FICHA_ELIMINADA,
+    [consultaId, tenantId, JSON.stringify({ sincronizado: false, motivo: MOTIVO_EVENTO_GOOGLE_CANCELADO })]);
+}
 
 function vinculoDaConsulta(consulta: AgendaConsultaOrm): VinculoEventoGoogle | undefined {
   return consulta.googleCalendarId && consulta.googleEventId
@@ -124,12 +196,12 @@ export function iniciarEscritaGoogle<P>(
   projetar: (consulta: AgendaConsultaOrm) => P,
   seq: string
 ): EscritaGoogle<P> {
-  return { seq, tipo: 'evento', vinculoInicial: vinculoDaConsulta(consulta), chave: chaveConteudo(consulta, projetar), projetar };
+  return { seq, tipo: 'evento', vinculoInicial: vinculoDaConsulta(consulta), chave: chaveConteudo(consulta, projetar), projetar, vistoAtivo: consulta.googleVistoAtivo ?? '0' };
 }
 
 /** Escrita de cancelamento do evento (DELETE, ou constatação de que não há evento). */
 export function iniciarCancelamentoGoogle(consulta: AgendaConsultaOrm, seq: string): EscritaGoogle {
-  return { seq, tipo: 'cancelamento', vinculoInicial: vinculoDaConsulta(consulta), chave: '', projetar: () => undefined };
+  return { seq, tipo: 'cancelamento', vinculoInicial: vinculoDaConsulta(consulta), chave: '', projetar: () => undefined, vistoAtivo: consulta.googleVistoAtivo ?? '0' };
 }
 
 /**
@@ -156,20 +228,24 @@ export function escritaGoogleVigente(consulta: AgendaConsultaOrm, escrita: Escri
 
 /**
  * Decisão única, sob o lock ficha → consulta, logo antes do PATCH (R4-709-03): ficha que não aceita escrita não
- * envia; conteúdo superado não envia. Não grava nada.
+ * envia; conteúdo superado não envia. R4-779-04: quando o envio é um POST (`destino` informado), grava antes dele a agenda
+ * que vai recebê-lo. Não grava mais nada.
  */
 export async function decidirEscritaGoogle(
   gerenciador: EntityManager,
   tenantId: string,
   consultaId: string,
-  escrita: EscritaGoogle
+  escrita: EscritaGoogle,
+  destino?: string | null
 ): Promise<DecisaoEscritaGoogle> {
   const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
     finalidade: 'escrita',
     ignorarFichaBloqueada: true
   });
   if (!consulta) return 'ficha_indisponivel';
-  return escritaGoogleVigente(consulta, escrita) ? 'vigente' : 'superada';
+  if (!escritaGoogleVigente(consulta, escrita)) return 'superada';
+  if (destino !== undefined) await gerenciador.query(SQL_GRAVAR_DESTINO_GOOGLE, [consultaId, tenantId, destino]);
+  return 'vigente';
 }
 
 /**
@@ -195,15 +271,21 @@ export async function prepararCancelamentoDoEventoVinculado(
   return iniciarCancelamentoGoogle(consulta, await alocarSeqEscritaGoogle(gerenciador, tenantId, consulta.id));
 }
 
-/** Grava o vínculo do evento (SQL explícito; o chamador já trava a consulta) e o reflete na entidade em memória. */
+/**
+ * Grava o vínculo do evento (SQL explícito; o chamador já trava a consulta) e o reflete na entidade em memória.
+ * R4-779-11: `destino` é a agenda em que o evento foi visto ativo; nulo, ela não foi identificada. Vínculo novo sem `destino` só
+ * para o evento já visto como excluído (`excluido`).
+ */
 export async function gravarVinculoGoogle(
   gerenciador: EntityManager,
   tenantId: string,
   consulta: AgendaConsultaOrm,
-  google: { calendarId: string; eventId: string; htmlLink?: string }
+  google: { calendarId: string; eventId: string; htmlLink?: string },
+  visto: { destino?: string | null; excluido?: boolean } = {}
 ): Promise<void> {
   const htmlLink = google.htmlLink ?? null;
   await gerenciador.query(SQL_GRAVAR_VINCULO_GOOGLE, [consulta.id, tenantId, google.calendarId, google.eventId, htmlLink]);
+  if (!consulta.googleEventId && !visto.excluido) await observarEventoGoogle(gerenciador, tenantId, consulta.id, visto.destino ?? null);
   consulta.googleCalendarId = google.calendarId;
   consulta.googleEventId = google.eventId;
   consulta.googleEventHtmlLink = htmlLink ?? undefined;
@@ -349,8 +431,50 @@ export async function reconhecerVinculoAdotadoGoogle(
  *    "evento ausente" desmentido (no número dele); sucesso ou falha mais novos ficam (R4-709-18).
  * 5. Qualquer outro caso: nada muda.
  * Devolve `true` quando gravou algo.
+ * R4-779-01: a exclusão confirmada pelo Google numa agenda tira essa agenda da lista de destinos, seja qual for a precedência da
+ * escrita: o id do evento é fixo por consulta e não volta a ser criado depois de excluído. Menos se ele foi visto ativo depois de a
+ * escrita começar: não dá para saber qual resposta é a mais nova, e a agenda fica (R4-779-11). Visto ativo, a agenda volta à lista.
  */
 export async function registrarResultadoGoogle(
+  gerenciador: EntityManager,
+  tenantId: string,
+  consulta: AgendaConsultaOrm,
+  resultado: ResultadoGoogleCalendar,
+  escrita: EscritaGoogle
+): Promise<boolean> {
+  const gravou = await registrarResultado(gerenciador, tenantId, consulta, resultado, escrita);
+  await observarEventoDoResultado(gerenciador, tenantId, consulta.id, resultado);
+  if (resultado.destinoSemEvento) await tirarDestinoGoogle(gerenciador, tenantId, consulta.id, resultado.destinoSemEvento, escrita.vistoAtivo);
+  return gravou;
+}
+
+/**
+ * R4-779-11: o que o Google mostrou vale em qualquer situação da ficha. Quem descarta o resultado porque ela deixou de aceitar
+ * escrita ainda registra que o evento foi visto ativo. Só a lista de destinos e o número de observação mudam.
+ */
+export async function observarEventoDoResultado(gerenciador: EntityManager, tenantId: string, consultaId: string, resultado: ResultadoGoogleCalendar): Promise<void> {
+  if (resultado.destinoComEvento !== undefined) await observarEventoGoogle(gerenciador, tenantId, consultaId, resultado.destinoComEvento);
+}
+
+/** `destino` nulo: evento ativo numa agenda que o Google não identificou. */
+export async function observarEventoGoogle(gerenciador: EntityManager, tenantId: string, consultaId: string, destino: string | null): Promise<void> {
+  await gerenciador.query(SQL_OBSERVAR_EVENTO_GOOGLE, [consultaId, tenantId, destino]);
+}
+
+/** `vistoAtivo`: o número de observação que quem conferiu conhecia **antes** de perguntar ao Google. */
+export async function tirarDestinoGoogle(
+  gerenciador: EntityManager, tenantId: string, consultaId: string, destino: string, vistoAtivo: string
+): Promise<void> {
+  await gerenciador.query(SQL_TIRAR_DESTINO_GOOGLE, [consultaId, tenantId, destino, vistoAtivo]);
+}
+
+/** Para quem confere várias consultas de uma vez: um número maior que o de toda observação já gravada. */
+export async function marcarInicioDaConferencia(gerenciador: EntityManager): Promise<string> {
+  const [{ numero }] = await gerenciador.query<Array<{ numero: string }>>(`SELECT nextval('google_observacoes_seq')::text AS numero`);
+  return numero;
+}
+
+async function registrarResultado(
   gerenciador: EntityManager,
   tenantId: string,
   consulta: AgendaConsultaOrm,
@@ -402,7 +526,7 @@ export async function registrarResultadoGoogle(
   let gravou = false;
   const vinculoDoResultado = google.sincronizado ? { calendarId: google.calendarId, eventId: google.eventId } : undefined;
   if (google.sincronizado && !vinculoDaConsulta(consulta)) {
-    await gravarVinculoGoogle(gerenciador, tenantId, consulta, google);
+    await gravarVinculoGoogle(gerenciador, tenantId, consulta, google, { destino: google.destinoComEvento });
     gravou = true;
   }
   const vinculo = vinculoDaConsulta(consulta);
@@ -465,6 +589,8 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
     conferidoNoGoogle: _conferido,
     eventoNaoEncontrado: _naoEncontrado,
     naoEncontradoEm: _naoEncontradoEm,
+    destinoSemEvento: _destinoSemEvento,
+    destinoComEvento: _destinoComEvento,
     ...resto
   } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;

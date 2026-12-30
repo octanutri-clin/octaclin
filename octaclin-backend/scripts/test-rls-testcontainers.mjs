@@ -60,6 +60,7 @@ const argumentosJest = [
   'src/modulos/mobile/aplicacao/anexos-ficha-eliminada.integracao.spec.ts',
   'src/modulos/pacientes/aplicacao/eliminar-dados-ficha.integracao.spec.ts',
   'src/modulos/agenda/aplicacao/limpeza-agenda.integracao.spec.ts',
+  'src/modulos/agenda/aplicacao/remocoes-google.integracao.spec.ts',
   'src/modulos/planos-alimentares/aplicacao/consulta-teor-catalogo.integracao.spec.ts'
 ];
 const windows = process.platform === 'win32';

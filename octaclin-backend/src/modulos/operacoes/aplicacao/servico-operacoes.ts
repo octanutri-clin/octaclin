@@ -30,6 +30,7 @@ import {
   iniciarCancelamentoGoogle,
   iniciarEscritaGoogle,
   prepararCancelamentoDoEventoVinculado,
+  observarEventoDoResultado,
   registrarResultadoGoogle,
   resultadoGoogleSemVinculo,
   resumoGoogleDaConsulta
@@ -1336,7 +1337,7 @@ export class ServicoOperacoes {
         : iniciarEscritaGoogle(consulta, (atual: AgendaConsultaOrm) => this.projecaoGoogleOperacional(atual), seqEscrita);
     // R4-709-38: a mesma decisão vale para o POST (consulta sem vínculo), depois do OAuth e antes do envio.
     const confirmarVigencia = consulta.status !== 'cancelada'
-      ? () => this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita))
+      ? (destino?: string | null) => this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita, destino))
       : undefined;
     const google = await this.executarSincronizacaoGoogle(consulta, credenciais, fichaAceitaNoEnvio, confirmarVigencia);
 
@@ -1346,6 +1347,8 @@ export class ServicoOperacoes {
         mensagemNaoEncontrada,
         ignorarFichaBloqueada: true
       });
+      // R4-779-11: o que o Google mostrou vale mesmo sem gravar o resultado.
+      if (!atual) await observarEventoDoResultado(gerenciador, tenantId, consultaId, google);
       if (!atual) return { salvo: undefined, visivel: await lerConsultaSemGravar(gerenciador, tenantId, consultaId, mensagemNaoEncontrada) };
 
       // R4-709-02/07/10/11/13: vínculo e resumo só por SQL explícito, com a precedência da escrita (resultado
@@ -1404,6 +1407,7 @@ export class ServicoOperacoes {
     );
     if (!escrita) return undefined;
     const resultado = await this.googleCalendar.cancelarEvento({
+      consultaId,
       calendarId: google.calendarId,
       eventId: google.eventId,
       credenciais,
@@ -1444,7 +1448,7 @@ export class ServicoOperacoes {
     consulta: AgendaConsultaOrm,
     credenciais: CredenciaisGoogleCalendar | undefined,
     confirmarNoEnvio: () => Promise<boolean>,
-    confirmarVigencia?: () => Promise<DecisaoEscritaGoogle>
+    confirmarVigencia?: (destino?: string | null) => Promise<DecisaoEscritaGoogle>
   ): Promise<ResultadoGoogleCalendar> {
     const entrada = {
       confirmarNoEnvio,
@@ -1467,6 +1471,7 @@ export class ServicoOperacoes {
         return { sincronizado: false, motivo: 'evento_google_ausente' };
       }
       return this.googleCalendar.cancelarEvento({
+        consultaId: consulta.id,
         calendarId: consulta.googleCalendarId,
         eventId: consulta.googleEventId,
         credenciais,

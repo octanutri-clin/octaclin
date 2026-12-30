@@ -592,3 +592,42 @@ export async function reprocessarFalhaComunicacao(id: string): Promise<FalhaComu
     { method: 'POST' }
   );
 }
+
+export type MotivoEventoGoogleBloqueado =
+  | 'sem_conexao' | 'conta_desconhecida' | 'google_desconectado' | 'conexao_trocada' | 'falha_google_calendar' | 'ficha_nao_eliminada';
+
+/** Evento do Google de uma ficha eliminada que o OctaClin não conseguiu apagar. Sem nada do paciente. */
+export interface EventoGoogleBloqueado {
+  id: string;
+  /** Volta na confirmação: o backend recusa se o OctaClin tentou de novo depois da leitura. */
+  versao: string;
+  motivo: MotivoEventoGoogleBloqueado;
+  profissional: string | null;
+  consultaInicioEm: string;
+  consultaFimEm: string;
+  /** Fuso da consulta: a hora mostrada é a da agenda do profissional, não a de quem abriu a tela. */
+  fuso: string;
+  bloqueadoEm: string;
+  /** Um envio ficou sem resposta: só vale a busca feita depois desta hora. */
+  conferirDepoisDe: string | null;
+  podeEncerrar: boolean;
+}
+
+export interface EventosGoogleBloqueados {
+  aguardando: number;
+  total: number;
+  /** Posição de onde a página partiu; nula no começo, inclusive quando o backend precisou voltar a ele. */
+  depoisDe: string | null;
+  proxima: string | null;
+  itens: EventoGoogleBloqueado[];
+}
+
+export async function carregarEventosGoogleBloqueados(depoisDe?: string, opcoes?: { signal?: AbortSignal }): Promise<EventosGoogleBloqueados> {
+  return requisitar<EventosGoogleBloqueados>(`/api/operacoes/lgpd/eventos-google${depoisDe ? `?depoisDe=${encodeURIComponent(depoisDe)}` : ''}`, { signal: opcoes?.signal, cache: 'no-store' });
+}
+
+export async function encerrarEventoGoogleBloqueado({ id, versao }: Pick<EventoGoogleBloqueado, 'id' | 'versao'>): Promise<{ encerrado: boolean }> {
+  return requisitar<{ encerrado: boolean }>(`/api/operacoes/lgpd/eventos-google/${encodeURIComponent(id)}/encerrar`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versao })
+  });
+}

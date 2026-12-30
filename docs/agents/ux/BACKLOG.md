@@ -269,6 +269,13 @@ lista de pacientes. Simulações sequenciais pelo agente principal, não indepen
 C (2026-12-25): sem P0/P1 aberto; aplicados NUX-C-01 (arquivo cortado não é salvo), NUX-C-02 e PUX-C-01.
 [A e B](reports/FOOD06-CV03-EXPORTAR-FICHA-AB-2026-12-24/consolidado.md), [C](reports/FOOD06-CV03-EXPORTAR-FICHA-C-2026-12-25/consolidado.md).
 
+## FOOD06 CV-04 3c — eventos do Google de fichas eliminadas, revisões A, B e C, 2026-12-27
+
+Parte nova em Operações > LGPD, sem dado do paciente. Sem P0; P1 aplicados (NUX-01, NUX-02, NUX-09, NUX-11, NUX-12, NUX-13, NUX-16, NUX-18, PUX-01, PUX-02, PUX-03). BACKLOG: avisar o próprio
+profissional pelo sino (NUX-06), botão "Tentar de novo" (NUX-07), confirmar de uma vez as consultas de quem nunca usou o Google ou sem conta conhecida (NUX-10) e lembrar da data anterior quando a consulta foi remarcada
+(NUX-08). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/FOOD06-CV04-EVENTOS-GOOGLE-ABC-2026-12-27/consolidado.md).
+
 ## Portal do paciente — avisos de sessão, contador da conversa e "Atualizar plano", revisões A, B e C, 2026-12-28
 
 Fecha três itens do backlog do portal: contador e limite visível na conversa (PUX-02 de 2026-12-07), botão "Entrar" com retorno à
