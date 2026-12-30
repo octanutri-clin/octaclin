@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
-import type { DataSourceOptions } from 'typeorm';
+import { DataSource, EntitySchema, type DataSourceOptions } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { atualizar, conferirAlvo, type Modo } from './atualizar-producao-1099';
 import { criarOpcoesTypeOrm } from './opcoes-typeorm';
@@ -18,24 +18,30 @@ describe('atualização de produção: alvo', () => {
     { username: 'dona', password: 'sintetica' }).href;
   const repo = (head = sha, sujo = '') => (args: string[]) => (args[0] === 'rev-parse' ? head : sujo);
 
-  it('aceita o commit aprovado, limpo, e o endpoint esperado', () => {
-    expect(() => conferirAlvo(sha, 'ep-certo-123', url, repo())).not.toThrow();
+  const alvo = (extra = {}) => ({ commit: sha, endpoint: 'ep-certo-123', banco: 'banco', roleAplicacao: 'aplicacao', ...extra });
+
+  it('aceita o commit aprovado, limpo, no endpoint e no banco esperados', () => {
+    expect(() => conferirAlvo(alvo(), url, repo())).not.toThrow();
   });
 
   it.each([
-    ['commit diferente', sha, 'ep-certo-123', url, repo('b'.repeat(40))],
-    ['commit abreviado', 'aaaaaaaa', 'ep-certo-123', url, repo('aaaaaaaa')],
-    ['arquivos alterados', sha, 'ep-certo-123', url, repo(sha, ' M arquivo')],
-    ['outro endpoint', sha, 'ep-errado-9', url, repo()],
-    ['endpoint vazio', sha, '', url, repo()],
-    ['pooler', sha, 'ep-certo-123', url.replace('ep-certo-123', 'ep-certo-123-pooler'), repo()],
-    ['pooler nos dois', sha, 'ep-certo-123-pooler', url.replace('ep-certo-123', 'ep-certo-123-pooler'), repo()],
-    ['sem URL', sha, 'ep-certo-123', undefined, repo()]
-  ])('recusa %s sem mostrar a URL', (_nome, commit, endpoint, banco, git) => {
+    ['commit diferente', alvo(), url, repo('b'.repeat(40))],
+    ['commit abreviado', alvo({ commit: 'aaaaaaaa' }), url, repo('aaaaaaaa')],
+    ['arquivos alterados', alvo(), url, repo(sha, ' M arquivo')],
+    ['outro endpoint', alvo({ endpoint: 'ep-errado-9' }), url, repo()],
+    ['endpoint vazio', alvo({ endpoint: '' }), url, repo()],
+    ['pooler', alvo(), url.replace('ep-certo-123', 'ep-certo-123-pooler'), repo()],
+    ['pooler nos dois', alvo({ endpoint: 'ep-certo-123-pooler' }), url.replace('ep-certo-123', 'ep-certo-123-pooler'), repo()],
+    ['outro banco no mesmo endpoint', alvo({ banco: 'outro' }), url, repo()],
+    ['banco vazio', alvo({ banco: '' }), url.replace('/banco', '/'), repo()],
+    ['a role da aplicação no lugar da owner', alvo({ roleAplicacao: 'dona' }), url, repo()],
+    ['role da aplicação vazia', alvo({ roleAplicacao: '' }), url, repo()],
+    ['sem URL', alvo(), undefined, repo()]
+  ])('recusa %s sem mostrar a URL', (_nome, esperado, banco, git) => {
     let erro: Error | undefined;
-    try { conferirAlvo(commit, endpoint, banco, git); } catch (e) { erro = e as Error; }
+    try { conferirAlvo(esperado, banco, git); } catch (e) { erro = e as Error; }
     expect(erro).toBeInstanceOf(Error);
-    expect(erro!.message).not.toMatch(/sintetica|neon\.tech/);
+    expect(erro!.message).not.toMatch(/sintetica|neon\.tech|dona|certo/);
   });
 });
 
@@ -45,8 +51,8 @@ suite('atualização de produção em PostgreSQL descartável', () => {
   let conn: { host: string; port: number; database: string };
   const saida: string[] = [];
   const tenant = randomUUID();
-  const rodar = (modo: Modo, extra: Partial<DataSourceOptions> = {}, espera?: string) => atualizar(modo,
-    { type: 'postgres', ...conn, username: 'dona', password: 'sintetica', entities: [], migrations, synchronize: false, logging: false, ...extra } as DataSourceOptions,
+  const rodar = (modo: Modo, extra: Partial<DataSourceOptions> = {}, espera?: string, alvo = {}) => atualizar(modo,
+    { banco: conn.database, roleAplicacao: 'aplicacao', ...alvo }, { type: 'postgres', ...conn, username: 'dona', password: 'sintetica', entities: [], migrations, synchronize: false, logging: false, ...extra } as DataSourceOptions,
     (linha) => saida.push(linha), espera);
   const cliente = async (user: string) => {
     const c = new Client({ ...conn, user, password: 'sintetica' });
@@ -55,6 +61,16 @@ suite('atualização de produção em PostgreSQL descartável', () => {
   const aplicadas = async () => (await owner.query('select name from migrations order by timestamp')).rows.map((r) => r.name);
   const antigos = async () => Number((await owner.query('select count(*) n from pacientes where legal_basis = $1', [ANTIGO])).rows[0].n);
   const nova = (base = ANTIGO, c = owner) => c.query('insert into pacientes(id, tenant_id, status_ciclo_vida, legal_basis) values ($1, $2, $3, $4)', [randomUUID(), tenant, 'RETENTION_HELD', base]);
+
+  const aoConfirmar = (acao: (confirmar: () => Promise<void>) => Promise<void>) => {
+    const criar = DataSource.prototype.createQueryRunner;
+    return jest.spyOn(DataSource.prototype, 'createQueryRunner').mockImplementation(function (this: DataSource, ...args) {
+      const q = criar.apply(this, args);
+      const confirmar = q.commitTransaction.bind(q);
+      q.commitTransaction = () => acao(confirmar);
+      return q;
+    });
+  };
 
   beforeEach(async () => {
     saida.length = 0;
@@ -91,7 +107,7 @@ suite('atualização de produção em PostgreSQL descartável', () => {
     await rodar('aplicar');
     expect((await aplicadas()).slice(1)).toEqual(migrations.map((m) => m.name));
     expect(await antigos()).toBe(0);
-    await expect(rodar('aplicar')).rejects.toThrow('pendentes');
+    expect(saida.join('\n')).toMatch(/As seis migrations foram aplicadas/);
   });
 
   it('recusa quando a lista de pendentes não é a esperada', async () => {
@@ -127,10 +143,129 @@ suite('atualização de produção em PostgreSQL descartável', () => {
     expect(saida.join('\n')).toMatch(/Nenhuma das seis ficou aplicada/);
   });
 
-  it('avisa quando a role da aplicação não alcança as tabelas novas', async () => {
-    await owner.query('alter default privileges for role dona in schema public revoke insert on tables from aplicacao');
+  it.each(['conferir', 'aplicar', 'rotulo'] as const)('%s: conectar não escreve, mesmo com a configuração mandando (R4-794-06)', async (modo) => {
+    await owner.query("create database vazio owner dona");
+    const vazio = new Client({ ...conn, database: 'vazio', user: 'owner', password: 'owner-synthetic' });
+    await vazio.connect();
+    const entities = [new EntitySchema({ name: 'coisa', columns: { id: { type: 'uuid', primary: true, generated: 'uuid' } } })];
+    try {
+      await expect(rodar(modo, { database: 'vazio', entities, migrationsRun: true, synchronize: true, dropSchema: true, installExtensions: true } as never, undefined, { banco: 'vazio' }))
+        .rejects.toThrow('OctaClin');
+      const { rows } = await vazio.query(`select (select count(*) from pg_extension where extname <> 'plpgsql')::int extensoes,
+        (select count(*) from pg_class where relnamespace = 'public'::regnamespace)::int objetos`);
+      expect(rows).toEqual([{ extensoes: 0, objetos: 0 }]);
+    } finally { await vazio.end(); }
+  });
+
+  it('para se a conexão não vier em somente leitura, e conecta com toda escrita automática desligada', async () => {
+    const conectar = DataSource.prototype.initialize;
+    let usadas: Record<string, unknown> = {};
+    const espia = jest.spyOn(DataSource.prototype, 'initialize').mockImplementation(function (this: DataSource) {
+      usadas = { ...this.options };
+      delete (this.options as unknown as { extra: { options?: string } }).extra.options;
+      return conectar.call(this);
+    });
+    try {
+      await expect(rodar('aplicar', { migrationsRun: true, synchronize: true, dropSchema: true, installExtensions: true } as never)).rejects.toThrow('somente leitura');
+    } finally { espia.mockRestore(); }
+    expect(usadas).toMatchObject({ migrationsRun: false, synchronize: false, dropSchema: false, installExtensions: false });
+    expect(await aplicadas()).toHaveLength(1);
+  });
+
+  it('conferir: a flag de boot ligada não aplica nada (R4-794-06)', async () => {
+    await rodar('conferir', { migrationsRun: true });
+    expect(await aplicadas()).toHaveLength(1);
+    expect(await antigos()).toBe(1);
+  });
+
+  it('recusa outro banco do mesmo endpoint, mesmo igual em tudo (R4-794-07)', async () => {
+    for (const modo of ['conferir', 'aplicar', 'rotulo'] as const) {
+      await expect(rodar(modo, {}, undefined, { banco: 'o_do_backend' })).rejects.toThrow('outro banco');
+    }
+    expect(await aplicadas()).toHaveLength(1);
+    expect(saida.join('\n')).not.toMatch(/atualizacao_test|o_do_backend/);
+  });
+
+  it('recusa role que não é a dona das tabelas (R4-794-07)', async () => {
+    await owner.query(`create role intrusa login bypassrls password 'sintetica'; grant select, update on all tables in schema public to intrusa`);
+    await expect(rodar('aplicar', { username: 'intrusa' } as never)).rejects.toThrow('dona');
+    expect(await aplicadas()).toHaveLength(1);
+  });
+
+  it.each([
+    ['não existe', ''],
+    ['alcança todas as clínicas', 'alter role aplicacao bypassrls'],
+    ['não consegue entrar', 'alter role aplicacao nologin'],
+    ['não usa a tabela de fichas', 'revoke all on pacientes from aplicacao']
+  ])('recusa quando a role da aplicação %s', async (_nome, sql) => {
+    if (sql) await owner.query(sql);
+    await expect(rodar('conferir', {}, undefined, sql ? {} : { roleAplicacao: 'nao_existe' })).rejects.toThrow('role da aplicacao');
+    await expect(rodar('aplicar', {}, undefined, sql ? {} : { roleAplicacao: 'nao_existe' })).rejects.toThrow('role da aplicacao');
+    expect(await aplicadas()).toHaveLength(1);
+  });
+
+  it.each(['select', 'insert', 'update', 'delete'])('sem %s nas tabelas novas: nada fica aplicado, e depois de corrigir a repetição aplica (R4-794-08)', async (permissao) => {
+    await owner.query(`alter default privileges for role dona in schema public revoke ${permissao} on tables from aplicacao`);
     await expect(rodar('aplicar')).rejects.toThrow('permissao');
+    expect(await aplicadas()).toHaveLength(1);
+    expect(await antigos()).toBe(1);
+    expect(saida.join('\n')).toMatch(/Nenhuma das seis ficou aplicada/);
+    await owner.query(`alter default privileges for role dona in schema public grant ${permissao} on tables to aplicacao`);
+    await rodar('aplicar');
     expect(await aplicadas()).toHaveLength(7);
+  });
+
+  it('repetir com as seis aplicadas confere de novo e não repete nada (R4-794-08)', async () => {
+    await rodar('aplicar');
+    const antes = (await owner.query("select xmin::text x, name from migrations order by id")).rows;
+    for (const modo of ['conferir', 'aplicar'] as const) {
+      saida.length = 0;
+      // A aplicação já pode estar no ar: aqui nada é alterado.
+      const app = await cliente('aplicacao');
+      try { await rodar(modo); } finally { await app.end(); }
+      expect(saida.join('\n')).toMatch(/As seis ja estavam aplicadas/);
+      expect(saida.join('\n')).not.toMatch(/foram aplicadas|pode aplicar/);
+    }
+    expect((await owner.query("select xmin::text x, name from migrations order by id")).rows).toEqual(antes);
+    await owner.query('revoke insert on registros_financeiros from aplicacao');
+    await expect(rodar('conferir')).rejects.toThrow('permissao');
+    await owner.query('grant insert on registros_financeiros to aplicacao');
+    await nova();
+    await expect(rodar('conferir')).rejects.toThrow('rotulo');
+    expect(await antigos()).toBe(1);
+  });
+
+  it('resposta perdida depois de confirmar: avisa, e a repetição mostra que entraram (R4-794-08)', async () => {
+    const espia = aoConfirmar(async (confirmar) => {
+      await confirmar();
+      await owner.query("select pg_terminate_backend(pid) from pg_stat_activity where usename = 'dona'");
+      throw new Error('conexao perdida');
+    });
+    try { await expect(rodar('aplicar')).rejects.toThrow('Nao se sabe'); } finally { espia.mockRestore(); }
+    expect(saida.join('\n')).not.toMatch(/Nenhuma das seis|foram aplicadas/);
+    expect(await aplicadas()).toHaveLength(7);
+    await rodar('aplicar');
+    expect(saida.join('\n')).toMatch(/As seis ja estavam aplicadas/);
+  });
+
+  it('conexão perdida antes de confirmar: avisa, e a repetição mostra que não entraram', async () => {
+    const espia = aoConfirmar(async () => {
+      await owner.query("select pg_terminate_backend(pid) from pg_stat_activity where usename = 'dona'");
+      throw new Error('conexao perdida');
+    });
+    try { await expect(rodar('aplicar')).rejects.toThrow('Nao se sabe'); } finally { espia.mockRestore(); }
+    expect(await aplicadas()).toHaveLength(1);
+    await rodar('aplicar');
+    expect(await aplicadas()).toHaveLength(7);
+  });
+
+  it('falha depois de confirmar com a conexão viva: diz que as seis ficaram', async () => {
+    const espia = aoConfirmar(async (confirmar) => {
+      await confirmar();
+      throw new Error('falha tardia');
+    });
+    try { await expect(rodar('aplicar')).rejects.toThrow('Repita'); } finally { espia.mockRestore(); }
+    expect(saida.join('\n')).toMatch(/As seis ficaram aplicadas/);
   });
 
   it('rotulo: corrige o que a versão antiga gravou depois e pode repetir', async () => {

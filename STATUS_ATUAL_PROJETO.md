@@ -22,7 +22,7 @@ Observado em 2026-12-30 em `main` (`52f5afa7`), nas PRs, no banco do staging e n
 - **Rotinas automáticas em dobro:** corrigido na #792; cada `@Cron` roda uma vez por horário.
 - **Produção:** o web está em `124297c4`. Os deploys do backend falham desde que a cota do banco acabou, então web e backend estão em
   versões diferentes; a previsão é voltar em 2027-01-01. O banco não foi consultado.
-- **Migrations pendentes em produção:** 1093, 1094, 1096, 1097, 1098 e 1099. Entram juntas, com o sistema parado, pela
+- **Migrations pendentes em produção:** 1093, 1094, 1096, 1097, 1098 e 1099. Entram juntas, com o sistema fechado ao público, pela
   [sequência única do runbook](RUNBOOK_PRODUCAO.md#producao-parada-antes-da-1093-sequencia-unica).
 - **Todo merge na `main` publica também em produção.** De 2027-01-01 em diante, nenhum merge antes de concluída a sequência acima.
 - **Próximo:** parecer da #788; sequência única em produção, com autorização no dia; depois do deploy de produção, #724 e #749, nesta ordem.

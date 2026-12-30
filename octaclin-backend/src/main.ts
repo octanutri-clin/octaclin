@@ -11,6 +11,7 @@ import { validarSegredosJwt } from './modulos/auth/infraestrutura/configuracao-j
 import { obterPapelProcesso } from './infraestrutura/processamento/papel-processo';
 import { redisConfigurado } from './modulos/comunicacoes/aplicacao/configuracao-redis';
 import { ServicoTelemetriaOperacional } from './infraestrutura/observabilidade/servico-telemetria-operacional';
+import { chaveManutencao, criarMiddlewareManutencao } from './infraestrutura/http/middleware-manutencao';
 import { criarPipeValidacaoHttp } from './infraestrutura/http/pipe-validacao-http';
 
 function normalizarOrigemCors(origem: string, producao: boolean): string {
@@ -118,6 +119,10 @@ function validarCorsProducao() {
 
 async function iniciarAplicacao() {
   const papel = obterPapelProcesso();
+  const manutencao = chaveManutencao();
+  if (manutencao && papel !== 'web') {
+    throw new Error('Em manutencao, OCTACLIN_PROCESSO deve ser web: as filas ficam paradas.');
+  }
   if (process.env.NODE_ENV === 'production' && papel !== 'web' && !redisConfigurado()) {
     throw new Error('REDIS_URL ou REDIS_HOST deve ser configurado para executar processadores em producao.');
   }
@@ -128,6 +133,7 @@ async function iniciarAplicacao() {
   }
   const aplicacao = await NestFactory.create<NestExpressApplication>(ModuloAplicacao, { rawBody: true });
   aplicacao.enableShutdownHooks();
+  if (manutencao) aplicacao.use(criarMiddlewareManutencao(manutencao));
   aplicacao.use(middlewareAnalisesFactuais, middlewareRestricoesClinicas);
   aplicacao.useBodyParser('json', { limit: '100kb' });
   aplicacao.use(middlewareErroAnalisesFactuais, middlewareLimiteAnalisesFactuais, middlewareErroRestricoesClinicas);

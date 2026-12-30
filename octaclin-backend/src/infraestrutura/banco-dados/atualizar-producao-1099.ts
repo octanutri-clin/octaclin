@@ -10,7 +10,7 @@ import { criarOpcoesTypeOrm } from './opcoes-typeorm';
  */
 export type Modo = 'conferir' | 'aplicar' | 'rotulo';
 const MODOS: readonly string[] = ['conferir', 'aplicar', 'rotulo'];
-const PENDENTES = ['1093', '1094', '1096', '1097', '1098', '1099'];
+const PENDENTES = '1093, 1094, 1096, 1097, 1098, 1099';
 const ANTIGO = 'cfm_guarda_prontuario';
 const NOVO = 'cfn_594_2017_lei_13787_2018';
 
@@ -22,30 +22,52 @@ const SILENCIOSO: Logger = { logQuery: nada, logQueryError: nada, logQuerySlow: 
 
 const git = (args: string[]): string => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
-export function conferirAlvo(commit: string, endpoint: string, url: string | undefined, rodarGit = git): void {
-  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Parada('Informe o commit aprovado completo, com 40 caracteres.');
-  if (rodarGit(['rev-parse', 'HEAD']) !== commit) throw new Parada('A pasta nao esta no commit aprovado.');
+/** Anotados do backend em uso; a role da owner vem na URL e e conferida contra a dona das tabelas. */
+export interface Alvo { commit: string; endpoint: string; banco: string; roleAplicacao: string }
+
+export function conferirAlvo(alvo: Alvo, url: string | undefined, rodarGit = git): void {
+  if (!/^[0-9a-f]{40}$/.test(alvo.commit)) throw new Parada('Informe o commit aprovado completo, com 40 caracteres.');
+  if (!alvo.endpoint || !alvo.banco || !alvo.roleAplicacao) throw new Parada('Faltou o endpoint, o banco ou a role anotados do backend.');
+  if (rodarGit(['rev-parse', 'HEAD']) !== alvo.commit) throw new Parada('A pasta nao esta no commit aprovado.');
   if (rodarGit(['status', '--porcelain'])) throw new Parada('A pasta tem arquivos alterados. Use uma copia limpa.');
-  let host: string;
-  try { host = new URL(url ?? '').hostname; } catch { throw new Parada('DATABASE_URL ausente ou invalida.'); }
+  let host: string, banco: string, role: string;
+  try {
+    const destino = new URL(url ?? '');
+    host = destino.hostname;
+    [banco, role] = [destino.pathname.slice(1), destino.username].map(decodeURIComponent);
+  } catch { throw new Parada('DATABASE_URL ausente ou invalida.'); }
   const primeiro = host.split('.')[0];
   if (primeiro.endsWith('-pooler')) throw new Parada('Use a URL direta, sem -pooler.');
-  if (endpoint !== primeiro && endpoint !== host) throw new Parada('A URL aponta para outro endpoint. Nada foi feito.');
+  if (alvo.endpoint !== primeiro && alvo.endpoint !== host) throw new Parada('A URL aponta para outro endpoint. Nada foi feito.');
+  if (alvo.banco !== banco) throw new Parada('A URL aponta para outro banco do mesmo endpoint. Nada foi feito.');
+  if (alvo.roleAplicacao === role) throw new Parada('Esta e a URL da aplicacao. Use a da role owner.');
 }
 
 const numero = (nome: string): string => nome.slice(-4);
+const lerPendentes = async (executor: MigrationExecutor): Promise<string> =>
+  (await executor.getPendingMigrations()).map((m) => numero(m.name)).join(', ');
 
 async function contarAntigos(q: QueryRunner): Promise<number> {
   const [linha] = await q.query('select count(*)::int as total from pacientes where legal_basis = $1', [ANTIGO]);
   return linha.total;
 }
 
-async function conferirBanco(q: QueryRunner, executor: MigrationExecutor): Promise<string[]> {
-  const [sessao] = await q.query(`select rolbypassrls or rolsuper as alcanca, to_regclass('public.migrations') is not null as octaclin
+/** Pergunta ao banco conectado, e nao a URL: e nesta conexao que as migrations rodam. */
+async function conferirBanco(q: QueryRunner, alvo: Pick<Alvo, 'banco' | 'roleAplicacao'>): Promise<void> {
+  const [sessao] = await q.query(`select current_database() as banco, rolbypassrls or rolsuper as alcanca,
+      current_setting('transaction_read_only') = 'on' as leitura,
+      to_regclass('public.migrations') is not null and to_regclass('public.pacientes') is not null as octaclin
     from pg_roles where rolname = current_user`);
-  if (!sessao.octaclin) throw new Parada('Este banco nao tem a tabela de migrations do OctaClin.');
+  if (!sessao.leitura) throw new Parada('A conexao nao comecou em somente leitura.');
+  if (sessao.banco !== alvo.banco) throw new Parada('A conexao abriu outro banco. Nada foi feito.');
+  if (!sessao.octaclin) throw new Parada('Este banco nao tem as tabelas do OctaClin.');
   if (!sessao.alcanca) throw new Parada('A role nao tem BYPASSRLS. Use a role owner.');
-  return (await executor.getPendingMigrations()).map((m) => numero(m.name));
+  const [tabelas] = await q.query(`select bool_and(pg_has_role(current_user, relowner, 'USAGE')) as dona
+    from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')`);
+  if (!tabelas.dona) throw new Parada('Esta role nao e a dona das tabelas. Use a role owner.');
+  const [aplicacao] = await q.query(`select count(*)::int as ok from pg_roles where rolname = $1 and rolcanlogin
+      and not rolsuper and not rolbypassrls and has_table_privilege(oid, 'public.pacientes', 'UPDATE')`, [alvo.roleAplicacao]);
+  if (!aplicacao.ok) throw new Parada('A role da aplicacao anotada nao existe neste banco ou nao tem o acesso esperado.');
 }
 
 async function exigirSemEscritores(q: QueryRunner): Promise<void> {
@@ -58,28 +80,36 @@ async function exigirSemEscritores(q: QueryRunner): Promise<void> {
 }
 
 /** As tabelas novas herdam as permissoes padrao da owner; se elas mudaram, o backend novo so falharia no uso. */
-async function exigirPermissoes(q: QueryRunner): Promise<void> {
-  const [linha] = await q.query(`select count(*)::int as roles, count(*) filter (where not (
-        has_table_privilege(oid, 'public.agenda_remocoes_google', 'SELECT') and has_table_privilege(oid, 'public.agenda_remocoes_google', 'INSERT')
-        and has_table_privilege(oid, 'public.agenda_remocoes_google', 'UPDATE') and has_table_privilege(oid, 'public.agenda_remocoes_google', 'DELETE')
-        and has_table_privilege(oid, 'public.registros_financeiros', 'SELECT') and has_table_privilege(oid, 'public.registros_financeiros', 'INSERT')
-        and has_sequence_privilege(oid, 'public.google_observacoes_seq', 'USAGE')))::int as sem
-    from pg_roles where rolcanlogin and not rolsuper and not rolbypassrls and has_table_privilege(oid, 'public.pacientes', 'UPDATE')`);
-  if (!linha.roles || linha.sem) throw new Parada('As migrations entraram, mas a role da aplicacao esta sem permissao nas tabelas novas. Nao publique o backend.');
+async function exigirEstadoFinal(q: QueryRunner, roleAplicacao: string): Promise<void> {
+  const [linha] = await q.query(`select
+      has_table_privilege($1, 'public.agenda_remocoes_google', 'SELECT') and has_table_privilege($1, 'public.agenda_remocoes_google', 'INSERT')
+      and has_table_privilege($1, 'public.agenda_remocoes_google', 'UPDATE') and has_table_privilege($1, 'public.agenda_remocoes_google', 'DELETE')
+      and has_table_privilege($1, 'public.registros_financeiros', 'SELECT') and has_table_privilege($1, 'public.registros_financeiros', 'INSERT')
+      and has_sequence_privilege($1, 'public.google_observacoes_seq', 'USAGE') as pode`, [roleAplicacao]);
+  if (!linha.pode) throw new Parada('A role da aplicacao fica sem permissao nas tabelas novas. Corrija a permissao padrao e repita.');
+  if (await contarAntigos(q)) throw new Parada('Ha ficha com o rotulo antigo. Encerre a versao antiga e rode o modo rotulo.');
 }
 
-async function aplicar(q: QueryRunner, executor: MigrationExecutor, escrever: (linha: string) => void): Promise<void> {
+async function aplicar(q: QueryRunner, executor: MigrationExecutor, alvo: Pick<Alvo, 'roleAplicacao'>, escrever: (linha: string) => void): Promise<void> {
   executor.transaction = 'all';
+  // A transacao e nossa, e nao do executor: as conferencias finais entram nela e desfazem tudo se reprovarem.
+  await q.startTransaction();
   try {
     await executor.executePendingMigrations();
+    if (await lerPendentes(executor)) throw new Parada('Sobraram migrations pendentes.');
+    await exigirEstadoFinal(q, alvo.roleAplicacao);
+    await q.commitTransaction();
   } catch (erro) {
+    if (q.isTransactionActive) await q.rollbackTransaction().catch(nada);
+    const agora = await lerPendentes(executor).catch(() => undefined);
     const codigo = (erro as { code?: string }).code ?? 'sem codigo';
-    const pendentes = (await executor.getPendingMigrations()).map((m) => numero(m.name));
-    escrever(pendentes.join() === PENDENTES.join() ? 'Nenhuma das seis ficou aplicada.' : `Pendentes agora: ${pendentes.join(', ')}.`);
-    throw new Parada(`A atualizacao falhou (${codigo}).${codigo === '55P03' ? ' Outra sessao estava usando as tabelas; feche-a e repita.' : ''}`);
+    const motivo = erro instanceof Parada ? erro.message
+      : `A atualizacao falhou (${codigo}).${codigo === '55P03' ? ' Outra sessao estava usando as tabelas; feche-a e repita.' : ''}`;
+    if (agora === undefined) throw new Parada(`${motivo} Nao se sabe se as seis entraram. Mantenha suspenso e rode o modo conferir.`);
+    if (agora === PENDENTES) escrever('Nenhuma das seis ficou aplicada.');
+    else escrever(agora ? `Pendentes agora: ${agora}.` : 'As seis ficaram aplicadas.');
+    throw new Parada(agora ? motivo : `${motivo} Repita o bloco para conferir.`);
   }
-  if ((await executor.getPendingMigrations()).length) throw new Parada('Sobraram migrations pendentes. Nao publique o backend.');
-  await exigirPermissoes(q);
 }
 
 async function corrigirRotulo(q: QueryRunner): Promise<void> {
@@ -92,47 +122,70 @@ async function corrigirRotulo(q: QueryRunner): Promise<void> {
     if (await contarAntigos(q)) throw new Parada('Ainda ha rotulo antigo. A correcao foi desfeita.');
     await q.commitTransaction();
   } catch (erro) {
-    await q.rollbackTransaction();
+    if (q.isTransactionActive) await q.rollbackTransaction().catch(nada);
     throw erro;
   }
 }
 
-export async function atualizar(modo: Modo, opcoes: DataSourceOptions, escrever: (linha: string) => void, espera = '10s'): Promise<void> {
-  const fonte = new DataSource({ ...opcoes, logger: SILENCIOSO });
+/** A configuracao da aplicacao pode migrar, sincronizar ou instalar extensao so por conectar. Aqui, conectar nao escreve. */
+function opcoesAdministrativas(opcoes: DataSourceOptions, espera: string): DataSourceOptions {
+  return {
+    ...opcoes,
+    logger: SILENCIOSO,
+    migrationsRun: false,
+    synchronize: false,
+    dropSchema: false,
+    installExtensions: false,
+    extra: {
+      ...(opcoes as { extra?: object }).extra,
+      options: `-c default_transaction_read_only=on -c lock_timeout=${espera} -c statement_timeout=5min`
+    }
+  } as DataSourceOptions;
+}
+
+export async function atualizar(
+  modo: Modo, alvo: Pick<Alvo, 'banco' | 'roleAplicacao'>, opcoes: DataSourceOptions, escrever: (linha: string) => void, espera = '10s'
+): Promise<void> {
+  const fonte = new DataSource(opcoesAdministrativas(opcoes, espera));
   await fonte.initialize();
   const q = fonte.createQueryRunner();
   try {
-    await q.query(`select set_config('lock_timeout', $1, false), set_config('statement_timeout', '5min', false),
-      set_config('default_transaction_read_only', 'on', false)`, [espera]);
+    await conferirBanco(q, alvo);
     const executor = new MigrationExecutor(fonte, q);
-    const pendentes = await conferirBanco(q, executor);
+    const pendentes = await lerPendentes(executor);
     escrever(`Migrations registradas nesta versao: ${fonte.migrations.length}.`);
-    escrever(`Migrations pendentes: ${pendentes.join(', ') || 'nenhuma'}.`);
-    const esperadas = modo === 'rotulo' ? [] : PENDENTES;
-    if (pendentes.join() !== esperadas.join()) {
-      throw new Parada(`As pendentes deviam ser: ${esperadas.join(', ') || 'nenhuma'}. Nada foi alterado.`);
-    }
-    if (modo !== 'rotulo') await exigirSemEscritores(q);
-    if (modo === 'conferir') return escrever('Conferencia aprovada. Nada foi alterado.');
+    escrever(`Migrations pendentes: ${pendentes || 'nenhuma'}.`);
+    const liberarEscrita = () => q.query("select set_config('default_transaction_read_only', 'off', false)");
 
-    await q.query("select set_config('default_transaction_read_only', 'off', false)");
-    if (modo === 'aplicar') await aplicar(q, executor, escrever);
-    else await corrigirRotulo(q);
-    const antigos = await contarAntigos(q);
-    escrever(`Fichas com o rotulo antigo: ${antigos}.`);
-    if (antigos) throw new Parada('Uma versao antiga ainda esta gravando. Encerre-a e rode o modo rotulo de novo.');
-    escrever(modo === 'aplicar' ? 'As seis migrations foram aplicadas.' : 'Rotulo conferido.');
+    if (modo === 'rotulo') {
+      if (pendentes) throw new Parada('Ainda ha migrations pendentes. Nada foi alterado.');
+      await liberarEscrita();
+      await corrigirRotulo(q);
+      return escrever('Fichas com o rotulo antigo: 0. Rotulo conferido.');
+    }
+    if (!pendentes) {
+      await exigirEstadoFinal(q, alvo.roleAplicacao);
+      return escrever('As seis ja estavam aplicadas. Permissoes e rotulo conferidos. Nada foi alterado.');
+    }
+    if (pendentes !== PENDENTES) throw new Parada(`As pendentes deviam ser: ${PENDENTES}. Nada foi alterado.`);
+    await exigirSemEscritores(q);
+    if (modo === 'conferir') return escrever('Conferencia aprovada: pode aplicar. Nada foi alterado.');
+    await liberarEscrita();
+    await aplicar(q, executor, alvo, escrever);
+    escrever('As seis migrations foram aplicadas. Permissoes e rotulo conferidos.');
   } finally {
-    await q.release();
-    await fonte.destroy();
+    // Fechar uma conexao que ja caiu nao pode esconder o motivo.
+    await q.release().catch(nada);
+    await fonte.destroy().catch(nada);
   }
 }
 
 async function principal(): Promise<void> {
-  const [modo = '', commit = '', endpoint = ''] = process.argv.slice(2);
-  if (!MODOS.includes(modo)) throw new Parada('Uso: conferir|aplicar|rotulo <commit> <endpoint>');
-  conferirAlvo(commit, endpoint, process.env.DATABASE_URL);
-  await atualizar(modo as Modo, criarOpcoesTypeOrm() as DataSourceOptions, (linha) => console.log(linha));
+  const [modo = '', commit = '', endpoint = '', banco = '', roleAplicacao = ''] = process.argv.slice(2);
+  if (!MODOS.includes(modo)) throw new Parada('Uso: conferir|aplicar|rotulo <commit> <endpoint> <banco> <role da aplicacao>');
+  const alvo = { commit, endpoint, banco, roleAplicacao };
+  conferirAlvo(alvo, process.env.DATABASE_URL);
+  await atualizar(modo as Modo, alvo, criarOpcoesTypeOrm() as DataSourceOptions, (linha) => console.log(linha));
 }
 
 if (require.main === module) {

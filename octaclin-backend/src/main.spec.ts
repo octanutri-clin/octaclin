@@ -233,6 +233,32 @@ describe('inicializacao da aplicacao', () => {
     expect(mockCriarAplicacao).not.toHaveBeenCalled();
   });
 
+  it('em manutenção, fecha a porta antes de qualquer outra coisa', async () => {
+    process.env.CORS_ORIGINS = 'https://app.octaclin.test';
+    process.env.OCTACLIN_MANUTENCAO_CHAVE = 'chave-sintetica-de-manutencao-com-mais-de-32';
+
+    await carregarMain();
+
+    expect(mockAplicacao.use.mock.calls[0].map((fn: Function) => fn.name)).toEqual(['middlewareManutencao']);
+    expect(mockAplicacao.use.mock.invocationCallOrder[0]).toBeLessThan(mockAplicacao.useBodyParser.mock.invocationCallOrder[0]);
+  });
+
+  it.each([['all', 'chave-sintetica-de-manutencao-com-mais-de-32', 'deve ser web'], ['web', 'curta', '32 caracteres']])(
+    'em manutenção com papel %s e chave %s, não sobe', async (papel, chave, motivo) => {
+      const sair = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+      const erro = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      process.env.CORS_ORIGINS = 'https://app.octaclin.test';
+      process.env.OCTACLIN_PROCESSO = papel;
+      process.env.OCTACLIN_MANUTENCAO_CHAVE = chave;
+      try {
+        await carregarMain();
+        await new Promise(setImmediate);
+        expect(sair).toHaveBeenCalledWith(1);
+        expect(erro).toHaveBeenCalledWith(expect.stringContaining(motivo));
+        expect(mockCriarAplicacao).not.toHaveBeenCalled();
+      } finally { sair.mockRestore(); erro.mockRestore(); }
+    });
+
   it('confia em exatamente um proxy para resolver req.ip atras do proxy do Render', async () => {
     process.env.CORS_ORIGINS = 'https://app.octaclin.test';
     process.env.JWT_SEGREDO = 'segredo-access-sintetico-com-mais-de-32-bytes';

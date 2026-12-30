@@ -283,3 +283,9 @@ mesma tela (PUX-03 de 2026-12-07) e "Atualizar plano" no aviso de erro da troca 
 Aplicados PUX-01 a PUX-05, PUX-B-01 (P1, a janela de confirmação encobria o aviso de erro) e PUX-B-02. BACKLOG: "Entrar" nos
 avisos da gestação e das conquistas. Nutricionista N/A. Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/PORTAL-AVISOS-ABC-2026-12-28/consolidado.md).
+
+## Página de manutenção, revisões A, B e C, 2026-12-30
+
+Página única para quando o sistema é fechado de propósito. Sem P0/P1; aplicados PUX-01, PUX-02 e NUX-01. BACKLOG: avisar antes, dentro do
+sistema, dia e hora da manutenção (NUX-02). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/MANUTENCAO-2026-12-30/consolidado.md).

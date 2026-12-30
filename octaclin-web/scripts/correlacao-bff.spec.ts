@@ -364,6 +364,22 @@ for (const rota of ROTAS_PUBLICAS) {
     }
   });
 
+  test(`${rota.nome}: em manutencao leva a chave ao backend; fora dela, nao`, async () => {
+    const chave = 'chave-sintetica-de-manutencao-com-mais-de-32';
+    const ler = (chamada: ChamadaBackend) => new Headers(chamada.headers).get('x-octaclin-manutencao');
+    // O que o cliente manda nao vale nada.
+    const fora = await saidasDaRota(rota, { 'x-octaclin-manutencao': chave });
+    process.env.OCTACLIN_MANUTENCAO_CHAVE = chave;
+    try {
+      const dentro = await saidasDaRota(rota, {});
+      assert.ok(fora.length > 0 && dentro.length > 0, `${rota.nome} nao chamou o backend`);
+      for (const chamada of fora) assert.equal(ler(chamada), null);
+      for (const chamada of dentro) assert.equal(ler(chamada), chave);
+    } finally {
+      delete process.env.OCTACLIN_MANUTENCAO_CHAVE;
+    }
+  });
+
   test(`${rota.nome}: requisicao sem id nenhum ainda recebe um`, async () => {
     const chamadas = await saidasDaRota(rota, {});
 
@@ -371,6 +387,26 @@ for (const rota of ROTAS_PUBLICAS) {
     for (const chamada of chamadas) assert.match(lerCorrelacao(chamada), PADRAO_UUID);
   });
 }
+
+test('sessao: consulta, renovacao e saida levam a chave de manutencao', async () => {
+  const chave = 'chave-sintetica-de-manutencao-com-mais-de-32';
+  process.env.OCTACLIN_MANUTENCAO_CHAVE = chave;
+  const { chamadas, restaurar } = espionarFetch();
+  try {
+    prepararRequisicao({});
+    await requisitarBackendAutenticado('/pacientes');
+    await revogarSessaoAtual();
+    __setCookies({ ...cookiesSessao(), octaclin_access_expira_em: '2020-01-01T00:00:00.000Z' });
+    await requisitarBackendAutenticado('/pacientes');
+    for (const caminho of ['/pacientes', '/auth/sair', '/auth/renovar']) {
+      assert.ok(chamadas.some((c) => c.url.endsWith(caminho)), `nao chamou ${caminho}`);
+    }
+    for (const chamada of chamadas) assert.equal(new Headers(chamada.headers).get('x-octaclin-manutencao'), chave);
+  } finally {
+    restaurar();
+    delete process.env.OCTACLIN_MANUTENCAO_CHAVE;
+  }
+});
 
 test('o proxy publico compartilhado correlaciona e nao deixa o cliente escolher o id', async () => {
   __setCabecalhos({ [NOME_CABECALHO_CORRELACAO]: REQUEST_ID_HOSTIL });
