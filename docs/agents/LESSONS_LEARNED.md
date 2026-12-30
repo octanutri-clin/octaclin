@@ -385,3 +385,14 @@ do controlador criam as peças à mão e o smoke de telas usa a API de demonstra
 evitar: módulo que exporta uma guarda exporta também o que ela injeta; depois de cada merge, conferir o deploy do staging antes de
 seguir a fila. Controle: `octaclin-backend/src/modulo-aplicacao.spec.ts` resolve todas as dependências da aplicação nos papéis
 `web`, `worker` e `all`, sem banco nem Redis. Status do controle: automated (a conferência do deploy é manual).
+
+## 2026-12-30 — Rotinas automáticas rodando em dobro no mesmo processo
+
+Problema: cada `@Cron` do backend disparava duas vezes por horário. No staging, o log dizia "ja esta sendo processado por outra
+instancia" com uma instância só, e no primeiro minuto depois de dois deploys algumas rotinas falharam com `timeout exceeded when
+trying to connect`. Que a duplicação cause esse erro, por dobrar as conexões pedidas ao mesmo tempo, é hipótese, não prova. Causa: `ScheduleModule.forRoot()` era importado em `ModuloProcessamento`
+e em `ModuloQuestionarios`; o Nest identifica módulo dinâmico por referência, então cada chamada cria outro agendador, e cada
+agendador registra todas as rotinas da aplicação. As travas por clínica escondiam o efeito. Correção: um `forRoot()` só, no
+`ModuloProcessamento`. Como evitar: `forRoot()` de infraestrutura fica em um módulo; mensagem de concorrência com uma instância só
+é sintoma, não ruído. Controle: `octaclin-backend/src/modulo-aplicacao.spec.ts` exige um agendador e nenhuma rotina declarada em dois
+módulos. Status do controle: automated.

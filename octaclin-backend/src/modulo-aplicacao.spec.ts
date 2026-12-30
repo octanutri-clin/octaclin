@@ -33,4 +33,35 @@ describe('grafo de injecao da aplicacao', () => {
       expect(aplicacao).toBeDefined();
     });
   }, 120_000);
+
+  // Cada `ScheduleModule.forRoot()` cria outra instancia, e cada instancia agenda todos os `@Cron` da aplicacao. Uma
+  // classe com `@Cron` declarada em dois modulos tambem roda duas vezes.
+  it('agenda cada rotina uma vez so', async () => {
+    process.env.OCTACLIN_PROCESSO = 'all';
+
+    await jest.isolateModulesAsync(async () => {
+      const { ModulesContainer, NestFactory } = await import('@nestjs/core');
+      const { ScheduleModule } = await import('@nestjs/schedule');
+      const { ModuloAplicacao } = await import('./modulo-aplicacao');
+      const aplicacao = await NestFactory.create(ModuloAplicacao, { preview: true, abortOnError: false, logger: false });
+      const modulos = [...aplicacao.get(ModulesContainer).values()];
+
+      const rotinas = modulos.flatMap((modulo) =>
+        [...modulo.providers.values()].flatMap(({ metatype }) => {
+          const prototipo = (metatype as { prototype?: object } | null)?.prototype;
+          if (!prototipo) return [];
+          return Object.getOwnPropertyNames(prototipo)
+            .filter((nome) => {
+              const metodo = Object.getOwnPropertyDescriptor(prototipo, nome)?.value as unknown;
+              return typeof metodo === 'function' && Reflect.hasMetadata('SCHEDULE_CRON_OPTIONS', metodo);
+            })
+            .map((nome) => `${metatype?.name}.${nome}`);
+        })
+      );
+
+      expect(modulos.filter((modulo) => modulo.metatype === ScheduleModule)).toHaveLength(1);
+      expect(rotinas.length).toBeGreaterThan(15);
+      expect(rotinas.filter((rotina, i) => rotinas.indexOf(rotina) !== i)).toEqual([]);
+    });
+  }, 120_000);
 });
