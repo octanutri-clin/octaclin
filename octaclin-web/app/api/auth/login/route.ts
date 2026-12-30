@@ -4,6 +4,7 @@ import { obterConfiguracaoAcessoBff } from '@/lib/server/configuracao-acesso-bff
 import { ErroApiUrlInvalida, RespostaToken, salvarSessaoBff } from '@/lib/server/sessao-bff';
 import { salvarDesafioMfa } from '@/lib/server/mfa-bff';
 import { cabecalhosCorrelacaoBff } from '@/lib/server/correlacao-requisicao-bff';
+import { chamarBackendBff } from '@/lib/server/chamada-backend-bff';
 
 interface LoginBody {
   email: string;
@@ -67,7 +68,7 @@ export async function POST(request: NextRequest) {
   try {
     resposta = await comEsperaDeColdStart(
       () =>
-        fetch(`${apiUrl}/auth/login`, {
+        chamarBackendBff(`${apiUrl}/auth/login`, {
           method: 'POST',
           headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...correlacao },
           body: JSON.stringify({

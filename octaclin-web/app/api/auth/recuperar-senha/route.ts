@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { obterConfiguracaoAcessoBff } from '@/lib/server/configuracao-acesso-bff';
 import { cabecalhosCorrelacaoBff } from '@/lib/server/correlacao-requisicao-bff';
+import { chamarBackendBff } from '@/lib/server/chamada-backend-bff';
 
 interface SolicitarRecuperacaoBody {
   email: string;
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
 
   let resposta: Response;
   try {
-    resposta = await fetch(`${apiUrl}/auth/recuperar-senha`, {
+    resposta = await chamarBackendBff(`${apiUrl}/auth/recuperar-senha`, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(await cabecalhosCorrelacaoBff()) },
       body: JSON.stringify({ tenantSlug, email: body.email.trim() }),

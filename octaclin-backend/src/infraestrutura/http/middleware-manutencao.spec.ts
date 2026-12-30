@@ -1,4 +1,5 @@
-import express from 'express';
+import { ExpressAdapter } from '@nestjs/platform-express';
+import type { Request, Response } from 'express';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { chaveManutencao, criarMiddlewareManutencao } from './middleware-manutencao';
@@ -10,10 +11,12 @@ describe('manutenção do backend', () => {
   const chegou = jest.fn();
 
   beforeAll(async () => {
-    const app = express();
+    const app = new ExpressAdapter();
     app.use(criarMiddlewareManutencao(CHAVE));
-    app.use((req, res) => { chegou(req.path); res.json({ ok: true }); });
-    servidor = await new Promise((pronto) => { const s = app.listen(0, '127.0.0.1', () => pronto(s)); });
+    app.use((req: Request, res: Response) => { chegou(req.path); res.json({ ok: true }); });
+    app.initHttpServer({});
+    servidor = app.getHttpServer();
+    await new Promise<void>((pronto) => { servidor.listen(0, '127.0.0.1', pronto); });
     base = `http://127.0.0.1:${(servidor.address() as AddressInfo).port}`;
   });
   afterAll(() => new Promise((fim) => servidor.close(fim)));

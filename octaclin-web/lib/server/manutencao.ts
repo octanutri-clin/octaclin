@@ -13,11 +13,6 @@ export function chaveManutencao(valor = process.env.OCTACLIN_MANUTENCAO_CHAVE): 
   return chave;
 }
 
-export function cabecalhoManutencaoBff(): Record<string, string> {
-  const chave = chaveManutencao();
-  return chave ? { [CABECALHO_MANUTENCAO]: chave } : {};
-}
-
 /** Compara sem parar na primeira diferença. */
 export function chaveConfere(recebida: string | undefined, chave: string): boolean {
   if (!recebida || recebida.length !== chave.length) return false;

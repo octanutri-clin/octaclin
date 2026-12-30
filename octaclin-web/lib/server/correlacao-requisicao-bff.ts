@@ -1,5 +1,4 @@
 import { headers } from 'next/headers';
-import { cabecalhoManutencaoBff } from './manutencao';
 import { criarRequestIdBff, NOME_CABECALHO_CORRELACAO, normalizarRequestIdBff } from './correlacao-bff';
 
 /**
@@ -63,6 +62,5 @@ export async function obterRequestIdBff(): Promise<string> {
 }
 
 export async function cabecalhosCorrelacaoBff(): Promise<Record<string, string>> {
-  // Toda chamada do BFF ao backend passa por aqui, entao a chave de manutencao vai junto.
-  return { ...cabecalhoManutencaoBff(), [NOME_CABECALHO_CORRELACAO]: await obterRequestIdBff() };
+  return { [NOME_CABECALHO_CORRELACAO]: await obterRequestIdBff() };
 }

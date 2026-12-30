@@ -48,7 +48,7 @@ test('a chave entra só por /manutencao e só exata', () => {
   assert.equal(r.headers.get('location'), `${BASE}/login`);
   const cookie = r.headers.get('set-cookie') ?? '';
   for (const atributo of [/HttpOnly/i, /Secure/i, /SameSite=strict/i, /Path=\//i]) assert.match(cookie, atributo);
-  assert.doesNotMatch(cookie, /Expires|Max-Age/i);
+  assert.match(cookie, /Max-Age=14400\b/i);
   assert.equal(pedir('/login', basic(CHAVE)).status, 503);
 });
 

@@ -91,7 +91,7 @@ function responderManutencao(request: NextRequest): NextResponse | undefined {
       });
     }
     const entrada = NextResponse.redirect(new URL('/login', request.url), 303);
-    entrada.cookies.set(COOKIE_MANUTENCAO, chave, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });
+    entrada.cookies.set(COOKIE_MANUTENCAO, chave, { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: 4 * 60 * 60 });
     return entrada;
   }
 
