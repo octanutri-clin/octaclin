@@ -16,13 +16,13 @@ export const MENSAGENS_ERRO_PORTAL_PLANOS: Readonly<Record<number | 'padrao', st
   padrao: 'Não foi possível carregar o plano alimentar agora.'
 });
 
-/** Registrar troca, recusa (4xx): a tela mostra este texto ao paciente. Todos dizem que nada foi registrado. */
+/** Registrar troca, recusa (4xx): a tela mostra este texto ao paciente, com o botão “Atualizar plano” logo abaixo. Todos dizem que nada foi registrado. */
 export const MENSAGENS_ERRO_TROCA_PORTAL: Readonly<Record<number | 'padrao', string>> = Object.freeze({
-  400: 'Sua troca não foi registrada. Seu plano foi atualizado: recarregue a página para ver as trocas disponíveis.',
+  400: 'Sua troca não foi registrada. Seu plano foi atualizado: toque em “Atualizar plano” para ver as trocas disponíveis.',
   401: 'Sua sessão terminou e a troca não foi registrada. Entre novamente e escolha a troca outra vez.',
-  403: 'Sua troca não foi registrada. Esta opção não está mais liberada no seu plano. Recarregue a página para ver as trocas disponíveis.',
-  404: 'Sua troca não foi registrada. Esta opção não está mais disponível no seu plano. Recarregue a página para ver o plano atualizado.',
-  413: 'Sua troca não foi registrada. Recarregue a página e escolha a troca outra vez.',
+  403: 'Sua troca não foi registrada. Esta opção não está mais liberada no seu plano. Toque em “Atualizar plano” para ver as trocas disponíveis.',
+  404: 'Sua troca não foi registrada. Esta opção não está mais disponível no seu plano. Toque em “Atualizar plano” para ver as trocas disponíveis.',
+  413: 'Sua troca não foi registrada. Toque em “Atualizar plano” e escolha a troca outra vez.',
   429: 'Sua troca não foi registrada. Muitas tentativas seguidas: aguarde um pouco e tente de novo.',
   padrao: 'Sua troca não foi registrada. Tente novamente em instantes.'
 });
@@ -33,7 +33,7 @@ export const MENSAGENS_ERRO_TROCA_PORTAL: Readonly<Record<number | 'padrao', str
  * paciente FOOD06-PORTAL-TROCA-INCERTA-A-2026-12-07, PUX-02).
  */
 export const MENSAGEM_TROCA_RESULTADO_INCERTO =
-  'Não conseguimos confirmar se sua troca foi registrada. Recarregue a página: se a troca já aparecer escolhida, está tudo certo. Se não aparecer, escolha de novo.';
+  'Não conseguimos confirmar se sua troca foi registrada. Toque em “Atualizar plano”: se a troca já aparecer escolhida, está tudo certo. Se não aparecer, escolha de novo.';
 
 type MensagensPortalPlanos = Readonly<Record<number | 'padrao', string>>;
 

@@ -6,19 +6,28 @@ import { Botao } from '@/components/ui/botao';
 import { Etiqueta } from '@/components/ui/etiqueta';
 import { Aviso } from '@/components/ui/feedback';
 import { Modal } from '@/components/ui/modal';
+import { ehSessaoEncerrada, EntrarNovamente } from '@/components/portal/entrar-novamente';
 import { registrarEscolhaSubstituicaoPaciente } from '@/lib/portal-api';
-import type { ItemPlanoAlimentarPacienteApi } from '@/lib/portal-api';
+import type { ItemPlanoAlimentarPacienteApi, PlanoAlimentarPacienteApi } from '@/lib/portal-api';
 import { cn } from '@/lib/utils';
 
 /** Falha de rede no aparelho ao registrar a troca: o pedido pode ter chegado ao servidor. */
 const MENSAGEM_TROCA_SEM_RESPOSTA =
-  'Não conseguimos confirmar se sua troca foi registrada. Quando a internet voltar, recarregue a página: se a troca já aparecer escolhida, está tudo certo. Se não aparecer, escolha de novo.';
+  'Não conseguimos confirmar se sua troca foi registrada. Quando a internet voltar, toque em “Atualizar plano”: se a troca já aparecer escolhida, está tudo certo. Se não aparecer, escolha de novo.';
 
 interface TrocasLiberadasItemProps {
   item: ItemPlanoAlimentarPacienteApi;
   descricaoPorcao: (quantidade: number, unidade: string, porcaoGramas: number) => string;
   substituicoesExpandidas?: boolean;
   somenteLeitura?: boolean;
+  /** Relê o plano aberto depois de uma troca que falhou. `null`: o plano não está mais disponível. */
+  aoAtualizarPlano?: () => Promise<PlanoAlimentarPacienteApi | null>;
+}
+
+interface AvisoTroca {
+  variante: 'erro' | 'alerta' | 'sucesso';
+  mensagem: string;
+  acao?: 'atualizar' | 'entrar';
 }
 
 interface Opcao {
@@ -28,13 +37,23 @@ interface Opcao {
   preferida: boolean;
 }
 
-export function TrocasLiberadasItem({ item, descricaoPorcao, substituicoesExpandidas, somenteLeitura = false }: TrocasLiberadasItemProps) {
+export function TrocasLiberadasItem({ item, descricaoPorcao, substituicoesExpandidas, somenteLeitura = false, aoAtualizarPlano }: TrocasLiberadasItemProps) {
   // `undefined` significa "seguindo o alimento principal", que e o estado em que
   // todo plano publicado comeca.
   const [escolhida, definirEscolhida] = React.useState(item.escolhaAtualSubstituicaoId);
+  // O plano pode ser lido de novo com o item na tela: a escolha vinda do servidor passa a valer.
+  const [escolhaDoPlano, definirEscolhaDoPlano] = React.useState(item.escolhaAtualSubstituicaoId);
+  if (item.escolhaAtualSubstituicaoId !== escolhaDoPlano) {
+    definirEscolhaDoPlano(item.escolhaAtualSubstituicaoId);
+    definirEscolhida(item.escolhaAtualSubstituicaoId);
+  }
   const [pendente, definirPendente] = React.useState<Opcao | null>(null);
   const [salvando, definirSalvando] = React.useState(false);
-  const [erro, definirErro] = React.useState<string | null>(null);
+  const [atualizando, definirAtualizando] = React.useState(false);
+  const [aviso, definirAviso] = React.useState<AvisoTroca | null>(null);
+  /** Opção da última troca que falhou; `id` ausente é a volta ao alimento principal. */
+  const tentada = React.useRef<Opcao | null>(null);
+  const caixaAviso = React.useRef<HTMLDivElement>(null);
   const [substituicoesAbertas, definirSubstituicoesAbertas] = React.useState(substituicoesExpandidas !== false);
   const [expandida, definirExpandida] = React.useState(false);
 
@@ -72,7 +91,7 @@ export function TrocasLiberadasItem({ item, descricaoPorcao, substituicoesExpand
   async function confirmar() {
     if (!pendente) return;
     definirSalvando(true);
-    definirErro(null);
+    definirAviso(null);
     try {
       await registrarEscolhaSubstituicaoPaciente(item.id, pendente.id);
       definirEscolhida(pendente.id);
@@ -80,13 +99,45 @@ export function TrocasLiberadasItem({ item, descricaoPorcao, substituicoesExpand
     } catch (falha: unknown) {
       // Sem resposta (rede caiu): o pedido pode ter chegado. Nunca mostra o texto técnico do navegador
       // (etapa A UX paciente FOOD06-PORTAL-TROCA-INCERTA-A-2026-12-07, PUX-01 e PUX-02).
-      definirErro(
-        falha instanceof TypeError
+      definirAviso({
+        variante: 'erro',
+        mensagem: falha instanceof TypeError
           ? MENSAGEM_TROCA_SEM_RESPOSTA
-          : falha instanceof Error && falha.message ? falha.message : 'Sua troca não foi registrada. Tente novamente.'
-      );
+          : falha instanceof Error && falha.message ? falha.message : 'Sua troca não foi registrada. Tente novamente.',
+        acao: ehSessaoEncerrada(falha) ? 'entrar' : 'atualizar'
+      });
+      // A janela fecha para o aviso, que fica na tela, não ser encoberto por ela.
+      tentada.current = pendente;
+      definirPendente(null);
     } finally {
       definirSalvando(false);
+    }
+  }
+
+  async function atualizarPlano() {
+    if (!aoAtualizarPlano) return;
+    definirAtualizando(true);
+    try {
+      const plano = await aoAtualizarPlano();
+      const atual = plano?.refeicoes.flatMap((refeicao) => refeicao.itens).find((candidato) => candidato.id === item.id);
+      // Item ou plano que saiu: esta lista some da tela e o aviso fica com quem mostra o plano.
+      if (!atual) return;
+      definirEscolhida(atual.escolhaAtualSubstituicaoId);
+      caixaAviso.current?.focus();
+      const pedida = tentada.current?.id;
+      if (atual.escolhaAtualSubstituicaoId === pedida) {
+        definirAviso({ variante: 'sucesso', mensagem: 'Plano atualizado. Sua troca está registrada.' });
+      } else if (pedida && !atual.substituicoes.some((substituicao) => substituicao.id === pedida)) {
+        definirAviso({ variante: 'alerta', mensagem: 'Plano atualizado. A opção que você escolheu não está mais liberada. Confira as trocas disponíveis.' });
+      } else {
+        definirAviso({ variante: 'alerta', mensagem: 'Plano atualizado. Sua troca não aparece registrada. Se ainda quiser, escolha de novo.' });
+      }
+    } catch (falha: unknown) {
+      definirAviso(ehSessaoEncerrada(falha)
+        ? { variante: 'erro', mensagem: 'Sua sessão terminou. Entre novamente para ver se a troca foi registrada.', acao: 'entrar' }
+        : { variante: 'erro', mensagem: 'Ainda não conseguimos atualizar o plano. Confira a internet e tente de novo.', acao: 'atualizar' });
+    } finally {
+      definirAtualizando(false);
     }
   }
 
@@ -101,7 +152,7 @@ export function TrocasLiberadasItem({ item, descricaoPorcao, substituicoesExpand
         {visiveis.map((opcao) => {
           const selecionada = opcao.id === escolhida;
           return (
-            <li key={opcao.id ?? 'principal'}>
+            <li key={opcao.id ?? 'principal'} role={somenteLeitura ? undefined : 'none'}>
               {somenteLeitura ? (
                 <p className={`border px-2 py-1.5 text-xs ${selecionada ? 'border-primaria bg-superficie font-medium text-tinta' : 'border-linha bg-white text-texto-suave'}`}>
                   {opcao.descricao} - {opcao.porcao}{opcao.id === undefined ? ' (alimento principal)' : ''}{opcao.preferida ? ' (recomendada)' : ''}
@@ -161,7 +212,17 @@ export function TrocasLiberadasItem({ item, descricaoPorcao, substituicoesExpand
         ))}
       </ul>
 
-      {erro ? <Aviso variante="erro" mensagem={erro} className="mt-2" aoFechar={() => definirErro(null)} /> : null}
+      {aviso ? (
+        <div ref={caixaAviso} tabIndex={-1} className="mt-2 grid justify-items-start gap-2 focus:outline-none print:hidden">
+          <Aviso variante={aviso.variante} mensagem={aviso.mensagem} className="w-full" aoFechar={() => definirAviso(null)} />
+          {aviso.acao === 'atualizar' && aoAtualizarPlano ? (
+            <Botao type="button" variante="secundario" carregando={atualizando} onClick={atualizarPlano}>
+              {atualizando ? 'Atualizando…' : 'Atualizar plano'}
+            </Botao>
+          ) : null}
+          {aviso.acao === 'entrar' ? <EntrarNovamente /> : null}
+        </div>
+      ) : null}
 
       <Modal
         aberto={pendente !== null}

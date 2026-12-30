@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Botao } from '@/components/ui/botao';
+import { EntrarNovamente } from '@/components/portal/entrar-novamente';
 import { AreaTexto, Campo, Rotulo } from '@/components/ui/campo';
 import { ModalConfirmacao } from '@/components/ui/modal';
 import {
@@ -141,6 +142,7 @@ export function FormularioInformarRestricao({ pacienteId, ctx, noLimite, aoEnvia
         {faltaAlimento ? <p id={`${id}-erro-alimento`} className="text-sm text-perigo-forte">{T.faltaAlimento}</p> : null}
       </div>
       {falha ? <p role="alert" className="text-sm text-tinta">{mensagemEscrita(falha)}</p> : null}
+      {falha === 'sessao' ? <EntrarNovamente avisarTexto className="text-sm" /> : null}
       <div className="flex flex-wrap gap-2">
         <Botao type="submit" variante="primario" carregando={enviando} disabled={enviando}>{travado ? T.tentarDeNovo : T.informarEnviar}</Botao>
         {travado ? (
@@ -238,6 +240,7 @@ export function FormularioPedido({ pacienteId, restricaoId, alimento, ctx, noLim
         {faltaTexto ? <p id={`${id}-erro`} className="text-sm text-perigo-forte">{T.faltaTexto}</p> : null}
       </div>
       {falha ? <p role="alert" className="text-sm text-tinta">{mensagemEscrita(falha)}</p> : null}
+      {falha === 'sessao' ? <EntrarNovamente avisarTexto className="text-sm" /> : null}
       <div className="flex flex-wrap gap-2">
         <Botao type="submit" variante="primario" carregando={enviando} disabled={enviando}>{travado ? T.tentarDeNovo : T.pedirEnviar}</Botao>
         {travado ? (
@@ -282,6 +285,7 @@ export function BotaoCancelarPedido({ pacienteId, solicitacaoId, aoCancelar }: {
     <>
       <Botao variante="secundario" tamanho="sm" className="mt-2" onClick={() => setAberto(true)}>{T.cancelarAbrir}</Botao>
       {falha ? <p role="alert" className="mt-1 text-sm text-tinta">{mensagemEscrita(falha)}</p> : null}
+      {falha === 'sessao' ? <EntrarNovamente className="mt-2" /> : null}
       <ModalConfirmacao
         aberto={aberto}
         titulo={T.cancelarTitulo}
