@@ -1,7 +1,6 @@
 import { ControladorRespostasPaginadas } from './apresentacao/controlador-respostas-paginadas';
 import { ServicoRespostasPaginadas } from './aplicacao/servico-respostas-paginadas';
 import { Module } from '@nestjs/common';
-import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ServicoAuditoria } from '../../infraestrutura/auditoria/servico-auditoria';
 import { UserActionLogOrm } from '../../infraestrutura/auditoria/user-action-log.orm';
@@ -28,7 +27,6 @@ import { RespostaValorOrm } from './infraestrutura/resposta-valor.orm';
 
 @Module({
   imports: [
-    ScheduleModule.forRoot(),
     TypeOrmModule.forFeature([
       TenantOrm,
       AgendaConsultaOrm,
