@@ -1,6 +1,6 @@
 # FOOD06 CV-04 fatia 3: apagar os eventos do Google da ficha eliminada
 
-- Situação: fatias **3a** (migration 1097 e gravação das tarefas) e **3b** (migration 1098 e rotina que apaga) em revisão; 3c em outra PR. Risco **R4** (PHI, eliminação, provedor externo).
+- Situação: fatias **3a** (migration 1097 e gravação das tarefas), **3b** (migration 1098 e rotina que apaga) e **3c** (tela dos bloqueados) em revisão. Risco **R4** (PHI, eliminação, provedor externo).
 - Decisão do proprietário (2026-12-23): na eliminação, os eventos são **apagados**, não anonimizados. As demais decisões
   estão no fim do documento.
 - Depende de: #717 (mergeada), #718, #741 e #742. Trabalho base: `food06-cv-04-entregas-assincronas.md`.
@@ -218,6 +218,32 @@ O risco é uma versão que não registra destinos escrever no Google. O banco mo
    (c.google_event_id is null or c.google_vinculo_registrado), false) and not exists
    (select 1 from agenda_remocoes_google t where t.tenant_id = c.tenant_id and t.consulta_id = c.id)`.
 4. Religar a limpeza, se ela estava ligada antes.
+
+## O que a 3c entregou
+
+Em Operações > LGPD, a parte "Eventos do Google de fichas eliminadas":
+
+- Mostra só as tarefas bloqueadas, 50 por página, e quantas ainda estão na fila. A página seguinte começa depois do último item
+  visto, e não de uma contagem: encerrar um item não faz outro ser pulado. Total e itens saem da mesma visão do banco. Se o resto da
+  lista já saiu, volta ao começo; "nenhum evento" só aparece com o total em zero. Atualizar recomeça a lista, porque um bloqueio novo
+  pode estar antes da página aberta; depois de encerrar um item, a página continua a mesma (R4-780-04).
+- A posição da página vai cifrada na URL, presa à clínica e à pessoa: registros de acesso não ficam com profissional, horário nem
+  tarefa (R4-780-07).
+- Cada linha tem a data da consulta no fuso dela, com o nome do fuso (R4-780-05), a agenda do profissional e o que fazer. Nada do paciente, da consulta ou do evento.
+- Em todo motivo, a condição para confirmar é a mesma: procurar em todas as agendas que o OctaClin possa ter usado, de qualquer
+  época e de qualquer conta, porque uma nova tentativa pode ter ido para outra agenda depois da consulta. Só quem nunca usou o
+  Google Agenda com o OctaClin pode confirmar sem procurar. O texto não afirma que o evento foi criado nem que a falha é do Google.
+  Na dúvida, o item fica (R4-780-01 e 02).
+- "Já conferi no Google" pergunta antes e leva o identificador do bloqueio que a pessoa leu (`bloqueio`, novo a cada bloqueio). Se a rotina tentou de novo nesse meio-tempo,
+  a confirmação é recusada (409) e a lista mostra o motivo atual (R4-780-03). Confirmado, limpa o vínculo, tira a tarefa e grava quem confirmou, tudo na mesma
+  transação. Usa a permissão `operacoes.outbox.reprocessar`.
+- **Envio sem resposta (R4-780-06):** o evento ainda pode aparecer. Até 24 horas depois da tarefa, a mesma espera da rotina, a linha
+  mostra a hora e não tem o botão, e o servidor recusa (409). O prazo vai até o minuto cheio seguinte, na tela e no servidor: a hora
+  mostrada nunca vem antes do prazo real. Depois, a pergunta diz que só vale a busca feita após aquela hora.
+- Recusa tarefa de outra clínica (404), tarefa que voltou para a fila e ficha que não está em `DELETED` (409).
+
+**Limites:** a data é a da consulta no OctaClin; se ela foi remarcada e o Google não acompanhou, o evento está em outro horário. O
+aviso ao próprio profissional ficou no backlog de UX.
 
 ## Limites
 

@@ -78,8 +78,8 @@ mudar.
 - **Coordenação durável entre adoção e compensação no Google** (decisão do proprietário, 2026-12-11, "Coordenação na
   cv 4"). Ver [`food06-cv-02b-lote2-agenda.md`](food06-cv-02b-lote2-agenda.md).
 - **Remoção dos eventos Google da ficha**, vinculados ou não, na eliminação. Hoje a eliminação não remove nem os
-  vinculados. Bloqueia a ativação da eliminação para quem integra a agenda ao Google. A fatia 3a grava o que apagar e a 3b
-  apaga; falta mostrar na central o que ficou bloqueado (3c). Ver [`food06-cv-04-fatia3-google-plano.md`](food06-cv-04-fatia3-google-plano.md).
+  vinculados. Bloqueia a ativação da eliminação para quem integra a agenda ao Google. A fatia 3a grava o que apagar, a 3b
+  apaga e a 3c mostra em Operações o que ficou bloqueado. Ver [`food06-cv-04-fatia3-google-plano.md`](food06-cv-04-fatia3-google-plano.md).
 - **Janela residual da CV-02a (opção C).** Vale até a CV-04 trazer o envio durável: Google e notificações passam a ser
   trabalho gravado na transação da consulta, e a eliminação cancela o que estiver pendente. Ver
   [`food06-cv-02a-escopo-paciente-ciclo-vida.md`](food06-cv-02a-escopo-paciente-ciclo-vida.md).
