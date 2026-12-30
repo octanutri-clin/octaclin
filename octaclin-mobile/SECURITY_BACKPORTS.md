@@ -14,6 +14,12 @@ e do `trustPolicyExclude`.
 Desde 2026-12-30 os overrides de `minimatch` selecionam a `11.0.25` (`GHSA-p9q2-3w37-w9wr`,
 severidade media), usada so no toolchain do Expo.
 
+Desde 2026-12-30 os overrides tambem selecionam `ws@8.23.2` e `ws@7.5.15` (`GHSA-rx28-c24h-x234` e
+`GHSA-w7p6-25gg-jppr`, severidade alta), `js-yaml@4.3.3` (`GHSA-2xrw-5p2q-h55j`, alta) e `glob@15.0.5`
+(`GHSA-ph72-6qx5-m2gq`, media, sem correcao na major 14; cobre tambem `GHSA-hp5p-9wvv-f553` e
+`GHSA-c2rc-mfgr-7g6v`). A `glob` 15 remove `globStream()`. Na arvore instalada, so `anyMatchAsync`, do
+`@expo/cli`, a chama, e nada chama `anyMatchAsync`; `dependencias-expo-seguranca.spec.mjs` reprova se isso mudar.
+
 ## Remediacoes upstream da auditoria Mobile (2026-11-04)
 
 O CI da PR #446 encontrou 12 advisories de `node-forge`, um de `glob` e um de

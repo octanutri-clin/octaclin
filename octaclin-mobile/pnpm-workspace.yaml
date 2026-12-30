@@ -14,7 +14,8 @@ packages:
 # GHSA-2883-xcg3-v3hh, trazido pela CLI do Expo.
 overrides:
   uuid@<11.1.1: 11.1.1
-  js-yaml@>=4.0.0 <4.3.2: 4.3.2
+  # GHSA-2xrw-5p2q-h55j (high, 2026-12-30): js-yaml corrigido em 4.3.3.
+  js-yaml@>=4.0.0 <4.3.3: 4.3.3
   decode-uri-component@<0.5.1: 0.5.1
   browserslist@<4.28.7: 4.28.7
   # GHSA-68fv-2mgg-jv7q: valida offsets de indexed source maps via 1.2.2.
@@ -34,7 +35,11 @@ overrides:
   'ua-parser-js@>=1.0.0 <1.0.42': 1.0.42
   # glob 14.0.6 corrige GHSA-qxr8-q827-836c (vulneravel de 13.0.5 a 14.0.5);
   # 14.0.2 ja corrigia cancelamento e usa minimatch 11 corrigido.
-  glob@>=13.0.0 <14.0.6: 14.0.6
+  # GHSA-ph72-6qx5-m2gq (moderate, 2026-12-30): vulneravel ate 15.0.4, corrigido so na major 15;
+  # 15.0.5, publicada em 2026-12-14 com provenance, cobre tambem GHSA-hp5p-9wvv-f553 e
+  # GHSA-c2rc-mfgr-7g6v. A 15 remove globStream(); na arvore, so anyMatchAsync do
+  # @expo/cli a chama, e ninguem chama anyMatchAsync (prova em dependencias-expo-seguranca.spec.mjs).
+  glob@>=13.0.0 <15.0.5: 15.0.5
   # O patch versionado de @expo/config remove deepmerge do consumidor; manter
   # a aresta removida tambem no grafo que o pnpm gera a partir do registry.
   '@expo/config@57.0.9>deepmerge': '-'
@@ -49,8 +54,9 @@ overrides:
   # GHSA-p9q2-3w37-w9wr (moderate, 2026-12-30): custo de CPU ao compilar padroes, corrigido em
   # 11.0.25, publicada em 2026-12-25 com provenance.
   minimatch@>=11.0.0 <11.0.25: 11.0.25
-  ws@>=8.0.0 <8.23.0: 8.23.0
-  ws@>=7.0.0 <7.5.14: 7.5.14
+  # GHSA-rx28-c24h-x234 e GHSA-w7p6-25gg-jppr (high, 2026-12-30): ws corrigido em 8.23.2 e 7.5.15.
+  ws@>=8.0.0 <8.23.2: 8.23.2
+  ws@>=7.0.0 <7.5.15: 7.5.15
   terser@>=5.0.0 <5.51.3: 5.51.3
   # GHSA-mrhx-c7xc-m3w5: Zod 3 nao tem backport upstream. Limitar o override
   # aos dois consumidores de schemas da CLI Expo 57; testes reais de plugin,
