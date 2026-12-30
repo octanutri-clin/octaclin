@@ -7,6 +7,13 @@ fixa `node-forge@1.4.2` por override e removeu o patch local de `1.4.0`.
 Desde 2026-12-28 o override seleciona `node-forge@1.5.0` (`GHSA-4f24-j528-49r3` e
 `GHSA-8vcw-c7rf-mfwq`, severidade baixa). A licenca declarada continua a mesma da `1.4.2`.
 
+Desde 2026-12-30 o override seleciona `ua-parser-js@1.0.42` (`GHSA-xmcr-vgrj-vxj8`, severidade
+media). A versao tem provenance, entao a excecao `SC-2026-004` da `1.0.41` foi removida do ledger
+e do `trustPolicyExclude`.
+
+Desde 2026-12-30 os overrides de `minimatch` selecionam a `11.0.25` (`GHSA-p9q2-3w37-w9wr`,
+severidade media), usada so no toolchain do Expo.
+
 ## Remediacoes upstream da auditoria Mobile (2026-11-04)
 
 O CI da PR #446 encontrou 12 advisories de `node-forge`, um de `glob` e um de
