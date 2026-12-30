@@ -239,7 +239,7 @@ O PR 41 depende da migration aditiva
 
    ```powershell
    pnpm --dir octaclin-backend migration:run
-   pnpm --dir octaclin-backend run typeorm -- migration:show
+   pnpm --dir octaclin-backend run typeorm migration:show
    Remove-Item Env:DATABASE_URL
    ```
 
@@ -355,10 +355,63 @@ Dois limites que precisam ser lidos junto:
   nenhum e mesmo assim exige owner. Uma lista escrita por risco perderia
   exatamente esse caso.
 
+### Producao parada antes da 1093: sequencia unica
+
+Vale enquanto o banco de producao estiver na `1092` e a `main` ja registrar da `1093` a `1099`. Nesse caso **esta secao substitui a
+sequencia da 1094** abaixo: `migration:run` aplica a 1094 junto com as outras, e o passo 7 corrige o que a versao antiga gravar
+ate sair do ar. Executar exige a autorizacao do proprietario no dia.
+
+1. **Antes de o banco voltar:** no Render, desligar o Auto-Deploy do backend e do web de producao. Sem isso, qualquer merge
+   publica antes da hora. Conferir que `BANCO_EXECUTAR_MIGRACOES` nao esta em `true`.
+2. **Banco de volta:** criar no Neon uma branch de backup do projeto de producao. Confirmar projeto, branch e banco. No SQL Editor,
+   com a role owner, `rolbypassrls` tem de ser `true`; se vier `false`, parar:
+
+   ```sql
+   select current_database(), current_user, rolbypassrls from pg_roles where rolname = current_user;
+   ```
+3. Em um checkout atualizado da `main`, anotar o commit e listar as migrations:
+
+   ```powershell
+   git switch main; git pull --ff-only; git rev-parse HEAD
+   $env:DATABASE_URL='<url owner do banco explicitamente confirmado>'
+   pnpm --dir octaclin-backend install --frozen-lockfile
+   pnpm --dir octaclin-backend run typeorm migration:show
+   ```
+
+   Pendentes (`[ ]`) tem de ser exatamente seis: 1093, 1094, 1096, 1097, 1098 e 1099. Nao existe 1095. Se faltar ou sobrar
+   alguma, parar e nao rodar o passo 4.
+4. Aplicar, conferir que nenhuma ficou `[ ]` e apagar a URL da sessao:
+
+   ```powershell
+   pnpm --dir octaclin-backend migration:run
+   pnpm --dir octaclin-backend run typeorm migration:show
+   Remove-Item Env:DATABASE_URL
+   ```
+
+   As seis entram em uma transacao so: se uma falhar, nenhuma fica.
+5. No Render, publicar o backend manualmente no commit anotado e esperar `live`. **Este deploy apaga sem volta** os eventos ja
+   processados ha mais de 30 dias e os que falharam ha mais de 90, na primeira rodada diaria da purga (CV-03 D9).
+6. Conferir que o web esta no mesmo commit, ou em um que so difira dele fora do web, que a instancia antiga do backend foi
+   encerrada e que `/health/detalhado` responde.
+7. Com a instancia antiga encerrada, repetir a correcao da 1094 no SQL Editor, com a role owner. O resultado exigido e **zero**:
+
+   ```sql
+   begin; set local row_security = off;
+   update pacientes set legal_basis = 'cfn_594_2017_lei_13787_2018' where legal_basis = 'cfm_guarda_prontuario';
+   select count(*) from pacientes where legal_basis = 'cfm_guarda_prontuario'; -- exigido: 0
+   commit; -- se nao deu zero: rollback
+   ```
+8. So entao religar o Auto-Deploy, se o proprietario quiser, e liberar merges na `main`.
+
+**Rollback:** antes do passo 5, nada muda para a versao antiga: ela ignora as tabelas e colunas novas. Depois dele, voltar o deploy
+anterior e manter as migrations; nao usar `migration:revert`. O que a purga apagou so volta pela branch do passo 2.
+
 ### Excecao: a migration 1094 vem depois do deploy
 
 A `1720000001094-BaseLegalGuardaProntuario` corrige um rotulo que o codigo anterior ainda grava. Aplicada antes, uma
 instancia antiga volta a gravar o rotulo velho, e repetir `migration:run` nao ajuda: ela ja consta como aplicada.
+
+Em um banco ainda na `1092`, usar a [sequencia unica](#producao-parada-antes-da-1093-sequencia-unica), acima.
 
 1. **Antes do merge da PR da 1094:** aplicar a `1093` e a `1096`.
    - Usar um checkout que registre as duas e ainda nao tenha a 1094: a branch `claude/registro-financeiro-agenda`
@@ -417,7 +470,7 @@ todos os follow-ups desse tenant.
    da conexão alvo; confirmar backup/branch de recuperação. Não usar a role
    runtime para DDL. Manter `BANCO_EXECUTAR_MIGRACOES=false` no serviço.
 2. Com `DATABASE_URL` da role owner somente na sessão local, executar
-   `pnpm --dir octaclin-backend run typeorm -- migration:show`. Parar se houver
+   `pnpm --dir octaclin-backend run typeorm migration:show`. Parar se houver
    outra pendência além da 1057, em especial a 1056 da Fase 290. Ensaiar a
    aplicação em banco descartável com dados sintéticos e depois em staging
    confirmado, usando `pnpm --dir octaclin-backend migration:run`. Repetir
@@ -530,7 +583,7 @@ sem `BYPASSRLS` `octaclin_app_producao`.
 ```powershell
 $env:DATABASE_URL='<url owner do banco explicitamente confirmado>'
 pnpm --dir octaclin-backend migration:run
-pnpm --dir octaclin-backend run typeorm -- migration:show
+pnpm --dir octaclin-backend run typeorm migration:show
 Remove-Item Env:DATABASE_URL
 ```
 
@@ -700,9 +753,9 @@ pendencia exige interrupcao e diagnostico do banco-alvo.
 ```powershell
 $env:DATABASE_URL='<url owner do banco explicitamente confirmado>'
 Push-Location octaclin-backend
-pnpm run typeorm -- migration:show
+pnpm run typeorm migration:show
 pnpm migration:run
-pnpm run typeorm -- migration:show
+pnpm run typeorm migration:show
 Pop-Location
 Remove-Item Env:DATABASE_URL
 ```
@@ -803,9 +856,9 @@ da `1034`.
 $url = '<URL owner de producao confirmada>'
 try {
   $env:DATABASE_URL = $url
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
   pnpm --dir octaclin-backend migration:run
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
 } finally {
   Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
   $url = $null
@@ -846,10 +899,10 @@ Use somente a URL explicitamente confirmada de `Octaclin-db-producao` com role
 $url = '<URL owner de producao confirmada>'
 try {
   $env:DATABASE_URL = $url
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
   # Parar se qualquer migration alem da 1022 estiver pendente.
   pnpm --dir octaclin-backend migration:run
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
 } finally {
   Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
   $url = $null
@@ -916,10 +969,10 @@ producao, nem a role de aplicacao. `migration:show` deve indicar somente a
 $url = '<URL owner do banco de staging confirmada>'
 try {
   $env:DATABASE_URL = $url
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
   # Parar se alguma migration alem da 1024 estiver pendente.
   pnpm --dir octaclin-backend migration:run
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
 } finally {
   Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
   $url = $null
@@ -1002,7 +1055,7 @@ incorporar a correcao retroativamente.
 Execute primeiro em staging. Producao so com staging verificado:
 
 ```powershell
-pnpm --dir octaclin-backend run typeorm -- migration:show
+pnpm --dir octaclin-backend run typeorm migration:show
 ```
 
 As unicas linhas pendentes esperadas para esta fase sao, nesta ordem, `1046`
@@ -1012,7 +1065,7 @@ antes de escrever no banco.
 
 ```powershell
 pnpm --dir octaclin-backend migration:run
-pnpm --dir octaclin-backend run typeorm -- migration:show
+pnpm --dir octaclin-backend run typeorm migration:show
 ```
 
 Depois, com a mesma conexao owner confirmada, verifique:
@@ -1077,9 +1130,9 @@ owner somente na sessao administrativa e mantenha
 `BANCO_EXECUTAR_MIGRACOES=false` no runtime. Execute primeiro em staging:
 
 ```powershell
-pnpm --dir octaclin-backend run typeorm -- migration:show
+pnpm --dir octaclin-backend run typeorm migration:show
 pnpm --dir octaclin-backend migration:run
-pnpm --dir octaclin-backend run typeorm -- migration:show
+pnpm --dir octaclin-backend run typeorm migration:show
 ```
 
 Antes da escrita, a unica pendencia esperada deste incremento e a `1048`. Pare
@@ -1176,10 +1229,10 @@ em loop de falha.
 $url = '<URL owner do banco de STAGING confirmada>'
 try {
   $env:DATABASE_URL = $url
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
   # Parar se alguma migration alem da 1038 estiver pendente.
   pnpm --dir octaclin-backend migration:run
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
 } finally {
   Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
   $url = $null
