@@ -333,7 +333,7 @@ export class CriarAlgumaCoisa1720000001039 implements MigrationInterface {
 
 | Valor | Quando usar | O que ele obriga |
 | --- | --- | --- |
-| `fora-de-banda` | a migration executa DDL: `create`/`alter`/`drop` de tabela, funcao, gatilho, indice, tipo, view, sequence, policy ou extensao | aplicar com a role owner antes do merge, pelo procedimento desta secao. **Excecao:** a `1094`, abaixo |
+| `fora-de-banda` | a migration executa DDL: `create`/`alter`/`drop` de tabela, funcao, gatilho, indice, tipo, view, sequence, policy ou extensao | aplicar com a role owner antes do merge, pelo procedimento desta secao |
 | `somente-dados` | a migration so le e escreve linhas (`select`, `insert`, `update`, `delete`) | nada alem do fluxo normal; a role de runtime daria conta |
 
 `pnpm test:migracoes-fora-de-banda` reprova a migration sem declaracao, a
