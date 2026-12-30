@@ -616,8 +616,10 @@ saiu: reabra-o na central de falhas. Se a API voltar para uma versao anterior a
 esta, um pedido aberto fica parado, sem aviso ao paciente, ate a versao nova
 voltar; ele pode contar no alerta de outbox atrasado. A cada 5 minutos, a rodada
 "Avisos da agenda parados" retoma o aviso que a fila perdeu (entrega publicada ha
-mais de 10 minutos, mensagem ainda pendente, ate 7 dias, consulta futura). No
-primeiro deploy, avisos parados nessas condicoes tambem saem.
+mais de 10 minutos, mensagem ainda pendente e sem tentativa, ate 7 dias; o de
+agendamento, so antes do inicio da consulta), ate 20 por clinica em cada rodada.
+Com a fila fora do ar, eles esperam a fila voltar. No primeiro deploy, avisos
+parados nessas condicoes tambem saem.
 
 A remocao apaga todas as versoes da chave e so vale quando a listagem volta
 vazia (R4-742-10): em bucket versionado, DELETE sem versao apenas esconde o

@@ -1960,7 +1960,8 @@ export class ServicoAgenda {
    * mais. O conteúdo precisa ser o de agora. O aviso que saiu, ou pode ter saído, vale enquanto for o último que o paciente
    * recebeu no canal: nada é reenviado sem novo pedido, nem se ele foi cancelado depois. O que ainda não saiu vale se não
    * foi cancelado e se o modelo dele não mudou nem perdeu a aprovação (R4-788-10; a revisão do modelo não inclui a
-   * aprovação, e o worker recusa WhatsApp sem ela). Consulta que já começou também não recebe mais agendamento.
+   * aprovação, e o worker recusa WhatsApp sem ela). Consulta que já começou ou foi encerrada não recebe mais agendamento
+   * (R4-788-15).
    */
   private async resultadoSeAindaVale(
     gerenciador: EntityManager,
@@ -1978,7 +1979,8 @@ export class ServicoAgenda {
       });
       return ultima?.chaveAvisoLogico === chaveVigente ? resultadoDaMensagem(ultima) : undefined;
     }
-    if (mensagem.status === 'cancelado' || (tipo === 'agendamento' && consulta.inicioEm <= new Date())) return undefined;
+    if (mensagem.status === 'cancelado') return undefined;
+    if (tipo === 'agendamento' && (consulta.inicioEm <= new Date() || STATUS_CONSULTA_TERMINAIS.includes(consulta.status))) return undefined;
     const modelo = templates.find(({ id }) => id === mensagem.templateId);
     if (!modelo || (modelo.canal === 'whatsapp' && !modelo.aprovado)) return undefined;
     if (lerPayloadMensagem(mensagem, this.criptografia).revisaoTemplate !== revisaoTemplateMensagem(modelo)) return undefined;

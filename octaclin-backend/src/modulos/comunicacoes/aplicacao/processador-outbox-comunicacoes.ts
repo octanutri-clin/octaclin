@@ -10,21 +10,24 @@ import { ServicoComunicacoes } from './servico-comunicacoes';
 
 /**
  * Avisos da agenda que a fila pode ter perdido. Dez minutos passam de qualquer espera normal do worker; se o job ainda
- * existir, retomá-lo não o duplica. Os limites de sete dias e de consulta futura evitam avisar fora de hora.
+ * existir, retomá-lo não o duplica. Agendamento só antes do início da consulta; o cancelamento vale depois dele (R4-788-13).
+ * R4-788-14: a lista gira a partir do último aviso examinado, para os que ainda têm job não ocuparem sempre as mesmas vagas.
  */
 const SQL_AVISOS_PARADOS = `select m.id from mensagens_notificacao m
   join agenda_consultas c on c.id = m.aviso_consulta_id and c.tenant_id = m.tenant_id
   where m.tenant_id = $1 and m.status = 'pendente' and m.tentativa_externa_em is null
-    and m.criado_em > now() - interval '7 days' and c.inicio_em > now()
+    and m.criado_em > now() - interval '7 days' and (c.inicio_em > now() or c.status = 'cancelada')
     and not exists (
       select 1 from outbox_eventos o
       where o.tenant_id = m.tenant_id and o.tipo = 'notificacao.enviar' and o.payload->>'mensagemId' = m.id::text
         and (o.status <> 'processado' or o.processado_em > now() - interval '10 minutes'))
-  order by m.criado_em, m.id limit 20`;
+  order by (m.id <= $2::uuid), m.id limit 20`;
 
 @Injectable()
 export class ProcessadorOutboxComunicacoes {
   private readonly logger = new Logger(ProcessadorOutboxComunicacoes.name);
+  /** Último aviso parado examinado em cada clínica. Só na memória: perdê-lo apenas recomeça a volta. */
+  private readonly ultimoAvisoParado = new Map<string, string>();
 
   constructor(
     private readonly fonteDados: DataSource,
@@ -66,24 +69,29 @@ export class ProcessadorOutboxComunicacoes {
    * mensagem, nada mais a entregaria, e a agenda mostraria `Pendente` para sempre. Esta rodada retoma pelo mesmo id o aviso
    * da agenda que segue pendente, sem tentativa externa e sem evento de entrega aberto. Não autoriza reenvio: o worker
    * confere tudo de novo. Entrega que falhou na outbox fica de fora, porque já aparece na central.
+   *
+   * R4-788-12: com fila configurada, só o job envia. Uma entrega direta enquanto a fila não responde deixaria dois
+   * caminhos para a mesma mensagem, e a falha sem resposta de um poderia ser repetida pelo outro. A próxima rodada tenta.
    */
   @Cron('45 */5 * * * *')
   async recuperarAvisosParados(): Promise<void> {
     await executarPorTenantAtivo(this.fonteDados, this.logger, 'Avisos da agenda parados', async (tenantId) => {
       const parados = await this.executorTenant.executar(tenantId, (gerenciador) =>
-        gerenciador.query<Array<{ id: string }>>(SQL_AVISOS_PARADOS, [tenantId]));
-      let direto = this.deveProcessarDiretamente();
+        gerenciador.query<Array<{ id: string }>>(SQL_AVISOS_PARADOS, [tenantId, this.ultimoAvisoParado.get(tenantId) ?? null]));
+      let filaFora = false;
       await executarPorItem(this.logger, 'Avisos da agenda parados', parados, async ({ id }) => {
-        if (!direto) {
-          try {
-            await this.servicoComunicacoes.recuperarEventoNotificacao(tenantId, id);
-            return;
-          } catch {
-            direto = true;
-            this.logger.warn('Fila de notificacoes indisponivel; entregando avisos parados diretamente.');
-          }
+        if (filaFora) return;
+        this.ultimoAvisoParado.set(tenantId, id);
+        if (this.deveProcessarDiretamente()) {
+          await this.processadorNotificacoes.processarMensagem(tenantId, id, { somenteSemTentativa: true });
+          return;
         }
-        await this.processadorNotificacoes.processarMensagem(tenantId, id, { falhaExigeAutorizacao: true });
+        try {
+          await this.servicoComunicacoes.recuperarEventoNotificacao(tenantId, id);
+        } catch {
+          filaFora = true;
+          this.logger.warn('Fila de notificacoes indisponivel; avisos parados ficam para a proxima rodada.');
+        }
       });
     }, { timeoutMs: 25_000 });
   }

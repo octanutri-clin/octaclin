@@ -1,7 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Job } from 'bullmq';
-import { EntityManager, In, MoreThanOrEqual } from 'typeorm';
+import { EntityManager, In, IsNull, MoreThanOrEqual } from 'typeorm';
 import { SEM_EVIDENCIA_DE_PROVEDOR } from './evidencia-provedor';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OPCOES_WORKER_BULLMQ } from '../../../infraestrutura/processamento/opcoes-worker-bullmq';
@@ -38,6 +38,8 @@ interface OpcoesProcessamentoNotificacao {
   propagarErro?: boolean;
   /** R4-703-10: só o job do BullMQ informa; reivindicar `falhou` passa a exigir `reenvioExplicito`. */
   falhaExigeAutorizacao?: boolean;
+  /** R4-788-12: recuperação automática. Só reivindica `pendente` sem tentativa externa; reenvio já usado não autoriza outro. */
+  somenteSemTentativa?: boolean;
 }
 
 /** Fluxos ligados a consulta que já validam a origem por conta própria (inclusive conteúdo ilegível). */
@@ -94,7 +96,12 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // quando a falha foi anterior ao provedor. R4-703-12: `tentativa_externa_em` é gravada imediatamente antes do
         // adaptador (R4-691-38) e preservada na falha; nula prova que nenhuma tentativa chegou ao provedor (ex.:
         // fallback direto da outbox que falhou antes e um job novo depois que o Redis voltou).
-        const reivindicacao = opcoes.falhaExigeAutorizacao
+        const reivindicacao = opcoes.somenteSemTentativa
+          ? (await repositorioMensagens.update(
+            { id: mensagemId, tenantId, status: 'pendente', tentativaExternaEm: IsNull() },
+            { status: 'processando' }
+          )).affected
+          : opcoes.falhaExigeAutorizacao
           ? (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'pendente' }, { status: 'processando' })).affected ||
             (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', reenvioExplicito: true }, { status: 'processando' })).affected ||
             (await repositorioMensagens.update(

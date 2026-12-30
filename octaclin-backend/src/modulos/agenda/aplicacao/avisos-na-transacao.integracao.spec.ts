@@ -765,6 +765,19 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
       });
     });
 
+    it.each([['ainda não saiu', false], ['já saiu', true]])('R4-788-15: consulta cancelada com o pedido aberto e um reenvio que %s', async (_nome, saiu) => {
+      await criarECair(a);
+      await reenviar();
+      if (saiu) await outbox.processarPendentes();
+      await agenda.cancelarConsulta(a.tenantId, (await consultas(a))[0].id, {}, a.admin);
+      await concluir();
+      const encerrada = { status: 'ignorado', motivo: 'consulta_encerrada' };
+      const [{ notificacoes }] = await consultas(a);
+      expect({ email: notificacoes.email, whatsapp: notificacoes.whatsapp }).toMatchObject(saiu
+        ? { email: { status: 'enviado' }, whatsapp: { status: 'enviado' } } : { email: encerrada, whatsapp: encerrada });
+      expect(saidas()).toEqual([...(saiu ? OS_DOIS : []), 'email:cancelamento', 'whatsapp:cancelamento'].sort());
+    });
+
     describe('R4-788-08: a rodada não repete o que o reenvio já tentou', () => {
       it('o reenvio de B falhou no provedor: a rodada não publica de novo, e a falha aparece', async () => {
         await criarECair(a);
@@ -852,39 +865,88 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
       expect(await avisos(a)).toHaveLength(2);
     });
 
-    it('com a fila no ar, recupera o job pelo mesmo id; sem resposta dela, entrega direto', async () => {
+    it('com a fila no ar, recupera o job pelo mesmo id; sem resposta dela, não envia direto e espera a próxima rodada', async () => {
       await criar(a, await ficha(a));
-      const mensagens = (await avisos(a)).map((aviso) => aviso.id);
+      const mensagens = (await avisos(a)).map((aviso) => aviso.id).sort();
       await perderJobs();
       const processar = jest.spyOn(worker, 'processarMensagem');
-      await comRedis(async () => {
-        const enfileirar = fila().mockResolvedValue(undefined);
-        try {
-          await outbox.recuperarAvisosParados();
-          expect(enfileirar.mock.calls.map(([tenantId, mensagemId, retomar]) => [tenantId, mensagemId, retomar])).toEqual([...mensagens].sort().map((mensagem) => [a.tenantId, mensagem, true]));
-          expect(enviados).toEqual([]);
-          enfileirar.mockClear();
-          enfileirar.mockRejectedValue(new Error('fila fora'));
-          await outbox.recuperarAvisosParados();
-          // Uma falha da fila basta: o resto da rodada não espera por ela.
-          expect(enfileirar).toHaveBeenCalledTimes(1);
-        } finally { enfileirar.mockRestore(); }
-      });
-      // Se a mensagem falhar nesse meio-tempo, a recuperação não pode reenviá-la sem autorização.
-      const chamadas = processar.mock.calls.map((x) => x[2]);
-      processar.mockRestore();
-      expect(chamadas).toEqual([{ falhaExigeAutorizacao: true }, { falhaExigeAutorizacao: true }]);
-      expect(saidas()).toEqual(OS_DOIS);
-      expect((await avisos(a)).map((aviso) => aviso.id)).toEqual(mensagens);
+      try {
+        await comRedis(async () => {
+          const enfileirar = fila().mockRejectedValue(new Error('fila fora'));
+          try {
+            // Uma falha da fila basta: o resto da rodada não espera por ela. A rodada seguinte começa pelo outro aviso.
+            await outbox.recuperarAvisosParados();
+            expect(enfileirar).toHaveBeenCalledTimes(1);
+            await outbox.recuperarAvisosParados();
+            expect(enfileirar.mock.calls.map(([, mensagemId]) => mensagemId).sort()).toEqual(mensagens);
+            enfileirar.mockClear();
+            enfileirar.mockResolvedValue(undefined);
+            await outbox.recuperarAvisosParados();
+            expect(enfileirar.mock.calls.map(([tenantId, mensagemId, retomar]) => [tenantId, mensagemId, retomar]).sort()).toEqual(mensagens.map((mensagem) => [a.tenantId, mensagem, true]));
+          } finally { enfileirar.mockRestore(); }
+        });
+        // O job que a fila ainda guarda é o único a enviar.
+        expect(processar).not.toHaveBeenCalled();
+      } finally { processar.mockRestore(); }
     });
 
-    it('aviso de cancelamento também é recuperado', async () => {
+    it.each([
+      ['falhou com a resposta perdida', 'falhou', 'now()'],
+      ['falhou antes do provedor', 'falhou', 'null'],
+      ['já teve tentativa e a central reabriu', 'pendente', 'now()']
+    ])('R4-788-12: reenvio que %s entre a busca e o envio direto fica como está', async (_nome, status, tentativa) => {
+      await criarECair(a);
+      const [{ id }] = await consultas(a);
+      await agenda.reprocessarIntegracoes(a.tenantId, id, a.admin);
+      await remarcar(a);
+      // O aviso do horário novo substitui o outro e leva a autorização explícita, que vale para uma tentativa.
+      await agenda.reprocessarIntegracoes(a.tenantId, id, a.admin);
+      const explicitos = () => owner.query('select status from mensagens_notificacao where reenvio_explicito');
+      expect(await explicitos()).toEqual([{ status: 'pendente' }, { status: 'pendente' }]);
+      await perderJobs();
+      const original = worker.processarMensagem.bind(worker);
+      const processar = jest.spyOn(worker, 'processarMensagem').mockImplementation(async (...x) => {
+        await owner.query(`update mensagens_notificacao set status='${status}', tentativa_externa_em=${tentativa} where id=$1 and reenvio_explicito`, [x[1]]);
+        await original(...x);
+      });
+      try {
+        await outbox.recuperarAvisosParados();
+        expect(processar).toHaveBeenCalledTimes(2);
+      } finally { processar.mockRestore(); }
+      expect(tentativas).toEqual([]);
+      expect(await explicitos()).toEqual([{ status }, { status }]);
+    });
+
+    it.each([['futura', false], ['que já começou', true]])('aviso de cancelamento de consulta %s também é recuperado (R4-788-13)', async (_nome, passada) => {
       const { id } = await criar(a, await ficha(a));
       await rodadas();
+      await owner.query(passada ? `update agenda_consultas set inicio_em = now() - interval '1 hour', fim_em = now()` : 'select 1');
       await agenda.cancelarConsulta(a.tenantId, id, {}, a.admin);
       await perderJobs();
       await outbox.recuperarAvisosParados();
       expect(saidas()).toEqual([...OS_DOIS, 'email:cancelamento', 'whatsapp:cancelamento'].sort());
+    });
+
+    it('R4-788-14: com mais de 20 avisos parados e os jobs ainda na fila, cada rodada continua de onde a anterior parou', async () => {
+      for (let i = 0; i < 11; i += 1) await criar(a, await ficha(a));
+      await criar(b, await ficha(b));
+      await perderJobs();
+      const deA = (await avisos(a)).map(({ id }) => id).sort();
+      const deB = (await avisos(b)).map(({ id }) => id).sort();
+      await comRedis(async () => {
+        const enfileirar = fila().mockResolvedValue(undefined);
+        const vistos = (c: Clinica) => enfileirar.mock.calls.filter(([tenantId]) => tenantId === c.tenantId).map(([, id]) => id as string);
+        try {
+          await outbox.recuperarAvisosParados();
+          expect(vistos(a)).toHaveLength(20);
+          expect(vistos(b).sort()).toEqual(deB);
+          await outbox.recuperarAvisosParados();
+          expect(vistos(a)).toHaveLength(40);
+          // Os que faltavam vêm primeiro, e a volta recomeça do início.
+          expect(vistos(a).slice(0, 22).sort()).toEqual(deA);
+          expect(vistos(a).slice(22, 40)).toEqual(vistos(a).slice(0, 18));
+        } finally { enfileirar.mockRestore(); }
+      });
     });
 
     it.each([

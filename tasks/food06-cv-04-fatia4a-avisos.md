@@ -64,7 +64,7 @@ Chave de idempotência, versão do aviso e dedupe não mudaram.
   precisa ter o conteúdo da consulta e o modelo de agora. O que não serve é deixado para o worker suprimir, e a busca segue para o
   substituto dele, até achar um que valha ou criar um. Depois de 20 avisos sem resposta, o canal continua no pedido.
 - "Serve" acompanha o que o worker recusa: além do conteúdo e da revisão do modelo, o modelo de WhatsApp precisa continuar aprovado
-  (R4-788-10), e a consulta não pode ter começado.
+  (R4-788-10), e a consulta não pode ter começado nem sido encerrada (R4-788-15: o canal fica `ignorado`, `consulta_encerrada`).
 - Se um reenvio gravar um aviso entre a busca e a gravação da rodada, o índice único acusa o conflito; a rodada procura a chave de
   novo e confere esse aviso como qualquer outro (R4-788-09). `dispararAvisoAgenda`, dentro de uma transação, só devolve mensagem nova.
 - O aviso atual que já saiu, ou pode ter saído, vale enquanto for o último que o paciente recebeu no canal. Tentativa sem resposta
@@ -82,11 +82,18 @@ A outbox encerra quando a fila aceita o job. Se o Redis perder o job antes de o 
 `ProcessadorOutboxComunicacoes.recuperarAvisosParados` roda a cada 5 minutos e retoma, pelo mesmo id, o aviso da agenda que:
 
 - segue `pendente`, sem tentativa externa, com a entrega publicada há mais de 10 minutos e nenhuma outra aberta;
-- tem até 7 dias e é de uma consulta que ainda não começou.
+- tem até 7 dias e, se for de agendamento, é de uma consulta que ainda não começou. O de cancelamento vale também depois do horário
+  dela (R4-788-13).
 
-Vale para todo aviso de agendamento ou cancelamento, com ou sem pedido aberto. Se a fila não responder, a entrega é feita direto. Não
-autoriza reenvio: o worker confere ficha, conteúdo, modelo e repetição como sempre. Entrega em `falhou` fica de fora, porque já aparece
-na central. Na primeira execução depois do deploy, avisos parados que cumprem essas condições também saem.
+Vale com ou sem pedido aberto e não autoriza reenvio: o worker confere ficha, conteúdo, modelo e repetição como sempre. Entrega em
+`falhou` fica de fora, porque já aparece na central. Na primeira execução depois do deploy, avisos parados que cumprem essas condições
+também saem.
+
+- **Um caminho de envio só (R4-788-12).** Com fila configurada, a recuperação só devolve o job; se a fila não responder, a próxima
+  rodada tenta. Sem fila configurada, a entrega é direta e só reivindica, no próprio `UPDATE`, mensagem `pendente` sem tentativa externa.
+  A autorização de um reenvio que já foi usada não vale para a recuperação.
+- **Lote que gira (R4-788-14).** Cada rodada examina até 20 avisos por clínica e continua do último examinado, então avisos que ainda têm
+  job não ocupam sempre as mesmas vagas. A posição fica na memória de cada instância; reiniciar apenas recomeça a volta.
 
 ## Não se aplica
 
@@ -106,6 +113,9 @@ na central. Na primeira execução depois do deploy, avisos parados que cumprem 
   só mostra o botão de reenviar se houver outra pendência na consulta.
 - No reprocessamento, se a consulta for apagada entre a leitura da ficha e a da consulta, o 404 pode sair antes da remoção imediata
   do evento do Google. A remoção durável da eliminação (fatia 3a) cobre esse evento.
+- O aviso que já teve tentativa externa, foi reaberto pela Central e perdeu o job na fila não é recuperado sozinho: a rodada não
+  distingue esse caso de uma tentativa com resposta perdida.
+- Enquanto a fila configurada não responder, os avisos parados esperam por ela.
 - A eliminação que termina entre a última leitura e o envio da resposta HTTP não tem como ser vista.
 - Se o servidor cair, o aviso sai cerca de 5 minutos depois, e não na rodada seguinte.
 - Perder o evento do Google em uma queda continua possível: é a fatia 4b.
