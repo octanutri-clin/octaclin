@@ -158,10 +158,13 @@ function contatoWhatsapp(contato?: string) {
   return contato.replace(/\D/g, '');
 }
 
+const MOTIVO_CONSULTA_PASSADA = 'consulta_passada';
+
 function statusNotificacao(notificacoes: NotificacoesConsultaAgenda, canal: 'email' | 'whatsapp') {
   const status = notificacoes?.[canal]?.status;
   const motivo = notificacoes?.[canal]?.motivo ?? notificacoes?.[canal]?.erro;
   if (status === 'enviado') return 'Enviado';
+  if (motivo === MOTIVO_CONSULTA_PASSADA) return 'Não enviado: a consulta já tinha começado';
   if (status === 'ignorado') return motivo ? `Ignorado: ${motivo}` : 'Ignorado';
   if (status === 'falhou') return motivo ? `Falhou: ${motivo}` : 'Falhou';
   return 'Pendente';
@@ -186,10 +189,10 @@ function integracoesPrecisamAtencao(consulta: ConsultaAgendaApi, googleConectado
   const canais = consulta.status === 'cancelada'
     ? [notificacoes.cancelamentoEmail, notificacoes.cancelamentoWhatsapp]
     : [notificacoes.email, notificacoes.whatsapp];
+  // R4-788-07: o aviso que não saiu porque a consulta já tinha começado volta a caber se ela foi remarcada para o futuro.
+  const motivosRecuperaveis = ['canal_ausente', 'template_ausente', ...(new Date(consulta.inicioEm) > new Date() ? [MOTIVO_CONSULTA_PASSADA] : [])];
   const notificacaoRecuperavel = canais.some(
-    (item) =>
-      item?.status === 'falhou' ||
-      (item?.status === 'ignorado' && ['canal_ausente', 'template_ausente'].includes(item.motivo ?? ''))
+    (item) => item?.status === 'falhou' || (item?.status === 'ignorado' && motivosRecuperaveis.includes(item.motivo ?? ''))
   );
   const googleCancelado = notificacoes.googleCalendar?.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO;
   const googleRecuperavel = Boolean(googleConectado && !consulta.googleEventId && !googleCancelado) ||

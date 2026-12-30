@@ -1,7 +1,8 @@
 # CV-04 fatia 4a: avisos da consulta sem perda
 
 Plano: `food06-cv-04-fatia4-envio-duravel-plano.md`, seção "Avisos: sem fila nova". Risco R4 (PHI/PII, eliminação da
-ficha, avisos ao paciente). Sem migration, sem rota, sem tela e sem configuração nova. Data da evidência local: 2026-12-29.
+ficha, avisos ao paciente). Sem migration, sem rota e sem configuração nova; na tela, só o reenvio da consulta passada. Data da
+evidência local: 2026-12-30.
 
 ## Problema
 
@@ -22,7 +23,8 @@ eliminação, e travava a mensagem antes da ficha, na ordem contrária à da eli
 4. Nada externo é chamado na transação. A publicação na fila vem no fim; se falhar, a rodada da outbox publica.
 5. Antes de o aviso de agendamento nascer não existe mensagem nem entrega, então nada pode sair cedo ou com horário velho. Se a
    requisição não terminar, a rodada atende o pedido.
-6. Consulta que já começou não recebe aviso de agendamento: nem ao gerar, nem quando a mensagem já está na fila.
+6. Consulta que já começou não recebe aviso de agendamento: nem ao gerar, nem quando a mensagem já está na fila. Remarcada para o
+   futuro, o reenvio pela tela volta a valer (R4-788-07).
 7. Criar, reprocessar e cancelar respondem com o que está no banco no fim. Ficha eliminada ou consulta apagada no meio dá o 404
    uniforme, sem nome, contato ou outro dado montado antes. O evento que a própria criação fez no Google é removido.
 8. A Central só devolve à fila mensagem de ficha que aceita escrita: `DELETION_PENDING` responde 409; `DELETED`, ausente
@@ -39,6 +41,7 @@ eliminação, e travava a mensagem antes da ficha, na ordem contrária à da eli
 | falha ao atender o pedido | derrubava a criação ou marcava o canal em falha | a criação responde; o pedido volta para a rodada |
 | consulta criada com horário já passado | recebia aviso de agendamento | resumo `ignorado/consulta_passada` |
 | worker, aviso de agendamento | enviava depois do início da consulta | suprime com `consulta_passada` |
+| reenvio pela tela com `consulta_passada` no resumo | sem efeito | confere o horário atual; a agenda oferece o botão se a consulta é futura |
 | `dispararAvisoAgenda` e leituras de canal, modelo e âncora | abriam a própria transação | aceitam a de quem chama |
 | ficha eliminada no meio da criação, do cancelamento ou do reprocessamento | sucesso, com o retrato anterior | 404 |
 | `reprocessarMensagemFalha` | mensagem travada, ficha não lida | ficha `FOR SHARE`, depois mensagem |
@@ -57,7 +60,14 @@ Chave de idempotência, versão do aviso e dedupe não mudaram.
 - `ProcessadorConferenciaAvisos` roda a cada minuto e pega os pedidos `pendente` e os reivindicados há mais de 5 minutos. Após 5
   tentativas o pedido fica `falhou`, com texto fixo, e pode ser reaberto na central de falhas.
 - Consulta encerrada, passada ou de ficha que não aceita efeitos encerra o pedido sem mensagem.
-- Se um reenvio manual já gravou o aviso atual do canal, ele é reconhecido e não se repete.
+- Um reenvio manual pode ter gravado avisos com o pedido aberto. Cada aviso encontrado é conferido antes de valer (R4-788-06):
+  precisa ter o conteúdo da consulta e o modelo de agora. O que não serve é deixado para o worker suprimir, e a busca segue para o
+  substituto dele, até achar um que valha ou criar um. Depois de 20 avisos sem resposta, o canal continua no pedido.
+- O aviso atual que já saiu, ou pode ter saído, vale enquanto for o último que o paciente recebeu no canal. Tentativa sem resposta
+  do provedor aparece como falha e espera novo pedido da clínica (R4-788-08).
+- O resumo recebe a situação da mensagem lida na transação. Depois do commit, só vai direto para a fila a mensagem que nasceu ali; a
+  que já existia tem a própria outbox.
+- Falha sem mensagem não apaga do resumo o último aviso conhecido: é dele que o reenvio pela tela continua.
 
 A versão anterior desta fatia gravava a mensagem com a consulta e retinha a entrega. O parecer mostrou que a retenção podia
 vencer e que a mensagem podia sair velha (R4-788-01). Agora não há o que reter.
@@ -66,7 +76,8 @@ vencer e que a mensagem podia sair velha (R4-788-01). Agora não há o que reter
 
 - **Remarcação:** o OctaClin não envia aviso próprio ao remarcar. Criar um seria mudança de produto.
 - **Desmarcação pelo paciente e cancelamento vindo do Google:** não avisam o paciente, como antes.
-- **Revisão de experiência:** nenhuma tela ou texto muda. A etapa A do procedimento roda no início da 4b, como no plano.
+- **Revisão de experiência da fatia 4:** a etapa A do procedimento roda no início da 4b, como no plano. O ajuste do reenvio da
+  consulta passada tem registro próprio em `docs/agents/ux/reports/FOOD06-CV04-REENVIO-CONSULTA-PASSADA-2026-12-30/`.
 
 ## Limites conhecidos
 
@@ -76,6 +87,9 @@ vencer e que a mensagem podia sair velha (R4-788-01). Agora não há o que reter
   coluna). É anterior a esta fatia.
 - Remarcar depois que o aviso nasceu e antes de o worker enviar (segundos) suprime o aviso, e o OctaClin não manda outro. É anterior
   a esta fatia; mudar isso é criar aviso de remarcação. O botão de reenviar continua disponível.
+- O modelo editado depois que o aviso nasceu e antes de o worker enviar suprime o aviso, como antes. O reenvio pela tela resolve.
+- No reprocessamento, se a consulta for apagada entre a leitura da ficha e a da consulta, o 404 pode sair antes da remoção imediata
+  do evento do Google. A remoção durável da eliminação (fatia 3a) cobre esse evento.
 - A eliminação que termina entre a última leitura e o envio da resposta HTTP não tem como ser vista.
 - Se o servidor cair, o aviso sai cerca de 5 minutos depois, e não na rodada seguinte.
 - Perder o evento do Google em uma queda continua possível: é a fatia 4b.
@@ -89,4 +103,5 @@ voltar, se a consulta ainda não tiver começado.
 ## Testes
 
 `avisos-na-transacao.integracao.spec.ts` (PostgreSQL real, papel sem `BYPASSRLS`, uma única conexão no pool: qualquer
-leitura fora da transação trava o teste), `servico-agenda.spec.ts` e `limpeza-agenda.integracao.spec.ts`.
+leitura fora da transação trava o teste), `servico-agenda.spec.ts`, `limpeza-agenda.integracao.spec.ts` e, na tela,
+`console-regression.spec.mjs` (R4-788-07).

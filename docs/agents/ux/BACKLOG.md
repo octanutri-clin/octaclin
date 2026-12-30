@@ -268,3 +268,9 @@ Parte nova em Operações > LGPD, sem dado do paciente. Sem P0; P1 aplicados (NU
 profissional pelo sino (NUX-06), botão "Tentar de novo" (NUX-07), confirmar de uma vez as consultas de quem nunca usou o Google ou sem conta conhecida (NUX-10) e lembrar da data anterior quando a consulta foi remarcada
 (NUX-08). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/FOOD06-CV04-EVENTOS-GOOGLE-ABC-2026-12-27/consolidado.md).
+
+## FOOD06 CV-04 4a — reenvio do aviso de consulta passada remarcada, revisões A, B e C, 2026-12-30
+
+Ajuste no cartão da agenda. Sem P0; P1 aplicado (NUX-01). BACKLOG, para decisão do proprietário: lembrar a clínica, ao remarcar, de que o paciente não
+recebe aviso automático do horário novo (NUX-03). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/FOOD06-CV04-REENVIO-CONSULTA-PASSADA-2026-12-30/consolidado.md).

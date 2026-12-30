@@ -33,6 +33,8 @@ import {
   TipoAvisoConsulta,
   versaoAvisoConsulta
 } from '../dominio/aviso-consulta';
+import { lerPayloadMensagem } from '../../comunicacoes/aplicacao/cripto-conteudo-mensagem';
+import { ultimaSaidaAvisoConsulta } from '../../comunicacoes/aplicacao/saida-aviso-consulta';
 import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { PacoteSessaoOrm } from '../infraestrutura/pacote-sessao.orm';
@@ -86,6 +88,10 @@ const EVENTO_CONSULTA_AGENDADA = 'agenda.consulta.agendada';
 const EVENTO_CONSULTA_CANCELADA = 'agenda.consulta.cancelada';
 /** Voltas de conferência e substituição por reprocessamento de um aviso (R4-691-27). */
 const LIMITE_SUBSTITUICOES_AVISO = 5;
+/** Quantos avisos anteriores a gravação lê, um substituto depois do outro, até achar o que vale agora (ou criar um). */
+const LIMITE_AVISOS_LIDOS = 20;
+/** Motivos que podem deixar de valer: o reprocessamento confere de novo. Os outros são definitivos. */
+const IGNORADOS_REAVALIAVEIS: ReadonlySet<string> = new Set(['canal_ausente', 'template_ausente', 'consulta_passada']);
 
 type CanalAvisoAgenda = 'email' | 'whatsapp' | 'cancelamentoEmail' | 'cancelamentoWhatsapp';
 /** Template com que o resultado de um canal foi produzido (R4-691-30). */
@@ -1454,7 +1460,8 @@ export class ServicoAgenda {
     const contexto = this.contextoDeConsultaExistente(consulta, true);
     if (!contexto.emailContato && !contexto.whatsappContato) return consulta;
     if (!(await fichaAceitaEfeitosExternos(gerenciador, tenantId, consulta.pacienteId))) return consulta;
-    const gravar = (tipo: 'email' | 'whatsapp') => this.gravarAvisoNaTransacao(gerenciador, tenantId, tipo, contexto, EVENTO_CONSULTA_CANCELADA);
+    const gravar = async (tipo: 'email' | 'whatsapp') =>
+      (await this.gravarAvisoNaTransacao(gerenciador, tenantId, tipo, contexto, EVENTO_CONSULTA_CANCELADA)).resultado;
     consulta.notificacoes = { ...(consulta.notificacoes ?? {}), cancelamentoEmail: await gravar('email'), cancelamentoWhatsapp: await gravar('whatsapp') };
     return gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
   }
@@ -1901,7 +1908,10 @@ export class ServicoAgenda {
   /**
    * CV-04 fatia 4a: grava o aviso de um canal na transação de quem chama, que já travou a ficha. Roda em um savepoint: um
    * erro desfaz só este aviso e deixa `falhou` sem id. Todas as leituras usam a mesma transação; nada externo é chamado, e
-   * a publicação na fila fica para depois do commit.
+   * a publicação na fila fica para depois do commit. `novo`: a mensagem nasceu aqui.
+   *
+   * R4-788-06: a chave pode devolver um aviso que um reenvio manual já criou. Ele só vale com o conteúdo de agora; senão,
+   * vale o substituto dele, e assim por diante. O aviso que não vale fica como está: o worker o confere e não o envia.
    */
   private async gravarAvisoNaTransacao(
     gerenciador: EntityManager,
@@ -1909,34 +1919,69 @@ export class ServicoAgenda {
     tipo: 'email' | 'whatsapp',
     contexto: ContextoConsultaCriada,
     evento: string
-  ): Promise<ResultadoNotificacaoAgenda> {
+  ): Promise<{ resultado: ResultadoNotificacaoAgenda; novo: boolean }> {
     try {
       return await gerenciador.transaction(async (savepoint) => {
         const canais = await this.comunicacoes.listarCanais(tenantId, savepoint);
         const templates = await this.comunicacoes.listarTemplates(tenantId, savepoint);
         const preparado = this.prepararAviso(tipo, contexto, canais, templates, evento);
-        if ('ignorado' in preparado) return preparado.ignorado;
+        if ('ignorado' in preparado) return { resultado: preparado.ignorado, novo: false };
         const { dados } = preparado;
-        const gravar = (chaveIdempotencia: string) =>
-          this.comunicacoes.dispararAvisoAgenda(tenantId, { ...dados, chaveIdempotencia }, { transacao: savepoint });
-        let mensagem = await gravar(await this.chaveAvisoInicial(tenantId, contexto.consulta, this.tipoAviso(evento), dados.canalId, savepoint));
-        // A chave devolve a mensagem que um reenvio manual já criou. Se ela foi cancelada, vale a substituta dela.
-        for (let elo = 1; mensagem?.status === 'cancelado' && elo < LIMITE_SUBSTITUICOES_AVISO; elo += 1) {
-          mensagem = await gravar(chaveMensagemSubstituta(mensagem.id));
+        const mensagens = savepoint.getRepository(MensagemNotificacaoOrm);
+        let chaveIdempotencia = await this.chaveAvisoInicial(tenantId, contexto.consulta, this.tipoAviso(evento), dados.canalId, savepoint);
+        for (let lidos = 0; lidos < LIMITE_AVISOS_LIDOS; lidos += 1) {
+          const existente = await mensagens.findOne({ where: { tenantId, chaveIdempotencia } });
+          if (!existente) {
+            const criada = await this.comunicacoes.dispararAvisoAgenda(tenantId, { ...dados, chaveIdempotencia }, { transacao: savepoint });
+            if (!criada) return { resultado: { status: 'ignorado', motivo: 'ficha_indisponivel' }, novo: false };
+            return { resultado: resultadoDaMensagem(criada), novo: true };
+          }
+          const resultado = await this.resultadoSeAindaVale(savepoint, tenantId, existente, contexto.consulta, this.tipoAviso(evento), templates);
+          if (resultado) return { resultado, novo: false };
+          chaveIdempotencia = chaveMensagemSubstituta(existente.id);
         }
-        return mensagem ? resultadoDaMensagem(mensagem) : { status: 'ignorado', motivo: 'ficha_indisponivel' };
+        return { resultado: { status: 'falhou', erro: 'Avisos anteriores demais para conferir; reprocesse para tentar de novo.' }, novo: false };
       });
     } catch {
       // Texto fixo: o erro do banco pode citar o conteúdo da linha.
-      return { status: 'falhou', erro: 'Falha ao gravar o aviso; reprocesse para tentar de novo.' };
+      return { resultado: { status: 'falhou', erro: 'Falha ao gravar o aviso; reprocesse para tentar de novo.' }, novo: false };
     }
+  }
+
+  /**
+   * CV-04 fatia 4a (R4-788-06/08): o que o resumo deve mostrar de um aviso que já existe, ou `undefined` se ele não serve
+   * mais. O conteúdo precisa ser o de agora. O aviso que saiu, ou pode ter saído, vale enquanto for o último que o paciente
+   * recebeu no canal: nada é reenviado sem novo pedido, nem se ele foi cancelado depois. O que ainda não saiu vale se não
+   * foi cancelado e se o modelo dele não mudou.
+   */
+  private async resultadoSeAindaVale(
+    gerenciador: EntityManager,
+    tenantId: string,
+    mensagem: MensagemNotificacaoOrm,
+    consulta: AgendaConsultaOrm,
+    tipo: TipoAvisoConsulta,
+    templates: TemplateMensagemOrm[]
+  ): Promise<ResultadoNotificacaoAgenda | undefined> {
+    const chaveVigente = this.criptografia.gerarChaveAvisoConsulta(tenantId, { consultaId: consulta.id, tipo, versao: versaoAvisoConsulta(consulta, tipo) });
+    if (mensagem.chaveAvisoLogico !== chaveVigente) return undefined;
+    if (mensagem.canalId && (mensagem.status === 'enviado' || mensagem.tentativaExternaEm)) {
+      const ultima = await ultimaSaidaAvisoConsulta(gerenciador.getRepository(MensagemNotificacaoOrm), {
+        tenantId, consultaId: consulta.id, canalId: mensagem.canalId, incluirTentativas: true
+      });
+      return ultima?.chaveAvisoLogico === chaveVigente ? resultadoDaMensagem(ultima) : undefined;
+    }
+    if (mensagem.status === 'cancelado') return undefined;
+    const modelo = templates.find(({ id }) => id === mensagem.templateId);
+    if (!modelo || lerPayloadMensagem(mensagem, this.criptografia).revisaoTemplate !== revisaoTemplateMensagem(modelo)) return undefined;
+    return resultadoDaMensagem(mensagem);
   }
 
   /**
    * CV-04 fatia 4a (R4-788-01/04/05): atende o pedido de avisos de uma consulta criada. Numa transação só, com a ficha, a
    * consulta e o pedido travados: relê a consulta, grava as mensagens com o conteúdo de agora e encerra o pedido. Quem
    * remarca, cancela ou elimina vem inteiro antes ou inteiro depois. O canal que falhar continua no pedido, sozinho; os
-   * outros não são refeitos. Se outra tentativa assumiu o pedido, não faz nada.
+   * outros não são refeitos. Se outra tentativa assumiu o pedido, não faz nada. R4-788-08: depois do commit, só vai para a
+   * fila o aviso que nasceu aqui; o que já existia tem a própria outbox, e o que falhou espera um novo pedido da clínica.
    */
   async emitirAvisosPedidos(tenantId: string, consultaId: string, pedido: PedidoDeAvisos): Promise<void> {
     const emitida = await this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -1950,20 +1995,26 @@ export class ServicoAgenda {
       const canais = await travarPedidoDeAvisos(gerenciador, tenantId, pedido);
       if (!canais) return undefined;
       const faltam: CanalDoPedido[] = [];
+      const novos: CanalDoPedido[] = [];
       if (consulta) {
         const resumo: NotificacoesConsultaAgenda = { ...((consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda) };
         for (const canal of canais) {
-          const resultado = await this.emitirAvisoDoCanal(gerenciador, tenantId, consulta, canal, resumo[canal]);
-          resumo[canal] = resultado;
-          if (resultado.status === 'falhou' && !resultado.mensagemId) faltam.push(canal);
+          const { resultado, novo } = await this.emitirAvisoDoCanal(gerenciador, tenantId, consulta, canal, resumo[canal]);
+          if (resultado.status === 'falhou' && !resultado.mensagemId) {
+            // O reenvio pela tela continua do último aviso conhecido; a falha não apaga essa referência.
+            const mensagemId = idMensagemResultado(resumo[canal]);
+            resumo[canal] = mensagemId ? { ...resultado, mensagemId } : resultado;
+            faltam.push(canal);
+          } else resumo[canal] = resultado;
+          if (novo) novos.push(canal);
         }
         consulta.notificacoes = { ...resumo };
         await gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
       }
       await devolverOuEncerrarPedido(gerenciador, tenantId, pedido, faltam);
-      return consulta && { consulta, canais };
+      return consulta && { consulta, novos };
     });
-    if (emitida) await this.publicarAvisosGravados(tenantId, emitida.consulta, emitida.canais);
+    if (emitida) await this.publicarAvisosGravados(tenantId, emitida.consulta, emitida.novos);
   }
 
   private async emitirAvisoDoCanal(
@@ -1972,20 +2023,17 @@ export class ServicoAgenda {
     consulta: AgendaConsultaOrm,
     canal: CanalDoPedido,
     atual: ResultadoNotificacaoAgenda | undefined
-  ): Promise<ResultadoNotificacaoAgenda> {
-    // Com o pedido aberto, a clínica pode ter reenviado pela tela. O aviso que já tem o conteúdo de agora fica.
+  ): Promise<{ resultado: ResultadoNotificacaoAgenda; novo: boolean }> {
+    // Com o pedido aberto, a clínica pode ter reenviado pela tela. O aviso que ainda vale fica, com a situação dele agora.
     const mensagemId = idMensagemResultado(atual);
-    if (atual && mensagemId) {
-      const mensagem = await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({
-        select: { id: true, status: true, chaveAvisoLogico: true },
-        where: { id: mensagemId, tenantId }
-      });
-      const chaveVigente = this.criptografia.gerarChaveAvisoConsulta(tenantId, {
-        consultaId: consulta.id, tipo: 'agendamento', versao: versaoAvisoConsulta(consulta, 'agendamento')
-      });
-      if (mensagem && mensagem.status !== 'cancelado' && mensagem.chaveAvisoLogico === chaveVigente) return atual;
+    const mensagem = mensagemId &&
+      await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({ where: { id: mensagemId, tenantId } });
+    if (mensagem) {
+      const templates = await this.comunicacoes.listarTemplates(tenantId, gerenciador);
+      const resultado = await this.resultadoSeAindaVale(gerenciador, tenantId, mensagem, consulta, 'agendamento', templates);
+      if (resultado) return { resultado, novo: false };
     }
-    if (STATUS_CONSULTA_TERMINAIS.includes(consulta.status)) return { status: 'ignorado', motivo: 'consulta_encerrada' };
+    if (STATUS_CONSULTA_TERMINAIS.includes(consulta.status)) return { resultado: { status: 'ignorado', motivo: 'consulta_encerrada' }, novo: false };
     return this.gravarAvisoNaTransacao(gerenciador, tenantId, canal, this.contextoDeConsultaExistente(consulta, false), EVENTO_CONSULTA_AGENDADA);
   }
 
@@ -2080,7 +2128,7 @@ export class ServicoAgenda {
     // R4-691-31: resultado só preservado (já enviado ou ignorado em definitivo) não volta como resultado novo:
     // null mantém o que estiver gravado sob o lock da gravação, inclusive um resultado mais recente.
     if (atual?.status === 'enviado') return null;
-    if (atual?.status === 'ignorado' && !['canal_ausente', 'template_ausente'].includes(atual.motivo)) return null;
+    if (atual?.status === 'ignorado' && !IGNORADOS_REAVALIAVEIS.has(atual.motivo)) return null;
     if (atual?.status === 'pendente' && !atual.mensagemId) return null;
     // R4-691-31: o pendente também passa pela conferência. O worker pode ter suprimido a mensagem (template ou
     // consulta mudaram), e então o canal é recuperado com um aviso atual em vez de ficar pendente para sempre.

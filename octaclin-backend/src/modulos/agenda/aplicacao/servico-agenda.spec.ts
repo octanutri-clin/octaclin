@@ -188,7 +188,8 @@ function criarServico(dados: Record<string, unknown> = {}) {
     // R4-703-07: estado efetivo da mensagem relido sob o lock da gravação do resumo (padrão: ainda na fila).
     mensagem: {
       findOne: jest.fn(async (criterios?: { where?: Record<string, unknown> }): Promise<Record<string, unknown> | null> =>
-        ({ id: criterios?.where?.id, status: 'pendente' }))
+        // Pela chave de idempotência, nenhum aviso anterior: a gravação cria o primeiro.
+        criterios?.where?.chaveIdempotencia ? null : { id: criterios?.where?.id, status: 'pendente' })
     },
     consulta: criarRepositorioFake('consulta', dados),
     paciente: criarRepositorioFake('paciente', dados),

@@ -2694,6 +2694,35 @@ test.describe('agenda de producao', () => {
     await assertSemOverflowHorizontal(page);
   });
 
+  test('R4-788-07: consulta passada só oferece reenviar o aviso depois de remarcada para o futuro', async ({ page }) => {
+    await prepararDashboardMockado(page);
+    const dia = 24 * 60 * 60 * 1000;
+    const passada = { status: 'ignorado', motivo: 'consulta_passada' };
+    const consulta = (id, pacienteNome, inicio) => ({
+      id, tenantId: 'tenant-1', pacienteId: `paciente-${id}`, pacienteNome, profissionalId: 'profissional-1', profissionalNome: 'Dra. Carla',
+      titulo: 'Consulta', inicioEm: new Date(inicio).toISOString(), fimEm: new Date(inicio + 60 * 60 * 1000).toISOString(),
+      timezone: 'America/Sao_Paulo', status: 'reagendada', payload: {}, notificacoes: { email: passada, whatsapp: passada, googleCalendar: { sincronizado: true } },
+      googleEventId: `evento-${id}`, criadoEm: '2026-07-20T10:00:00.000Z', atualizadoEm: '2026-07-20T10:00:00.000Z'
+    });
+    await page.route('**/api/agenda/consultas', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([consulta('futura', 'Paciente Remarcada', Date.now() + dia), consulta('passada', 'Paciente Que Passou', Date.now() - dia)])
+      });
+    });
+    await page.goto('/agenda');
+    const futura = page.locator('article').filter({ hasText: 'Paciente Remarcada' });
+    const antiga = page.locator('article').filter({ hasText: 'Paciente Que Passou' });
+    await expect(futura.getByText('Não enviado: a consulta já tinha começado').first()).toBeVisible();
+    await expect(futura.getByRole('button', { name: 'Tentar integrações novamente' })).toBeVisible();
+    await expect(antiga.getByText('Não enviado: a consulta já tinha começado').first()).toBeVisible();
+    await expect(antiga.getByRole('button', { name: 'Tentar integrações novamente' })).toHaveCount(0);
+    await expect(page.getByText('consulta_passada')).toHaveCount(0);
+    await assertSemOverflowHorizontal(page);
+  });
+
   test('filtra consultas nao confirmadas nas proximas 48 horas', async ({ page }) => {
     await prepararDashboardMockado(page);
     const agora = Date.now();

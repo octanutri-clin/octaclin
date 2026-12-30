@@ -36,6 +36,9 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
   let enviados: string[];
   /** Horário da consulta em cada aviso que saiu. */
   let horarios: unknown[];
+  /** Toda chamada ao provedor, inclusive a que falhou, com o horário do aviso. */
+  let tentativas: unknown[];
+  let provedorFora: boolean;
   let googleRemovidos: string[];
   let resultadoGoogle: Record<string, unknown>;
   const um = async (sql: string, parametros: unknown[] = []) => (await owner.query(sql, parametros))[0];
@@ -71,6 +74,8 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
     agenda = new ServicoAgenda(executor, cripto, google as never, comunicacoes, conexao as never, { reconciliarConsultaNaTransacao: async () => undefined } as never);
     operacoes = new ServicoOperacoes(executor, comunicacoes, google as never, conexao as never, {} as never, cripto);
     const provedor = { enviar: async ({ canal, payload }: { canal: { tipo: string }; payload: Record<string, unknown> }) => {
+      tentativas.push(payload.consultaInicioEm);
+      if (provedorFora) throw new Error('sem resposta do provedor');
       enviados.push(`${canal.tipo}:${payload.avisoConsulta}`);
       horarios.push(payload.consultaInicioEm);
       return { id: 'provedor-sintetico' };
@@ -94,6 +99,8 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
     duranteGoogle = async () => undefined;
     enviados = [];
     horarios = [];
+    tentativas = [];
+    provedorFora = false;
     googleRemovidos = [];
     resultadoGoogle = { sincronizado: false, motivo: 'configuracao_ausente' };
     await owner.query('truncate outbox_eventos, mensagens_notificacao, agenda_consultas cascade');
@@ -504,6 +511,211 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
       expect((await consultas(a))[0].notificacoes).toMatchObject({ email: { status: 'falhou' }, whatsapp: { status: 'falhou' } });
       expect(await conferencias()).toEqual(['processado']);
     });
+
+    const horario = async () => {
+      const { inicio_em: inicio, fim_em: fim } = await um('select inicio_em, fim_em from agenda_consultas where tenant_id=$1', [a.tenantId]);
+      return { inicioEm: inicio.toISOString() as string, fimEm: fim.toISOString() as string };
+    };
+    const irPara = async (h: { inicioEm: string; fimEm: string }) => agenda.remarcarConsulta(a.tenantId, (await consultas(a))[0].id, h as never, a.admin);
+    const ids = async () => { const { email, whatsapp } = (await consultas(a))[0].notificacoes; return [email?.mensagemId, whatsapp?.mensagemId]; };
+    /** O provedor recebe a chamada e não responde; o evento de entrega já foi atendido e o job já saiu da fila. */
+    const tentarSemResposta = async () => {
+      provedorFora = true;
+      for (const aviso of (await avisos(a)).filter(({ status }) => status === 'pendente')) await worker.processarMensagem(a.tenantId, aviso.id, { propagarErro: false });
+      provedorFora = false;
+      await owner.query(`update outbox_eventos set status='processado', processado_em=now() where tipo='notificacao.enviar'`);
+    };
+
+    describe('R4-788-06: só vale o aviso com o conteúdo de agora', () => {
+      it('reenvio em A, remarcação e reenvio em B, volta a A antes de qualquer entrega: o paciente recebe A', async () => {
+        await criarECair(a);
+        const h = await horario();
+        await reenviar();
+        await remarcar(a);
+        await reenviar();
+        const deB = await ids();
+        await irPara(h);
+        await envelhecer();
+        await conferencia.processarPendentes();
+        expect((await consultas(a))[0].notificacoes).toMatchObject({ email: { status: 'pendente' }, whatsapp: { status: 'pendente' } });
+        expect((await ids()).filter((id) => deB.includes(id))).toEqual([]);
+        await rodadas();
+        await rodadas();
+        expect(saidas()).toEqual(OS_DOIS);
+        expect(horarios).toEqual([h.inicioEm, h.inicioEm]);
+        expect((await avisos(a)).filter(({ status }) => status === 'enviado').map(({ id }) => id)).toEqual(await ids());
+        expect(await conferencias()).toEqual(['processado']);
+      });
+
+      it.each([['no resumo', false], ['fora do resumo', true]])('modelo editado depois do reenvio, com o aviso velho %s: sai um aviso com o modelo de agora', async (_nome, semResumo) => {
+        await criarECair(a);
+        await reenviar();
+        const velhos = await ids();
+        if (semResumo) await owner.query(`update agenda_consultas set notificacoes='{}'`);
+        await owner.query(`update templates_mensagem set nome = nome || ' (novo)' where tenant_id=$1`, [a.tenantId]);
+        await concluir();
+        expect(saidas()).toEqual(OS_DOIS);
+        expect((await ids()).filter((id) => velhos.includes(id))).toEqual([]);
+        expect((await avisos(a)).filter(({ status }) => status === 'enviado').map(({ id }) => id)).toEqual(await ids());
+      });
+
+      it('A pode ter chegado ao paciente e B não saiu: o pedido não manda A de novo e mostra a falha', async () => {
+        await criarECair(a);
+        const h = await horario();
+        await reenviar();
+        const deA = await ids();
+        await tentarSemResposta();
+        await remarcar(a);
+        await reenviar();
+        await irPara(h);
+        await concluir();
+        expect(tentativas).toEqual([h.inicioEm, h.inicioEm]);
+        expect(await ids()).toEqual(deA);
+        expect((await consultas(a))[0].notificacoes).toMatchObject({ email: { status: 'falhou' }, whatsapp: { status: 'falhou' } });
+        // A clínica decide: o reenvio pela tela manda A de novo.
+        await reenviar();
+        await rodadas();
+        expect(horarios).toEqual([h.inicioEm, h.inicioEm]);
+      });
+
+      it('a primeira tentativa ficou sem resposta e o segundo reenvio saiu: o resumo mostra o que saiu', async () => {
+        await criarECair(a);
+        await reenviar();
+        await tentarSemResposta();
+        await owner.query(`update templates_mensagem set nome = nome || ' (mais um)' where tenant_id=$1`, [a.tenantId]);
+        await reenviar();
+        const segundos = await ids();
+        await outbox.processarPendentes();
+        expect(saidas()).toEqual(OS_DOIS);
+        await owner.query(`update agenda_consultas set notificacoes='{}'`);
+        await concluir();
+        expect(saidas()).toEqual(OS_DOIS);
+        expect((await consultas(a))[0].notificacoes).toMatchObject({
+          email: { status: 'enviado', mensagemId: segundos[0] }, whatsapp: { status: 'enviado', mensagemId: segundos[1] }
+        });
+      });
+
+      it('B saiu por último, mas a tela ainda mostra A enviado: de volta a A, o paciente recebe A de novo', async () => {
+        await criarECair(a);
+        const h = await horario();
+        await reenviar();
+        await outbox.processarPendentes();
+        await reenviar();
+        await owner.query(`update agenda_consultas set notificacoes = jsonb_set(jsonb_set(notificacoes, '{email,status}', '"enviado"'), '{whatsapp,status}', '"enviado"')`);
+        const deA = JSON.stringify((await consultas(a))[0].notificacoes);
+        const novo = await remarcar(a);
+        // O reenvio de B gravou e entregou os avisos, mas parou antes de gravar o resumo.
+        await owner.query(`update agenda_consultas set notificacoes='{}'`);
+        await reenviar();
+        await outbox.processarPendentes();
+        await owner.query('update agenda_consultas set notificacoes=$1', [deA]);
+        await irPara(h);
+        await concluir();
+        expect(horarios).toEqual([h.inicioEm, h.inicioEm, novo, novo, h.inicioEm, h.inicioEm]);
+      });
+
+      it('sem achar o aviso de agora no limite da busca, o canal continua no pedido; o reenvio pela tela resolve', async () => {
+        await criarECair(a);
+        const [h, outro] = [await horario(), novoHorario()];
+        for (let volta = 0; volta < 22; volta += 1) {
+          await irPara(volta % 2 ? outro : h);
+          await reenviar();
+        }
+        const [antes, ultimos] = [(await avisos(a)).length, await ids()];
+        await irPara(h);
+        await envelhecer();
+        await conferencia.processarPendentes();
+        expect((await avisos(a)).length).toBe(antes);
+        expect(await pedidos()).toEqual([{ status: 'pendente', tentativas: 1, erro: 'aviso_nao_conferido', canais: ['email', 'whatsapp'] }]);
+        // O resumo mostra a falha sem perder o último aviso: é dele que o reenvio pela tela continua.
+        expect((await consultas(a))[0].notificacoes).toMatchObject({ email: { status: 'falhou', mensagemId: ultimos[0] }, whatsapp: { status: 'falhou', mensagemId: ultimos[1] } });
+        await reenviar();
+        // A outbox entrega em lotes: os muitos avisos antigos passam por ela antes.
+        for (let volta = 0; volta < 5; volta += 1) await rodadas();
+        expect(horarios).toEqual([h.inicioEm, h.inicioEm]);
+        expect(await conferencias()).toEqual(['processado']);
+      });
+    });
+
+    describe('R4-788-08: a rodada não repete o que o reenvio já tentou', () => {
+      it('o reenvio de B falhou no provedor: a rodada não publica de novo, e a falha aparece', async () => {
+        await criarECair(a);
+        await reenviar();
+        const novo = await remarcar(a);
+        await reenviar();
+        const deB = await ids();
+        await tentarSemResposta();
+        expect(tentativas).toEqual([novo, novo]);
+        await envelhecer();
+        // O job antigo não existe mais: publicar é criar outro, que o worker atende.
+        const publicar = jest.spyOn(comunicacoes, 'publicarEventoNotificacao')
+          .mockImplementation(async (tenantId, id) => worker.processarMensagem(tenantId, id, { falhaExigeAutorizacao: true }));
+        try {
+          await conferencia.processarPendentes();
+          expect(publicar).not.toHaveBeenCalled();
+        } finally {
+          publicar.mockRestore();
+        }
+        expect(tentativas).toEqual([novo, novo]);
+        expect(await ids()).toEqual(deB);
+        expect((await consultas(a))[0].notificacoes).toMatchObject({ email: { status: 'falhou' }, whatsapp: { status: 'falhou' } });
+        expect(await conferencias()).toEqual(['processado']);
+        // Um novo pedido da clínica retoma a mesma mensagem.
+        const fila = jest.spyOn(comunicacoes as unknown as { enfileirarNotificacao: () => Promise<void> }, 'enfileirarNotificacao').mockResolvedValue(undefined);
+        try { await reenviar(); } finally { fila.mockRestore(); }
+        expect(await ids()).toEqual(deB);
+        for (const id of deB) await worker.processarMensagem(a.tenantId, id as string, { falhaExigeAutorizacao: true });
+        expect(horarios).toEqual([novo, novo]);
+      });
+
+      it.each([['no resumo', false], ['fora do resumo', true]])('a rodada só publica o aviso que ela mesma criou; o que já existia, %s, sai pela outbox dele', async (_nome, semResumo) => {
+        await criarECair(a);
+        await reenviar();
+        const [email] = await ids();
+        await owner.query(`update mensagens_notificacao set status='cancelado', erro='conteudo_obsoleto' where id=$1`, [email]);
+        if (semResumo) await owner.query(`update agenda_consultas set notificacoes='{}'`);
+        await envelhecer();
+        const publicar = jest.spyOn(comunicacoes, 'publicarEventoNotificacao');
+        try {
+          await conferencia.processarPendentes();
+          expect(publicar.mock.calls.map(([, id]) => id)).toEqual([(await ids())[0]]);
+        } finally {
+          publicar.mockRestore();
+        }
+        await rodadas();
+        expect(saidas()).toEqual(OS_DOIS);
+      });
+
+      it.each([['com', false], ['sem', true]])('o aviso que já saiu, %s a marca da tentativa, aparece como enviado e não se repete, nem com o modelo editado', async (_nome, semMarca) => {
+        await criarECair(a);
+        await reenviar();
+        await outbox.processarPendentes();
+        if (semMarca) await owner.query('update mensagens_notificacao set tentativa_externa_em = null');
+        await owner.query(`update templates_mensagem set nome = nome || ' (outro)' where tenant_id=$1`, [a.tenantId]);
+        await concluir();
+        expect(saidas()).toEqual(OS_DOIS);
+        expect(await avisos(a)).toHaveLength(2);
+        expect((await consultas(a))[0].notificacoes).toMatchObject({ email: { status: 'enviado' }, whatsapp: { status: 'enviado' } });
+      });
+    });
+  });
+
+  it('R4-788-07: consulta passada remarcada para o futuro volta a aceitar o reenvio pela tela', async () => {
+    const ontem = new Date(Date.now() - 86_400_000);
+    const { id } = await criar(a, await ficha(a), { inicioEm: ontem.toISOString(), fimEm: new Date(ontem.getTime() + 3_600_000).toISOString() });
+    const passada = { email: { status: 'ignorado', motivo: 'consulta_passada' }, whatsapp: { status: 'ignorado', motivo: 'consulta_passada' } };
+    expect(await resumo(id)).toMatchObject(passada);
+    // Enquanto o horário já passou, reenviar continua sem efeito.
+    await agenda.reprocessarIntegracoes(a.tenantId, id, a.admin);
+    expect(await resumo(id)).toMatchObject(passada);
+    expect(await avisos(a)).toEqual([]);
+
+    const novo = await remarcar(a);
+    await agenda.reprocessarIntegracoes(a.tenantId, id, a.admin);
+    expect(await resumo(id)).toMatchObject({ email: { status: 'pendente' }, whatsapp: { status: 'pendente' } });
+    await rodadas();
+    expect(saidas()).toEqual(OS_DOIS);
+    expect(horarios).toEqual([novo, novo]);
   });
 
   describe('R4-788-02: ficha eliminada durante a criação', () => {
