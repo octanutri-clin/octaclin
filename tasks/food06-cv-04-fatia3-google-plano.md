@@ -1,6 +1,7 @@
 # FOOD06 CV-04 fatia 3: apagar os eventos do Google da ficha eliminada
 
-- Situação: **plano**. Nenhum código mudou. Risco **R4** (PHI, eliminação, provedor externo).
+- Situação: fatia **3a** em revisão (migration 1097 e gravação das tarefas); 3b e 3c não começaram. Nenhum evento é apagado
+  ainda. Risco **R4** (PHI, eliminação, provedor externo).
 - Decisão do proprietário (2026-12-23): na eliminação, os eventos são **apagados**, não anonimizados. As demais decisões
   estão no fim do documento.
 - Depende de: #717 (mergeada), #718, #741 e #742. Trabalho base: `food06-cv-04-entregas-assincronas.md`.
@@ -23,7 +24,8 @@ título, descrição e e-mail do convidado. Isso bloqueia a ativação da elimin
 
 - Na mesma transação que grava `DELETED`, criar **uma tarefa por consulta** da ficha que possa ter evento. A eliminação só
   confirma se as tarefas foram gravadas.
-- A tarefa guarda só identificadores: tenant, consulta, profissional, calendário e evento. Nenhum nome, contato ou título.
+- A tarefa guarda só a clínica e a consulta. Nenhum nome, contato ou título. Profissional, calendário e evento são lidos na
+  consulta na hora de apagar (ver "O que a 3a entregou").
 - Um worker reivindica a tarefa, relê a ficha (`DELETED`) e chama `cancelarEvento` ou `cancelarEventoDaConsultaSemVinculo`, que
   já existem. 410 e evento já cancelado contam como concluído.
 - O 404 só conta como ausência pela regra atual das R4-709-54 a 63, porque o Google também o usa para calendário sem acesso.
@@ -57,7 +59,29 @@ na matriz de retenção (gate da #723).
 
 1. **3a:** migration, gravação das tarefas na eliminação e testes de concorrência. Sem chamada ao Google.
 2. **3b:** worker, tentativas e central operacional.
-3. **3c (se necessário):** fichas `DELETED` antes desta PR. Primeiro contar quantas existem com evento, sem dados.
+3. **3c (se necessário):** fichas `DELETED` antes da 1097 cuja agenda a rotina não alcança (só concluídas, ou chave desligada). Primeiro contar quantas existem com evento, sem dados.
+
+## O que a 3a entregou
+
+- Tabela `agenda_remocoes_google` (migration **1097**): clínica, consulta, estado (`pendente` ou `bloqueada`),
+  tentativas, próxima tentativa, reserva (quem está com a tarefa) e código do erro. O erro só aceita `[a-z_]`, para nunca guardar texto do provedor.
+- **Diferença do plano:** profissional, calendário e evento não são copiados. A consulta não sai enquanto a tarefa existir (o
+  banco recusa), então uma cópia só poderia ficar velha.
+- "Pode ter evento" é a mesma regra que impede a limpeza da agenda de apagar a consulta (`semEventoNoGoogle`). Toda consulta
+  criada antes da 1096 entra, mesmo em clínica que nunca usou o Google: o banco não tem como provar que não houve evento, e
+  a 3b decide o que fazer com elas (R4-779-01).
+- Toda gravação do vínculo trava a ficha e depois a consulta, a ordem da eliminação. A criação fazia o inverso e podia terminar
+  em deadlock com ela (R4-778-01).
+- Vale com `OCTACLIN_LIMPEZA_AGENDA_HABILITADA` ligada ou não: a tarefa não envolve pagamento. Quando a rotina termina uma ficha
+  eliminada antes da 1097, também registra as tarefas dela.
+
+## O que a 3b precisa tratar
+
+- Confirmada a exclusão, limpar o vínculo na consulta e apagar a tarefa na mesma transação. Enquanto ela existir, a chave
+  `restrict` segura a consulta.
+- Criação que ainda estava em voo quando a ficha foi eliminada: o evento pode surgir depois da primeira conferência. Vale a espera
+  das R4-709-54 a 63 antes de aceitar a ausência.
+- Conexão desfeita ou trocada: `bloqueada`, visível na central, e de volta a `pendente` quando o profissional reconectar.
 
 ## Limites
 

@@ -167,7 +167,7 @@ export async function limparAgendaDaFicha(
  * antes para o registro financeiro. Só chamar na transação da eliminação, com a ficha travada. Ficam a concluída e a ligada
  * ao prontuário, que saem com ele, e a que ainda pode ter evento no Google (CV-04), todas sem pacote e sem série.
  * Com a chave desligada só saem os pedidos de horário, que não têm dinheiro: consultas, pacotes e séries ficam inteiros, e
- * `terminarAgendaEliminada` conclui depois.
+ * `terminarAgendaEliminada` conclui depois. Os eventos do Google por apagar são registrados com a chave ligada ou não.
  */
 export async function eliminarAgendaDaFicha(
   gerenciador: EntityManager,
@@ -177,6 +177,7 @@ export async function eliminarAgendaDaFicha(
 ): Promise<void> {
   const daFicha = [tenantId, pacienteId];
   await gerenciador.query(SQL_APAGAR_SOLICITACOES_DA_FICHA, daFicha);
+  await registrarRemocoesGoogle(gerenciador, tenantId, pacienteId);
   if (!limpezaAgendaHabilitada()) return;
 
   const consultas = await gerenciador.getRepository(AgendaConsultaOrm).find({
@@ -201,6 +202,21 @@ export async function eliminarAgendaDaFicha(
   await gerenciador.query(`update agenda_consultas set recorrencia_id = null
     where tenant_id = $1 and recorrencia_id in (select id from agenda_recorrencias where tenant_id = $1 and paciente_id = $2)`, daFicha);
   await gerenciador.query('delete from agenda_recorrencias where tenant_id = $1 and paciente_id = $2', daFicha);
+}
+
+/**
+ * CV-04 fatia 3a: uma tarefa por consulta que ainda pode ter evento no Google, de qualquer situação e data. Grava na
+ * transação da eliminação: sem a tarefa, a ficha não é eliminada. Quem escreve o vínculo trava a ficha antes, então a
+ * adoção em curso termina primeiro e a seguinte já encontra a ficha eliminada. Repetir não duplica.
+ */
+async function registrarRemocoesGoogle(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<void> {
+  const consultas = await gerenciador.getRepository(AgendaConsultaOrm).find({
+    where: { tenantId, pacienteId }, order: { inicioEm: 'ASC' }, lock: { mode: 'for_no_key_update' }
+  });
+  const comEvento = consultas.filter((consulta) => !semEventoNoGoogle(consulta)).map(({ id }) => id);
+  if (!comEvento.length) return;
+  await gerenciador.query(`insert into agenda_remocoes_google (tenant_id, consulta_id) select $1, unnest($2::uuid[])
+    on conflict (tenant_id, consulta_id) do nothing`, [tenantId, comEvento]);
 }
 
 /** Conclui, numa transação só dela, a agenda de uma ficha já DELETED. Falso: a ficha não está eliminada. */

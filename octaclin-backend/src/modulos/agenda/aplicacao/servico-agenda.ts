@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EntityManager, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, QueryFailedError } from 'typeorm';
-import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import {
   EstadoFichaParaEfeitos,
   fichaAceitaEfeitosExternos,
@@ -1636,19 +1635,14 @@ export class ServicoAgenda {
   ): Promise<{ consulta: AgendaConsultaOrm; gravado: boolean }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
-      const consulta = await repositorio.findOne({
-        where: { id: consultaId, tenantId },
-        lock: { mode: 'pessimistic_write' }
-      });
-      if (!consulta) throw new NotFoundException('Consulta nao encontrada.');
-      // CV-02a (R4-684-06): gravar o resultado é escrita na ficha; serializa com a eliminação e não
-      // grava se ela entrou em eliminação no meio do caminho.
-      const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
-        select: { id: true, statusCicloVida: true },
-        where: { id: consulta.pacienteId, tenantId },
-        lock: { mode: 'pessimistic_read' }
-      });
-      if (!fichaAceitaEscrita(ficha?.statusCicloVida)) return { consulta, gravado: false };
+      // CV-02a (R4-684-06): gravar o resultado é escrita na ficha. R4-778-01: trava ficha → consulta, a ordem da eliminação;
+      // se ela passou na frente, devolve a consulta como está, sem gravar.
+      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, { finalidade: 'escrita', ignorarFichaBloqueada: true });
+      if (!consulta) {
+        const atual = await repositorio.findOne({ where: { id: consultaId, tenantId } });
+        if (!atual) throw new NotFoundException('Consulta nao encontrada.');
+        return { consulta: atual, gravado: false };
+      }
 
       // R4-709-10/11: vínculo e resumo do Google só por SQL explícito, com a precedência da escrita.
       if (escrita) await registrarResultadoGoogle(gerenciador, tenantId, consulta, google, escrita);
