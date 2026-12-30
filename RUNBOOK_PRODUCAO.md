@@ -398,10 +398,11 @@ A versao `a8d36eb7` nao conhece essa variavel. O plano em uso no Render nao ofer
 6. Esperar `Live` e mais **10 minutos**: o Render so manda a instancia antiga parar 1 minuto depois do `Live` e pode espera-la por ate 5.
    Conferir nos eventos o commit aprovado e, em `/health/detalhado`, no item `backend`, `papel` `web` e `manutencao` `true`. O item
    `migracoes` aparece em falha, porque a migration ainda nao rodou. Em janela anonima, `/pacientes` no endereco do backend tem de responder
-   `Sistema em manutencao.` Se faltar qualquer uma dessas provas, suspender o backend e parar.
+   `Sistema em manutencao.` Se faltar qualquer uma dessas provas, suspender o backend e parar; para tentar de novo, voltar ao passo 5.
 7. **Suspender o backend de novo.** Nenhuma versao fica ligada ao banco durante a migration.
 8. Web: retomar, publicar o mesmo commit do mesmo jeito e esperar `Live` e mais 10 minutos. Em janela anonima, o endereco publico tem de
-   mostrar `O OctaClin esta em manutencao`. Se mostrar o login, suspender o web e parar. Fechado, ele pode ficar no ar.
+   mostrar `O OctaClin esta em manutencao`. Se mostrar o login, suspender o web e parar; para tentar de novo, repetir este
+   passo. Fechado, ele pode ficar no ar.
 
 So seguir para a etapa C com o backend conferido no passo 6 **e** suspenso no passo 7.
 
@@ -466,44 +467,54 @@ Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estad
     `web`, `manutencao` `true`, `banco` e `migracoes` `ok`, e em `migracoes` o numero anotado no passo 11. Nenhum item pode estar em
     `falha`. Item `degradado` so passa se for uma integracao que ja nao era configurada.
     **Se `manutencao` nao aparecer, subiu a versao antiga.** Ela funciona com o banco novo, mas esta aberta e pode gravar o rotulo antigo.
-    **Nao suspender agora**, porque servico suspenso nao aceita publicacao:
-    - publicar na hora o commit aprovado e repetir as conferencias do passo 6, desta vez com `migracoes` `ok`;
-    - rodar o bloco do passo 11 com `$modos = 'rotulo', 'conferir'` e so seguir com `CONCLUIDO`;
-    - se a publicacao falhar, ai sim suspender o backend e parar.
-13. No navegador, abrir o endereco do web em `/manutencao`, deixar o nome de usuario vazio e colar a chave na senha. Entrar com um usuario
+    **Nao suspender agora**, porque servico suspenso nao aceita publicacao. Publicar na hora o commit aprovado, esperar `Live` e mais 10
+    minutos e repetir este passo. Se a publicacao falhar, suspender o backend e seguir a linha `Etapa D, backend suspenso` da tabela do fim.
+13. **Sempre, e nao so quando a versao antiga apareceu:** conferir nos eventos que ja se passaram 10 minutos do `Live` da versao aprovada,
+    porque antes disso a antiga ainda pode gravar. Entao rodar o bloco do passo 11 com `$modos = @('conferir')`. O backend pode ficar no ar.
+    - `CONCLUIDO`: seguir.
+    - `Ha ficha com o rotulo antigo`: a versao antiga gravou depois da migration. Rodar o bloco com `$modos = 'rotulo', 'conferir'` e
+      so seguir com `CONCLUIDO`.
+    - Outro motivo: parar, ainda fechado.
+
+    Quem retoma uma execucao interrompida nesta etapa recomeca no passo 12 e passa por este, mesmo com a versao nova ja no ar: a saude dela
+    nao mostra o rotulo antigo. Se o commit aprovado mudou, remover antes a copia com `git worktree remove ../octaclin-producao` e usar o
+    commit novo no bloco.
+14. No navegador, abrir o endereco do web em `/manutencao`, deixar o nome de usuario vazio e colar a chave na senha. Entrar com um usuario
     administrador e abrir Agenda, Pacientes, os recebimentos da agenda e Operacoes. Essas telas usam, com a role da aplicacao, as tabelas
     novas ou alteradas. Nenhuma pode dar erro. Em outra janela, anonima, o endereco publico tem de continuar em manutencao.
 
 **Etapa E. Abrir para o publico, ainda sem as rotinas que apagam dados**
 
-14. Backend: apagar `OCTACLIN_MANUTENCAO_CHAVE`, escolhendo salvar sem publicar, e publicar o mesmo commit. Esperar `Live` e mais 10 minutos.
+15. Backend: apagar `OCTACLIN_MANUTENCAO_CHAVE`, escolhendo salvar sem publicar, e publicar o mesmo commit. Esperar `Live` e mais 10 minutos.
     Conferir o commit e, em `/health/detalhado`, `manutencao` `false` e `papel` `web`. A partir daqui as integracoes voltam a gravar, e
     rodam as duas rotinas do papel `web`: envio de questionarios agendados e registro da auditoria.
-15. Web: apagar `OCTACLIN_MANUTENCAO_CHAVE` e publicar o mesmo commit. Esperar `Live` e conferir, em janela anonima, que a tela de login abre
+16. Web: apagar `OCTACLIN_MANUTENCAO_CHAVE` e publicar o mesmo commit. Esperar `Live` e conferir, em janela anonima, que a tela de login abre
     e que o login funciona.
 
 **Etapa F. Liberar as rotinas. Daqui em diante, dado e apagado sem volta**
 
-16. Conferir de novo que as duas variaveis de limpeza do passo 3 nao estao em `true`. Voltar `OCTACLIN_PROCESSO` ao valor anotado, ou
+17. Conferir de novo que as duas variaveis de limpeza do passo 3 nao estao em `true`. Voltar `OCTACLIN_PROCESSO` ao valor anotado, ou
     apagar a variavel se ela nao existia, e publicar o mesmo commit no backend. Passam a rodar:
     - a purga diaria da fila: apaga eventos processados ha mais de 30 dias e os que falharam ha mais de 90. Ficam os que falharam de
       auditoria, de conferencia de copia e de copia de ficha eliminada (CV-03 D9);
     - a exclusao, no Google, dos eventos de fichas eliminadas (CV-04), de hora em hora;
     - a exclusao, no storage, das copias de anexo que nao chegaram a ser publicadas, a cada 5 minutos.
-17. Esperar `Live` e mais 10 minutos. Conferir nos eventos o commit aprovado e, em `/health/detalhado`, o `papel` esperado (`all` se a variavel
+18. Esperar `Live` e mais 10 minutos. Conferir nos eventos o commit aprovado e, em `/health/detalhado`, o `papel` esperado (`all` se a variavel
     nao existia), `manutencao` `false`, e `banco`, `migracoes` e `redis` `ok`. Se algo faltar, voltar o papel a `web` como na tabela abaixo.
-18. Se o `Health Check Path` foi trocado no passo 2, ele pode voltar ao valor anotado agora. So depois disso religar o Auto-Deploy, se o
+19. Se o `Health Check Path` foi trocado no passo 2, ele pode voltar ao valor anotado agora. So depois disso religar o Auto-Deploy, se o
     proprietario quiser, e liberar merges na `main`. Remover a copia de trabalho com `git worktree remove ../octaclin-producao`.
 
 **Se precisar voltar atras**
 
 | Onde parou | O que fazer |
 | --- | --- |
-| Etapas A e B | Nenhuma migration rodou. O que a versao antiga gravou no passo 5 e uso normal e fica. A `a8d36eb7` pode ser publicada de novo. |
+| Etapas A e B | Nenhuma migration rodou. O que a versao antiga gravou no passo 5 e uso normal e fica. Para continuar, recomecar no passo 5. Para desistir, devolver `OCTACLIN_PROCESSO` ao valor anotado, retomar e publicar a `a8d36eb7`. |
 | Etapa C | Ver a tabela de estados. Com as seis pendentes, vale a linha de cima. |
-| Etapa D | Continua fechado. Corrigir e publicar outro commit aprovado com a chave no lugar. |
-| Etapa E | Para fechar de novo, gravar a chave e publicar o mesmo commit nos dois servicos, o web primeiro, sem suspender. Voltar a `a8d36eb7` e o ultimo recurso: ela funciona com as tabelas novas, sem usa-las, mas **nao conhece a manutencao** e volta a gravar o rotulo antigo. Para sair dela, seguir o caso da versao antiga no passo 12 e continuar a partir do passo 13. |
+| Etapa D, backend no ar | Corrigir e publicar outro commit aprovado com a chave no lugar, sem suspender. Depois, passos 12 e 13. |
+| Etapa D, backend suspenso | Manter suspenso ate haver um commit corrigido e aprovado e a autorizacao do proprietario para retomar. Retomar poe no ar o ultimo deploy que deu certo, que pode ser a versao antiga, aberta. Por isso, com o commit pronto: retomar, publicar em seguida com a chave no lugar e fazer os passos 12 e 13. Sem commit pronto, **nao retomar**: chamar o proprietario e quem preparou esta atualizacao. |
+| Etapa E | Para fechar de novo, gravar a chave e publicar o mesmo commit nos dois servicos, o web primeiro, sem suspender. Voltar a `a8d36eb7` e o ultimo recurso: ela funciona com as tabelas novas, sem usa-las, mas **nao conhece a manutencao** e volta a gravar o rotulo antigo. Para sair dela, publicar o commit aprovado com a chave no lugar e fazer os passos 12 e 13. |
 | Etapa F | Preferir corrigir para a frente. Para parar as rotinas, publicar o mesmo commit no backend com `OCTACLIN_PROCESSO=web`, sem suspender, esperar `Live` e mais 10 minutos: ate la a instancia anterior ainda pode apagar. Conferir `papel` `web` em `/health/detalhado`. Se a publicacao falhar, suspender o backend: ele e o unico servico que roda as rotinas. O que ja foi apagado nao volta com a versao. |
+| Etapa E ou F, backend suspenso | Fechar primeiro o web, com a chave. No backend vale a regra da etapa D: so retomar com um commit aprovado pronto e autorizacao, publicando em seguida com a chave e `OCTACLIN_PROCESSO=web`. Entre retomar e a publicacao assumir, o ultimo deploy que deu certo roda com o papel que tinha, e na etapa F isso inclui apagar. Depois, passos 12 e 13. |
 
 Em qualquer caso: nao usar `migration:revert`, e **nunca** colocar a branch de backup no lugar do banco em uso, porque se perderia tudo o
 que foi gravado depois dela. Dela se copiam so as linhas que faltam, em procedimento proprio e autorizado. Evento apagado no Google e
