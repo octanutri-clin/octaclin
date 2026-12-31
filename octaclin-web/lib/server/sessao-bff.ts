@@ -5,6 +5,7 @@ import { validarConfiguracaoSegurancaBff } from './seguranca-bff';
 import { limparDesafioMfa, limparProvaReautenticacao, obterProvaReautenticacao } from './mfa-bff';
 import { cabecalhosCorrelacaoBff, obterRequestIdBff } from './correlacao-requisicao-bff';
 import { NOME_CABECALHO_CORRELACAO } from './correlacao-bff';
+import { chamarBackendBff } from './chamada-backend-bff';
 
 const nomes = {
   accessToken: 'octaclin_access_token',
@@ -226,7 +227,7 @@ async function renovarSessao(sessao: SessaoBff): Promise<SessaoBff | null> {
   const correlacao = await cabecalhosCorrelacaoBff();
 
   try {
-    resposta = await fetch(`${normalizarApiUrlBff(sessao.apiUrl)}/auth/renovar`, {
+    resposta = await chamarBackendBff(`${normalizarApiUrlBff(sessao.apiUrl)}/auth/renovar`, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...correlacao },
       body: JSON.stringify({ refreshToken: sessao.refreshToken }),
@@ -329,7 +330,7 @@ export async function requisitarBackendAutenticado(caminho: string, init?: Reque
     for (const [nome, valor] of new Headers(init?.headers)) cabecalhos.set(nome, valor);
     cabecalhos.set(NOME_CABECALHO_CORRELACAO, requestId);
 
-    return fetch(`${apiUrl}${caminho}`, { ...init, headers: cabecalhos, cache: 'no-store' });
+    return chamarBackendBff(`${apiUrl}${caminho}`, { ...init, headers: cabecalhos, cache: 'no-store' });
   };
 
   // Backend hibernado leva ~30s para subir; sem isto a espera vira 500 na tela.
@@ -386,7 +387,7 @@ export async function revogarSessaoAtual() {
   const sessao = await obterSessaoBff();
   if (sessao) {
     try {
-      await fetch(`${normalizarApiUrlBff(sessao.apiUrl)}/auth/sair`, {
+      await chamarBackendBff(`${normalizarApiUrlBff(sessao.apiUrl)}/auth/sair`, {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(await cabecalhosCorrelacaoBff()) },
         body: JSON.stringify({ refreshToken: sessao.refreshToken }),

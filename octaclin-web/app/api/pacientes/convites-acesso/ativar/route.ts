@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { RespostaToken, salvarSessaoBff } from '@/lib/server/sessao-bff';
 import { obterApiUrlBff } from '@/lib/server/configuracao-acesso-bff';
 import { cabecalhosCorrelacaoBff } from '@/lib/server/correlacao-requisicao-bff';
+import { chamarBackendBff } from '@/lib/server/chamada-backend-bff';
 
 export async function POST(request: NextRequest) {
   const apiUrl = obterApiUrlBff();
-  const resposta = await fetch(`${apiUrl}/pacientes/convites-acesso/ativar`, {
+  const resposta = await chamarBackendBff(`${apiUrl}/pacientes/convites-acesso/ativar`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(await cabecalhosCorrelacaoBff()) },
     body: await request.text(),

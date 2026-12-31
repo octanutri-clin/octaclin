@@ -3,6 +3,7 @@ import { obterConfiguracaoAcessoBff } from '@/lib/server/configuracao-acesso-bff
 import { limparDesafioMfa, obterDesafioMfa } from '@/lib/server/mfa-bff';
 import { RespostaToken, salvarSessaoBff } from '@/lib/server/sessao-bff';
 import { cabecalhosCorrelacaoBff } from '@/lib/server/correlacao-requisicao-bff';
+import { chamarBackendBff } from '@/lib/server/chamada-backend-bff';
 
 export async function POST(request: NextRequest) {
   const desafio = await obterDesafioMfa();
@@ -12,7 +13,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ mensagem: 'Informe o código de verificação.' }, { status: 400 });
   }
   const { apiUrl, tenantSlug } = obterConfiguracaoAcessoBff();
-  const resposta = await fetch(`${apiUrl}/auth/mfa/login`, {
+  const resposta = await chamarBackendBff(`${apiUrl}/auth/mfa/login`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(await cabecalhosCorrelacaoBff()) },
     body: JSON.stringify({ desafioMfa: desafio.desafioMfa, codigo: corpo.codigo }),

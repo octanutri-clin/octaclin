@@ -34,6 +34,18 @@ describe('grafo de injecao da aplicacao', () => {
     });
   }, 120_000);
 
+  it.each([[undefined, true], ['chave-sintetica-de-manutencao-com-mais-de-32', false]])('com a chave de manutencao %s, rotinas agendadas: %s', async (chave, ligadas) => {
+    if (chave) process.env.OCTACLIN_MANUTENCAO_CHAVE = chave; else delete process.env.OCTACLIN_MANUTENCAO_CHAVE;
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const { ModuloProcessamento } = await import('./infraestrutura/processamento/modulo-processamento');
+        const importados = Reflect.getMetadata('imports', ModuloProcessamento) as Array<{ providers?: Array<{ useValue?: { cronJobs?: boolean } }> }>;
+        const opcoes = importados.flatMap((m) => m.providers ?? []).map((p) => p.useValue?.cronJobs).filter((v) => v !== undefined);
+        expect(opcoes).toEqual([ligadas]);
+      });
+    } finally { delete process.env.OCTACLIN_MANUTENCAO_CHAVE; }
+  });
+
   // Cada `ScheduleModule.forRoot()` cria outra instancia, e cada instancia agenda todos os `@Cron` da aplicacao. Uma
   // classe com `@Cron` declarada em dois modulos tambem roda duas vezes.
   it('agenda cada rotina uma vez so', async () => {

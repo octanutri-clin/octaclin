@@ -1,5 +1,7 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { chaveManutencao } from '../../infraestrutura/http/middleware-manutencao';
+import { obterPapelProcesso } from '../../infraestrutura/processamento/papel-processo';
 import { redisConfigurado } from '../comunicacoes/aplicacao/configuracao-redis';
 import { clamavConfigurado, obterConfiguracaoClamav } from '../../infraestrutura/armazenamento/configuracao-clamav';
 
@@ -160,7 +162,9 @@ export class ServicoSaude {
     return {
       status: 'ok',
       detalhes: {
-        ambiente: process.env.NODE_ENV ?? 'development'
+        ambiente: process.env.NODE_ENV ?? 'development',
+        papel: obterPapelProcesso(),
+        manutencao: Boolean(chaveManutencao())
       }
     };
   }

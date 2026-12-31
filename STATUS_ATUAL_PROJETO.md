@@ -17,17 +17,15 @@ Observado em 2026-12-30 em `main` (`52f5afa7`), nas PRs, no banco do staging e n
 | CV-04 entregas assíncronas | Fatias 1 (#718), 2 (#741) e 3, Google (#778, #779, #780); anexos no storage (#781); plano da fatia 4 (#785, #787) | Fatia 4a, avisos na transação: #788 |
 
 - **Revisão independente:** #778 a #781, #749 e #724 com parecer favorável. #788 corrigida e aguardando novo parecer.
-- **Staging:** backend no ar em `52f5afa7` e web em `124297c4` (o merge seguinte não mudou o web). Migrations 1083 a 1094 e 1096 a
+- **Staging:** backend no ar em `9decbe67` e web em `124297c4` (o merge seguinte não mudou o web). Migrations 1083 a 1094 e 1096 a
   1099 aplicadas. Não existe 1095.
-- **Rotinas automáticas em dobro:** o backend registra cada `@Cron` duas vezes, defeito anterior a estas PRs. Correção na #792
-  (Draft).
+- **Rotinas automáticas em dobro:** corrigido na #792; cada `@Cron` roda uma vez por horário.
 - **Produção:** o web está em `124297c4`. Os deploys do backend falham desde que a cota do banco acabou, então web e backend estão em
   versões diferentes; a previsão é voltar em 2027-01-01. O banco não foi consultado.
-- **Migrations pendentes em produção:** 1093, 1096, 1097, 1098 e 1099 antes do deploy do backend; 1094 só depois dele. A `main` já
-  registra todas, e `migration:run` nela aplicaria a 1094 cedo: o passo a passo do
-  [runbook](RUNBOOK_PRODUCAO.md#excecao-a-migration-1094-vem-depois-do-deploy) precisa ser revisto para esse conjunto antes de usar.
+- **Migrations pendentes em produção:** 1093, 1094, 1096, 1097, 1098 e 1099. Entram juntas, com o sistema fechado ao público, pela
+  [sequência única do runbook](RUNBOOK_PRODUCAO.md#producao-parada-antes-da-1093-sequencia-unica).
 - **Todo merge na `main` publica também em produção.** De 2027-01-01 em diante, nenhum merge antes de concluída a sequência acima.
-- **Próximo:** parecer da #788; revisão do passo a passo de produção; depois do deploy de produção, #724 e #749, nesta ordem.
+- **Próximo:** parecer da #788; sequência única em produção, com autorização no dia; depois do deploy de produção, #724 e #749, nesta ordem.
 - **Desligado, à espera de conferência e autorização:** limpeza da agenda de fichas arquivadas (`OCTACLIN_LIMPEZA_AGENDA_HABILITADA`)
   e exclusão no storage dos anexos de fichas eliminadas (`OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA`).
 

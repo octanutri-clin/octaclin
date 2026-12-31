@@ -13,7 +13,7 @@ ou o texto de pedidos. Usar Node 22 e o checkout do PR integrado.
    sem ecoar valores nem gravá-los no repositório. A chave deve ser a mesma
    usada pelo runtime do ambiente.
 2. Com a URL owner, conferir a identidade da conexão (`current_database()`,
-   `current_user`) e `pnpm --dir octaclin-backend typeorm -- migration:show`.
+   `current_user`) e `pnpm --dir octaclin-backend run typeorm migration:show`.
    Parar se houver pendência inesperada. A única nova migration desta fase é
    `CifrarDetalhesSolicitacoesLgpd1720000001062`.
 3. Aplicar deliberadamente `pnpm --dir octaclin-backend migration:run` e

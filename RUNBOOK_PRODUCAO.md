@@ -61,7 +61,7 @@ curl https://<backend-render-url>/health
 curl https://<backend-render-url>/health/detalhado
 ```
 
-Para readiness de deploy e monitoramento use tambem:
+Para conferir a prontidao depois do deploy e no monitoramento, use tambem:
 
 ```powershell
 curl https://<backend-render-url>/health/pronto
@@ -69,7 +69,8 @@ curl https://<backend-render-url>/health/pronto
 
 Esse endpoint responde `503` quando o banco estiver indisponivel ou houver
 migration pendente. `/health/detalhado` permanece compativel para diagnostico e
-inclui latencia do `SELECT 1` e contadores sanitizados do pool Postgres.
+inclui latencia do `SELECT 1` e contadores sanitizados do pool Postgres. O `Health Check Path` do Render deve ser `/health`: com
+`/health/pronto`, um deploy feito antes da migration nunca chega a `Live`.
 
 Depois validar manualmente:
 
@@ -239,7 +240,7 @@ O PR 41 depende da migration aditiva
 
    ```powershell
    pnpm --dir octaclin-backend migration:run
-   pnpm --dir octaclin-backend run typeorm -- migration:show
+   pnpm --dir octaclin-backend run typeorm migration:show
    Remove-Item Env:DATABASE_URL
    ```
 
@@ -333,7 +334,7 @@ export class CriarAlgumaCoisa1720000001039 implements MigrationInterface {
 
 | Valor | Quando usar | O que ele obriga |
 | --- | --- | --- |
-| `fora-de-banda` | a migration executa DDL: `create`/`alter`/`drop` de tabela, funcao, gatilho, indice, tipo, view, sequence, policy ou extensao | aplicar com a role owner antes do merge, pelo procedimento desta secao. **Excecao:** a `1094`, abaixo |
+| `fora-de-banda` | a migration executa DDL: `create`/`alter`/`drop` de tabela, funcao, gatilho, indice, tipo, view, sequence, policy ou extensao | aplicar com a role owner antes do merge, pelo procedimento desta secao |
 | `somente-dados` | a migration so le e escreve linhas (`select`, `insert`, `update`, `delete`) | nada alem do fluxo normal; a role de runtime daria conta |
 
 `pnpm test:migracoes-fora-de-banda` reprova a migration sem declaracao, a
@@ -355,46 +356,328 @@ Dois limites que precisam ser lidos junto:
   nenhum e mesmo assim exige owner. Uma lista escrita por risco perderia
   exatamente esse caso.
 
-### Excecao: a migration 1094 vem depois do deploy
+### Producao parada antes da 1093: sequencia unica
 
-A `1720000001094-BaseLegalGuardaProntuario` corrige um rotulo que o codigo anterior ainda grava. Aplicada antes, uma
-instancia antiga volta a gravar o rotulo velho, e repetir `migration:run` nao ajuda: ela ja consta como aplicada.
+Vale enquanto o banco de producao estiver na `1092` e a versao no ar for a `a8d36eb7` (#720). Leva o banco a `1099` e publica a
+versao nova. Executar exige a autorizacao do proprietario no dia, no formato de `Autorizacao para ligar`, no fim desta secao.
 
-1. **Antes do merge da PR da 1094:** aplicar a `1093` e a `1096`.
-   - Usar um checkout que registre as duas e ainda nao tenha a 1094: a branch `claude/registro-financeiro-agenda`
-     (PR #756) ou, depois do merge dela, a `main`. A branch da #750 nao serve, porque nao tem a `1096`.
-   - Rodar `migration:show`. A lista completa tem de trazer a `1093` e a `1096`, aplicadas ou pendentes, e nao pode
-     trazer a 1094. Fora as duas, nenhuma pode estar pendente. Se algo diferir, parar: o checkout ou o banco esta errado.
-   - Rodar `migration:run`, que aplica todas as pendentes de uma vez, e `migration:show` de novo. O merge so pode
-     acontecer com as duas marcadas `[X]` e nenhuma pendente.
-2. **Depois do merge:** confirmar no Render que o deploy novo do backend e do worker esta no ar e que as instancias
-   antigas foram encerradas. Todo processo que grava ficha precisa estar no codigo novo.
-3. Confirmar projeto, branch, banco e role na mesma sessao. A role precisa ser a owner e ter `BYPASSRLS`:
+**O commit em vigor.** E o commit aprovado para esta atualizacao, completo, com 40 caracteres. Backend, web e bloco do PowerShell usam sempre
+o mesmo. Se for preciso trocar, o novo passa a valer em todos os passos, **nos dois servicos**, e entra por `Republicar fechado`, no fim
+desta secao.
 
-   ```sql
-   select current_database(), current_user, rolbypassrls from pg_roles where rolname = current_user;
+**O registro da atualizacao.** Uma anotacao so, sem segredo, comecada no passo 1 e nunca sobrescrita ao retomar. Guarda:
+
+- o commit em vigor e o que os passos mandam anotar;
+- a **situacao original**: o que o passo 1 manda anotar, completo **antes** da primeira mudanca. Se ela nao esta completa, nada foi mudado ainda;
+- cada configuracao que esta execucao mudou, com o valor de antes ou que ela nao existia. Isso e anotado uma vez, antes da primeira troca. Ao
+  repetir um passo, vale o que ja esta escrito: o valor que o servico tem agora pode ser o desta execucao;
+- cada deploy que chegou a `Live`: servico, commit, se tinha a chave de manutencao e, no backend, o `OCTACLIN_PROCESSO`.
+
+**Um deploy por vez.** Antes de publicar ou retomar um servico, e antes de aceitar qualquer conferencia dele, abrir a lista de deploys e ver que
+nao ha nenhum em andamento nem esperando: ele pode assumir depois da conferencia. Se houver, esperar terminar e refazer as conferencias no
+ultimo que deu certo. Se ele nao devia estar ali, fazer a `Parada`. Unica excecao: quando o passo manda retomar e publicar em seguida, a
+retomada pode aparecer na lista como um deploy. Nao esperar por ele: publicar logo, e so conferir quando nao sobrar nenhum em andamento.
+
+**Parada.** Vale em qualquer passo, sempre que algo sair diferente do descrito com um servico aberto, ou quando se quer interromper o que
+apaga dados. Nao espera autorizacao e passa na frente de `Um deploy por vez`.
+
+1. Suspender **todos** os servicos de producao que nao estejam suspensos, sem esperar deploy nenhum: primeiro o backend e qualquer outro
+   processo, como um worker, e depois o web.
+2. Desligar o Auto-Deploy de cada um e conferir que ficou desligado: ele pode ter sido religado no passo 19, e um merge publicaria sozinho.
+3. Ja com tudo suspenso, abrir a lista de deploys de cada um e usar `Cancel deploy` no que estiver em andamento ou esperando. Cancelar um pode
+   dar vez ao seguinte: depois de cada um, olhar de novo o servico e a lista. Se o servico deixou de estar `Suspended`, suspender outra vez.
+4. Um servico esta parado quando tudo isto vale: o painel mostra `Suspended`; nao ha deploy em andamento nem esperando; e, desde que as duas
+   coisas passaram a valer, foram 10 minutos sem linha nova no log dele. O Render pode levar ate 6 para encerrar a instancia. A prova serve
+   tambem para worker, que nao responde a `/health`. Antes dela, contar que ele ainda grava e apaga.
+5. Se o bloco do passo 11 ou do 13 ja foi iniciado alguma vez, ele tambem precisa ter acabado: a conexao dele com o banco nao depende do
+   Render. Nao fechar a janela, e esperar `CONCLUIDO` ou `PAROU`. So fechar se ela ficar 10 minutos sem linha nova. Depois, em qualquer
+   caso, rodar o bloco com `$modos = @('estado')`. Ele so le: primeiro prova que nao ha mais ninguem conectado
+   neste banco nem tabela travada, e so entao diz em que versao ele esta. A prova e uma destas linhas, **com** `CONCLUIDO`:
+   - `Estado do banco: 1092.`: nenhuma das seis entrou;
+   - `Estado do banco: 1099.`: as seis entraram. Se a linha contar fichas com o rotulo antigo, a prova vale do mesmo jeito: elas se resolvem no
+     passo 13, antes de abrir.
+
+   Com `Ainda ha ... sessao conectada` ou `Ha tabela com trava`, nao ha prova: um bloco anterior, ou alguem com o banco aberto a mao, ainda
+   pode gravar ou segurar as tabelas. Fechar o que foi aberto a mao, com qualquer login, esperar 10 minutos e repetir. Um bloco abandonado e
+   encerrado pelo proprio banco nesse tempo. Um backup em andamento tambem conta: esperar acabar. Com `migration que esta versao nao conhece`,
+   outra versao mexeu no banco, e com `repetida em outro esquema`, a versao antiga pode estar usando outras tabelas: ir ao item 6. `CONCLUIDO`
+   de `conferir` **nao** serve aqui. Se outro bloco for iniciado depois da prova, faze-la de novo.
+6. Se nao der para chegar a essas provas, repetir desde o item 1 e chamar na hora o proprietario e quem preparou esta atualizacao. Ate la, nao
+   retomar nem publicar nada.
+
+Depois da `Parada` nada grava nem apaga, e nao ha prazo para decidir. O caminho seguinte esta na tabela do fim. Se ela foi feita antes de a
+situacao original estar completa, completar agora pelo painel, com os eventos de cada servico mostrando qual estava no ar, e confirmar com o
+proprietario. Sem isso, nada volta a ligar.
+
+O publico fica sem acesso ao web da etapa A ate a etapa E. O backend antigo reaparece por alguns minutos no passo 5, com o banco ainda na
+`1092`. A versao nova entra no ar **fechada** antes da migration, para a antiga nao rodar sobre o banco atualizado. Se algo sair diferente
+do descrito, nao seguir e ir a tabela do fim.
+
+**O modo de manutencao.** Com `OCTACLIN_MANUTENCAO_CHAVE` definida nos dois servicos, o web mostra uma pagina de manutencao, o backend
+responde 503 a todo o resto (login, formularios, webhooks), e nenhuma rotina automatica roda. Ficam abertas so as sondas `/health`,
+`/health/pronto` e `/health/detalhado`. Quem tem a chave entra pelo endereco do web em `/manutencao`, com a chave no campo de senha.
+A versao `a8d36eb7` nao conhece essa variavel. O plano em uso no Render nao oferece manutencao nem filtro por IP.
+
+**Etapa A. No Render, antes de o banco voltar**
+
+1. **Anotar a situacao original, sem mudar nada.**
+   - Conferir na lista de servicos que nao ha outro de producao alem do backend e do web, como um worker. **Se houver, nao seguir e nao
+     suspender nada:** este roteiro nao cobre um worker separado, que rodaria a versao antiga sobre o banco novo. Em 2026-12-30 nao havia. Se
+     ele so for notado depois, fazer a `Parada`, que o inclui, e deixar tudo parado ate haver um roteiro para ele.
+   - De cada um dos dois: se esta no ar ou ja suspenso, o commit do ultimo deploy que deu certo, que pode ser diferente entre eles, e o
+     `Health Check Path`.
+   - Do backend: o valor de `OCTACLIN_PROCESSO`, ou que ela nao existe.
+
+   Com tudo anotado, desligar o Auto-Deploy e **suspender os dois**.
+2. Nos dois servicos, em `Settings`, conferir que o `Health Check Path` e `/health`. Se for outro, trocar: com `/health/pronto`, a
+   etapa B nunca chegaria a `Live`. Em 2026-12-30 os dois ja usavam `/health`.
+3. No backend, abrir as variaveis de ambiente. O servico esta suspenso, entao salvar nao publica nada.
+   - `OCTACLIN_PROCESSO`: deixar em `web`. Se ja era `web`, avisar antes de seguir: nao ha servico rodando as filas, e a etapa F nao resolve
+     isso.
+   - `BANCO_EXECUTAR_MIGRACOES`, `OCTACLIN_LIMPEZA_AGENDA_HABILITADA` e `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA`: nenhuma pode estar em `true`.
+   - `DATABASE_URL`: anotar, sem copiar a senha, tres partes do endereco `postgresql://ROLE:senha@ENDPOINT.resto/BANCO?...`: a **role**,
+     o **endpoint** (`ep-...`, sem o final `-pooler`) e o **banco**. E desse banco que a atualizacao tem de ser.
+4. Trocar a chave de manutencao, nesta ordem. **Ao voltar a este passo, abrir antes o registro:** o que ele ja diz de um servico nao se refaz.
+   - **Guardar a anterior.** Olhar, em cada um dos dois servicos, se `OCTACLIN_MANUTENCAO_CHAVE` ja existe: uma volta anterior pode ter deixado
+     uma. Se existir, criar no gerenciador de senhas um item **novo**, com o servico, `chave anterior` e a data em que esta execucao comecou, e
+     anotar no registro so o nome do item. Se nao, anotar que nao existia. Esse item nunca e alterado. Nao mudar a chave de nenhum dos dois
+     antes de o registro ter a resposta **dos dois**.
+   - **Gerar a nova.** Uma so, para esta atualizacao, no PowerShell 7. Guardar em outro item, `chave nova` com a mesma data, e anotar o nome no
+     registro antes de usar. Se o registro ja tem esse item, usar a chave dele, sem gerar outra.
+   - **Gravar a mesma** em `OCTACLIN_MANUTENCAO_CHAVE` no backend e no web. Em uma retomada, conferir os dois e gravar no que faltar. Conferir
+     que o valor nao ficou vazio: vazio deixa o sistema **aberto**.
+
+   ```powershell
+   [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
    ```
 
-   Parar se `rolbypassrls` vier `false`.
-4. `migration:show` deve listar so a 1094 como pendente. Se listar outra, parar: o passo 1 nao foi concluido. Rodar `migration:run`.
-5. Conferir. O resultado exigido e **zero**:
+So seguir para a etapa B com o registro completo: a situacao original e as partes da `DATABASE_URL`.
 
-   ```sql
-   begin; set local row_security = off;
-   select count(*) from pacientes where legal_basis = 'cfm_guarda_prontuario'; commit;
+**Etapa B. Com o banco de volta, trocar a versao antiga pela nova, fechada**
+
+5. **Antes de tocar no backend, conferir que o web esta suspenso.** Se nao estiver, suspender: ele pode estar no ar com a versao anterior.
+   Backend: retomar, se estiver suspenso, e, em seguida, `Manual Deploy`, `Deploy a specific commit`, com o commit em vigor. O Render nao
+   publica em servico suspenso, entao a versao antiga fica no ar, **aberta**, ate a nova assumir. Ela encontra o banco na 1092, que e o que
+   conhece, mas pode gravar: por webhooks, por quem chama o backend direto e pelas rotinas dela, ate as de apagar, se ainda subir com o papel
+   antigo (tabela `O que cada versao roda`). E o funcionamento de um dia normal. O web continua suspenso.
+6. Esperar `Live` e mais **10 minutos**: o Render so manda a instancia antiga parar 1 minuto depois do `Live` e pode espera-la por ate 5.
+   Conferir nos eventos o commit em vigor e, em `/health/detalhado`, no item `backend`, `papel` `web` e `manutencao` `true`. O item
+   `migracoes` aparece em falha, porque a migration ainda nao rodou. Em janela anonima, `/pacientes` no endereco do backend tem de responder
+   `Sistema em manutencao.` Se faltar qualquer uma dessas provas, `Parada`.
+7. **Suspender o backend de novo.** Nenhuma versao fica ligada ao banco durante a migration.
+8. Web: retomar, se estiver suspenso, publicar o commit em vigor do mesmo jeito, esperar `Live` e mais 10 minutos e conferir o commit nos
+   eventos. Em janela anonima, o endereco publico tem de mostrar `O OctaClin esta em manutencao`. Se mostrar o
+   login, `Parada`. Fechado, ele pode ficar no ar.
+
+So seguir para a etapa C com o backend conferido no passo 6 **e** suspenso no passo 7.
+
+**Etapa C. Atualizar o banco**
+
+9. No Neon, no projeto de producao, criar uma branch de backup a partir da branch de producao. Ela guarda tambem o que a versao antiga
+   gravou no passo 5.
+10. No Neon, copiar a URL da branch de producao com a role owner, o banco anotado e **sem** connection pooling. Fechar o SQL Editor.
+    Daqui ate o fim, ninguem abre o banco a mao com o login da aplicacao: consulta manual usa a role owner, e e fechada antes de cada bloco.
+11. No PowerShell 7, na pasta do repositorio, trocar o commit e colar o bloco inteiro. Ele pede os valores anotados e a URL, confere
+    tudo e so entao aplica:
+
+   ```powershell
+   & {
+     $commit = '<commit em vigor, 40 caracteres>'
+     $modos = 'conferir', 'aplicar'
+     $ErrorActionPreference = 'Stop'
+     function Exigir($passo) { if ($LASTEXITCODE -ne 0) { throw "PAROU em: $passo" } }
+     $endpoint = Read-Host 'Endpoint anotado do backend (ep-...)'
+     $banco = Read-Host 'Banco anotado do backend'
+     $role = Read-Host 'Role anotada do backend'
+     $pasta = Join-Path (Split-Path (Get-Location) -Parent) 'octaclin-producao'
+     if (-not (Test-Path $pasta)) {
+       git fetch origin main; Exigir 'git fetch'
+       git worktree add --detach $pasta $commit; Exigir 'git worktree'
+     }
+     Push-Location
+     Set-Location $pasta
+     try {
+       pnpm --dir octaclin-backend install --frozen-lockfile; Exigir 'instalar dependencias'
+       $env:DATABASE_URL = Read-Host 'URL da role owner' -MaskInput
+       foreach ($modo in $modos) {
+         pnpm --silent --dir octaclin-backend run producao:1099 $modo $commit $endpoint $banco $role; Exigir $modo
+       }
+       Write-Host 'CONCLUIDO' -ForegroundColor Green
+     } finally {
+       Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+       Pop-Location
+     }
+   }
    ```
 
-**Se a contagem nao der zero, ou se a 1094 foi aplicada cedo:** nao usar `migration:revert` nem apagar o registro da
-migration. Repetir os passos 2 e 3 e, com autorizacao do proprietario para aquele banco, rodar o mesmo comando dela:
+   So seguir com `CONCLUIDO`. Anotar o numero de `Migrations registradas nesta versao`.
 
-```sql
-begin; set local row_security = off;
-update pacientes set legal_basis = 'cfn_594_2017_lei_13787_2018' where legal_basis = 'cfm_guarda_prontuario';
-select count(*) from pacientes where legal_basis = 'cfm_guarda_prontuario'; -- exigido: 0
-commit; -- se nao deu zero: rollback
-```
+O comando conecta em somente leitura e ignora qualquer configuracao que mande migrar, sincronizar ou instalar extensao ao conectar. So
+libera a escrita depois de conferir o commit, a pasta limpa, o endpoint, o banco realmente aberto, a role owner, a role da aplicacao, a
+lista exata de pendentes (1093, 1094, 1096, 1097, 1098 e 1099; nao existe 1095), a ausencia de migration que esta versao nao conheca, de
+tabela repetida em outro esquema, contando as que as seis vao criar, e de qualquer outra sessao ou trava no banco. Confere tambem se os
+gatilhos do historico usam as funcoes que a 1093 troca. Tudo o que ele le, muda ou cria fica no esquema `public`. Com as seis ja aplicadas,
+a aplicacao pode estar conectada, mas mais ninguem. As seis entram em uma transacao so, e antes do fim dela tudo e conferido de novo, com
+as permissoes da aplicacao e o rotulo: ou fica tudo, ou nada. Cada espera por uma tabela em uso para em 10 segundos.
 
-O comando muda so o rotulo, em todas as clinicas, e pode ser repetido. Prazo, estado e datas nao mudam.
+Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estados o banco esta:
+
+| Estado | Como aparece | O que fazer |
+| --- | --- | --- |
+| Seis pendentes | `Migrations pendentes: 1093, 1094, 1096, 1097, 1098, 1099.` | Nada mudou. Resolver o motivo do `PAROU` e repetir o bloco. |
+| Seis aplicadas | `Migrations pendentes: nenhuma.` | O bloco nao repete as migrations: confere permissoes e rotulo. Com `CONCLUIDO`, seguir. Com `PAROU`, corrigir o que ele disser e repetir. |
+| Nao se sabe | `Nao se sabe se as seis entraram.` A conexao caiu, ou a janela foi fechada antes do fim | Manter suspenso, esperar o banco responder e rodar o bloco com `$modos = @('estado')`, como no item 5 da `Parada`. Ele cai em um dos dois casos acima. |
+| Qualquer outra resposta sobre a versao | Outras migrations em `pendentes`, `migration que esta versao nao conhece` ou `presa ao esquema public` | Parar. Nao tentar corrigir a mao. |
+| Banco diferente do esperado | `repetida em outro esquema` ou `Os gatilhos do historico nao usam as funcoes esperadas` em `conferir` ou `aplicar` | Esta execucao nao mudou nada. Nao corrigir a mao: fazer a `Parada` e chamar o proprietario e quem preparou esta atualizacao. Se `estado` responder `1092`, `Voltar para a versao antiga` continua possivel. |
+
+**Etapa D. Conferir por dentro, ainda fechado**
+
+12. Backend: retomar, se estiver suspenso. Conferir nos eventos do Render que **os dois servicos** estao no commit em vigor e, em
+    `/health/detalhado`, `papel` `web`, `manutencao` `true`, `banco` e `migracoes` `ok`, e em `migracoes` o numero anotado no
+    passo 11. Se esse numero nao foi anotado, ou se o commit mudou depois, rodar antes o bloco do passo 11 com `$modos = @('conferir')` e o
+   commit em vigor, e anotar o que ele mostrar. Se ele mostrar o numero e parar em `Ha ficha com o rotulo antigo`, o numero vale: o rotulo
+   se resolve no passo 13, que e o que libera a etapa seguinte. Nenhum item pode estar em `falha`. Item `degradado` so passa se for uma integracao que ja nao era configurada.
+    **Se `manutencao` nao aparecer, subiu a versao antiga.** Ela funciona com o banco novo, mas esta aberta e pode gravar o rotulo antigo:
+    `Parada` e, depois, `Republicar fechado`.
+13. **Antes de tudo, fechar qualquer janela de SQL aberta com o login da aplicacao:** se ela segurar so algumas fichas, e nao a tabela, o bloco
+    nao percebe, porque reconhece a aplicacao so pelo login.
+    **Sempre, e nao so quando a versao antiga apareceu:** conferir nos eventos que ja se passaram 10 minutos do `Live` do commit em vigor,
+    porque antes disso a antiga ainda pode gravar. Entao rodar o bloco do passo 11 com `$modos = @('conferir')`. O backend pode ficar no ar.
+    - `CONCLUIDO`: seguir.
+    - `Ha ficha com o rotulo antigo`: a versao antiga gravou depois da migration. Rodar o bloco com `$modos = 'rotulo', 'conferir'` e
+      so seguir com `CONCLUIDO`.
+    - `Ainda ha ... sessao conectada` ou `Ha tabela com trava`: um bloco anterior, ou alguem com o banco aberto a mao, pode estar impedindo a
+      gravacao. Fechar, esperar 10 minutos e repetir.
+    - Outro motivo: nao seguir, ainda fechado.
+
+    Quem retoma uma execucao interrompida nesta etapa recomeca no passo 12 e passa por este, mesmo com a versao nova ja no ar: a saude dela
+    nao mostra o rotulo antigo.
+14. No navegador, abrir o endereco do web em `/manutencao`, deixar o nome de usuario vazio e colar a chave na senha. Entrar com um usuario
+    administrador e abrir Agenda, Pacientes, os recebimentos da agenda e Operacoes. Essas telas usam, com a role da aplicacao, as tabelas
+novas ou alteradas. Nenhuma pode dar erro. Em outra janela, anonima, o endereco publico tem de continuar em manutencao.
+
+**Etapa E. Abrir para o publico, ainda sem as rotinas que apagam dados**
+
+15. Backend: apagar `OCTACLIN_MANUTENCAO_CHAVE`, escolhendo salvar sem publicar, e publicar o commit em vigor. Esperar `Live` e mais 10
+    minutos. Conferir o commit e, em `/health/detalhado`, `manutencao` `false` e `papel` `web`. A partir daqui as integracoes voltam a gravar, e
+    rodam as duas rotinas do papel `web`: envio de questionarios agendados e registro da auditoria.
+16. Web: apagar `OCTACLIN_MANUTENCAO_CHAVE` do mesmo jeito e publicar o commit em vigor. Esperar `Live`, conferir o commit e, em janela
+    anonima, que a tela de login abre e que o login funciona.
+
+**Etapa F. Liberar as rotinas. Daqui em diante, dado e apagado sem volta**
+
+17. Conferir de novo que as duas variaveis de limpeza do passo 3 nao estao em `true`. Voltar `OCTACLIN_PROCESSO` ao valor original, ou
+    apagar a variavel se ela nao existia, e publicar o commit em vigor no backend. Se o valor original for `web`, nada da lista abaixo roda.
+    Com `all`, ou sem a variavel, passam a rodar:
+    - a purga diaria da fila: apaga eventos processados ha mais de 30 dias e os que falharam ha mais de 90. Ficam os que falharam de
+      auditoria, de conferencia de copia e de copia de ficha eliminada (CV-03 D9);
+    - a exclusao, no Google, dos eventos de fichas eliminadas (CV-04), de hora em hora;
+    - a exclusao, no storage, das copias de anexo que nao chegaram a ser publicadas, a cada 5 minutos;
+    - as rotinas que a versao antiga ja tinha, como os lembretes e a que apaga dados vencidos da comunidade, a cada 5 minutos.
+18. Esperar `Live` e mais 10 minutos. Conferir nos eventos o commit em vigor e, em `/health/detalhado`, o `papel` esperado (`all` se a variavel
+    nao existia), `manutencao` `false`, e `banco`, `migracoes` e `redis` `ok`. Se algo faltar, `Parada`.
+19. Se o `Health Check Path` foi trocado no passo 2, ele pode voltar ao valor original agora. So depois disso religar o Auto-Deploy, se o
+    proprietario quiser, e liberar merges na `main`. Remover a copia de trabalho com `git worktree remove ../octaclin-producao`.
+
+**Se precisar voltar atras**
+
+| Onde parou | O que fazer |
+| --- | --- |
+| Etapa A | Terminar de suspender os dois, se a situacao original ja esta anotada. Resolver o motivo e continuar **na primeira conferencia que faltou**, sem pular nenhuma ate o passo 4. |
+| Etapa B, passos 5 a 7 | `Parada`. Nenhuma migration rodou. O que a versao antiga gravou no passo 5 e uso normal e fica. Resolvido o motivo, repetir os passos 5 a 8 inteiros. |
+| Etapa B, passo 8 | `Parada`. Se o backend continua suspenso desde o passo 7, e o ultimo deploy dele que deu certo e o commit em vigor, com as provas do passo 6, repetir **so o passo 8**. Senao, repetir os passos 5 a 8. |
+| Etapa C | Sem `Parada` e com o mesmo commit: ver a tabela de estados e continuar dela. O web segue no ar, fechado. Depois de uma `Parada`, ou com outro commit: `Republicar fechado`. |
+| Etapa D, ainda fechado | Sem `Parada` e com o mesmo commit: resolver e recomecar no passo 12, com o web ainda no ar, fechado. Depois de uma `Parada`, ou com outro commit: `Republicar fechado`. |
+| Etapa E ou F, com algo errado ou com uma publicacao que falhou | `Parada` e `Republicar fechado`, com o mesmo commit ou com o corrigido. |
+| Etapa F, parar so as rotinas | `Parada`, `Republicar fechado` e etapa E, sem o passo 17. O que ja foi apagado nao volta. |
+| Apareceu um worker separado, depois de algo ja ter sido mudado | `Parada`, que o inclui. Nada volta a ligar ate haver um roteiro que o cubra. |
+| Desistir sem ter suspendido nada que estava no ar, nem publicado | Olhar no registro cada configuracao que esta execucao mudou: sonda e variaveis. Devolver cada uma ao valor da situacao original, escolhendo salvar sem publicar, e conferir. Variavel que nao existia e apagada. Se nada mudou, so encerrar. Nao suspender, retomar nem publicar nada: o que ja estava suspenso continua. O Auto-Deploy, se foi desligado, fica desligado. |
+| Desistir depois disso, para reabrir | `Parada` e `Voltar para a versao antiga`. |
+| Desistir depois disso, para deixar parado | `Parada`. As configuracoes ficam como estao, e o registro, que diz o que foi mudado, continua valendo. Ligar depois passa pela `Autorizacao para ligar`. |
+
+**Autorizacao para ligar**
+
+Retomar ou publicar um servico depois da `Parada` depende da autorizacao do proprietario, pedida com tudo parado, a situacao original
+completa e o Auto-Deploy desligado, que so volta no passo 19. Se o bloco do banco ja foi iniciado, ela tambem depende da prova do item 5 da
+`Parada`, na `1092` ou na `1099`. O pedido diz em qual das duas o banco esta e traz, para cada servico, na ordem em que vai ligar,
+**duas linhas**:
+
+1. **o que sobe ao retomar**: o ultimo deploy que deu certo. O Render nao publica em servico suspenso, entao ele fica no ar por alguns minutos,
+   ate o seguinte ficar `Live`, mais 10 minutos. Se ele apaga dados, nao ha como evitar isso ligando esse servico;
+2. **o que vai ser publicado**: o deploy que o roteiro manda fazer em seguida.
+
+Cada linha tem o commit, o papel, se tem a chave e o que a tabela abaixo mostra. Toda retomada e toda publicacao do caminho entram, ate o fim:
+em `Republicar fechado`, tambem as dos passos 12, 15, 16 e 17. A que nao entrar fica para outra autorizacao. Servico que ja estava suspenso na
+situacao original so liga se o pedido disser isso, e o proprietario concordar. O que nao foi autorizado continua suspenso. Se a lista de
+deploys mudar depois do pedido, pedir de novo.
+
+A autorizacao do dia, para comecar, usa o mesmo formato, com os passos 5, 8, 12, 15, 16 e 17.
+
+**O que cada versao roda**
+
+| Deploy do backend | O que roda, com o banco na `1092` ou na `1099` |
+| --- | --- |
+| Versao antiga, papel `all` ou sem a variavel | Aberto. Todas as rotinas dela, com a que **apaga dados vencidos da comunidade** a cada 5 minutos |
+| Versao antiga, papel `web` | Aberto. So envio de questionarios agendados e registro da auditoria |
+| Nova, com a chave (so sobe com papel `web`) | Fechado. Nenhuma rotina, e so entra quem tem a chave |
+| Nova, sem a chave, papel `web` | Aberto. So envio de questionarios agendados e registro da auditoria |
+| Nova, sem a chave, papel `all` ou sem a variavel | Aberto. Todas as rotinas, **com as que apagam** (passo 17) |
+
+Com o banco na `1099`, a versao antiga aberta, em `web` ou `all`, tambem pode gravar o rotulo antigo (passo 13).
+
+| Deploy do web | O que o publico ve |
+| --- | --- |
+| Versao antiga | A tela de login, aberta. Com o backend no ar, da para usar o sistema |
+| Nova, com a chave | A pagina de manutencao |
+| Nova, sem a chave | A tela de login, aberta |
+
+A documentacao do Render nao diz se a retomada usa as variaveis do ultimo deploy ou as que foram salvas depois dele. Se elas forem
+diferentes, a linha da retomada e a **pior das duas**. Papel ja trocado para `web`, ou chave ja gravada, **nao** contam como protecao dessa
+janela. Se nao se sabe o papel ou a chave do ultimo deploy, contar com a linha que apaga.
+
+**Republicar fechado**
+
+Religa os dois servicos, com o mesmo commit ou com outro. Comeca com a `Parada` feita, um commit pronto e aprovado e a `Autorizacao para
+ligar`. Sem os tres, nao ligar nada: chamar o proprietario e quem preparou esta atualizacao.
+
+1. Conferir que o Auto-Deploy dos dois esta desligado. Se o commit mudou, anotar o novo como commit em vigor e remover a copia
+   antiga, se existir, com `git worktree remove ../octaclin-producao`.
+2. Nos dois servicos, conferir ou gravar `OCTACLIN_MANUTENCAO_CHAVE`: a `chave nova` que o registro aponta, a mesma nos dois e nao vazia. No
+   backend, `OCTACLIN_PROCESSO` em `web`. Nos dois, `Health Check Path` em `/health`. Escolher salvar sem publicar.
+3. Web primeiro: fazer o passo 8.
+4. Backend: retomar e, em seguida, publicar o commit em vigor. Esperar `Live` e mais 10 minutos.
+5. Se o banco ainda estiver na `1092`, conferir o backend como no passo 6, suspende-lo como no passo 7 e seguir para a etapa C. Se ja
+   estiver na `1099`, seguir pelos passos 12, 13 e 14, sem pular nenhum, antes de abrir de novo.
+
+Se uma publicacao falhar, `Parada`.
+
+**Voltar para a versao antiga**
+
+Um caminho so, para qualquer ponto em que se desista. Comeca com a `Parada` feita, o banco respondendo, o estado dele conhecido e a
+`Autorizacao para ligar`. Enquanto faltar um deles, o sistema fica parado. Se o bloco do passo 11 nunca foi iniciado, o banco esta na
+`1092`. Se foi, vale so a prova do item 5 da `Parada`.
+
+Com o banco na `1099`, e o ultimo recurso: a `a8d36eb7` funciona com as tabelas novas, sem usa-las, mas nao conhece a manutencao e volta a
+gravar o rotulo antigo. Preferir `Republicar fechado`.
+
+1. No backend, escolhendo salvar sem publicar, por em `OCTACLIN_PROCESSO` o valor original, ou apagar a variavel se ela nao existia, se o banco
+   esta na `1092`. Se esta na `1099`, por `web`: as filas ficam paradas. A chave de manutencao pode ficar nos dois servicos, porque a versao
+   antiga nao a conhece.
+2. Backend: retomar e, em seguida, publicar o commit original **do backend**. Publicar **sempre**, mesmo que ele ja seja o ultimo deploy: a
+   versao antiga nao mostra com que papel subiu, e so um deploy feito depois do item 1 garante o papel certo. Esperar `Live` e mais 10
+   minutos. Conferir na lista de deploys o commit, que o deploy comecou depois do item 1 e que nao ha outro em andamento; em `/health/detalhado`,
+   `banco` e `migracoes` `ok`. Os itens `papel` e `manutencao` nao aparecem nessa versao.
+3. Web, so com o backend conferido: retomar e, em seguida, publicar o commit original **do web**. Esperar `Live` e mais 10 minutos. Conferir o
+   commit e, em janela anonima, que a tela de login abre e que o login funciona.
+4. Se o `Health Check Path` foi trocado no passo 2, voltar ao valor original. O Auto-Deploy, desligado na `Parada`, fica assim ate a proxima
+   tentativa: nada novo e publicado antes dela. Com o banco na `1092`, ela comeca na etapa A, com um registro novo. Com o banco na `1099`, e
+   por `Republicar fechado`.
+
+Se uma publicacao falhar ou faltar uma prova, `Parada`.
+
+Em qualquer caso: nao usar `migration:revert`, e **nunca** colocar a branch de backup no lugar do banco em uso, porque se perderia tudo o
+que foi gravado depois dela. Dela se copiam so as linhas que faltam, em procedimento proprio e autorizado. Evento apagado no Google e
+arquivo apagado no storage nao voltam por ela.
 
 ### Paridade entre integracao e producao
 
@@ -417,7 +700,7 @@ todos os follow-ups desse tenant.
    da conexão alvo; confirmar backup/branch de recuperação. Não usar a role
    runtime para DDL. Manter `BANCO_EXECUTAR_MIGRACOES=false` no serviço.
 2. Com `DATABASE_URL` da role owner somente na sessão local, executar
-   `pnpm --dir octaclin-backend run typeorm -- migration:show`. Parar se houver
+   `pnpm --dir octaclin-backend run typeorm migration:show`. Parar se houver
    outra pendência além da 1057, em especial a 1056 da Fase 290. Ensaiar a
    aplicação em banco descartável com dados sintéticos e depois em staging
    confirmado, usando `pnpm --dir octaclin-backend migration:run`. Repetir
@@ -530,7 +813,7 @@ sem `BYPASSRLS` `octaclin_app_producao`.
 ```powershell
 $env:DATABASE_URL='<url owner do banco explicitamente confirmado>'
 pnpm --dir octaclin-backend migration:run
-pnpm --dir octaclin-backend run typeorm -- migration:show
+pnpm --dir octaclin-backend run typeorm migration:show
 Remove-Item Env:DATABASE_URL
 ```
 
@@ -723,9 +1006,9 @@ pendencia exige interrupcao e diagnostico do banco-alvo.
 ```powershell
 $env:DATABASE_URL='<url owner do banco explicitamente confirmado>'
 Push-Location octaclin-backend
-pnpm run typeorm -- migration:show
+pnpm run typeorm migration:show
 pnpm migration:run
-pnpm run typeorm -- migration:show
+pnpm run typeorm migration:show
 Pop-Location
 Remove-Item Env:DATABASE_URL
 ```
@@ -826,9 +1109,9 @@ da `1034`.
 $url = '<URL owner de producao confirmada>'
 try {
   $env:DATABASE_URL = $url
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
   pnpm --dir octaclin-backend migration:run
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
 } finally {
   Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
   $url = $null
@@ -869,10 +1152,10 @@ Use somente a URL explicitamente confirmada de `Octaclin-db-producao` com role
 $url = '<URL owner de producao confirmada>'
 try {
   $env:DATABASE_URL = $url
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
   # Parar se qualquer migration alem da 1022 estiver pendente.
   pnpm --dir octaclin-backend migration:run
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
 } finally {
   Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
   $url = $null
@@ -939,10 +1222,10 @@ producao, nem a role de aplicacao. `migration:show` deve indicar somente a
 $url = '<URL owner do banco de staging confirmada>'
 try {
   $env:DATABASE_URL = $url
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
   # Parar se alguma migration alem da 1024 estiver pendente.
   pnpm --dir octaclin-backend migration:run
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
 } finally {
   Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
   $url = $null
@@ -1025,7 +1308,7 @@ incorporar a correcao retroativamente.
 Execute primeiro em staging. Producao so com staging verificado:
 
 ```powershell
-pnpm --dir octaclin-backend run typeorm -- migration:show
+pnpm --dir octaclin-backend run typeorm migration:show
 ```
 
 As unicas linhas pendentes esperadas para esta fase sao, nesta ordem, `1046`
@@ -1035,7 +1318,7 @@ antes de escrever no banco.
 
 ```powershell
 pnpm --dir octaclin-backend migration:run
-pnpm --dir octaclin-backend run typeorm -- migration:show
+pnpm --dir octaclin-backend run typeorm migration:show
 ```
 
 Depois, com a mesma conexao owner confirmada, verifique:
@@ -1100,9 +1383,9 @@ owner somente na sessao administrativa e mantenha
 `BANCO_EXECUTAR_MIGRACOES=false` no runtime. Execute primeiro em staging:
 
 ```powershell
-pnpm --dir octaclin-backend run typeorm -- migration:show
+pnpm --dir octaclin-backend run typeorm migration:show
 pnpm --dir octaclin-backend migration:run
-pnpm --dir octaclin-backend run typeorm -- migration:show
+pnpm --dir octaclin-backend run typeorm migration:show
 ```
 
 Antes da escrita, a unica pendencia esperada deste incremento e a `1048`. Pare
@@ -1199,10 +1482,10 @@ em loop de falha.
 $url = '<URL owner do banco de STAGING confirmada>'
 try {
   $env:DATABASE_URL = $url
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
   # Parar se alguma migration alem da 1038 estiver pendente.
   pnpm --dir octaclin-backend migration:run
-  pnpm --dir octaclin-backend run typeorm -- migration:show
+  pnpm --dir octaclin-backend run typeorm migration:show
 } finally {
   Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
   $url = $null
