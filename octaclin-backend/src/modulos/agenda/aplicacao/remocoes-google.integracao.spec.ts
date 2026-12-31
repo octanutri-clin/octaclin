@@ -1084,6 +1084,17 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
       const semEvento = async (id: string) => (await um(`select ${SQL_SEM_EVENTO_NO_GOOGLE} as s from agenda_consultas c where id=$1`, [id])).s;
       const profissional = () => ({ usuarioId: randomUUID(), tenantId: a.tenantId, role: 'SuperAdmin' }) as never;
 
+      it('remarcada de online para presencial: a sala sai da consulta, e a remarcação é gravada', async () => {
+        const id = await criada();
+        await owner.query(`update agenda_consultas set modalidade='online', link_teleconsulta='https://sala.exemplo.test/a' where id=$1`, [id]);
+        const resposta = await agenda().servico.remarcarConsulta(a.tenantId, id,
+          { inicioEm: '2031-01-01T13:00:00Z', fimEm: '2031-01-01T14:00:00Z', modalidade: 'presencial' } as never, profissional());
+        expect(resposta).toMatchObject({ status: 'reagendada', modalidade: 'presencial' });
+        expect(resposta!.linkTeleconsulta ?? undefined).toBeUndefined();
+        expect(await um('select status, modalidade, link_teleconsulta from agenda_consultas where id=$1', [id]))
+          .toEqual({ status: 'reagendada', modalidade: 'presencial', link_teleconsulta: null });
+      });
+
       it('cancelada pelo OctaClin: o DELETE confirmado tira a agenda', async () => {
         const id = await criada();
         expect(await semEvento(id)).toBe(false);
