@@ -104,3 +104,11 @@ export function tipoAvisoConsultaLegado(payload: Record<string, unknown>): TipoA
   if (payload.assunto === ASSUNTO_AVISO_CONSULTA.cancelamento) return 'cancelamento';
   return undefined;
 }
+
+/**
+ * R4-788-22/25: a consulta usa o contato da ficha neste canal, e os avisos dela só valem enquanto esse for o contato de lá. A marca
+ * fica na consulta (`emailContatoConfirmado` e `whatsappContatoConfirmado`), fora da versão do aviso.
+ */
+export function contatoSegueFicha(consulta: { payload?: Record<string, unknown> | null }, tipo: 'email' | 'whatsapp'): boolean {
+  return consulta.payload?.[`${tipo}ContatoConfirmado`] !== undefined;
+}

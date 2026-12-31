@@ -8,11 +8,11 @@ import { OPCOES_WORKER_BULLMQ } from '../../../infraestrutura/processamento/opco
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../../agenda/dominio/reagendamento-apos-falta';
-import { avisoConsultaVigente, lerAvisoConsulta, tipoAvisoConsultaLegado } from '../../agenda/dominio/aviso-consulta';
+import { avisoConsultaVigente, contatoSegueFicha, lerAvisoConsulta, tipoAvisoConsultaLegado } from '../../agenda/dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { OcorrenciaFollowupAgendaOrm } from '../../agenda/infraestrutura/ocorrencia-followup-agenda.orm';
 import { PoliticaFollowupAgendaOrm } from '../../agenda/infraestrutura/politica-followup-agenda.orm';
-import { canalPermitido, contatoDaFichaNoCanal, dentroHorarioPermitido, interpretarPreferenciasComunicacao, normalizarDestino, preferenciasComunicacaoPadrao } from '../dominio/preferencias-comunicacao';
+import { canalAutorizado, canalPermitido, contatoDaFichaNoCanal, dentroHorarioPermitido, interpretarPreferenciasComunicacao, normalizarDestino, preferenciasComunicacaoPadrao } from '../dominio/preferencias-comunicacao';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
@@ -56,6 +56,8 @@ interface ReservaDeAviso {
 type DesfechoDoProvedor = 'nada_saiu' | 'incerto' | { resultado: ResultadoEnvioNotificacao };
 
 export const ERRO_ENTREGA_INCERTA = 'Entrega não confirmada; pode ter chegado.';
+
+const EVENTO_LEMBRETE_CONSULTA = 'agenda.consulta.lembrete';
 
 /** Fluxos ligados a consulta que já validam a origem por conta própria (inclusive conteúdo ilegível). */
 const EVENTOS_CONSULTA_COM_VALIDACAO_PROPRIA: string[] = ['agenda.consulta.followup', 'agenda.consulta.reagendamento_proativo', EVENTO_RETORNO];
@@ -254,6 +256,15 @@ export class ProcessadorNotificacoes extends WorkerHost {
             return undefined;
           }
         }
+        if (mensagem.payload.evento === EVENTO_LEMBRETE_CONSULTA && mensagem.chaveIdempotencia?.startsWith('agenda-followup:')) {
+          const motivo = await this.motivoSupressaoLembrete(gerenciador, tenantId, mensagem, canal, payload);
+          if (motivo) {
+            mensagem.status = 'cancelado';
+            mensagem.erro = motivo;
+            await repositorioMensagens.save(mensagem);
+            return undefined;
+          }
+        }
         if (mensagem.payload.evento === EVENTO_RETORNO) {
           const motivo = await this.motivoSupressaoRetorno(gerenciador, tenantId, mensagem, canal, template, payload);
           if (motivo) {
@@ -434,7 +445,9 @@ export class ProcessadorNotificacoes extends WorkerHost {
     if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
       return { tipo: 'ficha_indisponivel' };
     }
-    if (!(await this.destinoAindaDaFicha(gerenciador, tenantId, mensagem, canal, payload))) return { tipo: 'suprimir', motivo: 'contato_alterado' };
+    if (!(await this.destinoAindaDaFicha(gerenciador, tenantId, mensagem, canal, payload, marca.consultaId))) {
+      return { tipo: 'suprimir', motivo: 'contato_alterado' };
+    }
     // R4-788-05: a mensagem pode ter esperado na fila até depois do início. A versão, já conferida com a consulta travada,
     // garante que este é o horário dela.
     if (marca.tipo === 'agendamento' && new Date(String(payload.consultaInicioEm)) <= new Date()) {
@@ -468,11 +481,17 @@ export class ProcessadorNotificacoes extends WorkerHost {
   /**
    * R4-788-21: o aviso gravado com o contato confirmado na ficha (`destinoDaFicha`) só sai enquanto esse for o contato dela. O
    * destino digitado no agendamento, que ninguém associou a outra ficha, continua valendo como foi informado.
+   * R4-788-25: a mensagem gravada antes de a consulta conhecer a origem não tem a marca; vale então a da consulta, já travada.
    */
   private async destinoAindaDaFicha(
-    gerenciador: EntityManager, tenantId: string, mensagem: MensagemNotificacaoOrm, canal: CanalNotificacaoOrm, payload: Record<string, unknown>
+    gerenciador: EntityManager, tenantId: string, mensagem: MensagemNotificacaoOrm, canal: CanalNotificacaoOrm, payload: Record<string, unknown>,
+    consultaId: string
   ): Promise<boolean> {
-    if (payload.destinoDaFicha !== true || (canal.tipo !== 'email' && canal.tipo !== 'whatsapp')) return true;
+    if (canal.tipo !== 'email' && canal.tipo !== 'whatsapp') return true;
+    if (payload.destinoDaFicha !== true) {
+      const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ select: { id: true, payload: true }, where: { id: consultaId, tenantId } });
+      if (consulta && !contatoSegueFicha(consulta, canal.tipo)) return true;
+    }
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
       select: { id: true, contatoCriptografado: true }, where: { id: mensagem.pacienteId, tenantId }
     });
@@ -563,6 +582,36 @@ export class ProcessadorNotificacoes extends WorkerHost {
     if (canal.tipo !== 'email' && canal.tipo !== 'whatsapp') return 'canal_indisponivel';
     if (!canal.ativo || !canalPermitido(preferencias, canal.tipo) || !dentroHorarioPermitido(new Date(), preferencias.horarioPermitido) || preferencias.contatos[canal.tipo] !== payload.destino) return 'preferencia_alterada';
     return undefined;
+  }
+
+  /**
+   * R4-788-26: o lembrete de 24 horas pode esperar na fila. Imediatamente antes do provedor, a consulta (travada como no follow-up)
+   * precisa ser a mesma, a ficha precisa aceitar envio e o canal, estar autorizado. O contato que veio da ficha precisa continuar
+   * nela. O digitado na consulta vale como foi informado. A mensagem gravada antes de existir a marca `destinoDaFicha` é da ficha
+   * se a consulta segue a ficha ou se o destino não é o contato guardado na consulta.
+   */
+  private async motivoSupressaoLembrete(
+    gerenciador: EntityManager, tenantId: string, mensagem: MensagemNotificacaoOrm, canal: CanalNotificacaoOrm, payload: Record<string, unknown>
+  ): Promise<string | undefined> {
+    const { tipo } = canal;
+    if ((tipo !== 'email' && tipo !== 'whatsapp') || typeof payload.consultaId !== 'string') return 'payload_invalido';
+    const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: payload.consultaId, tenantId }, lock: { mode: 'pessimistic_read' } });
+    if (!consulta || consulta.pacienteId !== mensagem.pacienteId || !['agendada', 'reagendada'].includes(consulta.status) ||
+        consulta.inicioEm <= new Date() || consulta.inicioEm.toISOString() !== payload.consultaInicioEm) return 'consulta_alterada';
+    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      select: { id: true, statusCicloVida: true, contatoCriptografado: true }, where: { id: consulta.pacienteId, tenantId }
+    });
+    if (!fichaAceitaEscrita(paciente?.statusCicloVida)) return 'ficha_indisponivel';
+    let preferencias;
+    try {
+      preferencias = paciente?.contatoCriptografado
+        ? interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado)) : preferenciasComunicacaoPadrao();
+    } catch { return 'contato_ilegivel'; }
+    if (!canalAutorizado(preferencias, tipo)) return 'preferencia_alterada';
+    const destino = normalizarDestino(tipo, payload.destino);
+    const daFicha = payload.destinoDaFicha === true || contatoSegueFicha(consulta, tipo) ||
+      destino !== normalizarDestino(tipo, consulta.payload?.[`${tipo}Contato`]);
+    return destino === undefined || (daFicha && destino !== preferencias.contatos[tipo]) ? 'contato_alterado' : undefined;
   }
 
   private async motivoSupressaoReagendamento(

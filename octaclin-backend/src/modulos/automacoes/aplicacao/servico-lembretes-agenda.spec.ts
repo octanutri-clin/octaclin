@@ -222,6 +222,25 @@ describe('ServicoLembretesAgenda', () => {
     expect(chamadas.map(([, { payload }]) => payload.destino)).toEqual(destinos);
   });
 
+  it.each([
+    ['da ficha', { contato: { email: 'ficha@example.com' } }, 'ficha@example.com', true],
+    ['digitado na consulta', {}, 'ana@example.com', undefined]
+  ])('R4-788-26: a mensagem registra se o contato é %s', async (_nome, dadosFicha: { contato?: object }, destino, destinoDaFicha) => {
+    const consulta = {
+      id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', titulo: 'Consulta - Ana Paula',
+      inicioEm: new Date('2026-07-23T12:00:00.000Z'), fimEm: new Date('2026-07-23T13:00:00.000Z'),
+      timezone: 'America/Sao_Paulo', status: 'agendada', notificacoes: {},
+      payload: { pacienteNome: 'Ana Paula', emailContato: 'ana@example.com', emailContatoDigitado: true }
+    };
+    const { servico, comunicacoes } = criarServico({
+      consultas: [consulta],
+      pacientes: [{ id: 'paciente-1', tenantId: 'tenant-1', contatoCriptografado: dadosFicha.contato && Buffer.from(`cripto:${JSON.stringify(dadosFicha.contato)}`) }]
+    });
+    await servico.processarLembretesConsulta('tenant-1', new Date('2026-07-22T12:00:00.000Z'));
+    const [[, { payload }]] = comunicacoes.dispararMensagemSistema.mock.calls as unknown as Array<[string, { payload: Record<string, unknown> }]>;
+    expect([payload.destino, payload.destinoDaFicha]).toEqual([destino, destinoDaFicha]);
+  });
+
   it('deve ignorar consulta com lembrete ja processado sem reenviar mensagens', async () => {
     const { servico, repositorioConsultas, comunicacoes } = criarServico({
       consultas: [

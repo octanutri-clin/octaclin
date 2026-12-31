@@ -50,20 +50,25 @@ export async function travarPedidoDeAvisos(
 
 /**
  * Encerra o pedido, ou o devolve para a próxima rodada só com os canais que faltam. Na última tentativa ele fica em falha,
- * visível na central. Sem `faltam` (a tentativa inteira falhou), os canais continuam os mesmos.
+ * visível na central. Sem `faltam` (a tentativa inteira falhou), os canais continuam os mesmos. R4-788-24: os canais em
+ * `emEspera` têm um aviso nas mãos do worker e também continuam; se só eles sobraram, a rodada não conta como tentativa. A espera
+ * acaba: a reserva abandonada é encerrada por `ProcessadorOutboxComunicacoes`.
  */
 export async function devolverOuEncerrarPedido(
-  gerenciador: EntityManager, tenantId: string, pedido: PedidoDeAvisos, faltam?: CanalDoPedido[]
+  gerenciador: EntityManager, tenantId: string, pedido: PedidoDeAvisos, faltam?: CanalDoPedido[], emEspera: CanalDoPedido[] = []
 ): Promise<void> {
-  const encerrado = faltam?.length === 0;
+  const soEspera = faltam?.length === 0 && emEspera.length > 0;
+  const encerrado = faltam?.length === 0 && !soEspera;
   await gerenciador.query(
     `update outbox_eventos
-     set status = case when $4 then 'processado' when tentativas >= $5 then 'falhou' else 'pendente' end,
+     set status = case when $4 then 'processado' when $8 or tentativas < $5 then 'pendente' else 'falhou' end,
+         tentativas = case when $8 then greatest(tentativas - 1, 0) else tentativas end,
          processado_em = case when $4 then now() end,
-         erro = case when $4 then null else $6 end,
+         erro = case when $4 or $8 then null else $6 end,
          reivindicado_em = null,
          payload = payload || $7::jsonb
      where id = $1 and tenant_id = $2 and status = 'processando' and reivindicado_em = $3`,
-    [pedido.id, tenantId, pedido.desde, encerrado, MAXIMO_TENTATIVAS, ERRO_AVISO_NAO_GRAVADO, JSON.stringify(faltam ? { canais: faltam } : {})]
+    [pedido.id, tenantId, pedido.desde, encerrado, MAXIMO_TENTATIVAS, ERRO_AVISO_NAO_GRAVADO,
+      JSON.stringify(faltam ? { canais: [...faltam, ...emEspera] } : {}), soEspera]
   );
 }

@@ -28,11 +28,13 @@ import { AgendaBloqueioManualOrm, TipoBloqueioManualAgenda } from '../infraestru
 import { AgendaConsultaOrm, StatusAgendaConsulta } from '../infraestrutura/agenda-consulta.orm';
 import {
   ASSUNTO_AVISO_CONSULTA,
+  contatoSegueFicha,
   linkTeleconsultaDoAviso,
   STATUS_CONSULTA_TERMINAIS as STATUS_TERMINAIS_DO_AVISO,
   TipoAvisoConsulta,
   versaoAvisoConsulta
 } from '../dominio/aviso-consulta';
+import { normalizarDestino } from '../../comunicacoes/dominio/preferencias-comunicacao';
 import { lerPayloadMensagem } from '../../comunicacoes/aplicacao/cripto-conteudo-mensagem';
 import { ultimaSaidaAvisoConsulta } from '../../comunicacoes/aplicacao/saida-aviso-consulta';
 import { chaveMensagemSubstituta, revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
@@ -181,6 +183,15 @@ interface ContextoConsultaCriada {
   seqEscritaGoogle?: string;
   /** CV-04 fatia 4a: pedido de avisar o paciente, gravado com a consulta e atendido depois do Google. */
   pedidoDeAvisos?: PedidoDeAvisos;
+}
+
+type ContatosPorCanal = Partial<Record<'email' | 'whatsapp', string>>;
+
+/** `novo`: a mensagem nasceu agora. `emEnvio`: o worker a reservou, e o desfecho ainda não é conhecido (R4-788-24). */
+interface AvisoDoCanal {
+  resultado: ResultadoNotificacaoAgenda;
+  novo: boolean;
+  emEnvio?: boolean;
 }
 
 interface JanelaConsulta {
@@ -1552,9 +1563,7 @@ export class ServicoAgenda {
               profissionalNome,
               emailContato,
               whatsappContato,
-              // R4-788-22: o contato veio da ficha (ou é igual ao dela), e os avisos desta consulta passam a segui-la.
-              ...(daFicha.email && this.normalizarEmail(emailContato) === daFicha.email ? { emailContatoConfirmado: daFicha.email } : {}),
-              ...(daFicha.whatsapp && this.normalizarWhatsapp(whatsappContato) === daFicha.whatsapp ? { whatsappContatoConfirmado: daFicha.whatsapp } : {}),
+              ...this.origemDosContatos(daFicha, { email: this.normalizarEmail(emailContato), whatsapp: this.normalizarWhatsapp(whatsappContato) }),
               textoMensagem
             }
           })
@@ -1935,7 +1944,7 @@ export class ServicoAgenda {
     evento: string,
     /** Aviso do resumo que não vale mais. */
     anterior?: MensagemNotificacaoOrm
-  ): Promise<{ resultado: ResultadoNotificacaoAgenda; novo: boolean }> {
+  ): Promise<AvisoDoCanal> {
     try {
       return await gerenciador.transaction(async (savepoint) => {
         const canais = await this.comunicacoes.listarCanais(tenantId, savepoint);
@@ -1964,8 +1973,8 @@ export class ServicoAgenda {
             if (!criada) return { resultado: { status: 'ignorado', motivo: 'ficha_indisponivel' }, novo: false };
             return { resultado: resultadoDaMensagem(criada), novo: true };
           }
-          const resultado = await this.resultadoSeAindaVale(savepoint, tenantId, existente, contexto.consulta, this.tipoAviso(evento), templates);
-          if (resultado) return { resultado, novo: false };
+          const vigente = await this.resultadoSeAindaVale(savepoint, tenantId, existente, contexto.consulta, this.tipoAviso(evento), templates);
+          if (vigente) return { ...vigente, novo: false };
           origem = await this.origemDoDestino(savepoint, tenantId, contexto.consulta, tipo, existente);
           if (origem === 'perdido') return contatoDeOutraFicha(existente.id);
           chaveIdempotencia = chaveMensagemSubstituta(existente.id);
@@ -1985,7 +1994,7 @@ export class ServicoAgenda {
    * foi cancelado e se o modelo dele não mudou nem perdeu a aprovação (R4-788-10; a revisão do modelo não inclui a
    * aprovação, e o worker recusa WhatsApp sem ela), e se a mensagem ainda é da ficha da consulta: a associação manual de um
    * contato pode tê-la passado para outra, e o worker a recusaria (R4-788-18). Consulta que já começou ou foi encerrada não recebe mais agendamento
-   * (R4-788-15).
+   * (R4-788-15). `emEnvio` (R4-788-24): o worker reservou o aviso e ainda não se sabe se ele saiu.
    */
   private async resultadoSeAindaVale(
     gerenciador: EntityManager,
@@ -1994,25 +2003,29 @@ export class ServicoAgenda {
     consulta: AgendaConsultaOrm,
     tipo: TipoAvisoConsulta,
     templates: TemplateMensagemOrm[]
-  ): Promise<ResultadoNotificacaoAgenda | undefined> {
+  ): Promise<{ resultado: ResultadoNotificacaoAgenda; emEnvio: boolean } | undefined> {
+    const doAviso = (aviso: Pick<MensagemNotificacaoOrm, 'id' | 'status'>) => ({ resultado: resultadoDaMensagem(aviso), emEnvio: aviso.status === 'processando' });
     const chaveVigente = this.criptografia.gerarChaveAvisoConsulta(tenantId, { consultaId: consulta.id, tipo, versao: versaoAvisoConsulta(consulta, tipo) });
     if (mensagem.chaveAvisoLogico !== chaveVigente) return undefined;
     if (mensagem.canalId && (mensagem.status === 'enviado' || mensagem.tentativaExternaEm)) {
       const ultima = await ultimaSaidaAvisoConsulta(gerenciador.getRepository(MensagemNotificacaoOrm), {
         tenantId, consultaId: consulta.id, canalId: mensagem.canalId, incluirTentativas: true
       });
-      return ultima?.chaveAvisoLogico === chaveVigente ? resultadoDaMensagem(ultima) : undefined;
+      return ultima?.chaveAvisoLogico === chaveVigente ? doAviso(ultima) : undefined;
     }
     if (mensagem.status === 'cancelado' || mensagem.pacienteId !== consulta.pacienteId) return undefined;
     if (tipo === 'agendamento' && (consulta.inicioEm <= new Date() || STATUS_CONSULTA_TERMINAIS.includes(consulta.status))) return undefined;
     const modelo = templates.find(({ id }) => id === mensagem.templateId);
     if (!modelo || (modelo.canal === 'whatsapp' && !modelo.aprovado)) return undefined;
-    const { revisaoTemplate, destinoDaFicha, destino } = lerPayloadMensagem(mensagem, this.criptografia);
+    const { revisaoTemplate, destino } = lerPayloadMensagem(mensagem, this.criptografia);
     if (revisaoTemplate !== revisaoTemplateMensagem(modelo)) return undefined;
-    // R4-788-22: a ficha trocou o contato, e o worker recusaria este aviso.
-    const contato = modelo.canal === 'email' ? this.emailContatoPayload(consulta) : this.whatsappContatoPayload(consulta);
-    if (destinoDaFicha === true && destino !== contato) return undefined;
-    return resultadoDaMensagem(mensagem);
+    // R4-788-22/25: o contato da consulta já é o de agora (`seguirContatosDaFicha`). Aviso gravado para outro, com ou sem a marca de
+    // origem, não serve mais: o worker o recusaria.
+    if (modelo.canal === 'email' || modelo.canal === 'whatsapp') {
+      const contato = modelo.canal === 'email' ? this.emailContatoPayload(consulta) : this.whatsappContatoPayload(consulta);
+      if (normalizarDestino(modelo.canal, destino) !== normalizarDestino(modelo.canal, contato)) return undefined;
+    }
+    return doAviso(mensagem);
   }
 
   /**
@@ -2032,13 +2045,28 @@ export class ServicoAgenda {
     anterior?: MensagemNotificacaoOrm | null
   ): Promise<OrigemDoDestino> {
     const deOutraFicha = Boolean(anterior?.pacienteId) && anterior!.pacienteId !== consulta.pacienteId;
-    const confirmado = consulta.payload?.[`${tipo}ContatoConfirmado`] !== undefined;
+    const confirmado = contatoSegueFicha(consulta, tipo);
     if (!deOutraFicha && !confirmado && (!anterior || lerPayloadMensagem(anterior, this.criptografia).destinoDaFicha !== true)) return 'livre';
     const naFicha = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo);
     const usado = tipo === 'email' ? this.normalizarEmail(this.emailContatoPayload(consulta)) : this.normalizarWhatsapp(this.whatsappContatoPayload(consulta));
     if (!naFicha || naFicha !== usado) return 'perdido';
     if (!confirmado) await this.confirmarContato(gerenciador, tenantId, consulta, tipo, naFicha);
     return 'da_ficha';
+  }
+
+  /**
+   * R4-788-22/23: a origem de cada contato, gravada com a consulta. O que veio da ficha, ou é igual ao dela agora, passa a segui-la.
+   * O que foi digitado à parte fica marcado, e uma coincidência posterior não muda isso. Consulta sem nenhuma das duas marcas é
+   * anterior a esta regra.
+   */
+  private origemDosContatos(daFicha: ContatosPorCanal, usados: ContatosPorCanal): Record<string, string | true> {
+    const origem: Record<string, string | true> = {};
+    for (const tipo of ['email', 'whatsapp'] as const) {
+      const [naFicha, usado] = [daFicha[tipo], usados[tipo]];
+      if (naFicha && usado === naFicha) origem[`${tipo}ContatoConfirmado`] = naFicha;
+      else if (usado) origem[`${tipo}ContatoDigitado`] = true;
+    }
+    return origem;
   }
 
   /**
@@ -2058,8 +2086,9 @@ export class ServicoAgenda {
 
   /**
    * R4-788-22: a consulta que usa o contato da ficha acompanha a troca dele antes de cada aviso novo, como os lembretes já fazem.
-   * O contato digitado à parte fica como está; o que é igual ao da ficha passa a ser dela. Sem contato na ficha (ou canal
-   * recusado pelo paciente), nada muda aqui e `origemDoDestino` não deixa o aviso sair. Roda com a ficha e a consulta travadas.
+   * O contato digitado à parte fica como está, mesmo que a ficha venha a ter um igual (R4-788-23). Só na consulta anterior a essa
+   * marca a igualdade com a ficha decide a origem. Sem contato na ficha (ou canal recusado pelo paciente), nada muda aqui e
+   * `origemDoDestino` não deixa o aviso sair. Roda com a ficha e a consulta travadas.
    */
   private async seguirContatosDaFicha(gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm): Promise<void> {
     for (const tipo of ['email', 'whatsapp'] as const) {
@@ -2067,7 +2096,10 @@ export class ServicoAgenda {
       const usado = tipo === 'email' ? this.normalizarEmail(this.emailContatoPayload(consulta)) : this.normalizarWhatsapp(this.whatsappContatoPayload(consulta));
       if (!usado) continue;
       const naFicha = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo);
-      if (naFicha && (confirmado === undefined ? naFicha === usado : naFicha !== confirmado)) await this.confirmarContato(gerenciador, tenantId, consulta, tipo, naFicha);
+      const daFicha = confirmado === undefined
+        ? naFicha === usado && consulta.payload?.[`${tipo}ContatoDigitado`] !== true
+        : naFicha !== confirmado;
+      if (naFicha && daFicha) await this.confirmarContato(gerenciador, tenantId, consulta, tipo, naFicha);
     }
   }
 
@@ -2099,7 +2131,8 @@ export class ServicoAgenda {
    * CV-04 fatia 4a (R4-788-01/04/05): atende o pedido de avisos de uma consulta criada. Numa transação só, com a ficha, a
    * consulta e o pedido travados: relê a consulta, grava as mensagens com o conteúdo de agora e encerra o pedido. Quem
    * remarca, cancela ou elimina vem inteiro antes ou inteiro depois. O canal que falhar continua no pedido, sozinho; os
-   * outros não são refeitos. Se outra tentativa assumiu o pedido, não faz nada. R4-788-08: depois do commit, só vai para a
+   * outros não são refeitos. R4-788-24: o canal com um aviso nas mãos do worker também continua, até se saber se ele saiu; o que não
+   * saiu pode precisar de outro, e a espera não gasta tentativa. Se outra tentativa assumiu o pedido, não faz nada. R4-788-08: depois do commit, só vai para a
    * fila o aviso que nasceu aqui; o que já existia tem a própria outbox (e, se a fila o perdeu, a recuperação de
    * `ProcessadorOutboxComunicacoes`), e o que falhou espera um novo pedido da clínica.
    */
@@ -2115,24 +2148,26 @@ export class ServicoAgenda {
       const canais = await travarPedidoDeAvisos(gerenciador, tenantId, pedido);
       if (!canais) return undefined;
       const faltam: CanalDoPedido[] = [];
+      const emEspera: CanalDoPedido[] = [];
       const novos: CanalDoPedido[] = [];
       if (consulta) {
         await this.seguirContatosDaFicha(gerenciador, tenantId, consulta);
         const resumo: NotificacoesConsultaAgenda = { ...((consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda) };
         for (const canal of canais) {
-          const { resultado, novo } = await this.emitirAvisoDoCanal(gerenciador, tenantId, consulta, canal, resumo[canal]);
+          const { resultado, novo, emEnvio } = await this.emitirAvisoDoCanal(gerenciador, tenantId, consulta, canal, resumo[canal]);
           if (resultado.status === 'falhou' && !resultado.mensagemId) {
             // O reenvio pela tela continua do último aviso conhecido; a falha não apaga essa referência.
             const mensagemId = idMensagemResultado(resumo[canal]);
             resumo[canal] = mensagemId ? { ...resultado, mensagemId } : resultado;
             faltam.push(canal);
           } else resumo[canal] = resultado;
+          if (emEnvio) emEspera.push(canal);
           if (novo) novos.push(canal);
         }
         consulta.notificacoes = { ...resumo };
         await gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
       }
-      await devolverOuEncerrarPedido(gerenciador, tenantId, pedido, faltam);
+      await devolverOuEncerrarPedido(gerenciador, tenantId, pedido, faltam, emEspera);
       return consulta && { consulta, novos };
     });
     if (emitida) await this.publicarAvisosGravados(tenantId, emitida.consulta, emitida.novos);
@@ -2144,15 +2179,15 @@ export class ServicoAgenda {
     consulta: AgendaConsultaOrm,
     canal: CanalDoPedido,
     atual: ResultadoNotificacaoAgenda | undefined
-  ): Promise<{ resultado: ResultadoNotificacaoAgenda; novo: boolean }> {
+  ): Promise<AvisoDoCanal> {
     // Com o pedido aberto, a clínica pode ter reenviado pela tela. O aviso que ainda vale fica, com a situação dele agora.
     const mensagemId = idMensagemResultado(atual);
     const mensagem = mensagemId &&
       await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({ where: { id: mensagemId, tenantId } });
     if (mensagem) {
       const templates = await this.comunicacoes.listarTemplates(tenantId, gerenciador);
-      const resultado = await this.resultadoSeAindaVale(gerenciador, tenantId, mensagem, consulta, 'agendamento', templates);
-      if (resultado) return { resultado, novo: false };
+      const vigente = await this.resultadoSeAindaVale(gerenciador, tenantId, mensagem, consulta, 'agendamento', templates);
+      if (vigente) return { ...vigente, novo: false };
     }
     if (STATUS_CONSULTA_TERMINAIS.includes(consulta.status)) return { resultado: { status: 'ignorado', motivo: 'consulta_encerrada' }, novo: false };
     return this.gravarAvisoNaTransacao(gerenciador, tenantId, canal, this.contextoDeConsultaExistente(consulta, false), EVENTO_CONSULTA_AGENDADA, mensagem || undefined);
@@ -2348,7 +2383,9 @@ export class ServicoAgenda {
       const { decisao, mensagemId, situacao } = await this.comunicacoes.conferirMensagemParaRepublicar(tenantId, elo, esperado, template?.id, {
         preservarFalha: intencao !== 'reprocessamento',
         pacienteId: contexto.consulta.pacienteId,
-        destino: tipo === 'email' ? contexto.emailContato : contexto.whatsappContato
+        contato: {
+          tipo, destino: tipo === 'email' ? contexto.emailContato : contexto.whatsappContato
+        }
       });
       // R4-691-36: no caminho automático, o elo em falha com conteúdo divergente não é substituído; o canal
       // fica em falha, reprocessável pela ação explícita.

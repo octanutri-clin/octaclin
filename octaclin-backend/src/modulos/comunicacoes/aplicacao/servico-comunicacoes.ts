@@ -27,6 +27,7 @@ import {
   canalAutorizado,
   dentroHorarioPermitido,
   interpretarPreferenciasComunicacao,
+  normalizarDestino,
   preferenciasComunicacaoPadrao
 } from '../dominio/preferencias-comunicacao';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
@@ -1170,15 +1171,19 @@ export class ServicoComunicacoes {
     templateId?: string,
     /**
      * `pacienteId`: a ficha da consulta. Mensagem não enviada que passou para outra ficha é substituída (R4-788-18).
-     * `destino`: o contato de agora. Mensagem não enviada com o contato anterior da ficha também é (R4-788-21).
+     * `contato`: o de agora na consulta. Mensagem não enviada para outro contato também é (R4-788-21), mesmo gravada antes de a
+     * consulta saber que o contato é da ficha (R4-788-25).
      */
-    opcoes: { preservarFalha?: boolean; pacienteId?: string; destino?: string } = {}
+    opcoes: { preservarFalha?: boolean; pacienteId?: string; contato?: { tipo: 'email' | 'whatsapp'; destino?: string } } = {}
   ): Promise<DecisaoConferenciaMensagem> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       if (!(await this.esperadoAindaVigente(gerenciador, tenantId, esperado, templateId))) {
         return { decisao: 'obsoleto', mensagemId };
       }
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
+      const { contato } = opcoes;
+      const destinoConfere = (payload: Record<string, unknown>) => !contato ||
+        normalizarDestino(contato.tipo, payload.destino) === normalizarDestino(contato.tipo, contato.destino);
       let atualId = mensagemId;
       // R4-691-39: no caminho automático, um elo já entregue do mesmo aviso lógico (antecessor de onde a
       // conferência começou ou elo visto ao seguir a cadeia) encerra a decisão como `enviada`: um sucessor
@@ -1230,7 +1235,7 @@ export class ServicoComunicacoes {
         const payload = lerPayloadMensagem(mensagem, this.criptografia);
         const confere = !payload.conteudoIlegivel &&
           (mensagem.status === 'enviado' ||
-            ((!opcoes.pacienteId || mensagem.pacienteId === opcoes.pacienteId) && (payload.destinoDaFicha !== true || payload.destino === opcoes.destino))) &&
+            ((!opcoes.pacienteId || mensagem.pacienteId === opcoes.pacienteId) && destinoConfere(payload))) &&
           Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
         let status = mensagem.status;
         let tentouSair = Boolean(mensagem.tentativaExternaEm);
