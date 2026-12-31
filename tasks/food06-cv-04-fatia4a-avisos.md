@@ -185,6 +185,9 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
 - As duas marcas não ficam juntas: confirmar o contato da ficha apaga a de digitado, na mesma gravação (R4-788-30).
 - O aviso que nasceu antes de a consulta conhecer a origem não tem `destinoDaFicha`. O worker, o pedido aberto e o reenvio usam então a
   origem da consulta (R4-788-25): com o contato removido, não sai; com o contato trocado, um reenvio só já cria o substituto.
+- O contrário também acontece: só o aviso tem a origem, e a consulta não tem marca nenhuma (R4-788-39). Antes de cada aviso novo, no
+  pedido aberto, no reenvio e no cancelamento, a origem passa do aviso para a consulta, nos dois canais, e ela acompanha a ficha. Só vale o
+  aviso da mesma consulta, da mesma ficha, do mesmo canal e gravado para o contato que a consulta guarda. Com a ficha sem contato, nada sai.
 
 ### O paciente recusa o canal (R4-788-28)
 
@@ -201,7 +204,8 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
   com pedido de correção. Consulta antiga que guarda um valor assim não passa a usar o número da ficha, nem no reenvio: o canal fica em
   falha, a agenda explica, e o provedor não é chamado, mesmo com o aviso já na fila.
 - Se o contato da ficha muda ou o paciente volta a aceitar o canal durante o próprio reenvio, a consulta e a ficha são relidas sob trava, e
-  o canal é refeito uma vez com o contato novo (R4-788-38). Vale também para o aviso do cancelamento.
+  o canal é refeito uma vez com o contato novo (R4-788-38). Vale também para o aviso do cancelamento. Se o aceite chega depois de o
+  reenvio já ter lido a recusa, o canal é refeito mesmo com o contato igual (R4-788-40). Continua sendo o mesmo aviso, e sai uma vez.
 - Aviso que uma versão anterior deixou na fila, sem origem nele nem na consulta (R4-788-32): se o destino é o contato que a ficha tem, a
   recusa o alcança. Se é outro, sai como antes, porque pode ter sido digitado à parte.
 - O contato digitado à parte continua valendo como a clínica informou, mesmo com o canal da ficha recusado, como antes desta fatia.

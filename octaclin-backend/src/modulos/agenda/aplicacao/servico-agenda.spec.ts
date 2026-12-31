@@ -6,6 +6,7 @@ import { UsuarioAutenticado } from '../../auth/dominio/usuario-autenticado';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { ProfissionalOrm } from '../../profissionais/infraestrutura/profissional.orm';
 import { TemplateMensagemOrm } from '../../comunicacoes/infraestrutura/template-mensagem.orm';
+import { CanalNotificacaoOrm } from '../../comunicacoes/infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../../comunicacoes/infraestrutura/mensagem-notificacao.orm';
 import { WebhookAssinaturaOrm } from '../../integracoes/infraestrutura/webhook-assinatura.orm';
 import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-externo.orm';
@@ -263,6 +264,8 @@ function criarServico(dados: Record<string, unknown> = {}) {
       if (entidade === WebhookAssinaturaOrm) return { find: jest.fn(async () => []) };
       if (entidade === TemplateMensagemOrm) return repositorios.template;
       if (entidade === MensagemNotificacaoOrm) return repositorios.mensagem;
+      // R4-788-39: sem canal aqui, nenhum aviso empresta a origem do contato; a regra é coberta no PostgreSQL.
+      if (entidade === CanalNotificacaoOrm) return { find: async () => [] };
       throw new Error(`Repositorio nao mapeado: ${entidade.name}`);
     })
   };
