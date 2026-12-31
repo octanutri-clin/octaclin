@@ -18,11 +18,13 @@ overrides:
   # (corrige em 4.6.6).
   # GHSA-3924-r96c-gp9w (2026-12-10, Dependabot #191 backend e #192 web): minimatch
   # 11.0.6 a 11.0.9 (chave __proto__ no cache compartilhado), corrigido em 11.0.10.
-  minimatch@>=9.0.0 <11.0.10: 11.0.10
+  # GHSA-p9q2-3w37-w9wr, GHSA-49wm-jrhm-7jr8 e GHSA-2mvf-44v5-7m6v (2026-12-30): corrigido em 11.0.25.
+  minimatch@>=9.0.0 <11.0.25: 11.0.25
   zod@>=4.0.0 <4.6.6: 4.6.7
   fast-uri@3: 3.1.7
-  js-yaml@3: 3.15.2
-  js-yaml@4: 4.3.2
+  # GHSA-2xrw-5p2q-h55j (high, 2026-12-30): corrigido em 3.15.3 e 4.3.3.
+  js-yaml@3: 3.15.3
+  js-yaml@4: 4.3.3
   nanoid@<3.3.18: 3.3.18
   postcss@<=8.5.17: 8.5.23
   # Seguranca: Tailwind 3 e postcss-nested 6 traziam parser 6 vulneravel.

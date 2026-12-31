@@ -17,16 +17,20 @@ overrides:
   # (corrige em 7.1.0); glob GHSA-qxr8-q827-836c e GHSA-3g3m-2fjr-6pw4 (corrigem em
   # 14.0.6); minimatch GHSA-g3hv-75wg-m249 (corrige em 11.0.1, SQ-2026-255).
   cross-spawn@<7.1.0: 7.1.2
-  glob@>=10.0.0 <14.0.6: 14.0.6
+  # GHSA-ph72-6qx5-m2gq (moderate, 2026-12-30): glob vulneravel ate 15.0.4, corrigido so na major 15.
+  # A 15 remove globStream(); jest e test-exclude so usam glob() e glob.sync().
+  glob@>=10.0.0 <15.0.5: 15.0.5
   # GHSA-3924-r96c-gp9w (2026-12-10, Dependabot #191 backend e #192 web): minimatch
   # 11.0.6 a 11.0.9 (chave __proto__ no cache compartilhado), corrigido em 11.0.10.
-  minimatch@>=9.0.0 <11.0.10: 11.0.10
+  # GHSA-p9q2-3w37-w9wr, GHSA-49wm-jrhm-7jr8 e GHSA-2mvf-44v5-7m6v (2026-12-30): corrigido em 11.0.25.
+  minimatch@>=9.0.0 <11.0.25: 11.0.25
   # GHSA-6jpm-p5cq-9q44 (2026-12-01): terser corrigido em 5.51.3 (cadeia @nestjs/cli > webpack).
   terser@>=5.0.0 <5.51.3: 5.51.3
   body-parser@2: 2.4.0
   fast-uri@3: 3.1.9
-  js-yaml@3: 3.15.2
-  js-yaml@4: 4.3.2
+  # GHSA-2xrw-5p2q-h55j (high, 2026-12-30): corrigido em 3.15.3 e 4.3.3.
+  js-yaml@3: 3.15.3
+  js-yaml@4: 4.3.3
   multer@2: 2.5.0
   # Licença (2026-12-24): png-js 2.0.0 traz o texto MIT, mas não o declara no manifesto; a 3.2.0 declara e é a que o
   # pdfkit 0.21 usa. Só decodifica PNG, e a exportação da ficha não coloca imagem no PDF.
