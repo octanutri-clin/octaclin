@@ -61,7 +61,7 @@ backend não depende dela. Por isso a ordem é: migration primeiro, deploy depoi
    efetivamente usadas, com a autorização operacional correspondente. Não copiar
    credenciais para terminal compartilhado, Git ou PR.
 3. Conferir quais migrations o banco já tem:
-   `pnpm --dir octaclin-backend run typeorm -- migration:show`.
+   `pnpm --dir octaclin-backend run typeorm migration:show`.
    As pendentes devem ser só a 1081 e a 1082. **Se aparecer qualquer outra
    pendente (por exemplo 1077 a 1080), parar** e tratar cada uma pelo seu
    procedimento.

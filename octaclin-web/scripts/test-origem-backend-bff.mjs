@@ -109,6 +109,17 @@ assert.deepEqual(
   `OCTACLIN_BACKEND_URL deve ser lida em ${FONTE_UNICA} e em nenhum outro lugar; duas leituras divergem`
 );
 
+// O destino e a chave de manutencao se decidem num lugar so; um `fetch` solto pularia os dois.
+const SAIDA_UNICA = 'lib/server/chamada-backend-bff.ts';
+assert.deepEqual(
+  listarArquivos(join(raiz, 'lib/server'))
+    .concat(rotas)
+    .filter((caminho) => /(?<![\w.])fetch\(/.test(readFileSync(caminho, 'utf8')))
+    .map((caminho) => relative(raiz, caminho).split('\\').join('/')),
+  [SAIDA_UNICA],
+  `chamada ao backend fora de ${SAIDA_UNICA}`
+);
+
 // --- Metade 2: comportamento do modulo real ---------------------------------
 
 const pasta = mkdtempSync(join(tmpdir(), 'octaclin-origem-backend-bff-'));

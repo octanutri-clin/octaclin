@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { criarHeadersProxyPublico } from '@/lib/server/agendamento-publico-bff';
 import { obterApiUrlBff } from '@/lib/server/configuracao-acesso-bff';
+import { chamarBackendBff } from '@/lib/server/chamada-backend-bff';
 
 export async function PATCH(request: Request, props: { params: Promise<{ token: string }> }) {
   const params = await props.params;
-  const resposta = await fetch(`${obterApiUrlBff()}/formularios/${encodeURIComponent(params.token)}/rascunho`, {
+  const resposta = await chamarBackendBff(`${obterApiUrlBff()}/formularios/${encodeURIComponent(params.token)}/rascunho`, {
     method: 'PATCH',
     headers: await criarHeadersProxyPublico(request),
     body: await request.text(),

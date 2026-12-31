@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { chamarBackendBff } from '../lib/server/chamada-backend-bff';
 import * as nextHeaders from 'next/headers';
 import { NextRequest } from 'next/server';
 import { criarRequestIdBff, NOME_CABECALHO_CORRELACAO, normalizarRequestIdBff } from '../lib/server/correlacao-bff';
@@ -50,6 +53,7 @@ function cookiesSessao() {
 interface ChamadaBackend {
   url: string;
   headers: HeadersInit | undefined;
+  redirect?: RequestRedirect;
 }
 
 /**
@@ -67,7 +71,7 @@ function espionarFetch() {
   const chamadas: ChamadaBackend[] = [];
   const original = global.fetch;
   global.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
-    chamadas.push({ url: String(entrada), headers: init?.headers });
+    chamadas.push({ url: String(entrada), headers: init?.headers, redirect: init?.redirect });
     // Corpo com forma de par de tokens: varias rotas publicas seguem processando
     // a resposta do backend, e um corpo vazio faria a rota morrer antes do ponto
     // que o teste observa.
@@ -364,6 +368,22 @@ for (const rota of ROTAS_PUBLICAS) {
     }
   });
 
+  test(`${rota.nome}: em manutencao leva a chave ao backend; fora dela, nao`, async () => {
+    const chave = 'chave-sintetica-de-manutencao-com-mais-de-32';
+    const ler = (chamada: ChamadaBackend) => new Headers(chamada.headers).get('x-octaclin-manutencao');
+    // O que o cliente manda nao vale nada.
+    const fora = await saidasDaRota(rota, { 'x-octaclin-manutencao': chave });
+    process.env.OCTACLIN_MANUTENCAO_CHAVE = chave;
+    try {
+      const dentro = await saidasDaRota(rota, {});
+      assert.ok(fora.length > 0 && dentro.length > 0, `${rota.nome} nao chamou o backend`);
+      for (const chamada of fora) assert.deepEqual([ler(chamada), chamada.redirect], [null, undefined]);
+      for (const chamada of dentro) assert.deepEqual([ler(chamada), chamada.redirect], [chave, 'error']);
+    } finally {
+      delete process.env.OCTACLIN_MANUTENCAO_CHAVE;
+    }
+  });
+
   test(`${rota.nome}: requisicao sem id nenhum ainda recebe um`, async () => {
     const chamadas = await saidasDaRota(rota, {});
 
@@ -371,6 +391,53 @@ for (const rota of ROTAS_PUBLICAS) {
     for (const chamada of chamadas) assert.match(lerCorrelacao(chamada), PADRAO_UUID);
   });
 }
+
+test('sessao: consulta, renovacao e saida levam a chave de manutencao', async () => {
+  const chave = 'chave-sintetica-de-manutencao-com-mais-de-32';
+  const antes = process.env.OCTACLIN_BACKEND_URL;
+  process.env.OCTACLIN_MANUTENCAO_CHAVE = chave;
+  process.env.OCTACLIN_BACKEND_URL = 'http://backend.octaclin.local';
+  const { chamadas, restaurar } = espionarFetch();
+  try {
+    prepararRequisicao({});
+    await requisitarBackendAutenticado('/pacientes');
+    await revogarSessaoAtual();
+    __setCookies({ ...cookiesSessao(), octaclin_access_expira_em: '2020-01-01T00:00:00.000Z' });
+    await requisitarBackendAutenticado('/pacientes');
+    for (const caminho of ['/pacientes', '/auth/sair', '/auth/renovar']) {
+      assert.ok(chamadas.some((c) => c.url.endsWith(caminho)), `nao chamou ${caminho}`);
+    }
+    for (const chamada of chamadas) {
+      assert.deepEqual([new Headers(chamada.headers).get('x-octaclin-manutencao'), chamada.redirect], [chave, 'error']);
+    }
+  } finally {
+    restaurar();
+    delete process.env.OCTACLIN_MANUTENCAO_CHAVE;
+    if (antes === undefined) delete process.env.OCTACLIN_BACKEND_URL; else process.env.OCTACLIN_BACKEND_URL = antes;
+  }
+});
+
+test('a chave de manutencao so vai para a origem do backend e nao segue redirecionamento', async () => {
+  const recebidas: (string | undefined)[] = [];
+  const outra = createServer((req, res) => { recebidas.push(String(req.headers['x-octaclin-manutencao'])); res.end('{}'); });
+  const backend = createServer((req, res) => { res.writeHead(307, { location: `${endereco(outra)}/x` }).end(); });
+  const endereco = (s: Server) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+  for (const s of [outra, backend]) await new Promise<void>((pronto) => { s.listen(0, '127.0.0.1', pronto); });
+  const antes = process.env.OCTACLIN_BACKEND_URL;
+  try {
+    process.env.OCTACLIN_BACKEND_URL = endereco(backend);
+    process.env.OCTACLIN_MANUTENCAO_CHAVE = 'chave-sintetica-de-manutencao-com-mais-de-32';
+    await assert.rejects(chamarBackendBff(`${endereco(backend)}/auth/login`, { method: 'POST', body: '{}' }));
+    assert.deepEqual(recebidas, []);
+    // Mesmo endereco, outra porta: outra origem. A chamada sai, sem a chave.
+    await chamarBackendBff(`${endereco(outra)}/auth/login`, { method: 'POST', body: '{}' });
+    assert.deepEqual(recebidas, ['undefined']);
+  } finally {
+    delete process.env.OCTACLIN_MANUTENCAO_CHAVE;
+    if (antes === undefined) delete process.env.OCTACLIN_BACKEND_URL; else process.env.OCTACLIN_BACKEND_URL = antes;
+    for (const s of [outra, backend]) { s.closeAllConnections(); await new Promise((fim) => s.close(fim)); }
+  }
+});
 
 test('o proxy publico compartilhado correlaciona e nao deixa o cliente escolher o id', async () => {
   __setCabecalhos({ [NOME_CABECALHO_CORRELACAO]: REQUEST_ID_HOSTIL });

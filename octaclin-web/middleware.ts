@@ -6,6 +6,7 @@ import {
 } from './lib/server/autorizacao-rotas';
 import { origemMutacaoPermitida } from './lib/server/seguranca-bff';
 import { criarRequestIdBff, NOME_CABECALHO_CORRELACAO } from './lib/server/correlacao-bff';
+import { chaveConfere, chaveManutencao, COOKIE_MANUTENCAO, PAGINA_MANUTENCAO, senhaBasic } from './lib/server/manutencao';
 import { criarNonceCsp, criarPoliticaConteudo } from './lib/server/csp';
 
 const COOKIE_ACCESS_TOKEN = 'octaclin_access_token';
@@ -77,6 +78,30 @@ function protegerResposta(resposta: NextResponse, politicaConteudo: string, requ
   return resposta;
 }
 
+/** `undefined` quando a requisicao segue: sem manutencao, sonda de saude ou quem ja apresentou a chave. */
+function responderManutencao(request: NextRequest): NextResponse | undefined {
+  const chave = chaveManutencao();
+  if (!chave || request.nextUrl.pathname === '/health') return undefined;
+
+  if (request.nextUrl.pathname === '/manutencao') {
+    if (!chaveConfere(senhaBasic(request.headers.get('authorization')), chave)) {
+      return new NextResponse('Informe a chave de manutenção no campo de senha.', {
+        status: 401,
+        headers: { 'WWW-Authenticate': 'Basic realm="manutencao", charset="UTF-8"', 'Content-Type': 'text/plain; charset=utf-8' }
+      });
+    }
+    const entrada = NextResponse.redirect(new URL('/login', request.url), 303);
+    entrada.cookies.set(COOKIE_MANUTENCAO, chave, { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: 4 * 60 * 60 });
+    return entrada;
+  }
+
+  if (chaveConfere(request.cookies.get(COOKIE_MANUTENCAO)?.value, chave)) return undefined;
+  const cabecalhos = { 'Retry-After': '1800' };
+  return request.nextUrl.pathname.startsWith('/api/')
+    ? NextResponse.json({ mensagem: 'O OctaClin está em manutenção. Tente de novo mais tarde.' }, { status: 503, headers: cabecalhos })
+    : new NextResponse(PAGINA_MANUTENCAO, { status: 503, headers: { ...cabecalhos, 'Content-Type': 'text/html; charset=utf-8' } });
+}
+
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const autenticado = possuiSessao(request);
@@ -101,6 +126,9 @@ export function middleware(request: NextRequest) {
   requestHeaders.set('x-nonce', nonce);
   requestHeaders.set(NOME_CABECALHO_CORRELACAO, requestId);
   requestHeaders.set('Content-Security-Policy', politicaConteudo);
+
+  const manutencao = responderManutencao(request);
+  if (manutencao) return protegerResposta(manutencao, politicaConteudo, requestId);
 
   if ((pathname === '/api' || pathname.startsWith('/api/')) && !origemMutacaoPermitida(request)) {
     return protegerResposta(

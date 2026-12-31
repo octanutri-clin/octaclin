@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { criarHeadersProxyPublico } from '@/lib/server/agendamento-publico-bff';
 import { obterApiUrlBff } from '@/lib/server/configuracao-acesso-bff';
+import { chamarBackendBff } from '@/lib/server/chamada-backend-bff';
 
 function chaveDia(data: Date, timeZone: string) {
   const partes = new Intl.DateTimeFormat('en-CA', {
@@ -60,7 +61,7 @@ function agruparHorarios(horariosLivres: string[], timeZone: string) {
 
 export async function GET(_: Request, props: { params: Promise<{ token: string }> }) {
   const params = await props.params;
-  const resposta = await fetch(`${obterApiUrlBff()}/agendamentos-publicos/${encodeURIComponent(params.token)}`, {
+  const resposta = await chamarBackendBff(`${obterApiUrlBff()}/agendamentos-publicos/${encodeURIComponent(params.token)}`, {
     headers: await criarHeadersProxyPublico(),
     cache: 'no-store'
   });
