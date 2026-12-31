@@ -10,14 +10,18 @@ test('lockfile Expo resolve releases upstream corrigidos para node-forge, glob, 
   const lock = readFileSync(new URL('../pnpm-lock.yaml', import.meta.url), 'utf8');
   // GHSA-4f24-j528-49r3 e GHSA-8vcw-c7rf-mfwq: node-forge vulneravel antes de 1.5.0.
   assert.ok(/^  node-forge@1\.(?:[5-9]|[1-9][0-9]+)\.\d+:/m.test(lock), 'node-forge upstream corrigido (>=1.5.0) deve estar no lockfile');
-  // GHSA-qxr8-q827-836c: glob vulneravel de 13.0.5 a 14.0.5, corrigido em 14.0.6.
-  assert.ok(/^  glob@14\.0\.(?:[6-9]|[1-9][0-9]+):/m.test(lock), 'glob upstream corrigido (>=14.0.6) deve estar no lockfile');
+  // GHSA-ph72-6qx5-m2gq: glob vulneravel de 10.4.0 a 15.0.4, corrigido em 15.0.5.
+  assert.ok(/^  glob@15\.0\.(?:[5-9]|[1-9][0-9]+):/m.test(lock), 'glob upstream corrigido (>=15.0.5) deve estar no lockfile');
+  assert.ok(!/^  glob@1[0-4]\./m.test(lock), 'nenhum glob vulneravel deve sobrar no lockfile');
+  // GHSA-2xrw-5p2q-h55j: js-yaml 4 vulneravel ate 4.3.2, corrigido em 4.3.3.
+  assert.ok(/^  js-yaml@4\.(?:3\.(?:[3-9]|[1-9][0-9]+)|[4-9]\.\d+):/m.test(lock), 'js-yaml corrigido (>=4.3.3) deve estar no lockfile');
   // GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 e GHSA-hqmv-qgp3-jx75: minimatch 11 corrigido em 11.0.8;
   // GHSA-3924-r96c-gp9w: vulneravel de 11.0.6 a 11.0.9, corrigido em 11.0.10.
   // GHSA-p9q2-3w37-w9wr: vulneravel ate 11.0.24, corrigido em 11.0.25.
   assert.ok(/^  minimatch@11\.0\.(?:2[5-9]|[3-9][0-9]):/m.test(lock), 'minimatch upstream corrigido (>=11.0.25) deve estar no lockfile');
-  // GHSA-37g9-w4hg-h9qr: ws corrigido em 8.23.0 (linha 8) e 7.5.14 (linha 7).
-  assert.ok(/^  ws@8\.(?:2[3-9]|[3-9][0-9])\.\d+:/m.test(lock), 'ws 8 corrigido (>=8.23.0) deve estar no lockfile');
+  // GHSA-rx28-c24h-x234 e GHSA-w7p6-25gg-jppr: ws corrigido em 8.23.2 (linha 8) e 7.5.15 (linha 7).
+  assert.ok(/^  ws@8\.(?:23\.(?:[2-9]|[1-9][0-9]+)|2[4-9]\.\d+|[3-9][0-9]\.\d+):/m.test(lock), 'ws 8 corrigido (>=8.23.2) deve estar no lockfile');
+  assert.ok(/^  ws@7\.5\.(?:1[5-9]|[2-9][0-9]):/m.test(lock), 'ws 7 corrigido (>=7.5.15) deve estar no lockfile');
   // GHSA-6jpm-p5cq-9q44: terser corrigido em 5.51.3.
   assert.ok(/^  terser@5\.(?:51\.(?:[3-9]|[1-9][0-9]+)|5[2-9]\.\d+|[6-9][0-9]\.\d+):/m.test(lock), 'terser corrigido (>=5.51.3) deve estar no lockfile');
   // GHSA-ghv9-86vm-4v8m: cross-spawn vulneravel de 7.0.0 a 7.0.x, corrigido em 7.1.0.
