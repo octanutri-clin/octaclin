@@ -11,8 +11,8 @@ overrides:
   brace-expansion@2: 2.1.7
   brace-expansion@5: 5.0.12
   cross-spawn@<7.1.0: 7.1.2
-  glob@>=10.0.0 <15.0.5: 15.0.5
-  minimatch@>=9.0.0 <11.0.25: 11.0.25
+  glob@>=9.2.0 <15.0.14: 15.0.14
+  minimatch@>=9.0.0 <11.0.26: 11.0.26
   terser@>=5.0.0 <5.51.3: 5.51.3
   body-parser@2: 2.4.0
   fast-uri@3: 3.1.9
@@ -2181,8 +2181,8 @@ packages:
   glob-to-regexp@0.4.1:
     resolution: {integrity: sha512-lkX1HJXwyMcprw/5YUZc2s7DrpAiHB21/V+E1rHUrVNokkvB6bqMzT0VfV6/86ZNabt1k14YOIaT7nDvOX3Iiw==}
 
-  glob@15.0.5:
-    resolution: {integrity: sha512-mjC33OaVpvGP6fgQfG4IC/NdDnC50EgW0mTvOqMdW43l8UW7tU5iSUEhR8YgZ3z8lEiCCJKVocWcTmQgpnLIzw==}
+  glob@15.0.14:
+    resolution: {integrity: sha512-JkjkvDiWnQ5FkEJrS8ttopgKak3MZMshiBVQBEEiisSdiw1bcE8rGmAz/WkfLXNU9XljJwpWyqvZQIlyg5YTgw==}
     engines: {node: 20 || >=22}
 
   gopd@1.2.0:
@@ -2642,8 +2642,8 @@ packages:
   minimalistic-assert@1.0.1:
     resolution: {integrity: sha512-UtJcAD4yEaGtjPezWuO9wC4nwUnVH/8/Im3yEHQP4b67cXlD/Qr9hdITCU1xDbSEXg2XKNaP8jsReV7vQd00/A==}
 
-  minimatch@11.0.25:
-    resolution: {integrity: sha512-Oru0C4Ixg+f5WOkcNlaA3a3ZSsLFuCcAlQ0WLA38XtPK55REJF5HwH2nU/c2uCwdDf4vpzrXsYQ/Bx4oigVlVA==}
+  minimatch@11.0.26:
+    resolution: {integrity: sha512-WI2868MTC3bkfoY/6xWsokxhcQe6vELiVHGqdC2u2d1trdIbSk3+fX9gVBkY84RXBP1zVntpcqySanCH9LzhJA==}
     engines: {node: 20 || >=22}
 
   minimatch@3.1.5:
@@ -4290,7 +4290,7 @@ snapshots:
       chalk: 4.1.2
       collect-v8-coverage: 1.0.3
       exit-x: 0.2.2
-      glob: 15.0.5
+      glob: 15.0.14
       graceful-fs: 4.2.11
       istanbul-lib-coverage: 3.2.2
       istanbul-lib-instrument: 6.0.3(supports-color@8.1.1)
@@ -4474,7 +4474,7 @@ snapshots:
       cli-table3: 0.6.5
       commander: 15.1.0
       jsonc-parser: 3.3.1
-      minimatch: 11.0.25
+      minimatch: 11.0.26
       node-emoji: 2.2.0
       ora: 9.4.1
       tsconfig-paths: 4.2.0
@@ -5857,9 +5857,9 @@ snapshots:
   glob-to-regexp@0.4.1:
     optional: true
 
-  glob@15.0.5:
+  glob@15.0.14:
     dependencies:
-      minimatch: 11.0.25
+      minimatch: 11.0.26
       path-scurry: 4.1.8
 
   gopd@1.2.0: {}
@@ -6054,7 +6054,7 @@ snapshots:
       chalk: 4.1.2
       ci-info: 4.4.0
       deepmerge: 4.3.1
-      glob: 15.0.5
+      glob: 15.0.14
       graceful-fs: 4.2.11
       jest-circus: 30.5.2(supports-color@8.1.1)
       jest-docblock: 30.5.0
@@ -6246,7 +6246,7 @@ snapshots:
       cjs-module-lexer: 2.2.1
       collect-v8-coverage: 1.0.3
       es-module-lexer: 2.3.1
-      glob: 15.0.5
+      glob: 15.0.14
       graceful-fs: 4.2.11
       jest-haste-map: 30.5.1
       jest-message-util: 30.5.1
@@ -6504,7 +6504,7 @@ snapshots:
 
   minimalistic-assert@1.0.1: {}
 
-  minimatch@11.0.25:
+  minimatch@11.0.26:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.14
       brace-expansion: 5.0.12
@@ -7140,8 +7140,8 @@ snapshots:
   test-exclude@7.0.2:
     dependencies:
       '@istanbuljs/schema': 0.1.6
-      glob: 15.0.5
-      minimatch: 11.0.25
+      glob: 15.0.14
+      minimatch: 11.0.26
 
   testcontainers@12.2.3(supports-color@8.1.1):
     dependencies:
