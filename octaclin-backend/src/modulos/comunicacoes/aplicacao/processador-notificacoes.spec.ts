@@ -736,6 +736,8 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
     it('R4-691-52 (rodada 26, controle): WhatsApp ainda aprovado depois do lock sai', async () => {
       const { processador, mensagem, canal, adaptadorPlaceholder } = prepararAviso('agendamento', 'pendente');
       canal.tipo = 'whatsapp';
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, unknown>;
+      mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({ ...conteudo, destino: '5500000000000' }));
       adaptadorPlaceholder.enviar.mockResolvedValue({ id: 'provedor-1' });
       await processador.processarMensagem('tenant-1', mensagem.id);
       expect(adaptadorPlaceholder.enviar).toHaveBeenCalledTimes(1);

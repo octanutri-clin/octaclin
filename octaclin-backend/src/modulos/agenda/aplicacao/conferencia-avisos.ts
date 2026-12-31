@@ -90,6 +90,36 @@ export async function devolverOuEncerrarPedido(
   );
 }
 
+/** R4-788-37: pedidos em falha em que a mensagem que o resumo mostra para algum dos canais já saiu. O sorteio não deixa um que continue em falha segurar os outros. */
+export function listarFalhasComEnvio(gerenciador: EntityManager, tenantId: string): Promise<Array<{ id: string; consultaId: string }>> {
+  return gerenciador.query(
+    `select o.id, c.id as "consultaId" from outbox_eventos o join agenda_consultas c on c.tenant_id = o.tenant_id and c.id = (o.payload->>'consultaId')::uuid
+     where o.tenant_id = $1 and o.tipo = $2 and o.status = 'falhou' and exists (
+       select 1 from jsonb_array_elements_text(o.payload->'canais') canal join mensagens_notificacao m on m.id::text = c.notificacoes->canal->>'mensagemId'
+       where m.tenant_id = $1 and m.status = 'enviado')
+     order by random() limit 20`,
+    [tenantId, EVENTO_CONFERIR_AVISOS]
+  );
+}
+
+/** Trava o pedido em falha e devolve os canais dele, ou `undefined` se a central o reabriu. */
+export async function travarPedidoEmFalha(gerenciador: EntityManager, tenantId: string, id: string): Promise<CanalDoPedido[] | undefined> {
+  const [linha] = await gerenciador.query<Array<{ canais: unknown }>>(
+    `select payload->'canais' as canais from outbox_eventos where id = $1 and tenant_id = $2 and tipo = $3 and status = 'falhou' for update`,
+    [id, tenantId, EVENTO_CONFERIR_AVISOS]
+  );
+  return linha && lerCanais(linha.canais);
+}
+
+/** Tira do pedido em falha, já travado, os canais resolvidos. Sem nenhum, ele termina. */
+export async function manterSoAsFalhas(gerenciador: EntityManager, tenantId: string, id: string, canais: CanalDoPedido[]): Promise<void> {
+  await gerenciador.query(
+    `update outbox_eventos set payload = payload || $3::jsonb${canais.length ? '' : `, status = 'processado', processado_em = now(), erro = null`}
+     where id = $1 and tenant_id = $2`,
+    [id, tenantId, JSON.stringify({ canais })]
+  );
+}
+
 async function separarReservados(
   gerenciador: EntityManager, tenantId: string, consultaId: string, canais: CanalDoPedido[]
 ): Promise<{ faltam: CanalDoPedido[]; emEspera: CanalDoPedido[] }> {

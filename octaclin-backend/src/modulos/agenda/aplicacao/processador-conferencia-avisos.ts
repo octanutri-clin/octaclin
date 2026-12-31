@@ -46,6 +46,7 @@ export class ProcessadorConferenciaAvisos {
       return repositorio.save(reivindicados);
     });
     for (const evento of eventos) await this.conferir(tenantId, evento, agora);
+    await this.agenda.baixarFalhasEntregues(tenantId);
   }
 
   private async conferir(tenantId: string, evento: OutboxEventoOrm, desde: Date): Promise<void> {

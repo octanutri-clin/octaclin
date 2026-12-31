@@ -14,6 +14,7 @@ import { ProcessadorOutboxComunicacoes } from '../../comunicacoes/aplicacao/proc
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
 import { FalhaSemEnvio } from '../../comunicacoes/infraestrutura/adaptadores/adaptador-notificacao';
 import { ServicoOperacoes } from '../../operacoes/aplicacao/servico-operacoes';
+import { listarFalhasComEnvio } from './conferencia-avisos';
 import { ProcessadorConferenciaAvisos } from './processador-conferencia-avisos';
 import { ServicoAgenda } from './servico-agenda';
 
@@ -1551,9 +1552,9 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
         const espiao = antesDeGravar(async () => { await contato(paciente, Z); await comContato(conferido); });
         try { await agenda.reprocessarIntegracoes(a.tenantId, id, a.admin); } finally { espiao.mockRestore(); }
         await outbox.processarPendentes();
-        expect(saidas()).toEqual(['email:agendamento']);
-        expect((await naTela(a)).whatsapp).toMatchObject({ status: 'falhou' });
-        // R4-788-22: a consulta já segue a ficha, e o pedido aberto avisa o contato novo.
+        // R4-788-38: o próprio reenvio refaz o canal com o contato novo, e a rodada não repete.
+        expect(saidas()).toEqual(OS_DOIS);
+        expect((await naTela(a)).whatsapp).toMatchObject({ status: 'enviado' });
         await concluir();
         expect(destinos).not.toContain(X);
         expect(destinos).not.toContain(conferido);
@@ -1875,14 +1876,17 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
     ) as Promise<Array<{ id: string; canal: 'email' | 'whatsapp'; payload: Record<string, unknown>; conteudo?: Buffer }>>;
     const payloadDe = ({ payload, conteudo }: { payload: Record<string, unknown>; conteudo?: Buffer }) =>
       lerPayloadMensagem({ payload, conteudoCriptografado: conteudo } as never, cripto) as Record<string, unknown>;
+    const regravar = async (id: string, payload: Record<string, unknown>) => {
+      const linha: { payload: Record<string, unknown>; conteudoCriptografado?: Buffer } = { payload: {} };
+      aplicarConteudoMensagem(linha as never, payload as never, cripto);
+      await owner.query('update mensagens_notificacao set payload=$2, conteudo_criptografado=$3 where id=$1', [id, JSON.stringify(linha.payload), linha.conteudoCriptografado]);
+    };
     /** Deixa consulta e mensagens como a versão anterior gravava: sem a origem do contato em lugar nenhum. */
     const semOrigem = async () => {
       await owner.query(`update agenda_consultas set payload = payload - 'emailContatoConfirmado' - 'whatsappContatoConfirmado' - 'emailContatoDigitado' - 'whatsappContatoDigitado'`);
       for (const mensagem of await mensagens()) {
         const { destinoDaFicha: _origem, ...payload } = payloadDe(mensagem);
-        const linha: { payload: Record<string, unknown>; conteudoCriptografado?: Buffer } = { payload: {} };
-        aplicarConteudoMensagem(linha as never, payload as never, cripto);
-        await owner.query('update mensagens_notificacao set payload=$2, conteudo_criptografado=$3 where id=$1', [mensagem.id, JSON.stringify(linha.payload), linha.conteudoCriptografado]);
+        await regravar(mensagem.id, payload);
       }
       expect((await mensagens()).some((mensagem) => 'destinoDaFicha' in payloadDe(mensagem))).toBe(false);
     };
@@ -2285,6 +2289,103 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
           expect(await conferencias()).toEqual(['processado']);
         });
 
+        it('R4-788-36: só a mensagem antiga diz que o contato é o da ficha, e ele sai de lá: a falha também chega à central', async () => {
+          const paciente = await semContato(true);
+          await owner.query(`update agenda_consultas set payload = payload - $1`, [`${canal}ContatoConfirmado`]);
+          const antes = (await mensagens()).find((mensagem) => mensagem.canal === canal)!.id;
+          await conferencia.processarPendentes();
+          expect(await pedidos()).toMatchObject([{ status: 'pendente', erro: 'aviso_nao_conferido', canais: [canal] }]);
+          expect((await consultas(a))[0].notificacoes[canal]).toMatchObject({ status: 'falhou', mensagemId: antes });
+          await rodadas();
+          expect(saidas()).toEqual([`${outro}:agendamento`]);
+          // O contato de volta: a origem passa para a consulta, e sai um aviso só.
+          await contatos(paciente, ANTIGO);
+          await rodadas();
+          await rodadas();
+          expect(saidas()).toEqual(OS_DOIS);
+          expect(await conferencias()).toEqual(['processado']);
+        });
+
+        describe('R4-788-37: o pedido falhou, e a mensagem dele sai depois', () => {
+          const naCentral = async () => (await operacoes.listarFalhasComunicacao(a.tenantId, { origem: 'outbox' })).itens.length;
+          const falharOPedido = async () => {
+            const paciente = await semContato(true);
+            for (let i = 0; i < 5; i += 1) await conferencia.processarPendentes();
+            expect(await pedidos()).toMatchObject([{ status: 'falhou', canais: [canal] }]);
+            expect(await naCentral()).toBe(1);
+            return paciente;
+          };
+
+          it('a central deixa de pedir providência, sem outro envio', async () => {
+            await contatos(await falharOPedido(), ANTIGO);
+            await rodadas('entrega');
+            expect(saidas()).toEqual(OS_DOIS);
+            expect(await pedidos()).toMatchObject([{ status: 'processado', erro: null, canais: [] }]);
+            expect(await naCentral()).toBe(0);
+            await rodadas();
+            expect(saidas()).toEqual(OS_DOIS);
+          });
+
+          it('a falha do outro canal continua lá, sozinha', async () => {
+            const paciente = await falharOPedido();
+            await owner.query(`update outbox_eventos set payload = jsonb_set(payload, '{canais}', '["email","whatsapp"]') where tipo='agenda.avisos.conferir'`);
+            await owner.query(`update mensagens_notificacao set status='cancelado' where id=$1`, [(await mensagens()).find((mensagem) => mensagem.canal === outro)!.id]);
+            await contatos(paciente, ANTIGO);
+            await rodadas('entrega');
+            expect(saidas()).toContain(`${canal}:agendamento`);
+            expect(await pedidos()).toMatchObject([{ status: 'falhou', erro: 'aviso_nao_conferido', canais: [outro] }]);
+            expect(await naCentral()).toBe(1);
+          });
+
+          it('a mensagem não saiu, ou a que saiu é de outro horário: a falha fica', async () => {
+            const paciente = await falharOPedido();
+            await conferencia.processarPendentes();
+            expect(await pedidos()).toMatchObject([{ status: 'falhou', canais: [canal] }]);
+            await contatos(paciente, ANTIGO);
+            await outbox.processarPendentes();
+            expect(saidas()).toEqual(OS_DOIS);
+            await owner.query(`update agenda_consultas set inicio_em = inicio_em + interval '1 hour', fim_em = fim_em + interval '1 hour'`);
+            await conferencia.processarPendentes();
+            expect(await pedidos()).toMatchObject([{ status: 'falhou', canais: [canal] }]);
+          });
+
+          it('o outro canal ainda está na fila: ele continua no pedido', async () => {
+            const paciente = await falharOPedido();
+            await owner.query(`update outbox_eventos set payload = jsonb_set(payload, '{canais}', '["email","whatsapp"]') where tipo='agenda.avisos.conferir'`);
+            await contatos(paciente, ANTIGO);
+            await outbox.processarPendentes();
+            await owner.query(`update mensagens_notificacao set status='pendente' where id=$1`, [(await mensagens()).find((mensagem) => mensagem.canal === outro)!.id]);
+            await agenda.baixarFalhasEntregues(a.tenantId);
+            expect(await pedidos()).toMatchObject([{ status: 'falhou', canais: [outro] }]);
+          });
+
+          it('só os pedidos com aviso entregue são examinados, e o reaberto entre a lista e a trava não é tocado', async () => {
+            const paciente = await falharOPedido();
+            const listar = () => executor.executar(a.tenantId, (gerenciador) => listarFalhasComEnvio(gerenciador, a.tenantId));
+            expect(await listar()).toEqual([]);
+            await contatos(paciente, ANTIGO);
+            await outbox.processarPendentes();
+            expect(await listar()).toHaveLength(1);
+            const original = executor.executar.bind(executor);
+            const espiao = jest.spyOn(executor, 'executar').mockImplementationOnce(async (tenantId, acao) => {
+              const lista = await original(tenantId, acao);
+              await voltarPelaCentral();
+              return lista;
+            });
+            try { await agenda.baixarFalhasEntregues(a.tenantId); } finally { espiao.mockRestore(); }
+            expect(await pedidos()).toMatchObject([{ status: 'pendente', canais: [canal] }]);
+          });
+
+          it('a central reabre o pedido durante a conferência dela: a reabertura vale', async () => {
+            await contatos(await falharOPedido(), ANTIGO);
+            await outbox.processarPendentes();
+            await voltarPelaCentral();
+            await rodadas();
+            expect(saidas()).toEqual(OS_DOIS);
+            expect(await conferencias()).toEqual(['processado']);
+          });
+        });
+
         it('o contato volta antes de o aviso sair: a mesma mensagem serve', async () => {
           const paciente = await semContato(true);
           const antes = (await mensagens()).map((mensagem) => mensagem.id);
@@ -2333,6 +2434,68 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
           expect(convidados).toEqual([canal === 'email' ? undefined : ANTIGO.email]);
           for (const marca of ['Contato', 'ContatoConfirmado', 'ContatoDigitado']) expect(await marcas()).not.toHaveProperty(`${canal}${marca}`);
           expect(await marcas()).toMatchObject({ [`${outro}Contato`]: ANTIGO[outro] });
+        });
+
+        describe('R4-788-38: o contato muda enquanto o reenvio busca a conexão do Google', () => {
+          const reenviarEnquanto = async (id: string, acao: () => Promise<unknown>) => {
+            depoisDoCommit = async () => { await acao(); };
+            await agenda.reprocessarIntegracoes(a.tenantId, id, a.admin);
+            depoisDoCommit = async () => undefined;
+            await rodadas();
+          };
+
+          it('campo vazio, e o paciente volta a aceitar com outro contato: um reenvio só basta', async () => {
+            const paciente = await comContatos(recusando(canal));
+            const { id } = await criar(a, paciente, VAZIO);
+            await rodadas();
+            expect(saidas()).toEqual([`${outro}:agendamento`]);
+            await reenviarEnquanto(id, () => contatos(paciente, { ...ANTIGO, [canal]: NOVO[canal as 'email'] }));
+            expect(saidas()).toEqual(OS_DOIS);
+            expect(destinos).toContain(NOVO[canal as 'email']);
+            expect((await naTela(a))[canal]).toMatchObject({ status: 'enviado' });
+          });
+
+          it('contato da ficha trocado: um reenvio só basta', async () => {
+            const paciente = await comContatos();
+            const { id } = await criar(a, paciente, VAZIO);
+            await owner.query('truncate outbox_eventos, mensagens_notificacao cascade');
+            await owner.query(`update agenda_consultas set notificacoes='{}'`);
+            await reenviarEnquanto(id, () => contatos(paciente, { ...ANTIGO, [canal]: NOVO[canal as 'email'] }));
+            expect(saidas()).toEqual(OS_DOIS);
+            expect(destinos).toContain(NOVO[canal as 'email']);
+            expect(destinos).not.toContain(ANTIGO[canal as 'email']);
+          });
+
+          it('a consulta também é remarcada, já depois da primeira tentativa: o reenvio não cria aviso que a agenda não mostraria', async () => {
+            const paciente = await comContatos(recusando(canal));
+            const { id } = await criar(a, paciente, VAZIO);
+            await rodadas();
+            const interno = agenda as unknown as { consultaComOutroContato: (...args: unknown[]) => Promise<unknown> };
+            const original = interno.consultaComOutroContato.bind(agenda);
+            const espiao = jest.spyOn(interno, 'consultaComOutroContato').mockImplementation(async (...args) => {
+              await owner.query(`update agenda_consultas set inicio_em = inicio_em + interval '1 hour', fim_em = fim_em + interval '1 hour'`);
+              return original(...args);
+            });
+            try { await reenviarEnquanto(id, () => contatos(paciente, ANTIGO)); } finally { espiao.mockRestore(); }
+            expect((await mensagens()).filter((mensagem) => mensagem.canal === canal)).toEqual([]);
+          });
+
+          it('o paciente passa a recusar: não sai, e a agenda diz por quê', async () => {
+            const paciente = await comContatos({ [outro]: ANTIGO[outro as 'email'] });
+            const { id } = await criar(a, paciente, VAZIO);
+            await rodadas();
+            await reenviarEnquanto(id, () => contatos(paciente, recusando(canal)));
+            expect(saidas()).toEqual([`${outro}:agendamento`]);
+            expect((await naTela(a))[canal]).toMatchObject(RECUSADO);
+          });
+
+          it('a ficha entra em eliminação: nada sai', async () => {
+            const paciente = await comContatos(recusando(canal));
+            const { id } = await criar(a, paciente, VAZIO);
+            await rodadas();
+            await reenviarEnquanto(id, async () => { await contatos(paciente, ANTIGO); await mudarFicha(paciente, 'DELETION_PENDING'); });
+            expect(saidas()).toEqual([`${outro}:agendamento`]);
+          });
         });
 
         describe('R4-788-31: campo vazio, e o paciente volta a aceitar', () => {
@@ -2514,6 +2677,69 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
           expect(saidas()).toEqual(OS_DOIS);
           expect(await marcas()).toMatchObject({ [`${canal}ContatoDigitado`]: true });
         });
+      });
+    });
+
+    describe('R4-788-35: WhatsApp preenchido sem número nenhum', () => {
+      const payloadDaConsulta = async () => (await um('select payload from agenda_consultas')).payload as Record<string, unknown>;
+      /** Consulta gravada por uma versão que aceitava o valor, sem a marca de origem. */
+      const antiga = async () => {
+        const paciente = await comContatos();
+        const id = await comPedidoAberto(paciente, DIGITADO);
+        await owner.query(`update agenda_consultas set payload = (payload - 'whatsappContatoDigitado') || '{"whatsappContato":"--"}'`);
+        return id;
+      };
+      const AVISO = { status: 'falhou', erro: expect.stringContaining('não tem número') };
+
+      it.each(['--', 'não tem', ' ( ) '])('novo agendamento com "%s": recusado, sem consulta', async (valor) => {
+        const paciente = await comContatos();
+        await expect(criar(a, paciente, { whatsappContato: valor })).rejects.toThrow('O WhatsApp informado não tem número');
+        expect(await consultas(a)).toEqual([]);
+      });
+
+      it('série: a recusa vale para o pedido inteiro, sem série vazia', async () => {
+        const antes = (await um('select count(*)::int as n from agenda_recorrencias')).n;
+        await expect(agenda.criarConsultasRecorrentes(a.tenantId, {
+          ...(pedido(await comContatos(), { whatsappContato: '--' }) as object), frequencia: 'semanal', totalOcorrencias: 3
+        } as never, a.admin)).rejects.toThrow('O WhatsApp informado não tem número');
+        expect((await um('select count(*)::int as n from agenda_recorrencias')).n).toBe(antes);
+      });
+
+      it.each(['', '   '])('em branco ("%s"): vale o da ficha', async (valor) => {
+        await criar(a, await comContatos(), { ...VAZIO, whatsappContato: valor });
+        await rodadas();
+        expect([...destinos].sort()).toEqual([ANTIGO.whatsapp, ANTIGO.email].sort());
+      });
+
+      it('consulta antiga com o pedido aberto: nada vai para o número da ficha, e a central mostra a falha', async () => {
+        await antiga();
+        await envelhecer();
+        for (let i = 0; i < 6; i += 1) await rodadas();
+        expect(saidas()).toEqual(['email:agendamento']);
+        expect(destinos).not.toContain(ANTIGO.whatsapp);
+        expect((await naTela(a)).whatsapp).toMatchObject(AVISO);
+        expect(await pedidos()).toMatchObject([{ status: 'falhou', canais: ['whatsapp'] }]);
+        expect(await payloadDaConsulta()).toMatchObject({ whatsappContato: '--' });
+        expect(await payloadDaConsulta()).not.toHaveProperty('whatsappContatoConfirmado');
+      });
+
+      it.each(['reenvio', 'cancelamento'])('consulta antiga: o %s também não usa o número da ficha', async (acao) => {
+        const id = await antiga();
+        await owner.query('truncate outbox_eventos, mensagens_notificacao cascade');
+        if (acao === 'reenvio') await reenviar(id);
+        else { await cancelar(id); await rodadas(); }
+        expect(saidas()).toEqual([acao === 'reenvio' ? 'email:agendamento' : 'email:cancelamento']);
+        expect((await naTela(a))[acao === 'reenvio' ? 'whatsapp' : 'cancelamentoWhatsapp']).toMatchObject(AVISO);
+        expect(await payloadDaConsulta()).not.toHaveProperty('whatsappContatoConfirmado');
+      });
+
+      it('aviso antigo já na fila com esse valor: o provedor não é chamado', async () => {
+        await criar(a, await comContatos(), DIGITADO);
+        const mensagem = (await mensagens()).find(({ canal }) => canal === 'whatsapp')!;
+        await regravar(mensagem.id, { ...payloadDe(mensagem), destino: '--' });
+        await rodadas();
+        expect(saidas()).toEqual(['email:agendamento']);
+        expect(destinos).toHaveLength(1);
       });
     });
 

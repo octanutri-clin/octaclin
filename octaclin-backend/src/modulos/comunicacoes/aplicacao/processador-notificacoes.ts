@@ -484,12 +484,14 @@ export class ProcessadorNotificacoes extends WorkerHost {
    * R4-788-28: o paciente que passou a recusar o canal também impede o envio, com motivo próprio.
    * R4-788-32: se nem a consulta tem a origem, ela é desconhecida. O destino igual ao contato da ficha respeita a recusa; o que é
    * outro sai como antes, porque pode ter sido digitado à parte.
+   * R4-788-35: o destino que não é um contato (WhatsApp sem número nenhum) não chega ao provedor.
    */
   private async impedimentoDoDestino(
     gerenciador: EntityManager, tenantId: string, mensagem: MensagemNotificacaoOrm, canal: CanalNotificacaoOrm, payload: Record<string, unknown>,
     consultaId: string
   ): Promise<'contato_alterado' | 'preferencia_desativada' | undefined> {
     if (canal.tipo !== 'email' && canal.tipo !== 'whatsapp') return undefined;
+    if (normalizarDestino(canal.tipo, payload.destino) === undefined) return 'contato_alterado';
     let origemConhecida = true;
     if (payload.destinoDaFicha !== true) {
       const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ select: { id: true, payload: true }, where: { id: consultaId, tenantId } });

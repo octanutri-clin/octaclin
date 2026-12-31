@@ -197,6 +197,11 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
   fica sem contato naquele canal, e o convite do Google também. Antes de cada aviso novo, se a ficha já tem o contato e o paciente aceita,
   ele passa a ser o da consulta: vale para o pedido aberto, o reenvio e o cancelamento. A regra não precisa de marca, porque o contato
   digitado sempre fica guardado, e por isso vale para consulta anterior também. Enquanto falta só o aceite, a agenda diz que é a recusa.
+- Vazio é não ter nada escrito (R4-788-35). O WhatsApp preenchido sem número nenhum, como `--`, é recusado ao agendar, também na série,
+  com pedido de correção. Consulta antiga que guarda um valor assim não passa a usar o número da ficha, nem no reenvio: o canal fica em
+  falha, a agenda explica, e o provedor não é chamado, mesmo com o aviso já na fila.
+- Se o contato da ficha muda ou o paciente volta a aceitar o canal durante o próprio reenvio, a consulta e a ficha são relidas sob trava, e
+  o canal é refeito uma vez com o contato novo (R4-788-38). Vale também para o aviso do cancelamento.
 - Aviso que uma versão anterior deixou na fila, sem origem nele nem na consulta (R4-788-32): se o destino é o contato que a ficha tem, a
   recusa o alcança. Se é outro, sai como antes, porque pode ter sido digitado à parte.
 - O contato digitado à parte continua valendo como a clínica informou, mesmo com o canal da ficha recusado, como antes desta fatia.
@@ -215,6 +220,11 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
   ninguém a tenha encerrado.
 - Aviso do reenvio ainda na fila cujo contato saiu da ficha (R4-788-34): o worker vai cancelá-lo, então o canal continua no pedido como
   falha e chega à Central. Se o contato voltar antes, a mesma mensagem serve; depois de cancelada, nasce outra.
+- A origem desse aviso é procurada na consulta e também na própria mensagem, que em uma versão anterior podia ser o único lugar dela
+  (R4-788-36).
+- Pedido em falha cuja mensagem saiu depois, porque o contato voltou a tempo: a cada rodada, o canal que já tem o aviso de agora entregue
+  sai do pedido, e a Central deixa de pedir providência (R4-788-37). O canal que ainda precisa de tratamento continua lá. Aviso entregue
+  com outro horário não conta.
 
 ### O lembrete de 24 horas (R4-788-26)
 
