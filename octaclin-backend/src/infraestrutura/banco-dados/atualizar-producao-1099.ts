@@ -70,15 +70,34 @@ async function conferirBanco(q: QueryRunner, alvo: Pick<Alvo, 'banco' | 'roleApl
   if (!aplicacao.ok) throw new Parada('A role da aplicacao anotada nao existe neste banco ou nao tem o acesso esperado.');
 }
 
-/** Quem pode gravar ficha tambem pode segurar uma trava nela. `noAr` e a role que pode estar conectada, na 1099 com o backend no ar. */
-async function exigirSemEscritores(q: QueryRunner, noAr?: string): Promise<void> {
-  const [linha] = await q.query(`select count(*)::int as total from pg_stat_activity a join pg_roles r on r.rolname = a.usename
-    where a.datname = current_database() and a.pid <> pg_backend_pid() and not r.rolsuper and a.usename is distinct from $1
-      and has_table_privilege(a.usename, 'public.pacientes', 'UPDATE')`, [noAr ?? null]);
-  if (linha.total) {
+/**
+ * Com tudo suspenso, ninguem mais deveria estar neste banco: qualquer outro login para, sem perguntar o que ele pode fazer.
+ * `noAr` e a role da aplicacao, que pode estar conectada na 1099. Ficam de fora as sessoes de superusuario, que no Neon sao do
+ * proprio provedor. A trava que impede gravar em uma tabela para em qualquer caso, seja de quem for.
+ */
+async function exigirSozinho(q: QueryRunner, noAr?: string): Promise<void> {
+  const [linha] = await q.query(`select
+      (select count(*)::int from pg_stat_activity a join pg_roles r on r.oid = a.usesysid
+        where a.datname = current_database() and a.pid <> pg_backend_pid() and not r.rolsuper and r.rolname is distinct from $1) as sessoes,
+      (select count(*)::int from pg_locks l join pg_class c on c.oid = l.relation
+        where l.locktype = 'relation' and l.database = (select oid from pg_database where datname = current_database())
+          and c.relnamespace = 'public'::regnamespace and l.pid is distinct from pg_backend_pid()
+          and l.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')) as travas`, [noAr ?? null]);
+  const repetir = 'Feche o SQL Editor e tudo o que foi aberto a mao neste banco, espere 10 minutos e repita.';
+  if (linha.sessoes) {
     throw new Parada(noAr
-      ? `Ainda ha ${linha.total} sessao conectada que nao e a da aplicacao e pode travar as fichas. Pode ser um bloco anterior. Feche o SQL Editor, espere 10 minutos e repita.`
-      : `Ainda ha ${linha.total} sessao conectada que pode gravar. Confira se o backend esta suspenso, feche o SQL Editor, espere 10 minutos e repita.`);
+      ? `Ainda ha ${linha.sessoes} sessao conectada que nao e a da aplicacao. Pode ser um bloco anterior. ${repetir}`
+      : `Ainda ha ${linha.sessoes} sessao conectada. Confira se o backend esta suspenso. ${repetir}`);
+  }
+  if (linha.travas) throw new Parada(`Ha tabela com trava que impede gravar. ${repetir}`);
+}
+
+/** O executor so ve o que falta. Migration de outra versao tambem mudou o esquema, e nao aparece nas pendentes. */
+async function recusarDesconhecidas(fonte: DataSource, executor: MigrationExecutor): Promise<void> {
+  const conhecidas = new Set(fonte.migrations.map((m) => m.name ?? m.constructor.name));
+  const outras = (await executor.getExecutedMigrations()).filter((m) => !conhecidas.has(m.name));
+  if (outras.length) {
+    throw new Parada(`O banco tem migration que esta versao nao conhece: ${outras.map((m) => numero(m.name)).join(', ')}. Confira o commit em vigor. Nada foi alterado.`);
   }
 }
 
@@ -158,7 +177,8 @@ export async function atualizar(
     await conferirBanco(q, alvo);
     const executor = new MigrationExecutor(fonte, q);
     // Antes de ler a lista: sem outra sessao, ela nao muda mais.
-    if (modo === 'estado') await exigirSemEscritores(q);
+    if (modo === 'estado') await exigirSozinho(q);
+    await recusarDesconhecidas(fonte, executor);
     const pendentes = await lerPendentes(executor);
     escrever(`Migrations registradas nesta versao: ${fonte.migrations.length}.`);
     escrever(`Migrations pendentes: ${pendentes || 'nenhuma'}.`);
@@ -169,7 +189,7 @@ export async function atualizar(
       if (pendentes) throw new Parada(`As pendentes deviam ser: ${PENDENTES}, ou nenhuma. Nao retome nada.`);
       return escrever(`Estado do banco: 1099. As seis entraram. Fichas com o rotulo antigo: ${await contarAntigos(q)}.`);
     }
-    if (!pendentes) await exigirSemEscritores(q, alvo.roleAplicacao);
+    if (!pendentes) await exigirSozinho(q, alvo.roleAplicacao);
     if (modo === 'rotulo') {
       if (pendentes) throw new Parada('Ainda ha migrations pendentes. Nada foi alterado.');
       await liberarEscrita();
@@ -181,7 +201,7 @@ export async function atualizar(
       return escrever('As seis ja estavam aplicadas. Permissoes e rotulo conferidos. Nada foi alterado.');
     }
     if (pendentes !== PENDENTES) throw new Parada(`As pendentes deviam ser: ${PENDENTES}. Nada foi alterado.`);
-    await exigirSemEscritores(q);
+    await exigirSozinho(q);
     if (modo === 'conferir') return escrever('Conferencia aprovada: pode aplicar. Nada foi alterado.');
     await liberarEscrita();
     await aplicar(q, executor, alvo, escrever);

@@ -9,8 +9,10 @@ import { criarOpcoesTypeOrm } from './opcoes-typeorm';
 const ANTIGO = 'cfm_guarda_prontuario';
 const NOVO = 'cfn_594_2017_lei_13787_2018';
 const SEIS = [1093, 1094, 1096, 1097, 1098, 1099].map((n) => `172000000${n}`);
-const migrations = (criarOpcoesTypeOrm().migrations as Array<new () => { name: string }>)
-  .filter((m) => SEIS.some((n) => m.name.endsWith(n)));
+const todas = criarOpcoesTypeOrm().migrations as Array<new () => { name: string }>;
+const migrations = todas.filter((m) => SEIS.some((n) => m.name.endsWith(n)));
+/** O banco do teste começa na 1092: é a única anterior que ele registra. */
+const conhecidas = todas.filter((m) => [...SEIS, '1720000001092'].some((n) => m.name.endsWith(n)));
 
 describe('atualização de produção: alvo', () => {
   const sha = 'a'.repeat(40);
@@ -52,7 +54,7 @@ suite('atualização de produção em PostgreSQL descartável', () => {
   const saida: string[] = [];
   const tenant = randomUUID();
   const rodar = (modo: Modo, extra: Partial<DataSourceOptions> = {}, espera?: string, alvo = {}) => atualizar(modo,
-    { banco: conn.database, roleAplicacao: 'aplicacao', ...alvo }, { type: 'postgres', ...conn, username: 'dona', password: 'sintetica', entities: [], migrations, synchronize: false, logging: false, ...extra } as DataSourceOptions,
+    { banco: conn.database, roleAplicacao: 'aplicacao', ...alvo }, { type: 'postgres', ...conn, username: 'dona', password: 'sintetica', entities: [], migrations: conhecidas, synchronize: false, logging: false, ...extra } as DataSourceOptions,
     (linha) => saida.push(linha), espera);
   const cliente = async (user: string) => {
     const c = new Client({ ...conn, user, password: 'sintetica' });
@@ -297,6 +299,67 @@ suite('atualização de produção em PostgreSQL descartável', () => {
     await owner.query("insert into migrations(timestamp, name) values (1720000001096, 'RegistrosFinanceiros1720000001096')");
     await expect(rodar('estado')).rejects.toThrow('pendentes');
     expect(saida.join('\n')).not.toMatch(/Estado do banco/);
+  });
+
+  it.each([
+    ['1092', 1100], ['1092', 1095], ['1099', 1100], ['1099', 1095]
+  ])('na %s, com uma migration que esta versão não conhece (%d): nenhum modo aprova (R4-794-38)', async (versao, numero) => {
+    if (versao === '1099') await rodar('aplicar');
+    await owner.query('insert into migrations(timestamp, name) values ($1, $2)', [`172000000${numero}`, `Outra172000000${numero}`]);
+    const antes = await aplicadas();
+    saida.length = 0;
+    for (const modo of ['estado', 'conferir', 'aplicar', 'rotulo'] as const) await expect(rodar(modo)).rejects.toThrow(`nao conhece: ${numero}`);
+    expect(saida.join('\n')).not.toMatch(/Estado do banco|conferidos|aprovada/);
+    expect(await aplicadas()).toEqual(antes);
+  });
+
+  it.each([
+    ['só apaga', 'grant delete on pacientes to outra'],
+    ['só lê', 'grant select on pacientes to outra'],
+    ['não tem acesso às fichas', '']
+  ])('estado: não responde com outra pessoa conectada, mesmo que ela %s (R4-794-39)', async (_nome, sql) => {
+    await rodar('aplicar');
+    await owner.query(`create role outra login password 'sintetica'; ${sql}`);
+    saida.length = 0;
+    const outra = await cliente('outra');
+    try {
+      for (const modo of ['estado', 'conferir'] as const) await expect(rodar(modo)).rejects.toThrow('sessao conectada');
+    } finally { await outra.end(); }
+    expect(saida.join('\n')).not.toMatch(/Estado do banco|conferidos/);
+    await rodar('estado');
+  });
+
+  it('delete com trava nas fichas: o dano existe, e estado não responde (R4-794-39)', async () => {
+    await rodar('aplicar');
+    await owner.query("create role outra login password 'sintetica'; grant delete on pacientes to outra");
+    const [outra, app] = [await cliente('outra'), await cliente('aplicacao')];
+    try {
+      await outra.query('begin; lock table pacientes in share row exclusive mode');
+      await app.query("set lock_timeout = '300ms'");
+      await expect(app.query('update pacientes set legal_basis = legal_basis')).rejects.toMatchObject({ code: '55P03' });
+      await app.end();
+      await expect(rodar('estado')).rejects.toThrow('sessao conectada');
+    } finally { await outra.end(); await app.end().catch(() => undefined); }
+  });
+
+  it.each([
+    ['da aplicação', 'aplicacao', 'pacientes'],
+    ['de superusuário', 'owner', 'pacientes'],
+    ['de superusuário, em outra tabela', 'owner', 'agenda_consultas']
+  ])('na 1099, trava %s aberta à mão: nada é aprovado (R4-794-40)', async (_nome, login, tabela) => {
+    await rodar('aplicar');
+    const manual = login === 'owner' ? new Client({ ...conn, user: 'owner', password: 'owner-synthetic' }) : await cliente(login);
+    if (login === 'owner') await manual.connect();
+    saida.length = 0;
+    try {
+      await manual.query(`begin; lock table ${tabela} in share row exclusive mode`);
+      for (const modo of ['conferir', 'rotulo'] as const) await expect(rodar(modo)).rejects.toThrow('trava');
+      await expect(rodar('estado')).rejects.toThrow(login === 'owner' ? 'trava' : 'sessao conectada');
+      expect(saida.join('\n')).not.toMatch(/Estado do banco|conferidos/);
+      await manual.query('rollback');
+      // Conectada, mas sem trava: a aplicação no ar é assim.
+      await rodar('conferir');
+    } finally { await manual.end(); }
   });
 
   it.each(['1092', '1099'])('estado: não responde na %s enquanto a aplicação está conectada', async (versao) => {

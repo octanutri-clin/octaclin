@@ -390,15 +390,17 @@ apaga dados. Nao espera autorizacao e passa na frente de `Um deploy por vez`.
    tambem para worker, que nao responde a `/health`. Antes dela, contar que ele ainda grava e apaga.
 5. Se o bloco do passo 11 ou do 13 ja foi iniciado alguma vez, ele tambem precisa ter acabado: a conexao dele com o banco nao depende do
    Render. Nao fechar a janela, e esperar `CONCLUIDO` ou `PAROU`. So fechar se ela ficar 10 minutos sem linha nova. Depois, em qualquer
-   caso, rodar o bloco com `$modos = @('estado')`. Ele so le: primeiro prova que nenhuma outra sessao pode gravar nem travar as fichas, e so
-   entao diz em que versao o banco esta. A prova e uma destas linhas, **com** `CONCLUIDO`:
+   caso, rodar o bloco com `$modos = @('estado')`. Ele so le: primeiro prova que nao ha mais ninguem conectado
+   neste banco nem tabela travada, e so entao diz em que versao ele esta. A prova e uma destas linhas, **com** `CONCLUIDO`:
    - `Estado do banco: 1092.`: nenhuma das seis entrou;
    - `Estado do banco: 1099.`: as seis entraram. Se a linha contar fichas com o rotulo antigo, a prova vale do mesmo jeito: elas se resolvem no
      passo 13, antes de abrir.
 
-   Com `Ainda ha ... sessao conectada`, um bloco anterior pode estar vivo, e ainda confirmar ou segurar as fichas: nao ha prova. Esperar 10
-   minutos e repetir. Um bloco abandonado e encerrado pelo proprio banco nesse tempo. `CONCLUIDO` de `conferir` **nao** serve aqui. Se outro
-   bloco for iniciado depois da prova, faze-la de novo.
+   Com `Ainda ha ... sessao conectada` ou `Ha tabela com trava`, nao ha prova: um bloco anterior, ou alguem com o banco aberto a mao, ainda
+   pode gravar ou segurar as tabelas. Fechar o que foi aberto a mao, com qualquer login, esperar 10 minutos e repetir. Um bloco abandonado e
+   encerrado pelo proprio banco nesse tempo. Um backup em andamento tambem conta: esperar acabar. Com `migration que esta versao nao conhece`,
+   outra versao mexeu no banco: ir ao item 6. `CONCLUIDO` de `conferir` **nao** serve aqui. Se outro bloco for iniciado depois da prova,
+   faze-la de novo.
 6. Se nao der para chegar a essas provas, repetir desde o item 1 e chamar na hora o proprietario e quem preparou esta atualizacao. Ate la, nao
    retomar nem publicar nada.
 
@@ -434,7 +436,9 @@ A versao `a8d36eb7` nao conhece essa variavel. O plano em uso no Render nao ofer
    - `BANCO_EXECUTAR_MIGRACOES`, `OCTACLIN_LIMPEZA_AGENDA_HABILITADA` e `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA`: nenhuma pode estar em `true`.
    - `DATABASE_URL`: anotar, sem copiar a senha, tres partes do endereco `postgresql://ROLE:senha@ENDPOINT.resto/BANCO?...`: a **role**,
      o **endpoint** (`ep-...`, sem o final `-pooler`) e o **banco**. E desse banco que a atualizacao tem de ser.
-4. Gerar uma chave no PowerShell 7, so para esta atualizacao, e gravar a mesma em `OCTACLIN_MANUTENCAO_CHAVE` no backend e no web.
+4. Olhar, em cada um dos dois servicos, se `OCTACLIN_MANUTENCAO_CHAVE` ja existe: uma volta anterior pode ter deixado uma. Se existir, guardar o
+   valor no gerenciador de senhas, em um item com o nome do servico, e anotar no registro so o nome do item. Se nao, anotar que nao existia.
+   So depois gerar uma chave nova no PowerShell 7, so para esta atualizacao, e gravar a mesma em `OCTACLIN_MANUTENCAO_CHAVE` no backend e no web.
    Conferir que o valor nao ficou vazio: vazio deixa o sistema **aberto**. Guardar no gerenciador de senhas:
 
    ```powershell
@@ -466,6 +470,7 @@ So seguir para a etapa C com o backend conferido no passo 6 **e** suspenso no pa
 9. No Neon, no projeto de producao, criar uma branch de backup a partir da branch de producao. Ela guarda tambem o que a versao antiga
    gravou no passo 5.
 10. No Neon, copiar a URL da branch de producao com a role owner, o banco anotado e **sem** connection pooling. Fechar o SQL Editor.
+    Daqui ate o fim, ninguem abre o banco a mao com o login da aplicacao: consulta manual usa a role owner, e e fechada antes de cada bloco.
 11. No PowerShell 7, na pasta do repositorio, trocar o commit e colar o bloco inteiro. Ele pede os valores anotados e a URL, confere
     tudo e so entao aplica:
 
@@ -503,8 +508,8 @@ So seguir para a etapa C com o backend conferido no passo 6 **e** suspenso no pa
 
 O comando conecta em somente leitura e ignora qualquer configuracao que mande migrar, sincronizar ou instalar extensao ao conectar. So
 libera a escrita depois de conferir o commit, a pasta limpa, o endpoint, o banco realmente aberto, a role owner, a role da aplicacao, a
-lista exata de pendentes (1093, 1094, 1096, 1097, 1098 e 1099; nao existe 1095) e a ausencia de outra sessao que possa gravar fichas. Com as
-seis ja aplicadas, a aplicacao pode estar conectada, mas nenhuma outra sessao: um bloco anterior ainda aberto travaria as fichas. As seis
+lista exata de pendentes (1093, 1094, 1096, 1097, 1098 e 1099; nao existe 1095), a ausencia de migration que esta versao nao conheca e a
+ausencia de qualquer outra sessao ou trava no banco. Com as seis ja aplicadas, a aplicacao pode estar conectada, mas mais ninguem. As seis
 entram em uma transacao so, junto com a conferencia das permissoes da aplicacao e do rotulo: ou fica tudo, ou nada. Cada espera por uma
 tabela em uso para em 10 segundos.
 
@@ -515,7 +520,7 @@ Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estad
 | Seis pendentes | `Migrations pendentes: 1093, 1094, 1096, 1097, 1098, 1099.` | Nada mudou. Resolver o motivo do `PAROU` e repetir o bloco. |
 | Seis aplicadas | `Migrations pendentes: nenhuma.` | O bloco nao repete as migrations: confere permissoes e rotulo. Com `CONCLUIDO`, seguir. Com `PAROU`, corrigir o que ele disser e repetir. |
 | Nao se sabe | `Nao se sabe se as seis entraram.` A conexao caiu, ou a janela foi fechada antes do fim | Manter suspenso, esperar o banco responder e rodar o bloco com `$modos = @('estado')`, como no item 5 da `Parada`. Ele cai em um dos dois casos acima. |
-| Qualquer outra lista | Outras migrations em `pendentes` | Parar. Nao tentar corrigir a mao. |
+| Qualquer outra lista | Outras migrations em `pendentes`, ou `migration que esta versao nao conhece` | Parar. Nao tentar corrigir a mao. |
 
 **Etapa D. Conferir por dentro, ainda fechado**
 
@@ -531,7 +536,9 @@ Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estad
     - `CONCLUIDO`: seguir.
     - `Ha ficha com o rotulo antigo`: a versao antiga gravou depois da migration. Rodar o bloco com `$modos = 'rotulo', 'conferir'` e
       so seguir com `CONCLUIDO`.
-    - `Ainda ha ... sessao conectada`: um bloco anterior pode estar aberto, travando as fichas. Esperar 10 minutos e repetir.
+    - `Ainda ha ... sessao conectada` ou `Ha tabela com trava`: um bloco anterior, ou alguem com o banco aberto a mao, pode estar impedindo a
+      gravacao. Fechar, esperar 10 minutos e repetir. O bloco reconhece a aplicacao so pelo login. Por isso, antes dele, fechar tambem
+      qualquer janela de SQL aberta com o login **da aplicacao**: se ela segurar so algumas fichas, e nao a tabela, o bloco nao percebe.
     - Outro motivo: nao seguir, ainda fechado.
 
     Quem retoma uma execucao interrompida nesta etapa recomeca no passo 12 e passa por este, mesmo com a versao nova ja no ar: a saude dela
