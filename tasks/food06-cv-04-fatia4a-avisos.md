@@ -193,6 +193,12 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
 - A preferência é outra pergunta, feita na gravação de cada aviso e de novo pelo worker. Com o canal recusado, nenhum aviso nasce nem sai.
   A agenda mostra "Não enviado: o paciente não aceita este canal". Não é uma falha e não aparece como pendência na Central.
 - Se o paciente voltar a aceitar, o reenvio pela tela vai para o contato que a ficha tiver.
+- Campo deixado vazio também é o contato da ficha, mesmo que na hora ela não tenha um ou o paciente recuse o canal (R4-788-31). A consulta
+  fica sem contato naquele canal, e o convite do Google também. Antes de cada aviso novo, se a ficha já tem o contato e o paciente aceita,
+  ele passa a ser o da consulta: vale para o pedido aberto, o reenvio e o cancelamento. A regra não precisa de marca, porque o contato
+  digitado sempre fica guardado, e por isso vale para consulta anterior também. Enquanto falta só o aceite, a agenda diz que é a recusa.
+- Aviso que uma versão anterior deixou na fila, sem origem nele nem na consulta (R4-788-32): se o destino é o contato que a ficha tem, a
+  recusa o alcança. Se é outro, sai como antes, porque pode ter sido digitado à parte.
 - O contato digitado à parte continua valendo como a clínica informou, mesmo com o canal da ficha recusado, como antes desta fatia.
 
 ### Aviso reservado durante a conferência (R4-788-24)
@@ -204,6 +210,11 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
 - O limite é de cinco falhas de gravação por canal, contando a da própria criação, e não do pedido (R4-788-27). O canal que esgotou as
   dele não encerra o pedido enquanto o outro espera ou ainda pode tentar; até lá, ele segue sendo tentado. O pedido fica em falha, na
   Central, só com os canais que faltaram e quando nenhum pode mais. Reaberto por lá, a contagem recomeça.
+- Quando a rodada inteira falha, antes de decidir por canal, as reservas são lidas de novo no tratamento da falha (R4-788-33). O canal
+  reservado espera sem gastar as tentativas dele, e os outros contam. A reserva deixa de segurar o pedido aos 15 minutos, mesmo que
+  ninguém a tenha encerrado.
+- Aviso do reenvio ainda na fila cujo contato saiu da ficha (R4-788-34): o worker vai cancelá-lo, então o canal continua no pedido como
+  falha e chega à Central. Se o contato voltar antes, a mesma mensagem serve; depois de cancelada, nasce outra.
 
 ### O lembrete de 24 horas (R4-788-26)
 
@@ -234,7 +245,9 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
 - Lembrete que uma versão anterior deixou na fila para o contato guardado em consulta sem origem conhecida sai como antes, mesmo que a
   ficha tenha perdido esse contato: não há como saber se foi digitado.
 - O canal recusado vale para os avisos do OctaClin. O convite do Google continua indo ao e-mail da consulta, como antes desta fatia.
-- Depois que o paciente volta a aceitar o canal, a agenda não destaca sozinha os avisos que não saíram.
+- Depois que o paciente volta a aceitar o canal, a agenda não destaca sozinha os avisos que não saíram nem mostra, só por isso, o botão de
+  tentar de novo. O pedido ainda aberto e o cancelamento já usam o aceite.
+- Sem pedido aberto, o contato que sai da ficha com o aviso na fila aparece como falha só na agenda, e não na Central.
 - O convite do Google só passa ao e-mail novo da ficha na próxima escrita do evento, depois de um aviso ou reenvio.
 - Ao reprocessar pela Central, o texto do erro anterior continua na linha da mensagem (`erro = undefined` não limpa a
   coluna). É anterior a esta fatia.

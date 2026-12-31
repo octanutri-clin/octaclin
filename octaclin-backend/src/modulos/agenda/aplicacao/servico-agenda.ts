@@ -96,7 +96,9 @@ const LIMITE_AVISOS_LIDOS = 20;
 const ERRO_CONTATO_A_CONFERIR =
   'O contato deste aviso não está mais na ficha ou foi associado a outro paciente. Confira o contato na ficha antes de tentar de novo.';
 /** Motivos que podem deixar de valer: o reprocessamento confere de novo. Os outros são definitivos. */
-const IGNORADOS_REAVALIAVEIS: ReadonlySet<string> = new Set(['canal_ausente', 'template_ausente', 'consulta_passada', 'preferencia_desativada']);
+const IGNORADOS_REAVALIAVEIS: ReadonlySet<string> = new Set([
+  'canal_ausente', 'template_ausente', 'consulta_passada', 'preferencia_desativada', 'contato_ausente'
+]);
 /** R4-788-28: o contato é o da ficha, e o paciente recusa o canal. */
 const CANAL_RECUSADO: ResultadoNotificacaoAgenda = { status: 'ignorado', motivo: 'preferencia_desativada' };
 
@@ -1953,7 +1955,9 @@ export class ServicoAgenda {
         const canais = await this.comunicacoes.listarCanais(tenantId, savepoint);
         const templates = await this.comunicacoes.listarTemplates(tenantId, savepoint);
         const preparado = this.prepararAviso(tipo, contexto, canais, templates, evento);
-        if ('ignorado' in preparado) return { resultado: preparado.ignorado, novo: false };
+        if ('ignorado' in preparado) {
+          return { resultado: await this.motivoSemContato(savepoint, tenantId, contexto.consulta, tipo, preparado.ignorado), novo: false };
+        }
         const { dados } = preparado;
         let origem = await this.origemDoDestino(savepoint, tenantId, contexto.consulta, tipo, anterior);
         let mensagemId = anterior?.id;
@@ -2095,14 +2099,16 @@ export class ServicoAgenda {
    * O contato digitado à parte fica como está, mesmo que a ficha venha a ter um igual (R4-788-23). Só na consulta anterior a essa
    * marca a igualdade com a ficha decide a origem. Sem contato na ficha, nada muda aqui; nesse caso e no do canal
    * recusado pelo paciente, `origemDoDestino` não deixa o aviso sair. Roda com a ficha e a consulta travadas.
+   *
+   * R4-788-31: canal sem contato na consulta é campo que a clínica deixou vazio, porque o digitado sempre fica guardado. Vale o da
+   * ficha, assim que ela tiver um e o paciente aceitar o canal. Até lá a consulta continua sem ele, e o convite do Google também.
    */
   private async seguirContatosDaFicha(gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm): Promise<void> {
     for (const tipo of ['email', 'whatsapp'] as const) {
       const confirmado = consulta.payload?.[`${tipo}ContatoConfirmado`];
       const usado = tipo === 'email' ? this.normalizarEmail(this.emailContatoPayload(consulta)) : this.normalizarWhatsapp(this.whatsappContatoPayload(consulta));
-      if (!usado) continue;
-      const { contato: naFicha } = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo);
-      const daFicha = confirmado === undefined
+      const { contato: naFicha, aceita } = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo);
+      const daFicha = !usado ? aceita : confirmado === undefined
         ? naFicha === usado && consulta.payload?.[`${tipo}ContatoDigitado`] !== true
         : naFicha !== confirmado;
       if (naFicha && daFicha) await this.confirmarContato(gerenciador, tenantId, consulta, tipo, naFicha);
@@ -2118,6 +2124,15 @@ export class ServicoAgenda {
     if (!ficha) return { aceita: false };
     const { preferencias, ...contatos } = this.obterContatoPaciente(ficha);
     return { contato: contatos[tipo], aceita: preferencias[tipo] };
+  }
+
+  /** R4-788-31: sem contato na consulta porque o paciente recusa o canal: o motivo que a agenda mostra é a recusa. */
+  private async motivoSemContato(
+    gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, tipo: 'email' | 'whatsapp', ignorado: ResultadoNotificacaoAgenda
+  ): Promise<ResultadoNotificacaoAgenda> {
+    if (ignorado.status !== 'ignorado' || ignorado.motivo !== 'contato_ausente') return ignorado;
+    const { contato, aceita } = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo);
+    return contato && !aceita ? CANAL_RECUSADO : ignorado;
   }
 
   /**
@@ -2162,10 +2177,12 @@ export class ServicoAgenda {
         await this.seguirContatosDaFicha(gerenciador, tenantId, consulta);
         const resumo: NotificacoesConsultaAgenda = { ...((consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda) };
         for (const canal of canais) {
-          const { resultado, novo, emEnvio } = await this.emitirAvisoDoCanal(gerenciador, tenantId, consulta, canal, resumo[canal]);
-          if (resultado.status === 'falhou' && !resultado.mensagemId) {
+          const { resultado, novo, emEnvio } = await this.conferirContatoDoAviso(gerenciador, tenantId, consulta, canal,
+            await this.emitirAvisoDoCanal(gerenciador, tenantId, consulta, canal, resumo[canal]));
+          // R4-788-34: a falha por contato perdido também fica no pedido. O worker cancela a mensagem dela, que não aparece na central.
+          if (resultado.status === 'falhou' && (!resultado.mensagemId || resultado.erro === ERRO_CONTATO_A_CONFERIR)) {
             // O reenvio pela tela continua do último aviso conhecido; a falha não apaga essa referência.
-            const mensagemId = idMensagemResultado(resumo[canal]);
+            const mensagemId = resultado.mensagemId ?? idMensagemResultado(resumo[canal]);
             resumo[canal] = mensagemId ? { ...resultado, mensagemId } : resultado;
             faltam.push(canal);
           } else resumo[canal] = resultado;
@@ -2175,10 +2192,22 @@ export class ServicoAgenda {
         consulta.notificacoes = { ...resumo };
         await gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
       }
-      await devolverOuEncerrarPedido(gerenciador, tenantId, pedido, faltam, emEspera);
+      await devolverOuEncerrarPedido(gerenciador, tenantId, pedido, { faltam, emEspera });
       return consulta && { consulta, novos };
     });
     if (emitida) await this.publicarAvisosGravados(tenantId, emitida.consulta, emitida.novos);
+  }
+
+  /**
+   * R4-788-34: o aviso que já estava na fila só serve ao pedido se a ficha ainda tem o contato dele; senão, o worker vai cancelá-lo.
+   * A mensagem fica como está, e o resumo continua apontando para ela: se o contato voltar antes da entrega, é ela que sai.
+   */
+  private async conferirContatoDoAviso(
+    gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, canal: CanalDoPedido, aviso: AvisoDoCanal
+  ): Promise<AvisoDoCanal> {
+    if (aviso.novo || aviso.emEnvio || aviso.resultado.status !== 'pendente') return aviso;
+    if ((await this.origemDoDestino(gerenciador, tenantId, consulta, canal)) !== 'perdido') return aviso;
+    return { resultado: { status: 'falhou', mensagemId: aviso.resultado.mensagemId, erro: ERRO_CONTATO_A_CONFERIR }, novo: false };
   }
 
   private async emitirAvisoDoCanal(
@@ -2584,7 +2613,10 @@ export class ServicoAgenda {
     anteriorId?: string
   ): Promise<ResultadoNotificacaoAgenda> {
     const preparado = this.prepararAviso(tipo, contexto, canais, templates, evento);
-    if ('ignorado' in preparado) return preparado.ignorado;
+    if ('ignorado' in preparado) {
+      const { ignorado } = preparado;
+      return this.executorTenant.executar(tenantId, (gerenciador) => this.motivoSemContato(gerenciador, tenantId, contexto.consulta, tipo, ignorado));
+    }
     if (podeDespachar && !(await podeDespachar())) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
 
     try {

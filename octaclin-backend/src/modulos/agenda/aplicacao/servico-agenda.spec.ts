@@ -3014,7 +3014,7 @@ describe('ServicoAgenda', () => {
       describe('R4-691-31: resultado já gravado é reconciliado com a mensagem, não reaproveitado', () => {
         const com = (email: Record<string, unknown>) => consultaFixture({
           status: 'reagendada',
-          notificacoes: { email, whatsapp: { status: 'ignorado', motivo: 'contato_ausente' } }
+          notificacoes: { email, whatsapp: { status: 'ignorado', motivo: 'consulta_encerrada' } }
         });
         const pendenteT1 = { status: 'pendente', mensagemId: 'mensagem-antiga' };
         const maisNovo = { status: 'pendente', mensagemId: 'mensagem-c' };
@@ -3080,7 +3080,7 @@ describe('ServicoAgenda', () => {
         it('enviado ou ignorado devolvido cedo não sobrescreve um resultado gravado depois', async () => {
           for (const anterior of [
             { status: 'enviado', mensagemId: 'mensagem-x' },
-            { status: 'ignorado', motivo: 'contato_ausente' }
+            { status: 'ignorado', motivo: 'consulta_encerrada' }
           ]) {
             const montado = cenario('ACTIVE', com(anterior));
             montado.comunicacoes.listarTemplates.mockImplementationOnce(async () => {
@@ -4472,7 +4472,8 @@ describe('ServicoAgenda', () => {
       }),
       expect.objectContaining({ transacao: expect.anything() })
     );
-    expect(consulta.notificacoes.whatsapp).toEqual({ status: 'ignorado', motivo: 'contato_ausente' });
+    // R4-788-31: o contato existe na ficha; o que falta é o paciente aceitar o canal.
+    expect(consulta.notificacoes.whatsapp).toEqual({ status: 'ignorado', motivo: 'preferencia_desativada' });
   });
 
   describe('escopo pacientes_responsaveis para Professional', () => {

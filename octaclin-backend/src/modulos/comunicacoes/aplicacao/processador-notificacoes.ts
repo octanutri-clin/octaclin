@@ -482,27 +482,32 @@ export class ProcessadorNotificacoes extends WorkerHost {
    * destino digitado no agendamento, que ninguém associou a outra ficha, continua valendo como foi informado.
    * R4-788-25: a mensagem gravada antes de a consulta conhecer a origem não tem a marca; vale então a da consulta, já travada.
    * R4-788-28: o paciente que passou a recusar o canal também impede o envio, com motivo próprio.
+   * R4-788-32: se nem a consulta tem a origem, ela é desconhecida. O destino igual ao contato da ficha respeita a recusa; o que é
+   * outro sai como antes, porque pode ter sido digitado à parte.
    */
   private async impedimentoDoDestino(
     gerenciador: EntityManager, tenantId: string, mensagem: MensagemNotificacaoOrm, canal: CanalNotificacaoOrm, payload: Record<string, unknown>,
     consultaId: string
   ): Promise<'contato_alterado' | 'preferencia_desativada' | undefined> {
     if (canal.tipo !== 'email' && canal.tipo !== 'whatsapp') return undefined;
+    let origemConhecida = true;
     if (payload.destinoDaFicha !== true) {
       const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ select: { id: true, payload: true }, where: { id: consultaId, tenantId } });
-      if (consulta && !contatoSegueFicha(consulta, canal.tipo)) return undefined;
+      if (consulta?.payload?.[`${canal.tipo}ContatoDigitado`] === true) return undefined;
+      origemConhecida = !consulta || contatoSegueFicha(consulta, canal.tipo);
     }
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
       select: { id: true, contatoCriptografado: true }, where: { id: mensagem.pacienteId, tenantId }
     });
-    if (!paciente?.contatoCriptografado) return 'contato_alterado';
+    const outroContato = origemConhecida ? 'contato_alterado' : undefined;
+    if (!paciente?.contatoCriptografado) return outroContato;
     try {
       const preferencias = interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado));
       const contato = preferencias.contatos[canal.tipo];
-      if (contato === undefined || contato !== normalizarDestino(canal.tipo, payload.destino)) return 'contato_alterado';
+      if (contato === undefined || contato !== normalizarDestino(canal.tipo, payload.destino)) return outroContato;
       return preferencias[canal.tipo] ? undefined : 'preferencia_desativada';
     } catch {
-      return 'contato_alterado';
+      return outroContato;
     }
   }
 

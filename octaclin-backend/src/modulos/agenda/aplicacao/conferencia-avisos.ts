@@ -11,6 +11,8 @@ export const EVENTO_CONFERIR_AVISOS = 'agenda.avisos.conferir';
 
 /** Prazo para dar por perdida a reivindicação de um pedido. Bem acima de uma criação. */
 export const PRAZO_CONFERENCIA_MS = 5 * 60_000;
+/** R4-788-33: até quando uma reserva do worker segura o pedido se a rodada inteira falha. A reserva abandonada é encerrada aos 10 minutos. */
+const PRAZO_RESERVA = '15 minutes';
 /** Quantas vezes a gravação de cada canal pode falhar. */
 const MAXIMO_FALHAS = 5;
 const ERRO_AVISO_NAO_GRAVADO = 'aviso_nao_conferido';
@@ -51,24 +53,27 @@ export async function travarPedidoDeAvisos(
 const lerCanais = (canais: unknown): CanalDoPedido[] => CANAIS_DO_PEDIDO.filter((canal) => !Array.isArray(canais) || canais.includes(canal));
 
 /**
- * Encerra o pedido, ou o devolve para a próxima rodada só com os canais que faltam. Sem `faltam` (a tentativa inteira falhou), conta
- * uma falha para cada um. R4-788-24: os canais em `emEspera` têm um aviso nas mãos do worker e também continuam; se só eles
- * sobraram, a rodada não conta como tentativa. A espera acaba: a reserva abandonada é encerrada por `ProcessadorOutboxComunicacoes`.
+ * Encerra o pedido, ou o devolve para a próxima rodada só com os canais que faltam, contando uma falha para cada um. R4-788-24: os
+ * canais em `emEspera` têm um aviso nas mãos do worker e também continuam; se só eles sobraram, a rodada não conta como tentativa.
+ * A espera acaba: a reserva abandonada é encerrada por `ProcessadorOutboxComunicacoes`.
  *
  * R4-788-27: o limite é de falhas de cada canal, e não do pedido. O canal que esgotou as dele não encerra o pedido enquanto o outro
  * espera ou ainda pode tentar; até lá, ele continua sendo tentado. O pedido só fica em falha, visível na central, quando nenhum dos
  * que sobraram pode mais. A contagem recomeça se a central o reabrir.
+ *
+ * R4-788-33: sem `decididos`, a tentativa inteira falhou e ninguém decidiu por canal. As reservas são lidas aqui: o canal que tem uma espera, sem
+ * contar falha, e os outros contam. Quando ela termina ou vence, ele volta a contar as próprias.
  */
 export async function devolverOuEncerrarPedido(
-  gerenciador: EntityManager, tenantId: string, pedido: PedidoDeAvisos, faltam?: CanalDoPedido[], emEspera: CanalDoPedido[] = []
+  gerenciador: EntityManager, tenantId: string, pedido: PedidoDeAvisos, decididos?: { faltam: CanalDoPedido[]; emEspera: CanalDoPedido[] }
 ): Promise<void> {
-  const [linha] = await gerenciador.query<Array<{ canais: unknown; falhas: Partial<Record<CanalDoPedido, number>> | null }>>(
-    `select payload->'canais' as canais, payload->'falhas' as falhas from outbox_eventos
+  const [linha] = await gerenciador.query<Array<{ consultaId: string; canais: unknown; falhas: Partial<Record<CanalDoPedido, number>> | null }>>(
+    `select payload->'canais' as canais, payload->'falhas' as falhas, payload->>'consultaId' as "consultaId" from outbox_eventos
      where id = $1 and tenant_id = $2 and status = 'processando' and reivindicado_em = $3 for update`,
     [pedido.id, tenantId, pedido.desde]
   );
   if (!linha) return;
-  const falharam = faltam ?? lerCanais(linha.canais);
+  const { faltam: falharam, emEspera } = decididos ?? await separarReservados(gerenciador, tenantId, linha.consultaId, lerCanais(linha.canais));
   const falhas = { ...linha.falhas };
   for (const canal of falharam) falhas[canal] = (falhas[canal] ?? 0) + 1;
   const canais = [...falharam, ...emEspera];
@@ -83,4 +88,16 @@ export async function devolverOuEncerrarPedido(
     [pedido.id, tenantId, status, !falharam.length && emEspera.length > 0, falharam.length ? ERRO_AVISO_NAO_GRAVADO : null,
       JSON.stringify({ canais, ...(status === 'pendente' ? { falhas } : {}) })]
   );
+}
+
+async function separarReservados(
+  gerenciador: EntityManager, tenantId: string, consultaId: string, canais: CanalDoPedido[]
+): Promise<{ faltam: CanalDoPedido[]; emEspera: CanalDoPedido[] }> {
+  const linhas = await gerenciador.query<Array<{ tipo: string }>>(
+    `select distinct c.tipo from mensagens_notificacao m join canais_notificacao c on c.id = m.canal_id and c.tenant_id = m.tenant_id
+     where m.tenant_id = $1 and m.aviso_consulta_id = $2::uuid and m.status = 'processando' and m.tentativa_externa_em > now() - $3::interval`,
+    [tenantId, consultaId, PRAZO_RESERVA]
+  );
+  const reservado = (canal: CanalDoPedido) => linhas.some(({ tipo }) => tipo === canal);
+  return { faltam: canais.filter((canal) => !reservado(canal)), emEspera: canais.filter(reservado) };
 }
