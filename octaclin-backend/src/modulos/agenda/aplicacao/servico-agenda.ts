@@ -1352,6 +1352,10 @@ export class ServicoAgenda {
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) {
         if (propagarParaGoogle) seqEscrita = await alocarSeqEscritaGoogle(gerenciador, tenantId, atual.id);
+        // R4-788-41: repetir o cancelamento ainda pode criar o primeiro aviso dele, para o contato de agora.
+        if (origem === 'profissional' && (await fichaAceitaEfeitosExternos(gerenciador, tenantId, atual.pacienteId))) {
+          await this.seguirContatosDaFicha(gerenciador, tenantId, atual);
+        }
         return atual;
       }
       // R4-691-17: cancelamento vindo do Google para consulta concluída ou com falta é inaplicável, sem falhar.
@@ -2063,6 +2067,8 @@ export class ServicoAgenda {
    * R4-788-28: o contato que é o da ficha também respeita a recusa do canal pelo paciente (`recusado`).
    * R4-788-35: a consulta antiga pode guardar um valor que não é contato (`invalido`). Ele não é um campo vazio: a clínica quis outro
    * destino, e o da ficha não entra no lugar.
+   * R4-788-41: consulta sem marca pergunta também aos avisos dela (`avisoDizDaFicha`). Toda gravação de aviso passa por aqui, então
+   * nenhum caminho trata como digitado um contato que veio da ficha.
    */
   private async origemDoDestino(
     gerenciador: EntityManager,
@@ -2075,7 +2081,9 @@ export class ServicoAgenda {
     if (!usado && this.contatoInformado(consulta, tipo)) return 'invalido';
     const deOutraFicha = Boolean(anterior?.pacienteId) && anterior!.pacienteId !== consulta.pacienteId;
     const confirmado = contatoSegueFicha(consulta, tipo);
-    if (!deOutraFicha && !confirmado && (!anterior || lerPayloadMensagem(anterior, this.criptografia).destinoDaFicha !== true)) return 'livre';
+    const avisoDaFicha = async () => (Boolean(anterior) && lerPayloadMensagem(anterior!, this.criptografia).destinoDaFicha === true) ||
+      (consulta.payload?.[`${tipo}ContatoDigitado`] !== true && Boolean(usado) && this.avisoDizDaFicha(gerenciador, tenantId, consulta, tipo, usado!));
+    if (!deOutraFicha && !confirmado && !(await avisoDaFicha())) return 'livre';
     const naFicha = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo);
     if (!naFicha.contato || naFicha.contato !== usado) return 'perdido';
     if (!confirmado) await this.confirmarContato(gerenciador, tenantId, consulta, tipo, naFicha.contato);
@@ -2400,8 +2408,8 @@ export class ServicoAgenda {
 
   /**
    * R4-788-38: o contato pode mudar na ficha depois que a consulta foi lida. Se o canal ficou sem aviso por causa dele, a consulta e a
-   * ficha são relidas sob trava. Com outro contato, o canal é refeito, uma vez, no mesmo pedido. R4-788-40: a recusa também muda; se o
-   * paciente aceita agora, o canal é refeito mesmo com o contato de antes.
+   * ficha são relidas sob trava. Com outro contato, o canal é refeito, uma vez, no mesmo pedido. R4-788-40/42: a recusa e a falta do
+   * contato também mudam; se o de antes voltou à ficha ou o paciente aceita agora, o canal é refeito mesmo com o contato igual.
    */
   private async reprocessarNotificacao(
     tenantId: string,
@@ -2411,20 +2419,19 @@ export class ServicoAgenda {
   ): Promise<ResultadoNotificacaoAgenda | null> {
     const resultado = await this.reprocessarCanal(tenantId, tipo, contexto, ...resto);
     const motivo = resultado?.status === 'ignorado' ? resultado.motivo : undefined;
-    const recusado = motivo === 'preferencia_desativada';
-    if (!resultado || !(recusado || motivo === 'contato_ausente' || ehErroDoContato(resultado))) return resultado;
-    const consulta = await this.consultaComOutroContato(tenantId, contexto.consulta, tipo, recusado);
+    if (!resultado || !(motivo === 'preferencia_desativada' || motivo === 'contato_ausente' || ehErroDoContato(resultado))) return resultado;
+    const consulta = await this.consultaComContatoDeAgora(tenantId, contexto.consulta, tipo);
     if (!consulta) return resultado;
     const contatos = { emailContato: this.emailContatoPayload(consulta), whatsappContato: this.whatsappContatoPayload(consulta) };
     return this.reprocessarCanal(tenantId, tipo, { ...contexto, consulta, ...contatos }, ...resto);
   }
 
   /**
-   * A consulta relida com o contato que a ficha tem agora, se ele for outro ou se o canal estava recusado e o paciente aceita agora. O
-   * conteúdo do aviso precisa continuar igual.
+   * A consulta relida com o contato que a ficha tem agora, se ele for outro ou se for o de antes, já autorizado. O conteúdo do aviso
+   * precisa continuar igual.
    */
-  private async consultaComOutroContato(
-    tenantId: string, lida: AgendaConsultaOrm, tipo: 'email' | 'whatsapp', recusado: boolean
+  private async consultaComContatoDeAgora(
+    tenantId: string, lida: AgendaConsultaOrm, tipo: 'email' | 'whatsapp'
   ): Promise<AgendaConsultaOrm | undefined> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const consulta = await travarConsultaComFicha(gerenciador, tenantId, lida.id, { finalidade: 'escrita', ignorarFichaBloqueada: true });
@@ -2433,7 +2440,7 @@ export class ServicoAgenda {
       if (versaoAvisoConsulta(consulta, aviso) !== versaoAvisoConsulta(lida, aviso)) return undefined;
       await this.seguirContatosDaFicha(gerenciador, tenantId, consulta, [tipo]);
       if (this.contatoNormalizado(consulta, tipo) !== this.contatoNormalizado(lida, tipo)) return consulta;
-      return recusado && (await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo)).aceita ? consulta : undefined;
+      return (await this.origemDoDestino(gerenciador, tenantId, consulta, tipo)) === 'da_ficha' ? consulta : undefined;
     });
   }
 

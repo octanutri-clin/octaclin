@@ -188,6 +188,8 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
 - O contrário também acontece: só o aviso tem a origem, e a consulta não tem marca nenhuma (R4-788-39). Antes de cada aviso novo, no
   pedido aberto, no reenvio e no cancelamento, a origem passa do aviso para a consulta, nos dois canais, e ela acompanha a ficha. Só vale o
   aviso da mesma consulta, da mesma ficha, do mesmo canal e gravado para o contato que a consulta guarda. Com a ficha sem contato, nada sai.
+- Essa pergunta também é feita na gravação de qualquer aviso da consulta, com a ficha travada (R4-788-41). Assim nenhum caminho trata como
+  digitado um contato que veio da ficha. Repetir o cancelamento, que ainda pode criar o primeiro aviso dele, também segue a ficha.
 
 ### O paciente recusa o canal (R4-788-28)
 
@@ -206,6 +208,7 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
 - Se o contato da ficha muda ou o paciente volta a aceitar o canal durante o próprio reenvio, a consulta e a ficha são relidas sob trava, e
   o canal é refeito uma vez com o contato novo (R4-788-38). Vale também para o aviso do cancelamento. Se o aceite chega depois de o
   reenvio já ter lido a recusa, o canal é refeito mesmo com o contato igual (R4-788-40). Continua sendo o mesmo aviso, e sai uma vez.
+  O mesmo vale se o contato tinha saído da ficha e volta igual durante o reenvio (R4-788-42).
 - Aviso que uma versão anterior deixou na fila, sem origem nele nem na consulta (R4-788-32): se o destino é o contato que a ficha tem, a
   recusa o alcança. Se é outro, sai como antes, porque pode ter sido digitado à parte.
 - O contato digitado à parte continua valendo como a clínica informou, mesmo com o canal da ficha recusado, como antes desta fatia.

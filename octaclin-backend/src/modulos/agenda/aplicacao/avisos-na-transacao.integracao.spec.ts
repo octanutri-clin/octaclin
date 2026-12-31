@@ -2470,9 +2470,9 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
             const paciente = await comContatos(recusando(canal));
             const { id } = await criar(a, paciente, VAZIO);
             await rodadas();
-            const interno = agenda as unknown as { consultaComOutroContato: (...args: unknown[]) => Promise<unknown> };
-            const original = interno.consultaComOutroContato.bind(agenda);
-            const espiao = jest.spyOn(interno, 'consultaComOutroContato').mockImplementation(async (...args) => {
+            const interno = agenda as unknown as { consultaComContatoDeAgora: (...args: unknown[]) => Promise<unknown> };
+            const original = interno.consultaComContatoDeAgora.bind(agenda);
+            const espiao = jest.spyOn(interno, 'consultaComContatoDeAgora').mockImplementation(async (...args) => {
               await owner.query(`update agenda_consultas set inicio_em = inicio_em + interval '1 hour', fim_em = fim_em + interval '1 hour'`);
               return original(...args);
             });
@@ -2602,9 +2602,9 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
         describe('R4-788-40: o paciente aceita logo depois de o reenvio ler a recusa', () => {
           /** Roda `acao` entre a primeira tentativa e a releitura. */
           const depoisDaRecusa = async (id: string, acao: () => Promise<unknown>) => {
-            const interno = agenda as unknown as { consultaComOutroContato: (...args: unknown[]) => Promise<unknown> };
-            const original = interno.consultaComOutroContato.bind(agenda);
-            const espiao = jest.spyOn(interno, 'consultaComOutroContato').mockImplementation(async (...args) => { await acao(); return original(...args); });
+            const interno = agenda as unknown as { consultaComContatoDeAgora: (...args: unknown[]) => Promise<unknown> };
+            const original = interno.consultaComContatoDeAgora.bind(agenda);
+            const espiao = jest.spyOn(interno, 'consultaComContatoDeAgora').mockImplementation(async (...args) => { await acao(); return original(...args); });
             try { await agenda.reprocessarIntegracoes(a.tenantId, id, a.admin); return espiao.mock.calls.length; } finally { espiao.mockRestore(); }
           };
           const doCanal = async () => (await mensagens()).filter((mensagem) => mensagem.canal === canal).length;
@@ -2645,6 +2645,103 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
             await rodadas();
             expect(saidas()).toEqual([`${outro}:agendamento`]);
             expect(await doCanal()).toBe(0);
+          });
+        });
+
+        describe('R4-788-41: o cancelamento é repetido, e o aviso dele ainda não existe', () => {
+          /** Avisada, já cancelada por quem não avisa o paciente, e com a origem do contato só no aviso do agendamento. */
+          const cancelada = async () => {
+            const paciente = await comContatos();
+            const { id } = await criar(a, paciente, VAZIO);
+            await rodadas();
+            await owner.query('update agenda_consultas set status = $2, payload = payload - $1', [`${canal}ContatoConfirmado`, 'cancelada']);
+            destinos = [];
+            return { paciente, id };
+          };
+          const semEle = { [outro]: ANTIGO[outro as 'email'] };
+          const doOutro = ANTIGO[outro as 'email'];
+
+          it.each([
+            ['perdeu o contato', semEle, undefined],
+            ['trocou o contato', { ...ANTIGO, [canal]: NOVO[canal] }, NOVO[canal]],
+            ['trocou o contato e recusa o canal', recusando(canal, { ...ANTIGO, [canal]: NOVO[canal] }), undefined],
+            ['tem o mesmo contato', ANTIGO, ANTIGO[canal]]
+          ])('a ficha %s: nada vai para um contato que ela não tem, e repetir não duplica', async (_nome, dados, esperado) => {
+            const { paciente, id } = await cancelada();
+            await contatos(paciente, dados);
+            for (let i = 0; i < 2; i += 1) { await cancelar(id); await rodadas(); }
+            expect([...destinos].sort()).toEqual([doOutro, ...(esperado ? [esperado] : [])].sort());
+          });
+
+          it('a ficha perde o contato depois da trava, enquanto o Google responde: não sai para ele', async () => {
+            const { paciente, id } = await cancelada();
+            depoisDoCommit = async () => { await contatos(paciente, semEle); };
+            try { await cancelar(id); } finally { depoisDoCommit = async () => undefined; }
+            await rodadas();
+            expect(destinos).toEqual([doOutro]);
+          });
+
+          it('a gravação confere sozinha: mesmo que a consulta chegue sem a marca, não sai para o contato perdido', async () => {
+            const { paciente, id } = await cancelada();
+            depoisDoCommit = async () => {
+              await contatos(paciente, semEle);
+              await owner.query('update agenda_consultas set payload = payload - $1', [`${canal}ContatoConfirmado`]);
+            };
+            const interno = agenda as unknown as { seguirContatosDaFicha: (...args: unknown[]) => Promise<void> };
+            const espiao = jest.spyOn(interno, 'seguirContatosDaFicha').mockResolvedValue(undefined);
+            try { await cancelar(id); } finally { espiao.mockRestore(); depoisDoCommit = async () => undefined; }
+            await rodadas();
+            expect(destinos).toEqual([doOutro]);
+          });
+
+          it('campo vazio, e a ficha só tem o contato agora: o aviso sai para ele', async () => {
+            const paciente = await comContatos({});
+            const { id } = await criar(a, paciente, VAZIO);
+            await owner.query(`update agenda_consultas set status = 'cancelada'`);
+            await contatos(paciente, ANTIGO);
+            await cancelar(id);
+            await rodadas();
+            expect(saidas()).toEqual(DOIS_DO_CANCELAMENTO);
+          });
+
+          it('ficha em eliminação: a repetição não grava contato nem avisa', async () => {
+            const { paciente, id } = await cancelada();
+            await contatos(paciente, { ...ANTIGO, [canal]: NOVO[canal] });
+            await mudarFicha(paciente, 'DELETION_PENDING');
+            await cancelar(id);
+            await rodadas();
+            expect(destinos).toEqual([]);
+            expect(await marcas()).not.toHaveProperty(`${canal}ContatoConfirmado`);
+          });
+        });
+
+        describe('R4-788-42: o mesmo contato volta à ficha durante o reenvio', () => {
+          it.each([['agendamento', false], ['cancelamento', true]])('aviso de %s: um reenvio só basta, e sai um aviso', async (_nome, cancelado) => {
+            const paciente = await comContatos();
+            const { id } = await criar(a, paciente, VAZIO);
+            await owner.query('truncate outbox_eventos, mensagens_notificacao cascade');
+            await owner.query(`update agenda_consultas set notificacoes = '{}', status = $1`, [cancelado ? 'cancelada' : 'agendada']);
+            await contatos(paciente, { [outro]: ANTIGO[outro as 'email'] });
+            const interno = agenda as unknown as { consultaComContatoDeAgora: (...args: unknown[]) => Promise<unknown> };
+            const original = interno.consultaComContatoDeAgora.bind(agenda);
+            const espiao = jest.spyOn(interno, 'consultaComContatoDeAgora').mockImplementation(async (...args) => { await contatos(paciente, ANTIGO); return original(...args); });
+            try { await agenda.reprocessarIntegracoes(a.tenantId, id, a.admin); } finally { espiao.mockRestore(); }
+            await rodadas();
+            expect(saidas()).toEqual(cancelado ? DOIS_DO_CANCELAMENTO : OS_DOIS);
+            await reenviar(id);
+            expect(saidas()).toEqual(cancelado ? DOIS_DO_CANCELAMENTO : OS_DOIS);
+            expect((await mensagens()).filter((mensagem) => mensagem.canal === canal)).toHaveLength(1);
+          });
+
+          it('ele não volta: continua em falha, sem aviso', async () => {
+            const paciente = await comContatos();
+            const { id } = await criar(a, paciente, VAZIO);
+            await owner.query('truncate outbox_eventos, mensagens_notificacao cascade');
+            await owner.query(`update agenda_consultas set notificacoes = '{}'`);
+            await contatos(paciente, { [outro]: ANTIGO[outro as 'email'] });
+            await reenviar(id);
+            expect(saidas()).toEqual([`${outro}:agendamento`]);
+            expect((await naTela(a))[canal]).toMatchObject({ status: 'falhou' });
           });
         });
 
