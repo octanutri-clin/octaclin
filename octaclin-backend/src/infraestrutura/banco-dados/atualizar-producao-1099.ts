@@ -11,6 +11,8 @@ import { criarOpcoesTypeOrm } from './opcoes-typeorm';
 export type Modo = 'conferir' | 'aplicar' | 'rotulo' | 'estado';
 const MODOS: readonly string[] = ['conferir', 'aplicar', 'rotulo', 'estado'];
 const PENDENTES = '1093, 1094, 1096, 1097, 1098, 1099';
+/** O que as seis criam com nome proprio. Um homonimo em outro esquema so apareceria depois do COMMIT. */
+export const NOVAS = ['registros_financeiros', 'agenda_remocoes_google', 'google_observacoes_seq'];
 const ANTIGO = 'cfm_guarda_prontuario';
 const NOVO = 'cfn_594_2017_lei_13787_2018';
 
@@ -63,18 +65,47 @@ async function conferirBanco(q: QueryRunner, alvo: Pick<Alvo, 'banco' | 'roleApl
   if (!sessao.octaclin) throw new Parada('Este banco nao tem as tabelas do OctaClin.');
   if (!sessao.publico) throw new Parada('A conexao nao ficou presa ao esquema public. Nada foi feito.');
   if (!sessao.alcanca) throw new Parada('A role nao tem BYPASSRLS. Use a role owner.');
-  // Com uma tabela repetida em outro esquema, a versao antiga pode estar usando a outra, e a prova sobre public nao valeria para ela.
-  const [outro] = await q.query(`select count(*)::int as repetidas from pg_class a join pg_class b on b.relname = a.relname
-    join pg_namespace n on n.oid = b.relnamespace
-    where a.relnamespace = 'public'::regnamespace and a.relkind in ('r', 'p') and b.relkind in ('r', 'p', 'v', 'm', 'f')
-      and n.nspname <> 'public' and n.nspname <> 'information_schema' and n.nspname !~ '^pg_'`);
-  if (outro.repetidas) throw new Parada(`Ha ${outro.repetidas} tabela do OctaClin repetida em outro esquema deste banco. Nada foi alterado.`);
+  await recusarRepetidas(q);
   const [tabelas] = await q.query(`select bool_and(pg_has_role(current_user, relowner, 'USAGE')) as dona
     from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')`);
   if (!tabelas.dona) throw new Parada('Esta role nao e a dona das tabelas. Use a role owner.');
   const [aplicacao] = await q.query(`select count(*)::int as ok from pg_roles where rolname = $1 and rolcanlogin
       and not rolsuper and not rolbypassrls and has_table_privilege(oid, 'public.pacientes', 'UPDATE')`, [alvo.roleAplicacao]);
   if (!aplicacao.ok) throw new Parada('A role da aplicacao anotada nao existe neste banco ou nao tem o acesso esperado.');
+}
+
+/**
+ * Com uma tabela repetida em outro esquema, a aplicacao pode estar usando a outra, e a prova sobre public nao valeria para ela.
+ * `novas` entram antes de escrever e antes do COMMIT, e nao em `estado`: na 1092, a versao antiga nao as usa, e a volta para ela segue livre.
+ */
+async function recusarRepetidas(q: QueryRunner, novas: string[] = []): Promise<void> {
+  const [outro] = await q.query(`select count(distinct b.relname)::int as repetidas from pg_class b join pg_namespace n on n.oid = b.relnamespace
+    where b.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and n.nspname not in ('public', 'information_schema') and n.nspname !~ '^pg_'
+      and (b.relname = any($1) or exists (select 1 from pg_class a
+        where a.relname = b.relname and a.relnamespace = 'public'::regnamespace and a.relkind in ('r', 'p')))`, [novas]);
+  if (outro.repetidas) throw new Parada(`Ha ${outro.repetidas} tabela do OctaClin repetida em outro esquema deste banco. Nada foi alterado.`);
+}
+
+/**
+ * O gatilho guarda a funcao pelo id, e nao pelo nome: a 1093 troca as duas de public, e um gatilho preso a outra continuaria com a regra
+ * antiga. Confere os tres que as usam (1046 e 1070) e que nenhum outro das tabelas de public chama funcao de fora, salvo a de extensao.
+ */
+async function exigirGatilhos(q: QueryRunner): Promise<void> {
+  const [linha] = await q.query(`select
+      (select count(*)::int from (values
+          ('prioridades_acompanhamento_historico', 'trg_prioridades_acompanhamento_historico_append_only', 'rejeitar_mutacao_prioridades_acompanhamento_historico', 27),
+          ('prioridades_acompanhamento_historico', 'trg_prioridades_acompanhamento_historico_sem_truncate', 'rejeitar_mutacao_prioridades_acompanhamento_historico', 34),
+          ('paciente_badges', 'trg_conquista317_snapshot', 'proteger_snapshot_conquista317', 27)) e(tabela, gatilho, funcao, tipo)
+        join pg_trigger t on t.tgname = e.gatilho and t.tgtype = e.tipo and t.tgenabled in ('O', 'A') and t.tgqual is null
+        join pg_class c on c.oid = t.tgrelid and c.relname = e.tabela and c.relnamespace = 'public'::regnamespace
+        join pg_proc p on p.oid = t.tgfoid and p.proname = e.funcao and p.pronamespace = 'public'::regnamespace) as certos,
+      (select count(*)::int from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_proc p on p.oid = t.tgfoid
+        where c.relnamespace = 'public'::regnamespace and not t.tgisinternal
+          and p.pronamespace not in ('public'::regnamespace, 'pg_catalog'::regnamespace)
+          and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')) as de_fora`);
+  if (linha.certos !== 3 || linha.de_fora) {
+    throw new Parada('Os gatilhos do historico nao usam as funcoes esperadas de public. Nada foi alterado.');
+  }
 }
 
 /**
@@ -110,6 +141,8 @@ async function recusarDesconhecidas(fonte: DataSource, executor: MigrationExecut
 
 /** As tabelas novas herdam as permissoes padrao da owner; se elas mudaram, o backend novo so falharia no uso. */
 async function exigirEstadoFinal(q: QueryRunner, roleAplicacao: string): Promise<void> {
+  await recusarRepetidas(q, NOVAS);
+  await exigirGatilhos(q);
   const [linha] = await q.query(`select
       has_table_privilege($1, 'public.agenda_remocoes_google', 'SELECT') and has_table_privilege($1, 'public.agenda_remocoes_google', 'INSERT')
       and has_table_privilege($1, 'public.agenda_remocoes_google', 'UPDATE') and has_table_privilege($1, 'public.agenda_remocoes_google', 'DELETE')
@@ -211,6 +244,8 @@ export async function atualizar(
     }
     if (pendentes !== PENDENTES) throw new Parada(`As pendentes deviam ser: ${PENDENTES}. Nada foi alterado.`);
     await exigirSozinho(q);
+    await recusarRepetidas(q, NOVAS);
+    await exigirGatilhos(q);
     if (modo === 'conferir') return escrever('Conferencia aprovada: pode aplicar. Nada foi alterado.');
     await liberarEscrita();
     await aplicar(q, executor, alvo, escrever);

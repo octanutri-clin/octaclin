@@ -515,9 +515,10 @@ So seguir para a etapa C com o backend conferido no passo 6 **e** suspenso no pa
 O comando conecta em somente leitura e ignora qualquer configuracao que mande migrar, sincronizar ou instalar extensao ao conectar. So
 libera a escrita depois de conferir o commit, a pasta limpa, o endpoint, o banco realmente aberto, a role owner, a role da aplicacao, a
 lista exata de pendentes (1093, 1094, 1096, 1097, 1098 e 1099; nao existe 1095), a ausencia de migration que esta versao nao conheca, de
-tabela repetida em outro esquema e de qualquer outra sessao ou trava no banco. Tudo o que ele le, muda ou cria fica no esquema `public`. Com as seis ja aplicadas, a aplicacao pode estar conectada, mas mais ninguem. As seis
-entram em uma transacao so, junto com a conferencia das permissoes da aplicacao e do rotulo: ou fica tudo, ou nada. Cada espera por uma
-tabela em uso para em 10 segundos.
+tabela repetida em outro esquema, contando as que as seis vao criar, e de qualquer outra sessao ou trava no banco. Confere tambem se os
+gatilhos do historico usam as funcoes que a 1093 troca. Tudo o que ele le, muda ou cria fica no esquema `public`. Com as seis ja aplicadas,
+a aplicacao pode estar conectada, mas mais ninguem. As seis entram em uma transacao so, e antes do fim dela tudo e conferido de novo, com
+as permissoes da aplicacao e o rotulo: ou fica tudo, ou nada. Cada espera por uma tabela em uso para em 10 segundos.
 
 Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estados o banco esta:
 
@@ -526,7 +527,8 @@ Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estad
 | Seis pendentes | `Migrations pendentes: 1093, 1094, 1096, 1097, 1098, 1099.` | Nada mudou. Resolver o motivo do `PAROU` e repetir o bloco. |
 | Seis aplicadas | `Migrations pendentes: nenhuma.` | O bloco nao repete as migrations: confere permissoes e rotulo. Com `CONCLUIDO`, seguir. Com `PAROU`, corrigir o que ele disser e repetir. |
 | Nao se sabe | `Nao se sabe se as seis entraram.` A conexao caiu, ou a janela foi fechada antes do fim | Manter suspenso, esperar o banco responder e rodar o bloco com `$modos = @('estado')`, como no item 5 da `Parada`. Ele cai em um dos dois casos acima. |
-| Qualquer outra resposta sobre a versao | Outras migrations em `pendentes`, `migration que esta versao nao conhece`, `repetida em outro esquema` ou `presa ao esquema public` | Parar. Nao tentar corrigir a mao. |
+| Qualquer outra resposta sobre a versao | Outras migrations em `pendentes`, `migration que esta versao nao conhece` ou `presa ao esquema public` | Parar. Nao tentar corrigir a mao. |
+| Banco diferente do esperado | `repetida em outro esquema` ou `Os gatilhos do historico nao usam as funcoes esperadas` em `conferir` ou `aplicar` | Esta execucao nao mudou nada. Nao corrigir a mao: fazer a `Parada` e chamar o proprietario e quem preparou esta atualizacao. Se `estado` responder `1092`, `Voltar para a versao antiga` continua possivel. |
 
 **Etapa D. Conferir por dentro, ainda fechado**
 

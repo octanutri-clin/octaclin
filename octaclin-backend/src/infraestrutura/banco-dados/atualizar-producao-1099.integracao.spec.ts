@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { DataSource, EntitySchema, type DataSourceOptions } from 'typeorm';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
-import { atualizar, conferirAlvo, type Modo } from './atualizar-producao-1099';
+import { atualizar, conferirAlvo, NOVAS, type Modo } from './atualizar-producao-1099';
 import { criarOpcoesTypeOrm } from './opcoes-typeorm';
 
 const ANTIGO = 'cfm_guarda_prontuario';
@@ -46,6 +46,25 @@ describe('atualização de produção: alvo', () => {
     expect(erro!.message).not.toMatch(/sintetica|neon\.tech|dona|certo/);
   });
 });
+
+/** As duas funções como estão na 1092, e os três gatilhos que as chamam. */
+const FUNCOES = (esquema: string) => `
+  create function ${esquema}.rejeitar_mutacao_prioridades_acompanhamento_historico() returns trigger language plpgsql as $f$
+    begin raise exception 'append-only' using errcode = '42501'; end; $f$;
+  create function ${esquema}.proteger_snapshot_conquista317() returns trigger language plpgsql as $f$
+    begin
+      if old.modelo_versao = 317 and tg_op = 'DELETE' then raise exception 'snapshot'; end if;
+      if tg_op = 'DELETE' then return old; end if; return new;
+    end; $f$;`;
+const GATILHOS = (esquema: string) => `
+  create trigger trg_prioridades_acompanhamento_historico_append_only before update or delete on public.prioridades_acompanhamento_historico
+    for each row execute function ${esquema}.rejeitar_mutacao_prioridades_acompanhamento_historico();
+  alter table public.prioridades_acompanhamento_historico enable always trigger trg_prioridades_acompanhamento_historico_append_only;
+  create trigger trg_prioridades_acompanhamento_historico_sem_truncate before truncate on public.prioridades_acompanhamento_historico
+    for each statement execute function ${esquema}.rejeitar_mutacao_prioridades_acompanhamento_historico();
+  alter table public.prioridades_acompanhamento_historico enable always trigger trg_prioridades_acompanhamento_historico_sem_truncate;
+  create trigger trg_conquista317_snapshot before update or delete on public.paciente_badges
+    for each row execute function ${esquema}.proteger_snapshot_conquista317();`;
 
 const suite = process.env.RLS_TESTCONTAINERS === 'true' ? describe : describe.skip;
 suite('atualização de produção em PostgreSQL descartável', () => {
@@ -92,6 +111,15 @@ suite('atualização de produção em PostgreSQL descartável', () => {
       create table pacientes(id uuid primary key, tenant_id uuid not null, status_ciclo_vida varchar(30) not null, legal_basis varchar(60));
       alter table pacientes enable row level security; alter table pacientes force row level security;
       create policy pacientes_tenant on pacientes using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
+      -- Como as migrations 1046 e 1070 deixam: colunas usadas pelas funcoes, gatilhos e RLS.
+      create table prioridades_acompanhamento_historico(id uuid primary key default gen_random_uuid(), tenant_id uuid not null, paciente_id uuid not null);
+      create table paciente_badges(id uuid primary key default gen_random_uuid(), tenant_id uuid not null, paciente_id uuid not null, badge_id uuid,
+        conquistado_em timestamptz, modelo_versao integer not null default 317, autor_usuario_id uuid, profissional_id uuid, snapshot_criptografado bytea);
+      ${FUNCOES('public')}
+      ${GATILHOS('public')}
+      alter table prioridades_acompanhamento_historico enable row level security; alter table paciente_badges enable row level security;
+      create policy historico_tenant on prioridades_acompanhamento_historico using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
+      create policy badges_tenant on paciente_badges using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
       create table migrations(id serial primary key, timestamp bigint not null, name varchar not null);
       insert into migrations(timestamp, name) values (1720000001092, 'DeduplicacaoDescarteWebhook1720000001092'); reset role;`);
     await nova();
@@ -348,6 +376,107 @@ suite('atualização de produção em PostgreSQL descartável', () => {
     expect(await aplicadas()).toHaveLength(7);
     const { rows } = await owner.query(`select count(*)::int n from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname in ('dona', 'outro')`);
     expect(rows).toEqual([{ n: 0 }]);
+  });
+
+  it('a lista de nomes novos é a do que as seis criam (R4-794-44)', async () => {
+    const nomes = async () => (await owner.query(`select relname from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p', 'v', 'm', 'f', 'S')`)).rows.map((r) => r.relname);
+    const antes = await nomes();
+    await rodar('aplicar');
+    expect((await nomes()).filter((nome) => !antes.includes(nome)).sort()).toEqual([...NOVAS].sort());
+  });
+
+  it.each([
+    ['tabela', 'create table arquivo.registros_financeiros(id int)'],
+    ['visão', 'create view arquivo.agenda_remocoes_google as select 1 as id'],
+    ['sequência', 'create sequence arquivo.google_observacoes_seq']
+  ])('nome que vai nascer já usado em outro esquema, por %s: nada é aplicado, e a 1092 continua provada (R4-794-44)', async (_nome, sql) => {
+    await owner.query(`create schema arquivo; ${sql}`);
+    for (const modo of ['conferir', 'aplicar'] as const) await expect(rodar(modo)).rejects.toThrow('outro esquema');
+    expect(saida.join('\n')).not.toMatch(/aprovada|foram aplicadas/);
+    expect(await aplicadas()).toHaveLength(1);
+    expect(await antigos()).toBe(1);
+    await rodar('estado');
+    expect(saida.at(-1)).toMatch(/^Estado do banco: 1092/);
+  });
+
+  /** Muda o banco no meio da transação do lote, logo depois da última migration. */
+  const duranteOLote = (acao: (q: { query: (sql: string) => Promise<unknown> }) => Promise<unknown>) => {
+    const ultima = migrations.at(-1)!;
+    const original = ultima.prototype.up;
+    return jest.spyOn(ultima.prototype, 'up').mockImplementation(async function (this: unknown, q: unknown) {
+      await original.call(this, q);
+      await acao(q as never);
+    } as never);
+  };
+
+  it('homônimo que aparece durante o lote: a conferência de antes do COMMIT desfaz as seis (R4-794-44)', async () => {
+    await owner.query('create schema arquivo authorization dona');
+    const espia = duranteOLote((q) => q.query('create table arquivo.registros_financeiros(id int)'));
+    try { await expect(rodar('aplicar')).rejects.toThrow('outro esquema'); } finally { espia.mockRestore(); }
+    expect(saida.join('\n')).toMatch(/Nenhuma das seis ficou aplicada/);
+    expect(await aplicadas()).toHaveLength(1);
+    await rodar('aplicar');
+    expect(await aplicadas()).toHaveLength(7);
+  });
+
+  /** Ficha com um registro em cada tabela protegida. */
+  const comHistorico = async (situacao: string) => {
+    const id = randomUUID();
+    await owner.query('insert into pacientes(id, tenant_id, status_ciclo_vida) values ($1, $2, $3)', [id, tenant, situacao]);
+    for (const tabela of ['prioridades_acompanhamento_historico', 'paciente_badges']) await owner.query(`insert into ${tabela}(tenant_id, paciente_id) values ($1, $2)`, [tenant, id]);
+    return id;
+  };
+
+  it('depois do lote, a aplicação apaga o histórico só da ficha eliminada (R4-794-45)', async () => {
+    const [eliminada, ativa] = [await comHistorico('DELETED'), await comHistorico('ACTIVE')];
+    await rodar('aplicar');
+    const app = await cliente('aplicacao');
+    try {
+      await app.query("select set_config('app.tenant_id', $1, false)", [tenant]);
+      for (const tabela of ['prioridades_acompanhamento_historico', 'paciente_badges']) {
+        expect((await app.query(`delete from ${tabela} where paciente_id = $1`, [eliminada])).rowCount).toBe(1);
+        await expect(app.query(`delete from ${tabela} where paciente_id = $1`, [ativa])).rejects.toThrow();
+      }
+    } finally { await app.end(); }
+  });
+
+  const TIRAR = `drop trigger trg_prioridades_acompanhamento_historico_append_only on prioridades_acompanhamento_historico;
+    drop trigger trg_prioridades_acompanhamento_historico_sem_truncate on prioridades_acompanhamento_historico; drop trigger trg_conquista317_snapshot on paciente_badges;`;
+  it.each([
+    ['presos às funções de outro esquema', `${TIRAR} create schema legado; ${FUNCOES('legado')} ${GATILHOS('legado')}`],
+    ['ausentes', TIRAR],
+    ['com um desligado', 'alter table paciente_badges disable trigger trg_conquista317_snapshot'],
+    ['com um que só vê a alteração', `drop trigger trg_conquista317_snapshot on paciente_badges;
+      create trigger trg_conquista317_snapshot before update on paciente_badges for each row execute function proteger_snapshot_conquista317()`],
+    ['com um que só vale para parte das linhas', `drop trigger trg_conquista317_snapshot on paciente_badges; create trigger trg_conquista317_snapshot
+      before update or delete on paciente_badges for each row when (old.modelo_versao = 1) execute function proteger_snapshot_conquista317()`],
+    ['com um a mais, de outro esquema', `create schema legado; ${FUNCOES('legado')}
+      create trigger outro before delete on paciente_badges for each row execute function legado.proteger_snapshot_conquista317()`]
+  ])('gatilhos do histórico %s: nada é aplicado, e a 1092 continua provada (R4-794-45)', async (_nome, sql) => {
+    await owner.query(sql);
+    for (const modo of ['conferir', 'aplicar'] as const) await expect(rodar(modo)).rejects.toThrow('gatilhos');
+    expect(await aplicadas()).toHaveLength(1);
+    await rodar('estado');
+    expect(saida.at(-1)).toMatch(/^Estado do banco: 1092/);
+  });
+
+  it('gatilho trocado durante o lote, ou já na 1099: não passa (R4-794-45)', async () => {
+    await owner.query(`create schema legado authorization dona; set role dona; ${FUNCOES('legado')} reset role`);
+    const trocar = `drop trigger trg_conquista317_snapshot on public.paciente_badges;
+      create trigger trg_conquista317_snapshot before update or delete on public.paciente_badges for each row execute function legado.proteger_snapshot_conquista317()`;
+    const espia = duranteOLote((q) => q.query(trocar));
+    try { await expect(rodar('aplicar')).rejects.toThrow('gatilhos'); } finally { espia.mockRestore(); }
+    expect(await aplicadas()).toHaveLength(1);
+    await rodar('aplicar');
+    await owner.query(trocar);
+    await expect(rodar('conferir')).rejects.toThrow('gatilhos');
+  });
+
+  it('gatilho de extensão em tabela de public não atrapalha (R4-794-45)', async () => {
+    await owner.query(`create schema ext; create extension if not exists plpgsql; create function ext.da_extensao() returns trigger language plpgsql as $f$ begin return new; end; $f$;
+      alter extension plpgsql add function ext.da_extensao(); create trigger da_extensao before insert on pacientes for each row execute function ext.da_extensao()`);
+    await rodar('aplicar');
+    expect(await aplicadas()).toHaveLength(7);
   });
 
   it('para se a conexão não ficar presa ao public (R4-794-42)', async () => {
