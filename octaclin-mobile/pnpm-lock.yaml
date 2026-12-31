@@ -14,12 +14,12 @@ overrides:
   shell-quote@>=1.8.4 <1.11.0: 1.12.0
   node-forge@<1.5.0: 1.5.0
   ua-parser-js@>=1.0.0 <1.0.42: 1.0.42
-  glob@>=13.0.0 <15.0.5: 15.0.5
+  glob@>=13.0.0 <15.0.14: 15.0.14
   '@expo/config@57.0.9>deepmerge': '-'
-  '@expo/fingerprint@0.20.13>minimatch': 11.0.25
-  minimatch@>=11.0.0 <11.0.25: 11.0.25
-  ws@>=8.0.0 <8.23.2: 8.23.2
-  ws@>=7.0.0 <7.5.15: 7.5.15
+  '@expo/fingerprint@0.20.13>minimatch': 11.0.26
+  minimatch@>=11.0.0 <11.0.26: 11.0.26
+  ws@>=8.0.0 <8.23.4: 8.23.4
+  ws@>=7.0.0 <7.5.16: 7.5.16
   terser@>=5.0.0 <5.51.3: 5.51.3
   '@expo/cli@57.0.27>zod': 4.6.7
   '@xmldom/xmldom@>=0.7.0 <0.8.15': 0.8.15
@@ -686,7 +686,7 @@ packages:
   '@expo/ws-tunnel@2.0.0':
     resolution: {integrity: sha512-j+JfTRdCk820J9dU0sA2SqshQIKFOMo7ED84w9MJFcebfbNQgsLztEY/SABDkGnjatrW4xGqnUhVRxSBVyCkXw==}
     peerDependencies:
-      ws: 8.23.2
+      ws: 8.23.4
 
   '@expo/xcpretty@4.4.4':
     resolution: {integrity: sha512-4aQzz9vgxcNXFfo/iyNgDDYfsU5XGKKxWxZopw0cVotHiW+U8IJbIxMaxsINs6bHhtkG3StKNPcOrn3eBuxKPw==}
@@ -1849,8 +1849,8 @@ packages:
     resolution: {integrity: sha512-VilgtJj/ALgGY77fiLam5iD336eSWi96Q15JSAG1zi8NRBysm3LXKdGnHb4m5cuyxvOLQQKWpBZAT6ni4FI2iQ==}
     engines: {node: '>=6'}
 
-  glob@15.0.5:
-    resolution: {integrity: sha512-mjC33OaVpvGP6fgQfG4IC/NdDnC50EgW0mTvOqMdW43l8UW7tU5iSUEhR8YgZ3z8lEiCCJKVocWcTmQgpnLIzw==}
+  glob@15.0.14:
+    resolution: {integrity: sha512-JkjkvDiWnQ5FkEJrS8ttopgKak3MZMshiBVQBEEiisSdiw1bcE8rGmAz/WkfLXNU9XljJwpWyqvZQIlyg5YTgw==}
     engines: {node: 20 || >=22}
 
   graceful-fs@4.2.11:
@@ -2310,8 +2310,8 @@ packages:
     resolution: {integrity: sha512-jf84uxzwiuiIVKiOLpfYk7N46TSy8ubTonmneY9vrpHNAnp0QBt2BxWV9dO3/j+BoVAb+a5G6YDPW3M5HOdMWQ==}
     engines: {node: '>=4'}
 
-  minimatch@11.0.25:
-    resolution: {integrity: sha512-Oru0C4Ixg+f5WOkcNlaA3a3ZSsLFuCcAlQ0WLA38XtPK55REJF5HwH2nU/c2uCwdDf4vpzrXsYQ/Bx4oigVlVA==}
+  minimatch@11.0.26:
+    resolution: {integrity: sha512-WI2868MTC3bkfoY/6xWsokxhcQe6vELiVHGqdC2u2d1trdIbSk3+fX9gVBkY84RXBP1zVntpcqySanCH9LzhJA==}
     engines: {node: 20 || >=22}
 
   mkdirp@1.0.4:
@@ -2989,8 +2989,8 @@ packages:
     resolution: {integrity: sha512-YVGIj2kamLSTxw6NsZjoBxfSwsn0ycdesmc4p+Q21c5zPuZ1pl+NfxVdxPtdHvmNVOQ6XSYG4AUtyt/Fi7D16Q==}
     engines: {node: '>=10'}
 
-  ws@7.5.15:
-    resolution: {integrity: sha512-BJnqpJuX9+Jc4vWQXoqKT7rjr5k5kc6PfFjtc8MeMgZGRaEBVcMwOpXqh5JIfSnm27PDlllxHggyUvB8CSMM1g==}
+  ws@7.5.16:
+    resolution: {integrity: sha512-8CbXTtQSYrAg8TnuSFQ6ZDRN/hNd5hgzFIaB5M+qintUkMQdDJZ0tfKFUP7J4ZMpv4QKhSohzr+DJvxOJx75PQ==}
     engines: {node: '>=8.3.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -3001,8 +3001,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.23.2:
-    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -3567,7 +3567,7 @@ snapshots:
       '@expo/router-server': 57.0.11(@expo/metro-runtime@57.0.16)(expo-constants@57.0.20)(expo-font@57.0.4)(expo-router@57.0.23)(expo-server@57.0.3)(expo@57.0.25)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(supports-color@8.1.1)
       '@expo/schema-utils': 57.0.2
       '@expo/spawn-async': 1.8.0
-      '@expo/ws-tunnel': 2.0.0(ws@8.23.2)
+      '@expo/ws-tunnel': 2.0.0(ws@8.23.4)
       '@expo/xcpretty': 4.4.4
       '@react-native/dev-middleware': 0.86.3(supports-color@8.1.1)
       accepts: 1.3.8
@@ -3585,7 +3585,7 @@ snapshots:
       expo-server: 57.0.3
       fetch-nodeshim: 0.4.10
       getenv: 2.0.0
-      glob: 15.0.5
+      glob: 15.0.14
       lan-network: 0.2.1
       multitars: 1.0.2
       node-forge: 1.5.0
@@ -3605,7 +3605,7 @@ snapshots:
       terminal-link: 2.1.1
       toqr: 0.1.1
       wrap-ansi: 7.0.0
-      ws: 8.23.2
+      ws: 8.23.4
       zod: 4.6.7
     optionalDependencies:
       expo-router: 57.0.23(4759acc5ec78f13d00705757df39cf0b)
@@ -3637,7 +3637,7 @@ snapshots:
       chalk: 4.1.2
       debug: 4.4.3(supports-color@8.1.1)
       getenv: 2.0.0
-      glob: 15.0.5
+      glob: 15.0.14
       semver: 7.8.6
       slugify: 1.6.9
       xcode: 3.0.1
@@ -3655,7 +3655,7 @@ snapshots:
       '@expo/json-file': 11.0.1
       '@expo/require-utils': 57.0.5(supports-color@8.1.1)(typescript@7.1.2)
       getenv: 2.0.0
-      glob: 15.0.5
+      glob: 15.0.14
       resolve-workspace-root: 2.0.1
       semver: 7.8.6
       slugify: 1.6.9
@@ -3701,9 +3701,9 @@ snapshots:
       chalk: 4.1.2
       debug: 4.4.3(supports-color@8.1.1)
       getenv: 2.0.0
-      glob: 15.0.5
+      glob: 15.0.14
       ignore: 5.3.2
-      minimatch: 11.0.25
+      minimatch: 11.0.26
       resolve-from: 5.0.0
       semver: 7.8.6
     transitivePeerDependencies:
@@ -3769,7 +3769,7 @@ snapshots:
       chalk: 4.1.2
       debug: 4.4.3(supports-color@8.1.1)
       getenv: 2.0.0
-      glob: 15.0.5
+      glob: 15.0.14
       hermes-parser: 0.36.1
       jsc-safe-url: 0.2.4
       lightningcss: 1.33.0
@@ -3920,9 +3920,9 @@ snapshots:
       react: 19.2.3
       react-native: 0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1)
 
-  '@expo/ws-tunnel@2.0.0(ws@8.23.2)':
+  '@expo/ws-tunnel@2.0.0(ws@8.23.4)':
     dependencies:
-      ws: 8.23.2
+      ws: 8.23.4
 
   '@expo/xcpretty@4.4.4':
     dependencies:
@@ -4278,7 +4278,7 @@ snapshots:
       nullthrows: 1.1.1
       open: 7.4.2
       serve-static: 1.16.3(supports-color@8.1.1)
-      ws: 7.5.15
+      ws: 7.5.16
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -5105,9 +5105,9 @@ snapshots:
 
   getenv@2.0.0: {}
 
-  glob@15.0.5:
+  glob@15.0.14:
     dependencies:
-      minimatch: 11.0.25
+      minimatch: 11.0.26
       path-scurry: 4.1.8
 
   graceful-fs@4.2.11: {}
@@ -5744,7 +5744,7 @@ snapshots:
       serialize-error: 2.1.0
       source-map: 0.5.7
       throat: 5.0.0
-      ws: 7.5.15
+      ws: 7.5.16
       yargs: 17.7.3
     transitivePeerDependencies:
       - bufferutil
@@ -5789,7 +5789,7 @@ snapshots:
       serialize-error: 2.1.0
       source-map: 0.5.7
       throat: 5.0.0
-      ws: 7.5.15
+      ws: 7.5.16
       yargs: 17.7.3
     transitivePeerDependencies:
       - bufferutil
@@ -5833,7 +5833,7 @@ snapshots:
       serialize-error: 2.1.0
       source-map: 0.5.7
       throat: 5.0.0
-      ws: 7.5.15
+      ws: 7.5.16
       yargs: 17.7.3
     transitivePeerDependencies:
       - bufferutil
@@ -5861,7 +5861,7 @@ snapshots:
 
   mimic-fn@1.2.0: {}
 
-  minimatch@11.0.25:
+  minimatch@11.0.26:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.14
       brace-expansion: 5.1.6
@@ -6013,7 +6013,7 @@ snapshots:
   react-devtools-core@6.1.5:
     dependencies:
       shell-quote: 1.12.0
-      ws: 7.5.15
+      ws: 7.5.16
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -6143,7 +6143,7 @@ snapshots:
       stacktrace-parser: 0.1.11
       tinyglobby: 0.2.17
       whatwg-fetch: 3.6.20
-      ws: 7.5.15
+      ws: 7.5.16
       yargs: 17.7.3
     optionalDependencies:
       '@types/react': 19.2.18
@@ -6527,9 +6527,9 @@ snapshots:
       string-width: 4.2.3
       strip-ansi: 6.0.1
 
-  ws@7.5.15: {}
+  ws@7.5.16: {}
 
-  ws@8.23.2: {}
+  ws@8.23.4: {}
 
   xcode@3.0.1:
     dependencies:
