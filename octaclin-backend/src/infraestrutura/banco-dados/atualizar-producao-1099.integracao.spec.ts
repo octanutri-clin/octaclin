@@ -259,6 +259,21 @@ suite('atualização de produção em PostgreSQL descartável', () => {
     expect(await aplicadas()).toHaveLength(7);
   });
 
+  it('aplicar ainda aberto antes de confirmar: conferir não aprova, e depois mostra que as seis entraram (R4-794-32)', async () => {
+    const espia = aoConfirmar(async (confirmar) => {
+      // Sem nenhum serviço da aplicação no ar: só a sessão administrativa pode gravar.
+      saida.length = 0;
+      await expect(rodar('conferir')).rejects.toThrow('sessao conectada');
+      expect(saida.join('\n')).toMatch(/pendentes: 1093, 1094/);
+      await confirmar();
+    });
+    try { await rodar('aplicar'); } finally { espia.mockRestore(); }
+    saida.length = 0;
+    await rodar('conferir');
+    expect(saida.join('\n')).toMatch(/pendentes: nenhuma/);
+    expect(await aplicadas()).toHaveLength(7);
+  });
+
   it('falha depois de confirmar com a conexão viva: diz que as seis ficaram', async () => {
     const espia = aoConfirmar(async (confirmar) => {
       await confirmar();

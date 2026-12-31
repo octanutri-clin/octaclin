@@ -382,15 +382,25 @@ apaga dados. Nao espera autorizacao e passa na frente de `Um deploy por vez`.
 
 1. Suspender **todos** os servicos de producao que nao estejam suspensos, sem esperar deploy nenhum: primeiro o backend e qualquer outro
    processo, como um worker, e depois o web.
-2. Ja com tudo suspenso, abrir a lista de deploys de cada um e usar `Cancel deploy` no que estiver em andamento ou esperando. Cancelar um pode
+2. Desligar o Auto-Deploy de cada um e conferir que ficou desligado: ele pode ter sido religado no passo 19, e um merge publicaria sozinho.
+3. Ja com tudo suspenso, abrir a lista de deploys de cada um e usar `Cancel deploy` no que estiver em andamento ou esperando. Cancelar um pode
    dar vez ao seguinte: depois de cada um, olhar de novo o servico e a lista. Se o servico deixou de estar `Suspended`, suspender outra vez.
-3. Um servico esta parado quando tudo isto vale: o painel mostra `Suspended`; nao ha deploy em andamento nem esperando; e, desde que as duas
+4. Um servico esta parado quando tudo isto vale: o painel mostra `Suspended`; nao ha deploy em andamento nem esperando; e, desde que as duas
    coisas passaram a valer, foram 10 minutos sem linha nova no log dele. O Render pode levar ate 6 para encerrar a instancia. A prova serve
    tambem para worker, que nao responde a `/health`. Antes dela, contar que ele ainda grava e apaga.
-4. Se nao der para chegar a essa prova, repetir desde o item 1 e chamar na hora o proprietario e quem preparou esta atualizacao. Ate la, nao
+5. Se o bloco do passo 11 ou do 13 ja foi iniciado alguma vez, ele tambem precisa ter acabado: a conexao dele com o banco nao depende do
+   Render. Nao fechar a janela, e esperar `CONCLUIDO` ou `PAROU`. So fechar se ela ficar 10 minutos sem linha nova. Depois, em qualquer
+   caso, rodar o bloco com `$modos = 'conferir', 'conferir'`, que confere duas vezes. Vale a segunda resposta, e so uma destas duas prova o
+   estado do banco:
+   - `Migrations pendentes: nenhuma.`: as seis entraram e nao mudam mais. Um `rotulo` que tenha sobrado so troca o rotulo antigo pelo novo;
+   - as seis pendentes **e** `CONCLUIDO`: nada entrou, e nenhuma outra sessao pode gravar. Com `Ainda ha ... sessao conectada`, o bloco
+     anterior pode estar vivo e ainda confirmar: esperar 10 minutos e repetir.
+6. Se nao der para chegar a essas provas, repetir desde o item 1 e chamar na hora o proprietario e quem preparou esta atualizacao. Ate la, nao
    retomar nem publicar nada.
 
-Depois da `Parada` nada grava nem apaga, e nao ha prazo para decidir. O caminho seguinte esta na tabela do fim.
+Depois da `Parada` nada grava nem apaga, e nao ha prazo para decidir. O caminho seguinte esta na tabela do fim. Se ela foi feita antes de a
+situacao original estar completa, completar agora pelo painel, com os eventos de cada servico mostrando qual estava no ar, e confirmar com o
+proprietario. Sem isso, nada volta a ligar.
 
 O publico fica sem acesso ao web da etapa A ate a etapa E. O backend antigo reaparece por alguns minutos no passo 5, com o banco ainda na
 `1092`. A versao nova entra no ar **fechada** antes da migration, para a antiga nao rodar sobre o banco atualizado. Se algo sair diferente
@@ -499,7 +509,7 @@ Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estad
 | --- | --- | --- |
 | Seis pendentes | `Migrations pendentes: 1093, 1094, 1096, 1097, 1098, 1099.` | Nada mudou. Resolver o motivo do `PAROU` e repetir o bloco. |
 | Seis aplicadas | `Migrations pendentes: nenhuma.` | O bloco nao repete as migrations: confere permissoes e rotulo. Com `CONCLUIDO`, seguir. Com `PAROU`, corrigir o que ele disser e repetir. |
-| Nao se sabe | `Nao se sabe se as seis entraram.` A conexao caiu | Manter suspenso, esperar o banco responder e repetir o bloco. Ele cai em um dos dois casos acima. |
+| Nao se sabe | `Nao se sabe se as seis entraram.` A conexao caiu, ou a janela foi fechada antes do fim | Manter suspenso, esperar o banco responder e rodar o item 5 da `Parada`. Ele cai em um dos dois casos acima. |
 | Qualquer outra lista | Outras migrations em `pendentes` | Parar. Nao tentar corrigir a mao. |
 
 **Etapa D. Conferir por dentro, ainda fechado**
@@ -554,17 +564,19 @@ novas ou alteradas. Nenhuma pode dar erro. Em outra janela, anonima, o endereco 
 | Etapa A | Terminar de suspender os dois, se a situacao original ja esta anotada. Resolver o motivo e continuar **na primeira conferencia que faltou**, sem pular nenhuma ate o passo 4. |
 | Etapa B, passos 5 a 7 | `Parada`. Nenhuma migration rodou. O que a versao antiga gravou no passo 5 e uso normal e fica. Resolvido o motivo, repetir os passos 5 a 8 inteiros. |
 | Etapa B, passo 8 | `Parada`. Se o backend continua suspenso desde o passo 7, e o ultimo deploy dele que deu certo e o commit em vigor, com as provas do passo 6, repetir **so o passo 8**. Senao, repetir os passos 5 a 8. |
-| Etapa C | O backend esta suspenso. Ver a tabela de estados. Se for preciso outro commit, `Parada` e `Republicar fechado`, so depois de saber o estado do banco. |
-| Etapa D, ainda fechado | Se der para resolver sem outro commit, resolver e recomecar no passo 12. Senao, `Parada` e `Republicar fechado`. |
+| Etapa C | Sem `Parada` e com o mesmo commit: ver a tabela de estados e continuar dela. O web segue no ar, fechado. Depois de uma `Parada`, ou com outro commit: `Republicar fechado`. |
+| Etapa D, ainda fechado | Sem `Parada` e com o mesmo commit: resolver e recomecar no passo 12, com o web ainda no ar, fechado. Depois de uma `Parada`, ou com outro commit: `Republicar fechado`. |
 | Etapa E ou F, com algo errado ou com uma publicacao que falhou | `Parada` e `Republicar fechado`, com o mesmo commit ou com o corrigido. |
 | Etapa F, parar so as rotinas | `Parada`, `Republicar fechado` e etapa E, sem o passo 17. O que ja foi apagado nao volta. |
 | Apareceu um worker separado, depois de algo ja ter sido mudado | `Parada`, que o inclui. Nada volta a ligar ate haver um roteiro que o cubra. |
-| Desistir, em qualquer ponto | `Parada` e, se for para reabrir, `Voltar para a versao antiga`. |
+| Desistir sem ter suspendido nada nem mudado variavel | Encerrar. Nao suspender, nao publicar e nao mudar variavel. O Auto-Deploy, se ja foi desligado, fica desligado. |
+| Desistir depois disso | `Parada` e, se for para reabrir, `Voltar para a versao antiga`. |
 
 **Autorizacao para ligar**
 
-Retomar ou publicar um servico depois da `Parada` depende da autorizacao do proprietario, pedida com tudo parado. O pedido diz se o banco
-esta na `1092` ou na `1099` e traz, para cada servico, na ordem em que vai ligar, **duas linhas**:
+Retomar ou publicar um servico depois da `Parada` depende da autorizacao do proprietario, pedida com tudo parado, a situacao original
+completa e o Auto-Deploy desligado, que so volta no passo 19. O pedido diz se o banco esta na `1092` ou na `1099` e traz, para cada servico,
+na ordem em que vai ligar, **duas linhas**:
 
 1. **o que sobe ao retomar**: o ultimo deploy que deu certo. O Render nao publica em servico suspenso, entao ele fica no ar por alguns minutos,
    ate o seguinte ficar `Live`, mais 10 minutos. Se ele apaga dados, nao ha como evitar isso ligando esse servico;
@@ -601,10 +613,11 @@ janela. Se nao se sabe o papel ou a chave do ultimo deploy, contar com a linha q
 
 **Republicar fechado**
 
-Comeca com a `Parada` feita, um commit pronto e aprovado e a `Autorizacao para ligar`. Sem os tres, nao ligar nada: chamar o proprietario e
-quem preparou esta atualizacao.
+Religa os dois servicos, com o mesmo commit ou com outro. Comeca com a `Parada` feita, um commit pronto e aprovado e a `Autorizacao para
+ligar`. Sem os tres, nao ligar nada: chamar o proprietario e quem preparou esta atualizacao.
 
-1. Se o commit mudou, anotar o novo como commit em vigor e remover a copia antiga, se existir, com `git worktree remove ../octaclin-producao`.
+1. Conferir que o Auto-Deploy dos dois esta desligado. Se o commit mudou, anotar o novo como commit em vigor e remover a copia
+   antiga, se existir, com `git worktree remove ../octaclin-producao`.
 2. Nos dois servicos, conferir ou gravar `OCTACLIN_MANUTENCAO_CHAVE`, a mesma e nao vazia. No backend, `OCTACLIN_PROCESSO` em `web`. Nos
    dois, `Health Check Path` em `/health`. Escolher salvar sem publicar.
 3. Web primeiro: fazer o passo 8.
@@ -617,8 +630,8 @@ Se uma publicacao falhar, `Parada`.
 **Voltar para a versao antiga**
 
 Um caminho so, para qualquer ponto em que se desista. Comeca com a `Parada` feita, o banco respondendo, o estado dele conhecido e a
-`Autorizacao para ligar`. Enquanto faltar um deles, o sistema fica parado. Se o bloco do passo 11 nunca rodou com `aplicar`, o banco esta na
-`1092`. Se rodou, vale o que `conferir` mostrar na tabela de estados.
+`Autorizacao para ligar`. Enquanto faltar um deles, o sistema fica parado. Se o bloco do passo 11 nunca foi iniciado, o banco esta na
+`1092`. Se foi, vale o que o item 5 da `Parada` mostrou.
 
 Com o banco na `1099`, e o ultimo recurso: a `a8d36eb7` funciona com as tabelas novas, sem usa-las, mas nao conhece a manutencao e volta a
 gravar o rotulo antigo. Preferir `Republicar fechado`.
@@ -632,8 +645,9 @@ gravar o rotulo antigo. Preferir `Republicar fechado`.
    `banco` e `migracoes` `ok`. Os itens `papel` e `manutencao` nao aparecem nessa versao.
 3. Web, so com o backend conferido: retomar e, em seguida, publicar o commit original **do web**. Esperar `Live` e mais 10 minutos. Conferir o
    commit e, em janela anonima, que a tela de login abre e que o login funciona.
-4. Se o `Health Check Path` foi trocado no passo 2, voltar ao valor original. O Auto-Deploy continua desligado, e nada novo e publicado ate a
-   proxima tentativa. Com o banco na `1092`, ela comeca na etapa A, com um registro novo. Com o banco na `1099`, e por `Republicar fechado`.
+4. Se o `Health Check Path` foi trocado no passo 2, voltar ao valor original. O Auto-Deploy, desligado na `Parada`, fica assim ate a proxima
+   tentativa: nada novo e publicado antes dela. Com o banco na `1092`, ela comeca na etapa A, com um registro novo. Com o banco na `1099`, e
+   por `Republicar fechado`.
 
 Se uma publicacao falhar ou faltar uma prova, `Parada`.
 
