@@ -1057,7 +1057,8 @@ export class ServicoAgenda {
       atual.status = 'reagendada';
       const teleconsulta = resolverTeleconsulta(dados, atual);
       atual.modalidade = teleconsulta.modalidade;
-      atual.linkTeleconsulta = teleconsulta.linkTeleconsulta;
+      // Nulo, e não indefinido: o ORM não grava campo indefinido, e o banco recusa sala em consulta presencial.
+      atual.linkTeleconsulta = teleconsulta.linkTeleconsulta ?? (null as never);
       atual.local = dados.local !== undefined ? textoOpcional(dados.local) : atual.local;
       atual.observacoes = dados.observacoes !== undefined ? textoOpcional(dados.observacoes) : atual.observacoes;
       atual.payload = this.adicionarHistorico(atual.payload, {
