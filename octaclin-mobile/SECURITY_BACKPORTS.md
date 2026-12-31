@@ -20,6 +20,10 @@ Desde 2026-12-30 os overrides tambem selecionam `ws@8.23.2` e `ws@7.5.15` (`GHSA
 `GHSA-c2rc-mfgr-7g6v`). A `glob` 15 remove `globStream()`. Na arvore instalada, so `anyMatchAsync`, do
 `@expo/cli`, a chama, e nada chama `anyMatchAsync`; `dependencias-expo-seguranca.spec.mjs` reprova se isso mudar.
 
+Desde 2026-12-31 os overrides selecionam `ws@8.23.4` e `ws@7.5.16` (`GHSA-8862-65x6-997w` e
+`GHSA-25qv-j4h4-x525`, severidade alta) e `glob@15.0.14` (`GHSA-w4g8-mp59-hhc3`, baixa), que exige
+`minimatch@11.0.26`. Nenhum tem script de instalacao, e as licencas nao mudaram.
+
 ## Remediacoes upstream da auditoria Mobile (2026-11-04)
 
 O CI da PR #446 encontrou 12 advisories de `node-forge`, um de `glob` e um de

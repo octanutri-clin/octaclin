@@ -39,13 +39,14 @@ overrides:
   # 15.0.5, publicada em 2026-12-14 com provenance, cobre tambem GHSA-hp5p-9wvv-f553 e
   # GHSA-c2rc-mfgr-7g6v. A 15 remove globStream(); na arvore, so anyMatchAsync do
   # @expo/cli a chama, e ninguem chama anyMatchAsync (prova em dependencias-expo-seguranca.spec.mjs).
-  glob@>=13.0.0 <15.0.5: 15.0.5
+  # GHSA-w4g8-mp59-hhc3 (low, 2026-12-31): corrigido em 15.0.14, publicada em 2026-12-25; exige minimatch 11.0.26.
+  glob@>=13.0.0 <15.0.14: 15.0.14
   # O patch versionado de @expo/config remove deepmerge do consumidor; manter
   # a aresta removida tambem no grafo que o pnpm gera a partir do registry.
   '@expo/config@57.0.9>deepmerge': '-'
   # GHSA-g3hv-75wg-m249: a versao do Expo fingerprint declara minimatch 10,
   # mas o caminho precisa da correcao publicada em 11.0.1 ou superior.
-  '@expo/fingerprint@0.20.13>minimatch': 11.0.25
+  '@expo/fingerprint@0.20.13>minimatch': 11.0.26
   # Seguranca (2026-12-01): minimatch 11 (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
   # GHSA-hqmv-qgp3-jx75) corrigido em 11.0.8; ws (GHSA-37g9-w4hg-h9qr) em 8.23.0 e
   # 7.5.14; terser (GHSA-6jpm-p5cq-9q44) em 5.51.3. Todos no toolchain Expo/Metro.
@@ -53,10 +54,11 @@ overrides:
   # compartilhado de matchers), corrigido em 11.0.10.
   # GHSA-p9q2-3w37-w9wr (moderate, 2026-12-30): custo de CPU ao compilar padroes, corrigido em
   # 11.0.25, publicada em 2026-12-25 com provenance.
-  minimatch@>=11.0.0 <11.0.25: 11.0.25
+  minimatch@>=11.0.0 <11.0.26: 11.0.26
   # GHSA-rx28-c24h-x234 e GHSA-w7p6-25gg-jppr (high, 2026-12-30): ws corrigido em 8.23.2 e 7.5.15.
-  ws@>=8.0.0 <8.23.2: 8.23.2
-  ws@>=7.0.0 <7.5.15: 7.5.15
+  # GHSA-8862-65x6-997w e GHSA-25qv-j4h4-x525 (high, 2026-12-31): corrigidos em 8.23.4 e 7.5.16, de 2026-12-18.
+  ws@>=8.0.0 <8.23.4: 8.23.4
+  ws@>=7.0.0 <7.5.16: 7.5.16
   terser@>=5.0.0 <5.51.3: 5.51.3
   # GHSA-mrhx-c7xc-m3w5: Zod 3 nao tem backport upstream. Limitar o override
   # aos dois consumidores de schemas da CLI Expo 57; testes reais de plugin,
