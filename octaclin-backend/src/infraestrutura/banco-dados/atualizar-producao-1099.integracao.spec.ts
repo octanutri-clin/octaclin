@@ -143,7 +143,7 @@ suite('atualização de produção em PostgreSQL descartável', () => {
     expect(saida.join('\n')).toMatch(/Nenhuma das seis ficou aplicada/);
   });
 
-  it.each(['conferir', 'aplicar', 'rotulo'] as const)('%s: conectar não escreve, mesmo com a configuração mandando (R4-794-06)', async (modo) => {
+  it.each(['conferir', 'aplicar', 'rotulo', 'estado'] as const)('%s: conectar não escreve, mesmo com a configuração mandando (R4-794-06)', async (modo) => {
     await owner.query("create database vazio owner dona");
     const vazio = new Client({ ...conn, database: 'vazio', user: 'owner', password: 'owner-synthetic' });
     await vazio.connect();
@@ -179,7 +179,7 @@ suite('atualização de produção em PostgreSQL descartável', () => {
   });
 
   it('recusa outro banco do mesmo endpoint, mesmo igual em tudo (R4-794-07)', async () => {
-    for (const modo of ['conferir', 'aplicar', 'rotulo'] as const) {
+    for (const modo of ['conferir', 'aplicar', 'rotulo', 'estado'] as const) {
       await expect(rodar(modo, {}, undefined, { banco: 'o_do_backend' })).rejects.toThrow('outro banco');
     }
     expect(await aplicadas()).toHaveLength(1);
@@ -272,6 +272,106 @@ suite('atualização de produção em PostgreSQL descartável', () => {
     await rodar('conferir');
     expect(saida.join('\n')).toMatch(/pendentes: nenhuma/);
     expect(await aplicadas()).toHaveLength(7);
+  });
+
+  it('estado: diz 1092 ou 1099 sem mudar nada, e o rótulo antigo não esconde a 1099 (R4-794-35)', async () => {
+    await rodar('estado');
+    expect(saida.at(-1)).toBe('Estado do banco: 1092. Nenhuma das seis entrou.');
+    expect(await aplicadas()).toHaveLength(1);
+    expect(await antigos()).toBe(1);
+
+    await rodar('aplicar');
+    saida.length = 0;
+    await rodar('estado');
+    expect(saida.at(-1)).toBe('Estado do banco: 1099. As seis entraram. Fichas com o rotulo antigo: 0.');
+
+    await nova();
+    await expect(rodar('conferir')).rejects.toThrow('rotulo');
+    saida.length = 0;
+    await rodar('estado');
+    expect(saida.at(-1)).toBe('Estado do banco: 1099. As seis entraram. Fichas com o rotulo antigo: 1.');
+    expect(await antigos()).toBe(1);
+  });
+
+  it('estado: não aceita outra lista de pendentes', async () => {
+    await owner.query("insert into migrations(timestamp, name) values (1720000001096, 'RegistrosFinanceiros1720000001096')");
+    await expect(rodar('estado')).rejects.toThrow('pendentes');
+    expect(saida.join('\n')).not.toMatch(/Estado do banco/);
+  });
+
+  it.each(['1092', '1099'])('estado: não responde na %s enquanto a aplicação está conectada', async (versao) => {
+    if (versao === '1099') await rodar('aplicar');
+    saida.length = 0;
+    const app = await cliente('aplicacao');
+    try { await expect(rodar('estado')).rejects.toThrow('sessao conectada'); } finally { await app.end(); }
+    expect(saida).toEqual([]);
+  });
+
+  it('estado: a lista é lida depois de provar que não há outra sessão (R4-794-32)', async () => {
+    const criar = DataSource.prototype.createQueryRunner;
+    const espia = jest.spyOn(DataSource.prototype, 'createQueryRunner').mockImplementation(function (this: DataSource, ...args) {
+      const q = criar.apply(this, args);
+      const consultar = q.query.bind(q) as (...a: unknown[]) => Promise<unknown>;
+      // O efeito de um `aplicar` anterior que confirma e sai no instante em que as sessões vão ser contadas.
+      q.query = (async (sql: string, ...resto: unknown[]) => {
+        if (sql.includes('pg_stat_activity')) {
+          for (const { name } of migrations) await owner.query('insert into migrations(timestamp, name) values ($1, $2)', [name.slice(-13), name]);
+        }
+        return consultar(sql, ...resto);
+      }) as never;
+      return q;
+    });
+    try { await rodar('estado'); } finally { espia.mockRestore(); }
+    expect(saida.at(-1)).toMatch(/^Estado do banco: 1099/);
+  });
+
+  it('rotulo ainda aberto na 1099: nada é aprovado enquanto ele trava as fichas (R4-794-36)', async () => {
+    await rodar('aplicar');
+    const espia = aoConfirmar(async (confirmar) => {
+      // O dano: com a trava aberta, a aplicação não consegue gravar.
+      const app = await cliente('aplicacao');
+      try {
+        await app.query("set lock_timeout = '300ms'");
+        await app.query("select set_config('app.tenant_id', $1, false)", [tenant]);
+        await expect(app.query('update pacientes set legal_basis = legal_basis')).rejects.toMatchObject({ code: '55P03' });
+      } finally { await app.end(); }
+      saida.length = 0;
+      for (const modo of ['estado', 'conferir', 'aplicar', 'rotulo'] as const) await expect(rodar(modo)).rejects.toThrow('sessao');
+      expect(saida.join('\n')).not.toMatch(/Estado do banco|conferidos/);
+      await confirmar();
+    });
+    try { await rodar('rotulo'); } finally { espia.mockRestore(); }
+    for (const modo of ['conferir', 'estado'] as const) await rodar(modo);
+    expect(saida.at(-1)).toMatch(/^Estado do banco: 1099/);
+  });
+
+  it('aplicar ainda aberto: estado não responde (R4-794-32)', async () => {
+    const espia = aoConfirmar(async (confirmar) => {
+      saida.length = 0;
+      await expect(rodar('estado')).rejects.toThrow('sessao conectada');
+      expect(saida).toEqual([]);
+      await confirmar();
+    });
+    try { await rodar('aplicar'); } finally { espia.mockRestore(); }
+    await rodar('estado');
+    expect(saida.at(-1)).toMatch(/^Estado do banco: 1099/);
+  });
+
+  it('a sessão administrativa abandonada termina sozinha', async () => {
+    const conectar = DataSource.prototype.initialize;
+    let opcoes = '';
+    const espia = jest.spyOn(DataSource.prototype, 'initialize').mockImplementation(function (this: DataSource) {
+      opcoes = (this.options as unknown as { extra: { options: string } }).extra.options;
+      return conectar.call(this);
+    });
+    try { await rodar('conferir'); } finally { espia.mockRestore(); }
+    const c = new Client({ ...conn, user: 'dona', password: 'sintetica', options: opcoes });
+    await c.connect();
+    try {
+      const { rows } = await c.query(`select current_setting('idle_in_transaction_session_timeout') as transacao,
+        current_setting('idle_session_timeout') as parada, current_setting('statement_timeout') as comando`);
+      expect(rows).toEqual([{ transacao: '1min', parada: '1min', comando: '5min' }]);
+    } finally { await c.end(); }
   });
 
   it('falha depois de confirmar com a conexão viva: diz que as seis ficaram', async () => {

@@ -369,8 +369,8 @@ desta secao.
 
 - o commit em vigor e o que os passos mandam anotar;
 - a **situacao original**: o que o passo 1 manda anotar, completo **antes** da primeira mudanca. Se ela nao esta completa, nada foi mudado ainda;
-- cada configuracao que esta execucao mudou, e cada deploy que chegou a `Live`: servico, commit, se tinha a chave de manutencao e, no
-  backend, o `OCTACLIN_PROCESSO`.
+- cada configuracao que esta execucao mudou, com o valor de antes ou que ela nao existia;
+- cada deploy que chegou a `Live`: servico, commit, se tinha a chave de manutencao e, no backend, o `OCTACLIN_PROCESSO`.
 
 **Um deploy por vez.** Antes de publicar ou retomar um servico, e antes de aceitar qualquer conferencia dele, abrir a lista de deploys e ver que
 nao ha nenhum em andamento nem esperando: ele pode assumir depois da conferencia. Se houver, esperar terminar e refazer as conferencias no
@@ -390,11 +390,15 @@ apaga dados. Nao espera autorizacao e passa na frente de `Um deploy por vez`.
    tambem para worker, que nao responde a `/health`. Antes dela, contar que ele ainda grava e apaga.
 5. Se o bloco do passo 11 ou do 13 ja foi iniciado alguma vez, ele tambem precisa ter acabado: a conexao dele com o banco nao depende do
    Render. Nao fechar a janela, e esperar `CONCLUIDO` ou `PAROU`. So fechar se ela ficar 10 minutos sem linha nova. Depois, em qualquer
-   caso, rodar o bloco com `$modos = 'conferir', 'conferir'`, que confere duas vezes. Vale a segunda resposta, e so uma destas duas prova o
-   estado do banco:
-   - `Migrations pendentes: nenhuma.`: as seis entraram e nao mudam mais. Um `rotulo` que tenha sobrado so troca o rotulo antigo pelo novo;
-   - as seis pendentes **e** `CONCLUIDO`: nada entrou, e nenhuma outra sessao pode gravar. Com `Ainda ha ... sessao conectada`, o bloco
-     anterior pode estar vivo e ainda confirmar: esperar 10 minutos e repetir.
+   caso, rodar o bloco com `$modos = @('estado')`. Ele so le: primeiro prova que nenhuma outra sessao pode gravar nem travar as fichas, e so
+   entao diz em que versao o banco esta. A prova e uma destas linhas, **com** `CONCLUIDO`:
+   - `Estado do banco: 1092.`: nenhuma das seis entrou;
+   - `Estado do banco: 1099.`: as seis entraram. Se a linha contar fichas com o rotulo antigo, a prova vale do mesmo jeito: elas se resolvem no
+     passo 13, antes de abrir.
+
+   Com `Ainda ha ... sessao conectada`, um bloco anterior pode estar vivo, e ainda confirmar ou segurar as fichas: nao ha prova. Esperar 10
+   minutos e repetir. Um bloco abandonado e encerrado pelo proprio banco nesse tempo. `CONCLUIDO` de `conferir` **nao** serve aqui. Se outro
+   bloco for iniciado depois da prova, faze-la de novo.
 6. Se nao der para chegar a essas provas, repetir desde o item 1 e chamar na hora o proprietario e quem preparou esta atualizacao. Ate la, nao
    retomar nem publicar nada.
 
@@ -499,9 +503,10 @@ So seguir para a etapa C com o backend conferido no passo 6 **e** suspenso no pa
 
 O comando conecta em somente leitura e ignora qualquer configuracao que mande migrar, sincronizar ou instalar extensao ao conectar. So
 libera a escrita depois de conferir o commit, a pasta limpa, o endpoint, o banco realmente aberto, a role owner, a role da aplicacao, a
-lista exata de pendentes (1093, 1094, 1096, 1097, 1098 e 1099; nao existe 1095) e a ausencia de outra sessao que possa gravar fichas. As
-seis entram em uma transacao so, junto com a conferencia das permissoes da aplicacao e do rotulo: ou fica tudo, ou nada. Cada espera por
-uma tabela em uso para em 10 segundos.
+lista exata de pendentes (1093, 1094, 1096, 1097, 1098 e 1099; nao existe 1095) e a ausencia de outra sessao que possa gravar fichas. Com as
+seis ja aplicadas, a aplicacao pode estar conectada, mas nenhuma outra sessao: um bloco anterior ainda aberto travaria as fichas. As seis
+entram em uma transacao so, junto com a conferencia das permissoes da aplicacao e do rotulo: ou fica tudo, ou nada. Cada espera por uma
+tabela em uso para em 10 segundos.
 
 Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estados o banco esta:
 
@@ -509,7 +514,7 @@ Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estad
 | --- | --- | --- |
 | Seis pendentes | `Migrations pendentes: 1093, 1094, 1096, 1097, 1098, 1099.` | Nada mudou. Resolver o motivo do `PAROU` e repetir o bloco. |
 | Seis aplicadas | `Migrations pendentes: nenhuma.` | O bloco nao repete as migrations: confere permissoes e rotulo. Com `CONCLUIDO`, seguir. Com `PAROU`, corrigir o que ele disser e repetir. |
-| Nao se sabe | `Nao se sabe se as seis entraram.` A conexao caiu, ou a janela foi fechada antes do fim | Manter suspenso, esperar o banco responder e rodar o item 5 da `Parada`. Ele cai em um dos dois casos acima. |
+| Nao se sabe | `Nao se sabe se as seis entraram.` A conexao caiu, ou a janela foi fechada antes do fim | Manter suspenso, esperar o banco responder e rodar o bloco com `$modos = @('estado')`, como no item 5 da `Parada`. Ele cai em um dos dois casos acima. |
 | Qualquer outra lista | Outras migrations em `pendentes` | Parar. Nao tentar corrigir a mao. |
 
 **Etapa D. Conferir por dentro, ainda fechado**
@@ -526,6 +531,7 @@ Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estad
     - `CONCLUIDO`: seguir.
     - `Ha ficha com o rotulo antigo`: a versao antiga gravou depois da migration. Rodar o bloco com `$modos = 'rotulo', 'conferir'` e
       so seguir com `CONCLUIDO`.
+    - `Ainda ha ... sessao conectada`: um bloco anterior pode estar aberto, travando as fichas. Esperar 10 minutos e repetir.
     - Outro motivo: nao seguir, ainda fechado.
 
     Quem retoma uma execucao interrompida nesta etapa recomeca no passo 12 e passa por este, mesmo com a versao nova ja no ar: a saude dela
@@ -569,14 +575,16 @@ novas ou alteradas. Nenhuma pode dar erro. Em outra janela, anonima, o endereco 
 | Etapa E ou F, com algo errado ou com uma publicacao que falhou | `Parada` e `Republicar fechado`, com o mesmo commit ou com o corrigido. |
 | Etapa F, parar so as rotinas | `Parada`, `Republicar fechado` e etapa E, sem o passo 17. O que ja foi apagado nao volta. |
 | Apareceu um worker separado, depois de algo ja ter sido mudado | `Parada`, que o inclui. Nada volta a ligar ate haver um roteiro que o cubra. |
-| Desistir sem ter suspendido nada nem mudado variavel | Encerrar. Nao suspender, nao publicar e nao mudar variavel. O Auto-Deploy, se ja foi desligado, fica desligado. |
-| Desistir depois disso | `Parada` e, se for para reabrir, `Voltar para a versao antiga`. |
+| Desistir sem ter suspendido nada que estava no ar, nem publicado | Olhar no registro cada configuracao que esta execucao mudou: sonda e variaveis. Devolver cada uma ao valor da situacao original, escolhendo salvar sem publicar, e conferir. Variavel que nao existia e apagada. Se nada mudou, so encerrar. Nao suspender, retomar nem publicar nada: o que ja estava suspenso continua. O Auto-Deploy, se foi desligado, fica desligado. |
+| Desistir depois disso, para reabrir | `Parada` e `Voltar para a versao antiga`. |
+| Desistir depois disso, para deixar parado | `Parada`. As configuracoes ficam como estao, e o registro, que diz o que foi mudado, continua valendo. Ligar depois passa pela `Autorizacao para ligar`. |
 
 **Autorizacao para ligar**
 
 Retomar ou publicar um servico depois da `Parada` depende da autorizacao do proprietario, pedida com tudo parado, a situacao original
-completa e o Auto-Deploy desligado, que so volta no passo 19. O pedido diz se o banco esta na `1092` ou na `1099` e traz, para cada servico,
-na ordem em que vai ligar, **duas linhas**:
+completa e o Auto-Deploy desligado, que so volta no passo 19. Se o bloco do banco ja foi iniciado, ela tambem depende da prova do item 5 da
+`Parada`, na `1092` ou na `1099`. O pedido diz em qual das duas o banco esta e traz, para cada servico, na ordem em que vai ligar,
+**duas linhas**:
 
 1. **o que sobe ao retomar**: o ultimo deploy que deu certo. O Render nao publica em servico suspenso, entao ele fica no ar por alguns minutos,
    ate o seguinte ficar `Live`, mais 10 minutos. Se ele apaga dados, nao ha como evitar isso ligando esse servico;
@@ -631,7 +639,7 @@ Se uma publicacao falhar, `Parada`.
 
 Um caminho so, para qualquer ponto em que se desista. Comeca com a `Parada` feita, o banco respondendo, o estado dele conhecido e a
 `Autorizacao para ligar`. Enquanto faltar um deles, o sistema fica parado. Se o bloco do passo 11 nunca foi iniciado, o banco esta na
-`1092`. Se foi, vale o que o item 5 da `Parada` mostrou.
+`1092`. Se foi, vale so a prova do item 5 da `Parada`.
 
 Com o banco na `1099`, e o ultimo recurso: a `a8d36eb7` funciona com as tabelas novas, sem usa-las, mas nao conhece a manutencao e volta a
 gravar o rotulo antigo. Preferir `Republicar fechado`.

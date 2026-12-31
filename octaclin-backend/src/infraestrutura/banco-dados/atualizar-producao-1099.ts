@@ -8,8 +8,8 @@ import { criarOpcoesTypeOrm } from './opcoes-typeorm';
  * Confere e altera na mesma conexao, para o alvo conferido ser o alvo alterado. Nunca mostra a URL nem o texto de erro do
  * banco, que pode trazer endereco ou dado. Apagar este arquivo depois que producao estiver na 1099.
  */
-export type Modo = 'conferir' | 'aplicar' | 'rotulo';
-const MODOS: readonly string[] = ['conferir', 'aplicar', 'rotulo'];
+export type Modo = 'conferir' | 'aplicar' | 'rotulo' | 'estado';
+const MODOS: readonly string[] = ['conferir', 'aplicar', 'rotulo', 'estado'];
 const PENDENTES = '1093, 1094, 1096, 1097, 1098, 1099';
 const ANTIGO = 'cfm_guarda_prontuario';
 const NOVO = 'cfn_594_2017_lei_13787_2018';
@@ -70,12 +70,15 @@ async function conferirBanco(q: QueryRunner, alvo: Pick<Alvo, 'banco' | 'roleApl
   if (!aplicacao.ok) throw new Parada('A role da aplicacao anotada nao existe neste banco ou nao tem o acesso esperado.');
 }
 
-async function exigirSemEscritores(q: QueryRunner): Promise<void> {
+/** Quem pode gravar ficha tambem pode segurar uma trava nela. `noAr` e a role que pode estar conectada, na 1099 com o backend no ar. */
+async function exigirSemEscritores(q: QueryRunner, noAr?: string): Promise<void> {
   const [linha] = await q.query(`select count(*)::int as total from pg_stat_activity a join pg_roles r on r.rolname = a.usename
-    where a.datname = current_database() and a.pid <> pg_backend_pid() and not r.rolsuper
-      and has_table_privilege(a.usename, 'public.pacientes', 'UPDATE')`);
+    where a.datname = current_database() and a.pid <> pg_backend_pid() and not r.rolsuper and a.usename is distinct from $1
+      and has_table_privilege(a.usename, 'public.pacientes', 'UPDATE')`, [noAr ?? null]);
   if (linha.total) {
-    throw new Parada(`Ainda ha ${linha.total} sessao conectada que pode gravar. Confira se o backend esta suspenso, feche o SQL Editor, espere 10 minutos e repita.`);
+    throw new Parada(noAr
+      ? `Ainda ha ${linha.total} sessao conectada que nao e a da aplicacao e pode travar as fichas. Pode ser um bloco anterior. Feche o SQL Editor, espere 10 minutos e repita.`
+      : `Ainda ha ${linha.total} sessao conectada que pode gravar. Confira se o backend esta suspenso, feche o SQL Editor, espere 10 minutos e repita.`);
   }
 }
 
@@ -138,7 +141,9 @@ function opcoesAdministrativas(opcoes: DataSourceOptions, espera: string): DataS
     installExtensions: false,
     extra: {
       ...(opcoes as { extra?: object }).extra,
-      options: `-c default_transaction_read_only=on -c lock_timeout=${espera} -c statement_timeout=5min`
+      options: `-c default_transaction_read_only=on -c lock_timeout=${espera} -c statement_timeout=5min `
+        // Se o computador cair no meio, o banco encerra a sessao, e a trava dela, sem depender de ninguem.
+        + '-c idle_in_transaction_session_timeout=1min -c idle_session_timeout=1min'
     }
   } as DataSourceOptions;
 }
@@ -152,11 +157,19 @@ export async function atualizar(
   try {
     await conferirBanco(q, alvo);
     const executor = new MigrationExecutor(fonte, q);
+    // Antes de ler a lista: sem outra sessao, ela nao muda mais.
+    if (modo === 'estado') await exigirSemEscritores(q);
     const pendentes = await lerPendentes(executor);
     escrever(`Migrations registradas nesta versao: ${fonte.migrations.length}.`);
     escrever(`Migrations pendentes: ${pendentes || 'nenhuma'}.`);
     const liberarEscrita = () => q.query("select set_config('default_transaction_read_only', 'off', false)");
 
+    if (modo === 'estado') {
+      if (pendentes === PENDENTES) return escrever('Estado do banco: 1092. Nenhuma das seis entrou.');
+      if (pendentes) throw new Parada(`As pendentes deviam ser: ${PENDENTES}, ou nenhuma. Nao retome nada.`);
+      return escrever(`Estado do banco: 1099. As seis entraram. Fichas com o rotulo antigo: ${await contarAntigos(q)}.`);
+    }
+    if (!pendentes) await exigirSemEscritores(q, alvo.roleAplicacao);
     if (modo === 'rotulo') {
       if (pendentes) throw new Parada('Ainda ha migrations pendentes. Nada foi alterado.');
       await liberarEscrita();
@@ -182,7 +195,7 @@ export async function atualizar(
 
 async function principal(): Promise<void> {
   const [modo = '', commit = '', endpoint = '', banco = '', roleAplicacao = ''] = process.argv.slice(2);
-  if (!MODOS.includes(modo)) throw new Parada('Uso: conferir|aplicar|rotulo <commit> <endpoint> <banco> <role da aplicacao>');
+  if (!MODOS.includes(modo)) throw new Parada('Uso: conferir|aplicar|rotulo|estado <commit> <endpoint> <banco> <role da aplicacao>');
   const alvo = { commit, endpoint, banco, roleAplicacao };
   conferirAlvo(alvo, process.env.DATABASE_URL);
   await atualizar(modo as Modo, alvo, criarOpcoesTypeOrm() as DataSourceOptions, (linha) => console.log(linha));
