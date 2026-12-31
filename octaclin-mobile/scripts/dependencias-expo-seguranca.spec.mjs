@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
@@ -36,6 +36,27 @@ test('glob recusa travessia de projeto quando AbortSignal já está cancelado', 
   const motivo = new Error('cancelamento-sintetico');
   controller.abort(motivo);
   await assert.rejects(glob('**/*', { cwd, signal: controller.signal }), erro => erro === motivo);
+});
+
+// glob 15 (GHSA-ph72-6qx5-m2gq) removeu globStream(). O Expo CLI ainda a cita em anyMatchAsync, que nada chama.
+test('nenhum caminho vivo do Expo usa globStream, removida na glob 15', () => {
+  const pacotes = [
+    ['@expo/cli', dirname(requireExpo.resolve('@expo/cli/package.json'))],
+    ['@expo/config', dirname(requireExpo.resolve('@expo/config/package.json'))],
+    ['@expo/config-plugins', dirname(requireExpo.resolve('@expo/config-plugins/package.json'))],
+    ['@expo/fingerprint', dirname(requireExpo.resolve('@expo/fingerprint/package.json'))],
+    ['@expo/metro-config', dirname(requireExpo.resolve('@expo/metro-config/package.json'))],
+  ];
+  const usam = padrao => pacotes.flatMap(([nome, raiz]) => {
+    const arquivos = readdirSync(join(raiz, 'build'), { recursive: true }).filter(arquivo => arquivo.endsWith('.js'));
+    assert.ok(arquivos.length > 0, `${nome} sem arquivos para conferir`);
+    return arquivos
+      .filter(arquivo => padrao.test(readFileSync(join(raiz, 'build', arquivo), 'utf8')))
+      .map(arquivo => `${nome}/${relative('.', arquivo).split(sep).join('/')}`);
+  });
+  assert.ok(usam(/\bglobSync\b/).length > 0, 'a busca precisa enxergar os usos que existem');
+  assert.deepEqual(usam(/\bglobStream(?:Sync)?\b|\.stream(?:Sync)?\)\(/), ['@expo/cli/src/utils/glob.js']);
+  assert.deepEqual(usam(/\banyMatchAsync\b/), ['@expo/cli/src/utils/glob.js']);
 });
 
 test('minimatch usado por fingerprint preserva dot/matchBase/extglob e interface de classe', () => {
