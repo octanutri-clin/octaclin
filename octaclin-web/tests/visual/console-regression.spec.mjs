@@ -2723,6 +2723,31 @@ test.describe('agenda de producao', () => {
     await assertSemOverflowHorizontal(page);
   });
 
+  test('R4-788-28: canal que o paciente não aceita aparece explicado, sem oferecer nova tentativa', async ({ page }) => {
+    await prepararDashboardMockado(page);
+    const inicio = Date.now() + 24 * 60 * 60 * 1000;
+    await page.route('**/api/agenda/consultas', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{
+          id: 'recusa', tenantId: 'tenant-1', pacienteId: 'paciente-recusa', pacienteNome: 'Paciente Sem Canal', profissionalId: 'profissional-1',
+          profissionalNome: 'Dra. Carla', titulo: 'Consulta', inicioEm: new Date(inicio).toISOString(), fimEm: new Date(inicio + 60 * 60 * 1000).toISOString(),
+          timezone: 'America/Sao_Paulo', status: 'agendada', payload: {}, googleEventId: 'evento-recusa',
+          notificacoes: { email: { status: 'enviado', mensagemId: 'mensagem-1' }, whatsapp: { status: 'ignorado', motivo: 'preferencia_desativada' }, googleCalendar: { sincronizado: true } },
+          criadoEm: '2026-07-20T10:00:00.000Z', atualizadoEm: '2026-07-20T10:00:00.000Z'
+        }])
+      });
+    });
+    await page.goto('/agenda');
+    const cartao = page.locator('article').filter({ hasText: 'Paciente Sem Canal' });
+    await expect(cartao.getByText('Não enviado: o paciente não aceita este canal')).toHaveCount(1);
+    await expect(cartao.getByRole('button', { name: 'Tentar integrações novamente' })).toHaveCount(0);
+    await expect(cartao.getByText(/Ignorado/)).toHaveCount(0);
+    await assertSemOverflowHorizontal(page);
+  });
+
   test('R4-788-17: aviso parado na fila aparece no cartão e pode ser reenviado; o que está no prazo, não', async ({ page }) => {
     await prepararDashboardMockado(page);
     const inicio = Date.now() + 3 * 60 * 60 * 1000;

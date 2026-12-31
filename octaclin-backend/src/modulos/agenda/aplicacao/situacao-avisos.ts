@@ -81,7 +81,7 @@ function situacaoDoAviso(
   if (status === 'cancelado') {
     if (erro === 'aviso_ja_entregue') return falhou(NAO_CONFIRMADO);
     if (erro === 'aviso_explicito_pendente') return gravado;
-    if (erro === 'ficha_indisponivel') return { status: 'ignorado', motivo: erro };
+    if (erro === 'ficha_indisponivel' || erro === 'preferencia_desativada') return { status: 'ignorado', motivo: erro };
     if (agendamento && STATUS_CONSULTA_TERMINAIS.includes(consulta.status as never)) return { status: 'ignorado', motivo: 'consulta_encerrada' };
     return falhou('Não enviado: a consulta, o contato ou o modelo mudou. Tente de novo para enviar o aviso atual.');
   }

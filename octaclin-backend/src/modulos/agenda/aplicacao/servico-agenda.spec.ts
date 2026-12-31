@@ -1003,7 +1003,7 @@ describe('ServicoAgenda', () => {
     expect(notificacoes.email).toEqual({ status: 'falhou', erro: 'Falha ao gravar o aviso; reprocesse para tentar de novo.' });
     expect(notificacoes.whatsapp).toEqual({ status: 'pendente', mensagemId: 'mensagem-whatsapp' });
     const [, devolucao] = gerenciador.query.mock.calls.find(([sql]) => String(sql).startsWith('update outbox_eventos'))!;
-    expect(devolucao!.slice(-2)).toEqual(['{"canais":["email"]}', false]);
+    expect(devolucao!.slice(2)).toEqual(['pendente', false, 'aviso_nao_conferido', '{"canais":["email"],"falhas":{"email":1}}']);
     expect(comunicacoes.publicarEventoNotificacao.mock.calls).toEqual([['tenant-1', 'mensagem-whatsapp']]);
   });
 

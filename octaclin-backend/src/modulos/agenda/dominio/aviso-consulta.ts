@@ -55,6 +55,17 @@ export function linkTeleconsultaDoAviso(consulta: ConsultaDoAviso, tipo: TipoAvi
   return normalizarLinkTeleconsulta(consulta.linkTeleconsulta);
 }
 
+/**
+ * R4-788-29: o lembrete (o de 24 horas ou uma etapa do calendário) foi escrito para a consulta como ela é agora: horário, modalidade
+ * e sala. O payload dele guarda esses campos; a etapa do calendário não traz o fim, que também não aparece no texto.
+ */
+export function lembreteAtual(consulta: ConsultaDoAviso, payload: Record<string, unknown>): boolean {
+  return payload.consultaInicioEm === consulta.inicioEm.toISOString() &&
+    (payload.consultaFimEm === undefined || payload.consultaFimEm === consulta.fimEm.toISOString()) &&
+    normalizarModalidadeConsulta(payload.modalidade) === normalizarModalidadeConsulta(consulta.modalidade) &&
+    (payload.linkTeleconsulta ?? undefined) === linkTeleconsultaDoAviso(consulta, 'agendamento');
+}
+
 export function versaoAvisoConsulta(consulta: ConsultaDoAviso, tipo: TipoAvisoConsulta): string {
   const payload = consulta.payload ?? {};
   const partes = [

@@ -27,6 +27,7 @@
 | NUX-01 | A | Sem outra pendência, a consulta remarcada não mostrava o botão de reenviar; o servidor aceitaria um pedido que a tela não oferece | P1 | Botão aparece quando a consulta é futura | Aplicado |
 | NUX-02 | A | "Ignorado: consulta_passada" é código interno | P2 | "Não enviado: a consulta já tinha começado" | Aplicado |
 | PUX-01 | A | Oferecer o botão na consulta que já passou convidaria a um clique sem efeito | P2 | Botão não aparece enquanto o horário já passou | Aplicado |
+| NUX-04 | A | Com o canal recusado pelo paciente, a agenda mostraria o código `preferencia_desativada` (R4-788-28) | P2 | "Não enviado: o paciente não aceita este canal", sem botão de tentar de novo | Aplicado |
 | NUX-03 | C | Ao remarcar, a tela não lembra que o paciente não foi avisado do horário novo | P2 | Aviso de remarcação é mudança de produto; fica para decisão do proprietário | BACKLOG |
 
-Nenhum P0. Evidência: `console-regression.spec.mjs` (R4-788-07) e `acessibilidade.spec.mjs` (agenda), nos dois tamanhos de tela.
+Nenhum P0. Evidência: `console-regression.spec.mjs` (R4-788-07 e R4-788-28) e `acessibilidade.spec.mjs` (agenda), nos dois tamanhos de tela.

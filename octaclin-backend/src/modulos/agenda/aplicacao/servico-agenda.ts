@@ -96,7 +96,9 @@ const LIMITE_AVISOS_LIDOS = 20;
 const ERRO_CONTATO_A_CONFERIR =
   'O contato deste aviso não está mais na ficha ou foi associado a outro paciente. Confira o contato na ficha antes de tentar de novo.';
 /** Motivos que podem deixar de valer: o reprocessamento confere de novo. Os outros são definitivos. */
-const IGNORADOS_REAVALIAVEIS: ReadonlySet<string> = new Set(['canal_ausente', 'template_ausente', 'consulta_passada']);
+const IGNORADOS_REAVALIAVEIS: ReadonlySet<string> = new Set(['canal_ausente', 'template_ausente', 'consulta_passada', 'preferencia_desativada']);
+/** R4-788-28: o contato é o da ficha, e o paciente recusa o canal. */
+const CANAL_RECUSADO: ResultadoNotificacaoAgenda = { status: 'ignorado', motivo: 'preferencia_desativada' };
 
 type CanalAvisoAgenda = 'email' | 'whatsapp' | 'cancelamentoEmail' | 'cancelamentoWhatsapp';
 /** Template com que o resultado de um canal foi produzido (R4-691-30). */
@@ -1513,9 +1515,9 @@ export class ServicoAgenda {
 
       const pacienteNome = this.criptografia.descriptografar(paciente.nomeCriptografado);
       const profissionalNome = profissional ? this.criptografia.descriptografar(profissional.nomeCriptografado) : undefined;
-      const daFicha = { email: this.obterEmailPaciente(paciente), whatsapp: this.obterWhatsappPaciente(paciente) };
-      const emailContato = textoOpcional(dados.emailContato) ?? daFicha.email;
-      const whatsappContato = textoOpcional(dados.whatsappContato) ?? daFicha.whatsapp;
+      const daFicha = this.obterContatoPaciente(paciente);
+      const emailContato = textoOpcional(dados.emailContato) ?? (daFicha.preferencias.email ? daFicha.email : undefined);
+      const whatsappContato = textoOpcional(dados.whatsappContato) ?? (daFicha.preferencias.whatsapp ? daFicha.whatsapp : undefined);
       const teleconsulta = resolverTeleconsulta(dados);
       const financeiro = await this.resolverFinanceiroDaConsulta(gerenciador, tenantId, paciente.id, dados);
       const textoMensagem = this.montarTextoMensagem(pacienteNome, inicioEm, teleconsulta.linkTeleconsulta);
@@ -1952,16 +1954,15 @@ export class ServicoAgenda {
         const preparado = this.prepararAviso(tipo, contexto, canais, templates, evento);
         if ('ignorado' in preparado) return { resultado: preparado.ignorado, novo: false };
         const { dados } = preparado;
-        const contatoDeOutraFicha = (mensagemId?: string) => ({
-          resultado: { status: 'falhou' as const, ...(mensagemId ? { mensagemId } : {}), erro: ERRO_CONTATO_A_CONFERIR }, novo: false
-        });
         let origem = await this.origemDoDestino(savepoint, tenantId, contexto.consulta, tipo, anterior);
-        if (origem === 'perdido') return contatoDeOutraFicha(anterior?.id);
+        let mensagemId = anterior?.id;
         const mensagens = savepoint.getRepository(MensagemNotificacaoOrm);
         let chaveIdempotencia = await this.chaveAvisoInicial(tenantId, contexto.consulta, this.tipoAviso(evento), dados.canalId, savepoint);
         for (let lidos = 0; lidos < LIMITE_AVISOS_LIDOS; lidos += 1) {
           const existente = await mensagens.findOne({ where: { tenantId, chaveIdempotencia } });
           if (!existente) {
+            if (origem === 'recusado') return { resultado: CANAL_RECUSADO, novo: false };
+            if (origem === 'perdido') return { resultado: { status: 'falhou', ...(mensagemId ? { mensagemId } : {}), erro: ERRO_CONTATO_A_CONFERIR }, novo: false };
             const conferirDestino = async () => origem;
             const criada = await savepoint
               .transaction((transacao) => this.comunicacoes.dispararAvisoAgenda(tenantId, { ...dados, chaveIdempotencia }, { transacao, conferirDestino }))
@@ -1976,7 +1977,7 @@ export class ServicoAgenda {
           const vigente = await this.resultadoSeAindaVale(savepoint, tenantId, existente, contexto.consulta, this.tipoAviso(evento), templates);
           if (vigente) return { ...vigente, novo: false };
           origem = await this.origemDoDestino(savepoint, tenantId, contexto.consulta, tipo, existente);
-          if (origem === 'perdido') return contatoDeOutraFicha(existente.id);
+          mensagemId = existente.id;
           chaveIdempotencia = chaveMensagemSubstituta(existente.id);
         }
         return { resultado: { status: 'falhou', erro: 'Avisos anteriores demais para conferir; reprocesse para tentar de novo.' }, novo: false };
@@ -2036,6 +2037,7 @@ export class ServicoAgenda {
    * R4-788-21/22: a partir daí, o aviso depende do contato da ficha até sair (`da_ficha`), e os próximos também: os que substituem
    * um aviso assim e os de uma consulta com o contato confirmado. A confirmação fica na consulta, por canal, desde que o contato
    * é copiado da ficha ou conferido nela, mesmo que seja igual ao que já estava guardado. Quem grava chama isto com a ficha travada.
+   * R4-788-28: o contato que é o da ficha também respeita a recusa do canal pelo paciente (`recusado`).
    */
   private async origemDoDestino(
     gerenciador: EntityManager,
@@ -2049,15 +2051,16 @@ export class ServicoAgenda {
     if (!deOutraFicha && !confirmado && (!anterior || lerPayloadMensagem(anterior, this.criptografia).destinoDaFicha !== true)) return 'livre';
     const naFicha = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo);
     const usado = tipo === 'email' ? this.normalizarEmail(this.emailContatoPayload(consulta)) : this.normalizarWhatsapp(this.whatsappContatoPayload(consulta));
-    if (!naFicha || naFicha !== usado) return 'perdido';
-    if (!confirmado) await this.confirmarContato(gerenciador, tenantId, consulta, tipo, naFicha);
-    return 'da_ficha';
+    if (!naFicha.contato || naFicha.contato !== usado) return 'perdido';
+    if (!confirmado) await this.confirmarContato(gerenciador, tenantId, consulta, tipo, naFicha.contato);
+    return naFicha.aceita ? 'da_ficha' : 'recusado';
   }
 
   /**
    * R4-788-22/23: a origem de cada contato, gravada com a consulta. O que veio da ficha, ou é igual ao dela agora, passa a segui-la.
    * O que foi digitado à parte fica marcado, e uma coincidência posterior não muda isso. Consulta sem nenhuma das duas marcas é
-   * anterior a esta regra.
+   * anterior a esta regra. R4-788-28: o contato da ficha é o que está gravado lá, mesmo que o paciente recuse o canal; o formulário
+   * da agenda o preenche assim mesmo.
    */
   private origemDosContatos(daFicha: ContatosPorCanal, usados: ContatosPorCanal): Record<string, string | true> {
     const origem: Record<string, string | true> = {};
@@ -2071,31 +2074,33 @@ export class ServicoAgenda {
 
   /**
    * Fica em campo próprio: `emailContato` e `whatsappContato` entram na versão dos avisos, e trocá-los faria um aviso já enviado
-   * sair de novo. Grava só esse campo: quem chama pode ter lido a consulta antes, sem lock.
+   * sair de novo. Grava só esse campo: quem chama pode ter lido a consulta antes, sem lock. R4-788-30: a origem é uma só; a marca
+   * de digitado sai junto.
    */
   private async confirmarContato(
     gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, tipo: 'email' | 'whatsapp', contato: string
   ): Promise<void> {
-    const campo = `${tipo}ContatoConfirmado`;
-    consulta.payload = { ...consulta.payload, [campo]: contato };
+    const [campo, digitado] = [`${tipo}ContatoConfirmado`, `${tipo}ContatoDigitado`];
+    const { [digitado]: _digitado, ...payload } = consulta.payload ?? {};
+    consulta.payload = { ...payload, [campo]: contato };
     await gerenciador.query(
-      `update agenda_consultas set payload = coalesce(payload, '{}'::jsonb) || jsonb_build_object($3::text, $4::text) where id = $1 and tenant_id = $2`,
-      [consulta.id, tenantId, campo, contato]
+      `update agenda_consultas set payload = (coalesce(payload, '{}'::jsonb) - $5::text) || jsonb_build_object($3::text, $4::text) where id = $1 and tenant_id = $2`,
+      [consulta.id, tenantId, campo, contato, digitado]
     );
   }
 
   /**
    * R4-788-22: a consulta que usa o contato da ficha acompanha a troca dele antes de cada aviso novo, como os lembretes já fazem.
    * O contato digitado à parte fica como está, mesmo que a ficha venha a ter um igual (R4-788-23). Só na consulta anterior a essa
-   * marca a igualdade com a ficha decide a origem. Sem contato na ficha (ou canal recusado pelo paciente), nada muda aqui e
-   * `origemDoDestino` não deixa o aviso sair. Roda com a ficha e a consulta travadas.
+   * marca a igualdade com a ficha decide a origem. Sem contato na ficha, nada muda aqui; nesse caso e no do canal
+   * recusado pelo paciente, `origemDoDestino` não deixa o aviso sair. Roda com a ficha e a consulta travadas.
    */
   private async seguirContatosDaFicha(gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm): Promise<void> {
     for (const tipo of ['email', 'whatsapp'] as const) {
       const confirmado = consulta.payload?.[`${tipo}ContatoConfirmado`];
       const usado = tipo === 'email' ? this.normalizarEmail(this.emailContatoPayload(consulta)) : this.normalizarWhatsapp(this.whatsappContatoPayload(consulta));
       if (!usado) continue;
-      const naFicha = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo);
+      const { contato: naFicha } = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, tipo);
       const daFicha = confirmado === undefined
         ? naFicha === usado && consulta.payload?.[`${tipo}ContatoDigitado`] !== true
         : naFicha !== confirmado;
@@ -2103,13 +2108,15 @@ export class ServicoAgenda {
     }
   }
 
+  /** O contato gravado na ficha, e se o paciente aceita o canal. */
   private async contatoDaFicha(gerenciador: EntityManager, tenantId: string, pacienteId: string, tipo: 'email' | 'whatsapp') {
     const ficha = await gerenciador.getRepository(PacienteOrm).findOne({
       select: { id: true, contatoCriptografado: true },
       where: { id: pacienteId, tenantId }
     });
-    if (!ficha) return undefined;
-    return tipo === 'email' ? this.normalizarEmail(this.obterEmailPaciente(ficha)) : this.normalizarWhatsapp(this.obterWhatsappPaciente(ficha));
+    if (!ficha) return { aceita: false };
+    const { preferencias, ...contatos } = this.obterContatoPaciente(ficha);
+    return { contato: contatos[tipo], aceita: preferencias[tipo] };
   }
 
   /**
@@ -2123,7 +2130,7 @@ export class ServicoAgenda {
     const mensagemId = idMensagemResultado(consulta.status === 'cancelada' ? resumo.cancelamentoWhatsapp : resumo.whatsapp);
     const mensagem = mensagemId ? await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({ where: { id: mensagemId, tenantId } }) : null;
     if (mensagem?.status === 'enviado' || (await this.origemDoDestino(gerenciador, tenantId, consulta, 'whatsapp', mensagem)) !== 'perdido') return;
-    const naFicha = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, 'whatsapp');
+    const { contato: naFicha } = await this.contatoDaFicha(gerenciador, tenantId, consulta.pacienteId, 'whatsapp');
     if (naFicha) await this.confirmarContato(gerenciador, tenantId, consulta, 'whatsapp', naFicha);
   }
 
@@ -2611,6 +2618,7 @@ export class ServicoAgenda {
       return { status: 'pendente', mensagemId: mensagem.id };
     } catch (erro) {
       if (erro instanceof ContatoNaoConfirmado) {
+        if (erro.origem === 'recusado') return CANAL_RECUSADO;
         return { status: 'falhou', ...(anteriorId ? { mensagemId: anteriorId } : {}), erro: ERRO_CONTATO_A_CONFERIR };
       }
       return { status: 'falhou', erro: erro instanceof Error ? erro.message : 'Falha ao disparar notificacao.' };
@@ -2785,18 +2793,6 @@ export class ServicoAgenda {
   private whatsappContatoPayload(consulta: AgendaConsultaOrm) {
     const contato = consulta.payload?.whatsappContatoConfirmado ?? consulta.payload?.whatsappContato;
     return typeof contato === 'string' ? contato : undefined;
-  }
-
-  private obterEmailPaciente(paciente: PacienteOrm): string | undefined {
-    if (!paciente.contatoCriptografado) return undefined;
-    const contato = this.obterContatoPaciente(paciente);
-    return contato.preferencias.email ? contato.email : undefined;
-  }
-
-  private obterWhatsappPaciente(paciente: PacienteOrm): string | undefined {
-    if (!paciente.contatoCriptografado) return undefined;
-    const contato = this.obterContatoPaciente(paciente);
-    return contato.preferencias.whatsapp ? contato.whatsapp : undefined;
   }
 
   private obterContatoPaciente(paciente: PacienteOrm): ContatoPacienteAgenda {

@@ -1,6 +1,7 @@
 import {
   avisoConsultaVigente,
   ConsultaDoAviso,
+  lembreteAtual,
   lerAvisoConsulta,
   tipoAvisoConsultaLegado,
   linkTeleconsultaDoAviso,
@@ -75,6 +76,27 @@ describe('aviso de consulta (R4-691-20/22)', () => {
       .toEqual({ consultaId: 'c1', tipo: 'agendamento', versao: 'a'.repeat(64) });
     expect(lerAvisoConsulta({ consultaId: 'c1', avisoConsulta: 'outro', versaoAviso: 'x' })).toBeUndefined();
     expect(lerAvisoConsulta({ consultaId: 'c1' })).toBeUndefined();
+  });
+
+  it('R4-788-29: o lembrete vale enquanto o horário, a modalidade e a sala forem os que ele informa', () => {
+    const { inicioEm, fimEm, modalidade, linkTeleconsulta } = consulta();
+    const etapa = { consultaInicioEm: inicioEm.toISOString(), modalidade, linkTeleconsulta };
+    const lembrete = { ...etapa, consultaFimEm: fimEm.toISOString() };
+    for (const mudou of [
+      { inicioEm: new Date('2026-12-20T17:10:00.000Z') }, { linkTeleconsulta: 'https://sala.exemplo.test/sala-b' }, { linkTeleconsulta: undefined },
+      { modalidade: 'presencial', linkTeleconsulta: undefined }
+    ]) {
+      expect(lembreteAtual(consulta(mudou), lembrete)).toBe(false);
+      expect(lembreteAtual(consulta(mudou), etapa)).toBe(false);
+    }
+    // Online sem sala e presencial não têm link; só a modalidade os diferencia.
+    expect(lembreteAtual(consulta({ linkTeleconsulta: undefined }), { ...etapa, modalidade: 'presencial', linkTeleconsulta: undefined })).toBe(false);
+    // A etapa do calendário não informa o fim.
+    const outroFim = consulta({ fimEm: new Date('2026-12-20T18:30:00.000Z') });
+    expect([lembreteAtual(outroFim, lembrete), lembreteAtual(outroFim, etapa)]).toEqual([false, true]);
+    // Local e nomes não aparecem no lembrete.
+    const igual = consulta({ local: 'Sala 2', titulo: 'Outro titulo' });
+    expect([lembreteAtual(igual, lembrete), lembreteAtual(igual, etapa)]).toEqual([true, true]);
   });
 
   it('R4-691-23: mensagem legada (sem marca) só é identificada pelo assunto; a vigência não é presumida', () => {

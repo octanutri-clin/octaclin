@@ -160,12 +160,14 @@ function contatoWhatsapp(contato?: string) {
 
 const MOTIVO_CONSULTA_PASSADA = 'consulta_passada';
 const MOTIVO_ENVIO_PARADO = 'envio_parado';
+const MOTIVO_CANAL_RECUSADO = 'preferencia_desativada';
 
 function statusNotificacao(notificacoes: NotificacoesConsultaAgenda, canal: 'email' | 'whatsapp') {
   const status = notificacoes?.[canal]?.status;
   const motivo = notificacoes?.[canal]?.motivo ?? notificacoes?.[canal]?.erro;
   if (status === 'enviado') return 'Enviado';
   if (motivo === MOTIVO_CONSULTA_PASSADA) return 'Não enviado: a consulta já tinha começado';
+  if (motivo === MOTIVO_CANAL_RECUSADO) return 'Não enviado: o paciente não aceita este canal';
   if (motivo === MOTIVO_ENVIO_PARADO) return 'Envio parado há mais de 10 minutos: avise o paciente ou tente de novo';
   if (status === 'ignorado') return motivo ? `Ignorado: ${motivo}` : 'Ignorado';
   if (status === 'falhou') return motivo ? `Falhou: ${motivo}` : 'Falhou';

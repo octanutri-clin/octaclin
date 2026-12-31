@@ -11,7 +11,8 @@ export const EVENTO_CONFERIR_AVISOS = 'agenda.avisos.conferir';
 
 /** Prazo para dar por perdida a reivindicação de um pedido. Bem acima de uma criação. */
 export const PRAZO_CONFERENCIA_MS = 5 * 60_000;
-const MAXIMO_TENTATIVAS = 5;
+/** Quantas vezes a gravação de cada canal pode falhar. */
+const MAXIMO_FALHAS = 5;
 const ERRO_AVISO_NAO_GRAVADO = 'aviso_nao_conferido';
 
 export type CanalDoPedido = 'email' | 'whatsapp';
@@ -44,31 +45,42 @@ export async function travarPedidoDeAvisos(
     [pedido.id, tenantId, pedido.desde]
   );
   if (!linha) return undefined;
-  const { canais } = linha;
-  return Array.isArray(canais) ? CANAIS_DO_PEDIDO.filter((canal) => canais.includes(canal)) : [...CANAIS_DO_PEDIDO];
+  return lerCanais(linha.canais);
 }
 
+const lerCanais = (canais: unknown): CanalDoPedido[] => CANAIS_DO_PEDIDO.filter((canal) => !Array.isArray(canais) || canais.includes(canal));
+
 /**
- * Encerra o pedido, ou o devolve para a próxima rodada só com os canais que faltam. Na última tentativa ele fica em falha,
- * visível na central. Sem `faltam` (a tentativa inteira falhou), os canais continuam os mesmos. R4-788-24: os canais em
- * `emEspera` têm um aviso nas mãos do worker e também continuam; se só eles sobraram, a rodada não conta como tentativa. A espera
- * acaba: a reserva abandonada é encerrada por `ProcessadorOutboxComunicacoes`.
+ * Encerra o pedido, ou o devolve para a próxima rodada só com os canais que faltam. Sem `faltam` (a tentativa inteira falhou), conta
+ * uma falha para cada um. R4-788-24: os canais em `emEspera` têm um aviso nas mãos do worker e também continuam; se só eles
+ * sobraram, a rodada não conta como tentativa. A espera acaba: a reserva abandonada é encerrada por `ProcessadorOutboxComunicacoes`.
+ *
+ * R4-788-27: o limite é de falhas de cada canal, e não do pedido. O canal que esgotou as dele não encerra o pedido enquanto o outro
+ * espera ou ainda pode tentar; até lá, ele continua sendo tentado. O pedido só fica em falha, visível na central, quando nenhum dos
+ * que sobraram pode mais. A contagem recomeça se a central o reabrir.
  */
 export async function devolverOuEncerrarPedido(
   gerenciador: EntityManager, tenantId: string, pedido: PedidoDeAvisos, faltam?: CanalDoPedido[], emEspera: CanalDoPedido[] = []
 ): Promise<void> {
-  const soEspera = faltam?.length === 0 && emEspera.length > 0;
-  const encerrado = faltam?.length === 0 && !soEspera;
+  const [linha] = await gerenciador.query<Array<{ canais: unknown; falhas: Partial<Record<CanalDoPedido, number>> | null }>>(
+    `select payload->'canais' as canais, payload->'falhas' as falhas from outbox_eventos
+     where id = $1 and tenant_id = $2 and status = 'processando' and reivindicado_em = $3 for update`,
+    [pedido.id, tenantId, pedido.desde]
+  );
+  if (!linha) return;
+  const falharam = faltam ?? lerCanais(linha.canais);
+  const falhas = { ...linha.falhas };
+  for (const canal of falharam) falhas[canal] = (falhas[canal] ?? 0) + 1;
+  const canais = [...falharam, ...emEspera];
+  const continua = emEspera.length > 0 || falharam.some((canal) => falhas[canal]! < MAXIMO_FALHAS);
+  const status = !canais.length ? 'processado' : continua ? 'pendente' : 'falhou';
   await gerenciador.query(
     `update outbox_eventos
-     set status = case when $4 then 'processado' when $8 or tentativas < $5 then 'pendente' else 'falhou' end,
-         tentativas = case when $8 then greatest(tentativas - 1, 0) else tentativas end,
-         processado_em = case when $4 then now() end,
-         erro = case when $4 or $8 then null else $6 end,
-         reivindicado_em = null,
-         payload = payload || $7::jsonb
-     where id = $1 and tenant_id = $2 and status = 'processando' and reivindicado_em = $3`,
-    [pedido.id, tenantId, pedido.desde, encerrado, MAXIMO_TENTATIVAS, ERRO_AVISO_NAO_GRAVADO,
-      JSON.stringify(faltam ? { canais: [...faltam, ...emEspera] } : {}), soEspera]
+     set status = $3::text, tentativas = case when $4 then greatest(tentativas - 1, 0) else tentativas end,
+         processado_em = case when $3::text = 'processado' then now() end, erro = $5::text, reivindicado_em = null,
+         payload = (payload - 'falhas') || $6::jsonb
+     where id = $1 and tenant_id = $2`,
+    [pedido.id, tenantId, status, !falharam.length && emEspera.length > 0, falharam.length ? ERRO_AVISO_NAO_GRAVADO : null,
+      JSON.stringify({ canais, ...(status === 'pendente' ? { falhas } : {}) })]
   );
 }

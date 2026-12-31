@@ -164,8 +164,8 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
 
 - O contato é conferido na mesma transação que trava a ficha e grava o substituto. Se ele mudou desde a leitura, nada é gravado.
 - O aviso criado assim guarda, no conteúdo cifrado, que o destino é o contato da ficha (`destinoDaFicha`). Os seguintes da mesma consulta
-  também. Antes de chamar o provedor, o worker relê a ficha: contato trocado, removido ou canal recusado pelo paciente encerra o aviso
-  sem sair (`contato_alterado`), e o próximo reenvio usa o contato novo.
+  também. Antes de chamar o provedor, o worker relê a ficha: contato trocado ou removido (`contato_alterado`) ou canal recusado pelo
+  paciente (`preferencia_desativada`) encerra o aviso sem sair, e o próximo reenvio usa o contato novo.
 - A associação de um contato espera quem estiver gravando mensagem na outra ficha e leva essa mensagem junto.
 - O destino digitado no agendamento, que ninguém associou a outra ficha, continua valendo como foi informado, mesmo diferente do da ficha.
 - O aviso já enviado não entra nessa conferência.
@@ -177,13 +177,23 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
   quando o contato guardado é o da ficha. Os campos originais não mudam, porque entram na versão do aviso.
 - Antes de cada aviso novo, com a ficha travada, a consulta com essa origem acompanha o contato atual da ficha. O aviso nasce para ele, com
   `destinoDaFicha`, e o worker confere de novo. O que já saiu não se repete.
-- Se a ficha ficou sem contato, ou se o paciente recusou o canal, nada sai: a agenda mostra falha e pede para conferir a ficha.
+- Se a ficha ficou sem contato, nada sai: a agenda mostra falha e pede para conferir a ficha.
 - O contato digitado à parte não acompanha a ficha. A consulta guarda isso por canal, em `payload.emailContatoDigitado` e
   `payload.whatsappContatoDigitado`: se a ficha vier a ter o mesmo contato por um tempo, a origem não muda (R4-788-23). A igualdade só decide
   em consulta sem nenhuma das duas marcas, anterior a elas. Continua valendo a troca pedida pela clínica no reenvio, quando o contato
   digitado foi associado a outra ficha (R4-788-18).
+- As duas marcas não ficam juntas: confirmar o contato da ficha apaga a de digitado, na mesma gravação (R4-788-30).
 - O aviso que nasceu antes de a consulta conhecer a origem não tem `destinoDaFicha`. O worker, o pedido aberto e o reenvio usam então a
   origem da consulta (R4-788-25): com o contato removido, não sai; com o contato trocado, um reenvio só já cria o substituto.
+
+### O paciente recusa o canal (R4-788-28)
+
+- O formulário da agenda preenche o contato da ficha mesmo com o canal recusado. A origem é decidida pelo contato gravado na ficha, sem
+  olhar a preferência: igual ao dela, é da ficha, e acompanha as trocas.
+- A preferência é outra pergunta, feita na gravação de cada aviso e de novo pelo worker. Com o canal recusado, nenhum aviso nasce nem sai.
+  A agenda mostra "Não enviado: o paciente não aceita este canal". Não é uma falha e não aparece como pendência na Central.
+- Se o paciente voltar a aceitar, o reenvio pela tela vai para o contato que a ficha tiver.
+- O contato digitado à parte continua valendo como a clínica informou, mesmo com o canal da ficha recusado, como antes desta fatia.
 
 ### Aviso reservado durante a conferência (R4-788-24)
 
@@ -191,6 +201,9 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
 - Se ele saiu, falhou no provedor ou ficou sem resposta, o pedido se encerra e nada se repete. Se o worker provou que nada saiu, como na
   troca de contato, nasce o substituto.
 - Esperar não gasta tentativa do pedido. A espera acaba: a rodada das reservas vencidas encerra em 10 minutos a que ficou abandonada.
+- O limite é de cinco falhas de gravação por canal, contando a da própria criação, e não do pedido (R4-788-27). O canal que esgotou as
+  dele não encerra o pedido enquanto o outro espera ou ainda pode tentar; até lá, ele segue sendo tentado. O pedido fica em falha, na
+  Central, só com os canais que faltaram e quando nenhum pode mais. Reaberto por lá, a contagem recomeça.
 
 ### O lembrete de 24 horas (R4-788-26)
 
@@ -198,7 +211,11 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
   contato veio de lá.
 - Logo antes do provedor, o worker trava a consulta como no follow-up e relê a ficha. O lembrete não sai se a consulta mudou de horário, foi
   encerrada ou já começou, se a ficha não aceita envio, se o paciente recusou o canal ou prefere outro, ou se o contato da ficha mudou.
-- O lembrete retido não é refeito para o contato novo, como já acontece no follow-up.
+- O lembrete guarda o horário, a modalidade e a sala que informa. Se qualquer um deixou de ser o da consulta, ele não sai
+  (`consulta_alterada`), mesmo com o mesmo início (R4-788-29). A etapa do calendário de follow-up tem a mesma conferência, menos a do fim, que
+  ela não informa. A troca só do local não o segura: o texto não o cita.
+- O lembrete retido não é refeito, nem para o contato novo nem para a sala nova, como já acontece no follow-up. A consulta remarcada já não
+  recebia o lembrete de 24 horas antigo.
 
 ## Não se aplica
 
@@ -216,6 +233,8 @@ consulta. O aviso não enviado que mudou de ficha deixa de valer para o pedido a
   como digitado à parte, como antes. Se ainda for o da ficha, o próximo aviso ou reenvio registra a origem.
 - Lembrete que uma versão anterior deixou na fila para o contato guardado em consulta sem origem conhecida sai como antes, mesmo que a
   ficha tenha perdido esse contato: não há como saber se foi digitado.
+- O canal recusado vale para os avisos do OctaClin. O convite do Google continua indo ao e-mail da consulta, como antes desta fatia.
+- Depois que o paciente volta a aceitar o canal, a agenda não destaca sozinha os avisos que não saíram.
 - O convite do Google só passa ao e-mail novo da ficha na próxima escrita do evento, depois de um aviso ou reenvio.
 - Ao reprocessar pela Central, o texto do erro anterior continua na linha da mensagem (`erro = undefined` não limpa a
   coluna). É anterior a esta fatia.
@@ -246,4 +265,4 @@ voltar, se a consulta ainda não tiver começado. Ela também não encerra uma r
 
 `avisos-na-transacao.integracao.spec.ts` (PostgreSQL real, papel sem `BYPASSRLS`, uma única conexão no pool: qualquer
 leitura fora da transação trava o teste), `servico-agenda.spec.ts`, `servico-lembretes-agenda.spec.ts`, `servico-comunicacoes.spec.ts`, `limpeza-agenda.integracao.spec.ts`,
-`processador-notificacoes.spec.ts`, os testes dos adaptadores de e-mail e WhatsApp e, na tela, `console-regression.spec.mjs` (R4-788-07 e R4-788-17).
+`processador-notificacoes.spec.ts`, os testes dos adaptadores de e-mail e WhatsApp e, na tela, `console-regression.spec.mjs` (R4-788-07, R4-788-17 e R4-788-28).

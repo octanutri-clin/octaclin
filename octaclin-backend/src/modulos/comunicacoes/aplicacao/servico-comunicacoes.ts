@@ -97,10 +97,13 @@ export type ResultadoMensagemAutomacao =
 /**
  * R4-788-21: de onde vem o destino do aviso. `da_ficha`: precisa continuar sendo o contato da ficha até sair, e a mensagem guarda
  * isso em `destinoDaFicha`. `livre`: foi informado no agendamento. `perdido`: a ficha tem outro contato, e nada é gravado.
+ * `recusado` (R4-788-28): é o contato da ficha, mas o paciente recusa o canal; nada é gravado.
  */
-export type OrigemDoDestino = 'da_ficha' | 'livre' | 'perdido';
+export type OrigemDoDestino = 'da_ficha' | 'livre' | 'perdido' | 'recusado';
 type ConferenciaDeDestino = (gerenciador: EntityManager) => Promise<OrigemDoDestino>;
-export class ContatoNaoConfirmado extends Error {}
+export class ContatoNaoConfirmado extends Error {
+  constructor(readonly origem: 'perdido' | 'recusado') { super(); }
+}
 
 /** Opção interna (nunca vem do DTO HTTP): exige que a ficha aceite escrita clínica. */
 type OpcoesEscopoFicha = {
@@ -984,7 +987,7 @@ export class ServicoComunicacoes {
       // entre a aprovacao e a gravacao atomica da mensagem/outbox.
       let payload = dados.payload;
       const origemDoDestino = await opcoes.conferirDestino?.(gerenciador);
-      if (origemDoDestino === 'perdido') throw new ContatoNaoConfirmado();
+      if (origemDoDestino === 'perdido' || origemDoDestino === 'recusado') throw new ContatoNaoConfirmado(origemDoDestino);
       if (origemDoDestino === 'da_ficha') payload = { ...payload, destinoDaFicha: true };
       if (dados.payload.evento === EVENTO_RETORNO) {
         await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`retorno:${tenantId}:${dados.pacienteId}`]);

@@ -82,11 +82,6 @@ export function canalAutorizado(preferencias: PreferenciasComunicacaoPaciente, t
   return preferencias.canalPreferido === 'qualquer' || preferencias.canalPreferido === tipo;
 }
 
-/** Contato da ficha para o canal, já normalizado; ausente quando o paciente não aceita o canal ou não há contato. */
-export function contatoDaFichaNoCanal(preferencias: PreferenciasComunicacaoPaciente, tipo: TipoCanalDireto): string | undefined {
-  return preferencias[tipo] ? preferencias.contatos[tipo] : undefined;
-}
-
 export function normalizarDestino(tipo: TipoCanalDireto, destino: unknown): string | undefined {
   if (typeof destino !== 'string') return undefined;
   return tipo === 'email' ? normalizarEmail(destino) : normalizarWhatsapp(destino);

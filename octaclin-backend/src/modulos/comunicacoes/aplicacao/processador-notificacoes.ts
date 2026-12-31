@@ -8,11 +8,11 @@ import { OPCOES_WORKER_BULLMQ } from '../../../infraestrutura/processamento/opco
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../../agenda/dominio/reagendamento-apos-falta';
-import { avisoConsultaVigente, contatoSegueFicha, lerAvisoConsulta, tipoAvisoConsultaLegado } from '../../agenda/dominio/aviso-consulta';
+import { avisoConsultaVigente, contatoSegueFicha, lembreteAtual, lerAvisoConsulta, tipoAvisoConsultaLegado } from '../../agenda/dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { OcorrenciaFollowupAgendaOrm } from '../../agenda/infraestrutura/ocorrencia-followup-agenda.orm';
 import { PoliticaFollowupAgendaOrm } from '../../agenda/infraestrutura/politica-followup-agenda.orm';
-import { canalAutorizado, canalPermitido, contatoDaFichaNoCanal, dentroHorarioPermitido, interpretarPreferenciasComunicacao, normalizarDestino, preferenciasComunicacaoPadrao } from '../dominio/preferencias-comunicacao';
+import { canalAutorizado, canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunicacao, normalizarDestino, preferenciasComunicacaoPadrao } from '../dominio/preferencias-comunicacao';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
@@ -445,9 +445,8 @@ export class ProcessadorNotificacoes extends WorkerHost {
     if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
       return { tipo: 'ficha_indisponivel' };
     }
-    if (!(await this.destinoAindaDaFicha(gerenciador, tenantId, mensagem, canal, payload, marca.consultaId))) {
-      return { tipo: 'suprimir', motivo: 'contato_alterado' };
-    }
+    const impedimento = await this.impedimentoDoDestino(gerenciador, tenantId, mensagem, canal, payload, marca.consultaId);
+    if (impedimento) return { tipo: 'suprimir', motivo: impedimento };
     // R4-788-05: a mensagem pode ter esperado na fila até depois do início. A versão, já conferida com a consulta travada,
     // garante que este é o horário dela.
     if (marca.tipo === 'agendamento' && new Date(String(payload.consultaInicioEm)) <= new Date()) {
@@ -482,25 +481,28 @@ export class ProcessadorNotificacoes extends WorkerHost {
    * R4-788-21: o aviso gravado com o contato confirmado na ficha (`destinoDaFicha`) só sai enquanto esse for o contato dela. O
    * destino digitado no agendamento, que ninguém associou a outra ficha, continua valendo como foi informado.
    * R4-788-25: a mensagem gravada antes de a consulta conhecer a origem não tem a marca; vale então a da consulta, já travada.
+   * R4-788-28: o paciente que passou a recusar o canal também impede o envio, com motivo próprio.
    */
-  private async destinoAindaDaFicha(
+  private async impedimentoDoDestino(
     gerenciador: EntityManager, tenantId: string, mensagem: MensagemNotificacaoOrm, canal: CanalNotificacaoOrm, payload: Record<string, unknown>,
     consultaId: string
-  ): Promise<boolean> {
-    if (canal.tipo !== 'email' && canal.tipo !== 'whatsapp') return true;
+  ): Promise<'contato_alterado' | 'preferencia_desativada' | undefined> {
+    if (canal.tipo !== 'email' && canal.tipo !== 'whatsapp') return undefined;
     if (payload.destinoDaFicha !== true) {
       const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ select: { id: true, payload: true }, where: { id: consultaId, tenantId } });
-      if (consulta && !contatoSegueFicha(consulta, canal.tipo)) return true;
+      if (consulta && !contatoSegueFicha(consulta, canal.tipo)) return undefined;
     }
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
       select: { id: true, contatoCriptografado: true }, where: { id: mensagem.pacienteId, tenantId }
     });
-    if (!paciente?.contatoCriptografado) return false;
+    if (!paciente?.contatoCriptografado) return 'contato_alterado';
     try {
-      const contato = contatoDaFichaNoCanal(interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado)), canal.tipo);
-      return contato !== undefined && contato === normalizarDestino(canal.tipo, payload.destino);
+      const preferencias = interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado));
+      const contato = preferencias.contatos[canal.tipo];
+      if (contato === undefined || contato !== normalizarDestino(canal.tipo, payload.destino)) return 'contato_alterado';
+      return preferencias[canal.tipo] ? undefined : 'preferencia_desativada';
     } catch {
-      return false;
+      return 'contato_alterado';
     }
   }
 
@@ -567,7 +569,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
     const ocorrenciaId = payload.followupOcorrenciaId;
     if (typeof consultaId !== 'string' || typeof ocorrenciaId !== 'string' || typeof payload.consultaInicioEm !== 'string') return 'payload_invalido';
     const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: consultaId, tenantId }, lock: { mode: 'pessimistic_read' } });
-    if (!consulta || consulta.pacienteId !== mensagem.pacienteId || !['agendada', 'reagendada'].includes(consulta.status) || consulta.inicioEm <= new Date() || consulta.inicioEm.toISOString() !== payload.consultaInicioEm) return 'consulta_alterada';
+    if (!consulta || consulta.pacienteId !== mensagem.pacienteId || !['agendada', 'reagendada'].includes(consulta.status) || consulta.inicioEm <= new Date() || !lembreteAtual(consulta, payload)) return 'consulta_alterada';
     const ocorrencia = await gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).findOne({ where: { id: ocorrenciaId, tenantId, consultaId } });
     if (!ocorrencia || !['processando', 'enfileirada'].includes(ocorrencia.status) || ocorrencia.chaveIdempotencia !== mensagem.chaveIdempotencia) return 'etapa_alterada';
     const politica = await gerenciador.getRepository(PoliticaFollowupAgendaOrm).findOne({ where: { id: consulta.followupPoliticaId, tenantId } });
@@ -586,8 +588,8 @@ export class ProcessadorNotificacoes extends WorkerHost {
 
   /**
    * R4-788-26: o lembrete de 24 horas pode esperar na fila. Imediatamente antes do provedor, a consulta (travada como no follow-up)
-   * precisa ser a mesma, a ficha precisa aceitar envio e o canal, estar autorizado. O contato que veio da ficha precisa continuar
-   * nela. O digitado na consulta vale como foi informado. A mensagem gravada antes de existir a marca `destinoDaFicha` é da ficha
+   * precisa ser a mesma, com o horário, a modalidade e a sala que ele informa (R4-788-29), a ficha precisa aceitar envio e o canal,
+   * estar autorizado. O contato que veio da ficha precisa continuar nela. O digitado na consulta vale como foi informado. A mensagem gravada antes de existir a marca `destinoDaFicha` é da ficha
    * se a consulta segue a ficha ou se o destino não é o contato guardado na consulta.
    */
   private async motivoSupressaoLembrete(
@@ -597,7 +599,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
     if ((tipo !== 'email' && tipo !== 'whatsapp') || typeof payload.consultaId !== 'string') return 'payload_invalido';
     const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: payload.consultaId, tenantId }, lock: { mode: 'pessimistic_read' } });
     if (!consulta || consulta.pacienteId !== mensagem.pacienteId || !['agendada', 'reagendada'].includes(consulta.status) ||
-        consulta.inicioEm <= new Date() || consulta.inicioEm.toISOString() !== payload.consultaInicioEm) return 'consulta_alterada';
+        consulta.inicioEm <= new Date() || !lembreteAtual(consulta, payload)) return 'consulta_alterada';
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
       select: { id: true, statusCicloVida: true, contatoCriptografado: true }, where: { id: consulta.pacienteId, tenantId }
     });

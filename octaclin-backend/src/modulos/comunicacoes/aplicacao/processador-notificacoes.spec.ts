@@ -191,6 +191,23 @@ describe('ProcessadorNotificacoes', () => {
     expect(mensagem.status).toBe('cancelado');
     expect(mensagem.erro).toBe('preferencia_alterada');
   });
+  it.each([['a sala mudou', 'https://sala.exemplo.test/nova', false], ['a sala é a mesma', 'https://sala.exemplo.test/antiga', true]])(
+    'R4-788-29: etapa do calendário na fila e %s, com o mesmo início', async (_nome, linkTeleconsulta, sai) => {
+      const email = { enviar: jest.fn(async () => ({ id: 'envio-1' })) };
+      const { processador, mensagem, consulta, paciente, repoOcorrencia } = criarProcessador(email);
+      paciente.contatoCriptografado = Buffer.from(JSON.stringify({ email: 'paciente@example.com', preferencias: { horarioPermitido: { inicio: '00:00', fim: '23:59' } } }));
+      mensagem.pacienteId = 'paciente-1';
+      mensagem.chaveIdempotencia = 'chave-1';
+      mensagem.payload = { evento: 'agenda.consulta.followup', consultaId: 'consulta-1', consultaInicioEm: consulta.inicioEm.toISOString(), destino: 'paciente@example.com', modalidade: 'online' };
+      mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({ followupOcorrenciaId: 'ocorrencia-1', linkTeleconsulta: 'https://sala.exemplo.test/antiga' }));
+      Object.assign(consulta, { modalidade: 'online', linkTeleconsulta });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(sai ? 1 : 0);
+      if (!sai) {
+        expect(mensagem).toMatchObject({ status: 'cancelado', erro: 'consulta_alterada' });
+        expect(repoOcorrencia.update).toHaveBeenCalledWith({ id: 'ocorrencia-1', tenantId: 'tenant-1' }, { status: 'suprimida', motivo: 'consulta_alterada' });
+      }
+    });
   it('nao envia mensagem de excecao removida com a mesma versao do padrao', async () => {
     const email = { enviar: jest.fn() };
     const { processador, mensagem, consulta, ocorrencia } = criarProcessador(email);
