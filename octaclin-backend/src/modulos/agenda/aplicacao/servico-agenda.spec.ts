@@ -3554,9 +3554,10 @@ describe('ServicoAgenda', () => {
     );
 
     expect(consulta.modalidade).toBe('presencial');
-    expect(consulta.linkTeleconsulta).toBeUndefined();
+    expect(consulta.linkTeleconsulta).toBeNull();
+    // Indefinido não seria gravado: a sala continuaria no banco, que recusa a consulta presencial.
     expect(repositorios.consulta.save).toHaveBeenCalledWith(
-      expect.objectContaining({ modalidade: 'presencial', linkTeleconsulta: undefined })
+      expect.objectContaining({ modalidade: 'presencial', linkTeleconsulta: null })
     );
   });
 
