@@ -301,6 +301,69 @@ suite('atualização de produção em PostgreSQL descartável', () => {
     expect(saida.join('\n')).not.toMatch(/Estado do banco/);
   });
 
+  /** O PostgreSQL procura primeiro no esquema com o nome da role. Ele ganha cópias das tabelas, na versão pedida. */
+  const outroEsquema = async (versao: '1092' | '1099', esquema = 'dona') => {
+    await owner.query(`create schema ${esquema} authorization dona; set role dona;
+      create table ${esquema}.migrations (like public.migrations including all);
+      create table ${esquema}.pacientes (like public.pacientes including all); reset role;`);
+    await owner.query(`insert into ${esquema}.migrations(id, timestamp, name) select * from public.migrations where timestamp = 1720000001092`);
+    if (versao === '1099') {
+      for (const [i, { name }] of migrations.entries()) await owner.query(`insert into ${esquema}.migrations(id, timestamp, name) values ($1, $2, $3)`, [90 + i, name.slice(-13), name]);
+    }
+    await owner.query(`insert into ${esquema}.pacientes(id, tenant_id, status_ciclo_vida, legal_basis) values ($1, $2, 'RETENTION_HELD', $3)`, [randomUUID(), tenant, ANTIGO]);
+  };
+
+  it.each([['1092', '1099'], ['1099', '1092']] as const)('public na %s e outro esquema na %s: nenhum modo aprova nem grava (R4-794-42)', async (versao, outra) => {
+    if (versao === '1099') { await rodar('aplicar'); await nova(); }
+    await outroEsquema(outra);
+    const antes = await aplicadas();
+    saida.length = 0;
+    for (const modo of ['estado', 'conferir', 'aplicar', 'rotulo'] as const) await expect(rodar(modo)).rejects.toThrow('outro esquema');
+    expect(saida).toEqual([]);
+    expect(await aplicadas()).toEqual(antes);
+    expect(await antigos()).toBe(1);
+    expect((await owner.query('select legal_basis from dona.pacientes')).rows).toEqual([{ legal_basis: ANTIGO }]);
+  });
+
+  it('tabela repetida só para a aplicação, ou como visão: também para (R4-794-42)', async () => {
+    await owner.query('create schema aplicacao authorization aplicacao; create table aplicacao.agenda_consultas(id int)');
+    await expect(rodar('estado')).rejects.toThrow('outro esquema');
+    await owner.query('drop table aplicacao.agenda_consultas; create view aplicacao.agenda_consultas as select 1 as id');
+    await expect(rodar('estado')).rejects.toThrow('outro esquema');
+    // Esquema de extensão ou do provedor, com nomes próprios, não atrapalha.
+    await owner.query('drop view aplicacao.agenda_consultas; create table aplicacao.outra_coisa(id int)');
+    await rodar('estado');
+  });
+
+  it.each([
+    ['pelo nome da role', 'create schema dona authorization dona'],
+    ['pela configuração da role', 'create schema outro authorization dona; alter role dona set search_path = outro, public'],
+    ['pela configuração do banco', 'create schema outro authorization dona; alter database atualizacao_test set search_path = outro, public']
+  ])('outro esquema na frente %s: tudo é criado em public (R4-794-42)', async (_nome, sql) => {
+    await owner.query(sql);
+    await rodar('aplicar');
+    await nova();
+    for (const modo of ['rotulo', 'conferir', 'estado'] as const) await rodar(modo);
+    expect(saida.at(-1)).toBe('Estado do banco: 1099. As seis entraram. Fichas com o rotulo antigo: 0.');
+    expect(await aplicadas()).toHaveLength(7);
+    const { rows } = await owner.query(`select count(*)::int n from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname in ('dona', 'outro')`);
+    expect(rows).toEqual([{ n: 0 }]);
+  });
+
+  it('para se a conexão não ficar presa ao public (R4-794-42)', async () => {
+    await owner.query('create schema dona authorization dona');
+    const conectar = DataSource.prototype.initialize;
+    const espia = jest.spyOn(DataSource.prototype, 'initialize').mockImplementation(function (this: DataSource) {
+      const { extra } = this.options as unknown as { extra: { options: string } };
+      extra.options = extra.options.replace('-c search_path=public', '');
+      return conectar.call(this);
+    });
+    try {
+      for (const modo of ['estado', 'conferir', 'aplicar', 'rotulo'] as const) await expect(rodar(modo)).rejects.toThrow('esquema public');
+    } finally { espia.mockRestore(); }
+    expect(await aplicadas()).toHaveLength(1);
+  });
+
   it.each([
     ['1092', 1100], ['1092', 1095], ['1099', 1100], ['1099', 1095]
   ])('na %s, com uma migration que esta versão não conhece (%d): nenhum modo aprova (R4-794-38)', async (versao, numero) => {

@@ -48,20 +48,27 @@ const lerPendentes = async (executor: MigrationExecutor): Promise<string> =>
   (await executor.getPendingMigrations()).map((m) => numero(m.name)).join(', ');
 
 async function contarAntigos(q: QueryRunner): Promise<number> {
-  const [linha] = await q.query('select count(*)::int as total from pacientes where legal_basis = $1', [ANTIGO]);
+  const [linha] = await q.query('select count(*)::int as total from public.pacientes where legal_basis = $1', [ANTIGO]);
   return linha.total;
 }
 
 /** Pergunta ao banco conectado, e nao a URL: e nesta conexao que as migrations rodam. */
 async function conferirBanco(q: QueryRunner, alvo: Pick<Alvo, 'banco' | 'roleAplicacao'>): Promise<void> {
   const [sessao] = await q.query(`select current_database() as banco, rolbypassrls or rolsuper as alcanca,
-      current_setting('transaction_read_only') = 'on' as leitura,
+      current_setting('transaction_read_only') = 'on' as leitura, current_schemas(false) = array['public']::name[] as publico,
       to_regclass('public.migrations') is not null and to_regclass('public.pacientes') is not null as octaclin
     from pg_roles where rolname = current_user`);
   if (!sessao.leitura) throw new Parada('A conexao nao comecou em somente leitura.');
   if (sessao.banco !== alvo.banco) throw new Parada('A conexao abriu outro banco. Nada foi feito.');
   if (!sessao.octaclin) throw new Parada('Este banco nao tem as tabelas do OctaClin.');
+  if (!sessao.publico) throw new Parada('A conexao nao ficou presa ao esquema public. Nada foi feito.');
   if (!sessao.alcanca) throw new Parada('A role nao tem BYPASSRLS. Use a role owner.');
+  // Com uma tabela repetida em outro esquema, a versao antiga pode estar usando a outra, e a prova sobre public nao valeria para ela.
+  const [outro] = await q.query(`select count(*)::int as repetidas from pg_class a join pg_class b on b.relname = a.relname
+    join pg_namespace n on n.oid = b.relnamespace
+    where a.relnamespace = 'public'::regnamespace and a.relkind in ('r', 'p') and b.relkind in ('r', 'p', 'v', 'm', 'f')
+      and n.nspname <> 'public' and n.nspname <> 'information_schema' and n.nspname !~ '^pg_'`);
+  if (outro.repetidas) throw new Parada(`Ha ${outro.repetidas} tabela do OctaClin repetida em outro esquema deste banco. Nada foi alterado.`);
   const [tabelas] = await q.query(`select bool_and(pg_has_role(current_user, relowner, 'USAGE')) as dona
     from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')`);
   if (!tabelas.dona) throw new Parada('Esta role nao e a dona das tabelas. Use a role owner.');
@@ -139,8 +146,8 @@ async function corrigirRotulo(q: QueryRunner): Promise<void> {
   try {
     await q.query('set local row_security = off');
     // Ninguem grava ficha entre a troca e a contagem.
-    await q.query('lock table pacientes in share row exclusive mode');
-    await q.query('update pacientes set legal_basis = $2 where legal_basis = $1', [ANTIGO, NOVO]);
+    await q.query('lock table public.pacientes in share row exclusive mode');
+    await q.query('update public.pacientes set legal_basis = $2 where legal_basis = $1', [ANTIGO, NOVO]);
     if (await contarAntigos(q)) throw new Parada('Ainda ha rotulo antigo. A correcao foi desfeita.');
     await q.commitTransaction();
   } catch (erro) {
@@ -158,9 +165,11 @@ function opcoesAdministrativas(opcoes: DataSourceOptions, espera: string): DataS
     synchronize: false,
     dropSchema: false,
     installExtensions: false,
+    schema: 'public',
     extra: {
       ...(opcoes as { extra?: object }).extra,
-      options: `-c default_transaction_read_only=on -c lock_timeout=${espera} -c statement_timeout=5min `
+      // O esquema preso aqui vale mais que o configurado na role ou no banco: conferir, contar e criar acontecem no mesmo lugar.
+      options: `-c search_path=public -c default_transaction_read_only=on -c lock_timeout=${espera} -c statement_timeout=5min `
         // Se o computador cair no meio, o banco encerra a sessao, e a trava dela, sem depender de ninguem.
         + '-c idle_in_transaction_session_timeout=1min -c idle_session_timeout=1min'
     }

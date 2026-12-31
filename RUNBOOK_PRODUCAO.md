@@ -369,7 +369,8 @@ desta secao.
 
 - o commit em vigor e o que os passos mandam anotar;
 - a **situacao original**: o que o passo 1 manda anotar, completo **antes** da primeira mudanca. Se ela nao esta completa, nada foi mudado ainda;
-- cada configuracao que esta execucao mudou, com o valor de antes ou que ela nao existia;
+- cada configuracao que esta execucao mudou, com o valor de antes ou que ela nao existia. Isso e anotado uma vez, antes da primeira troca. Ao
+  repetir um passo, vale o que ja esta escrito: o valor que o servico tem agora pode ser o desta execucao;
 - cada deploy que chegou a `Live`: servico, commit, se tinha a chave de manutencao e, no backend, o `OCTACLIN_PROCESSO`.
 
 **Um deploy por vez.** Antes de publicar ou retomar um servico, e antes de aceitar qualquer conferencia dele, abrir a lista de deploys e ver que
@@ -399,8 +400,8 @@ apaga dados. Nao espera autorizacao e passa na frente de `Um deploy por vez`.
    Com `Ainda ha ... sessao conectada` ou `Ha tabela com trava`, nao ha prova: um bloco anterior, ou alguem com o banco aberto a mao, ainda
    pode gravar ou segurar as tabelas. Fechar o que foi aberto a mao, com qualquer login, esperar 10 minutos e repetir. Um bloco abandonado e
    encerrado pelo proprio banco nesse tempo. Um backup em andamento tambem conta: esperar acabar. Com `migration que esta versao nao conhece`,
-   outra versao mexeu no banco: ir ao item 6. `CONCLUIDO` de `conferir` **nao** serve aqui. Se outro bloco for iniciado depois da prova,
-   faze-la de novo.
+   outra versao mexeu no banco, e com `repetida em outro esquema`, a versao antiga pode estar usando outras tabelas: ir ao item 6. `CONCLUIDO`
+   de `conferir` **nao** serve aqui. Se outro bloco for iniciado depois da prova, faze-la de novo.
 6. Se nao der para chegar a essas provas, repetir desde o item 1 e chamar na hora o proprietario e quem preparou esta atualizacao. Ate la, nao
    retomar nem publicar nada.
 
@@ -436,10 +437,15 @@ A versao `a8d36eb7` nao conhece essa variavel. O plano em uso no Render nao ofer
    - `BANCO_EXECUTAR_MIGRACOES`, `OCTACLIN_LIMPEZA_AGENDA_HABILITADA` e `OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA`: nenhuma pode estar em `true`.
    - `DATABASE_URL`: anotar, sem copiar a senha, tres partes do endereco `postgresql://ROLE:senha@ENDPOINT.resto/BANCO?...`: a **role**,
      o **endpoint** (`ep-...`, sem o final `-pooler`) e o **banco**. E desse banco que a atualizacao tem de ser.
-4. Olhar, em cada um dos dois servicos, se `OCTACLIN_MANUTENCAO_CHAVE` ja existe: uma volta anterior pode ter deixado uma. Se existir, guardar o
-   valor no gerenciador de senhas, em um item com o nome do servico, e anotar no registro so o nome do item. Se nao, anotar que nao existia.
-   So depois gerar uma chave nova no PowerShell 7, so para esta atualizacao, e gravar a mesma em `OCTACLIN_MANUTENCAO_CHAVE` no backend e no web.
-   Conferir que o valor nao ficou vazio: vazio deixa o sistema **aberto**. Guardar no gerenciador de senhas:
+4. Trocar a chave de manutencao, nesta ordem. **Ao voltar a este passo, abrir antes o registro:** o que ele ja diz de um servico nao se refaz.
+   - **Guardar a anterior.** Olhar, em cada um dos dois servicos, se `OCTACLIN_MANUTENCAO_CHAVE` ja existe: uma volta anterior pode ter deixado
+     uma. Se existir, criar no gerenciador de senhas um item **novo**, com o servico, `chave anterior` e a data em que esta execucao comecou, e
+     anotar no registro so o nome do item. Se nao, anotar que nao existia. Esse item nunca e alterado. Nao mudar a chave de nenhum dos dois
+     antes de o registro ter a resposta **dos dois**.
+   - **Gerar a nova.** Uma so, para esta atualizacao, no PowerShell 7. Guardar em outro item, `chave nova` com a mesma data, e anotar o nome no
+     registro antes de usar. Se o registro ja tem esse item, usar a chave dele, sem gerar outra.
+   - **Gravar a mesma** em `OCTACLIN_MANUTENCAO_CHAVE` no backend e no web. Em uma retomada, conferir os dois e gravar no que faltar. Conferir
+     que o valor nao ficou vazio: vazio deixa o sistema **aberto**.
 
    ```powershell
    [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
@@ -508,8 +514,8 @@ So seguir para a etapa C com o backend conferido no passo 6 **e** suspenso no pa
 
 O comando conecta em somente leitura e ignora qualquer configuracao que mande migrar, sincronizar ou instalar extensao ao conectar. So
 libera a escrita depois de conferir o commit, a pasta limpa, o endpoint, o banco realmente aberto, a role owner, a role da aplicacao, a
-lista exata de pendentes (1093, 1094, 1096, 1097, 1098 e 1099; nao existe 1095), a ausencia de migration que esta versao nao conheca e a
-ausencia de qualquer outra sessao ou trava no banco. Com as seis ja aplicadas, a aplicacao pode estar conectada, mas mais ninguem. As seis
+lista exata de pendentes (1093, 1094, 1096, 1097, 1098 e 1099; nao existe 1095), a ausencia de migration que esta versao nao conheca, de
+tabela repetida em outro esquema e de qualquer outra sessao ou trava no banco. Tudo o que ele le, muda ou cria fica no esquema `public`. Com as seis ja aplicadas, a aplicacao pode estar conectada, mas mais ninguem. As seis
 entram em uma transacao so, junto com a conferencia das permissoes da aplicacao e do rotulo: ou fica tudo, ou nada. Cada espera por uma
 tabela em uso para em 10 segundos.
 
@@ -520,7 +526,7 @@ Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estad
 | Seis pendentes | `Migrations pendentes: 1093, 1094, 1096, 1097, 1098, 1099.` | Nada mudou. Resolver o motivo do `PAROU` e repetir o bloco. |
 | Seis aplicadas | `Migrations pendentes: nenhuma.` | O bloco nao repete as migrations: confere permissoes e rotulo. Com `CONCLUIDO`, seguir. Com `PAROU`, corrigir o que ele disser e repetir. |
 | Nao se sabe | `Nao se sabe se as seis entraram.` A conexao caiu, ou a janela foi fechada antes do fim | Manter suspenso, esperar o banco responder e rodar o bloco com `$modos = @('estado')`, como no item 5 da `Parada`. Ele cai em um dos dois casos acima. |
-| Qualquer outra lista | Outras migrations em `pendentes`, ou `migration que esta versao nao conhece` | Parar. Nao tentar corrigir a mao. |
+| Qualquer outra resposta sobre a versao | Outras migrations em `pendentes`, `migration que esta versao nao conhece`, `repetida em outro esquema` ou `presa ao esquema public` | Parar. Nao tentar corrigir a mao. |
 
 **Etapa D. Conferir por dentro, ainda fechado**
 
@@ -531,14 +537,15 @@ Se parar, o bloco pode ser repetido inteiro. `conferir` diz em qual destes estad
    se resolve no passo 13, que e o que libera a etapa seguinte. Nenhum item pode estar em `falha`. Item `degradado` so passa se for uma integracao que ja nao era configurada.
     **Se `manutencao` nao aparecer, subiu a versao antiga.** Ela funciona com o banco novo, mas esta aberta e pode gravar o rotulo antigo:
     `Parada` e, depois, `Republicar fechado`.
-13. **Sempre, e nao so quando a versao antiga apareceu:** conferir nos eventos que ja se passaram 10 minutos do `Live` do commit em vigor,
+13. **Antes de tudo, fechar qualquer janela de SQL aberta com o login da aplicacao:** se ela segurar so algumas fichas, e nao a tabela, o bloco
+    nao percebe, porque reconhece a aplicacao so pelo login.
+    **Sempre, e nao so quando a versao antiga apareceu:** conferir nos eventos que ja se passaram 10 minutos do `Live` do commit em vigor,
     porque antes disso a antiga ainda pode gravar. Entao rodar o bloco do passo 11 com `$modos = @('conferir')`. O backend pode ficar no ar.
     - `CONCLUIDO`: seguir.
     - `Ha ficha com o rotulo antigo`: a versao antiga gravou depois da migration. Rodar o bloco com `$modos = 'rotulo', 'conferir'` e
       so seguir com `CONCLUIDO`.
     - `Ainda ha ... sessao conectada` ou `Ha tabela com trava`: um bloco anterior, ou alguem com o banco aberto a mao, pode estar impedindo a
-      gravacao. Fechar, esperar 10 minutos e repetir. O bloco reconhece a aplicacao so pelo login. Por isso, antes dele, fechar tambem
-      qualquer janela de SQL aberta com o login **da aplicacao**: se ela segurar so algumas fichas, e nao a tabela, o bloco nao percebe.
+      gravacao. Fechar, esperar 10 minutos e repetir.
     - Outro motivo: nao seguir, ainda fechado.
 
     Quem retoma uma execucao interrompida nesta etapa recomeca no passo 12 e passa por este, mesmo com a versao nova ja no ar: a saude dela
@@ -633,8 +640,8 @@ ligar`. Sem os tres, nao ligar nada: chamar o proprietario e quem preparou esta 
 
 1. Conferir que o Auto-Deploy dos dois esta desligado. Se o commit mudou, anotar o novo como commit em vigor e remover a copia
    antiga, se existir, com `git worktree remove ../octaclin-producao`.
-2. Nos dois servicos, conferir ou gravar `OCTACLIN_MANUTENCAO_CHAVE`, a mesma e nao vazia. No backend, `OCTACLIN_PROCESSO` em `web`. Nos
-   dois, `Health Check Path` em `/health`. Escolher salvar sem publicar.
+2. Nos dois servicos, conferir ou gravar `OCTACLIN_MANUTENCAO_CHAVE`: a `chave nova` que o registro aponta, a mesma nos dois e nao vazia. No
+   backend, `OCTACLIN_PROCESSO` em `web`. Nos dois, `Health Check Path` em `/health`. Escolher salvar sem publicar.
 3. Web primeiro: fazer o passo 8.
 4. Backend: retomar e, em seguida, publicar o commit em vigor. Esperar `Live` e mais 10 minutos.
 5. Se o banco ainda estiver na `1092`, conferir o backend como no passo 6, suspende-lo como no passo 7 e seguir para a etapa C. Se ja
