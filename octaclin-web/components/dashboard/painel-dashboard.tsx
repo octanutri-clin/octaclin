@@ -239,7 +239,7 @@ export function PainelDashboard() {
 
     {profissional && sessao?.tenantSlug ? <GuiaConfiguracaoClinica tenantSlug={sessao.tenantSlug} /> : null}
 
-    {superAdmin ? <AlertaOperacional mensagem={profissionalId ? `Você esta acompanhando o painel de ${contextoSelecionado?.nome ?? dados?.contexto.profissionalNome ?? 'outro profissional'}. Ações serão registradas em auditoria.` : 'Selecione um profissional para acessar o contexto clínico. Apenas SuperAdmin pode trocar este contexto.'} /> : null}
+    {superAdmin ? <AlertaOperacional mensagem={profissionalId ? `Você está acompanhando o painel de ${contextoSelecionado?.nome ?? dados?.contexto.profissionalNome ?? 'outro profissional'}. Ações serão registradas em auditoria.` : 'Selecione um profissional para acessar o contexto clínico. Apenas SuperAdmin pode trocar este contexto.'} /> : null}
     {erro ? <div className="grid gap-3"><AlertaOperacional mensagem={erro} /><Botao type="button" onClick={() => void carregar()}><RefreshCcw size={16} />Tentar novamente</Botao></div> : null}
     {sucesso ? (
       <AvisoRegiao>

@@ -95,7 +95,7 @@ const templateInicial: FormularioTemplate = {
   idioma: 'pt_BR',
   parametros: '',
   assunto: 'Seu check-in OctaClin',
-  corpo: 'Olá {{nome}}, seu check-in esta disponível.',
+  corpo: 'Olá {{nome}}, seu check-in está disponível.',
   aprovado: true
 };
 
