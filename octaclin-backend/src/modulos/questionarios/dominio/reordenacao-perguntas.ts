@@ -8,7 +8,7 @@ export function normalizarOrdemPerguntas(itens: ItemOrdenavel[]): ItemOrdenavel[
 
   for (const item of itens) {
     if (ids.has(item.id)) {
-      throw new Error('Nao e permitido repetir pergunta na reordenacao.');
+      throw new Error('Não é permitido repetir pergunta na reordenação.');
     }
     ids.add(item.id);
   }

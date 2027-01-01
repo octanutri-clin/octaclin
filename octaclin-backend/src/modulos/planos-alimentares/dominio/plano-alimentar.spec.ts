@@ -65,7 +65,7 @@ describe('plano alimentar', () => {
   });
 
   it('recusa plano sem refeicao ou refeicao vazia', () => {
-    expect(() => validarEstruturaPlano({ refeicoes: [] })).toThrow(/refeicao/);
+    expect(() => validarEstruturaPlano({ refeicoes: [] })).toThrow(/refeição/);
     expect(() => validarEstruturaPlano({ refeicoes: [{ nome: 'Almoco', itens: [] }] })).toThrow(/item/);
   });
 
@@ -125,7 +125,7 @@ describe('plano alimentar', () => {
           validarEstruturaPlano(
             planoComItem({ substituicoes: [alternativa], substituicoesVisiveisInicialmente: limite }) as never
           )
-        ).toThrow(/visiveis/i);
+        ).toThrow(/visíveis/i);
       }
     });
 
@@ -140,7 +140,7 @@ describe('plano alimentar', () => {
       // sobrevive ate alguem tentar interpreta-lo na tela.
       expect(() =>
         validarEstruturaPlano(planoComItem({ substituicoes: [], substituicoesVisiveisInicialmente: 3 }) as never)
-      ).toThrow(/visiveis/i);
+      ).toThrow(/visíveis/i);
     });
   });
 });

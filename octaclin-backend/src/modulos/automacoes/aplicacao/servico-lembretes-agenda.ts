@@ -205,9 +205,9 @@ export class ServicoLembretesAgenda {
     const modalidade = normalizarModalidadeConsulta(consulta.modalidade);
     const linkTeleconsulta = modalidade === 'online' ? normalizarLinkTeleconsulta(consulta.linkTeleconsulta) : undefined;
     const online = linkTeleconsulta
-      ? `\n\nSua consulta e online. Entre por este link no horario: ${linkTeleconsulta}`
+      ? `\n\nSua consulta é online. Entre por este link no horário: ${linkTeleconsulta}`
       : '';
-    const texto = `Ola ${nomePaciente}, tudo bem?\n\nPassando para lembrar que sua consulta esta agendada para ${dataConsulta} as ${horaConsulta}.${online}\n\nQualquer coisa estou a disposicao!`;
+    const texto = `Olá ${nomePaciente}, tudo bem?\n\nPassando para lembrar que sua consulta está agendada para ${dataConsulta} às ${horaConsulta}.${online}\n\nQualquer coisa estou à disposição!`;
     const payload: Record<string, unknown> = {
       destino,
       evento: EVENTO_LEMBRETE_CONSULTA,

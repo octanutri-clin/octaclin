@@ -425,12 +425,12 @@ export class ServicoComunicacoes {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(TemplateMensagemOrm);
       const template = await repositorio.findOne({ where: { tenantId, id: templateId } });
-      if (!template) throw new NotFoundException('Template de mensagem nao encontrado.');
-      if (template.canal !== dados.canal) throw new BadRequestException('O canal do template nao pode ser alterado.');
+      if (!template) throw new NotFoundException('Template de mensagem não encontrado.');
+      if (template.canal !== dados.canal) throw new BadRequestException('O canal do template não pode ser alterado.');
       if ([...TEMPLATES_INICIAIS_EMAIL, ...TEMPLATES_INICIAIS_WHATSAPP]
         .some((inicial) => inicial.codigoExterno === template.codigoExterno)
         && template.codigoExterno !== dados.codigoExterno) {
-        throw new BadRequestException('O codigo de um modelo inicial nao pode ser alterado.');
+        throw new BadRequestException('O código de um modelo inicial não pode ser alterado.');
       }
 
       const mudouConteudoExterno = template.canal === 'whatsapp' && (
@@ -488,7 +488,7 @@ export class ServicoComunicacoes {
       const mensagem = await gerenciador.getRepository(MensagemNotificacaoOrm).findOne({
         where: { id: mensagemId, tenantId }
       });
-      if (!mensagem) throw new NotFoundException('Mensagem de notificacao nao encontrada.');
+      if (!mensagem) throw new NotFoundException('Mensagem de notificação não encontrada.');
       return comPayloadCompleto(mensagem, this.criptografia);
     });
   }
@@ -518,7 +518,7 @@ export class ServicoComunicacoes {
     if (travarMensagem) consulta.setLock('pessimistic_read', undefined, ['mensagem']);
     const { entities: [mensagem], raw: [ficha] } =
       await consulta.getRawAndEntities<{ estado_ficha: PacienteOrm['statusCicloVida'] }>();
-    if (!mensagem) throw new NotFoundException('Paciente nao encontrado.');
+    if (!mensagem) throw new NotFoundException('Paciente não encontrado.');
     return { mensagem, estadoFicha: ficha?.estado_ficha };
   }
 
@@ -559,7 +559,7 @@ export class ServicoComunicacoes {
         where: { id: pacienteId, tenantId, statusCicloVida: Not('DELETED') },
         lock: { mode: 'pessimistic_read' }
       });
-      if (!ficha) throw new NotFoundException('Paciente nao encontrado.');
+      if (!ficha) throw new NotFoundException('Paciente não encontrado.');
       const podePublicar = fichaAceitaEscrita(ficha.statusCicloVida);
       const { mensagem } = await this.lerMensagemDaFicha(gerenciador, tenantId, mensagemId, pacienteId, usuario, podePublicar);
       if (!podePublicar) return mensagem;
@@ -582,7 +582,7 @@ export class ServicoComunicacoes {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorioPacientes = gerenciador.getRepository(PacienteOrm);
       const contatoNormalizado = this.normalizarTelefone(dados.contato);
-      if (!contatoNormalizado) throw new BadRequestException('Contato WhatsApp invalido.');
+      if (!contatoNormalizado) throw new BadRequestException('Contato WhatsApp inválido.');
 
       // R4-711-08: primeiro o escopo (sem trava) e as fichas envolvidas; depois as travas na ordem crescente de id,
       // a mesma em qualquer operacao, para que duas associacoes ao mesmo contato nao travem em ordem inversa.
@@ -625,7 +625,7 @@ export class ServicoComunicacoes {
         })).filter((ficha) => ficha.id === id);
         if (outra && fichaAceitaEscrita(outra.statusCicloVida)) outrasAceitas.add(id);
       }
-      if (!destino) throw new NotFoundException('Paciente nao encontrado.');
+      if (!destino) throw new NotFoundException('Paciente não encontrado.');
       const { paciente } = destino;
 
       // Releitura sob as travas: mensagem ligada a uma ficha que esta transacao nao travou fica com o dono atual.
@@ -687,7 +687,7 @@ export class ServicoComunicacoes {
   ): Promise<MensagemNotificacaoOrm> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const texto = dados.texto.trim();
-      if (!texto) throw new BadRequestException('Nota interna nao pode ficar vazia.');
+      if (!texto) throw new BadRequestException('Nota interna não pode ficar vazia.');
 
       if (dados.pacienteId) {
         // CV-02b lote 3: nota ligada a paciente e escrita na ficha.
@@ -935,7 +935,7 @@ export class ServicoComunicacoes {
     opcoes: OpcoesEscopoFicha
   ): Promise<MensagemNotificacaoOrm> {
     if (!opcoes.repeticaoNoEscopo) return existente;
-    if (!usuario) throw new NotFoundException('Paciente nao encontrado.');
+    if (!usuario) throw new NotFoundException('Paciente não encontrado.');
     return this.executorTenant.executar(tenantId, async (gerenciador) =>
       (await this.lerMensagemDaFicha(gerenciador, tenantId, existente.id, dados.pacienteId, usuario)).mensagem);
   }
@@ -960,18 +960,18 @@ export class ServicoComunicacoes {
       if (dados.payload.evento === 'agenda.consulta.lembrete' && chaveIdempotencia?.startsWith('agenda-followup:')) {
         await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`followup-padrao:${tenantId}`]);
         const novoMotor = await gerenciador.query('select 1 from politicas_followup_agenda where tenant_id = $1 and consulta_id is null limit 1', [tenantId]);
-        if (novoMotor.length) throw new ConflictException('Calendario configuravel ja assumiu os lembretes desta clinica.');
+        if (novoMotor.length) throw new ConflictException('Calendário configurável já assumiu os lembretes desta clínica.');
       }
       const canal = await gerenciador.getRepository(CanalNotificacaoOrm).findOne({
         where: { id: dados.canalId, tenantId, ativo: true }
       });
-      if (!canal) throw new NotFoundException('Canal de notificacao nao encontrado ou inativo.');
+      if (!canal) throw new NotFoundException('Canal de notificação não encontrado ou inativo.');
 
       const template = await gerenciador.getRepository(TemplateMensagemOrm).findOne({
         where: { id: dados.templateId, tenantId }
       });
-      if (!template) throw new NotFoundException('Template de mensagem nao encontrado.');
-      if (template.canal !== canal.tipo) throw new BadRequestException('Template incompativel com o canal.');
+      if (!template) throw new NotFoundException('Template de mensagem não encontrado.');
+      if (template.canal !== canal.tipo) throw new BadRequestException('Template incompatível com o canal.');
       if (canal.tipo === 'whatsapp' && !template.aprovado) {
         throw new BadRequestException('Templates WhatsApp devem estar aprovados antes do disparo.');
       }
@@ -997,7 +997,7 @@ export class ServicoComunicacoes {
         if ((canal.tipo !== 'email' && canal.tipo !== 'whatsapp') ||
             template.conteudo?.evento !== EVENTO_RETORNO || paciente.arquivadoEm ||
             ['inativo', 'pausado', 'encerrado', 'fechado'].includes(paciente.statusAdesao)) {
-          throw new ConflictException('Contato de retorno indisponivel.');
+          throw new ConflictException('Contato de retorno indisponível.');
         }
         const preferencias = paciente.contatoCriptografado
           ? interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado))
@@ -1017,17 +1017,17 @@ export class ServicoComunicacoes {
             }) : null;
         const decisao = lerReagendamentoAposFalta(consulta?.payload);
         if (!consulta || decisao?.estado !== 'aprovado' || prazoReagendamentoVencido(consulta.fimEm, new Date()) || consulta.fimEm > new Date()) {
-          throw new ConflictException('Contato para reagendamento sem aprovacao valida.');
+          throw new ConflictException('Contato para reagendamento sem aprovação válida.');
         }
         const retorno = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
           where: { tenantId, pacienteId: dados.pacienteId, status: In(['agendada', 'reagendada']), inicioEm: MoreThanOrEqual(new Date()) }
         });
-        if (retorno) throw new ConflictException('Paciente ja possui consulta futura.');
+        if (retorno) throw new ConflictException('Paciente já possui consulta futura.');
         if ((canal.tipo !== 'email' && canal.tipo !== 'whatsapp') ||
             template.conteudo?.evento !== dados.payload.evento ||
             paciente.arquivadoEm ||
             ['inativo', 'pausado', 'encerrado', 'fechado'].includes(paciente.statusAdesao)) {
-          throw new ConflictException('Contato para reagendamento indisponivel.');
+          throw new ConflictException('Contato para reagendamento indisponível.');
         }
         const preferencias = paciente.contatoCriptografado
           ? interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado))
@@ -1051,7 +1051,7 @@ export class ServicoComunicacoes {
           : preferenciasComunicacaoPadrao();
         if (!canalAutorizado(preferencias, canal.tipo)) {
           throw new ConflictException(
-            'O paciente optou por nao receber mensagens neste canal. Confirme para enviar mesmo assim.'
+            'O paciente optou por não receber mensagens neste canal. Confirme para enviar mesmo assim.'
           );
         }
       }
@@ -1136,7 +1136,7 @@ export class ServicoComunicacoes {
     if (opcoes.fichaBloqueadaSemErro && (!paciente || !fichaAceitaEscrita(paciente.statusCicloVida))) {
       throw new FichaIndisponivelParaAviso();
     }
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    if (!paciente) throw new NotFoundException('Paciente não encontrado.');
     if (opcoes.exigirFichaAceitaEscrita) exigirFichaAceitaEscrita(paciente.statusCicloVida);
     return { paciente, profissionalId };
   }
@@ -1559,7 +1559,7 @@ export class ServicoComunicacoes {
         ultimoErro = erro;
       }
     }
-    throw ultimoErro instanceof Error ? ultimoErro : new Error('Notificacao nao confirmada na fila.');
+    throw ultimoErro instanceof Error ? ultimoErro : new Error('Notificação não confirmada na fila.');
   }
 
   private mensagemPertenceAoContatoWhatsapp(mensagem: MensagemNotificacaoOrm, contatoNormalizado: string) {

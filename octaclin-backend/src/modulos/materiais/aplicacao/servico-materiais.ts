@@ -62,7 +62,7 @@ export class ServicoMateriais {
       const material = await gerenciador.getRepository(MaterialEducativoOrm).findOne({
         where: { id: dados.materialId, tenantId, ativo: true }
       });
-      if (!material) throw new NotFoundException('Material nao encontrado.');
+      if (!material) throw new NotFoundException('Material não encontrado.');
 
       const enviadoEm = new Date();
       const envio = gerenciador.getRepository(EnvioMaterialPacienteOrm).create({
@@ -90,7 +90,7 @@ export class ServicoMateriais {
       const material = await gerenciador.getRepository(MaterialEducativoOrm).findOne({
         where: { id: dados.materialId, tenantId, ativo: true }
       });
-      if (!material) throw new NotFoundException('Material nao encontrado.');
+      if (!material) throw new NotFoundException('Material não encontrado.');
 
       // R4-750-04: trava em ordem de id, como a reconciliação de tarefas; ordens diferentes causariam deadlock.
       for (const pacienteId of [...dados.pacienteIds].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1))) {
@@ -128,7 +128,7 @@ export class ServicoMateriais {
           ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
         }
       });
-      if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+      if (!paciente) throw new NotFoundException('Paciente não encontrado.');
 
       const envios = await gerenciador.getRepository(EnvioMaterialPacienteOrm).find({
         where: { tenantId, pacienteId },

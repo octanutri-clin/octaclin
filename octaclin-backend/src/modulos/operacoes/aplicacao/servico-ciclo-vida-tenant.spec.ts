@@ -227,6 +227,6 @@ describe('ServicoCicloVidaTenant.provisionar', () => {
   it('mantem conflito quando o slug pertence a outra referencia', async () => {
     const { servico } = criarServicoComSlugVisivelDepoisDaReferencia('outra-referencia');
 
-    await expect(servico.provisionar(dados, 'operador-1')).rejects.toThrow('Ja existe tenant com este slug.');
+    await expect(servico.provisionar(dados, 'operador-1')).rejects.toThrow('Já existe tenant com este slug.');
   });
 });

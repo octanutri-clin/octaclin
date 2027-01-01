@@ -35,7 +35,7 @@ import {
   VinculoClinicoAnexoDto
 } from './dtos';
 
-const MENSAGEM_FICHA_AUSENTE = 'Paciente nao encontrado.';
+const MENSAGEM_FICHA_AUSENTE = 'Paciente não encontrado.';
 
 export interface ResultadoItemSincronizacao {
   idLocal: string;
@@ -183,7 +183,7 @@ export class ServicoMobile {
     vinculo: Record<string, string> = {}
   ) {
     if (dados.vinculoClinico && usuario.papel === 'Patient') {
-      throw new ForbiddenException('Paciente nao pode vincular anexo a registro clinico.');
+      throw new ForbiddenException('Paciente não pode vincular anexo a registro clínico.');
     }
     return this.solicitarUploadMidiaInterno(tenantId, dados, vinculo, usuario);
   }
@@ -367,7 +367,7 @@ export class ServicoMobile {
       const encontrado = await obterArquivo(gerenciador);
       const vinculoArquivo = (encontrado.metadados?.vinculo ?? {}) as Record<string, string>;
       if (Object.entries(vinculoEsperado).some(([chave, valor]) => vinculoArquivo[chave] !== valor)) {
-        throw new NotFoundException('Anexo nao encontrado.');
+        throw new NotFoundException('Anexo não encontrado.');
       }
       if (!usuario || usuario.papel === 'Patient') {
         const declarado = this.extrairVinculoClinico(encontrado.metadados?.vinculoClinico);
@@ -375,8 +375,8 @@ export class ServicoMobile {
           where: { tenantId, arquivoMidiaId: encontrado.id }
         });
         if (vinculoClinico || declarado?.tipo === 'evolucao_fotografica') {
-          if (!usuario) throw new NotFoundException('Anexo nao encontrado.');
-          throw new ForbiddenException('Paciente nao pode confirmar imagem de evolucao fotografica.');
+          if (!usuario) throw new NotFoundException('Anexo não encontrado.');
+          throw new ForbiddenException('Paciente não pode confirmar imagem de evolução fotográfica.');
         }
       }
       // CV-02b (R4-688-06/09/17): replay é leitura (`obterArquivo` já negou DELETED, antes das guardas de série e
@@ -405,7 +405,7 @@ export class ServicoMobile {
       return encontrado;
     });
     if (arquivo.status === 'confirmado') return this.resumirArquivo(arquivo);
-    if (arquivo.status !== 'pendente' || !tentativa) throw new BadRequestException('Anexo nao pode ser confirmado.');
+    if (arquivo.status !== 'pendente' || !tentativa) throw new BadRequestException('Anexo não pode ser confirmado.');
     const vinculo = (arquivo.metadados?.vinculo ?? {}) as Record<string, string>;
 
     // Capturados antes de qualquer escrita: `atual`, adiante, pode ser a
@@ -501,19 +501,19 @@ export class ServicoMobile {
               where: { tenantId, arquivoMidiaId: atual.id }
             });
             if (vinculoClinico || declarado?.tipo === 'evolucao_fotografica') {
-              throw new NotFoundException('Anexo nao encontrado.');
+              throw new NotFoundException('Anexo não encontrado.');
             }
           }
           return this.resumirArquivo(atual);
         }
-        if (atual.status !== 'pendente') throw new BadRequestException('Anexo nao pode ser confirmado.');
+        if (atual.status !== 'pendente') throw new BadRequestException('Anexo não pode ser confirmado.');
         // R4-742-02: publicar encerra o registro da tentativa na mesma transação. Se a conferência já o recolheu, a
         // cópia pode ter sido apagada, e esta tentativa não vale mais.
         const { affected } = await gerenciador.getRepository(OutboxEventoOrm).update(
           { id: tentativaId, tenantId, status: 'pendente' },
           { status: 'processado', processadoEm: new Date() }
         );
-        if (!affected) throw new ConflictException('A confirmacao do anexo demorou demais. Tente novamente.');
+        if (!affected) throw new ConflictException('A confirmação do anexo demorou demais. Tente novamente.');
         Object.assign(atual, {
           tamanhoBytes: String(inspecao.tamanhoBytes),
           mimeType: inspecao.mimeType,
@@ -548,7 +548,7 @@ export class ServicoMobile {
       await this.garantirAcessoEvolucaoFotografica(gerenciador, tenantId, permitido, usuario);
       return permitido;
     }));
-    if (arquivo.status !== 'confirmado') throw new NotFoundException('Anexo nao encontrado.');
+    if (arquivo.status !== 'confirmado') throw new NotFoundException('Anexo não encontrado.');
     return { url: await this.armazenamento.criarDownloadAssinado(arquivo.bucket, arquivo.chaveObjeto), expiraEmSegundos: 300 };
   }
 
@@ -564,23 +564,23 @@ export class ServicoMobile {
     });
     if (!vinculo && vinculoDeclarado?.tipo !== 'evolucao_fotografica') return;
     if (usuario.papel !== 'Professional' && usuario.papel !== 'SuperAdmin') {
-      throw new ForbiddenException('Imagem clinica restrita a equipe clinica.');
+      throw new ForbiddenException('Imagem clínica restrita à equipe clínica.');
     }
-    if (!vinculo) throw new NotFoundException('Imagem clinica nao encontrada.');
+    if (!vinculo) throw new NotFoundException('Imagem clínica não encontrada.');
     const evolucao = await gerenciador.getRepository(EvolucaoFotograficaOrm).findOne({
       where: { id: vinculo.evolucaoFotograficaId, tenantId, pacienteId: arquivo.pacienteId, excluidaEm: IsNull() }
     });
-    if (!evolucao) throw new NotFoundException('Serie fotografica nao encontrada.');
+    if (!evolucao) throw new NotFoundException('Série fotográfica não encontrada.');
     const consentimento = await gerenciador.getRepository(ConsentimentoEvolucaoFotograficaOrm).findOne({
       where: { id: evolucao.consentimentoId, tenantId, pacienteId: arquivo.pacienteId }
     });
     if (!consentimento || consentimento.retencaoAte < new Date().toISOString().slice(0, 10)) {
-      throw new NotFoundException('Imagem clinica fora do prazo de acesso.');
+      throw new NotFoundException('Imagem clínica fora do prazo de acesso.');
     }
   }
 
   async excluirArquivoMidia(tenantId: string, arquivoId: string, usuario: UsuarioAutenticado): Promise<void> {
-    if (usuario.papel === 'Patient') throw new ForbiddenException('Paciente nao pode excluir anexo do prontuario.');
+    if (usuario.papel === 'Patient') throw new ForbiddenException('Paciente não pode excluir anexo do prontuário.');
     await this.comoAnexo(() => this.excluirArquivoMidiaInterno(tenantId, arquivoId, usuario));
   }
 
@@ -609,7 +609,7 @@ export class ServicoMobile {
       await this.obterFichaNoEscopo(gerenciador, tenantId, escopo.pacienteId, usuario, true);
       const atual = await this.travarArquivoMidia(gerenciador, tenantId, escopo.id);
       if (atual.chaveObjeto !== chaveDecidida) {
-        throw new ConflictException('O anexo mudou durante a exclusao. Recarregue e tente novamente.');
+        throw new ConflictException('O anexo mudou durante a exclusão. Recarregue e tente novamente.');
       }
       if (atual.status === 'excluido') return;
       atual.status = 'excluido';
@@ -712,7 +712,7 @@ export class ServicoMobile {
       return acompanhante.id;
     }
 
-    throw new BadRequestException('Midias devem ser enviadas pelo fluxo de upload assinado.');
+    throw new BadRequestException('Mídias devem ser enviadas pelo fluxo de upload assinado.');
   }
 
   private async criarLogDiario(
@@ -750,7 +750,7 @@ export class ServicoMobile {
 
   private garantirPapelPermitido(usuario: UsuarioAutenticado): void {
     if (!['Patient', 'Professional', 'SuperAdmin'].includes(usuario.papel)) {
-      throw new ForbiddenException('Usuario sem permissao para operar mobile.');
+      throw new ForbiddenException('Usuário sem permissão para operar mobile.');
     }
   }
 
@@ -777,7 +777,7 @@ export class ServicoMobile {
         where: { tenantId, usuarioId: usuario.usuarioId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') },
         select: { id: true }
       });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      if (!paciente) throw new ForbiddenException('Usuário não possui paciente vinculado.');
       condicoes.push('ficha.arquivado_em is null', 'ficha.usuario_id = :usuarioFicha');
       parametros.usuarioFicha = usuario.usuarioId;
     }
@@ -904,7 +904,7 @@ export class ServicoMobile {
       where: { id: arquivoId, tenantId },
       lock: { mode: 'pessimistic_write' }
     });
-    if (!arquivo) throw new NotFoundException('Anexo nao encontrado.');
+    if (!arquivo) throw new NotFoundException('Anexo não encontrado.');
     return arquivo;
   }
 
@@ -921,7 +921,7 @@ export class ServicoMobile {
     try {
       return await operacao();
     } catch (erro) {
-      if (this.ehFichaAusente(erro)) throw new NotFoundException('Anexo nao encontrado.');
+      if (this.ehFichaAusente(erro)) throw new NotFoundException('Anexo não encontrado.');
       throw erro;
     }
   }
@@ -943,7 +943,7 @@ export class ServicoMobile {
     usuario: UsuarioAutenticado
   ): Promise<ArquivoMidiaOrm> {
     const arquivo = await gerenciador.getRepository(ArquivoMidiaOrm).findOne({ where: { id: arquivoId, tenantId } });
-    if (!arquivo) throw new NotFoundException('Anexo nao encontrado.');
+    if (!arquivo) throw new NotFoundException('Anexo não encontrado.');
     await this.garantirPacientePermitido(gerenciador, tenantId, arquivo.pacienteId, usuario);
     return arquivo;
   }
@@ -957,7 +957,7 @@ export class ServicoMobile {
     const arquivo = await gerenciador.getRepository(ArquivoMidiaOrm).findOne({
       where: { id: arquivoId, tenantId, pacienteId }
     });
-    if (!arquivo) throw new NotFoundException('Anexo nao encontrado.');
+    if (!arquivo) throw new NotFoundException('Anexo não encontrado.');
     await this.obterFichaNoEscopo(gerenciador, tenantId, pacienteId, undefined, false);
     return arquivo;
   }
@@ -996,7 +996,7 @@ export class ServicoMobile {
           : vinculo.tipo === 'documento_emitido'
             ? await gerenciador.getRepository(DocumentoEmitidoOrm).findOne({ where: onde })
             : await gerenciador.getRepository(EvolucaoFotograficaOrm).findOne({ where: { ...onde, excluidaEm: IsNull() } });
-    if (!encontrado) throw new NotFoundException('Vinculo clinico nao encontrado.');
+    if (!encontrado) throw new NotFoundException('Vínculo clínico não encontrado.');
     return { tipo: vinculo.tipo, recursoId: vinculo.recursoId };
   }
 
@@ -1018,19 +1018,19 @@ export class ServicoMobile {
   private async confirmarVinculoEvolucaoFotografica(gerenciador: EntityManager, tenantId: string, arquivo: ArquivoMidiaOrm, usuario?: UsuarioAutenticado): Promise<void> {
     const vinculo = this.extrairVinculoClinico(arquivo.metadados?.vinculoClinico);
     if (vinculo?.tipo !== 'evolucao_fotografica') return;
-    if (usuario?.papel === 'Patient') throw new ForbiddenException('Paciente nao pode confirmar imagem de evolucao fotografica.');
+    if (usuario?.papel === 'Patient') throw new ForbiddenException('Paciente não pode confirmar imagem de evolução fotográfica.');
     if (arquivo.tipo !== 'imagem' || arquivo.categoria !== 'foto') {
-      throw new BadRequestException('Arquivo de evolucao fotografica deve ser uma imagem clinica.');
+      throw new BadRequestException('Arquivo de evolução fotográfica deve ser uma imagem clínica.');
     }
     const evolucao = await gerenciador.getRepository(EvolucaoFotograficaOrm).findOne({
       where: { id: vinculo.recursoId, tenantId, pacienteId: arquivo.pacienteId, excluidaEm: IsNull() }
     });
-    if (!evolucao) throw new NotFoundException('Serie fotografica nao encontrada.');
+    if (!evolucao) throw new NotFoundException('Série fotográfica não encontrada.');
     const consentimento = await gerenciador.getRepository(ConsentimentoEvolucaoFotograficaOrm).findOne({
       where: { id: evolucao.consentimentoId, tenantId, pacienteId: arquivo.pacienteId, revogadoEm: IsNull() }
     });
     if (!consentimento || consentimento.retencaoAte < new Date().toISOString().slice(0, 10)) {
-      throw new BadRequestException('O consentimento fotografico nao esta mais ativo.');
+      throw new BadRequestException('O consentimento fotográfico não está mais ativo.');
     }
     const repositorio = gerenciador.getRepository(EvolucaoFotograficaArquivoOrm);
     await repositorio.save(repositorio.create({ tenantId, evolucaoFotograficaId: evolucao.id, arquivoMidiaId: arquivo.id }));

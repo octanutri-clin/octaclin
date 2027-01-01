@@ -60,7 +60,7 @@ describe('executarPorTenantAtivo', () => {
       logger,
       'rodada teste',
       async (tenantId) => {
-        if (tenantId === 'tenant-2') throw new Error('Banco indisponivel.');
+        if (tenantId === 'tenant-2') throw new Error('Banco indisponível.');
         visitados.push(tenantId);
       }
     );
@@ -180,7 +180,7 @@ describe('executarPorTenantAtivo', () => {
       criarLogger(),
       'rodada teste',
       async () => {
-        throw new Error('Banco indisponivel.');
+        throw new Error('Banco indisponível.');
       }
     );
 

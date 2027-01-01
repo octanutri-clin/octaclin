@@ -155,7 +155,7 @@ export class ServicoDashboardClinico {
     this.garantirPapelPermitido(usuario);
     const partes = this.validarAlertaId(alertaId);
     if (partes.tipo === 'sem_retorno_risco_alto') {
-      throw new BadRequestException('Alertas de risco alto nao podem ser ocultados.');
+      throw new BadRequestException('Alertas de risco alto não podem ser ocultados.');
     }
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -850,7 +850,7 @@ export class ServicoDashboardClinico {
       where: { id: profissionalIdSolicitado, tenantId }
     });
     if (!profissional) {
-      throw new NotFoundException('Profissional nao encontrado.');
+      throw new NotFoundException('Profissional não encontrado.');
     }
     return this.mapearContextoProfissional(profissional, tenantId);
   }
@@ -860,7 +860,7 @@ export class ServicoDashboardClinico {
     tenantId: string
   ): ContextoProfissionalResolvido {
     if (profissional.tenantId !== tenantId || profissional.arquivadoEm) {
-      throw new NotFoundException('Profissional nao encontrado.');
+      throw new NotFoundException('Profissional não encontrado.');
     }
     return {
       id: profissional.id,
@@ -1124,7 +1124,7 @@ export class ServicoDashboardClinico {
     }
 
     if (!alertaAtual) {
-      throw new BadRequestException('Alerta indisponivel para ocultacao.');
+      throw new BadRequestException('Alerta indisponível para ocultação.');
     }
   }
 
@@ -1171,7 +1171,7 @@ export class ServicoDashboardClinico {
       try {
         return this.criptografia.descriptografar(tarefa.tituloCriptografado);
       } catch {
-        return 'Titulo ilegivel.';
+        return 'Título ilegível.';
       }
     }
     return tarefa.titulo ?? '';
@@ -1179,7 +1179,7 @@ export class ServicoDashboardClinico {
 
   private garantirPapelPermitido(usuario: UsuarioAutenticado): void {
     if (usuario.papel !== 'Professional' && usuario.papel !== 'SuperAdmin') {
-      throw new ForbiddenException('Acesso restrito ao painel clinico.');
+      throw new ForbiddenException('Acesso restrito ao painel clínico.');
     }
   }
 
@@ -1189,7 +1189,7 @@ export class ServicoDashboardClinico {
     recursoId: string;
   } {
     if (!alertaId || alertaId.length > 240) {
-      throw new BadRequestException('Alerta invalido.');
+      throw new BadRequestException('Alerta inválido.');
     }
     const [tipo, profissionalId, recursoId, ...excedente] = alertaId.split(':');
     if (
@@ -1198,7 +1198,7 @@ export class ServicoDashboardClinico {
       !UUID_VALIDO.test(profissionalId ?? '') ||
       !UUID_VALIDO.test(recursoId ?? '')
     ) {
-      throw new BadRequestException('Alerta invalido.');
+      throw new BadRequestException('Alerta inválido.');
     }
     return { tipo, profissionalId, recursoId };
   }

@@ -729,7 +729,7 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
       expect(adaptadorPlaceholder.enviar).not.toHaveBeenCalled();
       expect(email.enviar).not.toHaveBeenCalled();
       expect(mensagem.status).toBe('falhou');
-      expect(mensagem.erro).toBe('Template WhatsApp nao aprovado para envio.');
+      expect(mensagem.erro).toBe('Template WhatsApp não aprovado para envio.');
       expect(mensagem.tentativaExternaEm).toBeUndefined();
     });
 
@@ -801,7 +801,7 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
       expect(adaptadorPlaceholder.enviar).not.toHaveBeenCalled();
       expect(email.enviar).not.toHaveBeenCalled();
       expect(mensagem.status).toBe('falhou');
-      expect(mensagem.erro).toBe('Template WhatsApp nao aprovado para envio.');
+      expect(mensagem.erro).toBe('Template WhatsApp não aprovado para envio.');
       expect(mensagem.tentativaExternaEm).toBeUndefined();
     });
 

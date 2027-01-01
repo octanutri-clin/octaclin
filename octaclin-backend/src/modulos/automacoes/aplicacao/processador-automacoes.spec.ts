@@ -133,7 +133,7 @@ describe('ProcessadorAutomacoes', () => {
 
     await expect(cenario.processador.process(cenario.job())).rejects.toThrow('indisponivel');
     expect(cenario.execucao.status).toBe('pendente');
-    expect(cenario.execucao.erro).toBe('Falha temporaria ao executar acao de automacao.');
+    expect(cenario.execucao.erro).toBe('Falha temporária ao executar ação de automação.');
 
     await cenario.processador.process(cenario.job(1));
 
@@ -153,7 +153,7 @@ describe('ProcessadorAutomacoes', () => {
     await expect(cenario.processador.process(cenario.job(2))).resolves.toBeUndefined();
 
     expect(cenario.execucao.status).toBe('falhou');
-    expect(cenario.execucao.erro).toBe('Falha definitiva ao executar acao de automacao.');
+    expect(cenario.execucao.erro).toBe('Falha definitiva ao executar ação de automação.');
     expect(cenario.execucao.resultado).toEqual(
       expect.objectContaining({ acoes: [expect.objectContaining({ status: 'falhou', tentativas: 1 })] })
     );
@@ -178,7 +178,7 @@ describe('ProcessadorAutomacoes', () => {
     await expect(cenario.processador.process(cenario.job())).resolves.toBeUndefined();
 
     expect(cenario.execucao.status).toBe('falhou');
-    expect(cenario.execucao.erro).toBe('Acao de automacao ainda nao habilitada.');
+    expect(cenario.execucao.erro).toBe('Ação de automação ainda não habilitada.');
     expect(cenario.execucao.resultado).toEqual(
       expect.objectContaining({
         acoes: [expect.objectContaining({ status: 'falhou', codigoErro: 'acao_nao_disponivel' })]
@@ -212,7 +212,7 @@ describe('ProcessadorAutomacoes', () => {
 
     expect(executarAcao).toHaveBeenCalledTimes(1);
     expect(cenario.execucao.status).toBe('falhou');
-    expect(cenario.execucao.erro).toBe('A acao exige um paciente.');
+    expect(cenario.execucao.erro).toBe('A ação exige um paciente.');
     expect(cenario.execucao.resultado).toEqual(
       expect.objectContaining({
         acoes: [expect.objectContaining({ status: 'falhou', codigoErro: 'paciente_obrigatorio' })]

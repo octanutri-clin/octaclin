@@ -110,20 +110,20 @@ export class ServicoImportacaoPacientes {
     if (!linhas.length) throw new BadRequestException('Arquivo sem nenhuma linha de paciente.');
     if (linhas.length > LIMITE_LINHAS_IMPORTACAO) {
       throw new BadRequestException(
-        `Importe no maximo ${LIMITE_LINHAS_IMPORTACAO} pacientes por vez (o arquivo tem ${linhas.length}).`
+        `Importe no máximo ${LIMITE_LINHAS_IMPORTACAO} pacientes por vez (o arquivo tem ${linhas.length}).`
       );
     }
 
     const indices = this.mapearColunas(cabecalho);
     if (indices.nome === undefined) {
       throw new BadRequestException(
-        `Arquivo sem coluna de nome. Cabecalhos aceitos: ${COLUNAS.nome.join(', ')}.`
+        `Arquivo sem coluna de nome. Cabeçalhos aceitos: ${COLUNAS.nome.join(', ')}.`
       );
     }
 
     const limite = await this.portalCliente.checarLimite(tenantId, 'pacientes');
     if (!limite.permitido) {
-      throw new ForbiddenException(limite.mensagem ?? 'Limite do plano atingido para esta acao.');
+      throw new ForbiddenException(limite.mensagem ?? 'Limite do plano atingido para esta ação.');
     }
     let vagasRestantes = limite.restante ?? Number.POSITIVE_INFINITY;
 
@@ -151,7 +151,7 @@ export class ServicoImportacaoPacientes {
           relatorio.invalidos += 1;
         } else if (chave && chavesExistentes.has(chave)) {
           item.situacao = 'duplicado';
-          item.erros.push('Paciente ja cadastrado para este profissional.');
+          item.erros.push('Paciente já cadastrado para este profissional.');
           relatorio.duplicados += 1;
         } else if (vagasRestantes <= 0) {
           item.situacao = 'limite_plano';
@@ -180,7 +180,7 @@ export class ServicoImportacaoPacientes {
         }
 
         if (gravar && item.anexo && !item.pacienteId) {
-          item.avisos.push('Linha nao criada: o anexo declarado ficara sem paciente para receber.');
+          item.avisos.push('Linha não criada: o anexo declarado ficará sem paciente para receber.');
         }
 
         relatorio.linhas.push(item);
@@ -193,7 +193,7 @@ export class ServicoImportacaoPacientes {
       for (const item of relatorio.linhas) {
         if (item.situacao !== 'valido') continue;
         if (!item.contato || !EMAIL.test(item.contato)) {
-          item.avisos.push('Convite nao enviado: a coluna de contato precisa ter um e-mail.');
+          item.avisos.push('Convite não enviado: a coluna de contato precisa ter um e-mail.');
           continue;
         }
         if (gravar && item.pacienteId && (await this.convidar(tenantId, usuario, item))) {
@@ -225,7 +225,7 @@ export class ServicoImportacaoPacientes {
       item.linkConvite = convite.linkAtivacao;
       return true;
     } catch (erro) {
-      item.avisos.push(`Convite nao criado: ${erro instanceof Error ? erro.message : 'falha desconhecida'}`);
+      item.avisos.push(`Convite não criado: ${erro instanceof Error ? erro.message : 'falha desconhecida'}`);
       return false;
     }
   }
@@ -242,7 +242,7 @@ export class ServicoImportacaoPacientes {
     const doVinculo = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
     if (doVinculo) return doVinculo;
     if (!dados.profissionalResponsavelId) {
-      throw new BadRequestException('Informe o profissional responsavel pelos pacientes importados.');
+      throw new BadRequestException('Informe o profissional responsável pelos pacientes importados.');
     }
     return dados.profissionalResponsavelId;
   }
@@ -287,7 +287,7 @@ export class ServicoImportacaoPacientes {
     const nascimentoBruto = ler('dataNascimento');
     item.anexo = ler('anexo');
 
-    if (!nome || nome.length < 2) item.erros.push('Informe o nome do paciente (minimo 2 caracteres).');
+    if (!nome || nome.length < 2) item.erros.push('Informe o nome do paciente (mínimo 2 caracteres).');
     else if (nome.length > 180) item.erros.push('Nome com mais de 180 caracteres.');
     else item.nome = nome;
 
@@ -296,7 +296,7 @@ export class ServicoImportacaoPacientes {
 
     if (nascimentoBruto) {
       const nascimento = this.normalizarData(nascimentoBruto);
-      if (!nascimento) item.erros.push(`Data de nascimento invalida: "${nascimentoBruto}".`);
+      if (!nascimento) item.erros.push(`Data de nascimento inválida: "${nascimentoBruto}".`);
       else if (nascimento > new Date().toISOString().slice(0, 10)) {
         item.erros.push('Data de nascimento no futuro.');
       } else item.dataNascimento = nascimento;

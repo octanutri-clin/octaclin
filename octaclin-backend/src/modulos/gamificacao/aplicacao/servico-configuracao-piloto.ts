@@ -14,7 +14,7 @@ export class ServicoConfiguracaoPiloto {
 
   private autorizar(tenantId: string, u: UsuarioAutenticado) {
     exigirGestorPiloto(u);
-    if (tenantId !== u.tenantId && u.papel !== 'SuperAdmin') throw new ForbiddenException('Configuracao fora do escopo.');
+    if (tenantId !== u.tenantId && u.papel !== 'SuperAdmin') throw new ForbiddenException('Configuração fora do escopo.');
   }
 
   operacaoAprovada(): boolean { return process.env.GAMIFICACAO_PILOTO_OPERACAO_APROVADA === 'true'; }
@@ -28,7 +28,7 @@ export class ServicoConfiguracaoPiloto {
 
   async exigir(m: EntityManager, tenantId: string, recurso: 'conquistas' | 'comunidade') {
     const config = await this.ler(m, tenantId);
-    if (!config.operacaoAprovada || !config[recurso]) throw new ForbiddenException('Piloto indisponivel.');
+    if (!config.operacaoAprovada || !config[recurso]) throw new ForbiddenException('Piloto indisponível.');
   }
 
   async obter(tenantId: string, u: UsuarioAutenticado) {
@@ -38,11 +38,11 @@ export class ServicoConfiguracaoPiloto {
 
   async atualizar(tenantId: string, u: UsuarioAutenticado, d: MutacaoConfiguracaoPiloto) {
     this.autorizar(tenantId, u);
-    if ((d.conquistas || d.comunidade) && !this.operacaoAprovada()) throw new ForbiddenException('Piloto aguarda liberacao operacional.');
+    if ((d.conquistas || d.comunidade) && !this.operacaoAprovada()) throw new ForbiddenException('Piloto aguarda liberação operacional.');
     return this.executarAdministrativo(tenantId,u, async m => {
       await m.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [`gamificacao317:${tenantId}`]);
       const config = await this.ler(m, tenantId);
-      if (config.versao !== d.versaoEsperada) throw new ConflictException('Configuracao mudou. Confira novamente.');
+      if (config.versao !== d.versaoEsperada) throw new ConflictException('Configuração mudou. Confira novamente.');
       const repo = m.getRepository(TenantConfiguracaoOrm);
       const row = await repo.findOne({ where: { tenantId, chave: CHAVE_PILOTO } });
       const valor = { conquistas: d.conquistas, comunidade: d.comunidade, versao: config.versao + 1 };
@@ -54,14 +54,14 @@ export class ServicoConfiguracaoPiloto {
     this.autorizar(tenantId,u);
     return this.executor.executar(u.tenantId,async ator=>{
       const [usuario]=await ator.query('select id from usuarios where tenant_id=$1 and id=$2 and role=$3 and ativo=true for share',[u.tenantId,u.usuarioId,u.papel]);
-      if(!usuario) throw new ForbiddenException('Acesso nao autorizado.');
+      if(!usuario) throw new ForbiddenException('Acesso não autorizado.');
       if(u.sessaoId) {
         const [sessao]=await ator.query('select id from sessoes_usuario where tenant_id=$1 and usuario_id=$2 and id=$3 and revogado_em is null and expira_em>now() for share',[u.tenantId,u.usuarioId,u.sessaoId]);
-        if(!sessao) throw new ForbiddenException('Sessao indisponivel.');
+        if(!sessao) throw new ForbiddenException('Sessão indisponível.');
       }
       const executar=async (m:EntityManager)=>{
         const [tenant]=await m.query('select id from tenants where id=$1 for share',[tenantId]);
-        if(!tenant) throw new NotFoundException('Clinica nao encontrada.');
+        if(!tenant) throw new NotFoundException('Clínica não encontrada.');
         return op(m);
       };
       return tenantId===u.tenantId ? executar(ator) : this.executor.executar(tenantId,executar);

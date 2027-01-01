@@ -142,7 +142,7 @@ export class ServicoEvolucoesFotograficas {
       const evolucao = await gerenciador.getRepository(EvolucaoFotograficaOrm).findOne({
         where: { id: evolucaoId, tenantId, pacienteId }
       });
-      if (!evolucao) throw new NotFoundException('Serie fotografica nao encontrada.');
+      if (!evolucao) throw new NotFoundException('Série fotográfica não encontrada.');
       // Exclusão nova numa ficha bloqueada: 409 antes de qualquer outra conferência.
       if (!evolucao.excluidaEm) exigirFichaAceitaEscrita(ficha.statusCicloVida);
 
@@ -156,7 +156,7 @@ export class ServicoEvolucoesFotograficas {
         })
         : [];
       if (arquivosMidia.length !== arquivoIds.length) {
-        throw new BadRequestException('A serie fotografica possui arquivos inconsistentes e nao pode ser excluida.');
+        throw new BadRequestException('A série fotográfica possui arquivos inconsistentes e não pode ser excluída.');
       }
       if (!evolucao.excluidaEm) {
         evolucao.excluidaEm = new Date();
@@ -174,7 +174,7 @@ export class ServicoEvolucoesFotograficas {
         const decidida = await gerenciador.getRepository(EvolucaoFotograficaOrm).findOne({
           where: { id: evolucaoId, tenantId, pacienteId, excluidaEm: Not(IsNull()) }
         });
-        if (!decidida) throw new NotFoundException('Serie fotografica nao encontrada.');
+        if (!decidida) throw new NotFoundException('Série fotográfica não encontrada.');
       });
       await this.armazenamento.excluirObjetoVerificado(arquivo.bucket, arquivo.chaveObjeto);
     }
@@ -201,14 +201,14 @@ export class ServicoEvolucoesFotograficas {
       where: { id: consentimentoId, tenantId, pacienteId, revogadoEm: IsNull() }
     });
     if (!consentimento || consentimento.retencaoAte < new Date().toISOString().slice(0, 10)) {
-      throw new BadRequestException('E necessario um consentimento fotografico ativo, dentro do prazo de retencao.');
+      throw new BadRequestException('É necessário um consentimento fotográfico ativo, dentro do prazo de retenção.');
     }
   }
 
 
   private garantirPapelClinico(usuario: UsuarioAutenticado): void {
     if (usuario.papel !== 'Professional' && usuario.papel !== 'SuperAdmin') {
-      throw new ForbiddenException('Acesso a evolucao fotografica restrito a equipe clinica.');
+      throw new ForbiddenException('Acesso a evolução fotográfica restrito à equipe clínica.');
     }
   }
 }

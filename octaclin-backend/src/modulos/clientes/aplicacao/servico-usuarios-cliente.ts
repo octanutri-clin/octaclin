@@ -90,7 +90,7 @@ export class ServicoUsuariosCliente {
       const existente = await repositorio.findOne({ where: { tenantId, emailHash } });
 
       if (existente) {
-        throw new ConflictException('Ja existe usuario com este email nesta conta.');
+        throw new ConflictException('Já existe usuário com este email nesta conta.');
       }
 
       const usuario = await repositorio.save(
@@ -255,7 +255,7 @@ export class ServicoUsuariosCliente {
 
   async revogarConvite(tenantId: string, usuarioExecutorId: string, usuarioId: string): Promise<void> {
     if (usuarioExecutorId === usuarioId) {
-      throw new ForbiddenException('O gestor logado nao pode revogar o proprio convite.');
+      throw new ForbiddenException('O gestor logado não pode revogar o próprio convite.');
     }
 
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -269,7 +269,7 @@ export class ServicoUsuariosCliente {
 
   async desativar(tenantId: string, usuarioAtualId: string, usuarioId: string): Promise<void> {
     if (usuarioAtualId === usuarioId) {
-      throw new ForbiddenException('O gestor logado nao pode desativar o proprio acesso.');
+      throw new ForbiddenException('O gestor logado não pode desativar o próprio acesso.');
     }
 
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -277,7 +277,7 @@ export class ServicoUsuariosCliente {
       const repositorio = gerenciador.getRepository(UsuarioOrm);
       const usuario = await repositorio.findOne({ where: { id: usuarioId, tenantId } });
       if (!usuario || !this.ehPapelAdministrativo(usuario.role)) {
-        throw new NotFoundException('Usuario administrativo nao encontrado.');
+        throw new NotFoundException('Usuário administrativo não encontrado.');
       }
 
       await repositorio.update({ id: usuarioId, tenantId }, { ativo: false });
@@ -292,7 +292,7 @@ export class ServicoUsuariosCliente {
     dados: AtualizarPapelUsuarioClienteDto
   ): Promise<UsuarioClienteRespostaDto> {
     if (usuarioAtualId === usuarioId) {
-      throw new ForbiddenException('O gestor logado nao pode alterar o proprio acesso.');
+      throw new ForbiddenException('O gestor logado não pode alterar o próprio acesso.');
     }
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -301,7 +301,7 @@ export class ServicoUsuariosCliente {
       // FOOD06 P2d-2: trava a conta antes do perfil (ordem global usuários → delegação → profissional → paciente).
       const usuario = await repositorioUsuarios.findOne({ where: { id: usuarioId, tenantId }, lock: { mode: 'pessimistic_write' } });
       if (!usuario || !this.ehPapelAdministrativo(usuario.role) || usuario.role === 'Client') {
-        throw new NotFoundException('Usuario administrativo nao encontrado.');
+        throw new NotFoundException('Usuário administrativo não encontrado.');
       }
       if (usuario.role === dados.role) return this.mapearResposta(usuario);
 
@@ -310,7 +310,7 @@ export class ServicoUsuariosCliente {
 
       if (dados.role === 'Professional') {
         if (!perfil && !dados.nomeProfissional?.trim()) {
-          throw new BadRequestException('Informe o nome do profissional para liberar o acesso clinico.');
+          throw new BadRequestException('Informe o nome do profissional para liberar o acesso clínico.');
         }
         if (perfil) {
           perfil.arquivadoEm = null;
@@ -428,7 +428,7 @@ export class ServicoUsuariosCliente {
   private async garantirLimitePermitido(tenantId: string, recurso: 'usuariosAdministrativos') {
     const limite = await this.portalCliente.checarLimite(tenantId, recurso);
     if (!limite.permitido) {
-      throw new ForbiddenException(limite.mensagem ?? 'Limite do plano atingido para esta acao.');
+      throw new ForbiddenException(limite.mensagem ?? 'Limite do plano atingido para esta ação.');
     }
   }
 
@@ -439,7 +439,7 @@ export class ServicoUsuariosCliente {
   private async obterUsuarioConvidavel(gerenciador: EntityManager, tenantId: string, usuarioId: string): Promise<UsuarioOrm> {
     const usuario = await gerenciador.getRepository(UsuarioOrm).findOne({ where: { id: usuarioId, tenantId } });
     if (!usuario || !this.ehPapelAdministrativo(usuario.role) || usuario.role === 'Client') {
-      throw new NotFoundException('Usuario administrativo convidado nao encontrado.');
+      throw new NotFoundException('Usuário administrativo convidado não encontrado.');
     }
     return usuario;
   }
@@ -483,13 +483,13 @@ export class ServicoUsuariosCliente {
 
   private async enviarEmailConvite(destino: string, linkPrimeiroAcesso: string, role: string) {
     const texto = [
-      'Voce recebeu um convite para acessar o OctaClin.',
+      'Você recebeu um convite para acessar o OctaClin.',
       '',
       `Perfil do acesso: ${role}.`,
       '',
       `Crie sua senha pelo link: ${linkPrimeiroAcesso}`,
       '',
-      'Se voce nao reconhece este convite, ignore este email.'
+      'Se você não reconhece este convite, ignore este email.'
     ].join('\n');
 
     await this.email.enviar({

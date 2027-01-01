@@ -178,9 +178,9 @@ export class AdaptadorEmailSmtp implements AdaptadorNotificacao {
       textoConfiguracao(contexto.template.conteudo.texto) ??
       textoConfiguracao(contexto.template.conteudo.corpo);
 
-    if (!destino) throw new BadRequestException('Destino de email nao informado.');
-    if (!remetente) throw new FalhaSemEnvio('Remetente de email nao configurado.');
-    if (!htmlBase && !textoBase) throw new FalhaSemEnvio('Template de email sem conteudo.');
+    if (!destino) throw new BadRequestException('Destino de email não informado.');
+    if (!remetente) throw new FalhaSemEnvio('Remetente de email não configurado.');
+    if (!htmlBase && !textoBase) throw new FalhaSemEnvio('Template de email sem conteúdo.');
 
     /*
      * So o texto do template passa pela substituicao. Rodar de novo sobre o
@@ -219,7 +219,7 @@ export class AdaptadorEmailSmtp implements AdaptadorNotificacao {
       textoConfiguracao(contexto.canal.configuracao.smtpUsuario) ?? textoConfiguracao(process.env.EMAIL_SMTP_USUARIO);
     const pass = textoConfiguracao(contexto.canal.configuracao.smtpSenha) ?? textoConfiguracao(process.env.EMAIL_SMTP_SENHA);
 
-    if (!user || !pass) throw new FalhaSemEnvio('Configuracao SMTP incompleta.');
+    if (!user || !pass) throw new FalhaSemEnvio('Configuração SMTP incompleta.');
 
     const opcoesTransporte: OpcoesSmtpOctaClin = {
       host,
@@ -264,7 +264,7 @@ export class AdaptadorEmailSmtp implements AdaptadorNotificacao {
     const tokenUri = endpointTokenGoogleSeguro(textoConfiguracao(process.env.GMAIL_TOKEN_URI));
 
     if (!clientId || !clientSecret || !refreshToken) {
-      throw new FalhaSemEnvio('Configuracao Gmail API incompleta.');
+      throw new FalhaSemEnvio('Configuração Gmail API incompleta.');
     }
 
     const resposta = await fetch(tokenUri, {

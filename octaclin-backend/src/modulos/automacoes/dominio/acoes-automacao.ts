@@ -78,33 +78,33 @@ export function validarAcoesAutomacao(
   opcoes: { permitirTemplateEspecializado?: boolean } = {}
 ): AcaoAutomacao[] {
   if (!Array.isArray(valor) || valor.length === 0) {
-    throw new ContratoAcaoAutomacaoInvalido('A regra precisa conter ao menos uma acao.');
+    throw new ContratoAcaoAutomacaoInvalido('A regra precisa conter ao menos uma ação.');
   }
   if (valor.length > 10) {
-    throw new ContratoAcaoAutomacaoInvalido('A regra aceita no maximo 10 acoes.');
+    throw new ContratoAcaoAutomacaoInvalido('A regra aceita no máximo 10 ações.');
   }
 
   return valor.map((item, indice) => {
     if (!ehObjeto(item)) {
-      throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} precisa ser um objeto.`);
+      throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} precisa ser um objeto.`);
     }
     if (!TIPOS_ACAO_AUTOMACAO.includes(item.tipo as TipoAcaoAutomacao)) {
-      throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} possui tipo nao suportado.`);
+      throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} possui tipo não suportado.`);
     }
 
     if (item.tipo === 'criar_tarefa') {
       if (!possuiExatamenteAsChaves(item, ['tipo', 'titulo', 'prioridade', 'prazoDias'])) {
-        throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} contem campos fora do contrato atual.`);
+        throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} contém campos fora do contrato atual.`);
       }
       const titulo = typeof item.titulo === 'string' ? item.titulo.trim() : '';
       if (titulo.length < 3 || titulo.length > 180) {
-        throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} possui titulo invalido.`);
+        throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} possui título inválido.`);
       }
       if (!['baixa', 'media', 'alta'].includes(item.prioridade as string)) {
-        throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} possui prioridade invalida.`);
+        throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} possui prioridade inválida.`);
       }
       if (!Number.isInteger(item.prazoDias) || Number(item.prazoDias) < 1 || Number(item.prazoDias) > 365) {
-        throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} possui prazo invalido.`);
+        throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} possui prazo inválido.`);
       }
       return {
         tipo: 'criar_tarefa',
@@ -119,20 +119,20 @@ export function validarAcoesAutomacao(
         return { tipo: 'enviar_template' };
       }
       if (!possuiExatamenteAsChaves(item, ['tipo', 'canalId', 'templateId', 'intervaloMinimoHoras'])) {
-        throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} contem campos fora do contrato atual.`);
+        throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} contém campos fora do contrato atual.`);
       }
       if (!ehUuidCanonico(item.canalId)) {
-        throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} possui canal invalido.`);
+        throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} possui canal inválido.`);
       }
       if (!ehUuidCanonico(item.templateId)) {
-        throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} possui template invalido.`);
+        throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} possui template inválido.`);
       }
       if (
         !Number.isInteger(item.intervaloMinimoHoras) ||
         Number(item.intervaloMinimoHoras) < 1 ||
         Number(item.intervaloMinimoHoras) > 720
       ) {
-        throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} possui intervalo de frequencia invalido.`);
+        throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} possui intervalo de frequência inválido.`);
       }
       return {
         tipo: 'enviar_template',
@@ -143,7 +143,7 @@ export function validarAcoesAutomacao(
     }
 
     if (!possuiExatamenteAsChaves(item, ['tipo'])) {
-      throw new ContratoAcaoAutomacaoInvalido(`Acao ${indice + 1} contem campos fora do contrato atual.`);
+      throw new ContratoAcaoAutomacaoInvalido(`Ação ${indice + 1} contém campos fora do contrato atual.`);
     }
     return { tipo: item.tipo as AcaoAutomacaoSimples['tipo'] };
   });

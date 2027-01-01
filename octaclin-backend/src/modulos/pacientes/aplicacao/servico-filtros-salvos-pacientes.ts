@@ -30,7 +30,7 @@ export class ServicoFiltrosSalvosPacientes {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       if (dados.origem === 'pessoal' && !profissionalId) {
-        throw new ForbiddenException('Filtro pessoal exige um profissional vinculado ao usuario.');
+        throw new ForbiddenException('Filtro pessoal exige um profissional vinculado ao usuário.');
       }
 
       const repositorio = gerenciador.getRepository(FiltroSalvoPacienteOrm);
@@ -88,7 +88,7 @@ export class ServicoFiltrosSalvosPacientes {
       const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const repositorio = gerenciador.getRepository(FiltroSalvoPacienteOrm);
       const filtro = await repositorio.findOne({ where: { tenantId, id: filtroId, arquivadoEm: IsNull() } });
-      if (!filtro) throw new NotFoundException('Filtro salvo nao encontrado.');
+      if (!filtro) throw new NotFoundException('Filtro salvo não encontrado.');
 
       if (filtro.origem === 'clinica') {
         this.garantirAcesso(usuario, 'pacientes.gerenciar');
@@ -113,7 +113,7 @@ export class ServicoFiltrosSalvosPacientes {
 
   private garantirAcesso(usuario: UsuarioAutenticado, permissao: PermissaoOctaClin) {
     if (!usuario.permissoes.includes(permissao)) {
-      throw new ForbiddenException('Permissao insuficiente para operar filtros salvos.');
+      throw new ForbiddenException('Permissão insuficiente para operar filtros salvos.');
     }
   }
 }

@@ -21,7 +21,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 export function validarCriteriosFiltroSalvo(entrada: unknown): CriteriosFiltroSalvo {
   if (!entrada || typeof entrada !== 'object' || Array.isArray(entrada)) {
-    throw new Error('Criterios de filtro salvo invalidos.');
+    throw new Error('Critérios de filtro salvo inválidos.');
   }
 
   const criterios: CriteriosFiltroSalvo = {};
@@ -45,12 +45,12 @@ export function validarCriteriosFiltroSalvo(entrada: unknown): CriteriosFiltroSa
         criterios.semProximaConsulta = valor;
         break;
       default:
-        throw new Error(`Criterio nao suportado em filtro salvo: ${chave}.`);
+        throw new Error(`Critério não suportado em filtro salvo: ${chave}.`);
     }
   }
   return criterios;
 }
 
 function invalido(chave: string) {
-  return new Error(`Criterio invalido em filtro salvo: ${chave}.`);
+  return new Error(`Critério inválido em filtro salvo: ${chave}.`);
 }

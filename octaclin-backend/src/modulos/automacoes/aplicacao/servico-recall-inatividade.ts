@@ -87,9 +87,9 @@ export class ServicoRecallInatividade {
       const regra = await gerenciador.getRepository(RegraAutomacaoOrm).findOne({
         where: { id: regraId, tenantId, ...(profissionalIdDoUsuario ? { profissionalId: profissionalIdDoUsuario } : {}) }
       });
-      if (!regra) throw new NotFoundException('Regra de automacao nao encontrada.');
+      if (!regra) throw new NotFoundException('Regra de automação não encontrada.');
       if (!ehGatilhoInatividade(regra.gatilho)) {
-        throw new BadRequestException('Esta regra nao usa o gatilho de inatividade.');
+        throw new BadRequestException('Esta regra não usa o gatilho de inatividade.');
       }
 
       const configuracao = normalizarConfiguracaoRecall(regra.gatilho);

@@ -42,8 +42,9 @@ campo('operacao', 'responsavel.contato', 'Contato do responsável', { texto: tru
 campo('fiscal', 'nomePagador', 'Nome do pagador', { texto: true, max: 180 });
 campo('fiscal', 'cpf', 'CPF do paciente', { regex: '/^\\d{11}$/', aviso: 'Informe os 11 dígitos do CPF.' });
 campo('fiscal', 'emailRecibo', 'E-mail para recibo', { email: true, max: 180 });
-regras.set('operacao\0Data de proxima revisao invalida.', { campo: 'operacao.proximaRevisaoEm', mensagem: 'Informe uma data válida.' });
-regras.set('identificacao\0A condicao biologica so pode ser registrada para sexo feminino.', { campo: 'identificacao.sexo', mensagem: 'Confira a condição biológica e o sexo informados.' });
+// O texto sem acento é o da versão anterior do backend; os dois valem durante um deploy.
+for (const texto of ['Data de próxima revisão inválida.', 'Data de proxima revisao invalida.']) regras.set(`operacao\0${texto}`, { campo: 'operacao.proximaRevisaoEm', mensagem: 'Informe uma data válida.' });
+for (const texto of ['A condição biológica só pode ser registrada para sexo feminino.', 'A condicao biologica so pode ser registrada para sexo feminino.']) regras.set(`identificacao\0${texto}`, { campo: 'identificacao.sexo', mensagem: 'Confira a condição biológica e o sexo informados.' });
 export const CAMPOS_CADASTRO = Object.freeze(campos);
 
 export function projetarFalhaCadastro(status, corpo, secao) {

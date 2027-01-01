@@ -149,7 +149,7 @@ describe('ServicoSaude', () => {
     expect(resposta.checks.banco).toEqual(
       expect.objectContaining({
         status: 'falha',
-        mensagem: 'Banco indisponivel.'
+        mensagem: 'Banco indisponível.'
       })
     );
   });
@@ -276,7 +276,7 @@ describe('ServicoSaude', () => {
     const resposta = await servico.verificarDetalhado();
 
     expect(resposta.status).toBe('falha');
-    expect(resposta.checks.redis).toEqual({ status: 'falha', mensagem: 'Redis indisponivel.' });
+    expect(resposta.checks.redis).toEqual({ status: 'falha', mensagem: 'Redis indisponível.' });
 
     // Ate esta correcao o `catch` de Redis devolvia a constante e descartava o
     // erro sem log nenhum, contra o que o bloco da classe promete: o detalhe da
@@ -351,7 +351,7 @@ describe('ServicoSaude', () => {
 
     expect(resposta.checks.antimalware).toEqual({
       status: 'falha',
-      mensagem: 'Scanner antimalware indisponivel; uploads sao rejeitados enquanto durar.'
+      mensagem: 'Scanner antimalware indisponível; uploads são rejeitados enquanto durar.'
     });
     expect(resposta.status).toBe('falha');
   });
@@ -372,7 +372,7 @@ describe('ServicoSaude', () => {
 
     expect(resposta.checks.antimalware).toEqual({
       status: 'falha',
-      mensagem: 'Scanner antimalware indisponivel; uploads sao rejeitados enquanto durar.'
+      mensagem: 'Scanner antimalware indisponível; uploads são rejeitados enquanto durar.'
     });
   });
 
@@ -398,7 +398,7 @@ describe('ServicoSaude', () => {
 
     expect(resposta.checks.antimalware).toEqual({
       status: 'falha',
-      mensagem: 'Scanner antimalware indisponivel; uploads sao rejeitados enquanto durar.'
+      mensagem: 'Scanner antimalware indisponível; uploads são rejeitados enquanto durar.'
     });
     expect(avisos).toHaveBeenCalledWith(
       expect.objectContaining({ evento: 'saude.check.falha', check: 'antimalware', erroNome: 'Error' })
@@ -505,7 +505,7 @@ describe('ServicoSaude', () => {
     expect(resposta.checks.migracoes.status).toBe('falha');
     // `permission denied for table migrations` nomeia tabela e role do banco:
     // sai do payload publico e fica so o vocabulario fechado deste modulo.
-    expect(resposta.checks.migracoes.mensagem).toBe('Nao foi possivel verificar as migrations.');
+    expect(resposta.checks.migracoes.mensagem).toBe('Não foi possível verificar as migrations.');
     // Os demais checks continuam sendo avaliados e reportados.
     expect(resposta.checks.banco.status).toBe('ok');
     expect(resposta.checks.redis.status).toBe('ok');

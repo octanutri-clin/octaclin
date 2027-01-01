@@ -13,13 +13,13 @@ export class ServicoConquistasPiloto {
   constructor(private readonly base: ContextoGamificacaoPiloto) {}
   private async obter(c: ContextoPiloto, pacienteId: string, id: string): Promise<Conquista> {
     const [r] = await c.m.query(`select * from paciente_badges where tenant_id=$1 and paciente_id=$2 and id=$3 and modelo_versao=317 for update`, [c.u.tenantId,pacienteId,id]);
-    if (!r) throw new NotFoundException('Conquista nao encontrada no escopo.');
+    if (!r) throw new NotFoundException('Conquista não encontrada no escopo.');
     return r;
   }
   private projetar(c: ContextoPiloto, r: Conquista) {
     const body = this.base.conteudo.ler<SnapshotConquista>(`${c.u.tenantId}:conquista:${r.id}`,r.snapshot_criptografado);
     return { id:r.id,titulo:body.titulo,...(body.descricao ? { descricao:body.descricao } : {}),icone:body.icone,
-      criadoEm:r.conquistado_em,origem:'Registrada por profissional da clinica',versao:r.versao_piloto,
+      criadoEm:r.conquistado_em,origem:'Registrada por profissional da clínica',versao:r.versao_piloto,
       compartilhado:r.compartilhado,geracao:r.geracao_compartilhamento };
   }
   async conceder(u: UsuarioAutenticado, pacienteId: string, d: ComandoPiloto & SnapshotConquista) {
@@ -28,7 +28,7 @@ export class ServicoConquistasPiloto {
     return this.base.executar(u,'conquistas',async c => {
       await this.base.paciente(c,pacienteId);
       return this.base.comando(c,'conquista.conceder',pacienteId,d,{titulo:d.titulo,descricao:d.descricao,icone:d.icone},async () => {
-        if (d.versaoEsperada!==0) throw new BadRequestException('Versao inicial invalida.');
+        if (d.versaoEsperada!==0) throw new BadRequestException('Versão inicial inválida.');
         const id=randomUUID(),badgeId=randomUUID();
         await c.m.query(`insert into badges(id,tenant_id,nome,icone_svg,regra_conquista) values($1,$2,'Conquista privada',$3,'{"modo":"manual","modelo":317}'::jsonb)`,[badgeId,u.tenantId,d.icone]);
         await c.m.query(`insert into paciente_badges(id,tenant_id,paciente_id,badge_id,modelo_versao,autor_usuario_id,profissional_id,snapshot_criptografado)
@@ -79,10 +79,10 @@ export class ServicoConquistasPiloto {
     return this.base.executar(u,'conquistas',async c => {
       const p=c.paciente!,r=await this.obter(c,p.id,id);
       if ((d.aceitar && d.geracao!==r.geracao_compartilhamento) || d.geracao<1 || d.geracao>r.geracao_compartilhamento) throw new ConflictException('Compartilhamento mudou. Confira novamente.');
-      if (d.aceitar && (!r.compartilhado || r.profissional_compartilhamento_id!==p.profissional_responsavel_id || d.geracao!==r.geracao_compartilhamento || d.termoVersao!==TERMO_CONQUISTAS)) throw new ForbiddenException('Compartilhamento ou termo indisponivel.');
+      if (d.aceitar && (!r.compartilhado || r.profissional_compartilhamento_id!==p.profissional_responsavel_id || d.geracao!==r.geracao_compartilhamento || d.termoVersao!==TERMO_CONQUISTAS)) throw new ForbiddenException('Compartilhamento ou termo indisponível.');
       return this.base.comando(c,'conquista.consentir',id,d,{aceitar:d.aceitar,geracao:d.geracao,termoVersao:d.termoVersao},async () => {
         const [atual]=await c.m.query(`select * from consentimentos_conquistas where tenant_id=$1 and paciente_id=$2 and conquista_id=$3 and usuario_id=$4 and geracao=$5`,[u.tenantId,p.id,id,u.usuarioId,d.geracao]);
-        if(!d.aceitar && !atual) throw new NotFoundException('Aceite nao encontrado.');
+        if(!d.aceitar && !atual) throw new NotFoundException('Aceite não encontrado.');
         this.base.versao(atual?.versao ?? 0,d.versaoEsperada);
         await c.m.query(`insert into consentimentos_conquistas(tenant_id,paciente_id,conquista_id,usuario_id,geracao,termo_versao,aceito_em,revogado_em)
           values($1,$2,$3,$4,$5,$6,case when $7 then now() else null end,case when $7 then null else now() end)

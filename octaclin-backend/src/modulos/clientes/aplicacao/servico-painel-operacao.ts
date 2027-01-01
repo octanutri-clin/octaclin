@@ -237,7 +237,7 @@ export class ServicoPainelOperacao {
       || Number(mesSolicitado.slice(0, 4)) < 2000
       || Number(mesSolicitado.slice(0, 4)) > 2100
     )) {
-      throw new BadRequestException('Informe o mes no formato AAAA-MM.');
+      throw new BadRequestException('Informe o mês no formato AAAA-MM.');
     }
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {

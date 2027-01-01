@@ -249,7 +249,7 @@ export class ServicoGamificacao {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       await this.exigirRecurso(gerenciador, tenantId, 'metasBadges');
       const badge = await gerenciador.getRepository(BadgeOrm).findOne({ where: { id: dados.badgeId, tenantId } });
-      if (!badge || badge.regraConquista?.modelo===317) throw new NotFoundException('Badge nao encontrado no escopo da gamificacao.');
+      if (!badge || badge.regraConquista?.modelo===317) throw new NotFoundException('Badge não encontrado no escopo da gamificação.');
       const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       await this.validarPaciente(gerenciador, tenantId, dados.pacienteId, profissionalId);
       return gerenciador.getRepository(PacienteBadgeOrm).save(
@@ -283,13 +283,13 @@ export class ServicoGamificacao {
   ): Promise<void> {
     const configuracao = await this.obterConfiguracaoNoGerenciador(gerenciador, tenantId);
     if (recurso === 'metasBadges' && !configuracao.metasBadgesHabilitados) {
-      throw new ForbiddenException('Metas e badges de gamificacao desabilitados.');
+      throw new ForbiddenException('Metas e badges de gamificação desabilitados.');
     }
     if (recurso === 'comunidade' && !configuracao.comunidadeHabilitada) {
-      throw new ForbiddenException('Comunidade de gamificacao desabilitada.');
+      throw new ForbiddenException('Comunidade de gamificação desabilitada.');
     }
     if (recurso === 'ranking' && !configuracao.rankingHabilitado) {
-      throw new ForbiddenException('Ranking de gamificacao desabilitado.');
+      throw new ForbiddenException('Ranking de gamificação desabilitado.');
     }
   }
 
@@ -304,7 +304,7 @@ export class ServicoGamificacao {
     const profissional = await gerenciador.getRepository(ProfissionalOrm).findOne({
       where: { id: profissionalId, tenantId, arquivadoEm: IsNull() }
     });
-    if (!profissional) throw new NotFoundException('Profissional nao encontrado no escopo da gamificacao.');
+    if (!profissional) throw new NotFoundException('Profissional não encontrado no escopo da gamificação.');
     return profissional.id;
   }
 
@@ -318,7 +318,7 @@ export class ServicoGamificacao {
       where: { id: pacienteId, tenantId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED'), ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {}) },
       lock: { mode: 'pessimistic_read' }
     });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado no escopo da gamificacao.');
+    if (!paciente) throw new NotFoundException('Paciente não encontrado no escopo da gamificação.');
     exigirFichaAceitaEscrita(paciente.statusCicloVida);
     return paciente;
   }
@@ -333,7 +333,7 @@ export class ServicoGamificacao {
     const circulo = await gerenciador.getRepository(CirculoPacientesOrm).findOne({
       where: { id: circuloId, tenantId, modeloVersao: 1, ...(profissionalId ? { profissionalId } : {}) }
     });
-    if (!circulo) throw new NotFoundException('Circulo nao encontrado no escopo da gamificacao.');
+    if (!circulo) throw new NotFoundException('Círculo não encontrado no escopo da gamificação.');
     return circulo;
   }
 
@@ -347,7 +347,7 @@ export class ServicoGamificacao {
     const desafio = await gerenciador.getRepository(DesafioOrm).findOne({
       where: { id: desafioId, tenantId, ...(profissionalId ? { profissionalId } : {}) }
     });
-    if (!desafio) throw new NotFoundException('Meta nao encontrada no escopo da gamificacao.');
+    if (!desafio) throw new NotFoundException('Meta não encontrada no escopo da gamificação.');
     return desafio;
   }
 }

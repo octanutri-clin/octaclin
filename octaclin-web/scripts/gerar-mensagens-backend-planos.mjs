@@ -39,7 +39,7 @@ function camposNutrientes() {
   if (campos.length < 4) { console.error('NutrientesPorcaoPlano não encontrado.'); process.exit(1); }
   return campos;
 }
-const ROTULO = `(?:Refeicao ${N}(?:: nome|, item ${N}(?:: descricao|: unidade)?)|Item ${N}(?:, substituicao ${N}(?:: descricao|: unidade)?|: substituicoes visiveis inicialmente))`;
+const ROTULO = `(?:Refeição ${N}(?:: nome|, item ${N}(?:: descrição|: unidade)?)|Item ${N}(?:, substituição ${N}(?:: descrição|: unidade)?|: substituições visíveis inicialmente))`;
 const INTERPOLACOES = new Map([
   ['indiceRefeicao + 1', N],
   ['indiceItem + 1', N],

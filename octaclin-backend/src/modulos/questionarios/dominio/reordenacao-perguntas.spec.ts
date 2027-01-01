@@ -21,6 +21,6 @@ describe('normalizarOrdemPerguntas', () => {
         { id: 'pergunta-a', ordem: 1 },
         { id: 'pergunta-a', ordem: 2 }
       ])
-    ).toThrow('Nao e permitido repetir pergunta na reordenacao.');
+    ).toThrow('Não é permitido repetir pergunta na reordenação.');
   });
 });

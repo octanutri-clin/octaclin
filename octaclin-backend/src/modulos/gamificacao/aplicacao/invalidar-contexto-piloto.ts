@@ -20,7 +20,7 @@ export async function invalidarContextoPiloto317(m: EntityManager, tenantId: str
   alvo: { pacienteId: string } | { profissionalId: string }): Promise<void> {
   const pacienteId = 'pacienteId' in alvo ? alvo.pacienteId : null;
   const profissionalId = 'profissionalId' in alvo ? alvo.profissionalId : null;
-  if (!pacienteId && !profissionalId) throw new Error('Escopo da invalidacao indisponivel.');
+  if (!pacienteId && !profissionalId) throw new Error('Escopo da invalidação indisponível.');
   const membros: {circulo_id:string;paciente_id:string}[] = await m.query(`select mb.circulo_id,mb.paciente_id
     from membros_circulo mb join circulos_pacientes r on r.tenant_id=mb.tenant_id and r.id=mb.circulo_id
     where mb.tenant_id=$1 and r.modelo_versao=317 and mb.estado_piloto in ('ativo','convidado')

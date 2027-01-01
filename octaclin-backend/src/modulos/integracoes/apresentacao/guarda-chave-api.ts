@@ -13,7 +13,7 @@ const POLITICA_API_PUBLICA: PoliticaProtecaoAbuso = {
   maxTentativas: 120,
   janelaMs: 60_000,
   bloqueioMs: 60_000,
-  mensagemBloqueio: 'Limite de requisicoes da chave de API excedido.'
+  mensagemBloqueio: 'Limite de requisições da chave de API excedido.'
 };
 
 const POLITICA_AUTENTICACAO_API: PoliticaProtecaoAbuso = {
@@ -39,7 +39,7 @@ export class GuardaChaveApi implements CanActivate {
     const valor = autorizacao?.startsWith('Bearer ') ? autorizacao.slice(7).trim() : '';
     const partes = valor.split('.');
     if (partes.length !== 4 || partes[0] !== 'octa_live' || !UUID.test(partes[1]) || !UUID.test(partes[2]) || partes[3].length < 32) {
-      throw new UnauthorizedException('Chave de API invalida.');
+      throw new UnauthorizedException('Chave de API inválida.');
     }
     const [, tenantId, chaveId, segredo] = partes;
     const hashRecebido = createHash('sha256').update(segredo).digest();
@@ -51,7 +51,7 @@ export class GuardaChaveApi implements CanActivate {
       );
     } catch (erro) {
       if (erro && typeof erro === 'object' && 'getStatus' in erro) throw erro;
-      throw new ServiceUnavailableException('Controle de limite da API indisponivel. Tente novamente.');
+      throw new ServiceUnavailableException('Controle de limite da API indisponível. Tente novamente.');
     }
 
     const chave = await this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -74,13 +74,13 @@ export class GuardaChaveApi implements CanActivate {
       }
       return encontrada;
     });
-    if (!chave) throw new UnauthorizedException('Chave de API invalida, expirada ou revogada.');
+    if (!chave) throw new UnauthorizedException('Chave de API inválida, expirada ou revogada.');
 
     try {
       await this.protecaoAbuso.consumirTentativa(`api-publica:${tenantId}:${chaveId}`, POLITICA_API_PUBLICA);
     } catch (erro) {
       if (erro && typeof erro === 'object' && 'getStatus' in erro) throw erro;
-      throw new ServiceUnavailableException('Controle de limite da API indisponivel. Tente novamente.');
+      throw new ServiceUnavailableException('Controle de limite da API indisponível. Tente novamente.');
     }
 
     await this.executorTenant.executar(tenantId, (gerenciador) =>

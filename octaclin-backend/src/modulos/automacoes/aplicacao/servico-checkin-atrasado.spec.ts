@@ -247,7 +247,7 @@ describe('ServicoCheckinAtrasado.simular', () => {
     const { servico } = criarServico({ regras: [{ ...regraPadrao, gatilho: { tipo: 'checkin' } }] });
 
     await expect(servico.simular('tenant-1', 'regra-1', USUARIO, AGORA)).rejects.toThrow(
-      'Esta regra nao usa o gatilho de checkin atrasado.'
+      'Esta regra não usa o gatilho de checkin atrasado.'
     );
   });
 });
@@ -294,7 +294,7 @@ describe('ServicoCheckinAtrasado.processarRodada', () => {
       pacientes: [paciente({ ultimoCheckinEm: diasAtras(10) })]
     });
     repositorioPacientes.find.mockImplementationOnce(async () => {
-      throw new Error('Banco indisponivel.');
+      throw new Error('Banco indisponível.');
     });
 
     const resultado = await servico.processarRodada('tenant-1', AGORA);

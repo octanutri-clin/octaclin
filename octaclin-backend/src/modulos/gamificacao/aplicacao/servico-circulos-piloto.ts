@@ -19,8 +19,8 @@ export class ServicoCirculosPiloto {
   async circulo(c: ContextoPiloto,id:string,privacidade=false): Promise<CirculoPiloto> {
     const [r]=await c.m.query(`select *,criado_em::text as criado_texto from circulos_pacientes where tenant_id=$1 and id=$2 and modelo_versao=317 for update`,[c.u.tenantId,id]);
     const responsavel=c.profissionalId ?? c.paciente?.profissional_responsavel_id;
-    if (!r || (c.profissionalId ? r.profissional_id!==responsavel : (!privacidade && r.profissional_id!==responsavel))) throw new NotFoundException('Circulo nao encontrado no escopo.');
-    if (!privacidade && r.estado_piloto!=='ativo') throw new ForbiddenException('Circulo indisponivel.');
+    if (!r || (c.profissionalId ? r.profissional_id!==responsavel : (!privacidade && r.profissional_id!==responsavel))) throw new NotFoundException('Círculo não encontrado no escopo.');
+    if (!privacidade && r.estado_piloto!=='ativo') throw new ForbiddenException('Círculo indisponível.');
     return r;
   }
   async perfis(c: ContextoPiloto,r: CirculoPiloto): Promise<Map<string,PerfilMembro>> {
@@ -49,16 +49,16 @@ export class ServicoCirculosPiloto {
   async participante(c: ContextoPiloto,r: CirculoPiloto) {
     if (!c.paciente) throw new ForbiddenException('Acesso exclusivo do paciente.');
     const perfis=await this.perfis(c,r),member=perfis.get(c.paciente.id);
-    if (!member) throw new ForbiddenException('Participacao indisponivel. Confira um novo convite.');
+    if (!member) throw new ForbiddenException('Participação indisponível. Confira um novo convite.');
     return {member,perfis};
   }
   async criar(u:UsuarioAutenticado,d:ComandoPiloto & {nome:string;objetivo:string}) {
     exigirAutorProfissional(u);
-    if (!d.nome?.trim() || d.nome.length>160 || !d.objetivo?.trim() || d.objetivo.length>160) throw new BadRequestException('Confira os campos do circulo.');
+    if (!d.nome?.trim() || d.nome.length>160 || !d.objetivo?.trim() || d.objetivo.length>160) throw new BadRequestException('Confira os campos do círculo.');
     return this.base.executar(u,'comunidade',c => this.base.comando(c,'circulo.criar','novo',d,{nome:d.nome,objetivo:d.objetivo},async()=>{
-      if (d.versaoEsperada!==0) throw new BadRequestException('Versao inicial invalida.');
+      if (d.versaoEsperada!==0) throw new BadRequestException('Versão inicial inválida.');
       const [count]=await c.m.query(`select count(*)::int as total from circulos_pacientes where tenant_id=$1 and profissional_id=$2 and modelo_versao=317 and estado_piloto='ativo'`,[u.tenantId,c.profissionalId]);
-      if (count.total>=MAX_CIRCULOS) throw new ForbiddenException('Limite de circulos ativos atingido.');
+      if (count.total>=MAX_CIRCULOS) throw new ForbiddenException('Limite de círculos ativos atingido.');
       const id=randomUUID();
       await c.m.query(`insert into circulos_pacientes(id,tenant_id,profissional_id,nome,objetivo,privado,modelo_versao,snapshot_criptografado) values($1,$2,$3,'Circulo privado','Comunidade privada',true,317,$4)`,[id,u.tenantId,c.profissionalId,this.base.conteudo.cifrar(`${u.tenantId}:circulo:${id}`,{nome:d.nome.trim(),objetivo:d.objetivo.trim()})]);
       return {id,versao:1,estado:'ativo'};
@@ -88,11 +88,11 @@ export class ServicoCirculosPiloto {
     return this.base.executar(u,'comunidade',async c=>{
       const r=await this.circulo(c,id),p=c.paciente!;
       const [membro]=await c.m.query(`select * from membros_circulo where tenant_id=$1 and circulo_id=$2 and paciente_id=$3 for update`,[u.tenantId,id,p.id]);
-      if (!membro || membro.geracao!==d.geracao || !['convidado','ativo'].includes(membro.estado_piloto) || d.termoVersao!==TERMO_COMUNIDADE) throw new ForbiddenException('Convite ou termo indisponivel.');
+      if (!membro || membro.geracao!==d.geracao || !['convidado','ativo'].includes(membro.estado_piloto) || d.termoVersao!==TERMO_COMUNIDADE) throw new ForbiddenException('Convite ou termo indisponível.');
       if (membro.estado_piloto==='convidado' && new Date(membro.convite_expira_em).getTime()<=Date.now()) throw new ForbiddenException('Convite expirado.');
       return this.base.comando(c,'circulo.aceitar',id,d,{geracao:d.geracao,termoVersao:d.termoVersao,nomeExibicao:nome},async()=>{
         this.base.versao(membro.versao_piloto,d.versaoEsperada);
-        if (membro.estado_piloto!=='convidado') throw new ForbiddenException('Participacao ja confirmada.');
+        if (membro.estado_piloto!=='convidado') throw new ForbiddenException('Participação já confirmada.');
         const [count]=await c.m.query(`select count(*)::int as total from membros_circulo where tenant_id=$1 and circulo_id=$2 and estado_piloto='ativo'`,[u.tenantId,id]);
         if (count.total>=MAX_MEMBROS) throw new ForbiddenException('Limite de participantes atingido.');
         await c.m.query(`update membros_circulo set estado_piloto='ativo',nome_criptografado=$4,usuario_aceite_id=$5,termo_versao=$6,aceito_em=now(),revogado_em=null,versao_piloto=versao_piloto+1 where tenant_id=$1 and circulo_id=$2 and paciente_id=$3`,[u.tenantId,id,p.id,this.base.conteudo.cifrar(`${u.tenantId}:membro:${membro.id}:nome`,{nome,dataNascimento:p.data_nascimento,profissionalId:r.profissional_id,usuarioId:u.usuarioId}),u.usuarioId,TERMO_COMUNIDADE]);
@@ -108,7 +108,7 @@ export class ServicoCirculosPiloto {
     return this.base.executar(u,'comunidade',async c=>{
       await this.circulo(c,id,true);const p=c.paciente!;
       const [membro]=await c.m.query(`select * from membros_circulo where tenant_id=$1 and circulo_id=$2 and paciente_id=$3`,[u.tenantId,id,p.id]);
-      if (!membro) throw new NotFoundException('Participacao nao encontrada.');
+      if (!membro) throw new NotFoundException('Participação não encontrada.');
       return this.base.comando(c,'circulo.sair',id,d,{},async()=>{
         this.base.versao(membro.versao_piloto,d.versaoEsperada);await this.ocultarAutor(c,id,p.id);
         await c.m.query(`update membros_circulo set estado_piloto='saiu',revogado_em=now(),eliminar_em=least(coalesce(eliminar_em,now()+interval '90 days'),now()+interval '90 days'),versao_piloto=versao_piloto+1 where tenant_id=$1 and circulo_id=$2 and paciente_id=$3`,[u.tenantId,id,p.id]);
@@ -121,7 +121,7 @@ export class ServicoCirculosPiloto {
     return this.base.executar(u,'comunidade',async c=>{
       const r=await this.circulo(c,id,true);
       return this.base.comando(c,'circulo.encerrar',id,d,{},async()=>{
-        if(r.estado_piloto!=='ativo') throw new ForbiddenException('Circulo ja encerrado.');
+        if(r.estado_piloto!=='ativo') throw new ForbiddenException('Círculo já encerrado.');
         this.base.versao(r.versao_piloto,d.versaoEsperada);await this.ocultarAutor(c,id);
         await c.m.query(`update membros_circulo set estado_piloto='revogado',revogado_em=now(),eliminar_em=least(coalesce(eliminar_em,now()+interval '90 days'),now()+interval '90 days'),versao_piloto=versao_piloto+1 where tenant_id=$1 and circulo_id=$2`,[u.tenantId,id]);
         await c.m.query(`update circulos_pacientes set estado_piloto='encerrado',eliminar_em=now()+interval '90 days',versao_piloto=versao_piloto+1 where tenant_id=$1 and id=$2`,[u.tenantId,id]);
@@ -135,7 +135,7 @@ export class ServicoCirculosPiloto {
       if(c.paciente){
         const [responsavel]=await c.m.query(`select t.nome as clinica,pr.nome_criptografado from tenants t join profissionais pr on pr.tenant_id=t.id
           where t.id=$1 and pr.id=$2 and pr.arquivado_em is null for share of t,pr`,[u.tenantId,c.paciente.profissional_responsavel_id]);
-        if(!responsavel)throw new ForbiddenException('Contexto do aceite indisponivel.');
+        if(!responsavel)throw new ForbiddenException('Contexto do aceite indisponível.');
         destinatarios={clinica:responsavel.clinica,profissional:this.base.conteudo.lerNomeCadastral(responsavel.nome_criptografado)};
       }
       const escopo=`${u.tenantId}:circulos:${u.usuarioId}`;
@@ -164,7 +164,7 @@ export class ServicoCirculosPiloto {
     return this.base.executar(u,'comunidade',async c=>{
       await this.circulo(c,id,true);await this.base.paciente(c,pacienteId);
       const [row]=await c.m.query('select versao_piloto from membros_circulo where tenant_id=$1 and circulo_id=$2 and paciente_id=$3',[u.tenantId,id,pacienteId]);
-      if(!row) throw new NotFoundException('Participacao nao encontrada.');
+      if(!row) throw new NotFoundException('Participação não encontrada.');
       return this.base.comando(c,'circulo.revogar',`${id}:${pacienteId}`,d,{},async()=>{
         this.base.versao(row.versao_piloto,d.versaoEsperada);await this.ocultarAutor(c,id,pacienteId);
         await c.m.query("update membros_circulo set estado_piloto='revogado',revogado_em=now(),eliminar_em=least(coalesce(eliminar_em,now()+interval '90 days'),now()+interval '90 days'),versao_piloto=versao_piloto+1 where tenant_id=$1 and circulo_id=$2 and paciente_id=$3",[u.tenantId,id,pacienteId]);

@@ -30,10 +30,10 @@ describe('configuracao administrativa317', () => {
     process.env.GAMIFICACAO_PILOTO_OPERACAO_APROVADA = 'true';
     const servico = preparar();
     expect(await servico.atualizar(gestor.tenantId, gestor, { conquistas: true, comunidade: false, versaoEsperada: 0 })).toEqual({ conquistas: true, comunidade: false, versao: 1, operacaoAprovada: true });
-    await expect(servico.atualizar(gestor.tenantId, gestor, { conquistas: false, comunidade: false, versaoEsperada: 0 })).rejects.toThrow('Configuracao mudou');
+    await expect(servico.atualizar(gestor.tenantId, gestor, { conquistas: false, comunidade: false, versaoEsperada: 0 })).rejects.toThrow('Configuração mudou');
   });
   it('revalida gestor ativo no banco antes de ler configuracao',async()=>{
-    await expect(preparar(false).obter(gestor.tenantId,gestor)).rejects.toThrow('Acesso nao autorizado');
+    await expect(preparar(false).obter(gestor.tenantId,gestor)).rejects.toThrow('Acesso não autorizado');
   });
 
 });

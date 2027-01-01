@@ -34,7 +34,7 @@ export class ServicoConsentimentosEvolucaoFotografica {
   async registrar(tenantId: string, pacienteId: string, dados: RegistrarConsentimentoEvolucaoFotograficaDto, usuario: UsuarioAutenticado): Promise<ConsentimentoEvolucaoFotograficaResposta> {
     this.garantirPapelClinico(usuario);
     if (dados.retencaoAte < new Date().toISOString().slice(0, 10)) {
-      throw new BadRequestException('A data de retencao deve ser atual ou futura.');
+      throw new BadRequestException('A data de retenção deve ser atual ou futura.');
     }
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
@@ -61,7 +61,7 @@ export class ServicoConsentimentosEvolucaoFotografica {
       await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, true, 'leitura');
       const repositorio = gerenciador.getRepository(ConsentimentoEvolucaoFotograficaOrm);
       const registro = await repositorio.findOne({ where: { id: consentimentoId, tenantId, pacienteId, revogadoEm: IsNull() } });
-      if (!registro) throw new NotFoundException('Consentimento ativo nao encontrado.');
+      if (!registro) throw new NotFoundException('Consentimento ativo não encontrado.');
       registro.revogadoEm = new Date();
       return this.responder(await repositorio.save(registro));
     });
@@ -81,7 +81,7 @@ export class ServicoConsentimentosEvolucaoFotografica {
 
   private garantirPapelClinico(usuario: UsuarioAutenticado): void {
     if (usuario.papel !== 'Professional' && usuario.papel !== 'SuperAdmin') {
-      throw new ForbiddenException('Acesso a consentimento fotografico restrito a equipe clinica.');
+      throw new ForbiddenException('Acesso a consentimento fotográfico restrito à equipe clínica.');
     }
   }
 }

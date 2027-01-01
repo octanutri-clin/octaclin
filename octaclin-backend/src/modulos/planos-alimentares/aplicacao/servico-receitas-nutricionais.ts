@@ -212,7 +212,7 @@ export class ServicoReceitasNutricionais {
     try {
       return normalizarCategoriaReceita(valor);
     } catch {
-      throw new BadRequestException('Categoria da receita invalida.');
+      throw new BadRequestException('Categoria da receita inválida.');
     }
   }
 
@@ -267,10 +267,10 @@ export class ServicoReceitasNutricionais {
       where: { id: receitaId, tenantId, arquivadoEm: IsNull() },
       ...(bloquearLeitura ? { lock: { mode: 'pessimistic_read' as const } } : {})
     });
-    if (!receita) throw new NotFoundException('Receita nutricional nao encontrada.');
+    if (!receita) throw new NotFoundException('Receita nutricional não encontrada.');
     const profissionalId = await this.resolverProfissional(gerenciador, tenantId, usuario);
     if (!podeAcessarReceita(receita, { papel: usuario.papel, profissionalId })) {
-      throw new NotFoundException('Receita nutricional nao encontrada.');
+      throw new NotFoundException('Receita nutricional não encontrada.');
     }
     return receita;
   }
@@ -310,7 +310,7 @@ export class ServicoReceitasNutricionais {
 
   private garantirDonoPessoal(origem: OrigemReceitaNutricional, profissionalId: string | undefined) {
     if (origem === 'pessoal' && !profissionalId) {
-      throw new ForbiddenException('Receita pessoal exige um profissional vinculado ao usuario.');
+      throw new ForbiddenException('Receita pessoal exige um profissional vinculado ao usuário.');
     }
   }
 
@@ -318,7 +318,7 @@ export class ServicoReceitasNutricionais {
     if (usuario.papel !== 'SuperAdmin' && usuario.papel !== 'Professional') {
       throw new ForbiddenException('Papel sem acesso aos planos alimentares.');
     }
-    if (!usuario.permissoes.includes(permissao)) throw new ForbiddenException('Permissao insuficiente para operar planos alimentares.');
+    if (!usuario.permissoes.includes(permissao)) throw new ForbiddenException('Permissão insuficiente para operar planos alimentares.');
   }
 
   /**

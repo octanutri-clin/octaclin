@@ -137,7 +137,7 @@ export class ServicoBibliotecaCondutas {
     const item = await gerenciador.getRepository(BibliotecaCondutaOrm).findOne({
       where: { id: itemId, tenantId, arquivadoEm: IsNull() }
     });
-    if (!item) throw new NotFoundException('Item da biblioteca de condutas nao encontrado.');
+    if (!item) throw new NotFoundException('Item da biblioteca de condutas não encontrado.');
     return item;
   }
 
@@ -149,7 +149,7 @@ export class ServicoBibliotecaCondutas {
 
   private garantirPermissao(usuario: UsuarioAutenticado, permissao: PermissaoOctaClin): void {
     if (!usuario.permissoes.includes(permissao)) {
-      throw new ForbiddenException('Permissao insuficiente para operar a biblioteca de condutas.');
+      throw new ForbiddenException('Permissão insuficiente para operar a biblioteca de condutas.');
     }
   }
 }

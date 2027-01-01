@@ -5,7 +5,7 @@ import { inflateSync } from 'node:zlib';
  * letra (11 ms por registro clínico); abrindo uma vez aqui, isso some e o arquivo oficial fica intacto no repositório.
  */
 export function abrirWoff(woff: Buffer): Buffer {
-  if (woff.toString('latin1', 0, 4) !== 'wOFF') throw new Error('Fonte WOFF invalida.');
+  if (woff.toString('latin1', 0, 4) !== 'wOFF') throw new Error('Fonte WOFF inválida.');
   const total = woff.readUInt16BE(12);
   const cabecalho = Buffer.alloc(12 + total * 16);
   woff.copy(cabecalho, 0, 4, 8);

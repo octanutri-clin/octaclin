@@ -449,13 +449,13 @@ const servidor = http.createServer(async (requisicao, resposta) => {
 
     if (partes[0] === 'pacientes' && partes[1] && partes.length === 2 && requisicao.method === 'GET') {
       const paciente = estado.pacientes.find((item) => item.id === partes[1]);
-      return paciente ? json(resposta, 200, projetarPaciente(paciente)) : json(resposta, 404, { mensagem: 'Paciente nao encontrado.' });
+      return paciente ? json(resposta, 200, projetarPaciente(paciente)) : json(resposta, 404, { mensagem: 'Paciente não encontrado.' });
     }
 
     if (partes[0] === 'pacientes' && partes[1] && partes.length === 2 && requisicao.method === 'PATCH') {
       const body = await lerJson(requisicao);
       const paciente = estado.pacientes.find((item) => item.id === partes[1]);
-      if (!paciente) return json(resposta, 404, { mensagem: 'Paciente nao encontrado.' });
+      if (!paciente) return json(resposta, 404, { mensagem: 'Paciente não encontrado.' });
       if (
         body.scoreRisco !== undefined &&
         body.scoreRisco !== null &&
@@ -478,7 +478,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
 
     if (partes[0] === 'pacientes' && partes[1] && partes.length === 2 && requisicao.method === 'DELETE') {
       const indice = estado.pacientes.findIndex((item) => item.id === partes[1]);
-      if (indice === -1) return json(resposta, 404, { mensagem: 'Paciente nao encontrado.' });
+      if (indice === -1) return json(resposta, 404, { mensagem: 'Paciente não encontrado.' });
       estado.pacientes.splice(indice, 1);
       registrarAuditoria('pacientes.arquivar', 'paciente', partes[1]);
       return json(resposta, 204, {});
@@ -509,7 +509,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
     if (partes[0] === 'profissionais' && partes[1] && requisicao.method === 'PATCH') {
       const body = await lerJson(requisicao);
       const profissional = estado.profissionais.find((item) => item.id === partes[1]);
-      if (!profissional) return json(resposta, 404, { mensagem: 'Profissional nao encontrado.' });
+      if (!profissional) return json(resposta, 404, { mensagem: 'Profissional não encontrado.' });
       Object.assign(profissional, body, { atualizadoEm: new Date().toISOString() });
       registrarAuditoria('profissionais.atualizar', 'profissional', profissional.id, { especialidade: body.especialidade });
       return json(resposta, 200, profissional);
@@ -517,7 +517,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
 
     if (partes[0] === 'profissionais' && partes[1] && requisicao.method === 'DELETE') {
       const indice = estado.profissionais.findIndex((item) => item.id === partes[1]);
-      if (indice === -1) return json(resposta, 404, { mensagem: 'Profissional nao encontrado.' });
+      if (indice === -1) return json(resposta, 404, { mensagem: 'Profissional não encontrado.' });
       estado.profissionais.splice(indice, 1);
       registrarAuditoria('profissionais.arquivar', 'profissional', partes[1]);
       return json(resposta, 204, {});
@@ -566,10 +566,10 @@ const servidor = http.createServer(async (requisicao, resposta) => {
     if (requisicao.method === 'POST' && url.pathname === '/comunicacoes/mensagens') {
       const body = await lerJson(requisicao);
       const canal = estado.canais.find((item) => item.id === body.canalId && item.ativo);
-      if (!canal) return json(resposta, 404, { mensagem: 'Canal de notificacao nao encontrado ou inativo.' });
+      if (!canal) return json(resposta, 404, { mensagem: 'Canal de notificação não encontrado ou inativo.' });
       const template = estado.templates.find((item) => item.id === body.templateId);
-      if (!template) return json(resposta, 404, { mensagem: 'Template de mensagem nao encontrado.' });
-      if (template.canal !== canal.tipo) return json(resposta, 400, { mensagem: 'Template incompativel com o canal.' });
+      if (!template) return json(resposta, 404, { mensagem: 'Template de mensagem não encontrado.' });
+      if (template.canal !== canal.tipo) return json(resposta, 400, { mensagem: 'Template incompatível com o canal.' });
       if (canal.tipo === 'whatsapp' && !template.aprovado) {
         return json(resposta, 400, { mensagem: 'Templates WhatsApp devem estar aprovados antes do disparo.' });
       }
@@ -632,7 +632,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
     if (requisicao.method === 'POST' && url.pathname === '/automacoes/simulacoes') {
       const body = await lerJson(requisicao);
       const regra = estado.regrasAutomacao.find((item) => item.id === body.regraId);
-      if (!regra) return json(resposta, 404, { mensagem: 'Regra de automacao nao encontrada.' });
+      if (!regra) return json(resposta, 404, { mensagem: 'Regra de automação não encontrada.' });
       const executar = regra.condicoes.every((condicao) => Number(body.contexto?.[condicao.campo]) >= Number(condicao.valor));
       const execucao = {
         id: randomUUID(),
@@ -651,7 +651,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
     if (requisicao.method === 'PATCH' && ativacaoRegra) {
       const body = await lerJson(requisicao);
       const regra = estado.regrasAutomacao.find((item) => item.id === ativacaoRegra[1]);
-      if (!regra) return json(resposta, 404, { mensagem: 'Regra de automacao nao encontrada.' });
+      if (!regra) return json(resposta, 404, { mensagem: 'Regra de automação não encontrada.' });
       const simulada = estado.execucoesRegra.some((item) => item.regraId === regra.id && item.resultado?.simulacao === true);
       if (body.ativa && !simulada) return json(resposta, 400, { mensagem: 'Simule a regra antes de ativa-la.' });
       regra.ativa = Boolean(body.ativa);
@@ -661,7 +661,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
     if (requisicao.method === 'POST' && url.pathname === '/automacoes/avaliacoes') {
       const body = await lerJson(requisicao);
       const regra = estado.regrasAutomacao.find((item) => item.id === body.regraId && item.ativa);
-      if (!regra) return json(resposta, 404, { mensagem: 'Regra de automacao nao encontrada ou inativa.' });
+      if (!regra) return json(resposta, 404, { mensagem: 'Regra de automação não encontrada ou inativa.' });
       const execucao = {
         id: randomUUID(),
         tenantId,
@@ -717,7 +717,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
     if (requisicao.method === 'PATCH' && revisaoSentimento) {
       const body = await lerJson(requisicao);
       const analise = estado.analisesSentimento.find((item) => item.id === revisaoSentimento[1]);
-      if (!analise) return json(resposta, 404, { mensagem: 'Sugestao de IA nao encontrada.' });
+      if (!analise) return json(resposta, 404, { mensagem: 'Sugestão de IA não encontrada.' });
       analise.revisaoHumana = { status: body.decisao, conteudoEditado: body.conteudoEditado, revisadoEm: new Date().toISOString() };
       analise.alertaDisparado = body.decisao !== 'rejeitada' && Number(analise.frustracaoScore) >= 70;
       return json(resposta, 200, analise);
@@ -762,7 +762,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
     if (requisicao.method === 'PATCH' && revisaoAlimento) {
       const body = await lerJson(requisicao);
       const reconhecimento = estado.reconhecimentosAlimentares.find((item) => item.id === revisaoAlimento[1]);
-      if (!reconhecimento) return json(resposta, 404, { mensagem: 'Sugestao de IA nao encontrada.' });
+      if (!reconhecimento) return json(resposta, 404, { mensagem: 'Sugestão de IA não encontrada.' });
       reconhecimento.revisaoHumana = { status: body.decisao, conteudoEditado: body.conteudoEditado, revisadoEm: new Date().toISOString() };
       return json(resposta, 200, reconhecimento);
     }
@@ -1082,7 +1082,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
     if (partes[0] === 'questionarios' && partes[1] && partes.length === 2 && requisicao.method === 'PATCH') {
       const body = await lerJson(requisicao);
       const questionario = estado.questionarios.find((item) => item.id === partes[1]);
-      if (!questionario) return json(resposta, 404, { mensagem: 'Questionario nao encontrado.' });
+      if (!questionario) return json(resposta, 404, { mensagem: 'Questionário não encontrado.' });
       Object.assign(questionario, body, { versao: questionario.versao + 1, atualizadoEm: new Date().toISOString() });
       registrarAuditoria('questionarios.atualizar', 'questionario', questionario.id, { status: body.status });
       return json(resposta, 200, questionario);
@@ -1136,7 +1136,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
       const body = await lerJson(requisicao);
       const lista = estado.perguntas.get(partes[1]) ?? [];
       const pergunta = lista.find((item) => item.id === partes[3]);
-      if (!pergunta) return json(resposta, 404, { mensagem: 'Pergunta nao encontrada.' });
+      if (!pergunta) return json(resposta, 404, { mensagem: 'Pergunta não encontrada.' });
       Object.assign(pergunta, body, { peso: String(body.peso) });
       registrarAuditoria('questionarios.pergunta.atualizar', 'pergunta', pergunta.id, {
         questionarioId: partes[1],
@@ -1247,7 +1247,7 @@ const servidor = http.createServer(async (requisicao, resposta) => {
     const rotaDocumentos = url.pathname.match(/^\/pacientes\/([^/]+)\/documentos(?:\/(previa))?$/);
     if (rotaDocumentos) {
       const alvoPaciente = rotaDocumentos[1];
-      if (alvoPaciente !== pacienteId) return json(resposta, 404, { mensagem: 'Paciente nao encontrado.' });
+      if (alvoPaciente !== pacienteId) return json(resposta, 404, { mensagem: 'Paciente não encontrado.' });
       if (requisicao.method === 'GET' && !rotaDocumentos[2]) {
         return json(resposta, 200, estado.documentosEmitidos.filter((item) => item.pacienteId === alvoPaciente));
       }

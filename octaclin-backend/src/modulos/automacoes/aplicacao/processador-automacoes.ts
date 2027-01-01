@@ -96,7 +96,7 @@ export class ProcessadorAutomacoes extends WorkerHost {
       });
       if (!regra) {
         execucao.status = 'falhou';
-        execucao.erro = 'Regra de automacao nao encontrada ou inativa.';
+        execucao.erro = 'Regra de automação não encontrada ou inativa.';
         await repositorioExecucoes.save(execucao);
         return null;
       }
@@ -109,8 +109,8 @@ export class ProcessadorAutomacoes extends WorkerHost {
         execucao.status = 'falhou';
         execucao.erro =
           erro instanceof ContratoAcaoAutomacaoInvalido
-            ? 'Configuracao de acoes da regra e invalida.'
-            : 'Falha ao validar a configuracao de acoes.';
+            ? 'Configuração de ações da regra é inválida.'
+            : 'Falha ao validar a configuração de ações.';
         await repositorioExecucoes.save(execucao);
         return null;
       }
@@ -179,8 +179,8 @@ export class ProcessadorAutomacoes extends WorkerHost {
     const mensagem = falhaDefinitiva
       ? erro.message
       : deveRetentar
-        ? 'Falha temporaria ao executar acao de automacao.'
-        : 'Falha definitiva ao executar acao de automacao.';
+        ? 'Falha temporária ao executar ação de automação.'
+        : 'Falha definitiva ao executar ação de automação.';
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(ExecucaoRegraOrm);
       const execucao = await repositorio.findOne({ where: { id: execucaoId, tenantId } });
@@ -219,7 +219,7 @@ export class ProcessadorAutomacoes extends WorkerHost {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(ExecucaoRegraOrm);
       const execucao = await repositorio.findOne({ where: { id: execucaoId, tenantId, status: 'processando' } });
-      if (!execucao) throw new Error('Execucao de regra nao esta disponivel para atualizar a acao.');
+      if (!execucao) throw new Error('Execução de regra não está disponível para atualizar a ação.');
       const acoes = this.resultadosDaExecucao(execucao);
       const atualizada = alterar(acoes[indice]);
       acoes[indice] = atualizada;
@@ -231,7 +231,7 @@ export class ProcessadorAutomacoes extends WorkerHost {
 
   private resultadosDaExecucao(execucao: ExecucaoRegraOrm): ResultadoAcaoAutomacao[] {
     const acoes = execucao.resultado?.acoes;
-    if (!Array.isArray(acoes)) throw new Error('Plano de acoes da execucao nao encontrado.');
+    if (!Array.isArray(acoes)) throw new Error('Plano de ações da execução não encontrado.');
     return [...(acoes as ResultadoAcaoAutomacao[])];
   }
 

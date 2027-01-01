@@ -34,36 +34,36 @@ export class ServicoGestacoesPaciente {
   constructor(private readonly executor: ExecutorTenant, private readonly cripto: CriptografiaDadosSensiveis) {}
 
   private autorizar(u: UsuarioAutenticado, tenantId: string, escrever = false) {
-    if (u.tenantId !== tenantId || !['SuperAdmin','Professional','Collaborator'].includes(u.papel) || !u.permissoes.includes(escrever ? 'pacientes.gerenciar' : 'pacientes.ler')) throw new ForbiddenException('Acesso nao autorizado.');
+    if (u.tenantId !== tenantId || !['SuperAdmin','Professional','Collaborator'].includes(u.papel) || !u.permissoes.includes(escrever ? 'pacientes.gerenciar' : 'pacientes.ler')) throw new ForbiddenException('Acesso não autorizado.');
   }
   private cifrar(v: unknown) { return this.cripto.criptografar(JSON.stringify(v)); }
   private ler<T>(b: Buffer): T {
     try { return JSON.parse(this.cripto.descriptografar(b)) as T; }
-    catch { throw new ConflictException('Registro gestacional ilegivel.'); }
+    catch { throw new ConflictException('Registro gestacional ilegível.'); }
   }
   async episodio(m: EntityManager, tenantId: string, pacienteId: string, id: string, bloquear = false) {
     const g = await m.getRepository(GestacaoPacienteOrm).findOne({ where: { id, tenantId, pacienteId }, ...(bloquear ? { lock: { mode: 'pessimistic_write' as const } } : {}) });
-    if (!g) throw new NotFoundException('Gestacao nao encontrada.');
+    if (!g) throw new NotFoundException('Gestação não encontrada.');
     return g;
   }
   async referenciaAtual(m: EntityManager, g: GestacaoPacienteOrm) {
     const r = await m.getRepository(ReferenciaGestacaoOrm).findOne({ where: { tenantId: g.tenantId, pacienteId: g.pacienteId, gestacaoId: g.id }, order: { numero: 'DESC' } });
-    if (!r) throw new ConflictException('Referencia gestacional indisponivel.');
+    if (!r) throw new ConflictException('Referência gestacional indisponível.');
     return { numero: r.numero, referencia: this.projetarReferencia(this.ler<ReferenciaGestacional>(r.contextoCriptografado)) };
   }
   private projetarReferencia(r: ReferenciaGestacional): ReferenciaGestacional {
     return { pesoKg: r.pesoKg, alturaCm: r.alturaCm, origem: r.origem, dataPeso: r.dataPeso, semanasMedida: r.semanasMedida, diasMedida: r.diasMedida, pesoHabitualAnteriorConfirmado: r.pesoHabitualAnteriorConfirmado };
   }
   private validarReferencia(r: ReferenciaGestacional) {
-    if (!r || (r.dataPeso && !dataGestacionalValida(r.dataPeso)) || (r.diasMedida !== undefined && r.semanasMedida === undefined)) throw new BadRequestException('Referencia gestacional invalida.');
+    if (!r || (r.dataPeso && !dataGestacionalValida(r.dataPeso)) || (r.diasMedida !== undefined && r.semanasMedida === undefined)) throw new BadRequestException('Referência gestacional inválida.');
     return this.projetarReferencia(r);
   }
   private projetar(g: GestacaoPacienteOrm) {
     return { id: g.id, status: g.status, versao: g.versao, compartilhada: g.compartilhada, geracaoCompartilhamento: g.geracaoCompartilhamento, criadoEm: g.criadoEm };
   }
   private confirmar(g: GestacaoPacienteOrm, d: ConfirmarGestacaoDto) {
-    if (d.confirmar !== true) throw new BadRequestException('Confirmacao obrigatoria.');
-    if (g.versao !== d.versao) throw new ConflictException('Gestacao mudou. Atualize e confira novamente.');
+    if (d.confirmar !== true) throw new BadRequestException('Confirmação obrigatória.');
+    if (g.versao !== d.versao) throw new ConflictException('Gestação mudou. Atualize e confira novamente.');
   }
   async listar(tenantId: string, pacienteId: string, u: UsuarioAutenticado, pagina: PaginaGestacoesDto = {}) {
     this.autorizar(u, tenantId);
@@ -90,7 +90,7 @@ export class ServicoGestacoesPaciente {
   }
   async criar(tenantId: string, pacienteId: string, u: UsuarioAutenticado, d: CriarGestacaoDto) {
     this.autorizar(u,tenantId,true);
-    if (d.confirmar !== true) throw new BadRequestException('Confirmacao obrigatoria.');
+    if (d.confirmar !== true) throw new BadRequestException('Confirmação obrigatória.');
     const referencia = this.validarReferencia(d.referencia);
     const fingerprint = fingerprintGestacional({ pacienteId,referencia });
     return this.executor.executar(tenantId,async m => {
@@ -118,7 +118,7 @@ export class ServicoGestacoesPaciente {
       if (acao === 'encerrar') g.status = 'encerrada';
       if (acao === 'reabrir') g.status = 'ativa';
       if (acao === 'referencia') {
-        if (g.status !== 'ativa') throw new ConflictException('Reabra a gestacao antes de registrar.');
+        if (g.status !== 'ativa') throw new ConflictException('Reabra a gestação antes de registrar.');
         const referencia = this.validarReferencia((d as NovaReferenciaGestacaoDto).referencia);
         const atual = await this.referenciaAtual(m,g);
         await m.getRepository(ReferenciaGestacaoOrm).save({ tenantId,pacienteId,gestacaoId: id,numero: atual.numero+1,autorUsuarioId: u.usuarioId,contextoCriptografado: this.cifrar(referencia),criadoEm: new Date() });
@@ -149,7 +149,7 @@ export class ServicoGestacoesPaciente {
     const qb = repo.createQueryBuilder('a').where('a.tenant_id = :tenantId and a.paciente_id = :pacienteId and a.gestacao_id = :id and a.excluida_em is null',{ tenantId: g.tenantId,pacienteId: g.pacienteId,id: g.id });
     if (cursor) {
       const a = await repo.findOne({ where: { id: cursor,tenantId: g.tenantId,pacienteId: g.pacienteId,gestacaoId: g.id } });
-      if (!a) throw new BadRequestException('Cursor invalido.');
+      if (!a) throw new BadRequestException('Cursor inválido.');
       qb.andWhere(`(a.avaliada_em,a.criado_em,a.id) < (select c.avaliada_em,c.criado_em,c.id
         from avaliacoes_antropometricas c where c.tenant_id = :tenantId
         and c.paciente_id = :pacienteId and c.gestacao_id = :id and c.id = :cursor)`, { cursor });
@@ -181,14 +181,14 @@ export class ServicoGestacoesPaciente {
     return { seriesReferencia: [...grupos.values()],avaliacoes: itens,proximoCursor: rows.length > 100 ? rows[99].id : null };
   }
   private async pacientePortal(m: EntityManager, tenantId: string, u: UsuarioAutenticado, bloquear = false) {
-    if (u.papel !== 'Patient' || u.tenantId !== tenantId) throw new ForbiddenException('Acesso nao autorizado.');
+    if (u.papel !== 'Patient' || u.tenantId !== tenantId) throw new ForbiddenException('Acesso não autorizado.');
     const consulta = m.getRepository(PacienteOrm).createQueryBuilder('p')
       .where('p.tenant_id = :tenantId and p.usuario_id = :usuarioId and p.arquivado_em is null',{ tenantId,usuarioId: u.usuarioId })
       .andWhere("p.status_ciclo_vida <> 'DELETED'")
       .orderBy('p.id','ASC').take(2);
     if (bloquear) consulta.setLock('pessimistic_write');
     const pacientes = await consulta.getMany();
-    if (pacientes.length !== 1) throw new ForbiddenException('Vinculo do paciente indisponivel.');
+    if (pacientes.length !== 1) throw new ForbiddenException('Vínculo do paciente indisponível.');
     return pacientes[0];
   }
   private async consentimento(m: EntityManager,g: GestacaoPacienteOrm,u: UsuarioAutenticado) {
@@ -213,7 +213,7 @@ export class ServicoGestacoesPaciente {
       const p = await this.pacientePortal(m,tenantId,u,true);
       const g = await this.episodio(m,tenantId,p.id,id,true);
       const c = await this.consentimento(m,g,u);
-      if (!g.compartilhada || !c || c.revogadoEm || c.termoVersao !== TERMO_GESTACAO) throw new ForbiddenException('Acompanhamento nao autorizado.');
+      if (!g.compartilhada || !c || c.revogadoEm || c.termoVersao !== TERMO_GESTACAO) throw new ForbiddenException('Acompanhamento não autorizado.');
       // Current baseline is not exposed before an assessment has actually used it.
       return { id: g.id,status: g.status,...await this.avaliacoes(m,g,cursor) };
     });

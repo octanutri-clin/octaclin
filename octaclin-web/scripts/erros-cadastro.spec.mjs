@@ -58,7 +58,9 @@ test('F05 mensagens de regras existentes de telefone, fiscal, datas e etiquetas'
     ['contato', 'celular must match /^\\d{10,11}$/ regular expression', 'contato.celular'],
     ['fiscal', 'cpf must match /^\\d{11}$/ regular expression', 'fiscal.cpf'],
     ['fiscal', 'emailRecibo must be an email', 'fiscal.emailRecibo'],
+    ['operacao', 'Data de próxima revisão inválida.', 'operacao.proximaRevisaoEm'],
     ['operacao', 'Data de proxima revisao invalida.', 'operacao.proximaRevisaoEm'],
+    ['identificacao', 'A condição biológica só pode ser registrada para sexo feminino.', 'identificacao.sexo'],
     ['operacao', 'each value in tags must be shorter than or equal to 40 characters', 'operacao.tags'],
     ['basicos', 'nome must be shorter than or equal to 180 characters', 'basicos.nome'],
     ['identificacao', 'sexo must be one of the following values: feminino, masculino, intersexo, nao_informar', 'identificacao.sexo']

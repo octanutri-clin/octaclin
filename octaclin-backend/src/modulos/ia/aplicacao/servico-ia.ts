@@ -140,9 +140,9 @@ export class ServicoIa {
           tipo: 'imagem'
         }
       });
-      if (!arquivo) throw new NotFoundException('Imagem clinica confirmada nao encontrada para o paciente.');
+      if (!arquivo) throw new NotFoundException('Imagem clínica confirmada não encontrada para o paciente.');
       if (!arquivo.hashConteudo || !HASH_SHA256.test(arquivo.hashConteudo)) {
-        throw new BadRequestException('Imagem clinica sem hash de integridade valido.');
+        throw new BadRequestException('Imagem clínica sem hash de integridade válido.');
       }
 
       const repositorio = gerenciador.getRepository(ReconhecimentoAlimentarOrm);
@@ -198,7 +198,7 @@ export class ServicoIa {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AnaliseSentimentoOrm);
       const analise = await repositorio.findOne({ where: { id, tenantId } });
-      if (!analise) throw new NotFoundException('Sugestao de IA nao encontrada.');
+      if (!analise) throw new NotFoundException('Sugestão de IA não encontrada.');
       await this.validarPacienteNoEscopo(gerenciador, tenantId, analise.pacienteId, usuario, true);
       analise.revisaoHumana = criarRevisaoHumana(
         dados.decisao,
@@ -221,7 +221,7 @@ export class ServicoIa {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(ReconhecimentoAlimentarOrm);
       const reconhecimento = await repositorio.findOne({ where: { id, tenantId } });
-      if (!reconhecimento) throw new NotFoundException('Sugestao de IA nao encontrada.');
+      if (!reconhecimento) throw new NotFoundException('Sugestão de IA não encontrada.');
       await this.validarPacienteNoEscopo(gerenciador, tenantId, reconhecimento.pacienteId, usuario, true);
       reconhecimento.revisaoHumana = criarRevisaoHumana(
         dados.decisao,
@@ -235,11 +235,11 @@ export class ServicoIa {
 
   private validarRevisao(dados: RevisarSugestaoIaDto, tipo: 'sentimento' | 'reconhecimento') {
     if (dados.observacao !== undefined && (!dados.observacao.trim() || dados.observacao.length > 1000)) {
-      throw new BadRequestException('Observacao da revisao invalida.');
+      throw new BadRequestException('Observação da revisão inválida.');
     }
     if (dados.decisao !== 'editada') {
       if (dados.conteudoEditado !== undefined) {
-        throw new BadRequestException('Conteudo corrigido so e permitido para uma sugestao editada.');
+        throw new BadRequestException('Conteúdo corrigido só é permitido para uma sugestão editada.');
       }
       return;
     }
@@ -250,7 +250,7 @@ export class ServicoIa {
       || !temSomenteChaves(dados.conteudoEditado, [chave])
       || !textoLimitado(dados.conteudoEditado[chave], 1, 1000)
     ) {
-      throw new BadRequestException('Informe o conteudo corrigido da sugestao no formato esperado.');
+      throw new BadRequestException('Informe o conteúdo corrigido da sugestão no formato esperado.');
     }
   }
 
@@ -264,7 +264,7 @@ export class ServicoIa {
         select: { id: true },
         where: { id: dados.respostaCheckinId, tenantId, pacienteId: dados.pacienteId }
       });
-      if (!resposta) throw new NotFoundException('Resposta de check-in nao encontrada para o paciente.');
+      if (!resposta) throw new NotFoundException('Resposta de check-in não encontrada para o paciente.');
     }
 
     if (dados.transcricaoMidiaId) {
@@ -272,7 +272,7 @@ export class ServicoIa {
         select: { id: true, arquivoMidiaId: true },
         where: { id: dados.transcricaoMidiaId, tenantId }
       });
-      if (!transcricao) throw new NotFoundException('Transcricao de midia nao encontrada para o paciente.');
+      if (!transcricao) throw new NotFoundException('Transcrição de mídia não encontrada para o paciente.');
       const arquivo = await gerenciador.getRepository(ArquivoMidiaOrm).findOne({
         select: { id: true },
         where: {
@@ -282,7 +282,7 @@ export class ServicoIa {
           status: 'confirmado'
         }
       });
-      if (!arquivo) throw new NotFoundException('Transcricao de midia nao encontrada para o paciente.');
+      if (!arquivo) throw new NotFoundException('Transcrição de mídia não encontrada para o paciente.');
     }
   }
 
@@ -315,7 +315,7 @@ export class ServicoIa {
       },
       ...(travar ? { lock: { mode: 'pessimistic_read' as const } } : {})
     });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    if (!paciente) throw new NotFoundException('Paciente não encontrado.');
     exigirFichaAceitaEscrita(paciente.statusCicloVida);
   }
 
@@ -326,7 +326,7 @@ export class ServicoIa {
   ): Promise<T> {
     const token = process.env.IA_SERVICE_TOKEN?.trim();
     if (!token || token.length < 32) {
-      throw new ServiceUnavailableException('Integracao com o servico de IA nao configurada.');
+      throw new ServiceUnavailableException('Integração com o serviço de IA não configurada.');
     }
 
     const url = this.criarUrlServico(caminho);
@@ -345,18 +345,18 @@ export class ServicoIa {
       });
     } catch (erro) {
       if (erro instanceof Error && (erro.name === 'AbortError' || erro.name === 'TimeoutError')) {
-        throw new GatewayTimeoutException('O servico de IA excedeu o tempo limite.');
+        throw new GatewayTimeoutException('O serviço de IA excedeu o tempo limite.');
       }
-      throw new ServiceUnavailableException('Servico de IA indisponivel.');
+      throw new ServiceUnavailableException('Serviço de IA indisponível.');
     }
 
-    if (!resposta.ok) throw new BadGatewayException('Servico de IA recusou a solicitacao.');
+    if (!resposta.ok) throw new BadGatewayException('Serviço de IA recusou a solicitação.');
     const texto = await this.lerRespostaLimitada(resposta);
     try {
       return validar(JSON.parse(texto) as unknown);
     } catch (erro) {
       if (erro instanceof BadGatewayException) throw erro;
-      throw new BadGatewayException('Resposta invalida do servico de IA.');
+      throw new BadGatewayException('Resposta inválida do serviço de IA.');
     }
   }
 
@@ -366,24 +366,24 @@ export class ServicoIa {
       if (!configurada) throw new Error('URL ausente');
       const base = new URL(configurada);
       if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
-        throw new Error('URL invalida');
+        throw new Error('URL inválida');
       }
       base.pathname = `${base.pathname.replace(/\/$/, '')}${caminho}`;
       return base.toString();
     } catch {
-      throw new ServiceUnavailableException('Integracao com o servico de IA nao configurada.');
+      throw new ServiceUnavailableException('Integração com o serviço de IA não configurada.');
     }
   }
 
   private async lerRespostaLimitada(resposta: Response): Promise<string> {
     const tamanhoDeclarado = Number(resposta.headers?.get('content-length') ?? 0);
     if (Number.isFinite(tamanhoDeclarado) && tamanhoDeclarado > TAMANHO_MAXIMO_RESPOSTA_IA) {
-      throw new BadGatewayException('Resposta invalida do servico de IA.');
+      throw new BadGatewayException('Resposta inválida do serviço de IA.');
     }
     if (!resposta.body) {
       const texto = await resposta.text();
       if (!texto || Buffer.byteLength(texto, 'utf8') > TAMANHO_MAXIMO_RESPOSTA_IA) {
-        throw new BadGatewayException('Resposta invalida do servico de IA.');
+        throw new BadGatewayException('Resposta inválida do serviço de IA.');
       }
       return texto;
     }
@@ -397,11 +397,11 @@ export class ServicoIa {
       tamanho += value.byteLength;
       if (tamanho > TAMANHO_MAXIMO_RESPOSTA_IA) {
         await leitor.cancel();
-        throw new BadGatewayException('Resposta invalida do servico de IA.');
+        throw new BadGatewayException('Resposta inválida do serviço de IA.');
       }
       partes.push(value);
     }
-    if (!tamanho) throw new BadGatewayException('Resposta invalida do servico de IA.');
+    if (!tamanho) throw new BadGatewayException('Resposta inválida do serviço de IA.');
     return Buffer.concat(partes.map((parte) => Buffer.from(parte))).toString('utf8');
   }
 }
@@ -429,10 +429,10 @@ function validarRespostaSentimento(valor: unknown): RespostaServicoSentimento {
     || valor.revisao_humana_obrigatoria !== true
     || !explicacaoSentimentoValida(valor.explicacao)
   ) {
-    throw new BadGatewayException('Resposta invalida do servico de IA.');
+    throw new BadGatewayException('Resposta inválida do serviço de IA.');
   }
   for (const campo of ['ansiedade_score', 'frustracao_score', 'motivacao_score', 'confusao_score'] as const) {
-    if (!numeroEntre(valor[campo], 0, 100)) throw new BadGatewayException('Resposta invalida do servico de IA.');
+    if (!numeroEntre(valor[campo], 0, 100)) throw new BadGatewayException('Resposta inválida do serviço de IA.');
   }
   return valor as unknown as RespostaServicoSentimento;
 }
@@ -462,15 +462,15 @@ function validarRespostaAlimento(valor: unknown, hashEsperado: string): Resposta
     || !valor.limitacoes.every((item) => typeof item === 'string' && item.length <= 500)
     || valor.revisao_humana_obrigatoria !== true
   ) {
-    throw new BadGatewayException('Resposta invalida do servico de IA.');
+    throw new BadGatewayException('Resposta inválida do serviço de IA.');
   }
   for (const campo of ['peso_estimado_gramas', 'calorias_estimadas'] as const) {
     if (valor[campo] !== undefined && !numeroEntre(valor[campo], 0, 1_000_000)) {
-      throw new BadGatewayException('Resposta invalida do servico de IA.');
+      throw new BadGatewayException('Resposta inválida do serviço de IA.');
     }
   }
   if (valor.confianca_media !== undefined && !numeroEntre(valor.confianca_media, 0, 100)) {
-    throw new BadGatewayException('Resposta invalida do servico de IA.');
+    throw new BadGatewayException('Resposta inválida do serviço de IA.');
   }
   return valor as unknown as RespostaServicoAlimento;
 }
@@ -486,11 +486,11 @@ function numeroEntre(valor: unknown, minimo: number, maximo: number): valor is n
 function contextoSentimentoSeguro(contexto?: unknown): Record<string, string> {
   if (contexto === undefined) return {};
   if (!objeto(contexto) || !temSomenteChaves(contexto, ['origem'])) {
-    throw new BadRequestException('Contexto da analise de sentimento invalido.');
+    throw new BadRequestException('Contexto da análise de sentimento inválido.');
   }
   if (contexto.origem === undefined) return {};
   if (typeof contexto.origem !== 'string' || !ORIGENS_SENTIMENTO.has(contexto.origem)) {
-    throw new BadRequestException('Origem da analise de sentimento invalida.');
+    throw new BadRequestException('Origem da análise de sentimento inválida.');
   }
   return { origem: contexto.origem };
 }
@@ -498,11 +498,11 @@ function contextoSentimentoSeguro(contexto?: unknown): Record<string, string> {
 function contextoAlimentoSeguro(contexto?: unknown): Record<string, string> {
   if (contexto === undefined) return {};
   if (!objeto(contexto) || !temSomenteChaves(contexto, ['observacao'])) {
-    throw new BadRequestException('Contexto do reconhecimento alimentar invalido.');
+    throw new BadRequestException('Contexto do reconhecimento alimentar inválido.');
   }
   if (contexto.observacao === undefined) return {};
   if (!textoLimitado(contexto.observacao, 1, 500)) {
-    throw new BadRequestException('Observacao do reconhecimento alimentar invalida.');
+    throw new BadRequestException('Observação do reconhecimento alimentar inválida.');
   }
   return { observacao: contexto.observacao.trim() };
 }
