@@ -210,7 +210,7 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
       await mensagem(p, payload);
       const [linha] = await saidas(p);
       expect(JSON.stringify(linha)).not.toMatch(/sala\.exemplo|segura\?chave/);
-      expect(linha.conteudo).toMatchObject({ assunto: 'Lembrete de consulta - OctaClin', texto: expect.stringMatching(/agendada para 10\/01\/2026[^]*Entre por este link no horario: \[link da sala\]/) });
+      expect(linha.conteudo).toMatchObject({ assunto: 'Lembrete de consulta - OctaClin', texto: expect.stringMatching(/agendada para 10\/01\/2026[^]*Entre por este link no horário: \[link da sala\]/) });
     });
 
     it('aviso antigo com link que não dá para separar sai só com data, categoria e situação (R4-759-05)', async () => {
