@@ -123,8 +123,8 @@ describe('ServicoGoogleCalendar', () => {
           htmlLink: 'https://calendar.google/evento-idempotente',
           summary: 'Consulta OctaClin - Ana',
           description: 'Consulta agendada pelo OctaClin.',
-          start: { dateTime: '2026-07-22T09:00:00-03:00' },
-          end: { dateTime: '2026-07-22T10:00:00-03:00' },
+          start: { dateTime: '2026-07-22T09:00:00-03:00', timeZone: 'America/Sao_Paulo' },
+          end: { dateTime: '2026-07-22T10:00:00-03:00', timeZone: 'America/Sao_Paulo' },
           extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
         }))
       });
@@ -765,7 +765,7 @@ describe('ServicoGoogleCalendar', () => {
     const eventoIgual = {
       id: eventId, htmlLink: 'https://calendar.google/sintetico', summary: 'Consulta sintetica',
       description: 'Instrucoes sinteticas', location: 'Sala sintetica', attendees: [{ email: 'Sintetico@example.test' }],
-      start: { dateTime: '2026-07-22T15:00:00.000Z' }, end: { dateTime: '2026-07-22T16:00:00.000Z' },
+      start: { dateTime: '2026-07-22T15:00:00.000Z', timeZone: 'America/Sao_Paulo' }, end: { dateTime: '2026-07-22T16:00:00.000Z', timeZone: 'America/Sao_Paulo' },
       extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
     };
     function recuperar(evento: Record<string, unknown>) {
@@ -793,6 +793,9 @@ describe('ServicoGoogleCalendar', () => {
 
     it.each([
       ['relógio igual em outro fuso', { start: { dateTime: '2026-07-22T15:00:00', timeZone: 'America/Sao_Paulo' }, end: { dateTime: '2026-07-22T16:00:00', timeZone: 'America/Sao_Paulo' } }],
+      ['outro fuso só no início, mesmo instante (R4-798-10)', { start: { dateTime: '2026-07-22T15:00:00.000Z', timeZone: 'America/Manaus' } }],
+      ['outro fuso só no fim, mesmo instante (R4-798-10)', { end: { dateTime: '2026-07-22T16:00:00.000Z', timeZone: 'America/Manaus' } }],
+      ['sem o fuso na resposta (R4-798-10)', { start: { dateTime: '2026-07-22T15:00:00.000Z' } }],
       ['local diferente', { location: 'Outra sala sintetica' }],
       ['sem local', { location: undefined }],
       ['instruções diferentes', { description: 'Link antigo sintetico' }],
@@ -1564,7 +1567,7 @@ describe('ServicoGoogleCalendar', () => {
       const igual = {
         id: 'event-1', etag: '"v1"', status: 'confirmed', summary: 'Consulta sintetica', description: 'Sintetico',
         htmlLink: 'https://calendar.exemplo.test/e', attendees: [{ email: 'Paciente@exemplo.test' }],
-        start: { dateTime: '2026-07-22T13:00:00-03:00' }, end: { dateTime: '2026-07-22T14:00:00-03:00' },
+        start: { dateTime: '2026-07-22T13:00:00-03:00', timeZone: 'America/Sao_Paulo' }, end: { dateTime: '2026-07-22T14:00:00-03:00', timeZone: 'America/Sao_Paulo' },
         extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
       };
       const atualizar = async (evento: Record<string, unknown>, mais: Record<string, unknown> = {}) => {
@@ -1585,7 +1588,9 @@ describe('ServicoGoogleCalendar', () => {
         ['sem marcador da consulta', { extendedProperties: undefined }],
         ['outro título', { summary: 'Outro' }],
         ['outra descrição', { description: 'Outra' }],
-        ['outro horário', { start: { dateTime: '2026-07-22T12:00:00-03:00' } }],
+        ['outro horário', { start: { dateTime: '2026-07-22T12:00:00-03:00', timeZone: 'America/Sao_Paulo' } }],
+        ['outro fuso, mesmo instante (R4-798-10)', { start: { dateTime: '2026-07-22T13:00:00-03:00', timeZone: 'America/Manaus' } }],
+        ['sem o fuso na resposta (R4-798-10)', { end: { dateTime: '2026-07-22T14:00:00-03:00' } }],
         ['outro local', { location: 'Sala 2' }],
         ['sem o convidado', { attendees: undefined }],
         ['um convidado a mais', { attendees: [...igual.attendees, { email: 'outro@exemplo.test' }] }]

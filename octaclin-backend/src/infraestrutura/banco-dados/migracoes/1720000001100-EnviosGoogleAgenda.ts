@@ -7,7 +7,8 @@ const TENANT_ATUAL = "nullif(current_setting('app.tenant_id', true), '')::uuid";
  * No máximo um por consulta, gravado junto com ela; enviado o último estado, a linha sai. Só identificadores e contadores: o conteúdo é
  * lido da consulta na hora do envio, e `ultimo_erro` aceita apenas um código, nunca o texto do provedor.
  * `pedido` aumenta a cada mudança da consulta: quem envia só encerra o pedido que leu. `reserva` identifica quem está enviando.
- * `escrita_seq_vista`: `google_escrita_seq` da consulta no pedido. Uma versão anterior do código pode ter sincronizado depois dele.
+ * `sem_evento_em`: no cancelamento, agendas já conferidas sem o evento (os mesmos hashes de `google_destinos`, da 1098). Valem enquanto
+ * `sem_evento_visto` é o `google_visto_ativo` da consulta: se o evento for visto ativo depois, a conferência recomeça.
  * `conexao_vista`: sha256 da credencial cifrada que a última tentativa leu. Uma credencial diferente reabre o pedido bloqueado.
  * `on delete restrict`: enquanto o pedido existir, o banco recusa apagar a consulta.
  * Aditiva e sem preencher nada do passado. Precisa estar aplicada antes do deploy: a consulta grava o pedido na mesma transação.
@@ -23,12 +24,13 @@ export class EnviosGoogleAgenda1720000001100 implements MigrationInterface {
         tenant_id uuid not null references tenants(id) on delete restrict,
         consulta_id uuid not null,
         pedido bigint not null default 1 check (pedido > 0),
-        escrita_seq_vista bigint not null default 0,
         estado varchar(10) not null default 'pendente' check (estado in ('pendente', 'bloqueado')),
         tentativas integer not null default 0 check (tentativas >= 0),
         proxima_tentativa_em timestamptz not null default clock_timestamp(),
         reserva uuid,
         conexao_vista bytea,
+        sem_evento_em text[] not null default '{}',
+        sem_evento_visto bigint not null default 0,
         ultimo_erro varchar(40) check (ultimo_erro ~ '^[a-z_]+$'),
         criado_em timestamptz not null default clock_timestamp(),
         atualizado_em timestamptz not null default clock_timestamp(),

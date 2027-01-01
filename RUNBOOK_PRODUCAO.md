@@ -1822,17 +1822,20 @@ horizonte. As incrementais usam somente o `syncToken` persistido.
   cancelar consulta falham **tambem em quem nao usa o Google**, e a eliminacao de ficha falha. Ver `Migration 1100: etapa propria`, abaixo.
 - **Bloqueado por conexao (`google_desconectado`, `google_revogado`):** o profissional reconecta o Google na Agenda, e a rotina retoma. Nao
   apagar nem editar a linha a mao.
-- **Bloqueado por conta trocada (`conexao_trocada`):** a consulta foi cancelada, e o evento pode estar na conta do Google usada antes. O
-  profissional conecta a conta anterior, a rotina apaga o evento e, depois disso, ele reconecta a conta de hoje. Sem acesso a conta anterior, apagar o
-  evento nela a mao; o pedido continua bloqueado, sem chamar o Google.
+- **Bloqueado por conta trocada (`conexao_trocada`):** a consulta foi cancelada, e o evento pode estar em outra conta do Google usada antes. O
+  profissional conecta essa conta, espera a rotina (ate dois minutos) e reconecta a conta de hoje. A rotina apaga o evento ou confere que ele nao
+  esta la, e guarda o resultado: cada conta so precisa ser conectada uma vez. Com mais de uma conta anterior, repetir com cada uma, ate o
+  pedido sair. Sem acesso a uma delas, apagar o evento nela a mao; o pedido continua bloqueado, sem chamar o Google.
 - **Bloqueado por conta nao identificada (`conta_desconhecida`):** a consulta foi cancelada, e o OctaClin nao sabe em quais contas o evento ja
-  esteve. E o caso das consultas com evento criadas antes da migration `1094`, mesmo com o evento da conta de hoje ja apagado. O profissional
-  confere a agenda das contas que usou e apaga o evento, se houver. O pedido continua bloqueado, sem chamar o Google.
+  esteve. A lista de agendas (`google_destinos`, da migration `1098`) esta incompleta: a consulta ou o vinculo com o evento e anterior a ela,
+  uma versao que nao a preenche escreveu depois, ou o Google nao identificou a agenda na criacao. Um evento posterior a `1098` tambem pode
+  cair aqui. Vale mesmo com o evento da conta de hoje ja apagado. O profissional confere a agenda das contas que usou e apaga o evento, se houver. O pedido continua bloqueado, sem chamar o Google.
 - **Bloqueado por falha (`falha_google_calendar`):** remarcar a consulta ou usar `Tentar integracoes novamente` recomeca as tentativas.
 - **Log:** falha em `Envios ao Google Agenda`, so com contadores, e do banco ou do codigo. Falha do Google nao vai ao log: fica no pedido
   e na situacao mostrada na consulta.
 - **Rollback:** reverter o deploy e deixar a tabela. Os pedidos param, a versao anterior volta a chamar o Google na hora, e o botao de
-  reprocessar funciona. Ao publicar de novo, o pedido ja atendido sai sem outro aviso ao paciente. A versao anterior nao
+  reprocessar funciona. Ao publicar de novo, a rotina le o evento de cada pedido parado: se ele ja esta como a consulta, o pedido sai sem outro
+  aviso ao paciente; se algo difere, ate o titulo que a versao anterior usava na criacao, o evento e atualizado, com um aviso. A versao anterior nao
   conhece a tabela: com a limpeza da agenda ligada, eliminar ou limpar uma ficha com pedido na fila e recusado pelo banco, sem perder nada, ate
   a versao nova voltar. Desfazer a migration recusa com pedido na fila.
 

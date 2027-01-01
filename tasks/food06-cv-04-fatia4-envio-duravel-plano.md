@@ -64,10 +64,10 @@ fatia 3, a recomendação é uma tabela própria, `agenda_envios_google`, com:
 | --- | --- |
 | `tenant_id`, `consulta_id` | chave única: um pedido por consulta. FK composta com `on delete restrict` |
 | `pedido` | número que aumenta a cada mudança da consulta |
-| `escrita_seq_vista` | `google_escrita_seq` da consulta quando o pedido foi feito |
 | `estado` | `pendente` ou `bloqueado` |
 | `tentativas`, `proxima_tentativa_em`, `reserva`, `ultimo_erro` | iguais às da `agenda_remocoes_google`; `ultimo_erro` só aceita código |
 | `conexao_vista` | sha256 da credencial cifrada lida na última tentativa: uma credencial diferente reabre o pedido bloqueado |
+| `sem_evento_em`, `sem_evento_visto` | no cancelamento, agendas já conferidas sem o evento (hashes de `google_destinos`) e o número de observação em que isso valia |
 | `criado_em`, `atualizado_em` | relógio do banco |
 
 Sem nome, contato, horário ou título: o conteúdo é lido da consulta na hora do envio. RLS forçada e papel de runtime sem
@@ -134,9 +134,8 @@ Simulação sequencial do agente principal, **não independente**. A etapa A for
 
 - A versão anterior ignora a tabela e volta ao comportamento de hoje. Pedidos na fila param; o painel os mostra como pendentes e o
   botão de reprocessar funciona.
-- Ao subir de novo, o pedido é antigo mas o conteúdo não: ele lê o estado atual. Se a versão anterior já sincronizou depois do pedido
-  (`google_escrita_seq` maior que `escrita_seq_vista` e último resultado certo), a linha sai sem chamar o Google, e o convidado
-  não recebe outro aviso.
+- Ao subir de novo, o pedido é antigo mas o conteúdo não: ele lê o estado atual. Se a versão anterior já sincronizou, o
+  evento lido no Google está igual, e a linha sai sem escrever nele: o convidado não recebe outro aviso.
 - Aviso já gravado segue o caminho da outbox, igual nas duas versões.
 
 ## Testes previstos (falhando antes)
@@ -153,7 +152,7 @@ Simulação sequencial do agente principal, **não independente**. A etapa A for
 - `DELETION_PENDING`: criação e atualização esperam, cancelamento sai sem avisar, e a volta para ativa retoma.
 - Adoção contra envio, nas duas ordens: um evento só.
 - Conexão revogada bloqueia; reconexão libera. Depois da última espera, bloqueia.
-- Volta de versão: pedido antigo já sincronizado sai sem chamada.
+- Volta de versão: pedido antigo já sincronizado sai sem outra escrita no Google.
 - Série de 12 ocorrências com o Google fora do ar: resposta sem esperar o Google e 12 pedidos na fila (4c).
 - Isolamento entre clínicas com a role de runtime. Tabela, log e erro sem dado do paciente.
 
@@ -168,13 +167,19 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
 - **Última conferência antes de cada POST, PATCH e DELETE**, sob as travas ficha → consulta → pedido: o conteúdo ainda vale, a consulta não
   começou (o cancelamento sai mesmo depois) e a reserva ainda é de quem envia. Ela recomeça os 15 minutos. A chamada desiste em 15
   segundos, então outro envio só pode começar com a anterior encerrada e passada a janela de 10 minutos de um POST sem resposta.
+  O horário é conferido depois da última espera por trava e de novo depois do commit (R4-798-09).
 - **O número da escrita só existe a partir dessa conferência.** Envio abortado antes dela não deixa escrita sem resposta. Abortado depois de o
-  Google recusar a versão (412), o número é dado por respondido.
+  Google recusar a versão (412), o número é dado por respondido, e o resumo passa a dizer que o evento está desatualizado: o sucesso gravado
+  era do conteúdo anterior (R4-798-07).
+- **Nenhum pedido de criação ou atualização sai só por comparação de números.** O envio lê o evento. Sem chamar o Google, só sai o cancelamento
+  já confirmado, com a lista de agendas completa e vazia.
 - **Evento que já está como o PATCH o deixaria não é escrito de novo:** uma atualização aceita cuja resposta se perdeu termina sem outro aviso.
-  Vale também para a Central.
+  Vale também para a Central. Os fusos de início e fim também são comparados; ausentes na resposta, o PATCH sai (R4-798-10).
 - **Pedido renovado durante o envio** é dado por atendido se o que o Google confirmou é o estado de agora, na mesma conta. Senão, repete.
 - **Cancelamento só termina com todas as agendas possíveis resolvidas.** A agenda da conexão de hoje é identificada antes. Se ela não está
-  na lista, nada é conferido nela, e o pedido bloqueia com `conexao_trocada`. "Não achei" vale só para a agenda conferida. Lista
+  na lista, nada é conferido nela, e o pedido bloqueia com `conexao_trocada`. "Não achei" vale só para a agenda conferida e fica guardado no
+  pedido, para somar com as outras (R4-798-08). Deixa de valer se depois o evento for visto ativo ou se uma criação mais antiga terminar sem
+  resposta. A lista da consulta não muda: a eliminação da ficha confere de novo, com a espera dela. Lista
   que não conta a história inteira: tenta, e termina em `conta_desconhecida`, para conferência por uma pessoa.
 - **Um caminho só para criar, remarcar, cancelar e reprocessar** pela agenda. `compensarEventoGoogleCriado` deixou de existir na agenda.
 - **Pedido bloqueado volta sozinho** com uma credencial diferente da que falhou, própria ou compartilhada. Também sai, sem chamar o Google,
@@ -185,15 +190,16 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
 
 Limites conhecidos:
 
-- **Consulta com evento anterior à migration 1094**, cancelada, termina em `conta_desconhecida` mesmo com a exclusão confirmada: no banco, ela é
-  igual a uma consulta cujo envio foi para uma agenda que o Google não identificou.
+- **Consulta com a lista de agendas incompleta** (vínculo ou consulta anterior à migration 1098, escrita de uma versão que não a preenche, ou
+  agenda que o Google não identificou), cancelada, termina em `conta_desconhecida` mesmo com a exclusão confirmada.
+- **Reprocessar uma consulta já cancelada e resolvida** abre um pedido novo e confere as agendas da lista de novo.
 - **Processo congelado entre a última conferência e a chamada** por mais de 15 minutos ainda poderia enviar depois de perder a reserva. Nenhuma
   conferência no nosso lado fecha isso; no PATCH, o `If-Match` recusa se o evento já mudou.
 - **Os motivos `conexao_trocada` e `conta_desconhecida` ainda não têm texto na tela**, até a 4c.
 - **Mudança com o Google desconectado não entra na fila** (decisão 4). Se a consulta já tinha evento, ele fica com o estado antigo até
   alguém reprocessar depois de reconectar, como antes. Se ela já tinha pedido na fila, o pedido vale pelo estado novo.
-- **A Central ainda chama o Google por conta própria**, com a precedência atual, até a 4c. O pedido que ela tornou desnecessário sai da fila
-  sem chamar o Google.
+- **A Central ainda chama o Google por conta própria**, com a precedência atual, até a 4c. O pedido que ela tornou desnecessário lê
+  o evento e sai da fila sem escrever no Google.
 - **A série ainda espera o Google** em cada ocorrência, até a 4c.
 - **Os textos do painel não mudam:** um pedido com nova tentativa marcada ainda aparece como "Falha", até a 4c.
 

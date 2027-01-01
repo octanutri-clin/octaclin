@@ -87,6 +87,9 @@ export const SQL_OBSERVAR_EVENTO_GOOGLE = `UPDATE agenda_consultas SET google_vi
       WHEN google_destinos IS NOT NULL THEN array_append(google_destinos, COALESCE($3::text, 'desconhecida')) END
   WHERE id = $1 AND tenant_id = $2`;
 
+/** R4-798-08: uma criação terminou sem resposta e pode ter chegado agora. Nenhuma agenda a mais, mas a ausência conferida antes não vale. */
+const SQL_OBSERVAR_CRIACAO_INCERTA = `UPDATE agenda_consultas SET google_visto_ativo = nextval('google_observacoes_seq') WHERE id = $1 AND tenant_id = $2`;
+
 /** R4-779-11: `$n` é o número de observação que a conferência conhecia ao começar. Depois dela, ninguém viu o evento ativo. */
 const sqlProvaVigente = (n: number) => `COALESCE(google_visto_ativo, 0) <= $${n}::bigint`;
 
@@ -206,9 +209,17 @@ export function iniciarCancelamentoGoogle(consulta: AgendaConsultaOrm, seq: stri
 
 /**
  * R4-798-04: a escrita tinha número, mas ficou provado que nada dela está em trânsito (o Google recusou a versão, e ela foi abandonada).
- * O resumo não muda. Só o último número alocado: um mais antigo já ficou para trás na alocação seguinte.
+ * Só o último número alocado: um mais antigo já ficou para trás na alocação seguinte.
+ * R4-798-07: um sucesso no resumo é de outra escrita, com o conteúdo de antes. No número desta, ele vira a falha reprocessável; outra falha
+ * continua como está. `consulta`: travada por quem chama; sem ela (ficha eliminada), só o número muda.
  */
-export async function responderEscritaAbandonada(gerenciador: EntityManager, tenantId: string, consultaId: string, seq: string): Promise<void> {
+export async function responderEscritaAbandonada(
+  gerenciador: EntityManager, tenantId: string, consultaId: string, seq: string, consulta?: AgendaConsultaOrm
+): Promise<void> {
+  if (consulta && vinculoDaConsulta(consulta) && consulta.googleEscritaSeq === seq && seqValida(consulta.googleResumoSeq) < BigInt(seq)) {
+    const resumo = resumoGoogleDaConsulta(consulta);
+    return gravarResumo(gerenciador, tenantId, consulta, resumo && !resumo.sincronizado ? resumo : FALHA_DESATUALIZADO, BigInt(seq));
+  }
   await gerenciador.query(`UPDATE agenda_consultas SET google_resumo_seq = google_escrita_seq
     WHERE id = $1 AND tenant_id = $2 AND google_escrita_seq = $3::bigint AND google_resumo_seq < google_escrita_seq`, [consultaId, tenantId, seq]);
 }
@@ -460,10 +471,12 @@ export async function registrarResultadoGoogle(
 
 /**
  * R4-779-11: o que o Google mostrou vale em qualquer situação da ficha. Quem descarta o resultado porque ela deixou de aceitar
- * escrita ainda registra que o evento foi visto ativo. Só a lista de destinos e o número de observação mudam.
+ * escrita ainda registra que o evento foi visto ativo, ou que uma criação pode ter chegado (R4-798-08). Só a lista de destinos e o número
+ * de observação mudam.
  */
 export async function observarEventoDoResultado(gerenciador: EntityManager, tenantId: string, consultaId: string, resultado: ResultadoGoogleCalendar): Promise<void> {
   if (resultado.destinoComEvento !== undefined) await observarEventoGoogle(gerenciador, tenantId, consultaId, resultado.destinoComEvento);
+  else if (!resultado.sincronizado && resultado.envioIniciadoEm) await gerenciador.query(SQL_OBSERVAR_CRIACAO_INCERTA, [consultaId, tenantId]);
 }
 
 /** `destino` nulo: evento ativo numa agenda que o Google não identificou. */

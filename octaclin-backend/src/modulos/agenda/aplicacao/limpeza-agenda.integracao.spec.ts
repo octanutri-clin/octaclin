@@ -1239,7 +1239,7 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
               return repositorio.findOne(opcoes);
             } });
           } }))) });
-        await owner.query('insert into agenda_envios_google(tenant_id,consulta_id,escrita_seq_vista) values($1,$2,1)', [c.tenantId, id]);
+        await owner.query('insert into agenda_envios_google(tenant_id,consulta_id) values($1,$2)', [c.tenantId, id]);
         return new EnviosGoogle(comPausa, {
           versaoDaAgendaCompartilhada: () => Buffer.from('compartilhada'),
           criarEvento: async () => { criado = true; return { sincronizado: true, calendarId: 'cal', eventId: 'evt-criado', criadoAgora: true }; }

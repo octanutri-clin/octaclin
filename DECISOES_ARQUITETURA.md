@@ -223,9 +223,12 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   (`agenda_remocoes_google`). Excecao ate a fatia 4c: a Central operacional.
   Antes de cada POST, PATCH e DELETE, uma ultima conferencia sob as mesmas travas
   confirma conteudo, horario de inicio e reserva, renova a reserva e so entao
-  aloca o numero da escrita. O cancelamento termina quando cada agenda possivel
-  tem prova de exclusao ou ausencia; sem acesso a uma delas, fica bloqueado com
-  motivo, para uma pessoa resolver.
+  aloca o numero da escrita; o horario e conferido de novo depois do commit.
+  Numeros de precedencia nao dispensam criacao nem atualizacao: quem prova que o
+  evento esta em dia e a leitura dele no Google. O cancelamento termina quando
+  cada agenda possivel tem prova de exclusao ou ausencia. As ausencias somam no
+  pedido, e uma observacao mais nova do evento as invalida. Sem acesso a uma
+  agenda, fica bloqueado com motivo, para uma pessoa resolver.
 - Concorrencia: toda mutacao que ocupa ou libera horario adquire trava
   transacional por `tenantId` e `profissionalId`, cobrindo a corrida entre as
   tabelas de consulta e bloqueio manual.

@@ -324,14 +324,16 @@ function textoComparavel(valor: unknown): string {
  * descrição e convidado). Campo ausente equivale a texto vazio; e-mail sem diferença de caixa. O título fica fora: é
  * fixado na criação da consulta, nenhuma escrita o altera, e a criação e o reprocessamento o formatam de modo
  * diferente (comparar geraria divergência falsa entre dois POSTs da mesma consulta).
+ * R4-798-10: o fuso é parte do conteúdo. Ausente ou escrito de outro modo pelo Google, não há prova de igualdade.
  */
 function conteudoRecuperadoConfere(evento: EventoGoogleBruto, entrada: CriarEventoGoogleEntrada): boolean {
-  const mesmoInstante = (bruto: unknown, esperado: Date) => instanteMarcado(lerMomento(bruto))?.getTime() === esperado.getTime();
+  const mesmoMomento = (bruto: unknown, esperado: Date) =>
+    instanteMarcado(lerMomento(bruto))?.getTime() === esperado.getTime() && (bruto as { timeZone?: unknown }).timeZone === entrada.timezone;
   const convidado = textoComparavel(entrada.emailConvidado).toLowerCase();
   const convidados = (evento.attendees ?? []).map((pessoa) => textoComparavel(pessoa?.email).toLowerCase());
   return (
-    mesmoInstante(evento.start, entrada.inicioEm) &&
-    mesmoInstante(evento.end, entrada.fimEm) &&
+    mesmoMomento(evento.start, entrada.inicioEm) &&
+    mesmoMomento(evento.end, entrada.fimEm) &&
     textoComparavel(evento.description) === textoComparavel(entrada.descricao) &&
     textoComparavel(evento.location) === textoComparavel(entrada.local) &&
     (!convidado || convidados.includes(convidado))

@@ -206,16 +206,15 @@ function criarServico(dados: Record<string, unknown> = {}) {
   // R4-709-10/13: SQL explícito dos escritores do Google aplicado às linhas "no banco" da consulta.
   const seqsEscrita = new Map<unknown, number>();
   // CV-04 fatia 4b: fila de envio ao Google, com o mínimo do SQL que o serviço usa (a regra real é coberta no PostgreSQL).
-  const fila = new Map<unknown, { pedido: number; vista: string; reserva?: string; estado: string; venceEm: number; tentativas: number; erro?: unknown }>();
+  const fila = new Map<unknown, { pedido: number; reserva?: string; estado: string; venceEm: number; tentativas: number; erro?: unknown }>();
   /** Gancho: já gravado o pedido e antes de quem o envia reservar. */
   const antesDoEnvio = jest.fn(async (): Promise<unknown> => undefined);
   const consultarFila = async (sql: string, parametros: unknown[]): Promise<unknown> => {
     const [, id, reserva] = parametros;
     const linha = fila.get(id);
     if (sql.startsWith('insert into agenda_envios_google')) {
-      const vista = String(repositorios.consulta.linhas(id)[0]?.googleEscritaSeq ?? 0);
-      fila.set(id, linha ? { ...linha, pedido: linha.pedido + 1, vista, estado: 'pendente', tentativas: 0, venceEm: linha.reserva ? linha.venceEm : 0 }
-        : { pedido: 1, vista, estado: 'pendente', venceEm: 0, tentativas: 0 });
+      fila.set(id, linha ? { ...linha, pedido: linha.pedido + 1, estado: 'pendente', tentativas: 0, venceEm: linha.reserva ? linha.venceEm : 0 }
+        : { pedido: 1, estado: 'pendente', venceEm: 0, tentativas: 0 });
       return [];
     }
     if (sql.includes('reserva = gen_random_uuid()')) {
@@ -228,13 +227,14 @@ function criarServico(dados: Record<string, unknown> = {}) {
       Object.assign(atual, { reserva: `reserva-${id}-${atual.pedido}-${atual.tentativas}`, tentativas: atual.tentativas + 1, venceEm: Infinity });
       return [[{ id, consultaId: id, reserva: atual.reserva, tentativas: atual.tentativas }], 1];
     }
-    if (sql.startsWith('select pedido::text')) return linha && linha.reserva === reserva ? [{ pedido: String(linha.pedido), vista: linha.vista }] : [];
+    if (sql.startsWith('select pedido::text')) return linha && linha.reserva === reserva ? [{ pedido: String(linha.pedido), semEventoEm: [], semEventoVisto: '0' }] : [];
     if (sql.startsWith('delete from agenda_envios_google')) return [[], fila.delete(id) ? 1 : 0];
     if (sql.includes('reserva = null') && linha) {
       const [, , estado, erro, , , espera] = parametros;
       Object.assign(linha, { reserva: undefined, estado, erro, venceEm: espera ? Infinity : 0 });
       return [[], 1];
     }
+    if (sql.startsWith('update agenda_envios_google set sem_evento_em')) return [[], 1];
     if (sql.startsWith('update agenda_envios_google set proxima_tentativa_em')) return [[], linha?.reserva === reserva ? 1 : 0];
     if (linha) linha.pedido += 1;
     return [[], linha ? 1 : 0];
