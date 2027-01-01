@@ -3,6 +3,7 @@ import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } f
 import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
+import { AlertaOperacional } from '@/components/ui/feedback';
 import { GraficoEvolucao } from '@/components/ui/grafico-evolucao';
 import { listarPediatria, ContextoPediatricoApi, PaginaPediatricaApi } from '@/lib/antropometria-pediatrica-api';
 
@@ -12,6 +13,7 @@ export function AcompanhamentoPediatrico({ pacienteId, podeGerenciar, dataNascim
   const [pagina, setPagina] = useState<PaginaPediatricaApi>();
   const [itens, setItens] = useState<PaginaPediatricaApi['itens']>([]);
   const [erro, setErro] = useState('');
+  const [falhaCarga, setFalhaCarga] = useState(false);
   const [ocupado, setOcupado] = useState(true);
   const [pendente, setPendente] = useState(false);
   const [mensagem, setMensagem] = useState('');
@@ -24,8 +26,8 @@ export function AcompanhamentoPediatrico({ pacienteId, podeGerenciar, dataNascim
     const atual = new AbortController(); controlador.current = atual;
     try {
       const p = await listarPediatria(pacienteId,cursor,atual.signal);
-      if (!atual.signal.aborted) { setPagina(p); setItens(anteriores => cursor ? [...anteriores,...p.itens.filter(i => !anteriores.some(a => a.id === i.id))] : p.itens); }
-    } catch { if (!atual.signal.aborted) { setItens([]); setPagina(undefined); setErro('Não foi possível carregar o acompanhamento. Tente novamente.'); } }
+      if (!atual.signal.aborted) { setFalhaCarga(false); setPagina(p); setItens(anteriores => cursor ? [...anteriores,...p.itens.filter(i => !anteriores.some(a => a.id === i.id))] : p.itens); }
+    } catch { if (!atual.signal.aborted) { setItens([]); setPagina(undefined); setFalhaCarga(true); } }
     finally { if (!atual.signal.aborted) setOcupado(false); }
   },[pacienteId]);
   useEffect(() => {
@@ -34,7 +36,7 @@ export function AcompanhamentoPediatrico({ pacienteId, podeGerenciar, dataNascim
     void listarPediatria(pacienteId,undefined,inicial.signal).then(p => {
       if (!inicial.signal.aborted) { setPagina(p); setItens(p.itens); }
     }).catch(() => {
-      if (!inicial.signal.aborted) { setItens([]); setPagina(undefined); setErro('Não foi possível carregar o acompanhamento. Tente novamente.'); }
+      if (!inicial.signal.aborted) { setItens([]); setPagina(undefined); setFalhaCarga(true); }
     }).finally(() => { if (!inicial.signal.aborted) setOcupado(false); });
     return () => { vivo.current = false; controlador.current?.abort(); };
   },[pacienteId]);
@@ -89,6 +91,7 @@ export function AcompanhamentoPediatrico({ pacienteId, podeGerenciar, dataNascim
       <p>Protocolo clínico ratificado. Referências e classificações pediátricas ainda não habilitadas.</p>
       <p>Medidas e contexto preservados por avaliação. A validação computacional e os direitos das referências OMS 2006/2007, SISVAN e INTERGROWTH permanecem pendentes. Nenhuma classificação, escore Z ou percentil pediátrico está habilitado.</p>
       <p>Idade cronológica em dias civis; idade pós-menstrual e corrigida são relações aritméticas do contexto confirmado, sem aplicação de política clínica. Não há compartilhamento pediátrico no portal.</p>
+      {falhaCarga && <AlertaOperacional mensagem="Não foi possível carregar o acompanhamento pediátrico." tentando={ocupado} aoTentarNovamente={() => { setOcupado(true); setErro(''); void carregar(); }}/>}
       {erro && <p role="alert">{erro}</p>}{mensagem && <p role="status">{mensagem}</p>}
       {podeGerenciar && <details><summary className="cursor-pointer py-2 focus-visible:outline">Registrar avaliação pediátrica</summary>
         <form onSubmit={salvar} onChange={e => { if (e.target.getAttribute('name') !== 'confirmacao') { const c = e.currentTarget.elements.namedItem('confirmacao') as HTMLInputElement | null; if (c) c.checked = false; } }} className="space-y-3"><fieldset disabled={ocupado || pendente} className="grid gap-3 sm:grid-cols-2">
@@ -112,9 +115,9 @@ export function AcompanhamentoPediatrico({ pacienteId, podeGerenciar, dataNascim
       <label className="block">Medida no gráfico<Selecao value={metrica} onChange={e => setMetrica(e.target.value as typeof metrica)}><option value="pesoKg">Peso (kg)</option><option value="alturaCm">Comprimento/estatura (cm)</option></Selecao></label>
       <p>Séries separadas quando o contexto ou a técnica mudam. Evolução descritiva das medidas originais, sem curvas ou alertas clínicos.</p>
       {series.map((serie,n) => <GraficoEvolucao key={n} rotulo={`Série ${n+1} — ${metrica === 'pesoKg' ? 'peso' : 'comprimento/estatura'}`} unidade={metrica === 'pesoKg' ? 'kg' : 'cm'} casas={metrica === 'pesoKg' ? 3 : 1} pontos={serie.flatMap(i => i.snapshot.medidas[metrica] === undefined ? [] : [{ data: i.snapshot.avaliadaEm, valor: i.snapshot.medidas[metrica]! }])}/>)}
-      {!itens.length && !ocupado && <p>Nenhuma avaliação pediátrica nesta cobertura do histórico.</p>}
+      {!itens.length && !ocupado && !falhaCarga && <p>Nenhuma avaliação pediátrica nesta cobertura do histórico.</p>}
       <div tabIndex={0} role="region" aria-label="Tabela pediátrica com rolagem horizontal" className="max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaria"><table className="w-full text-left text-sm"><caption>Histórico das medidas originais e contexto preservado</caption><thead><tr>{['Data','Peso (kg)','Comprimento/estatura (cm)','Idade (dias)','PMA (dias)','Corrigida (dias)','Técnica','Indicadores'].map(t => <th scope="col" key={t} className="p-2">{t}</th>)}</tr></thead><tbody>{itens.map(({id,snapshot:s}) => <tr key={id}>{[s.avaliadaEm,s.medidas.pesoKg ?? 'Ausente',s.medidas.alturaCm ?? 'Ausente',s.idade?.dias ?? 'Não informada',s.idadePosMenstrualDias ?? 'Não informada',s.idadeCorrigidaDias ?? 'Não informada',s.contexto.tecnica === 'em_pe' ? 'Em pé' : s.contexto.tecnica === 'deitado' ? 'Deitado' : 'Não informada'].map((v,n) => <td key={n} className="p-2">{v}</td>)}<td className="p-2">{s.indicadores.map(i => <div key={i.indicador}>{rotulos[i.indicador]}: {i.motivo === 'medida_ausente' ? 'medida ausente' : i.motivo === 'protocolo_nao_ratificado' ? 'referências e classificações não habilitadas na data do registro' : 'validação computacional e direitos pendentes'}</div>)}<details><summary>Contexto e versão</summary><p>Nascimento: {s.contexto.nascimento ?? 'Não informado'}; curva: {s.contexto.sexoCurva}; edema: {s.contexto.edema}; registro: {s.contexto.tipoMedida}; versão: {s.versao}.</p></details></td></tr>)}</tbody></table></div>
-      <p aria-live="polite">Última página: {pagina?.registrosExaminados ?? 0} registros examinados; {pagina?.itensExibidos ?? 0} pediátricos exibidos. {pagina?.temMaisHistorico ? 'Há mais histórico a consultar.' : 'Fim da cobertura consultada.'}</p>
+      {!falhaCarga && <p aria-live="polite">Última página: {pagina?.registrosExaminados ?? 0} registros examinados; {pagina?.itensExibidos ?? 0} pediátricos exibidos. {pagina?.temMaisHistorico ? 'Há mais histórico a consultar.' : 'Fim da cobertura consultada.'}</p>}
       <Botao variante="secundario" disabled={ocupado} onClick={() => { setOcupado(true); setErro(''); void carregar(); }}>Atualizar histórico</Botao>
       {pagina?.proximoCursor && <Botao disabled={ocupado} onClick={() => { setOcupado(true); setErro(''); void carregar(pagina.proximoCursor); }}>Consultar mais histórico</Botao>}
     </CartaoConteudo>
