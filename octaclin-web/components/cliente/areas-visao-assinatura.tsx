@@ -33,7 +33,7 @@ export function AreaVisaoGeralCliente({ portal }: Props) {
         </CartaoCabecalho>
         <CartaoConteudo>
           <p className="text-sm text-texto-suave">
-            {etapasConcluidas} de {etapasAtivacao.length} etapas concluidas
+            {etapasConcluidas} de {etapasAtivacao.length} etapas concluídas
           </p>
           <div className="mt-3 grid gap-3 md:grid-cols-2">
             {etapasAtivacao.map((etapa) => (
@@ -148,7 +148,7 @@ export function AreaAssinaturaUsoCliente({ portal }: Props) {
             {bloqueioAssinatura ? (
               <div className="mt-3 flex items-start gap-2 rounded-md border border-perigo-borda bg-white px-3 py-2 text-sm text-perigo">
                 <Ban size={16} className="mt-0.5 shrink-0" />
-                <span>Novas ações estao bloqueadas, mas os dados existentes continuam disponíveis.</span>
+                <span>Novas ações estão bloqueadas, mas os dados existentes continuam disponíveis.</span>
               </div>
             ) : null}
           </article>
@@ -198,7 +198,7 @@ export function AreaAssinaturaUsoCliente({ portal }: Props) {
         {areaAtiva === 'assinatura' ? (
           <article className="rounded-md border border-linha bg-superficie p-3">
             <p className="text-xs text-texto-suave">Plano recomendado</p>
-            <p className="mt-1 text-base font-semibold">{planoRecomendado?.nome ?? 'Carregando recomendacao'}</p>
+            <p className="mt-1 text-base font-semibold">{planoRecomendado?.nome ?? 'Carregando recomendação'}</p>
             <p className="mt-1 text-sm text-texto-suave">
               {planoRecomendado?.detalhe ?? 'Avaliando uso atual da conta.'}
             </p>

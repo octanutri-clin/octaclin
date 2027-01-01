@@ -123,7 +123,7 @@ export function PainelNutricional({
       <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaria [&::-webkit-details-marker]:hidden">
         <span className="grid gap-0.5">
           <span className="text-xs font-semibold uppercase tracking-wide text-texto-suave">
-            Previa nutricional
+            Prévia nutricional
           </span>
           <span className="text-lg font-semibold tabular-nums text-tinta">
             {formatar(totais.energiaKcal)} kcal
@@ -149,7 +149,7 @@ export function PainelNutricional({
             className={`text-texto-suave transition-transform motion-reduce:transition-none ${aberto ? 'rotate-180' : ''}`}
           />
         </span>
-        <span className="sr-only">{aberto ? 'Recolher previa nutricional' : 'Expandir previa nutricional'}</span>
+        <span className="sr-only">{aberto ? 'Recolher prévia nutricional' : 'Expandir prévia nutricional'}</span>
       </summary>
 
       {/* Sem `aria-live` aqui: os totais mudam a cada tecla digitada e uma
@@ -203,7 +203,7 @@ export function PainelNutricional({
           <div className="mt-4 grid gap-3 border-t border-linha pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-texto-suave">
-                Comparacao com as metas
+                Comparação com as metas
               </p>
               <span className="text-xs text-texto-suave">
                 Limite de {percentual(LIMIAR_DIVERGENCIA_NUTRICIONAL)}
@@ -238,7 +238,7 @@ export function PainelNutricional({
         )}
 
         <p className="mt-3 text-xs text-texto-suave">
-          Previa calculada nesta tela. O valor oficial e recalculado pelo servidor ao salvar.
+          Prévia calculada nesta tela. O valor oficial é recalculado pelo servidor ao salvar.
         </p>
       </div>
     </details>

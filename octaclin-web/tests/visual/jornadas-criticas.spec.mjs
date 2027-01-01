@@ -972,7 +972,7 @@ test.describe('jornadas criticas de producao', () => {
     await formularioAgenda.getByLabel('Paciente').selectOption('paciente-jornada');
     await formularioAgenda.getByLabel('Profissional').selectOption('profissional-1');
     await formularioAgenda.getByLabel('Data e hora').fill('2026-08-10T10:00');
-    await formularioAgenda.getByLabel('Duracao').fill('50');
+    await formularioAgenda.getByLabel('Duração').fill('50');
     await formularioAgenda.getByLabel('Local').fill('Online');
     await formularioAgenda.getByLabel('Email').fill('ana.jornada@example.com');
     await formularioAgenda.getByLabel('WhatsApp').fill('5511999999999');

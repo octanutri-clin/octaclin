@@ -123,7 +123,7 @@ function proximoHorarioPadrao() {
 
 function formatarDataHora(valor: string) {
   const data = new Date(valor);
-  if (Number.isNaN(data.getTime())) return 'Data invalida';
+  if (Number.isNaN(data.getTime())) return 'Data inválida';
 
   return new Intl.DateTimeFormat('pt-BR', {
     day: '2-digit',
@@ -182,7 +182,7 @@ function statusGoogle(consulta: ConsultaAgendaApi, conectado?: boolean) {
   // R4-709-29: o evento da consulta já está cancelado no Google; o OctaClin não o recria.
   if (google?.motivo === MOTIVO_EVENTO_GOOGLE_CANCELADO) return 'Evento excluído no Google (não é recriado)';
   if (consulta.googleEventId) return 'Sincronizado';
-  if (!conectado) return 'Nao conectado (opcional)';
+  if (!conectado) return 'Não conectado (opcional)';
   if (google?.motivo === 'configuracao_ausente') return 'Configurar Google';
   if (google?.motivo) return `Pendente: ${google.motivo}`;
   return 'Pendente';
@@ -216,7 +216,7 @@ function statusLembrete(notificacoes: NotificacoesConsultaAgenda) {
 function statusConfirmacao(notificacoes: NotificacoesConsultaAgenda) {
   const confirmacao = notificacoes?.confirmacaoPaciente;
   if (confirmacao?.status === 'confirmada') return 'Paciente confirmou';
-  return 'Aguardando confirmacao';
+  return 'Aguardando confirmação';
 }
 
 function rotuloStatusConsulta(status: ConsultaAgendaApi['status']) {
@@ -263,7 +263,7 @@ function consultaNaoConfirmada(consulta: ConsultaAgendaApi, agora: number) {
 }
 
 function descricaoLinkPublico(linkPublico: LinkAgendamentoPublicoApi | null) {
-  if (!linkPublico) return 'Nenhum link ativo. Rotacione para gerar o primeiro endereco publico.';
+  if (!linkPublico) return 'Nenhum link ativo. Rotacione para gerar o primeiro endereço público.';
   return linkPublico.urlPublica ?? linkPublico.mensagemUrlPublica;
 }
 
@@ -972,7 +972,7 @@ export function PainelAgenda() {
                 </p>
                 {consultaSelecionada.pacoteId ? (
                   <p className="text-xs text-texto-suave">
-                    Consulta de pacote de sessoes. O valor foi cobrado no pacote, não nesta sessão.
+                    Consulta de pacote de sessões. O valor foi cobrado no pacote, não nesta sessão.
                   </p>
                 ) : (
                   <>
@@ -1026,7 +1026,7 @@ export function PainelAgenda() {
               <form onSubmit={(evento) => remarcar(evento, consultaSelecionada)} className="grid gap-3 border-t border-linha pt-4">
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px_minmax(140px,1fr)]">
                   <label className="grid gap-1"><Rotulo>Nova data e hora</Rotulo><Campo aria-label="Nova data e hora" name="inicioEm" type="datetime-local" defaultValue={valorDatetimeLocal(new Date(consultaSelecionada.inicioEm))} /></label>
-                  <label className="grid gap-1"><Rotulo>Nova duracao</Rotulo><Campo aria-label="Nova duracao" name="duracaoMinutos" type="number" min={15} max={480} step={5} defaultValue={duracaoConsultaMinutos(consultaSelecionada)} /></label>
+                  <label className="grid gap-1"><Rotulo>Nova duração</Rotulo><Campo aria-label="Nova duração" name="duracaoMinutos" type="number" min={15} max={480} step={5} defaultValue={duracaoConsultaMinutos(consultaSelecionada)} /></label>
                   <label className="grid gap-1"><Rotulo>Novo local</Rotulo><Campo aria-label="Novo local" name="local" defaultValue={consultaSelecionada.local ?? ''} /></label>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-[180px_minmax(0,1fr)]">
@@ -1172,7 +1172,7 @@ export function PainelAgenda() {
           aberto={modalCriarAberto}
           aoFechar={() => setModalCriarAberto(false)}
           titulo="Nova consulta"
-          descricao="Cria a consulta e bloqueia o horário na agenda interna. Google e avisos sao opcionais."
+          descricao="Cria a consulta e bloqueia o horário na agenda interna. Google e avisos são opcionais."
         >
           <form onSubmit={salvar}>
               <div className="grid gap-3">
@@ -1211,7 +1211,7 @@ export function PainelAgenda() {
                     />
                   </label>
                   <label className="grid gap-1">
-                    <Rotulo>Duracao</Rotulo>
+                    <Rotulo>Duração</Rotulo>
                     <Campo
                       type="number"
                       min={15}
@@ -1314,7 +1314,7 @@ export function PainelAgenda() {
                       />
                     </label>
                     <p id="ajuda-link-teleconsulta" className="text-xs text-texto-suave">
-                      Cole o link do Meet, Zoom ou Whereby. O link fica visivel para quem será atendido a partir de 1
+                      Cole o link do Meet, Zoom ou Whereby. O link fica visível para quem será atendido a partir de 1
                       hora antes e até 30 minutos depois do fim.
                     </p>
                   </div>
@@ -1351,7 +1351,7 @@ export function PainelAgenda() {
 
                 {pacotesDisponiveis.length ? (
                   <label className="grid gap-1">
-                    <Rotulo>Pacote de sessoes</Rotulo>
+                    <Rotulo>Pacote de sessões</Rotulo>
                     <Selecao
                       value={formulario.pacoteId}
                       onChange={(evento) => setFormulario((atual) => ({ ...atual, pacoteId: evento.target.value }))}
@@ -1436,7 +1436,7 @@ export function PainelAgenda() {
           <CartaoCabecalho className="flex-col items-start sm:flex-row sm:items-center">
             <div>
               <h2 className="text-base font-semibold">Solicitações pendentes</h2>
-              <p className="mt-1 text-sm text-texto-suave">{solicitacoesPendentes.length} aguardando decisao manual</p>
+              <p className="mt-1 text-sm text-texto-suave">{solicitacoesPendentes.length} aguardando decisão manual</p>
             </div>
             <BarraCarregamento visivel={carregando} rotulo="Atualizando solicitações" />
           </CartaoCabecalho>
@@ -1540,7 +1540,7 @@ export function PainelAgenda() {
             ) : (
               <EstadoVazio
                 titulo="Nenhuma solicitação pendente"
-                descricao="Quando alguem usar o link público, a solicitação aparecera aqui para aprovação manual."
+                descricao="Quando alguém usar o link público, a solicitação aparecerá aqui para aprovação manual."
               />
             )}
           </CartaoConteudo>

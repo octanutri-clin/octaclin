@@ -5,7 +5,9 @@ import { auditarCodigoInterface, corrigirCodigoInterface } from './linguagem-int
 
 const raiz = process.cwd();
 const corrigir = process.argv.includes('--fix');
-const pastas = ['app', 'components', 'tests/visual'];
+const pastas = ['app', 'components', 'lib', 'tests/visual'];
+// Mensagens das rotas internas: os contratos e os testes delas usam o texto exato.
+const foraDoEscopo = [path.join('app', 'api'), path.join('lib', 'server')];
 
 function listarTsx(diretorio) {
   if (!fs.existsSync(diretorio)) return [];
@@ -17,13 +19,14 @@ function listarTsx(diretorio) {
 }
 
 let total = 0;
-for (const arquivo of pastas.flatMap((pasta) => listarTsx(path.join(raiz, pasta)))) {
+for (const arquivo of pastas.flatMap((pasta) => listarTsx(path.join(raiz, pasta))).filter((arquivo) => !foraDoEscopo.some((pasta) => path.relative(raiz, arquivo).startsWith(pasta + path.sep)))) {
   const codigo = fs.readFileSync(arquivo, 'utf8');
-  const ocorrencias = auditarCodigoInterface(codigo, arquivo);
+  const opcoes = { frases: !path.relative(raiz, arquivo).startsWith('tests') };
+  const ocorrencias = auditarCodigoInterface(codigo, arquivo, opcoes);
   if (!ocorrencias.length) continue;
   total += ocorrencias.length;
   if (corrigir) {
-    fs.writeFileSync(arquivo, corrigirCodigoInterface(codigo, arquivo));
+    fs.writeFileSync(arquivo, corrigirCodigoInterface(codigo, arquivo, opcoes));
     continue;
   }
   for (const item of ocorrencias) {

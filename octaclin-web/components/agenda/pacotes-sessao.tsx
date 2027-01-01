@@ -103,7 +103,7 @@ export function PacotesSessao({ pacientes, pacienteIdSugerido, aoMudar }: Pacote
   return (
     <Cartao>
       <CartaoCabecalho className="flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <CartaoTitulo icone={<Package className="h-4 w-4" />}>Pacotes de sessoes</CartaoTitulo>
+        <CartaoTitulo icone={<Package className="h-4 w-4" />}>Pacotes de sessões</CartaoTitulo>
         <BarraCarregamento visivel={carregando} rotulo="Carregando pacotes" />
       </CartaoCabecalho>
       <CartaoConteudo className="grid gap-3">
@@ -168,7 +168,7 @@ export function PacotesSessao({ pacientes, pacienteIdSugerido, aoMudar }: Pacote
               </label>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1">
-                  <Rotulo>Sessoes</Rotulo>
+                  <Rotulo>Sessões</Rotulo>
                   <Campo name="sessoesContratadas" type="number" min={1} max={200} defaultValue={10} required />
                 </label>
                 <label className="grid gap-1">

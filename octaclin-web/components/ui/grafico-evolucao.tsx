@@ -109,7 +109,7 @@ export function GraficoEvolucao({ pontos, rotulo, unidade, casas = 1, descricao 
         viewBox={`0 0 ${LARGURA} ${ALTURA}`}
         className="h-auto w-full"
         role="img"
-        aria-label={`Evolucao de ${rotulo} em ${unidade}. Os valores tambem estao na tabela abaixo do grafico.`}
+        aria-label={`Evolução de ${rotulo} em ${unidade}. Os valores também estão na tabela abaixo do gráfico.`}
       >
         <defs>
           <linearGradient id={idGradiente} x1="0" x2="0" y1="0" y2="1">

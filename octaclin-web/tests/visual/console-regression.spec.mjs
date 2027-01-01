@@ -529,7 +529,7 @@ async function prepararOperacoesMockadas(page) {
             diasRetencao: 3650,
             acao: 'arquivar_exportar',
             baseLegal: 'Obrigacao legal e exercicio regular de direitos',
-            descricao: 'Logs sensiveis sao preservados por 10 anos antes de arquivo controlado.'
+            descricao: 'Logs sensiveis são preservados por 10 anos antes de arquivo controlado.'
           },
           {
             id: 'outbox_processado',
@@ -539,7 +539,7 @@ async function prepararOperacoesMockadas(page) {
             diasRetencao: 180,
             acao: 'excluir',
             baseLegal: 'Minimizacao operacional',
-            descricao: 'Eventos processados sao elegiveis para limpeza após 180 dias.'
+            descricao: 'Eventos processados são elegiveis para limpeza após 180 dias.'
           }
         ],
         resumo: {
@@ -603,7 +603,7 @@ test.describe('login do console', () => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ mensagem: 'Se o email estiver cadastrado, enviaremos as instrucoes.' })
+        body: JSON.stringify({ mensagem: 'Se o email estiver cadastrado, enviaremos as instruções.' })
       });
     });
 
@@ -2591,10 +2591,10 @@ test.describe('agenda de producao', () => {
     await expect(agendaInterna.getByText('Google Agenda opcional')).toBeVisible();
     if (mobile) {
       await expect(agendaInterna.getByRole('button', { name: 'dia' })).toHaveAttribute('aria-pressed', 'true');
-      await expect(agendaInterna.getByRole('button', { name: /Horario ocupado: Bruno Lima/ })).toBeVisible();
+      await expect(agendaInterna.getByRole('button', { name: /Horário ocupado: Bruno Lima/ })).toBeVisible();
       await agendaInterna.getByRole('button', { name: 'semana' }).click();
     }
-    await expect(agendaInterna.getByRole('button', { name: /Horario ocupado: Ana Souza/ })).toBeVisible();
+    await expect(agendaInterna.getByRole('button', { name: /Horário ocupado: Ana Souza/ })).toBeVisible();
     await expect(agendaInterna.getByText('Indisponível')).toBeVisible();
     await expect(agendaInterna.getByRole('button', { name: 'Semana anterior' })).toBeVisible();
     await expect(agendaInterna.getByRole('button', { name: 'Próxima semana' })).toBeVisible();
@@ -2629,7 +2629,7 @@ test.describe('agenda de producao', () => {
     const detalhes = page.getByRole('dialog', { name: 'Detalhes da consulta' });
     await expect(detalhes).toBeVisible();
     await detalhes.getByLabel('Nova data e hora').fill('2026-07-24T10:30');
-    await detalhes.getByLabel('Nova duracao').fill('45');
+    await detalhes.getByLabel('Nova duração').fill('45');
     await detalhes.getByLabel('Novo local').fill('Sala 2');
     await detalhes.getByRole('button', { name: 'Remarcar' }).click();
 
@@ -4629,12 +4629,12 @@ test.describe('prontuario do paciente', () => {
     await expect(page.getByText('Versão 2', { exact: true }).last()).toBeVisible();
     await expect(page.getByText('Revisar exames pendentes')).toBeVisible();
     await expect(page.getByText('85%')).toBeVisible();
-    await expect(page.getByText(/Fonte: Registro de habitos em/).first()).toBeVisible();
+    await expect(page.getByText(/Fonte: Registro de hábitos em/).first()).toBeVisible();
 
     const serie = page.getByRole('region', { name: 'Evolução antropométrica' });
     await expect(serie.getByRole('table')).toBeVisible();
     await expect(serie.getByRole('cell', { name: '68,2 kg' })).toBeVisible();
-    await serie.getByLabel('Metrica da série').selectOption('imc');
+    await serie.getByLabel('Métrica da série').selectOption('imc');
     await expect(serie.getByRole('cell', { name: '25,05 kg/m2' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Abrir ação' }).click();
@@ -5342,7 +5342,7 @@ test.describe('operacoes LGPD', () => {
     await expect(page.getByText('SMTP indisponível')).toBeVisible();
     await page.getByRole('tab', { name: 'LGPD' }).click();
     await expect(page.getByRole('heading', { name: 'Solicitações LGPD' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Retenção e exclusao programada' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Retenção e exclusão programada' })).toBeVisible();
     await expect(page.getByText('11 itens vencidos')).toBeVisible();
     await page.getByRole('button', { name: 'Programar retenção LGPD' }).click();
     await expect.poll(() => operacoes.programouRetencao()).toBe(true);

@@ -228,7 +228,7 @@ export function AreaFilas({ controlador }: { controlador: PainelOperacoesControl
                 </div>
               ))
             ) : (
-              <EstadoVazio titulo="Nenhuma sincronizacao carregada." />
+              <EstadoVazio titulo="Nenhuma sincronização carregada." />
             )}
           </div>
         </Cartao>

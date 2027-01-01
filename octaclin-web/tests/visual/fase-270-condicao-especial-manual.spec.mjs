@@ -263,7 +263,7 @@ async function prepararSessao(page) {
 // interno (a opcao selecionada, no caso dos selects). Localizar por papel +
 // prefixo evita a ambiguidade com o checkbox de aplicabilidade da formula.
 function condicaoEspecial(page) {
-  return page.getByRole('checkbox', { name: /condicao especial/i });
+  return page.getByRole('checkbox', { name: /condição especial/i });
 }
 
 const campos = {
@@ -271,7 +271,7 @@ const campos = {
   fatorAtividade: (page) => page.getByRole('textbox', { name: /Fator de atividade/ }),
   metaManual: (page) => page.getByRole('textbox', { name: /Meta energética/ }),
   metodoMacros: (page) => page.getByRole('combobox', { name: /Método dos macronutrientes/ }),
-  justificativa: (page) => page.getByRole('textbox', { name: /Justificativa da condicao especial/ }),
+  justificativa: (page) => page.getByRole('textbox', { name: /Justificativa da condição especial/ }),
   macroPorPeso: (page, macro) => page.getByRole('textbox', { name: new RegExp(`${macro} \\(g/kg\\)`) }),
   macroPercentual: (page, macro) => page.getByRole('textbox', { name: new RegExp(`${macro} \\(%\\)`) })
 };

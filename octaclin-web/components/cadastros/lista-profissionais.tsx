@@ -184,7 +184,7 @@ export function ListaProfissionais() {
       setArquivados((atuais) => atuais.filter((item) => item.id !== profissional.id));
       setUltimoArquivado((atual) => atual?.id === profissional.id ? null : atual);
       await carregar();
-      setSucesso(`${profissional.nome} foi restaurado e podera entrar novamente.`);
+      setSucesso(`${profissional.nome} foi restaurado e poderá entrar novamente.`);
     } catch (erroAtual) {
       setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao restaurar profissional.');
     } finally {
@@ -391,7 +391,7 @@ export function ListaProfissionais() {
           </TabelaLinhas>
         </TabelaConteudo>
       </Tabela>
-      <nav className="flex flex-wrap items-center justify-between gap-3" aria-label="Paginacao de profissionais">
+      <nav className="flex flex-wrap items-center justify-between gap-3" aria-label="Paginação de profissionais">
         <p className="text-sm text-texto-suave">
           Página {pagina} de {totalPaginas} | {dados?.total ?? 0} profissionais
         </p>
@@ -431,7 +431,7 @@ export function ListaProfissionais() {
       {areaAtiva === 'lixeira' ? (
         <section id="equipe-clinica-lixeira-painel" role="tabpanel" aria-labelledby="equipe-clinica-lixeira-aba" className="grid gap-3">
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-texto-suave">Restaurar reativa o login, mas mantem as sessoes antigas revogadas.</p>
+            <p className="text-sm text-texto-suave">Restaurar reativa o login, mas mantém as sessões antigas revogadas.</p>
             <Botao type="button" tamanho="sm" onClick={() => void carregarLixeira()} carregando={carregandoLixeira}>
               <RefreshCcw size={14} /> Atualizar
             </Botao>

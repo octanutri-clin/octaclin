@@ -143,7 +143,7 @@ export function AreaEditor({ workspace }: { workspace: WorkspaceQuestionarios })
               <Rotulo htmlFor="secao">Seção</Rotulo>
               <Campo
                 id="secao"
-                value={textoConfig(perguntaSelecionada.configuracao, 'secao', 'Sem secao')}
+                value={textoConfig(perguntaSelecionada.configuracao, 'secao', 'Sem seção')}
                 onChange={(event) => atualizarConfiguracao('secao', event.target.value)}
               />
             </div>
@@ -228,12 +228,12 @@ export function AreaEditor({ workspace }: { workspace: WorkspaceQuestionarios })
                       <div key={`${opcao.id ?? 'nova'}-${indice}`} className="grid grid-cols-[1fr_1fr_36px] gap-2">
                         <Campo
                           value={opcao.rotulo}
-                          aria-label={`Rotulo da opcao ${indice + 1}`}
+                          aria-label={`Rótulo da opção ${indice + 1}`}
                           onChange={(event) => atualizarOpcao(indice, 'rotulo', event.target.value)}
                         />
                         <Campo
                           value={opcao.valor}
-                          aria-label={`Valor da opcao ${indice + 1}`}
+                          aria-label={`Valor da opção ${indice + 1}`}
                           onChange={(event) => atualizarOpcao(indice, 'valor', event.target.value)}
                         />
                         <Botao
@@ -268,7 +268,7 @@ export function AreaEditor({ workspace }: { workspace: WorkspaceQuestionarios })
                   ) : null}
                   <div className="grid grid-cols-3 gap-2">
                     <label className="space-y-1.5">
-                      <Rotulo>Minimo</Rotulo>
+                      <Rotulo>Mínimo</Rotulo>
                       <Campo
                         type="number"
                         value={numeroConfig(perguntaSelecionada.configuracao, 'minimo', 0)}
@@ -276,7 +276,7 @@ export function AreaEditor({ workspace }: { workspace: WorkspaceQuestionarios })
                       />
                     </label>
                     <label className="space-y-1.5">
-                      <Rotulo>Maximo</Rotulo>
+                      <Rotulo>Máximo</Rotulo>
                       <Campo
                         type="number"
                         value={numeroConfig(perguntaSelecionada.configuracao, 'maximo', perguntaSelecionada.tipo === 'linear' ? 10 : 100)}
@@ -332,7 +332,7 @@ export function AreaEditor({ workspace }: { workspace: WorkspaceQuestionarios })
                     />
                   </label>
                   <label className="space-y-1.5">
-                    <Rotulo>Maximo de arquivos</Rotulo>
+                    <Rotulo>Máximo de arquivos</Rotulo>
                     <Campo
                       type="number"
                       min={1}
@@ -395,7 +395,7 @@ export function AreaEditor({ workspace }: { workspace: WorkspaceQuestionarios })
                 <Check className="h-4 w-4" />
                 Contrato válido
               </div>
-              <p className="mt-1 text-xs">Edicoes sao persistidas em `PATCH /questionários/:id/perguntas/:perguntaId`.</p>
+              <p className="mt-1 text-xs">Edições são persistidas em `PATCH /questionários/:id/perguntas/:perguntaId`.</p>
             </div>
           </div>
         ) : (

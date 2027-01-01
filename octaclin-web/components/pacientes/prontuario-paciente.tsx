@@ -689,7 +689,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       await excluirArquivoMidia(anexoParaExcluir.id);
       setAnexoParaExcluir(null);
       setAnexos(await listarArquivosMidia(pacienteId));
-      setSucesso('Anexo excluido do prontuário.');
+      setSucesso('Anexo excluído do prontuário.');
     } catch (erroAtual) {
       setFalhaAcao(classificarFalhaInterface(erroAtual, 'Não foi possível excluir o anexo.'));
     } finally {
@@ -1029,7 +1029,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
     () => profissionais.find((profissional) => profissional.id === dados?.paciente.profissionalResponsavelId),
     [dados?.paciente.profissionalResponsavelId, profissionais]
   );
-  const nomeContextoProfissional = profissionalResponsavel?.nome ?? 'profissional responsavel';
+  const nomeContextoProfissional = profissionalResponsavel?.nome ?? 'profissional responsável';
   const podeGerenciarPaciente = permissoes.includes('pacientes.gerenciar');
   const podeLerAgenda = permissoes.includes('agenda.consultas.ler');
   const podeCriarConsulta = permissoes.includes('agenda.consultas.criar');
@@ -1179,7 +1179,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
             <div>
               <p className="font-semibold">Contexto SuperAdmin</p>
               <p className="mt-0.5 text-texto-suave">
-                Você esta acompanhando o prontuário sob responsabilidade de {nomeContextoProfissional}. As ações ficam registradas no seu usuário.
+                Você está acompanhando o prontuário sob responsabilidade de {nomeContextoProfissional}. As ações ficam registradas no seu usuário.
               </p>
             </div>
           </div>
@@ -1469,7 +1469,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
               {[
                 ['Consultas', dados.resumo.consultas],
-                ['Formularios pendentes', dados.resumo.formulariosPendentes],
+                ['Formulários pendentes', dados.resumo.formulariosPendentes],
                 ['Respostas', dados.resumo.respostas],
                 ['Registros de hábitos', dados.resumo.checkinsRapidos ?? 0],
                 ['Evolucoes', dados.resumo.evolucoes ?? 0],
@@ -1506,7 +1506,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
             habilitada={permissoes.includes('pacientes.ler') && podeLerQuestionarios}
           />
           <section className="grid gap-3">
-            <div className="rounded-md border border-linha bg-white p-4"><h2 className="text-base font-semibold text-tinta">Linha de cuidado</h2><p className="mt-1 text-sm text-texto-suave">Ultimos eventos que orientam a próxima conduta.</p></div>
+            <div className="rounded-md border border-linha bg-white p-4"><h2 className="text-base font-semibold text-tinta">Linha de cuidado</h2><p className="mt-1 text-sm text-texto-suave">Últimos eventos que orientam a próxima conduta.</p></div>
             <LinhaDoTempo eventos={eventos.slice(0, 4)} profissionais={profissionais} />
           </section>
         </>
@@ -1748,7 +1748,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-tinta">Biblioteca de materiais</h2>
-            <p className="mt-1 text-sm text-texto-suave">Salve links, PDFs por URL e orientações reutilizaveis para enviar ao paciente.</p>
+            <p className="mt-1 text-sm text-texto-suave">Salve links, PDFs por URL e orientações reutilizáveis para enviar ao paciente.</p>
           </div>
           <div className="flex items-center gap-2 text-sm text-texto-suave">
             <FileText size={16} className="text-primaria" />
@@ -2014,7 +2014,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
                     <option value="exame">Exames ({anexos.filter((anexo) => anexo.categoria === 'exame').length})</option>
                     <option value="documento">Documentos ({anexos.filter((anexo) => anexo.categoria === 'documento').length})</option>
                     <option value="foto">Fotos ({anexos.filter((anexo) => anexo.categoria === 'foto').length})</option>
-                    <option value="diario">Diarios ({anexos.filter((anexo) => anexo.categoria === 'diario').length})</option>
+                    <option value="diario">Diários ({anexos.filter((anexo) => anexo.categoria === 'diario').length})</option>
                   </select>
                 </label>
               </div>
@@ -2080,7 +2080,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
         <article className="grid gap-3">
           <div className="rounded-md border border-linha bg-white p-4">
             <h2 className="text-base font-semibold text-tinta">Linha do tempo clínica</h2>
-            <p className="mt-1 text-sm text-texto-suave">Consultas, formulários, registros de hábitos, respostas e mensagens em ordem cronologica.</p>
+            <p className="mt-1 text-sm text-texto-suave">Consultas, formulários, registros de hábitos, respostas e mensagens em ordem cronológica.</p>
           </div>
           <form onSubmit={aplicarFiltrosHistorico} className="grid gap-3 rounded-md border border-linha bg-white p-4 sm:grid-cols-2 xl:grid-cols-5">
             <label className="grid gap-1 text-xs font-semibold text-texto-suave">
@@ -2115,7 +2115,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
               <label className="grid gap-1 text-xs font-semibold text-texto-suave">
                 Responsável
                 <select className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta" value={responsavelHistorico} onChange={(evento) => setResponsavelHistorico(evento.target.value)}>
-                  <option value="">Todos os responsaveis</option>
+                  <option value="">Todos os responsáveis</option>
                   {profissionais.map((profissional) => <option key={profissional.id} value={profissional.id}>{profissional.nome}</option>)}
                 </select>
               </label>

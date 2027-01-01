@@ -18,7 +18,7 @@ import { AreaOperacoes, usePainelOperacoes } from './use-painel-operacoes';
 
 const areasOperacoes = [
   { id: 'onboarding', rotulo: 'Onboarding' },
-  { id: 'saude', rotulo: 'Saude' },
+  { id: 'saude', rotulo: 'Saúde' },
   { id: 'rollout', rotulo: 'Rollout' },
   { id: 'incidentes', rotulo: 'Incidentes' },
   { id: 'comunicacoes', rotulo: 'Comunicações' },

@@ -383,7 +383,7 @@ export function usePainelOperacoes() {
         aplicarPlanoAssinatura({
           planoId,
           status: 'ativa',
-          observacao: `Solicitacao ${solicitacao.acao} aplicada pelo painel operacional.`
+          observacao: `Solicitação ${solicitacao.acao} aplicada pelo painel operacional.`
         })
       );
       if (assinatura) {

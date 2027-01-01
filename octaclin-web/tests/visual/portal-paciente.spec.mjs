@@ -710,11 +710,11 @@ test.describe('portal do paciente', () => {
 
     await expect(page.getByRole('heading', { name: 'Sua evolução de peso' })).toBeVisible();
     // Rotulo direto do ultimo ponto.
-    const curva = page.getByRole('img', { name: /Evolucao de Peso em kg/ });
+    const curva = page.getByRole('img', { name: /Evolução de Peso em kg/ });
     await expect(curva).toBeVisible();
 
     // A alternativa textual e obrigatoria: o grafico nao pode ser o unico caminho.
-    await page.locator('figure').filter({ has: page.getByRole('img', { name: /Evolucao de Peso em kg/ }) })
+    await page.locator('figure').filter({ has: page.getByRole('img', { name: /Evolução de Peso em kg/ }) })
       .getByText('Ver valores em tabela').click();
     await expect(page.getByRole('cell', { name: '82,4' })).toBeVisible();
     await expect(page.getByRole('cell', { name: '78,6' })).toBeVisible();
@@ -763,19 +763,19 @@ test.describe('portal do paciente', () => {
     await page.goto('/portal');
 
     if (testInfo.project.name === 'mobile-chromium') {
-      const navegacao = page.getByRole('navigation', { name: 'Navegacao mobile do portal' });
+      const navegacao = page.getByRole('navigation', { name: 'Navegação mobile do portal' });
       await expect(navegacao.getByRole('link')).toHaveCount(5);
       await expect(navegacao.getByRole('link', { name: 'Mais', exact: true })).toBeVisible();
       await navegacao.getByRole('link', { name: 'Agenda', exact: true }).click();
     } else {
-      await page.getByRole('navigation', { name: 'Navegacao do portal' }).getByRole('link', { name: 'Agenda', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Navegação do portal' }).getByRole('link', { name: 'Agenda', exact: true }).click();
     }
 
     await expect(page).toHaveURL(/\/portal\/agenda$/);
     await expect(page.getByRole('heading', { name: 'Próximas consultas' })).toBeVisible();
 
     const navegacao = page.getByRole('navigation', {
-      name: testInfo.project.name === 'mobile-chromium' ? 'Navegacao mobile do portal' : 'Navegacao do portal'
+      name: testInfo.project.name === 'mobile-chromium' ? 'Navegação mobile do portal' : 'Navegação do portal'
     });
     await navegacao.getByRole('link', { name: 'Registro de hábitos', exact: true }).click();
     await expect(page).toHaveURL(/\/portal\/checkins$/);
@@ -809,7 +809,7 @@ test.describe('portal do paciente', () => {
 
     await expect(page.getByRole('heading', { name: 'Privacidade' })).toBeVisible();
     await page.getByRole('button', { name: 'Baixar meus dados' }).click();
-    await expect(page.getByText('Exportacao LGPD completa gerada para Ana Paula. Hash 0123456789ab.')).toBeVisible();
+    await expect(page.getByText('Exportação LGPD completa gerada para Ana Paula. Hash 0123456789ab.')).toBeVisible();
     await page.getByLabel('Tipo de solicitação LGPD').selectOption('retificacao');
     await page.getByLabel('Detalhes da solicitação').fill('Atualizar telefone cadastrado.');
     await page.getByRole('button', { name: 'Enviar solicitação LGPD' }).click();
@@ -852,14 +852,14 @@ test.describe('portal do paciente', () => {
       await route.fulfill({
         status: 503,
         contentType: 'application/json',
-        body: JSON.stringify({ mensagem: 'Servico temporariamente indisponível.' })
+        body: JSON.stringify({ mensagem: 'Serviço temporariamente indisponível.' })
       });
     });
 
     await page.goto('/portal');
 
     await expect(page.getByRole('heading', { name: 'Portal indisponível' })).toBeVisible();
-    await expect(page.getByText('Servico temporariamente indisponível.')).toBeVisible();
+    await expect(page.getByText('Serviço temporariamente indisponível.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Tentar novamente' })).toBeVisible();
     await assertSemOverflowHorizontal(page);
   });

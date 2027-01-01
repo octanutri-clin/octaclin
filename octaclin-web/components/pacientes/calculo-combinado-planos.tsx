@@ -195,7 +195,7 @@ export function CalculoCombinadoPlanos({ pacienteId, planos, selecoes, aoMudarSe
         catch { return null; }
       }));
       if (controller.signal.aborted || chaveAtualizada !== chaveAtualRef.current) return false;
-      if (respostas.some(resposta => !resposta)) throw new Error('atualizacao indisponivel');
+      if (respostas.some(resposta => !resposta)) throw new Error('atualização indisponível');
       const novas = antigas.flatMap((antiga, indice) => {
         const resposta = respostas[indice];
         const atualizada = resposta ? atualizarSelecaoCalculo(antiga, resposta) : null;

@@ -49,7 +49,7 @@ interface FormularioSincronizacao {
 const diarioInicial: FormularioDiario = {
   pacienteId: '',
   tipo: 'humor',
-  valor: 'Paciente relatou boa adesao no almoco.'
+  valor: 'Paciente relatou boa adesão no almoço.'
 };
 
 const uploadInicial: FormularioUpload = {
@@ -142,9 +142,9 @@ export function PainelMobile() {
         valor: montarValorDiario(diario)
       });
       setLogsDiario((atuais) => [log, ...atuais].slice(0, 6));
-      setSucesso('Diario rapido registrado.');
+      setSucesso('Diário rapido registrado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao registrar diario.');
+      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao registrar diário.');
     } finally {
       setSalvando(false);
     }
@@ -172,7 +172,7 @@ export function PainelMobile() {
       setArquivosMidia((atuais) => [confirmado, ...atuais].slice(0, 50));
       setArquivoUpload(null);
       evento.currentTarget.reset();
-      setSucesso('Midia enviada e confirmada.');
+      setSucesso('Mídia enviada e confirmada.');
     } catch (erroAtual) {
       setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao solicitar upload.');
     } finally {
@@ -242,7 +242,7 @@ export function PainelMobile() {
           <div>
             <h2 className="text-base font-semibold">Operações mobile</h2>
             <p className="mt-1 text-sm text-texto-suave">
-              {opcoesPacientes.length} pacientes, {logsDiario.length} diarios, {arquivosMidia.length} midias, {acompanhantes.length} acompanhantes
+              {opcoesPacientes.length} pacientes, {logsDiario.length} diários, {arquivosMidia.length} midias, {acompanhantes.length} acompanhantes
             </p>
           </div>
           <Botao onClick={carregar} disabled={carregando}>
@@ -265,7 +265,7 @@ export function PainelMobile() {
         <Cartao>
         <form onSubmit={salvarDiario}>
           <CartaoCabecalho>
-            <CartaoTitulo icone={<Smartphone size={18} className="text-primaria" />}>Diario rapido</CartaoTitulo>
+            <CartaoTitulo icone={<Smartphone size={18} className="text-primaria" />}>Diário rapido</CartaoTitulo>
           </CartaoCabecalho>
           <CartaoConteudo>
           <div className="grid gap-3">
@@ -323,7 +323,7 @@ export function PainelMobile() {
         <Cartao>
         <form onSubmit={solicitarUpload}>
           <CartaoCabecalho>
-            <CartaoTitulo icone={<UploadCloud size={18} className="text-primaria" />}>Upload de midia</CartaoTitulo>
+            <CartaoTitulo icone={<UploadCloud size={18} className="text-primaria" />}>Upload de mídia</CartaoTitulo>
           </CartaoCabecalho>
           <CartaoConteudo>
           <div className="grid gap-3 md:grid-cols-2">
@@ -356,7 +356,7 @@ export function PainelMobile() {
               />
             </div>
             <div className="space-y-1.5">
-              <Rotulo htmlFor="mobile-upload-duracao">Duracao</Rotulo>
+              <Rotulo htmlFor="mobile-upload-duracao">Duração</Rotulo>
               <Campo
                 id="mobile-upload-duracao"
                 type="number"
@@ -444,7 +444,7 @@ export function PainelMobile() {
         <Cartao>
         <form onSubmit={sincronizar}>
           <CartaoCabecalho>
-            <CartaoTitulo icone={<RefreshCcw size={18} className="text-primaria" />}>Sincronizacao em lote</CartaoTitulo>
+            <CartaoTitulo icone={<RefreshCcw size={18} className="text-primaria" />}>Sincronização em lote</CartaoTitulo>
           </CartaoCabecalho>
           <CartaoConteudo>
           <div className="grid gap-3">
@@ -484,9 +484,9 @@ export function PainelMobile() {
                   setSincronizacao((atual) => ({ ...atual, tipo: evento.target.value as FormularioSincronizacao['tipo'] }))
                 }
               >
-                <option value="diario_rapido">Diario rapido</option>
-                <option value="midia_captura">Midia captura</option>
-                <option value="midia_audio">Midia audio</option>
+                <option value="diario_rapido">Diário rapido</option>
+                <option value="midia_captura">Mídia captura</option>
+                <option value="midia_audio">Mídia áudio</option>
                 <option value="acompanhante">Acompanhante</option>
               </Selecao>
             </div>
@@ -505,7 +505,7 @@ export function PainelMobile() {
       <section className="grid gap-4 xl:grid-cols-2">
         <Cartao>
           <CartaoCabecalho>
-            <CartaoTitulo>Diarios recentes</CartaoTitulo>
+            <CartaoTitulo>Diários recentes</CartaoTitulo>
           </CartaoCabecalho>
           <div className="max-h-[320px] divide-y divide-linha overflow-auto">
             {logsDiario.length ? (
@@ -516,7 +516,7 @@ export function PainelMobile() {
                 </div>
               ))
             ) : (
-              <EstadoVazio titulo="Nenhum diario persistido." />
+              <EstadoVazio titulo="Nenhum diário persistido." />
             )}
           </div>
         </Cartao>
@@ -529,7 +529,7 @@ export function PainelMobile() {
             <div className="rounded-md border border-linha bg-fundo p-3">
               <p className="text-xs font-semibold uppercase text-texto-suave">Midias</p>
               <p className="mt-1 break-all text-xs text-tinta">
-                {arquivosMidia.map((arquivo) => `${arquivo.tipo}:${arquivo.id}`).join(', ') || 'Nenhuma midia persistida.'}
+                {arquivosMidia.map((arquivo) => `${arquivo.tipo}:${arquivo.id}`).join(', ') || 'Nenhuma mídia persistida.'}
               </p>
             </div>
             <div className="rounded-md border border-linha bg-fundo p-3">
@@ -539,7 +539,7 @@ export function PainelMobile() {
               </p>
             </div>
             <div className="rounded-md border border-linha bg-fundo p-3">
-              <p className="text-xs font-semibold uppercase text-texto-suave">Sincronizacao</p>
+              <p className="text-xs font-semibold uppercase text-texto-suave">Sincronização</p>
               <p className="mt-1 break-all text-xs text-tinta">
                 {resultadoSincronizacao ? resumirJson(resultadoSincronizacao.resultados) : 'Nenhum lote sincronizado.'}
               </p>

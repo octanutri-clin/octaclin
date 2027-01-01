@@ -34,7 +34,7 @@ const formularioInicial: FormularioSolicitacao = {
 
 function formatarDataHora(valor: string, timezone: string) {
   const data = new Date(valor);
-  if (Number.isNaN(data.getTime())) return 'Data invalida';
+  if (Number.isNaN(data.getTime())) return 'Data inválida';
 
   return new Intl.DateTimeFormat('pt-BR', {
     timeZone: timezone,
@@ -152,7 +152,7 @@ export function FormularioAgendamentoPublico({ token }: Props) {
                 {agenda.profissional.nomeExibicao}.
               </p>
               <p className="text-sm text-texto-suave">
-                A equipe confirmara a disponibilidade pelo contato informado. Este pedido ainda não confirma a consulta.
+                A equipe confirmará a disponibilidade pelo contato informado. Este pedido ainda não confirma a consulta.
               </p>
             </CartaoConteudo>
           </Cartao>

@@ -68,7 +68,7 @@ export function SeletorRecorrencia({ onAlterar }: Props) {
       >
         <option value="diaria">Todos os dias</option>
         <option value="semanal">Toda semana</option>
-        <option value="data_especifica">Data especifica</option>
+        <option value="data_especifica">Data específica</option>
       </Selecao>
 
       {frequencia === 'semanal' ? (

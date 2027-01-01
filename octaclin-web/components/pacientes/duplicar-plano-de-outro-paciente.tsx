@@ -31,7 +31,7 @@ function versaoParaCopiar(plano: { current?: VersaoPlanoAlimentarApi; draft?: Ve
 function descreverPlano(plano: PlanoAlimentarResumoApi) {
   if (plano.current) return `${plano.titulo} - publicado (v${plano.current.numero})`;
   if (plano.draft) return `${plano.titulo} - rascunho (v${plano.draft.numero})`;
-  return `${plano.titulo} - sem versao com refeições`;
+  return `${plano.titulo} - sem versão com refeições`;
 }
 
 export function DuplicarPlanoDeOutroPaciente({

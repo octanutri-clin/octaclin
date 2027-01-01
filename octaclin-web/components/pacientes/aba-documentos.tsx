@@ -38,7 +38,7 @@ interface AbaDocumentosProps {
 
 const ROTULO_TIPO: Record<TipoDocumentoClinicoApi, string> = {
   declaracao_comparecimento: 'Declaração de comparecimento',
-  relatorio_alta: 'Relatorio de alta',
+  relatorio_alta: 'Relatório de alta',
   recibo_consulta: 'Recibo',
   encaminhamento: 'Encaminhamento'
 };
@@ -47,18 +47,18 @@ const ROTULO_TIPO: Record<TipoDocumentoClinicoApi, string> = {
 const TIPOS_COM_CONSULTA: TipoDocumentoClinicoApi[] = ['declaracao_comparecimento', 'recibo_consulta'];
 
 const MOTIVO_ENVIO: Record<string, string> = {
-  contato_ausente: 'Paciente sem e-mail cadastrado ou que optou por nao receber e-mail.',
-  canal_ausente: 'Nenhum canal de e-mail ativo configurado para a clinica.',
-  template_ausente: 'Nenhum template de e-mail cadastrado para a clinica.'
+  contato_ausente: 'Paciente sem e-mail cadastrado ou que optou por não receber e-mail.',
+  canal_ausente: 'Nenhum canal de e-mail ativo configurado para a clínica.',
+  template_ausente: 'Nenhum template de e-mail cadastrado para a clínica.'
 };
 
 const ROTULO_VARIAVEL: Record<string, string> = {
-  clinicaDocumento: 'CNPJ/CPF da clinica',
-  clinicaEndereco: 'endereco da clinica',
-  cidadeEmissao: 'cidade de emissao',
+  clinicaDocumento: 'CNPJ/CPF da clínica',
+  clinicaEndereco: 'endereço da clínica',
+  cidadeEmissao: 'cidade de emissão',
   profissionalRegistro: 'registro do profissional',
   profissionalEspecialidade: 'especialidade do profissional',
-  conteudo: 'texto do relatorio'
+  conteudo: 'texto do relatório'
 };
 
 function formatarInstante(valor: string) {
@@ -399,7 +399,7 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
               )}
 
               <label className="grid gap-1">
-                <Rotulo>Cidade de emissao</Rotulo>
+                <Rotulo>Cidade de emissão</Rotulo>
                 <Campo
                   value={cidadeEmissao}
                   disabled={salvando}
@@ -426,11 +426,11 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
                 <p id="ajuda-consulta-documento" className="text-xs text-texto-suave sm:col-span-2">
                   {tipo === 'recibo_consulta'
                     ? opcoesConsulta.length === 0
-                      ? 'Nenhuma consulta com pagamento registrado nos ultimos 30 dias. Registre o pagamento na agenda antes de emitir o recibo.'
-                      : 'A lista traz apenas consultas com pagamento registrado. Consulta paga por pacote não gera recibo proprio.'
+                      ? 'Nenhuma consulta com pagamento registrado nos últimos 30 dias. Registre o pagamento na agenda antes de emitir o recibo.'
+                      : 'A lista traz apenas consultas com pagamento registrado. Consulta paga por pacote não gera recibo próprio.'
                     : semConsultaConcluida
                       ? 'Nenhuma consulta concluída até agora. A declaração só sai de consulta já concluída.'
-                      : 'A lista traz apenas consultas concluidas.'}
+                      : 'A lista traz apenas consultas concluídas.'}
                 </p>
               ) : null}
             </form>

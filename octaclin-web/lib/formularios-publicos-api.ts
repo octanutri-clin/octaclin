@@ -110,7 +110,7 @@ export async function enviarOuEnfileirarFormularioPublico(
   } catch (erro) {
     if (!ehFalhaDeRede(erro)) throw erro;
     if (!permitirFilaOffline) {
-      throw new ErroFormularioPublico('Reconecte-se antes de enviar um formulario com anexos.', 400);
+      throw new ErroFormularioPublico('Reconecte-se antes de enviar um formulário com anexos.', 400);
     }
     const id = criarIdOperacaoPwa('formulario');
     await enfileirarOperacaoPwa({

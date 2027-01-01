@@ -61,7 +61,7 @@ const ROTULO_DOBRA: Record<string, string> = {
 };
 
 const ROTULO_PROTOCOLO: Record<ProtocoloComposicao, string> = {
-  nenhum: 'Sem composicao corporal',
+  nenhum: 'Sem composição corporal',
   pollock_3: 'Pollock 3 dobras',
   pollock_7: 'Pollock 7 dobras',
   faulkner: 'Faulkner',
@@ -92,23 +92,23 @@ const ROTULO_AVISO: Record<string, string> = {
   peso_fora_da_faixa: 'Peso fora da faixa aceita.',
   altura_fora_da_faixa: 'Altura fora da faixa aceita.',
   imc_fora_da_faixa_plausivel: 'Peso e altura juntos dao um IMC impossivel. Confira os dois.',
-  imc_sem_classificacao_idade_ausente: 'IMC calculado, mas sem classificacao: falta a data de nascimento no cadastro.',
+  imc_sem_classificacao_idade_ausente: 'IMC calculado, mas sem classificação: falta a data de nascimento no cadastro.',
   imc_sem_classificacao_menor_de_20_exige_escore_z:
-    'Menor de 20 anos: o IMC nao e classificado por corte de adulto, exige escore-z da OMS.',
+    'Menor de 20 anos: o IMC não é classificado por corte de adulto, exige escore-z da OMS.',
   imc_sem_classificacao_gestante_exige_semana_gestacional:
     'Gestante: o IMC foi calculado, mas a classificação requer avaliação por semana gestacional.',
-  rcq_sem_classificacao_sexo_ausente: 'RCQ calculado, mas sem classificacao: informe o sexo.',
+  rcq_sem_classificacao_sexo_ausente: 'RCQ calculado, mas sem classificação: informe o sexo.',
   protocolo_exige_sexo: 'O protocolo escolhido precisa do sexo para calcular.',
   protocolo_exige_idade: 'O protocolo de Pollock precisa da idade (data de nascimento no cadastro).',
   soma_dobras_fora_da_faixa_de_validacao:
-    'Soma de dobras acima da faixa de validacao do protocolo. Acima dela a equacao inverte, entao o percentual nao foi calculado.',
-  idade_fora_da_faixa_de_validacao_da_equacao: 'Idade fora da amostra em que a equacao foi validada: trate como estimativa.',
+    'Soma de dobras acima da faixa de validação do protocolo. Acima dela a equação inverte, então o percentual não foi calculado.',
+  idade_fora_da_faixa_de_validacao_da_equacao: 'Idade fora da amostra em que a equação foi validada: trate como estimativa.',
   equacao_de_adulto_aplicada_a_menor_de_idade:
-    'Equacao de adulto aplicada a menor de idade. Nao e valida antes da maturidade.',
+    'Equação de adulto aplicada a menor de idade. Não é válida antes da maturidade.',
   percentual_gordura_implausivel: 'O percentual de gordura resultante e impossivel. Confira as dobras.',
   percentual_gordura_abaixo_da_gordura_essencial: 'Percentual abaixo da gordura essencial: confira a medida.',
-  massa_sem_peso_valido: 'Massa gorda e magra exigem peso valido.',
-  registro_ilegivel: 'Nao foi possivel ler este registro (falha tecnica). Avise o suporte.'
+  massa_sem_peso_valido: 'Massa gorda e magra exigem peso válido.',
+  registro_ilegivel: 'Não foi possível ler este registro (falha técnica). Avise o suporte.'
 };
 
 function traduzirAviso(aviso: string) {
@@ -402,9 +402,9 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
           <div className="flex items-center gap-3">
             <BarraCarregamento visivel={carregando} rotulo="Carregando avaliações" />
             <label className="flex items-center gap-2">
-              <Rotulo className="whitespace-nowrap">Metrica</Rotulo>
+              <Rotulo className="whitespace-nowrap">Métrica</Rotulo>
               <Selecao
-                aria-label="Metrica do gráfico"
+                aria-label="Métrica do gráfico"
                 value={metricaId}
                 onChange={(evento) => setMetricaId(evento.target.value)}
               >
@@ -423,7 +423,7 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
             rotulo={metrica.rotulo}
             unidade={metrica.unidade}
             casas={metrica.casas}
-            descricao="Uma metrica por vez: peso e percentual tem escalas diferentes e não dividem eixo."
+            descricao="Uma métrica por vez: peso e percentual têm escalas diferentes e não dividem eixo."
           />
         </CartaoConteudo>
       </Cartao>
@@ -431,7 +431,7 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
       {serie?.deltaUltimas.length ? (
         <Cartao>
           <CartaoCabecalho>
-            <CartaoTitulo>Variacao desde a avaliação anterior</CartaoTitulo>
+            <CartaoTitulo>Variação desde a avaliação anterior</CartaoTitulo>
           </CartaoCabecalho>
           <CartaoConteudo>
             <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -745,7 +745,7 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
                       <p className="text-sm font-semibold text-tinta">{formatarData(avaliacao.avaliadaEm)}</p>
                       <p className="text-xs text-texto-suave">
                         {ROTULO_PROTOCOLO[avaliacao.protocolo]}
-                        {avaliacao.idadeAnos !== undefined ? ` - ${avaliacao.idadeAnos} anos na avaliacao` : ''}
+                        {avaliacao.idadeAnos !== undefined ? ` - ${avaliacao.idadeAnos} anos na avaliação` : ''}
                       </p>
                     </div>
                     {podeGerenciar ? (
@@ -825,7 +825,7 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
 
                   {avaliacao.formulaAplicada ? (
                     <details className="mt-2 text-xs text-texto-suave">
-                      <summary className="cursor-pointer">Equacao usada nesta avaliação</summary>
+                      <summary className="cursor-pointer">Equação usada nesta avaliação</summary>
                       <p className="mt-1">{avaliacao.formulaAplicada}</p>
                     </details>
                   ) : null}
@@ -835,7 +835,7 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
           ) : (
             <p className="text-sm text-texto-suave">
               Nenhuma avaliação registrada. A primeira já mostra IMC e classificação; a segunda passa a mostrar
-              variacao e curva.
+              variação e curva.
             </p>
           )}
         </CartaoConteudo>

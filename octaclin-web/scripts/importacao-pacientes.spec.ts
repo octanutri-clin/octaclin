@@ -80,7 +80,7 @@ test('anexa pelo nome declarado e avisa quando o arquivo nao foi selecionado', a
       'https://storage.octaclin.test/arquivo-1',
       '/api/mobile/midias/uploads/arquivo-1/confirmacao'
     ]);
-    assert.match(resultado.linhas[1].avisos.join(' '), /nao foi selecionado/i);
+    assert.match(resultado.linhas[1].avisos.join(' '), /não foi selecionado/i);
   } finally {
     global.fetch = original;
   }

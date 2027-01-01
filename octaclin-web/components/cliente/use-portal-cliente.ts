@@ -360,7 +360,7 @@ export function usePortalCliente() {
       await solicitarAjusteAssinaturaCliente({
         acao,
         ...(planoDesejado ? { planoDesejado } : {}),
-        observacao: 'Solicitacao feita pelo portal do cliente.'
+        observacao: 'Solicitação feita pelo portal do cliente.'
       });
       setSucessoAssinatura(acao === 'upgrade' ? 'Solicitação de upgrade enviada.' : 'Solicitação de revisão enviada.');
     } catch (erroAtual) {
@@ -505,18 +505,18 @@ export function usePortalCliente() {
       {
         rotulo: 'Unidade ativa',
         valor: resumo?.conta.nome ?? 'Carregando conta',
-        detalhe: resumo ? 'Dados principais da clinica' : 'Atualizando dados da conta'
+        detalhe: resumo ? 'Dados principais da clínica' : 'Atualizando dados da conta'
       },
       {
         rotulo: 'Plano atual',
         valor: resumo?.assinatura.plano ?? 'Carregando plano',
-        detalhe: resumo ? `Status ${resumo.assinatura.status}` : 'Validando assinatura'
+        detalhe: resumo ? `Situação ${resumo.assinatura.status}` : 'Validando assinatura'
       },
       {
         rotulo: 'Usuários ativos',
         valor: resumo
           ? formatarQuantidade(resumo.usuarios.totalAtivos, 'usuário ativo', 'usuários ativos')
-          : 'Carregando usuarios',
+          : 'Carregando usuários',
         detalhe: resumo
           ? `${formatarQuantidade(resumo.usuarios.clientes, 'cliente', 'clientes')} na conta`
           : 'Separando perfis'

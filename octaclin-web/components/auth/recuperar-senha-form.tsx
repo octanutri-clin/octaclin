@@ -17,9 +17,9 @@ interface RecuperarSenhaFormProps {
 
 const conteudoFalha: Record<TipoFalhaToken, { titulo: string; mensagem: string; detalhe: string }> = {
   sem_token: {
-    titulo: 'Link de redefinicao indisponível',
+    titulo: 'Link de redefinição indisponível',
     mensagem: 'Abra o link completo enviado por email ou solicite um novo.',
-    detalhe: 'O link precisa conter o código seguro de redefinicao.'
+    detalhe: 'O link precisa conter o código seguro de redefinição.'
   },
   expirado: {
     titulo: 'Link indisponível',
@@ -29,7 +29,7 @@ const conteudoFalha: Record<TipoFalhaToken, { titulo: string; mensagem: string; 
   nao_encontrado: {
     titulo: 'Link não encontrado',
     mensagem: 'Confira se o link foi copiado inteiro ou solicite um novo.',
-    detalhe: 'Não encontramos uma solicitação de redefinicao ativa com esse código.'
+    detalhe: 'Não encontramos uma solicitação de redefinição ativa com esse código.'
   },
   indisponivel: {
     titulo: 'Não foi possível validar o link',
@@ -81,7 +81,7 @@ export function RecuperarSenhaForm({ tokenInicial }: RecuperarSenhaFormProps) {
         setDadosToken(resposta);
       })
       .catch((erroAtual) => {
-        const falha = classificarFalhaToken(erroAtual, 'Token invalido ou expirado.');
+        const falha = classificarFalhaToken(erroAtual, 'Token inválido ou expirado.');
         setFalhaToken(falha.tipo);
         setErro(null);
       })

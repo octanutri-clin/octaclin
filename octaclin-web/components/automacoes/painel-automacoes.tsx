@@ -80,7 +80,7 @@ const avaliacaoInicial: FormularioAvaliacao = {
   status: 'risco',
   checkinsPerdidos: '3',
   frustracaoScore: '72',
-  observacao: 'Avaliacao manual pelo console OctaClin.'
+  observacao: 'Avaliação manual pelo console OctaClin.'
 };
 
 function nomeProfissional(profissionais: ProfissionalResumo[], id: string) {
@@ -93,24 +93,24 @@ function resumirJson(valor: unknown) {
 
 function descreverGatilho(gatilho: Record<string, unknown>) {
   if (String(gatilho.tipo) === GATILHO_INATIVIDADE) {
-    return `um paciente ficar ${gatilho.diasSemConsulta ?? 60} dias sem consulta concluida`;
+    return `um paciente ficar ${gatilho.diasSemConsulta ?? 60} dias sem consulta concluída`;
   }
   if (String(gatilho.tipo) === GATILHO_CHECKIN_ATRASADO) {
-    return `um check-in ficar ${gatilho.diasSemCheckin ?? 7} dias atrasado (automatico; no maximo um lembrete a cada ${gatilho.intervaloMinimoDias ?? 7} dias por paciente, ate ${gatilho.limitePorExecucao ?? 100} pacientes por rodada diaria)`;
+    return `um check-in ficar ${gatilho.diasSemCheckin ?? 7} dias atrasado (automático; no máximo um lembrete a cada ${gatilho.intervaloMinimoDias ?? 7} dias por paciente, até ${gatilho.limitePorExecucao ?? 100} pacientes por rodada diária)`;
   }
   if (String(gatilho.tipo) === GATILHO_CHECKIN_ADESAO_BAIXA) {
-    return `um paciente responder um check-in com adesao declarada abaixo de ${gatilho.limiarAdesao ?? 50}% (automatico, por check-in)`;
+    return `um paciente responder um check-in com adesão declarada abaixo de ${gatilho.limiarAdesao ?? 50}% (automático, por check-in)`;
   }
   const rotulos: Record<string, string> = {
-    'questionario.respondido': 'um formulario for respondido (automatico, sem precisar solicitar avaliacao)',
-    'paciente.risco_alto': 'a prioridade calculada do paciente entrar em alta (automatico; nao dispara de novo enquanto permanecer em alta, nem por ajuste manual do profissional)'
+    'questionario.respondido': 'um formulário for respondido (automático, sem precisar solicitar avaliação)',
+    'paciente.risco_alto': 'a prioridade calculada do paciente entrar em alta (automático; não dispara de novo enquanto permanecer em alta, nem por ajuste manual do profissional)'
   };
   return rotulos[String(gatilho.tipo)] ?? resumirJson(gatilho);
 }
 
 const MOTIVOS_EXCLUSAO_CHECKIN_ATRASADO: Record<string, string> = {
   dentro_do_prazo: 'ainda dentro do prazo de check-in',
-  disparo_recente: 'ja recebeu lembrete dentro do intervalo minimo',
+  disparo_recente: 'já recebeu lembrete dentro do intervalo mínimo',
   limite_por_execucao: 'ficou fora do limite desta rodada'
 };
 
@@ -141,7 +141,7 @@ function ResumoCheckinAtrasado({
             ))}
           </ul>
         ) : (
-          <p className="mt-1 text-texto-suave">Ninguem nesta rodada.</p>
+          <p className="mt-1 text-texto-suave">Ninguém nesta rodada.</p>
         )}
       </div>
       {excluidos.length ? (
@@ -162,12 +162,12 @@ function ResumoCheckinAtrasado({
 }
 
 const MOTIVOS_EXCLUSAO_RECALL: Record<string, string> = {
-  opt_out: 'pediu para nao receber mensagens',
+  opt_out: 'pediu para não receber mensagens',
   sem_contato: 'sem contato cadastrado',
-  contato_ilegivel: 'contato nao pode ser lido (falha tecnica, avise o suporte)',
-  status_adesao_fora_do_filtro: 'fora do status de adesao filtrado',
+  contato_ilegivel: 'contato não pode ser lido (falha técnica, avise o suporte)',
+  status_adesao_fora_do_filtro: 'fora do status de adesão filtrado',
   consulta_recente: 'teve consulta recente',
-  recall_recente: 'ja recebeu recall dentro do intervalo minimo',
+  recall_recente: 'já recebeu recall dentro do intervalo mínimo',
   contato_recente: 'recebeu contato de retorno ou recall nos últimos 30 dias',
   consulta_futura: 'já possui consulta futura',
   limite_por_execucao: 'ficou fora do limite desta rodada'
@@ -212,7 +212,7 @@ function ResumoRecall({
             ))}
           </ul>
         ) : (
-          <p className="mt-1 text-texto-suave">Ninguem nesta rodada.</p>
+          <p className="mt-1 text-texto-suave">Ninguém nesta rodada.</p>
         )}
       </div>
       {excluidos.length ? (
@@ -674,7 +674,7 @@ export function PainelAutomacoes() {
           <div>
             <h2 className="text-base font-semibold">Modelos e regras</h2>
             <p className="mt-1 text-sm text-texto-suave">
-              {regras.length} regras, {execucoes.length} simulacoes e execucoes no histórico
+              {regras.length} regras, {execucoes.length} simulações e execuções no histórico
             </p>
           </div>
           <Botao onClick={carregar} disabled={carregando}>
@@ -756,7 +756,7 @@ export function PainelAutomacoes() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Rotulo htmlFor="regra-intervalo-minimo">Intervalo minimo entre recalls (dias)</Rotulo>
+                  <Rotulo htmlFor="regra-intervalo-minimo">Intervalo mínimo entre recalls (dias)</Rotulo>
                   <Campo
                     id="regra-intervalo-minimo"
                     type="number"
@@ -800,7 +800,7 @@ export function PainelAutomacoes() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Rotulo htmlFor="regra-checkin-intervalo-minimo">Intervalo minimo entre lembretes (dias)</Rotulo>
+                  <Rotulo htmlFor="regra-checkin-intervalo-minimo">Intervalo mínimo entre lembretes (dias)</Rotulo>
                   <Campo
                     id="regra-checkin-intervalo-minimo"
                     type="number"

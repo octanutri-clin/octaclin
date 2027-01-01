@@ -40,7 +40,7 @@ assert.match(checkinRapido, /travarFichaDoUsuario\(gerenciador, tenantId, usuari
 assert.match(portalBackend, /private async travarFichaDoUsuario\([\s\S]*?lock: \{ mode: modo \}/, 'a trava da ficha deve usar o modo pedido');
 assert.match(portalBackend, /SincronizacaoMobileOrm/, 'check-in deve registrar idempotencia persistente');
 assert.match(portalBackend, /pacienteIdEsperado !== paciente\.id/, 'fila autenticada deve permanecer vinculada ao paciente original');
-assert.match(formularioApi, /Reconecte-se antes de enviar um formulario com anexos/, 'anexo nao pode entrar na fila offline');
+assert.match(formularioApi, /Reconecte-se antes de enviar um formulário com anexos/, 'anexo nao pode entrar na fila offline');
 assert.match(formulariosBackend, /envio\?\.status === 'respondido'/, 'reenvio de formulario deve devolver resposta existente');
 
 console.log('PWA: manifest, cache publico, fila cifrada, logout e idempotencia aprovados.');

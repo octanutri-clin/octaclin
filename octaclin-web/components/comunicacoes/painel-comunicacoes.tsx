@@ -95,7 +95,7 @@ const templateInicial: FormularioTemplate = {
   idioma: 'pt_BR',
   parametros: '',
   assunto: 'Seu check-in OctaClin',
-  corpo: 'Ola {{nome}}, seu check-in esta disponivel.',
+  corpo: 'Olá {{nome}}, seu check-in esta disponível.',
   aprovado: true
 };
 
@@ -252,7 +252,7 @@ function formatarStatusMeta(status?: string) {
 }
 
 function rotuloStatusMensagem(status: MensagemNotificacaoApi['status']) {
-  if (status === 'falhou') return 'Nao entregue';
+  if (status === 'falhou') return 'Não entregue';
   if (status === 'enviado') return 'Enviada';
   if (status === 'processando') return 'Enviando';
   if (status === 'recebido') return 'Recebida';
@@ -311,14 +311,14 @@ function corStatusMeta(status?: string) {
 
 function obterContatoMensagem(mensagem: MensagemNotificacaoApi, ultimoStatusMeta?: UltimoStatusMeta) {
   if (obterDirecaoMensagem(mensagem) === 'nota') {
-    return obterTextoPayload(mensagem.payload, 'contato') ?? 'Contato nao informado';
+    return obterTextoPayload(mensagem.payload, 'contato') ?? 'Contato não informado';
   }
 
   if (obterDirecaoMensagem(mensagem) === 'recebida') {
-    return obterTextoPayload(mensagem.payload, 'remetente') ?? 'Remetente nao informado';
+    return obterTextoPayload(mensagem.payload, 'remetente') ?? 'Remetente não informado';
   }
 
-  return obterTextoPayload(mensagem.payload, 'destino') ?? ultimoStatusMeta?.recipientId ?? 'Destino nao informado';
+  return obterTextoPayload(mensagem.payload, 'destino') ?? ultimoStatusMeta?.recipientId ?? 'Destino não informado';
 }
 
 function resumirMensagem(mensagem: MensagemNotificacaoApi, templates: TemplateMensagemApi[]) {
@@ -374,7 +374,7 @@ function montarConversas(
     const conversa = grupos.get(chave);
     const recebida = obterDirecaoMensagem(mensagem) === 'recebida';
     const nota = obterDirecaoMensagem(mensagem) === 'nota';
-    const titulo = nomePaciente(pacientes, mensagem.pacienteId) ?? (recebida ? 'Contato sem vinculo' : 'Paciente sem vinculo');
+    const titulo = nomePaciente(pacientes, mensagem.pacienteId) ?? (recebida ? 'Contato sem vínculo' : 'Paciente sem vínculo');
     const statusAtendimento = nota ? obterTextoPayload(mensagem.payload, 'statusAtendimento') : undefined;
     const profissionalResponsavelId = pacientes.find((paciente) => paciente.id === mensagem.pacienteId)?.profissionalResponsavelId;
 

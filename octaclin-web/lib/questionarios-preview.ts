@@ -44,8 +44,8 @@ function tipoEntrada(tipo: TipoPergunta, configuracao: Record<string, unknown>):
 
 function ajudaPorTipo(pergunta: PerguntaEditor, entrada: TipoEntradaPreview) {
   const configuracao = pergunta.configuracao;
-  if (entrada === 'checkbox') return 'Selecione uma ou mais opcoes.';
-  if (entrada === 'radio') return 'Selecione uma opcao.';
+  if (entrada === 'checkbox') return 'Selecione uma ou mais opções.';
+  if (entrada === 'radio') return 'Selecione uma opção.';
   if (entrada === 'range') {
     return `Deslize entre ${numero(configuracao, 'minimo', 0)} e ${numero(configuracao, 'maximo', 10)}.`;
   }
@@ -103,7 +103,7 @@ export function criarCampoPreview(pergunta: PerguntaEditor): CampoPreview {
   const entrada = tipoEntrada(pergunta.tipo, pergunta.configuracao);
   return {
     id: pergunta.id,
-    secao: texto(pergunta.configuracao, 'secao', 'Sem secao'),
+    secao: texto(pergunta.configuracao, 'secao', 'Sem seção'),
     enunciado: pergunta.enunciado,
     obrigatoria: pergunta.obrigatoria,
     tipoEntrada: entrada,

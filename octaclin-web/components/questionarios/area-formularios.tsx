@@ -237,7 +237,7 @@ export function AreaFormularios({ workspace }: { workspace: WorkspaceQuestionari
       <ModalConfirmacao
         aberto={confirmandoArquivarQuestionario}
         titulo="Arquivar questionário"
-        mensagem={questionarioAtual ? `Arquivar o questionario ${questionarioAtual.titulo}?` : ''}
+        mensagem={questionarioAtual ? `Arquivar o questionário ${questionarioAtual.titulo}?` : ''}
         rotuloConfirmar="Arquivar"
         confirmando={salvando}
         aoConfirmar={() => void arquivarQuestionario()}

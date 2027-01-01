@@ -1,7 +1,7 @@
 import { SessoesAtivas } from '@/components/conta/sessoes-ativas';
 import { MfaConta } from '@/components/conta/mfa-conta';
 
-export const metadata = { title: 'Sessoes da conta | OctaClin' };
+export const metadata = { title: 'Sessões da conta | OctaClin' };
 
 export default function PaginaSessoesConta() {
   return (

@@ -222,7 +222,7 @@ function rotuloConsentimento(tipo: string) {
     primeiro_acesso_paciente: 'Primeiro acesso',
     portal_paciente_lgpd: 'Portal do paciente',
     termos_uso: 'Termos de uso',
-    politica_privacidade: 'Politica de privacidade',
+    politica_privacidade: 'Política de privacidade',
     consentimento_lgpd: 'Consentimento LGPD'
   };
   return mapa[tipo] ?? tipo;
@@ -230,8 +230,8 @@ function rotuloConsentimento(tipo: string) {
 
 function rotuloTipoSolicitacaoLgpd(tipo: string) {
   const mapa: Record<string, string> = {
-    retificacao: 'Retificacao de dados',
-    exclusao: 'Exclusao de dados'
+    retificacao: 'Retificação de dados',
+    exclusao: 'Exclusão de dados'
   };
   return mapa[tipo] ?? tipo;
 }
@@ -294,14 +294,14 @@ function montarLinhaTempoPortal(portal: PortalPacienteApi): ItemLinhaTempoPortal
     })),
     ...portal.formulariosPendentes.map((formulario) => ({
       id: `formulario-pendente-${formulario.envioId}`,
-      tipo: 'Formulario pendente',
+      tipo: 'Formulário pendente',
       titulo: formulario.titulo,
-      descricao: `${rotuloStatus(formulario.status)} - responder ate ${formatarDataHora(formulario.expiraEm)}`,
+      descricao: `${rotuloStatus(formulario.status)} - responder até ${formatarDataHora(formulario.expiraEm)}`,
       data: formulario.expiraEm
     })),
     ...portal.formulariosRespondidos.map((formulario) => ({
       id: `formulario-respondido-${formulario.respostaId}`,
-      tipo: 'Formulario respondido',
+      tipo: 'Formulário respondido',
       titulo: formulario.titulo,
       descricao: rotuloStatus(formulario.status),
       data: formulario.finalizadoEm ?? formulario.respondidoEm
@@ -331,14 +331,14 @@ function montarLinhaTempoPortal(portal: PortalPacienteApi): ItemLinhaTempoPortal
       id: `diario-${diario.id}`,
       tipo: 'Registro de hábitos',
       titulo: `Humor ${rotuloHumor(diario.humor)}`,
-      descricao: `Adesao ${diario.adesaoPlano}%${diario.sintomas ? ` - ${diario.sintomas}` : ''}`,
+      descricao: `Adesão ${diario.adesaoPlano}%${diario.sintomas ? ` - ${diario.sintomas}` : ''}`,
       data: diario.registradoEm
     })),
     ...portal.lgpd.consentimentos.map((consentimento) => ({
       id: `lgpd-${consentimento.id}`,
       tipo: 'Privacidade',
       titulo: rotuloConsentimento(consentimento.tipo),
-      descricao: `Versao ${consentimento.versao}`,
+      descricao: `Versão ${consentimento.versao}`,
       data: consentimento.aceitoEm
     }))
   ];
@@ -737,7 +737,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       link.click();
       URL.revokeObjectURL(url);
       const hashCurto = exportacao.integridade?.hash ? ` Hash ${exportacao.integridade.hash.slice(0, 12)}.` : '';
-      setSucesso(`Exportacao LGPD completa gerada para ${exportacao.titular.nome}.${hashCurto}`);
+      setSucesso(`Exportação LGPD completa gerada para ${exportacao.titular.nome}.${hashCurto}`);
     } catch (erroAtual) {
       setErro(descreverErro(erroAtual, 'Falha ao exportar dados LGPD.'));
     } finally {
@@ -843,7 +843,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
             ) : null}
             <section id="resumo" className={secao === 'inicio' ? 'scroll-mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_repeat(3,minmax(0,1fr))]' : 'hidden'}>
               <div className="self-center">
-                <p className="text-sm text-texto-suave">Ola, {portal.paciente.nome}</p>
+                <p className="text-sm text-texto-suave">Olá, {portal.paciente.nome}</p>
                 <h2 className="mt-1 text-2xl font-semibold text-tinta">Seu acompanhamento hoje</h2>
                 <p className="mt-2 text-sm text-texto-suave">Situação {rotuloStatus(portal.paciente.statusAdesao)}</p>
               </div>
@@ -967,7 +967,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                     pontos={portal.evolucaoPeso.map((ponto) => ({ data: ponto.data, valor: ponto.pesoKg }))}
                     rotulo="Peso"
                     unidade="kg"
-                    descricao="Medidas registradas pela sua nutricionista nas consultas. A leitura do que os numeros significam e feita junto com ela."
+                    descricao="Medidas registradas pela sua nutricionista nas consultas. A leitura do que os números significam é feita junto com ela."
                   />
                 </CartaoConteudo>
               </Cartao>
@@ -1040,7 +1040,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
 
               <Cartao>
                 <CartaoCabecalho>
-                  <CartaoTitulo icone={<Clock3 className="h-4 w-4" />}>Diario recente</CartaoTitulo>
+                  <CartaoTitulo icone={<Clock3 className="h-4 w-4" />}>Diário recente</CartaoTitulo>
                 </CartaoCabecalho>
                 <CartaoConteudo>
                   {diariosRecentes.length ? (
@@ -1174,7 +1174,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
               <CartaoCabecalho>
                 <div className="flex items-center gap-2">
                   <BellRing className="h-4 w-4 text-texto-suave" />
-                  <h2 className="text-sm font-semibold">Notificacoes do paciente</h2>
+                  <h2 className="text-sm font-semibold">Notificações do paciente</h2>
                 </div>
                 <span className="rounded-full border border-linha bg-superficie px-2 py-1 text-xs font-semibold text-texto-suave">
                   {portal.resumo.notificacoesHistorico ?? notificacoesPaciente.length} no histórico
@@ -1200,7 +1200,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                           <Etiqueta>{rotuloStatus(notificacao.status)}</Etiqueta>
                         </div>
                         <p className="mt-3 line-clamp-3 break-words text-sm text-texto-suave">
-                          {notificacao.texto || 'Notificacao registrada no acompanhamento.'}
+                          {notificacao.texto || 'Notificação registrada no acompanhamento.'}
                         </p>
                         <p className="mt-3 text-xs text-texto-suave">
                           {notificacao.agendadoPara ? `Agendada para ${formatarDataHora(notificacao.agendadoPara)}` : `Criada em ${formatarDataHora(notificacao.criadoEm)}`}
@@ -1208,14 +1208,14 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                       </article>
                     ))
                   ) : (
-                    <p className="rounded-md border border-linha bg-superficie p-3 text-sm text-texto-suave">Nenhuma notificacao pendente.</p>
+                    <p className="rounded-md border border-linha bg-superficie p-3 text-sm text-texto-suave">Nenhuma notificação pendente.</p>
                   )}
                 </div>
 
                 <div className="grid gap-3">
                   <div>
                     <p className="text-sm font-semibold">Histórico</p>
-                    <p className="mt-1 text-xs text-texto-suave">Ultimas notificacoes registradas para este paciente.</p>
+                    <p className="mt-1 text-xs text-texto-suave">Últimas notificações registradas para este paciente.</p>
                   </div>
                   {notificacoesPaciente.length ? (
                     notificacoesPaciente.slice(0, 6).map((notificacao) => (
@@ -1228,7 +1228,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                           <Etiqueta>{rotuloStatus(notificacao.status)}</Etiqueta>
                         </div>
                         <p className="mt-2 line-clamp-2 break-words text-sm text-texto-suave">
-                          {notificacao.texto || 'Notificacao registrada no acompanhamento.'}
+                          {notificacao.texto || 'Notificação registrada no acompanhamento.'}
                         </p>
                         {(notificacao.evento === 'plano_publicado_portal' || notificacao.evento === 'lembrete_plano_portal') && portal.planoAlimentar ? (
                           <Link href="/portal/plano" className="mt-3 inline-flex text-sm font-medium text-primario underline">
@@ -1259,7 +1259,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                       </article>
                     ))
                   ) : (
-                    <p className="rounded-md border border-linha bg-superficie p-3 text-sm text-texto-suave">Nenhuma notificacao registrada.</p>
+                    <p className="rounded-md border border-linha bg-superficie p-3 text-sm text-texto-suave">Nenhuma notificação registrada.</p>
                   )}
                 </div>
               </CartaoConteudo>
@@ -1542,7 +1542,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                             <p className="mt-2 text-sm text-texto-suave">
                               Consulta online.{' '}
                               {consulta.linkTeleconsulta
-                                ? 'A sala já esta aberta.'
+                                ? 'A sala já está aberta.'
                                 : 'O link para entrar aparece aqui 1 hora antes do horário.'}
                             </p>
                           ) : consulta.local ? (
@@ -1668,7 +1668,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                   >
                     <div>
                       <p id="aceite-titulo" className="text-sm font-semibold">Documentos legais</p>
-                      <p className="mt-1 text-xs text-texto-suave">Versões obrigatorias aplicaveis ao portal do paciente.</p>
+                      <p className="mt-1 text-xs text-texto-suave">Versões obrigatórias aplicáveis ao portal do paciente.</p>
                     </div>
                     <div className="grid gap-2">
                       {(portal.lgpd.documentosLegais ?? []).map((documento) => (
@@ -1708,7 +1708,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                   <form onSubmit={enviarSolicitacaoLgpd} className="grid gap-3 rounded-md border border-linha bg-superficie p-3">
                     <div>
                       <p className="text-sm font-semibold">Solicitações LGPD</p>
-                      <p className="mt-1 text-xs text-texto-suave">Abra um protocolo para corrigir seus dados ou solicitar exclusao conforme avaliação legal.</p>
+                      <p className="mt-1 text-xs text-texto-suave">Abra um protocolo para corrigir seus dados ou solicitar exclusão conforme avaliação legal.</p>
                     </div>
                     <label className="grid gap-1 text-xs font-medium text-texto-suave">
                       Tipo de solicitação LGPD
@@ -1717,8 +1717,8 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                         onChange={(evento) => setTipoSolicitacaoLgpd(evento.target.value as 'retificacao' | 'exclusao')}
                         className="h-10 rounded-md border border-linha bg-white px-3 text-sm text-tinta"
                       >
-                        <option value="retificacao">Retificacao de dados</option>
-                        <option value="exclusao">Exclusao de dados</option>
+                        <option value="retificacao">Retificação de dados</option>
+                        <option value="exclusao">Exclusão de dados</option>
                       </select>
                     </label>
                     <label className="grid gap-1 text-xs font-medium text-texto-suave">

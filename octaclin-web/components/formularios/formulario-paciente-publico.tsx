@@ -34,7 +34,7 @@ function texto(configuracao: Record<string, unknown>, chave: string, padrao = ''
 }
 
 function secaoPergunta(pergunta: PerguntaFormularioPublico) {
-  return texto(pergunta.configuracao, 'secao', 'Sem secao');
+  return texto(pergunta.configuracao, 'secao', 'Sem seção');
 }
 
 function valorPreenchido(valor: ValorResposta | undefined) {
@@ -223,7 +223,7 @@ export function FormularioPacientePublico({ token }: Props) {
         headers: solicitacao.uploadHeaders,
         body: arquivo
       });
-      if (!envio.ok) throw new Error('Nao foi possivel armazenar o arquivo.');
+      if (!envio.ok) throw new Error('Não foi possível armazenar o arquivo.');
       const confirmado = await confirmarUploadFormularioPublico(token, solicitacao.arquivo.id, pergunta.id);
       ids.push(confirmado.id);
     }
@@ -328,7 +328,7 @@ export function FormularioPacientePublico({ token }: Props) {
             <div className="mt-4 grid gap-2" aria-label="Progresso do formulário">
               <div className="flex items-center justify-between gap-3 text-xs font-medium text-texto-suave">
                 <span>Progresso</span>
-                <span>{obrigatoriasRespondidas} de {perguntasObrigatorias.length} obrigatorias respondidas</span>
+                <span>{obrigatoriasRespondidas} de {perguntasObrigatorias.length} obrigatórias respondidas</span>
               </div>
               <div className="h-2 overflow-hidden rounded-full bg-superficie" role="progressbar" aria-label="Progresso do formulário" aria-valuemin={0} aria-valuemax={perguntasObrigatorias.length} aria-valuenow={obrigatoriasRespondidas}>
                 <div className="h-full bg-primaria transition-[width]" style={{ width: `${(obrigatoriasRespondidas / perguntasObrigatorias.length) * 100}%` }} />

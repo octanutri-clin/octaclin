@@ -240,7 +240,7 @@ function BibliotecaReceitasNutricionaisInterna({
       if (geracao !== geracaoRequisicao.current || contextoAtual.current.pacienteId !== contexto.pacienteId || contextoAtual.current.selecionada !== contexto.selecionada || contextoAtual.current.refeicaoDestino !== contexto.refeicaoDestino || contextoAtual.current.desabilitado) return;
       if (receita.alimentosIndisponiveis.length) {
         setErro(
-          `${receita.alimentosIndisponiveis.length} alimento(s) desta receita sairam do catalogo ativo. Revise a receita antes de aplicar.`
+          `${receita.alimentosIndisponiveis.length} alimento(s) desta receita saíram do catálogo ativo. Revise a receita antes de aplicar.`
         );
         return;
       }
@@ -578,7 +578,7 @@ function BibliotecaReceitasNutricionaisInterna({
         <label className="grid gap-1 text-xs font-semibold uppercase text-texto-suave" htmlFor={`${id}-destino`}>
           Inserir na refeição
           <Selecao id={`${id}-destino`} value={refeicaoDestinoAtual} onChange={(evento) => { setRefeicaoDestino(evento.target.value); setPreviaAplicacao(null); }} disabled={desabilitado || ocupado !== null}>
-            {refeicoesAtuais.map((refeicao, indice) => <option key={refeicao.chave} value={refeicao.chave}>{refeicao.nome.trim() || `Refeicao ${indice + 1}`}</option>)}
+            {refeicoesAtuais.map((refeicao, indice) => <option key={refeicao.chave} value={refeicao.chave}>{refeicao.nome.trim() || `Refeição ${indice + 1}`}</option>)}
           </Selecao>
         </label>
         <div className="flex flex-wrap gap-2">
@@ -634,7 +634,7 @@ function BibliotecaReceitasNutricionaisInterna({
           </label>
         </div>
         <label className="grid gap-1 text-xs font-semibold uppercase text-texto-suave" htmlFor={`${id}-instrucoes`}>
-          Instrucoes de preparo (opcional)
+          Instruções de preparo (opcional)
           <AreaTexto id={`${id}-instrucoes`} value={instrucoes} onChange={(evento) => setInstrucoes(evento.target.value)} maxLength={4000} disabled={desabilitado || ocupado !== null} />
         </label>
         <fieldset className="grid gap-3 rounded border border-linha p-3">
@@ -796,7 +796,7 @@ function BibliotecaReceitasNutricionaisInterna({
       <ModalConfirmacao
         aberto={confirmarArquivo}
         titulo="Arquivar item da biblioteca"
-        mensagem="O item deixara de aparecer para novos rascunhos. Planos já publicados permanecem inalterados."
+        mensagem="O item deixará de aparecer para novos rascunhos. Planos já publicados permanecem inalterados."
         rotuloConfirmar="Arquivar"
         confirmando={ocupado === 'arquivando'}
         aoCancelar={() => setConfirmarArquivo(false)}

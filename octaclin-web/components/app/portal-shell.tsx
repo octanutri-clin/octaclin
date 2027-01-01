@@ -62,7 +62,7 @@ export function PortalShell({
   navegacaoCarregando = false,
   navLabel = 'Modulos',
   navegacaoMobile = [],
-  navLabelMobile = 'Navegacao mobile',
+  navLabelMobile = 'Navegação mobile',
   acoes,
   contextoUsuario,
   linksConta = [],

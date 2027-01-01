@@ -227,7 +227,7 @@ export function PainelIa() {
             <p className="mt-1 text-sm text-texto-suave">
               {analises.length} analises, {reconhecimentos.length} reconhecimentos persistidos
             </p>
-            <p className="mt-1 text-xs text-texto-suave">Resultados de IA sao sugestões operacionais e exigem revisão do profissional antes de qualquer conduta.</p>
+            <p className="mt-1 text-xs text-texto-suave">Resultados de IA são sugestões operacionais e exigem revisão do profissional antes de qualquer conduta.</p>
           </div>
           <Botao onClick={carregar} disabled={carregando}>
             <RefreshCcw size={16} />
@@ -279,7 +279,7 @@ export function PainelIa() {
                 onChange={(evento) => setSentimento((atual) => ({ ...atual, origem: evento.target.value }))}
               >
                 <option value="checkin_manual">Check-in manual</option>
-                <option value="transcricao_audio">Transcricao de audio</option>
+                <option value="transcricao_audio">Transcricao de áudio</option>
                 <option value="mensagem_paciente">Mensagem do paciente</option>
               </Selecao>
             </div>
@@ -333,7 +333,7 @@ export function PainelIa() {
               </Selecao>
             </div>
             <div className="space-y-1.5">
-              <Rotulo htmlFor="ia-alimento-arquivo">Arquivo midia</Rotulo>
+              <Rotulo htmlFor="ia-alimento-arquivo">Arquivo mídia</Rotulo>
               <Selecao
                 id="ia-alimento-arquivo"
                 value={alimento.arquivoMidiaId}
@@ -409,7 +409,7 @@ export function PainelIa() {
                   {(analise.revisaoHumana?.status ?? 'pendente') === 'pendente' ? (
                     <div className="grid gap-2">
                       <AreaTexto
-                        aria-label={`Observacao da revisao ${analise.id}`}
+                        aria-label={`Observação da revisão ${analise.id}`}
                         placeholder="Informe a interpretação clínica corrigida"
                         value={observacoes[analise.id] ?? ''}
                         onChange={(evento) => setObservacoes((atuais) => ({ ...atuais, [analise.id]: evento.target.value }))}
@@ -474,8 +474,8 @@ export function PainelIa() {
                   {(item.revisaoHumana?.status ?? 'pendente') === 'pendente' ? (
                     <div className="grid gap-2">
                       <AreaTexto
-                        aria-label={`Observacao da revisao ${item.id}`}
-                        placeholder="Informe os alimentos ou porcoes corrigidos"
+                        aria-label={`Observação da revisão ${item.id}`}
+                        placeholder="Informe os alimentos ou porções corrigidos"
                         value={observacoes[item.id] ?? ''}
                         onChange={(evento) => setObservacoes((atuais) => ({ ...atuais, [item.id]: evento.target.value }))}
                       />

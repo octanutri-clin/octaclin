@@ -76,7 +76,7 @@ export function rotuloStatusAssinatura(status?: string) {
   if (status === 'ativa') return 'Assinatura ativa';
   if (status === 'suspensa') return 'Assinatura suspensa';
   if (status === 'cancelada') return 'Assinatura cancelada';
-  return 'Assinatura em atualizacao';
+  return 'Assinatura em atualização';
 }
 
 const proximosPlanos: Record<PlanoSaasIdApi, { id?: PlanoSaasIdApi; nome: string; detalhe: string }> = {
