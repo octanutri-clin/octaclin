@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { MENSAGEM_FICHA_EM_EXCLUSAO } from '../lib/ficha-em-exclusao';
 import { ErroFormularioPublico, mensagemSeguraOuGenerica } from '../lib/formularios-publicos-api';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import test from 'node:test';
 import * as nextHeaders from 'next/headers';
 import { GET as obterPortal } from '../app/api/portal/paciente/route';

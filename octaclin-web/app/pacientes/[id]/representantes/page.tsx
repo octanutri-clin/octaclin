@@ -1,5 +1,8 @@
+import type { Metadata } from 'next';
 import { ConsoleShell } from '@/components/app/console-shell';
 import { RepresentantesPaciente } from '@/components/equipe/representantes-paciente';
+
+export const metadata: Metadata = { title: 'Representantes do paciente | OctaClin' };
 
 interface PaginaRepresentantesProps {
   params: Promise<{ id: string }>;

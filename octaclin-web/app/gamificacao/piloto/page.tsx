@@ -1,7 +1,10 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ConsoleShell } from '@/components/app/console-shell';
 import { ConfiguracaoPiloto } from '@/components/gamificacao/configuracao-piloto';
 import { PainelProfissionalPiloto } from '@/components/gamificacao/painel-profissional-piloto';
+
+export const metadata: Metadata = { title: 'Conquistas e círculos | OctaClin' };
 
 export default function PaginaPilotoGamificacao() {
   return (

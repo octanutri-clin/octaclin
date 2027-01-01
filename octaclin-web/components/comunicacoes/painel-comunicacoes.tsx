@@ -337,11 +337,6 @@ function nomePaciente(pacientes: PacienteResumo[], pacienteId?: string) {
   return pacientes.find((paciente) => paciente.id === pacienteId)?.nome;
 }
 
-function nomeProfissional(profissionais: ProfissionalResumo[], profissionalId?: string) {
-  if (!profissionalId) return undefined;
-  return profissionais.find((profissional) => profissional.id === profissionalId)?.nome;
-}
-
 function obterCanalDaMensagem(mensagem: MensagemNotificacaoApi, canais: CanalNotificacaoApi[]): TipoCanalNotificacao | undefined {
   const canal = obterCanal(canais, mensagem);
   if (canal) return canal.tipo;

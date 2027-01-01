@@ -1,6 +1,9 @@
+import type { Metadata } from 'next';
 import { ConsoleShell } from '@/components/app/console-shell';
 import { EditorQuestionario } from '@/components/questionarios/editor-questionario';
 import Link from 'next/link';
+
+export const metadata: Metadata = { title: 'Questionários | OctaClin' };
 
 export default function QuestionariosPage() {
   return (

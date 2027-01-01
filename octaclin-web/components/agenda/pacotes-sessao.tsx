@@ -24,6 +24,12 @@ const FORMAS = Object.keys(ROTULOS_FORMA_PAGAMENTO).filter(
   (forma): forma is FormaPagamentoConsulta => forma !== 'pacote'
 );
 
+/** A validade chega como dia (`AAAA-MM-DD`); montar por partes evita virar o dia anterior no fuso do Brasil. */
+function formatarValidade(dia: string) {
+  const [ano, mes, data] = dia.slice(0, 10).split('-');
+  return `${data}/${mes}/${ano}`;
+}
+
 interface PacotesSessaoProps {
   pacientes: PacienteResumo[];
   pacienteIdSugerido?: string;
@@ -145,7 +151,7 @@ export function PacotesSessao({ pacientes, pacienteIdSugerido, aoMudar }: Pacote
                     </p>
                     <p className="text-texto-suave">
                       {formatarValorBRL(pacote.valorTotalCentavos)} - {ROTULOS_STATUS_PAGAMENTO[pacote.statusPagamento]}
-                      {pacote.validadeEm ? ` - validade ${pacote.validadeEm}` : ''}
+                      {pacote.validadeEm ? ` - validade ${formatarValidade(pacote.validadeEm)}` : ''}
                       {pacote.vencido ? ' (vencido)' : ''}
                       {pacote.canceladoEm ? ' (cancelado)' : ''}
                     </p>

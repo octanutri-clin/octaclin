@@ -1223,7 +1223,7 @@ test.describe('gate de acessibilidade - portal do paciente (complemento PR 18)',
 
     await expect(page.getByRole('cell', { name: '82,4' })).toBeVisible();
     await expect(page.getByRole('cell', { name: '78,6' })).toBeVisible();
-    await expect(page).toHaveTitle('Portal do paciente | OctaClin');
+    await expect(page).toHaveTitle('Registro de hábitos | OctaClin');
 
     await rodarChecagensDeAcessibilidadeSemNavegacaoPorTeclado(page);
   });

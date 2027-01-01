@@ -3358,7 +3358,6 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                           <p className="text-xs text-texto-suave">{versao.status === 'publicada' ? `Publicada em ${formatarData(versao.publicadaEm)}` : `Descartada em ${formatarData(versao.descartadaEm)}`}</p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          {versao.hashConteudo ? <span className="max-w-48 truncate font-mono text-xs text-texto-suave" title={versao.hashConteudo}>{versao.hashConteudo}</span> : null}
                           <Botao
                             type="button"
                             variante={numeroVersaoConsultada === versao.numero ? 'primario' : 'fantasma'}

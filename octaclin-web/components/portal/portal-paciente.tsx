@@ -736,7 +736,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       link.download = `octaclin-dados-${exportacao.titular.pacienteId}.json`;
       link.click();
       URL.revokeObjectURL(url);
-      const hashCurto = exportacao.integridade?.hash ? ` Hash ${exportacao.integridade.hash.slice(0, 12)}.` : '';
+      const hashCurto = exportacao.integridade?.hash ? ` Código de conferência: ${exportacao.integridade.hash.slice(0, 12)}.` : '';
       setSucesso(`Exportação LGPD completa gerada para ${exportacao.titular.nome}.${hashCurto}`);
     } catch (erroAtual) {
       setErro(descreverErro(erroAtual, 'Falha ao exportar dados LGPD.'));

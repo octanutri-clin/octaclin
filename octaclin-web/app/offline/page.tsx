@@ -1,3 +1,7 @@
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = { title: 'Sem conexão | OctaClin' };
+
 export default function PaginaOffline() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-fundo px-4 text-tinta">

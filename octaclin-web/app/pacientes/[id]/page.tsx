@@ -1,5 +1,8 @@
+import type { Metadata } from 'next';
 import { ConsoleShell } from '@/components/app/console-shell';
 import { ProntuarioPaciente } from '@/components/pacientes/prontuario-paciente';
+
+export const metadata: Metadata = { title: 'Prontuário | OctaClin' };
 
 interface PacienteProntuarioPageProps {
   params: Promise<{ id: string }>;
