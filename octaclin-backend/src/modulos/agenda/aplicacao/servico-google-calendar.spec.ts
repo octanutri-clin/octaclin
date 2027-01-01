@@ -1427,7 +1427,7 @@ describe('ServicoGoogleCalendar', () => {
       consultaId: 'consulta-1'
     });
 
-    expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('revogado') });
+    expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('revogado'), conexaoRevogada: true });
   });
 
   it('nao propaga detalhes externos quando a renovacao Google falha', async () => {

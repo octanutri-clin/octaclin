@@ -110,6 +110,8 @@ export type ResultadoGoogleCalendar = {
       sincronizado: false;
       motivo: string;
       erro?: string;
+      /** CV-04 fatia 4b: marca interna (nunca gravada) de credencial recusada pelo Google: só reconectar resolve. */
+      conexaoRevogada?: true;
       /**
        * R4-709-49: marca interna (nunca gravada) de falha depois de o POST, a leitura ou o DELETE terem saído: o
        * evento de id determinístico da consulta pode existir no Google.
@@ -202,6 +204,8 @@ export class TokenRevogadoError extends Error {
     this.name = 'TokenRevogadoError';
   }
 }
+
+const marcaDeRevogada = (erro: unknown) => (erro instanceof TokenRevogadoError ? { conexaoRevogada: true as const } : {});
 
 function textoEnv(valor: unknown): string | undefined {
   return typeof valor === 'string' && valor.trim() ? valor.trim() : undefined;
@@ -396,6 +400,7 @@ export class ServicoGoogleCalendar {
         sincronizado: false,
         motivo: 'falha_google_calendar',
         erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao sincronizar Google Calendar.',
+        ...marcaDeRevogada(erro),
         ...(enviado ? { envioIncerto: true as const, envioIniciadoEm: enviadoEm } : {}),
         ...visto
       };
@@ -491,6 +496,7 @@ export class ServicoGoogleCalendar {
         sincronizado: false,
         motivo: 'falha_google_calendar',
         erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao conferir Google Calendar.',
+        ...marcaDeRevogada(erro),
         envioIncerto: true
       };
     }
@@ -578,7 +584,8 @@ export class ServicoGoogleCalendar {
     const resultado = await enviar().catch((erro: unknown) => ({
       sincronizado: false as const,
       motivo: 'falha_google_calendar',
-      erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao atualizar Google Calendar.'
+      erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao atualizar Google Calendar.',
+      ...marcaDeRevogada(erro)
     }));
     return visto ? { ...resultado, destinoComEvento: await this.agendaDoEventoVisto(entrada.consultaId, entrada.calendarId, accessToken) } : resultado;
   }
@@ -693,7 +700,8 @@ export class ServicoGoogleCalendar {
       return {
         sincronizado: false,
         motivo: 'falha_google_calendar',
-        erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao cancelar Google Calendar.'
+        erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao cancelar Google Calendar.',
+        ...marcaDeRevogada(erro)
       };
     }
   }

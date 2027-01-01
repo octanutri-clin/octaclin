@@ -3,6 +3,7 @@ import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/cr
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { PacoteSessaoOrm } from '../infraestrutura/pacote-sessao.orm';
 import { RegistroFinanceiroOrm } from '../infraestrutura/registro-financeiro.orm';
+import { SQL_APAGAR_ENVIOS_DA_FICHA } from './envios-google';
 import { SQL_SEM_EVENTO_NO_GOOGLE } from './escrita-google';
 
 /** Tabelas do prontuário que apontam a consulta: com uma linha delas, a consulta aconteceu. */
@@ -209,6 +210,8 @@ export async function eliminarAgendaDaFicha(
  */
 async function registrarRemocoesGoogle(gerenciador: EntityManager, tenantId: string, pacienteId: string): Promise<number> {
   await gerenciador.query('select 1 from agenda_consultas where tenant_id = $1 and paciente_id = $2 order by inicio_em, id for no key update', [tenantId, pacienteId]);
+  // CV-04 fatia 4b: o pedido de envio sai, e a remoção assume. Quem estava enviando não acha mais a ficha nem o pedido.
+  await gerenciador.query(SQL_APAGAR_ENVIOS_DA_FICHA, [tenantId, pacienteId]);
   // R4-779-06: com a ficha travada nenhum envio novo começa. `now()` seria o início da transação, anterior à espera pela trava.
   const novas = await gerenciador.query<unknown[]>(`insert into agenda_remocoes_google (tenant_id, consulta_id, criado_em)
     select c.tenant_id, c.id, clock_timestamp() from agenda_consultas c where c.tenant_id = $1 and c.paciente_id = $2 and not ${SQL_SEM_EVENTO_NO_GOOGLE}
@@ -290,7 +293,7 @@ async function apagar(gerenciador: EntityManager, sql: string, parametros: unkno
 
 /**
  * Consultas que não podem sair:
- * - com evento possível no Google: sem a linha da consulta ninguém mais o acharia. Espera a remoção dos eventos (CV-04);
+ * - com envio ao Google na fila (CV-04 fatia 4b), ou com evento possível lá: sem a linha da consulta ninguém mais o acharia. Espera a remoção dos eventos (CV-04);
  * - ligadas a um registro do prontuário;
  * - em aberto, com registro clínico do paciente no mesmo dia, ou que podia estar sendo editado nele (a clínica atendeu e
  *   não marcou como concluída);
@@ -313,6 +316,7 @@ async function consultasPresas(
     select c.id from agenda_consultas c
     where c.tenant_id = $1 and c.paciente_id = $2 and c.status <> 'concluida' and (
       not ${SQL_SEM_EVENTO_NO_GOOGLE}
+      or exists (select 1 from agenda_envios_google e where e.tenant_id = $1 and e.consulta_id = c.id)
       or ${ligadas}
       or (c.status in ('agendada', 'reagendada') and (${noMesmoDia}))
       or ($3 and c.status = 'falta' and exists (

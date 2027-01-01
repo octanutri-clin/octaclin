@@ -1,7 +1,7 @@
 # FOOD06 CV-04 fatia 4: envio garantido dos avisos e do Google na agenda
 
-- Situação: **só planejamento** (2026-12-28). Nenhum código, migration ou configuração muda aqui. A implementação espera a
-  aprovação da #779. As cinco perguntas do fim foram respondidas pelo proprietário em 2026-12-28.
+- Situação em 2027-01-01: 4a na `main` (#788); **4b implementada, com a migration `1720000001100`**; 4c por fazer. As cinco perguntas
+  do fim foram respondidas pelo proprietário em 2026-12-28.
 - Risco da implementação: **R4** (PHI, eliminação da ficha, provedor externo, migration).
 - Depende de: #778, #779 e #780, nessa ordem. Base: `food06-cv-04-entregas-assincronas.md` e
   `food06-cv-04-fatia3-google-plano.md`.
@@ -67,6 +67,7 @@ fatia 3, a recomendação é uma tabela própria, `agenda_envios_google`, com:
 | `escrita_seq_vista` | `google_escrita_seq` da consulta quando o pedido foi feito |
 | `estado` | `pendente` ou `bloqueado` |
 | `tentativas`, `proxima_tentativa_em`, `reserva`, `ultimo_erro` | iguais às da `agenda_remocoes_google`; `ultimo_erro` só aceita código |
+| `conexao_vista` | sha256 da credencial cifrada lida na última tentativa: uma credencial diferente reabre o pedido bloqueado |
 | `criado_em`, `atualizado_em` | relógio do banco |
 
 Sem nome, contato, horário ou título: o conteúdo é lido da consulta na hora do envio. RLS forçada e papel de runtime sem
@@ -121,7 +122,7 @@ Simulação sequencial do agente principal, **não independente**. A etapa A for
 - **Paciente.** Pode receber o convite do Google alguns minutos ou horas depois, se o Google estiver fora do ar. A decisão 2 limita
   isso. E-mail e WhatsApp do OctaClin não esperam o Google.
 
-## Migration (1099, a conferir na hora)
+## Migration (1100)
 
 - Aditiva: cria a tabela, o índice da fila e a RLS. `@aplicacao fora-de-banda`, aplicada **antes** do deploy, porque a consulta passa a
   gravar nela.
@@ -153,15 +154,39 @@ Simulação sequencial do agente principal, **não independente**. A etapa A for
 - Adoção contra envio, nas duas ordens: um evento só.
 - Conexão revogada bloqueia; reconexão libera. Depois da última espera, bloqueia.
 - Volta de versão: pedido antigo já sincronizado sai sem chamada.
-- Série de 12 ocorrências com o Google fora do ar: resposta sem esperar o Google e 12 pedidos na fila.
+- Série de 12 ocorrências com o Google fora do ar: resposta sem esperar o Google e 12 pedidos na fila (4c).
 - Isolamento entre clínicas com a role de runtime. Tabela, log e erro sem dado do paciente.
+
+## Como ficou na 4b
+
+Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até 20 envios por clínica) e a migration 1100. Testes:
+`envios-google.integracao.spec.ts`.
+
+- **Reserva de 15 minutos.** Quem reservou e caiu devolve o pedido depois disso. Uma mudança durante o envio não toma a reserva: soma 1 ao
+  `pedido`, e quem está enviando repete ao terminar, até três vezes na requisição; o resto fica para a rotina. Dois envios da mesma
+  consulta nunca andam juntos.
+- **Um caminho só para criar, remarcar, cancelar e reprocessar** pela agenda. `compensarEventoGoogleCriado` deixou de existir na agenda.
+- **Pedido bloqueado volta sozinho** com uma credencial diferente da que falhou, própria ou compartilhada. Também sai, sem chamar o Google,
+  quando a consulta começa ou é cancelada sem nunca ter ido ao Google.
+- **Título do evento:** a criação usava `Consulta OctaClin - <nome>` e a atualização `Consulta - <nome>`. Agora é sempre o segundo, que já
+  era o que ficava depois de remarcar.
+- **Remarcar uma consulta marcada antes de conectar o Google** passa a criar o evento: é um pedido novo, com o horário certo.
+
+Limites conhecidos:
+
+- **Mudança com o Google desconectado não entra na fila** (decisão 4). Se a consulta já tinha evento, ele fica com o estado antigo até
+  alguém reprocessar depois de reconectar, como antes. Se ela já tinha pedido na fila, o pedido vale pelo estado novo.
+- **A Central ainda chama o Google por conta própria**, com a precedência atual, até a 4c. O pedido que ela tornou desnecessário sai da fila
+  sem chamar o Google.
+- **A série ainda espera o Google** em cada ocorrência, até a 4c.
+- **Os textos do painel não mudam:** um pedido com nova tentativa marcada ainda aparece como "Falha", até a 4c.
 
 ## Fatiamento
 
 | Fatia | Conteúdo | Migration | Revisão |
 | --- | --- | --- | --- |
 | **4a** | Avisos na transação da consulta e `reprocessarMensagemFalha` relendo a ficha | não | Codex (R4) |
-| **4b** | Tabela, gravação do pedido, rotina de envio, tentativa imediata, eliminação e fim da compensação | 1099 | Codex (R4) |
+| **4b** | Tabela, gravação do pedido, rotina de envio, tentativa imediata, eliminação e fim da compensação | 1100 | Codex (R4) |
 | **4c** | Central operacional pela fila, série sem espera e textos do painel | não | Codex (R4) |
 
 A 4a não depende da tabela nova e já fecha a perda de avisos. A 4b não pode ser dividida: gravar pedidos sem quem os envie, ou enviar sem

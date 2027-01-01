@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager, IsNull } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { GoogleCanalWatchOrm } from '../infraestrutura/google-canal-watch.orm';
@@ -181,11 +181,23 @@ export class ServicoConexaoGoogleCalendar {
   }
 
   async obterConexaoAtiva(tenantId: string, profissionalId: string): Promise<CredenciaisGoogleCalendar | undefined> {
-    if (!textoEnv(process.env.GOOGLE_CALENDAR_CLIENT_ID) || !textoEnv(process.env.GOOGLE_CALENDAR_CLIENT_SECRET)) return undefined;
+    if (!this.clienteConfigurado()) return undefined;
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const conexao = await gerenciador.getRepository(ProfissionalGoogleConexaoOrm).findOne({ where: { tenantId, profissionalId } });
-      return conexao ? this.credenciaisDaConexao(conexao) : undefined;
+      const conexao = await this.lerConexaoAtiva(gerenciador, tenantId, profissionalId);
+      return conexao && this.credenciaisDaConexao(conexao);
     });
+  }
+
+  /** O servidor tem o cliente OAuth, sem o qual nenhuma conexão própria serve. */
+  clienteConfigurado(): boolean {
+    return Boolean(textoEnv(process.env.GOOGLE_CALENDAR_CLIENT_ID) && textoEnv(process.env.GOOGLE_CALENDAR_CLIENT_SECRET));
+  }
+
+  /** Conexão própria em uso, lida na transação de quem chama. */
+  async lerConexaoAtiva(gerenciador: EntityManager, tenantId: string, profissionalId: string | undefined): Promise<ProfissionalGoogleConexaoOrm | undefined> {
+    if (!profissionalId || !this.clienteConfigurado()) return undefined;
+    const conexao = await gerenciador.getRepository(ProfissionalGoogleConexaoOrm).findOne({ where: { tenantId, profissionalId, desconectadoEm: IsNull() } });
+    return conexao ?? undefined;
   }
 
   /** Credenciais desta linha já lida, para quem também decide pelos dados dela (R4-779-02). */

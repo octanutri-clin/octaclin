@@ -1423,6 +1423,8 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
 
             it('no reprocessamento, com a ficha em eliminação antes da resposta', async () => {
               const id = await criada();
+              // Só a consulta que ainda não começou é atualizada no Google.
+              await owner.query(`update agenda_consultas set inicio_em='2031-01-01T13:00:00Z', fim_em='2031-01-01T14:00:00Z' where id=$1`, [id]);
               aoAtualizar = async () => { await owner.query(`update pacientes set status_ciclo_vida='DELETION_PENDING' where id=(select paciente_id from agenda_consultas where id=$1)`, [id]); };
               await avisoAnterior(id, () => agenda().servico.reprocessarIntegracoes(a.tenantId, id, profissional()).catch(() => undefined));
               expect(chamadas.filter(({ metodo }) => metodo === 'PATCH')).toHaveLength(1);

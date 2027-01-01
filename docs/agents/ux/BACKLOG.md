@@ -296,6 +296,12 @@ Textos e botão no cartão da agenda. Sem P0; P1 aplicados (NUX-01, NUX-02, NUX-
 fora da agenda quando um aviso ficar parado (NUX-05). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/FOOD06-CV04-AVISO-PARADO-2026-12-30/consolidado.md).
 
+## FOOD06 CV-04 4b — fila de envio ao Google, revisão A, 2027-01-01
+
+Sem interface nova. Sem P0; P1 aplicado (PUX-01). Para a 4c: textos da fila no cartão (NUX-01) e não pedir ação pelo Google depois do início da
+consulta (NUX-02). Simulações sequenciais pelo agente principal, não independentes.
+[A](reports/FOOD06-CV04-FILA-GOOGLE-A-2027-01-01/consolidado.md).
+
 ## Página de manutenção, revisões A, B e C, 2026-12-30
 
 Página única para quando o sistema é fechado de propósito. Sem P0/P1; aplicados PUX-01, PUX-02 e NUX-01. BACKLOG: avisar antes, dentro do

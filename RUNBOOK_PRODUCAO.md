@@ -363,7 +363,9 @@ versao nova. Executar exige a autorizacao do proprietario no dia, no formato de 
 
 **O commit em vigor.** E o commit aprovado para esta atualizacao, completo, com 40 caracteres. Backend, web e bloco do PowerShell usam sempre
 o mesmo. Se for preciso trocar, o novo passa a valer em todos os passos, **nos dois servicos**, e entra por `Republicar fechado`, no fim
-desta secao.
+desta secao. Ele tem de ser anterior a migration `1100`: com ela no codigo, o comando do passo 11 para sem alterar nada, porque a lista de
+pendentes deixa de ser a das seis. A `1100` entra depois, pelo procedimento comum, e antes de publicar um commit que a tenha: inclusive antes
+de religar o Auto-Deploy no passo 19.
 
 **O registro da atualizacao.** Uma anotacao so, sem segredo, comecada no passo 1 e nunca sobrescrita ao retomar. Guarda:
 
@@ -1808,6 +1810,21 @@ comando `Sincronizar agora` como recuperacao. Enquanto nao houver worker
 dedicado, mantenha `OCTACLIN_PROCESSO=all`. A sincronizacao inicial limita a
 janela a 30 dias anteriores e 400 dias futuros; a renovacao semanal move esse
 horizonte. As incrementais usam somente o `syncToken` persistido.
+
+**Envio das consultas (CV-04 fatia 4b).** A consulta guarda o pedido de envio em `agenda_envios_google`, e
+`ProcessadorEnviosGoogle` repete o que falhou, a cada minuto, em `OCTACLIN_PROCESSO=all` ou `worker`. As esperas sao de 1, 5 e 30 minutos e
+2, 6 e 24 horas; depois, ou com o Google desconectado ou revogado, o pedido fica `bloqueado`.
+
+- **Antes do deploy:** aplicar a migration `1720000001100-EnviosGoogleAgenda` fora de banda. Sem ela, marcar, remarcar e cancelar consulta
+  falham em quem usa o Google. Ela cria uma tabela vazia e nao envia nada do passado.
+- **Bloqueado por conexao:** o profissional reconecta o Google na Agenda, e a rotina retoma. Nao apagar nem editar a linha a mao.
+- **Bloqueado por falha:** remarcar a consulta ou usar `Tentar integracoes novamente` recomeca as tentativas.
+- **Log:** falha em `Envios ao Google Agenda`, so com contadores, e do banco ou do codigo. Falha do Google nao vai ao log: fica no pedido
+  e na situacao mostrada na consulta.
+- **Rollback:** reverter o deploy e deixar a tabela. Os pedidos param, a versao anterior volta a chamar o Google na hora, e o botao de
+  reprocessar funciona. Ao publicar de novo, o pedido ja atendido sai sem outro aviso ao paciente. A versao anterior nao
+  conhece a tabela: com a limpeza da agenda ligada, eliminar ou limpar uma ficha com pedido na fila e recusado pelo banco, sem perder nada, ate
+  a versao nova voltar. Desfazer a migration recusa com pedido na fila.
 
 ## Healthchecks recomendados
 

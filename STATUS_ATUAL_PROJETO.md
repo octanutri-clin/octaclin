@@ -1,8 +1,8 @@
 # OctaClin - Status atual do projeto
 
-**FOOD06 — vigente (2026-12-30): ciclo de vida e eliminação da ficha.**
+**FOOD06 — vigente (2027-01-01): ciclo de vida e eliminação da ficha.**
 
-Observado em 2026-12-30 em `main` (`52f5afa7`), nas PRs, no banco do staging e nos deploys do Render. Merge não prova deploy.
+Observado em 2027-01-01 em `main` (`9ad0843a`), nas PRs, no banco do staging e nos deploys do Render. Merge não prova deploy.
 
 - **Regra do ciclo de vida:** ficha em `DELETION_PENDING` recusa novas escritas (409) e mantém leitura; ficha `DELETED` responde
   como registro inexistente. Hoje nenhum fluxo põe a ficha em `DELETION_PENDING`.
@@ -14,18 +14,19 @@ Observado em 2026-12-30 em `main` (`52f5afa7`), nas PRs, no banco do staging e n
 | CV-01 eliminação limpa a ficha | #680, #681, conta do portal desativada (#717), resíduos (#750), pedidos à IA (#755) | |
 | CV-02 módulos síncronos | CV-02a (#684); lotes 1 a 4 (#688, #691, #711, #735, #742); conversa do responsável atual (#745) | |
 | CV-03 retenção | Política (#722), gate da matriz (#723), 20 anos (#744), base legal (#751), purga da fila (#752, #754), provedores (#753), registro financeiro (#756), agenda (#758), exportar a ficha (#759, #760) | Backups em até 30 dias (#724) e backup econômico (#749) |
-| CV-04 entregas assíncronas | Fatias 1 (#718), 2 (#741) e 3, Google (#778, #779, #780); anexos no storage (#781); plano da fatia 4 (#785, #787) | Fatia 4a, avisos na transação: #788 |
+| CV-04 entregas assíncronas | Fatias 1 (#718), 2 (#741) e 3, Google (#778, #779, #780); anexos no storage (#781); plano da fatia 4 (#785, #787) e 4a, avisos na transação (#788) | Fatia 4b, fila de envio ao Google |
 
-- **Revisão independente:** #778 a #781, #749 e #724 com parecer favorável. #788 corrigida e aguardando novo parecer.
-- **Staging:** backend no ar em `9decbe67` e web em `124297c4` (o merge seguinte não mudou o web). Migrations 1083 a 1094 e 1096 a
-  1099 aplicadas. Não existe 1095.
+- **Revisão independente:** #778 a #781, #788, #794, #749 e #724 com parecer favorável. A 4b ainda não foi revisada.
+- **Staging:** backend e web no ar em `9ad0843a`. Migrations 1083 a 1094 e 1096 a 1099 aplicadas. Não existe 1095. A 1100 (4b) não foi
+  aplicada: entra com autorização, antes do merge da 4b.
 - **Rotinas automáticas em dobro:** corrigido na #792; cada `@Cron` roda uma vez por horário.
-- **Produção:** o web está em `124297c4`. Os deploys do backend falham desde que a cota do banco acabou, então web e backend estão em
-  versões diferentes; a previsão é voltar em 2027-01-01. O banco não foi consultado.
+- **Produção:** web em `9decbe67` e backend em `a8d36eb7`, versões diferentes, porque os deploys do backend falharam quando a cota do
+  banco acabou. Auto-Deploy desligado nos dois. A cota devia voltar em 2027-01-01; o banco não foi consultado.
 - **Migrations pendentes em produção:** 1093, 1094, 1096, 1097, 1098 e 1099. Entram juntas, com o sistema fechado ao público, pela
   [sequência única do runbook](RUNBOOK_PRODUCAO.md#producao-parada-antes-da-1093-sequencia-unica).
-- **Todo merge na `main` publica também em produção.** De 2027-01-01 em diante, nenhum merge antes de concluída a sequência acima.
-- **Próximo:** parecer da #788; sequência única em produção, com autorização no dia; depois do deploy de produção, #724 e #749, nesta ordem.
+- **Merge na `main` não publica em produção** enquanto o Auto-Deploy estiver desligado. A sequência usa um commit anterior à migration
+  1100: depois do merge da 4b, não serve a ponta da `main`.
+- **Próximo:** parecer da 4b; sequência única em produção, com autorização no dia; depois do deploy de produção, #724 e #749, nesta ordem.
 - **Desligado, à espera de conferência e autorização:** limpeza da agenda de fichas arquivadas (`OCTACLIN_LIMPEZA_AGENDA_HABILITADA`)
   e exclusão no storage dos anexos de fichas eliminadas (`OCTACLIN_EXCLUSAO_ANEXOS_HABILITADA`).
 

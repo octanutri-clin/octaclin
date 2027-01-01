@@ -17,7 +17,6 @@ import {
   FinalidadeEscritaConsulta,
   lerConsultaSemGravar,
   lerEstadoFichaParaEfeitos,
-  podeCompensarEventoCriado,
   travarConsultaComFicha
 } from './ficha-da-consulta';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
@@ -73,26 +72,11 @@ import {
 } from './dtos';
 import { exigirPacienteAgendavel } from './exigir-paciente-agendavel';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
-import {
-  alocarSeqEscritaGoogle,
-  decidirEscritaGoogle,
-  envioGoogleIncerto,
-  envioIncertoDesdeDaConsulta,
-  eventoGoogleExcluido,
-  gravarVinculoGoogle,
-  EscritaGoogle,
-  iniciarCancelamentoGoogle,
-  iniciarEscritaGoogle,
-  prepararCancelamentoDoEventoVinculado,
-  observarEventoDoResultado,
-  registrarResultadoGoogle,
-  reconhecerVinculoAdotadoGoogle,
-  resultadoGoogleSemVinculo,
-  resumoGoogleDaConsulta
-} from './escrita-google';
+import { gravarVinculoGoogle, reconhecerVinculoAdotadoGoogle, resumoGoogleDaConsulta } from './escrita-google';
+import { EnviosGoogle } from './envios-google';
 import { comSituacaoDosAvisos } from './situacao-avisos';
 import { ServicoFollowupsAgenda } from './servico-followups-agenda';
-import { CredenciaisGoogleCalendar, ResultadoGoogleCalendar, ServicoGoogleCalendar } from './servico-google-calendar';
+import { ServicoGoogleCalendar } from './servico-google-calendar';
 import { registrarEventoWebhook } from '../../integracoes/aplicacao/registrar-evento-webhook';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../dominio/reagendamento-apos-falta';
 
@@ -197,8 +181,6 @@ interface ContextoConsultaCriada {
   whatsappContato?: string;
   textoMensagem: string;
   reutilizada?: boolean;
-  /** R4-709-13: número da escrita no Google da criação, alocado na transação que cria a consulta. */
-  seqEscritaGoogle?: string;
   /** CV-04 fatia 4a: pedido de avisar o paciente, gravado com a consulta e atendido depois do Google. */
   pedidoDeAvisos?: PedidoDeAvisos;
 }
@@ -260,14 +242,18 @@ function resolverTeleconsulta(
 
 @Injectable()
 export class ServicoAgenda {
+  private readonly enviosGoogle: EnviosGoogle;
+
   constructor(
     private readonly executorTenant: ExecutorTenant,
     private readonly criptografia: CriptografiaDadosSensiveis,
-    private readonly googleCalendar: ServicoGoogleCalendar,
+    googleCalendar: ServicoGoogleCalendar,
     private readonly comunicacoes: ServicoComunicacoes,
-    private readonly servicoConexao: ServicoConexaoGoogleCalendar,
+    servicoConexao: ServicoConexaoGoogleCalendar,
     private readonly followups: ServicoFollowupsAgenda
-  ) {}
+  ) {
+    this.enviosGoogle = new EnviosGoogle(executorTenant, googleCalendar, servicoConexao);
+  }
 
   async listarConsultas(tenantId: string, usuario: UsuarioAutenticado): Promise<ConsultaAgendaRespostaDto[]> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -482,124 +468,11 @@ export class ServicoAgenda {
       return this.mapearResposta(existente);
     }
     if (contexto.reutilizada) return this.mapearResposta(contexto.consulta);
-    const credenciais = contexto.consulta.profissionalId
-      ? await this.servicoConexao.obterConexaoAtiva(tenantId, contexto.consulta.profissionalId)
-      : undefined;
-    // R4-691-44: a ficha é relida depois de carregar a conexão (a busca pode durar o bastante para ela mudar) e de
-    // novo dentro do adaptador, depois do token OAuth, imediatamente antes do POST.
-    const estadoAntes = await this.estadoFichaParaEfeitos(tenantId, contexto.consulta.pacienteId);
-    if (estadoAntes !== 'aceita') return this.responderSemEfeito(contexto.consulta, estadoAntes);
-    // R4-709-11/42: a criação é uma escrita como as outras (sem vínculo no início), montada antes do POST. Depois do
-    // token OAuth, sob o lock ficha → consulta, o POST só sai se a consulta continua sem vínculo, não cancelada e com
-    // o mesmo conteúdo; o resultado passa pela mesma precedência.
-    const escritaCriacao = iniciarEscritaGoogle(
-      contexto.consulta,
-      (atual) => this.conteudoEventoGoogle(atual),
-      contexto.seqEscritaGoogle as string
-    );
-    const google = await this.googleCalendar.criarEvento({
-      resumo: `Consulta OctaClin - ${contexto.pacienteNome}`,
-      descricao: this.montarDescricaoEvento(contexto),
-      inicioEm: contexto.consulta.inicioEm,
-      fimEm: contexto.consulta.fimEm,
-      timezone: contexto.consulta.timezone,
-      local: contexto.consulta.local,
-      emailConvidado: contexto.emailContato,
-      consultaId: contexto.consulta.id,
-      credenciais,
-      confirmarNoEnvio: () => this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId),
-      confirmarVigencia: this.decisaoEscritaGoogle(tenantId, contexto.consulta.id, escritaCriacao)
-    });
-    // CV-02a (R4-684-06, opção C): a ficha é relida antes de cada efeito externo. Se ela entrou em
-    // eliminação durante a chamada ao Google, as notificações não saem e o evento recém-criado é removido.
-    if (!(await this.fichaAindaAceitaEfeitos(tenantId, contexto.consulta.pacienteId))) {
-      await this.observarSemGravar(tenantId, contexto.consulta.id, google);
-      await this.compensarEventoGoogleCriado(tenantId, contexto.consulta, google, credenciais);
-      return this.responderEstadoAtual(tenantId, contexto.consulta.id);
-    }
-    const { consulta: gravada, gravado } = await this.persistirResultadoIntegracoes(
-      tenantId, contexto.consulta.id, google, undefined, escritaCriacao
-    ).catch((erro: unknown) => {
-      // R4-788-02: a eliminação pode já ter apagado a consulta. O evento criado agora ainda precisa sair.
-      if (erro instanceof NotFoundException) return { consulta: undefined, gravado: false };
-      throw erro;
-    });
-    // Resultado descartado porque a ficha entrou em eliminação depois da leitura acima: o id do evento
-    // não chega ao banco, então ele é removido agora, enquanto o id ainda está em memória.
-    if (!gravado) await this.compensarEventoGoogleCriado(tenantId, contexto.consulta, google, credenciais);
-    if (gravado && gravada) {
-      // R4-709-42: o POST saiu antes de um cancelamento concorrente (que não tinha evento para cancelar). O evento
-      // ficou vinculado à consulta cancelada e é cancelado no Google pelo fluxo de cancelamento.
-      await this.cancelarEventoVinculadoAposCancelamento(tenantId, gravada, google, credenciais, escritaCriacao);
-      // CV-04 fatia 4a: a falha aqui não derruba a criação. O pedido continua no banco, e a rodada o retoma.
-      if (contexto.pedidoDeAvisos) {
-        await this.emitirAvisosPedidos(tenantId, gravada.id, contexto.pedidoDeAvisos).catch(() => undefined);
-      }
-    }
-    return this.responderEstadoAtual(tenantId, contexto.consulta.id);
-  }
-
-  /**
-   * R4-709-42: cancela no Google o evento que um POST (já enviado) vinculou a uma consulta cancelada no meio. Sob o
-   * lock ficha → consulta (finalidade de cancelamento), confere que a consulta está cancelada e vinculada ao evento
-   * deste resultado e aloca o número da escrita; o DELETE decide o aviso aos convidados pela ficha relida
-   * imediatamente antes do envio, como o cancelamento. Devolve a consulta gravada, ou `undefined` sem efeito.
-   */
-  private async cancelarEventoVinculadoAposCancelamento(
-    tenantId: string,
-    consulta: AgendaConsultaOrm,
-    google: ResultadoGoogleCalendar,
-    credenciais: CredenciaisGoogleCalendar | undefined,
-    escritaDoPost: EscritaGoogle
-  ): Promise<AgendaConsultaOrm | undefined> {
-    if (!google.sincronizado || consulta.status !== 'cancelada') return undefined;
-    const escrita = await this.executorTenant.executar(tenantId, (gerenciador) =>
-      prepararCancelamentoDoEventoVinculado(gerenciador, tenantId, consulta.id, google, escritaDoPost)
-    );
-    if (!escrita) return undefined;
-    const resultado = await this.googleCalendar.cancelarEvento({
-      consultaId: consulta.id,
-      calendarId: google.calendarId,
-      eventId: google.eventId,
-      credenciais,
-      decidirAvisoNoEnvio: async () => {
-        const estado = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
-        if (estado === 'indisponivel') return 'abortar';
-        return estado === 'aceita' ? 'notificar' : 'silencioso';
-      }
-    });
-    return this.aplicarResultadoGoogle(tenantId, consulta.id, resultado, 'cancelamento', escrita);
-  }
-
-  /**
-   * CV-02a (R4-684-06, opção C): remove o evento criado no Google quando a ficha deixou de aceitar
-   * efeitos depois da criação. Melhor esforço e sem lançar: a falha da remoção é a janela residual
-   * aceita pelo proprietário até o envio durável da CV-04 (registrada no documento da tarefa).
-   */
-  private async compensarEventoGoogleCriado(
-    tenantId: string,
-    consulta: Pick<AgendaConsultaOrm, 'id' | 'pacienteId'>,
-    google: ResultadoGoogleCalendar,
-    credenciais: CredenciaisGoogleCalendar | undefined
-  ): Promise<void> {
-    // R4-691-07/10: só o evento criado por esta tentativa, com a ficha DELETED (terminal: ninguém mais o adota) e
-    // ainda não vinculado. Em DELETION_PENDING não há remoção síncrona; o evento fica para a reconciliação.
-    if (!google.sincronizado || !google.criadoAgora) return;
-    try {
-      const podeRemover = await this.executorTenant.executar(tenantId, (gerenciador) =>
-        podeCompensarEventoCriado(gerenciador, tenantId, consulta.pacienteId, consulta.id, google.eventId)
-      );
-      if (!podeRemover) return;
-      // R4-691-01: a remoção compensatória não avisa os convidados (a ficha já está em eliminação).
-      await this.googleCalendar.cancelarEvento({
-        calendarId: google.calendarId,
-        eventId: google.eventId,
-        credenciais,
-        notificarConvidados: false
-      });
-    } catch {
-      // Sem log: o evento carrega o nome do paciente; a janela residual está documentada.
-    }
+    const { consulta: { id }, pedidoDeAvisos } = contexto;
+    await this.enviosGoogle.enviarAgora(tenantId, id);
+    // CV-04 fatia 4a: a falha aqui não derruba a criação. O pedido continua no banco, e a rodada o retoma.
+    if (pedidoDeAvisos) await this.emitirAvisosPedidos(tenantId, id, pedidoDeAvisos).catch(() => undefined);
+    return this.responderEstadoAtual(tenantId, id);
   }
 
   /**
@@ -618,15 +491,6 @@ export class ServicoAgenda {
     return this.executorTenant.executar(tenantId, (gerenciador) =>
       lerEstadoFichaParaEfeitos(gerenciador, tenantId, pacienteId)
     );
-  }
-
-  /**
-   * CV-02b lote 2 (R4-691-11): saída sem efeito externo. DELETION_PENDING devolve a consulta (leitura sem efeitos);
-   * DELETED ou ausente responde o 404 uniforme, sem o payload anterior.
-   */
-  private responderSemEfeito(consulta: AgendaConsultaOrm, estado: EstadoFichaParaEfeitos): ConsultaAgendaRespostaDto {
-    if (estado === 'indisponivel') throw new NotFoundException('Consulta nao encontrada.');
-    return this.mapearResposta(consulta);
   }
 
   /**
@@ -858,91 +722,24 @@ export class ServicoAgenda {
       resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)
     );
     // CV-02b lote 2: reprocessar dispara efeitos externos; ficha DELETED responde 404 e DELETION_PENDING, 409.
-    const { consulta, seqEscrita } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
         finalidade: 'escrita',
         escopo: { profissionalId: profissionalIdDoUsuario }
       });
       if (!atual) throw new NotFoundException('Consulta nao encontrada.');
       await this.adotarContatoDaFicha(gerenciador, tenantId, atual);
-      // R4-709-13: o número desta escrita é alocado sob o lock da consulta, antes de qualquer chamada ao Google.
-      return { consulta: atual, seqEscrita: await alocarSeqEscritaGoogle(gerenciador, tenantId, atual.id) };
+      // CV-04 fatia 4b: "tentar agora". O pedido novo recomeça as tentativas, inclusive o que estava bloqueado.
+      await this.enviosGoogle.pedir(gerenciador, tenantId, atual);
+      return atual;
     });
-
-    const credenciais = consulta.profissionalId
-      ? await this.servicoConexao.obterConexaoAtiva(tenantId, consulta.profissionalId)
-      : undefined;
-    // CV-02b lote 2 (opção C, R4-691-02): o lock da decisão foi liberado no commit acima. A ficha é relida
-    // antes do Google e antes de cada canal (criação e republicação).
-    const podeDespachar = () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId);
-    const estadoAntes = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
-    if (estadoAntes !== 'aceita') return this.responderSemEfeito(consulta, estadoAntes);
-    // R4-709-11/12: todo ramo é uma escrita (cancelamento, PATCH ou criação), inclusive consulta encerrada.
-    const escritaReprocessamento = consulta.status === 'cancelada'
-      ? iniciarCancelamentoGoogle(consulta, seqEscrita)
-      : iniciarEscritaGoogle(consulta, (atual) => this.conteudoEventoGoogle(atual), seqEscrita);
-    const google = consulta.status === 'cancelada'
-      ? consulta.googleCalendarId && consulta.googleEventId
-        ? await this.googleCalendar.cancelarEvento({
-            consultaId: consulta.id,
-            calendarId: consulta.googleCalendarId,
-            eventId: consulta.googleEventId,
-            credenciais,
-            // R4-691-44: reprocessar é escrita; ficha que deixou de aceitá-la durante o OAuth não chega ao DELETE.
-            decidirAvisoNoEnvio: async () => ((await podeDespachar()) ? 'notificar' : 'abortar')
-          })
-        : envioGoogleIncerto(consulta)
-          // R4-709-49: um POST sem resposta pode ter criado o evento: confere o id da consulta e apaga o ativo.
-          ? await this.googleCalendar.cancelarEventoDaConsultaSemVinculo({
-              consultaId: consulta.id,
-              envioIncertoDesde: envioIncertoDesdeDaConsulta(consulta),
-              credenciais,
-              decidirAvisoNoEnvio: async () => ((await podeDespachar()) ? 'notificar' : 'abortar')
-            })
-          : { sincronizado: false as const, motivo: 'evento_google_ausente' }
-      : consulta.googleCalendarId && consulta.googleEventId
-        ? await this.googleCalendar.atualizarEvento({
-            calendarId: consulta.googleCalendarId,
-            eventId: consulta.googleEventId,
-            consultaId: consulta.id,
-            ...this.conteudoEventoGoogle(consulta),
-            credenciais,
-            confirmarNoEnvio: podeDespachar,
-            // R4-691-43: o reprocessamento leu a consulta antes; não reenvia conteúdo superado.
-            confirmarVigencia: this.decisaoEscritaGoogle(tenantId, consulta.id, escritaReprocessamento)
-          })
-        : eventoGoogleExcluido(consulta)
-          // R4-709-33: o evento foi excluído no Google; tentar de novo (por causa de um aviso) não o recria.
-          ? resultadoGoogleSemVinculo(consulta)
-          : await this.googleCalendar.criarEvento({
-              resumo: consulta.titulo,
-              descricao: this.montarDescricaoEvento({
-                consulta,
-                pacienteNome: this.nomePacientePayload(consulta),
-                profissionalNome: this.nomeProfissionalPayload(consulta),
-                textoMensagem: ''
-              }),
-              inicioEm: consulta.inicioEm,
-              fimEm: consulta.fimEm,
-              timezone: consulta.timezone,
-              local: consulta.local,
-              emailConvidado: this.emailContatoPayload(consulta),
-              consultaId: consulta.id,
-              credenciais,
-              confirmarNoEnvio: podeDespachar,
-              // R4-709-38: depois do OAuth, sob o lock ficha → consulta, o POST só sai se a consulta continua sem
-              // vínculo, com o mesmo conteúdo e sem exclusão confirmada por outra tentativa.
-              confirmarVigencia: this.decisaoEscritaGoogle(tenantId, consulta.id, escritaReprocessamento)
-            });
+    await this.enviosGoogle.enviarAgora(tenantId, consulta.id);
 
     const cancelamento = consulta.status === 'cancelada';
-    // Evento criado por esta tentativa: se o resultado não for gravado, o id só existe em memória e o evento
-    // é removido (a compensação confere `criadoAgora` e se outra operação já o vinculou).
-    if (!(await podeDespachar())) {
-      await this.observarSemGravar(tenantId, consulta.id, google);
-      await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
-      return this.responderEstadoAtual(tenantId, consulta.id);
-    }
+    // CV-02b lote 2 (opção C, R4-691-02): o lock da decisão foi liberado no commit acima. A ficha é relida antes de cada canal
+    // (criação e republicação).
+    const podeDespachar = () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId);
+    if (!(await podeDespachar())) return this.responderEstadoAtual(tenantId, consulta.id);
 
     // R4-691-15: a consulta é relida depois do Google. O aviso usa o horário atual e só sai se a situação ainda
     // é a que esta operação tratou (cancelada ↔ cancelamento; aberta ↔ agendamento). Mudou no meio: sem aviso, e
@@ -969,11 +766,7 @@ export class ServicoAgenda {
         )
       : { email: null, whatsapp: null, templates: {} };
     const tipoAviso: TipoAvisoConsulta = cancelamento ? 'cancelamento' : 'agendamento';
-    const { consulta: atualizada, gravado } = await this.persistirResultadoIntegracoes(
-      tenantId,
-      consulta.id,
-      google,
-      {
+    const atualizada = await this.persistirAvisos(tenantId, consulta.id, {
         tipo: tipoAviso,
         versao: versaoAvisoConsulta(atual, tipoAviso),
         canais: cancelamento
@@ -988,15 +781,8 @@ export class ServicoAgenda {
         origens: cancelamento
           ? { cancelamentoEmail: idMensagemResultado(anteriores.email), cancelamentoWhatsapp: idMensagemResultado(anteriores.whatsapp) }
           : { email: idMensagemResultado(anteriores.email), whatsapp: idMensagemResultado(anteriores.whatsapp) }
-      },
-      escritaReprocessamento
-    );
-    if (!gravado) await this.compensarEventoGoogleCriado(tenantId, consulta, google, credenciais);
+    });
     if (!atualizada) throw new NotFoundException('Consulta nao encontrada.');
-    // R4-709-42: POST do reprocessamento já enviado quando a consulta foi cancelada: o evento vinculado é cancelado.
-    if (gravado && escritaReprocessamento.tipo === 'evento') {
-      await this.cancelarEventoVinculadoAposCancelamento(tenantId, atualizada, google, credenciais, escritaReprocessamento);
-    }
     return this.responderEstadoAtual(tenantId, consulta.id);
   }
 
@@ -1068,7 +854,7 @@ export class ServicoAgenda {
     const fimEm = this.calcularFim(inicioEm, dados);
     if (fimEm <= inicioEm) throw new BadRequestException('Horario final deve ser posterior ao inicio da consulta.');
 
-    const remarcacao = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+    const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
       // CV-02b lote 2: ficha antes da consulta.
       const atual = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
@@ -1103,41 +889,13 @@ export class ServicoAgenda {
       });
       const salva = await this.salvarConsultaProtegidaContraSobreposicao(() => repositorio.save(atual));
       await this.followups.reconciliarConsultaNaTransacao(gerenciador, tenantId, salva);
-      // R4-709-13: o número da escrita no Google desta remarcação é alocado sob o mesmo lock.
-      return { consulta: salva, seqEscrita: await alocarSeqEscritaGoogle(gerenciador, tenantId, salva.id) };
+      await this.enviosGoogle.pedir(gerenciador, tenantId, salva);
+      return salva;
     });
 
-    if (!remarcacao) return undefined;
-    const { consulta, seqEscrita } = remarcacao;
-    // CV-02b lote 2 (opção C): a ficha é relida antes do efeito externo; se entrou em eliminação depois do
-    // commit, o Google não recebe a remarcação.
-    const credenciais = consulta.profissionalId
-      ? await this.servicoConexao.obterConexaoAtiva(tenantId, consulta.profissionalId)
-      : undefined;
-    const estadoFicha = await this.estadoFichaParaEfeitos(tenantId, consulta.pacienteId);
-    if (estadoFicha !== 'aceita') return this.responderSemEfeito(consulta, estadoFicha);
-    // R4-709-11: remarcação sem evento também é escrita; se um evento for vinculado antes do registro, o registro
-    // relê o vínculo sob lock e o evento (com o horário anterior) vira falha reprocessável.
-    const escrita = iniciarEscritaGoogle(consulta, (atual) => this.conteudoEventoGoogle(atual), seqEscrita);
-    const google = consulta.googleCalendarId && consulta.googleEventId
-      ? await this.googleCalendar.atualizarEvento({
-          calendarId: consulta.googleCalendarId,
-          eventId: consulta.googleEventId,
-          consultaId: consulta.id,
-          ...this.conteudoEventoGoogle(consulta),
-          credenciais,
-          // R4-691-44: releitura da ficha imediatamente antes do PATCH (depois da decisão, R4-709-03).
-          confirmarNoEnvio: () => this.fichaAindaAceitaEfeitos(tenantId, consulta.pacienteId),
-          // R4-691-43: PATCH condicional; a remarcação mais nova vence o PATCH atrasado desta.
-          confirmarVigencia: this.decisaoEscritaGoogle(tenantId, consulta.id, escrita)
-        })
-      // R4-709-34: sem vínculo, não houve chamada ao Google; "evento excluído" é preservado.
-      : resultadoGoogleSemVinculo(consulta);
-
-    // R4-709-02: o resultado só substitui o gravado se esta escrita ainda é a vigente.
-    const remarcadaFinal = await this.aplicarResultadoGoogle(tenantId, consulta.id, google, 'escrita', escrita);
-    if (!remarcadaFinal) throw new NotFoundException('Consulta nao encontrada.');
-    return this.executorTenant.executar(tenantId, (gerenciador) => this.mapearRespostaAtual(gerenciador, remarcadaFinal));
+    if (!consulta) return undefined;
+    await this.enviosGoogle.enviarAgora(tenantId, consulta.id);
+    return this.responderEstadoAtual(tenantId, consulta.id);
   }
 
   async registrarDesfecho(
@@ -1335,8 +1093,6 @@ export class ServicoAgenda {
     propagarParaGoogle: boolean,
     permitirCancelamentoIdempotente = true
   ): Promise<ConsultaAgendaRespostaDto | undefined> {
-    // R4-709-13: o número da escrita do cancelamento no Google é alocado sob o lock que cancela.
-    let seqEscrita: string | undefined;
     const consulta = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
       // CV-02b lote 2: cancelar continua em DELETION_PENDING (decisão de 2026-12-11) e responde 404 em DELETED.
@@ -1351,7 +1107,7 @@ export class ServicoAgenda {
       if (!atual || (escopo.aindaCabe && !(await escopo.aindaCabe(gerenciador)))) return undefined;
       await this.bloquearAgendaProfissional(gerenciador, tenantId, atual.profissionalId);
       if (atual.status === 'cancelada' && permitirCancelamentoIdempotente) {
-        if (propagarParaGoogle) seqEscrita = await alocarSeqEscritaGoogle(gerenciador, tenantId, atual.id);
+        if (propagarParaGoogle) await this.enviosGoogle.pedir(gerenciador, tenantId, atual);
         // R4-788-41: repetir o cancelamento ainda pode criar o primeiro aviso dele, para o contato de agora.
         if (origem === 'profissional' && (await fichaAceitaEfeitosExternos(gerenciador, tenantId, atual.pacienteId))) {
           await this.seguirContatosDaFicha(gerenciador, tenantId, atual);
@@ -1378,7 +1134,7 @@ export class ServicoAgenda {
       });
       atual.motivoCancelamentoCriptografado = motivo ? this.criptografia.criptografar(motivo) : undefined;
       const cancelada = await repositorio.save(atual);
-      if (propagarParaGoogle) seqEscrita = await alocarSeqEscritaGoogle(gerenciador, tenantId, cancelada.id);
+      if (propagarParaGoogle) await this.enviosGoogle.pedir(gerenciador, tenantId, cancelada);
       await this.followups.reconciliarConsultaNaTransacao(gerenciador, tenantId, cancelada);
       await registrarEventoWebhook(gerenciador, tenantId, {
         evento: 'consulta.cancelada',
@@ -1400,68 +1156,17 @@ export class ServicoAgenda {
     if (!consulta) return undefined;
     if (!propagarParaGoogle) return this.mapearResposta(consulta);
 
-    const credenciais = consulta.profissionalId
-      ? await this.servicoConexao.obterConexaoAtiva(tenantId, consulta.profissionalId)
-      : undefined;
-    // CV-02b lote 2 (R4-691-01/09): estado da ficha relido na fronteira do Google, depois do commit.
-    // - DELETION_PENDING (inclusive a que entrou nele depois do commit): remove o evento sem o aviso do Google
-    //   aos convidados, como na notificação OctaClin;
-    // - DELETED ou ausente: nenhum efeito externo e o 404 uniforme (sem devolver dados da ficha eliminada).
-    const estadoFicha = await this.executorTenant.executar(tenantId, (gerenciador) =>
-      lerEstadoFichaParaEfeitos(gerenciador, tenantId, consulta.pacienteId)
-    );
-    if (estadoFicha === 'indisponivel') return undefined;
-    const notificarConvidados = estadoFicha === 'aceita';
-    // R4-691-44: a espera pelo token OAuth pode durar o bastante para a ficha mudar. A decisão final
-    // (avisar, remover sem aviso ou não chamar o Google) usa a leitura feita imediatamente antes do DELETE.
-    const decidirAvisoNoEnvio = async (): Promise<'notificar' | 'silencioso' | 'abortar'> => {
-      const estadoNoEnvio = await this.executorTenant.executar(tenantId, (gerenciador) =>
-        lerEstadoFichaParaEfeitos(gerenciador, tenantId, consulta.pacienteId)
-      );
-      if (estadoNoEnvio === 'indisponivel') return 'abortar';
-      return estadoNoEnvio === 'aceita' ? 'notificar' : 'silencioso';
-    };
-    const google = consulta.googleCalendarId && consulta.googleEventId
-      ? await this.googleCalendar.cancelarEvento({
-          consultaId: consulta.id,
-          calendarId: consulta.googleCalendarId,
-          eventId: consulta.googleEventId,
-          credenciais,
-          ...(notificarConvidados ? {} : { notificarConvidados: false }),
-          decidirAvisoNoEnvio
-        })
-      : envioGoogleIncerto(consulta)
-        // R4-709-49: um POST anterior sem resposta pode ter criado o evento: confere o id da consulta e apaga o ativo.
-        ? await this.googleCalendar.cancelarEventoDaConsultaSemVinculo({
-            consultaId: consulta.id,
-            envioIncertoDesde: envioIncertoDesdeDaConsulta(consulta),
-            credenciais,
-            decidirAvisoNoEnvio
-          })
-        : { sincronizado: false as const, motivo: 'evento_google_ausente' };
-
+    await this.enviosGoogle.enviarAgora(tenantId, consulta.id);
     // R4-691-11: ficha eliminada durante a chamada ao Google → undefined (404 uniforme no chamador).
-    let consultaFinal = await this.aplicarResultadoGoogle(
-      tenantId,
-      consulta.id,
-      google,
-      'cancelamento',
-      iniciarCancelamentoGoogle(consulta, seqEscrita as string)
-    );
+    const consultaFinal = await this.executorTenant.executar(tenantId, (gerenciador) => lerConsultaSemGravar(gerenciador, tenantId, consulta.id));
     if (!consultaFinal) return undefined;
-
-    if (origem === 'profissional') {
-      consultaFinal = await this.notificarCancelamentoAoPaciente(tenantId, consultaFinal, google);
-      if (!consultaFinal) return undefined;
-    }
-
+    if (origem === 'profissional' && !(await this.notificarCancelamentoAoPaciente(tenantId, consultaFinal))) return undefined;
     return this.responderEstadoAtual(tenantId, consulta.id);
   }
 
   private async notificarCancelamentoAoPaciente(
     tenantId: string,
-    consulta: AgendaConsultaOrm,
-    google: ResultadoGoogleCalendar
+    consulta: AgendaConsultaOrm
   ): Promise<AgendaConsultaOrm | undefined> {
     // CV-02b lote 2 (opção C; R4-691-12): o estado da ficha é lido antes de qualquer retorno antecipado.
     // - DELETED ou ausente: undefined (404 uniforme no chamador, sem o DTO anterior);
@@ -1479,8 +1184,7 @@ export class ServicoAgenda {
       EVENTO_CONSULTA_CANCELADA,
       { email: atuais.cancelamentoEmail, whatsapp: atuais.cancelamentoWhatsapp }
     );
-    // O resultado do Google já foi registrado pelo cancelamento; aqui só os avisos.
-    const { consulta: gravada } = await this.persistirResultadoIntegracoes(tenantId, consulta.id, google, {
+    const gravada = await this.persistirAvisos(tenantId, consulta.id, {
       tipo: 'cancelamento',
       versao: versaoAvisoConsulta(consulta, 'cancelamento'),
       canais: { cancelamentoEmail: resultados.email, cancelamentoWhatsapp: resultados.whatsapp },
@@ -1613,13 +1317,14 @@ export class ServicoAgenda {
         }
       });
 
-      const seqEscritaGoogle = await alocarSeqEscritaGoogle(gerenciador, tenantId, consulta.id);
-      const contexto = { consulta, pacienteNome, profissionalNome, emailContato, whatsappContato, textoMensagem, seqEscritaGoogle };
+      const contexto = { consulta, pacienteNome, profissionalNome, emailContato, whatsappContato, textoMensagem };
       const desativada: ResultadoNotificacaoAgenda = { status: 'ignorado', motivo: 'notificacoes_desativadas' };
       if (dados.enviarNotificacoes === false) {
         consulta.notificacoes = { email: desativada, whatsapp: desativada };
-        return { ...contexto, consulta: await repositorio.save(consulta) };
+        contexto.consulta = await repositorio.save(consulta);
       }
+      await this.enviosGoogle.pedir(gerenciador, tenantId, contexto.consulta);
+      if (dados.enviarNotificacoes === false) return contexto;
       // R4-788-01: só o pedido. A consulta ainda pode mudar enquanto o Google responde.
       return { ...contexto, pedidoDeAvisos: await pedirAvisos(gerenciador, tenantId, consulta.id) };
     });
@@ -1684,40 +1389,6 @@ export class ServicoAgenda {
     };
   }
 
-  /**
-   * CV-02b lote 2 (R4-691-03): gravar o resultado do Google trava ficha → consulta. Na remarcação (`escrita`), não
-   * grava se a ficha deixou de aceitar escrita durante a chamada; no cancelamento (finalidade protetiva), grava
-   * em DELETION_PENDING e não grava em DELETED. Sem gravar, devolve a consulta como está.
-   */
-  private async aplicarResultadoGoogle(
-    tenantId: string,
-    consultaId: string,
-    google: ResultadoGoogleCalendar,
-    finalidade: FinalidadeEscritaConsulta,
-    escrita: EscritaGoogle
-  ): Promise<AgendaConsultaOrm | undefined> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
-        finalidade,
-        ignorarFichaBloqueada: true
-      });
-      // R4-691-11: sem gravar. DELETION_PENDING devolve a consulta; DELETED ou ausente, undefined.
-      if (!consulta) {
-        await observarEventoDoResultado(gerenciador, tenantId, consultaId, google);
-        return lerConsultaSemGravar(gerenciador, tenantId, consultaId);
-      }
-      // R4-709-02/07/10/13: vínculo e resumo só por SQL explícito e com a precedência da escrita.
-      await registrarResultadoGoogle(gerenciador, tenantId, consulta, google, escrita);
-      return consulta;
-    });
-  }
-
-  /** R4-779-11: o resultado não será gravado, mas o evento foi visto ativo. */
-  private async observarSemGravar(tenantId: string, consultaId: string, google: ResultadoGoogleCalendar): Promise<void> {
-    if (google.destinoComEvento === undefined) return;
-    await this.executorTenant.executar(tenantId, (gerenciador) => observarEventoDoResultado(gerenciador, tenantId, consultaId, google));
-  }
-
   private async validarConflitoHorario(
     gerenciador: EntityManager,
     tenantId: string,
@@ -1759,39 +1430,25 @@ export class ServicoAgenda {
     if (conflitoManual) throw new BadRequestException(MENSAGEM_CONFLITO_HORARIO);
   }
 
-  private async persistirResultadoIntegracoes(
-    tenantId: string,
-    consultaId: string,
-    google: ResultadoGoogleCalendar,
-    avisos: ResultadoAvisosReprocessados | undefined,
-    escrita?: EscritaGoogle
-  ): Promise<{ consulta: AgendaConsultaOrm | undefined; gravado: boolean }> {
+  /** Sem gravar (ficha em eliminação), a consulta volta como está; `undefined`: a ficha foi eliminada (404 no chamador). */
+  private async persistirAvisos(tenantId: string, consultaId: string, avisos: ResultadoAvisosReprocessados): Promise<AgendaConsultaOrm | undefined> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const repositorio = gerenciador.getRepository(AgendaConsultaOrm);
       // CV-02b lote 2 (como R4-684-06): gravar o resultado é escrita na ficha. Se ela entrou em eliminação
       // durante as chamadas externas, o resultado não é gravado.
       const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
         finalidade: 'escrita',
         ignorarFichaBloqueada: true
       });
-      // R4-691-11: sem gravar, a consulta só volta se a ficha não foi eliminada (undefined → 404 no chamador).
-      if (!consulta) {
-        await observarEventoDoResultado(gerenciador, tenantId, consultaId, google);
-        return { consulta: await lerConsultaSemGravar(gerenciador, tenantId, consultaId), gravado: false };
-      }
-      // R4-709-02/07/10/13: sem escrita (avisos do cancelamento), o Google já foi registrado por quem o chamou.
-      if (escrita) await registrarResultadoGoogle(gerenciador, tenantId, consulta, google, escrita);
-      if (avisos) {
-        consulta.notificacoes = {
-          ...this.mesclarAvisosReprocessados(
-            consulta,
-            avisos,
-            await this.canaisComTemplateSuperado(gerenciador, tenantId, avisos),
-            await this.canaisComFalhaVigente(gerenciador, tenantId, (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda, avisos.canais)
-          )
-        };
-      }
-      return { consulta: await repositorio.save(consulta), gravado: true };
+      if (!consulta) return lerConsultaSemGravar(gerenciador, tenantId, consultaId);
+      consulta.notificacoes = {
+        ...this.mesclarAvisosReprocessados(
+          consulta,
+          avisos,
+          await this.canaisComTemplateSuperado(gerenciador, tenantId, avisos),
+          await this.canaisComFalhaVigente(gerenciador, tenantId, (consulta.notificacoes ?? {}) as NotificacoesConsultaAgenda, avisos.canais)
+        )
+      };
+      return gerenciador.getRepository(AgendaConsultaOrm).save(consulta);
     });
   }
 
@@ -1918,30 +1575,6 @@ export class ServicoAgenda {
     return dados.fimEm
       ? dataValida(dados.fimEm)
       : new Date(inicioEm.getTime() + (dados.duracaoMinutos ?? 50) * 60 * 1000);
-  }
-
-  /** R4-709-03: decisão única sob o lock ficha → consulta, logo antes do PATCH (o adaptador relê a ficha depois). */
-  private decisaoEscritaGoogle(tenantId: string, consultaId: string, escrita: EscritaGoogle) {
-    return (destino?: string | null) =>
-      this.executorTenant.executar(tenantId, (gerenciador) => decidirEscritaGoogle(gerenciador, tenantId, consultaId, escrita, destino));
-  }
-
-  /** R4-691-43: campos do evento do Google derivados da consulta (o mesmo conteúdo em PATCH e na vigência). */
-  private conteudoEventoGoogle(consulta: AgendaConsultaOrm) {
-    return {
-      resumo: consulta.titulo,
-      descricao: this.montarDescricaoEvento({
-        consulta,
-        pacienteNome: this.nomePacientePayload(consulta),
-        profissionalNome: this.nomeProfissionalPayload(consulta),
-        textoMensagem: ''
-      }),
-      inicioEm: consulta.inicioEm,
-      fimEm: consulta.fimEm,
-      timezone: consulta.timezone,
-      local: consulta.local,
-      emailConvidado: this.emailContatoPayload(consulta)
-    };
   }
 
   private adicionarHistorico(payload: Record<string, unknown> | undefined, evento: Record<string, unknown>) {
@@ -2924,21 +2557,6 @@ export class ServicoAgenda {
       hour: '2-digit',
       minute: '2-digit'
     }).format(inicioEm);
-  }
-
-  private montarDescricaoEvento(contexto: ContextoConsultaCriada) {
-    const partes = [
-      `Paciente: ${contexto.pacienteNome}`,
-      contexto.profissionalNome ? `Profissional: ${contexto.profissionalNome}` : undefined,
-      contexto.consulta.local ? `Local: ${contexto.consulta.local}` : undefined,
-      normalizarModalidadeConsulta(contexto.consulta.modalidade) === 'online' && contexto.consulta.linkTeleconsulta
-        ? `Sala online: ${contexto.consulta.linkTeleconsulta}`
-        : undefined,
-      contexto.consulta.observacoes ? `Observacoes: ${contexto.consulta.observacoes}` : undefined,
-      '',
-      'Evento criado automaticamente pelo OctaClin.'
-    ];
-    return partes.filter((parte) => parte !== undefined).join('\n');
   }
 
   private nomePacientePayload(consulta: AgendaConsultaOrm) {

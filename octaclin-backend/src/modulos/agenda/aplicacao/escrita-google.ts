@@ -209,7 +209,7 @@ export function iniciarCancelamentoGoogle(consulta: AgendaConsultaOrm, seq: stri
  * projeção (status encerrado estável, como `concluida`, não supera a escrita: R4-709-12). Cancelamento: consulta
  * cancelada.
  */
-function conteudoVigente(consulta: AgendaConsultaOrm, escrita: EscritaGoogle): boolean {
+export function conteudoVigente(consulta: AgendaConsultaOrm, escrita: EscritaGoogle): boolean {
   if (escrita.tipo === 'cancelamento') return consulta.status === 'cancelada';
   return consulta.status !== 'cancelada' && chaveConteudo(consulta, escrita.projetar) === escrita.chave;
 }
@@ -591,6 +591,7 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
     naoEncontradoEm: _naoEncontradoEm,
     destinoSemEvento: _destinoSemEvento,
     destinoComEvento: _destinoComEvento,
+    conexaoRevogada: _conexaoRevogada,
     ...resto
   } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;

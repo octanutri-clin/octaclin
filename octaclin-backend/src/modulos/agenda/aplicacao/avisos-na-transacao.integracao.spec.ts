@@ -17,6 +17,7 @@ import { ServicoOperacoes } from '../../operacoes/aplicacao/servico-operacoes';
 import { listarFalhasComEnvio } from './conferencia-avisos';
 import { ProcessadorConferenciaAvisos } from './processador-conferencia-avisos';
 import { ServicoAgenda } from './servico-agenda';
+import type { EnviosGoogle } from './envios-google';
 
 const suite = process.env.RLS_TESTCONTAINERS === 'true' ? describe : describe.skip;
 
@@ -50,7 +51,7 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
   let depoisDeAceitar: () => Promise<unknown>;
   /** Roda dentro da chamada ao provedor, antes de ele aceitar ou falhar. */
   let aoTentar: () => Promise<unknown>;
-  let googleRemovidos: string[];
+  let googleRemovidos: string[], google: object;
   let resultadoGoogle: Record<string, unknown>;
   const um = async (sql: string, parametros: unknown[] = []) => (await owner.query(sql, parametros))[0];
   const cair = async () => { throw new ServidorCaiu('processo encerrado'); };
@@ -77,12 +78,17 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
     } as DataSourceOptions).initialize();
     executor = new ExecutorTenant(runtime);
     comunicacoes = new ServicoComunicacoes(executor, {} as never, cripto);
-    const google = {
+    google = {
+      versaoDaAgendaCompartilhada: () => Buffer.from('compartilhada'),
       criarEvento: async () => { await duranteGoogle(); return resultadoGoogle; },
       cancelarEvento: async ({ eventId }: { eventId: string }) => { googleRemovidos.push(eventId); return { sincronizado: true }; }
     };
-    const conexao = { obterConexaoAtiva: async () => { await depoisDoCommit(); return undefined; } };
+    const conexao = { obterConexaoAtiva: async () => { await depoisDoCommit(); return undefined; }, lerConexaoAtiva: async () => undefined };
     agenda = new ServicoAgenda(executor, cripto, google as never, comunicacoes, conexao as never, { reconciliarConsultaNaTransacao: async () => undefined } as never);
+    // Entre o commit da consulta e o envio ao Google.
+    const { enviosGoogle } = agenda as unknown as { enviosGoogle: EnviosGoogle };
+    const enviar = enviosGoogle.enviarAgora.bind(enviosGoogle);
+    enviosGoogle.enviarAgora = async (...alvo) => { await depoisDoCommit(); return enviar(...alvo); };
     operacoes = new ServicoOperacoes(executor, comunicacoes, google as never, conexao as never, {} as never, cripto);
     const provedor = { enviar: async ({ canal, payload }: { canal: { tipo: string }; payload: Record<string, unknown> }) => {
       tentativas.push(payload.consultaInicioEm);
@@ -306,8 +312,8 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
       const listar = comunicacoes.listarCanais.bind(comunicacoes);
       let remarcacao: Promise<unknown> | undefined;
       const [outroPool, novo] = [await new DataSource({ ...runtime.options } as DataSourceOptions).initialize(), novoHorario()];
-      const outraAgenda = new ServicoAgenda(new ExecutorTenant(outroPool), cripto, {} as never, comunicacoes,
-        { obterConexaoAtiva: async () => undefined } as never, { reconciliarConsultaNaTransacao: async () => undefined } as never);
+      const outraAgenda = new ServicoAgenda(new ExecutorTenant(outroPool), cripto, { versaoDaAgendaCompartilhada: () => undefined } as never, comunicacoes,
+        { lerConexaoAtiva: async () => undefined } as never, { reconciliarConsultaNaTransacao: async () => undefined } as never);
       const espiao = jest.spyOn(comunicacoes, 'listarCanais').mockImplementation(async (tenantId, transacao) => {
         if (transacao && !remarcacao) {
           const [{ id }] = await consultas(a);
@@ -417,6 +423,7 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
 
   it('retomada de consulta que já foi apagada: o pedido se encerra', async () => {
     await criarECair(a);
+    await owner.query('delete from agenda_envios_google where tenant_id=$1', [a.tenantId]);
     await owner.query('delete from agenda_consultas where tenant_id=$1', [a.tenantId]);
     await envelhecer();
     await rodadas();
@@ -2425,7 +2432,7 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
 
         it('campo vazio: o contato recusado não entra na consulta nem no convite do Google, e a agenda diz por quê', async () => {
           const convidados: unknown[] = [];
-          const criarEvento = jest.spyOn((agenda as unknown as { googleCalendar: { criarEvento: (dados: { emailConvidado?: string }) => Promise<unknown> } }).googleCalendar, 'criarEvento')
+          const criarEvento = jest.spyOn(google as unknown as { criarEvento: (dados: { emailConvidado?: string }) => Promise<unknown> }, 'criarEvento')
             .mockImplementation(async ({ emailConvidado }) => { convidados.push(emailConvidado); return resultadoGoogle; });
           try { await criar(a, await comContatos(recusando(canal)), VAZIO); } finally { criarEvento.mockRestore(); }
           await rodadas();
@@ -3203,18 +3210,21 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
   describe('R4-788-02: ficha eliminada durante a criação', () => {
     const evento = { sincronizado: true, calendarId: 'primary', eventId: 'evento-criado', criadoAgora: true };
     const eliminar = () => owner.query(`update pacientes set status_ciclo_vida='DELETED' where tenant_id=$1 and status_ciclo_vida='ACTIVE'`, [a.tenantId]);
-    /** Roda `acao` logo antes ou logo depois de um passo da agenda. */
-    const junto = (passo: string, momento: 'antes' | 'depois', acao: () => Promise<unknown>) => {
-      const alvo = agenda as unknown as Record<string, (...x: unknown[]) => Promise<unknown>>;
-      const original = alvo[passo].bind(agenda);
+    /** Roda `acao` logo depois de um passo da agenda. */
+    const junto = (passo: string, acao: () => Promise<unknown>) => {
+      const dono = passo === 'enviarAgora' ? (agenda as unknown as { enviosGoogle: object }).enviosGoogle : agenda;
+      const alvo = dono as Record<string, (...x: unknown[]) => Promise<unknown>>;
+      const original = alvo[passo].bind(dono);
       return jest.spyOn(alvo, passo).mockImplementation(async (...x) => {
-        if (momento === 'antes') await acao();
         const resultado = await original(...x);
-        if (momento === 'depois') await acao();
+        await acao();
         return resultado;
       });
     };
-    const apagarConsultas = () => owner.query('delete from agenda_consultas where tenant_id=$1', [a.tenantId]);
+    const apagarConsultas = async () => {
+      await owner.query('delete from agenda_envios_google where tenant_id=$1', [a.tenantId]);
+      await owner.query('delete from agenda_consultas where tenant_id=$1', [a.tenantId]);
+    };
 
     it('antes da chamada ao Google: 404, sem criar evento', async () => {
       let chamou = false;
@@ -3224,34 +3234,22 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
       expect(chamou).toBe(false);
     });
 
-    it('durante a chamada: 404 e o evento criado é removido', async () => {
+    // O evento fica para a fila de remoção, criada na transação da eliminação (`limpar-agenda-ficha.ts`).
+    it.each([['ainda existe', false], ['já foi apagada', true]])('durante a chamada, com a consulta que %s: 404, sem vínculo nem exclusão aqui', async (_nome, apagar) => {
       resultadoGoogle = evento;
-      duranteGoogle = async () => { await eliminar(); };
+      duranteGoogle = async () => { await eliminar(); if (apagar) await apagarConsultas(); };
       await expect(criar(a, await ficha(a))).rejects.toThrow(NotFoundException);
-      expect(googleRemovidos).toEqual(['evento-criado']);
-    });
-
-    it.each([['ainda existe', false], ['já foi apagada', true]])('depois da última leitura da ficha, com a consulta que %s: 404 e o evento criado é removido', async (_nome, apagar) => {
-      resultadoGoogle = evento;
-      const espiao = junto('persistirResultadoIntegracoes', 'antes', async () => {
-        await eliminar();
-        if (apagar) await apagarConsultas();
-      });
-      try {
-        await expect(criar(a, await ficha(a))).rejects.toThrow(NotFoundException);
-      } finally {
-        espiao.mockRestore();
-      }
-      expect(googleRemovidos).toEqual(['evento-criado']);
+      expect(googleRemovidos).toEqual([]);
+      expect(await owner.query('select google_event_id as evento from agenda_consultas')).toEqual(apagar ? [] : [{ evento: null }]);
     });
 
     it.each([
-      ['enquanto o evento do cancelamento concorrente é conferido', 'cancelarEventoVinculadoAposCancelamento', false],
+      ['depois do envio ao Google', 'enviarAgora', false],
       ['depois de os avisos nascerem', 'emitirAvisosPedidos', false],
       ['depois de os avisos nascerem, com a consulta apagada', 'emitirAvisosPedidos', true],
       ['depois de os avisos irem para a fila', 'publicarAvisosGravados', false]
     ])('%s: 404, sem o nome e o horário da criação', async (_nome, passo, apagar) => {
-      const espiao = junto(passo, 'depois', async () => { await eliminar(); if (apagar) await apagarConsultas(); });
+      const espiao = junto(passo, async () => { await eliminar(); if (apagar) await apagarConsultas(); });
       try {
         await expect(criar(a, await ficha(a))).rejects.toThrow(new NotFoundException('Consulta nao encontrada.'));
         expect(espiao).toHaveBeenCalledTimes(1);
@@ -3263,28 +3261,14 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
     });
 
     it.each([
-      ['durante a limpeza do evento criado, na criação', 'compensarEventoGoogleCriado', async () => criar(a, await ficha(a))],
-      ['depois de gravar, ao tentar de novo as integrações', 'persistirResultadoIntegracoes', async () => {
-        const [{ id }] = await consultas(a);
-        return agenda.reprocessarIntegracoes(a.tenantId, id, a.admin);
-      }],
-      ['durante a chamada ao Google, ao tentar de novo as integrações', 'compensarEventoGoogleCriado', async () => {
-        const [{ id }] = await consultas(a);
-        return agenda.reprocessarIntegracoes(a.tenantId, id, a.admin);
-      }, true],
-      ['depois de publicar, no cancelamento', 'publicarAvisosGravados', async () => {
-        const [{ id }] = await consultas(a);
-        return agenda.cancelarConsulta(a.tenantId, id, {}, a.admin);
-      }]
-    ] as Array<[string, string, () => Promise<unknown>, boolean?]>)('%s: 404', async (_nome, passo, operacao, jaCriada = false) => {
-      if (passo !== 'compensarEventoGoogleCriado' || jaCriada) await criar(a, await ficha(a));
-      if (passo === 'compensarEventoGoogleCriado') {
-        resultadoGoogle = evento;
-        duranteGoogle = async () => { await owner.query(`update pacientes set status_ciclo_vida='DELETION_PENDING' where tenant_id=$1 and status_ciclo_vida='ACTIVE'`, [a.tenantId]); };
-      }
-      const espiao = junto(passo, 'depois', () => owner.query(`update pacientes set status_ciclo_vida='DELETED' where tenant_id=$1`, [a.tenantId]));
+      ['depois do envio ao Google, ao tentar de novo as integrações', 'enviarAgora', (id: string) => agenda.reprocessarIntegracoes(a.tenantId, id, a.admin)],
+      ['depois de gravar, ao tentar de novo as integrações', 'persistirAvisos', (id: string) => agenda.reprocessarIntegracoes(a.tenantId, id, a.admin)],
+      ['depois de publicar, no cancelamento', 'publicarAvisosGravados', (id: string) => agenda.cancelarConsulta(a.tenantId, id, {}, a.admin)]
+    ] as Array<[string, string, (id: string) => Promise<unknown>]>)('%s: 404', async (_nome, passo, operacao) => {
+      const { id } = await criar(a, await ficha(a));
+      const espiao = junto(passo, eliminar);
       try {
-        await expect(operacao()).rejects.toThrow(NotFoundException);
+        await expect(operacao(id)).rejects.toThrow(NotFoundException);
         expect(espiao).toHaveBeenCalled();
       } finally {
         espiao.mockRestore();
@@ -3293,7 +3277,7 @@ suite('CV-04 fatia 4a: avisos da consulta sem perda nem horário velho (PostgreS
 
     it('a resposta mostra a consulta como está no banco, não como foi criada', async () => {
       let novo = '';
-      const espiao = junto('emitirAvisosPedidos', 'depois', async () => { novo = await remarcar(a); });
+      const espiao = junto('emitirAvisosPedidos', async () => { novo = await remarcar(a); });
       try {
         expect(await criar(a, await ficha(a))).toMatchObject({ inicioEm: new Date(novo), status: 'reagendada', pacienteNome: 'Paciente sintetico', profissionalNome: 'Profissional sintetico' });
       } finally {

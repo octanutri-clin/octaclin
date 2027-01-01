@@ -214,6 +214,13 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
 - Decisao: a agenda interna e a fonte operacional, inclusive sem Google
   conectado. Google Calendar, email e WhatsApp sao efeitos externos
   observaveis e recuperaveis, nunca pre-condicao para persistir a consulta.
+- Envio ao Google (CV-04 fatia 4b): a consulta grava na propria transacao um
+  pedido em `agenda_envios_google`, no maximo um por consulta e sem conteudo.
+  A tentativa na hora e a rotina de cada minuto reservam o pedido, decidem pelo
+  estado atual sob as travas ficha -> consulta -> pedido, chamam o Google fora de
+  transacao e registram com a precedencia abaixo. Dono unico por estado: ficha
+  nao eliminada, esta fila; ficha `DELETED`, a fila de remocao
+  (`agenda_remocoes_google`). Excecao ate a fatia 4c: a Central operacional.
 - Concorrencia: toda mutacao que ocupa ou libera horario adquire trava
   transacional por `tenantId` e `profissionalId`, cobrindo a corrida entre as
   tabelas de consulta e bloqueio manual.

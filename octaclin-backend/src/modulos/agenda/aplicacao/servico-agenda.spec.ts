@@ -13,7 +13,7 @@ import { AgendaBloqueioExternoOrm } from '../infraestrutura/agenda-bloqueio-exte
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { AgendaRecorrenciaOrm } from '../infraestrutura/agenda-recorrencia.orm';
 import { ServicoAgenda } from './servico-agenda';
-import { ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO, ERRO_EVENTO_GOOGLE_PENDENTE, SQL_OBSERVAR_EVENTO_GOOGLE } from './escrita-google';
+import { ERRO_EVENTO_GOOGLE_DESATUALIZADO, ERRO_EVENTO_GOOGLE_INCERTO, SQL_OBSERVAR_EVENTO_GOOGLE } from './escrita-google';
 import { versaoAvisoConsulta } from '../dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../../comunicacoes/dominio/revisao-mensagem';
 
@@ -29,12 +29,9 @@ const REVISAO_TEMPLATE_EMAIL = revisaoTemplateMensagem({ id: 'template-email', c
 const avisosForaDaTransacao = (comunicacoes: { dispararAvisoAgenda: jest.Mock }) =>
   comunicacoes.dispararAvisoAgenda.mock.calls.filter(([, , opcoes]) => !(opcoes as { transacao?: unknown } | undefined)?.transacao);
 
-/** Roda `acao` depois da última leitura da ficha e antes de o resultado do Google ser gravado. */
-function antesDeGravarResultado(servico: ServicoAgenda, acao: () => void) {
-  const alvo = servico as unknown as { persistirResultadoIntegracoes: (...x: unknown[]) => Promise<unknown> };
-  const original = alvo.persistirResultadoIntegracoes.bind(servico);
-  jest.spyOn(alvo, 'persistirResultadoIntegracoes').mockImplementation(async (...x) => { acao(); return original(...x); });
-}
+/** O que o envio decidiu sobre o aviso aos convidados, perguntado agora. */
+const avisoDoDelete = (google: { cancelarEvento: jest.Mock }) =>
+  (google.cancelarEvento.mock.calls.at(-1)![0] as { decidirAvisoNoEnvio: () => Promise<string> }).decidirAvisoNoEnvio();
 
 const usuarioColaborador: UsuarioAutenticado = {
   usuarioId: 'usuario-colaborador-1',
@@ -211,11 +208,45 @@ function criarServico(dados: Record<string, unknown> = {}) {
   };
   // R4-709-10/13: SQL explícito dos escritores do Google aplicado às linhas "no banco" da consulta.
   const seqsEscrita = new Map<unknown, number>();
+  // CV-04 fatia 4b: fila de envio ao Google, com o mínimo do SQL que o serviço usa (a regra real é coberta no PostgreSQL).
+  const fila = new Map<unknown, { pedido: number; vista: string; reserva?: string; estado: string; venceEm: number; tentativas: number; erro?: unknown }>();
+  /** Gancho: já gravado o pedido e antes de quem o envia reservar. */
+  const antesDoEnvio = jest.fn(async (): Promise<unknown> => undefined);
+  const consultarFila = async (sql: string, parametros: unknown[]): Promise<unknown> => {
+    const [, id, reserva] = parametros;
+    const linha = fila.get(id);
+    if (sql.startsWith('insert into agenda_envios_google')) {
+      const vista = String(repositorios.consulta.linhas(id)[0]?.googleEscritaSeq ?? 0);
+      fila.set(id, linha ? { ...linha, pedido: linha.pedido + 1, vista, estado: 'pendente', tentativas: 0, venceEm: linha.reserva ? linha.venceEm : 0 }
+        : { pedido: 1, vista, estado: 'pendente', venceEm: 0, tentativas: 0 });
+      return [];
+    }
+    if (sql.includes('reserva = gen_random_uuid()')) {
+      await antesDoEnvio();
+      const consulta = repositorios.consulta.linhas(id)[0];
+      const ficha = (await repositorios.paciente.findOne({ where: { id: consulta?.pacienteId } })) as { statusCicloVida?: string } | null;
+      const atual = fila.get(id);
+      const espera = ficha?.statusCicloVida === 'DELETION_PENDING' && consulta?.status !== 'cancelada';
+      if (!atual || atual.estado !== 'pendente' || atual.venceEm > Date.now() || espera) return [[], 0];
+      Object.assign(atual, { reserva: `reserva-${id}-${atual.pedido}-${atual.tentativas}`, tentativas: atual.tentativas + 1, venceEm: Infinity });
+      return [[{ id, consultaId: id, reserva: atual.reserva, tentativas: atual.tentativas }], 1];
+    }
+    if (sql.startsWith('select pedido::text')) return linha && linha.reserva === reserva ? [{ pedido: String(linha.pedido), vista: linha.vista }] : [];
+    if (sql.startsWith('delete from agenda_envios_google')) return [[], fila.delete(id) ? 1 : 0];
+    if (sql.includes('reserva = null') && linha) {
+      const [, , estado, erro, , , espera] = parametros;
+      Object.assign(linha, { reserva: undefined, estado, erro, venceEm: espera ? Infinity : 0 });
+      return [[], 1];
+    }
+    if (linha) linha.pedido += 1;
+    return [[], linha ? 1 : 0];
+  };
   const gerenciador = {
     // Transação aninhada: no banco é um savepoint; aqui a operação roda no mesmo gerenciador.
     transaction: jest.fn(async (operacao: (g: unknown) => Promise<unknown>): Promise<unknown> => operacao(gerenciador)),
     query: jest.fn(async (sql?: string, parametros: unknown[] = []) => {
       if (typeof sql !== 'string') return [];
+      if (sql.includes('agenda_envios_google')) return consultarFila(sql, parametros);
       const [id] = parametros;
       // CV-04 fatia 4a: o pedido de avisos da criação continua com quem o reivindicou, com os dois canais.
       if (sql.includes("select payload->'canais'")) return [{ canais: ['email', 'whatsapp'] }];
@@ -224,7 +255,10 @@ function criarServico(dados: Record<string, unknown> = {}) {
         const naLinha = Number(repositorios.consulta.linhas(id)[0]?.googleEscritaSeq ?? 0);
         const proxima = Math.max(seqsEscrita.get(id) ?? 0, naLinha) + 1;
         seqsEscrita.set(id, proxima);
-        for (const linha of repositorios.consulta.linhas(id)) linha.googleEscritaSeq = String(proxima);
+        for (const linha of repositorios.consulta.linhas(id)) {
+          if (linha.googleDestinosSeq === String(naLinha)) linha.googleDestinosSeq = String(proxima);
+          linha.googleEscritaSeq = String(proxima);
+        }
         return [{ seq: String(proxima) }];
       }
       if (sql.includes('SET google_destinos')) {
@@ -282,6 +316,8 @@ function criarServico(dados: Record<string, unknown> = {}) {
       `cega:${tenant}:${marca.consultaId}:${marca.tipo}:${marca.versao}`)
   } as unknown as CriptografiaDadosSensiveis;
   const googleCalendar = {
+    // Sem conexão própria, a agenda compartilhada do servidor (padrão destes testes).
+    versaoDaAgendaCompartilhada: jest.fn((): Buffer | undefined => Buffer.from('compartilhada')),
     criarEvento: jest.fn(async (): Promise<Record<string, unknown>> => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true })),
     atualizarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' })),
     cancelarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' })),
@@ -322,7 +358,9 @@ function criarServico(dados: Record<string, unknown> = {}) {
     return 'retomada';
   });
   const servicoConexao = {
-    obterConexaoAtiva: jest.fn(async () => (dados.credenciaisGoogle as unknown) ?? undefined)
+    clienteConfigurado: () => true,
+    lerConexaoAtiva: jest.fn(async () => (dados.credenciaisGoogle ? { refreshTokenCriptografado: Buffer.from('cifrado') } : undefined)),
+    credenciaisDaConexao: jest.fn(() => dados.credenciaisGoogle)
   };
 
   return {
@@ -340,6 +378,8 @@ function criarServico(dados: Record<string, unknown> = {}) {
     googleCalendar,
     comunicacoes,
     servicoConexao,
+    fila,
+    antesDoEnvio,
     criptografia
   };
 }
@@ -786,7 +826,7 @@ describe('ServicoAgenda', () => {
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
   });
 
-  it('CV-02a (R4-684-06, opção C; R4-691-10): eliminação confirmada durante a chamada ao Google bloqueia notificações e remove o evento criado', async () => {
+  it('CV-02a (R4-684-06, opção C; R4-691-10): eliminação confirmada durante a chamada ao Google bloqueia notificações; o evento fica para a fila de remoção', async () => {
     const paciente = pacienteSintetico('ACTIVE');
     const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
     googleCalendar.criarEvento.mockImplementationOnce(async () => {
@@ -799,9 +839,7 @@ describe('ServicoAgenda', () => {
     expect(googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
     expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
-    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
-      expect.objectContaining({ calendarId: 'primary', eventId: 'event-em-voo', notificarConvidados: false })
-    );
+    expect(googleCalendar.cancelarEvento).not.toHaveBeenCalled();
     expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
   });
 
@@ -854,21 +892,6 @@ describe('ServicoAgenda', () => {
     expect(comunicacoes.conferirMensagemParaRepublicar).not.toHaveBeenCalled();
   });
 
-  it('CV-02a (R4-684-06, opção C; R4-691-10): eliminação confirmada logo antes de gravar descarta o resultado e remove o evento criado', async () => {
-    const paciente = pacienteSintetico('ACTIVE');
-    const { servico, repositorios, googleCalendar, comunicacoes } = criarServico({ paciente, profissional: profissionalSintetico });
-    antesDeGravarResultado(servico, () => { paciente.statusCicloVida = 'DELETED'; });
-    // R4-788-02: o retrato montado na criação não volta depois da eliminação.
-    await expect(servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
-      inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true, emailContato: 'sintetico@example.com' },
-      usuarioColaborador)).rejects.toThrow(NotFoundException);
-    expect(repositorios.consulta.save).toHaveBeenCalledTimes(1);
-    expect(googleCalendar.cancelarEvento).toHaveBeenCalledWith(
-      expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' })
-    );
-    expect(comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
-  });
-
   describe('R4-779-11: a ficha muda e o resultado do Google é descartado, mas a agenda em que o evento foi visto fica registrada', () => {
     const criado = { sincronizado: true, calendarId: 'primary', eventId: 'event-1', criadoAgora: true, destinoComEvento: 'agenda-vista' };
     const novaConsulta = { pacienteId: 'paciente-1', profissionalId: 'profissional-1', inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60,
@@ -876,19 +899,18 @@ describe('ServicoAgenda', () => {
     const observadas = (montado: ReturnType<typeof criarServico>) =>
       montado.gerenciador.query.mock.calls.filter(([sql]) => sql === SQL_OBSERVAR_EVENTO_GOOGLE).map(([, parametros]) => (parametros as unknown[])[2]);
 
-    it.each([['na criação, durante o Google', false, false], ['na criação, logo antes de gravar', false, true], ['no reprocessamento, durante os avisos', true, true]])('%s', async (_nome, reprocessar, depoisDoGoogle) => {
+    it.each([['na criação, durante o Google', false], ['no reprocessamento, durante os avisos', true]])('%s', async (_nome, reprocessar) => {
       const paciente = pacienteSintetico('ACTIVE');
       const consulta = { id: 'consulta-1', tenantId: 'tenant-1', pacienteId: 'paciente-1', profissionalId: 'profissional-1', titulo: 'Consulta sintetica', status: 'agendada',
         inicioEm: new Date('2026-07-22T12:00:00.000Z'), fimEm: new Date('2026-07-22T13:00:00.000Z'), timezone: 'America/Sao_Paulo', payload: { emailContato: 'sintetico@example.com' } };
       const montado = criarServico({ paciente, profissional: profissionalSintetico, ...(reprocessar ? { consultas: [consulta] } : {}) });
       const bloquear = () => { paciente.statusCicloVida = 'DELETION_PENDING'; };
       montado.googleCalendar.criarEvento.mockImplementation(async () => {
-        if (!depoisDoGoogle) bloquear();
+        if (!reprocessar) bloquear();
         return criado;
       });
       const conferir = montado.comunicacoes.conferirMensagemParaRepublicar.getMockImplementation()!;
       montado.comunicacoes.conferirMensagemParaRepublicar.mockImplementation(async (...args: unknown[]) => { bloquear(); return conferir(...args); });
-      if (depoisDoGoogle && !reprocessar) antesDeGravarResultado(montado.servico, bloquear);
       await (reprocessar ? montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador)
         : montado.servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador));
       expect(paciente.statusCicloVida).toBe('DELETION_PENDING');
@@ -899,8 +921,8 @@ describe('ServicoAgenda', () => {
 
   it('R4-691-44: ficha que entra em eliminação durante a busca da conexão não chega ao adaptador do Google', async () => {
     const paciente = pacienteSintetico('ACTIVE');
-    const { servico, googleCalendar, servicoConexao } = criarServico({ paciente, profissional: profissionalSintetico });
-    servicoConexao.obterConexaoAtiva.mockImplementationOnce(async () => {
+    const { servico, googleCalendar, antesDoEnvio } = criarServico({ paciente, profissional: profissionalSintetico });
+    antesDoEnvio.mockImplementationOnce(async () => {
       paciente.statusCicloVida = 'DELETION_PENDING';
       return undefined;
     });
@@ -951,14 +973,14 @@ describe('ServicoAgenda', () => {
     const salvar = repositorios.consulta.save.getMockImplementation()!;
     repositorios.consulta.save.mockImplementation(async (entrada: Record<string, unknown>) => {
       const salva = await salvar(entrada);
-      // Terceiro save: o do resumo dos avisos, a última gravação antes de publicar.
-      if (repositorios.consulta.save.mock.calls.length === 3) paciente.statusCicloVida = 'DELETION_PENDING';
+      // Segundo save: o do resumo dos avisos, a última gravação antes de publicar.
+      if (repositorios.consulta.save.mock.calls.length === 2) paciente.statusCicloVida = 'DELETION_PENDING';
       return salva;
     });
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true,
       emailContato: 'sintetico@example.com', whatsappContato: '5500000000000' }, usuarioColaborador);
-    expect(repositorios.consulta.save).toHaveBeenCalledTimes(3);
+    expect(repositorios.consulta.save).toHaveBeenCalledTimes(2);
     expect(comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
   });
 
@@ -1010,7 +1032,7 @@ describe('ServicoAgenda', () => {
     expect(comunicacoes.publicarEventoNotificacao.mock.calls).toEqual([['tenant-1', 'mensagem-whatsapp']]);
   });
 
-  it('CV-02a (R4-684-06, opção C): ficha que segue aceitando escrita não aciona a compensação', async () => {
+  it('CV-02a (R4-684-06, opção C): ficha que segue aceitando escrita não cancela o evento criado', async () => {
     const { servico, googleCalendar } = criarServico({ paciente: pacienteSintetico('ACTIVE'), profissional: profissionalSintetico });
     await servico.criarConsulta('tenant-1', { pacienteId: 'paciente-1', profissionalId: 'profissional-1',
       inicioEm: '2026-07-22T12:00:00.000Z', duracaoMinutos: 60, enviarNotificacoes: true }, usuarioColaborador);
@@ -1060,7 +1082,7 @@ describe('ServicoAgenda', () => {
     );
     expect(googleCalendar.criarEvento).toHaveBeenCalledWith(
       expect.objectContaining({
-        resumo: 'Consulta OctaClin - Ana Paula',
+        resumo: 'Consulta - Ana Paula',
         inicioEm: new Date('2026-07-22T12:00:00.000Z'),
         fimEm: new Date('2026-07-22T13:00:00.000Z'),
         timezone: 'America/Sao_Paulo',
@@ -1398,11 +1420,13 @@ describe('ServicoAgenda', () => {
           expect(new Date(resposta.inicioEm).toISOString()).toBe('2026-07-23T16:00:00.000Z');
         });
 
-        it('R4-709-34: remarcação sem vínculo e sem evento excluído continua gravando "ausente"', async () => {
+        it('CV-04 fatia 4b: remarcação sem vínculo e sem evento excluído cria o evento, já no horário novo', async () => {
           const montado = cenario('ACTIVE');
           Object.assign(estadoBanco(montado), { googleCalendarId: null, googleEventId: null });
           await montado.servico.remarcarConsulta('tenant-1', 'consulta-1', dezesseis, usuarioColaborador);
-          expect(resumo(montado)).toEqual({ sincronizado: false, motivo: 'evento_google_ausente' });
+          expect(montado.googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
+          expect(montado.googleCalendar.criarEvento).toHaveBeenCalledWith(expect.objectContaining({ inicioEm: new Date(dezesseis.inicioEm) }));
+          expect(resumo(montado)).toEqual(expect.objectContaining({ sincronizado: true }));
         });
       });
 
@@ -1417,6 +1441,9 @@ describe('ServicoAgenda', () => {
             googleResumoSeq: '1',
             googleEscritaSeq: '1'
           });
+        /** Quem não usa a fila (a Central) confirmou a exclusão enquanto A estava no Google. */
+        const excluirPelaCentral = (montado: ReturnType<typeof cenario>) =>
+          Object.assign(estadoBanco(montado), { googleResumo: cancelado, googleResumoSeq: '3', googleEscritaSeq: '3' });
 
         it('R4-709-38: POST de A não sai quando B confirmou a exclusão enquanto A esperava o OAuth', async () => {
           const montado = cenario('ACTIVE');
@@ -1424,18 +1451,18 @@ describe('ServicoAgenda', () => {
           let decisaoA: Decisao | undefined;
           montado.googleCalendar.criarEvento
             .mockImplementationOnce((async (entradaA: EntradaCriar) => {
-              await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+              excluirPelaCentral(montado);
               decisaoA = await entradaA.confirmarVigencia?.();
               return decisaoA === 'vigente'
                 ? { ...sucesso('a'), criadoAgora: true }
                 : { sincronizado: false, motivo: 'remarcacao_superada' };
-            }) as never)
-            .mockImplementationOnce((async () => cancelado) as never);
+            }) as never);
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(decisaoA).toBe('superada');
           expect(resumo(montado)).toEqual(cancelado);
           expect(estadoBanco(montado).googleEventId).toBeNull();
-          // Os avisos das duas tentativas continuam.
+          expect(montado.googleCalendar.criarEvento).toHaveBeenCalledTimes(1);
+          // Os avisos continuam.
           expect(montado.comunicacoes.dispararAvisoAgenda).toHaveBeenCalled();
         });
 
@@ -1458,10 +1485,9 @@ describe('ServicoAgenda', () => {
           semVinculo(montado);
           montado.googleCalendar.criarEvento
             .mockImplementationOnce((async () => {
-              await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
+              excluirPelaCentral(montado);
               return { ...sucesso('a'), criadoAgora: true };
-            }) as never)
-            .mockImplementationOnce((async () => cancelado) as never);
+            }) as never);
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(estadoBanco(montado).googleEventId).toBeNull();
           expect(resumo(montado)).toEqual(cancelado);
@@ -1492,7 +1518,7 @@ describe('ServicoAgenda', () => {
           expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledTimes(1);
         });
 
-        it('R4-709-44: remarcação durante o OAuth do POST deixa pendência reprocessável (não "ausente")', async () => {
+        it('R4-709-44: remarcação durante o OAuth do POST: o evento nasce uma vez, com o horário novo', async () => {
           const montado = cenario('ACTIVE');
           semVinculo(montado);
           montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: EntradaCriar) => {
@@ -1502,8 +1528,10 @@ describe('ServicoAgenda', () => {
               : { sincronizado: false, motivo: 'remarcacao_superada' };
           }) as never);
           await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-          expect(resumo(montado)).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_PENDENTE });
-          expect(estadoBanco(montado).googleEventId).toBeNull();
+          expect(montado.googleCalendar.criarEvento).toHaveBeenCalledTimes(2);
+          expect(montado.googleCalendar.criarEvento).toHaveBeenLastCalledWith(expect.objectContaining({ inicioEm: new Date(dezoito.inicioEm) }));
+          expect(resumo(montado)).toEqual(expect.objectContaining({ sincronizado: true }));
+          expect(montado.fila.size).toBe(0);
         });
 
         describe('R4-709-49: POST enviado com resposta perdida e consulta cancelada no meio', () => {
@@ -1515,10 +1543,13 @@ describe('ServicoAgenda', () => {
             envioIncertoDesde: expect.any(String)
           };
           const respostaPerdida = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true };
+          /** CV-04 fatia 4b: o pedido do cancelamento confere em seguida, mas a criação ainda pode estar chegando ao Google. */
+          const aindaNaoAchou = { sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true };
 
           it('a consulta cancelada fica com pendência reprocessável (não "ausente")', async () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
+            montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(aindaNaoAchou);
             montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               return respostaPerdida;
@@ -1527,6 +1558,7 @@ describe('ServicoAgenda', () => {
             expect(estadoBanco(montado).status).toBe('cancelada');
             expect(resumo(montado)).toEqual(incerta);
             expect(estadoBanco(montado).googleEventId).toBeNull();
+            expect(montado.fila.get('consulta-1')).toEqual(expect.objectContaining({ estado: 'pendente', erro: 'falha_google_calendar' }));
           });
 
           it('tentar de novo confere o id da consulta no Google e apaga o evento ativo', async () => {
@@ -1563,13 +1595,14 @@ describe('ServicoAgenda', () => {
           it('conferência sem evento no Google troca a pendência por "ausente"', async () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
+            montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(aindaNaoAchou);
             montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               return respostaPerdida;
             }) as never);
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-            expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledTimes(1);
+            expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledTimes(2);
             expect(resumo(montado)).toEqual({ sincronizado: false, motivo: 'evento_google_ausente' });
           });
 
@@ -1615,19 +1648,18 @@ describe('ServicoAgenda', () => {
           it('R4-709-54: 404 logo depois do envio incerto mantém a pendência e a próxima tentativa confere de novo', async () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
+            montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(aindaNaoAchou);
             montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               return respostaPerdida;
             }) as never);
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-            montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce({
-              sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true
-            });
+            montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(aindaNaoAchou);
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             expect(resumo(montado)).toEqual(incerta);
             montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(sucesso('a'));
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-            expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledTimes(2);
+            expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).toHaveBeenCalledTimes(3);
             expect(estadoBanco(montado)).toEqual(expect.objectContaining({ status: 'cancelada', googleEventId: 'event-1' }));
           });
 
@@ -1645,7 +1677,8 @@ describe('ServicoAgenda', () => {
 
           it('controle — consulta cancelada com "ausente" comum não chama o Google ao tentar de novo', async () => {
             const montado = cenario('ACTIVE');
-            semVinculo(montado);
+            // A lista de agendas conta a história inteira e está vazia: nada foi enviado.
+            Object.assign(semVinculo(montado), { googleDestinos: [], googleDestinosSeq: '1' });
             await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             expect(montado.googleCalendar.cancelarEventoDaConsultaSemVinculo).not.toHaveBeenCalled();
@@ -1677,7 +1710,7 @@ describe('ServicoAgenda', () => {
           }) as never);
           const resposta = await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
           expect(resumo(montado)).toEqual(cancelado);
-          expect(estadoBanco(montado).googleResumoSeq).toBe('3');
+          expect(estadoBanco(montado).googleResumoSeq).toBe('2');
           expect(estadoBanco(montado).googleEventId).toBeNull();
           expect(resposta.notificacoes?.googleCalendar).toEqual(cancelado);
           expect(new Date(estadoBanco(montado).inicioEm).toISOString()).toBe('2026-07-23T18:00:00.000Z');
@@ -1696,17 +1729,19 @@ describe('ServicoAgenda', () => {
         expect(estadoBanco(montado).googleEscritaSeq).toBe('2');
       });
 
-      it('R4-709-07: sucesso de projeção superada não cria o resumo quando ele ainda não existe', async () => {
+      it('R4-709-07: sucesso de projeção superada não vira resumo, e o envio se repete com o conteúdo de agora', async () => {
         const montado = cenario('ACTIVE');
         montado.googleCalendar.atualizarEvento.mockImplementationOnce((async (entrada: EntradaAtualizar) => {
           expect(await entrada.confirmarVigencia?.()).toBe('vigente');
-          // A consulta muda depois do PATCH; a escrita dessa mudança ainda não gravou resultado.
+          // A consulta muda depois do PATCH, sem pedir outro envio.
           Object.assign(estadoBanco(montado), { inicioEm: new Date('2026-07-24T10:00:00.000Z'), fimEm: new Date('2026-07-24T11:00:00.000Z') });
           return sucesso('superado');
         }) as never);
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-        expect(resumo(montado)).toBeUndefined();
-        expect(estadoBanco(montado).googleResumoSeq).toBeUndefined();
+        expect(montado.googleCalendar.atualizarEvento).toHaveBeenCalledTimes(2);
+        expect(montado.googleCalendar.atualizarEvento).toHaveBeenLastCalledWith(expect.objectContaining({ inicioEm: new Date('2026-07-24T10:00:00.000Z') }));
+        expect(resumo(montado)).toEqual(expect.objectContaining({ sincronizado: true, htmlLink: 'https://calendar.google/event-editado' }));
+        expect(estadoBanco(montado).googleResumoSeq).toBe('2');
       });
 
       it('R4-709-07: "superada" devolvida pelo adaptador nunca vira resumo, mesmo se o conteúdo voltou ao da escrita (A → B → A)', async () => {
@@ -1721,8 +1756,9 @@ describe('ServicoAgenda', () => {
           return { sincronizado: false, motivo: 'remarcacao_superada' };
         }) as never);
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
-        expect(resumo(montado)).toBeUndefined();
-        expect(estadoBanco(montado).googleResumoSeq).toBeUndefined();
+        expect(montado.googleCalendar.atualizarEvento).toHaveBeenCalledTimes(2);
+        expect(resumo(montado)).toEqual(expect.objectContaining({ sincronizado: true }));
+        expect(estadoBanco(montado).googleResumoSeq).toBe('2');
       });
 
       it('controle: sem concorrência, a escrita é vigente e o resultado é gravado com o número da escrita', async () => {
@@ -1867,8 +1903,9 @@ describe('ServicoAgenda', () => {
       const consulta = await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
       expect(consulta.status).toBe('cancelada');
       expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith({
-        consultaId: 'consulta-1', calendarId: 'primary', eventId: 'event-1', notificarConvidados: false, decidirAvisoNoEnvio: expect.any(Function)
+        consultaId: 'consulta-1', calendarId: 'primary', eventId: 'event-1', credenciais: undefined, decidirAvisoNoEnvio: expect.any(Function)
       });
+      expect(await avisoDoDelete(montado.googleCalendar)).toBe('silencioso');
       expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
       expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
       ordemDeLocks(montado);
@@ -1979,9 +2016,8 @@ describe('ServicoAgenda', () => {
       it('R4-691-01: cancelar em DELETION_PENDING remove o evento do Google sem avisar os convidados', async () => {
         const montado = cenario('DELETION_PENDING');
         await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
-        expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
-          expect.objectContaining({ calendarId: 'primary', eventId: 'event-1', notificarConvidados: false })
-        );
+        expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' }));
+        expect(await avisoDoDelete(montado.googleCalendar)).toBe('silencioso');
       });
 
       it('R4-691-01: ficha que entra em eliminação depois do commit também cancela no Google sem aviso', async () => {
@@ -1991,9 +2027,8 @@ describe('ServicoAgenda', () => {
           return entrada;
         });
         await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
-        expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
-          expect.objectContaining({ notificarConvidados: false })
-        );
+        expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledTimes(1);
+        expect(await avisoDoDelete(montado.googleCalendar)).toBe('silencioso');
       });
 
       it('R4-691-01: ficha ACTIVE mantém o aviso normal do Google (controle)', async () => {
@@ -2083,7 +2118,7 @@ describe('ServicoAgenda', () => {
         });
 
         it.each([
-          ['DELETION_PENDING', 'abortar'],
+          ['DELETION_PENDING', 'silencioso'],
           ['DELETED', 'abortar'],
           [undefined, 'notificar']
         ] as const)('reprocessar cancelamento: ficha %s durante o OAuth decide %s', async (duranteOAuth, esperado) => {
@@ -2139,7 +2174,7 @@ describe('ServicoAgenda', () => {
 
       it('R4-691-11: remarcação com ficha DELETED depois do commit responde 404 sem chamar o Google', async () => {
         const montado = cenario('ACTIVE');
-        montado.servicoConexao.obterConexaoAtiva.mockImplementationOnce(async () => {
+        montado.antesDoEnvio.mockImplementationOnce(async () => {
           montado.paciente.statusCicloVida = 'DELETED';
           return undefined;
         });
@@ -2173,7 +2208,7 @@ describe('ServicoAgenda', () => {
 
       it('R4-691-02: reprocessar não chama o Google nem os canais se a ficha entrou em eliminação depois do commit', async () => {
         const montado = cenario('ACTIVE');
-        montado.servicoConexao.obterConexaoAtiva.mockImplementationOnce(async () => {
+        montado.antesDoEnvio.mockImplementationOnce(async () => {
           montado.paciente.statusCicloVida = 'DELETION_PENDING';
           return undefined;
         });
@@ -2214,7 +2249,7 @@ describe('ServicoAgenda', () => {
         expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
       });
 
-      it('R4-691-10/11: reprocessar com ficha eliminada durante o Google remove o evento novo sem aviso e responde 404', async () => {
+      it('R4-691-10/11: reprocessar com ficha eliminada durante o Google responde 404; o evento novo fica para a fila de remoção', async () => {
         const montado = cenario('ACTIVE', consultaFixture({ googleCalendarId: undefined, googleEventId: undefined }));
         montado.googleCalendar.criarEvento.mockImplementationOnce(async () => {
           montado.paciente.statusCicloVida = 'DELETED';
@@ -2225,14 +2260,12 @@ describe('ServicoAgenda', () => {
         );
         expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
         expect(montado.repositorios.consulta.save).not.toHaveBeenCalled();
-        expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
-          expect.objectContaining({ calendarId: 'primary', eventId: 'event-novo', notificarConvidados: false })
-        );
+        expect(montado.googleCalendar.cancelarEvento).not.toHaveBeenCalled();
       });
 
       it('R4-691-11: reprocessar com ficha DELETED depois do commit responde 404 sem chamar o Google', async () => {
         const montado = cenario('ACTIVE');
-        montado.servicoConexao.obterConexaoAtiva.mockImplementationOnce(async () => {
+        montado.antesDoEnvio.mockImplementationOnce(async () => {
           montado.paciente.statusCicloVida = 'DELETED';
           return undefined;
         });
@@ -3214,7 +3247,7 @@ describe('ServicoAgenda', () => {
         usuarioColaborador
       );
 
-      expect(repositorios.consulta.save).toHaveBeenCalledTimes(9);
+      expect(repositorios.consulta.save).toHaveBeenCalledTimes(6);
       expect(repositorios.consulta.save).toHaveBeenCalledWith(
         expect.objectContaining({ inicioEm: new Date('2026-07-24T12:00:00.000Z') })
       );
@@ -3665,7 +3698,7 @@ describe('ServicoAgenda', () => {
       usuarioColaborador
     );
 
-    expect(servicoConexao.obterConexaoAtiva).toHaveBeenCalledWith('tenant-1', 'profissional-1');
+    expect(servicoConexao.lerConexaoAtiva).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'profissional-1');
     expect(googleCalendar.criarEvento).toHaveBeenCalledWith(
       expect.objectContaining({ credenciais: credenciaisDoProfissional })
     );
@@ -4813,12 +4846,13 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
   const ultimoSave = (repositorios: ReturnType<typeof criarServico>['repositorios']) =>
     repositorios.consulta.save.mock.calls.at(-1)![0] as { notificacoes: Record<string, unknown> };
 
-  it('R4-709-11: remarcada durante a criação: o evento, com o horário anterior, fica vinculado e reprocessável', async () => {
-    const { servico, repositorios } = criarServico({ paciente: pacienteAtivo(), profissional });
-    antesDeGravarResultado(servico, () => {
+  it('R4-709-11: remarcada durante a criação: o evento, criado com o horário anterior, é atualizado em seguida', async () => {
+    const { servico, repositorios, googleCalendar } = criarServico({ paciente: pacienteAtivo(), profissional });
+    googleCalendar.criarEvento.mockImplementationOnce(async () => {
       const linha = repositorios.consulta.linhas('consulta-1')[0];
       linha.inicioEm = new Date('2026-07-23T12:00:00.000Z');
       linha.fimEm = new Date('2026-07-23T13:00:00.000Z');
+      return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', criadoAgora: true };
     });
     // A escrita foi montada com o objeto da criação; a linha "do banco" precisa ser outro objeto para divergir dele.
     const salvar = repositorios.consulta.save.getMockImplementation()!;
@@ -4826,8 +4860,10 @@ describe('R4-691-42: resultado da criação e primeira criação do aviso', () =
     await servico.criarConsulta('tenant-1', novaConsulta, usuarioColaborador);
     expect(repositorios.consulta.linhas('consulta-1')[0]).toEqual(expect.objectContaining({
       googleEventId: 'event-1',
-      googleResumo: { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_EVENTO_GOOGLE_DESATUALIZADO }
+      googleResumo: expect.objectContaining({ sincronizado: true })
     }));
+    expect(googleCalendar.atualizarEvento).toHaveBeenCalledTimes(1);
+    expect(googleCalendar.atualizarEvento).toHaveBeenCalledWith(expect.objectContaining({ inicioEm: new Date('2026-07-23T12:00:00.000Z') }));
   });
 
   it('R4-703-01: pendente atrasado do mesmo id não rebaixa o envio já gravado', async () => {
