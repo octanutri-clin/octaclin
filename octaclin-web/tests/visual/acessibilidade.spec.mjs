@@ -1970,6 +1970,8 @@ test.describe('gate de acessibilidade - comunicacoes configuracoes (PR 22)', () 
     const abaConfiguracoes = areas.getByRole('tab', { name: 'Configurações' });
 
     await expect(abaConversas).toHaveAttribute('aria-selected', 'true');
+    // A aba so entra na lista depois que as permissoes da sessao chegam; antes disso, a seta da a volta entre as outras duas.
+    await expect(abaConfiguracoes).toBeVisible();
     await abaConversas.focus();
 
     await page.keyboard.press('ArrowRight');
