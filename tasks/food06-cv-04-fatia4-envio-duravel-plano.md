@@ -175,10 +175,21 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
   evento pode estar em outra conta, e a tentativa seguinte confere: se é a mesma conta reconectada, volta a mostrar sincronizado; se é outra, o
   pedido bloqueia com `conexao_trocada`. Se a consulta começa antes dessa conferência, o pedido sai e a dúvida continua na consulta (R4-798-18).
   Remarcar com outra conta conectada bloqueia do mesmo modo, na hora.
-- **Uma credencial, duas agendas possíveis (R4-798-16).** O vínculo guarda uma agenda só. No cancelamento, se a do vínculo já está resolvida ou
-  fora do alcance da credencial, vale a agenda configurada nela, desde que esteja na lista das que receberam envio e ainda faltam. Nela, só o
-  evento com o id da consulta e com o marcador dela é apagado. Resolvida uma agenda, a repetição procura outra ao alcance da mesma conta, e só
-  depois bloqueia. A fila de remoção da ficha eliminada usa a mesma escolha.
+- **Nenhum cancelamento apaga direto pelo vínculo (R4-798-20).** Ele pode dizer só `primary`, que muda com a conta. A agenda real é identificada
+  antes; fora da lista das que receberam envio e ainda faltam, nada é lido nem apagado nela. Dentro, o evento é lido, e só sai a versão que tem
+  o marcador da consulta. Sem lista completa não há com que comparar: vale o vínculo, com a mesma leitura e o mesmo marcador.
+- **Uma credencial, duas agendas possíveis (R4-798-16/21).** O vínculo guarda uma agenda só. No cancelamento, se a do vínculo já está resolvida,
+  fora do alcance da credencial ou falha, a tentativa segue para a agenda configurada, pela mesma regra. O evento visto ativo na que falhou é
+  registrado antes, e ela continua na lista. Resolvida uma agenda, a repetição procura outra ao alcance da mesma conta, e só depois bloqueia. A
+  fila de remoção da ficha eliminada usa a mesma função.
+- **Falta de permissão não é falha passageira (R4-798-21).** Um 403 com motivo `forbidden`, `requiredAccessLevel` ou `forbiddenForNonOrganizer`
+  pede outra conta (`conexao_trocada`), também na atualização. Limite de uso, 403 sem motivo legível e o resto continuam sendo repetidos, e
+  valem mais que a falta de permissão quando as duas agendas falham.
+- **O que o Google não confirmou até o início da consulta fica registrado (R4-798-22).** O pedido guarda em `resumo_visto` o número do resultado
+  que a consulta mostrava no último pedido feito antes do início. Se ela começa e nenhum sucesso mais novo existe, o "sincronizado" vira
+  "desatualizado", ou "pendente" se não há evento. Vínculo e agendas não mudam, e nada é enviado depois do início. Uma falha já mostrada fica.
+- **A dúvida de um envio antigo não cobre um resultado mais novo (R4-798-23).** Ela é gravada no número da própria escrita, e só se o resultado
+  mostrado ainda é dela. A agenda antiga continua na lista.
 - **Ordem das travas:** ficha, consulta e pedido, também quando a ficha foi eliminada por uma versão que conserva o pedido (R4-798-15).
 - **O número da escrita só existe a partir dessa conferência.** Envio abortado antes dela não deixa escrita sem resposta. Abortado depois de o
   Google recusar a versão (412), o número é dado por respondido, e o resumo passa a dizer que o evento está desatualizado: o sucesso gravado
@@ -204,8 +215,11 @@ Limites conhecidos:
 
 - **Criação sem resposta seguida de troca de conta:** a tentativa seguinte cria na conta nova. Se a primeira tinha chegado, fica um evento em
   cada conta até a consulta ser cancelada; o cancelamento confere as duas. Enquanto isso, só a cópia vinculada recebe remarcações, e o paciente
-  pode receber dois convites e lembretes com horários diferentes. Não recriar deixaria sem evento quem saiu da conta antiga. **Aceitar este efeito
-  depende de decisão do proprietário**, pedida em 2027-01-01.
+  pode receber dois convites e lembretes com horários diferentes. Não recriar deixaria sem evento quem saiu da conta antiga. **Aceito pelo
+  proprietário em 2027-01-01.**
+- **Evento sem o marcador da consulta** (os do código de 20 a 25/07/2026) não é apagado pela fila: o pedido termina em `falha_google_calendar`, e a
+  exclusão é à mão. Apagar sem o marcador poderia remover o evento de outra pessoa.
+- **A tela não diz que o horário ficou diferente no Google depois de a consulta começar:** mostra a falha, e o ajuste do evento é à mão.
 - **Consulta com a lista de agendas incompleta** (vínculo ou consulta anterior à migration 1098, escrita de uma versão que não a preenche, ou
   agenda que o Google não identificou), cancelada, termina em `conta_desconhecida` mesmo com a exclusão confirmada.
 - **Reprocessar uma consulta já cancelada e resolvida** abre um pedido novo e confere as agendas da lista de novo.
@@ -214,7 +228,7 @@ Limites conhecidos:
 - **Os motivos `conexao_trocada` e `conta_desconhecida` ainda não têm texto na tela**, até a 4c.
 - **Mudança com o Google desconectado não entra na fila** (decisão 4). Se a consulta já tinha evento, ele fica com o estado antigo até
   alguém reprocessar depois de reconectar, como antes. Se ela já tinha pedido na fila, o pedido vale pelo estado novo.
-- **A Central ainda chama o Google por conta própria**, com a precedência atual, até a 4c. O pedido que ela tornou desnecessário lê
+- **A Central ainda chama o Google por conta própria**, com a precedência atual e o DELETE direto pelo vínculo, como já é na `main`, até a 4c. O pedido que ela tornou desnecessário lê
   o evento e sai da fila sem escrever no Google.
 - **A série ainda espera o Google** em cada ocorrência, até a 4c.
 - **Os textos do painel não mudam:** um pedido com nova tentativa marcada ainda aparece como "Falha", até a 4c.

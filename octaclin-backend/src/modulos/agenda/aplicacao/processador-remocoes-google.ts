@@ -10,7 +10,7 @@ import { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-goo
 import { destinosGoogleConhecidos, envioGoogleIncerto, limparGoogleDaFichaEliminada, observarEventoGoogle, SQL_SEM_EVENTO_NO_GOOGLE, SQL_TRAVAR_E_CONFERIR_PROVA_GOOGLE, tirarDestinoGoogle } from './escrita-google';
 import { FICHAS_FORA_DA_FILA_POR_LOTE, recomporRemocoesGoogle, SQL_FICHAS_ELIMINADAS_FORA_DA_FILA } from './limpar-agenda-ficha';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
-import { type LocalDoEventoGoogle, ServicoGoogleCalendar } from './servico-google-calendar';
+import { ServicoGoogleCalendar } from './servico-google-calendar';
 
 const TENANTS_POR_PAGINA = 100;
 /** Por clínica e rodada; o que sobrar vai na próxima. */
@@ -173,19 +173,21 @@ export class ProcessadorRemocoesGoogle {
 
     const vinculo = consulta.googleCalendarId && consulta.googleEventId
       ? { calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId } : undefined;
-    // A agenda desta tentativa, identificada antes com a mesma credencial e o mesmo calendário que vão conferir e apagar: a do vínculo ou,
-    // se ela não serve, a configurada, que pode ter outra cópia (R4-798-16).
-    const local: LocalDoEventoGoogle | undefined = conhecidos ? await this.google.localizarEvento({ consultaId, vinculo, agendas: conhecidos, credenciais }) : vinculo;
-    // Todos os envios foram para outra agenda: a de hoje não tem o que apagar nem o que provar.
-    if (conhecidos && !local) return { bloqueio: 'conexao_trocada' };
-    const agenda = local?.agenda;
-    // Nenhum evento da consulta existe antes dela: a lista a partir da criação cobre todos.
+    // A agenda desta tentativa é identificada com a mesma credencial que confere e apaga: a do vínculo ou, se ela não serve ou falha, a
+    // configurada, que pode ter outra cópia (R4-798-16/21). Nenhum evento da consulta existe antes dela: a lista a partir da criação cobre todos.
     const conferido = await this.google.cancelarEventoDaConsultaSemVinculo({
-      consultaId, vinculo: local, credenciais, envioIncertoDesde: consulta.criadoEm.toISOString(), decidirAvisoNoEnvio: async () => 'silencioso'
+      consultaId, vinculo, agendas: conhecidos, credenciais, envioIncertoDesde: consulta.criadoEm.toISOString(), decidirAvisoNoEnvio: async () => 'silencioso',
+      aoVerAtivo: async (destino) => {
+        tarefa.vistoAtivo = await this.executorTenant.executar(tenantId, (g) => observarEventoGoogle(g, tenantId, consultaId, destino)) ?? tarefa.vistoAtivo;
+      }
     });
+    const agenda = conferido.agendaResolvida;
     if (!conferido.sincronizado) {
-      // R4-779-11: ele continua lá. Sem reler a agenda, vale a que foi identificada no começo, com a mesma credencial.
-      if (conferido.destinoComEvento !== undefined) return { falha: true, agendaComEvento: conferido.destinoComEvento ?? agenda ?? null };
+      // R4-779-11: visto ativo, ele continua lá. Todos os envios foram para outra agenda, ou esta conta não pode alterar a que alcança: a de
+      // hoje não tem o que apagar nem o que provar.
+      const { destinoComEvento } = conferido;
+      if (conferido.outraAgenda) return { bloqueio: 'conexao_trocada', agendaComEvento: destinoComEvento };
+      if (destinoComEvento !== undefined) return { falha: true, agendaComEvento: destinoComEvento };
       if (!conferido.conferidoNoGoogle) return FALHA;
       if (conferido.eventoNaoEncontrado && !esperouResposta && envioSemResposta(consulta)) return FALHA;
     }
@@ -194,7 +196,7 @@ export class ProcessadorRemocoesGoogle {
     // R4-798-16: se a mesma conta alcança outra agenda que falta, ou se não deu para saber, a próxima tentativa confere.
     const faltam = conhecidos?.filter((conhecida) => conhecida !== agenda);
     if (vinculo && faltam?.length) {
-      const alcancaOutra = await this.google.localizarEvento({ consultaId, vinculo, agendas: faltam, credenciais }).then(Boolean, () => true);
+      const alcancaOutra = await this.google.alcancaAlgumaAgenda({ consultaId, vinculo, agendas: faltam, credenciais }).catch(() => true);
       if (alcancaOutra) return { agendaSemEvento: agenda, falha: true };
     }
     return { agendaSemEvento: agenda, bloqueio: conhecidos ? 'conexao_trocada' : 'conta_desconhecida' };

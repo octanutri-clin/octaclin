@@ -89,7 +89,7 @@ export const SQL_GRAVAR_DESTINO_GOOGLE = `UPDATE agenda_consultas SET google_des
 export const SQL_OBSERVAR_EVENTO_GOOGLE = `UPDATE agenda_consultas SET google_visto_ativo = nextval('google_observacoes_seq'),
     google_destinos = CASE WHEN COALESCE($3::text, 'desconhecida') = ANY(google_destinos) THEN google_destinos
       WHEN google_destinos IS NOT NULL THEN array_append(google_destinos, COALESCE($3::text, 'desconhecida')) END
-  WHERE id = $1 AND tenant_id = $2`;
+  WHERE id = $1 AND tenant_id = $2 RETURNING google_visto_ativo::text AS visto`;
 
 /** R4-798-08: uma criação terminou sem resposta e pode ter chegado agora. Nenhuma agenda a mais, mas a ausência conferida antes não vale. */
 const SQL_OBSERVAR_CRIACAO_INCERTA = `UPDATE agenda_consultas SET google_visto_ativo = nextval('google_observacoes_seq') WHERE id = $1 AND tenant_id = $2`;
@@ -226,6 +226,33 @@ export async function responderEscritaAbandonada(
   }
   await gerenciador.query(`UPDATE agenda_consultas SET google_resumo_seq = google_escrita_seq
     WHERE id = $1 AND tenant_id = $2 AND google_escrita_seq = $3::bigint AND google_resumo_seq < google_escrita_seq`, [consultaId, tenantId, seq]);
+}
+
+/**
+ * R4-798-22: a consulta começou, e o envio pedido antes disso não sai mais. Se nada confirmou o conteúdo depois do pedido, o resumo deixa
+ * de dizer "sincronizado" (ou "ausente", ou nada). É a correção do mesmo estado, no número dele: uma escrita em curso ainda a substitui.
+ * Vínculo e agendas não mudam, e o cancelamento continua alcançando o evento. `resumoVisto`: o número do resumo na hora do pedido; nulo,
+ * nenhum pedido foi feito antes do início.
+ */
+export async function registrarEnvioDispensado(gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, resumoVisto: string | null): Promise<void> {
+  if (resumoVisto === null) return;
+  const resumo = resumoGoogleDaConsulta(consulta);
+  const seq = seqValida(consulta.googleResumoSeq);
+  const confirmadoDepois = resumo?.sincronizado && seq > BigInt(resumoVisto);
+  const jaMostraFalha = resumo && !resumo.sincronizado && resumo.motivo !== 'evento_google_ausente';
+  if (confirmadoDepois || jaMostraFalha) return;
+  await gravarResumo(gerenciador, tenantId, consulta, vinculoDaConsulta(consulta) ? FALHA_DESATUALIZADO : FALHA_PENDENTE,
+    seq || BigInt(await alocarSeqEscritaGoogle(gerenciador, tenantId, consulta.id)));
+}
+
+/**
+ * R4-798-18/23: troca o resumo que esta escrita acabou de gravar, no número dela. Se ele já é de outra mais nova, fica como está: o que
+ * esta escrita mostrou continua na lista de agendas.
+ */
+export async function trocarResumoDaEscrita(
+  gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, escrita: EscritaGoogle, resumo: ResultadoGoogleCalendar
+): Promise<void> {
+  if (consulta.googleResumoSeq === escrita.seq) await gravarResumo(gerenciador, tenantId, consulta, resumo, BigInt(escrita.seq));
 }
 
 /**
@@ -487,9 +514,10 @@ export async function observarEventoDoResultado(gerenciador: EntityManager, tena
   else if (!resultado.sincronizado && resultado.envioIniciadoEm) await gerenciador.query(SQL_OBSERVAR_CRIACAO_INCERTA, [consultaId, tenantId]);
 }
 
-/** `destino` nulo: evento ativo numa agenda que o Google não identificou. */
-export async function observarEventoGoogle(gerenciador: EntityManager, tenantId: string, consultaId: string, destino: string | null): Promise<void> {
-  await gerenciador.query(SQL_OBSERVAR_EVENTO_GOOGLE, [consultaId, tenantId, destino]);
+/** `destino` nulo: evento ativo numa agenda que o Google não identificou. Devolve o número da observação. */
+export async function observarEventoGoogle(gerenciador: EntityManager, tenantId: string, consultaId: string, destino: string | null): Promise<string | undefined> {
+  const [[linha]] = await gerenciador.query<[Array<{ visto: string } | undefined>, number]>(SQL_OBSERVAR_EVENTO_GOOGLE, [consultaId, tenantId, destino]);
+  return linha?.visto;
 }
 
 /** `vistoAtivo`: o número de observação que quem conferiu conhecia **antes** de perguntar ao Google. */
@@ -627,6 +655,7 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
     conexaoRevogada: _conexaoRevogada,
     outraAgenda: _outraAgenda,
     agendaConferida: _agendaConferida,
+    agendaResolvida: _agendaResolvida,
     ...resto
   } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;

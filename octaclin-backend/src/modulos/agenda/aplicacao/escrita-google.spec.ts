@@ -372,7 +372,7 @@ describe('escrita-google (R4-709 v4)', () => {
       expect(sql).not.toMatch(/'googleCalendarSeq',/);
       // O objeto em memória também espelha (um save posterior na mesma transação não volta o JSON anterior).
       const emMemoria = consultaSintetica({ notificacoes: { lembrete: true }, payload: { origem: 'sintetica' } } as Partial<AgendaConsultaOrm>);
-      const semEfeito = { query: jest.fn(async () => []) } as unknown as Parameters<typeof registrarResultadoGoogle>[0];
+      const semEfeito = { query: jest.fn(async () => [[], 0]) } as unknown as Parameters<typeof registrarResultadoGoogle>[0];
       await registrarResultadoGoogle(semEfeito, 'tenant-1', emMemoria, sucesso(), iniciarEscritaGoogle(emMemoria, projetar, '1'));
       expect(emMemoria.notificacoes).toEqual({ lembrete: true, googleCalendar: sucesso() });
       expect(emMemoria.payload).toEqual({ origem: 'sintetica', googleCalendar: sucesso() });
@@ -404,7 +404,7 @@ describe('escrita-google (R4-709 v4)', () => {
     it('R4-709-30: gravar o resumo remove o número que a v5 deixou no JSON (SQL e objeto em memória)', async () => {
       const v5 = { googleCalendar: falha, googleCalendarSeq: '4', lembrete: true };
       const consulta = consultaSintetica({ notificacoes: { ...v5 }, payload: { ...v5 } } as Partial<AgendaConsultaOrm>);
-      const semEfeito = { query: jest.fn(async () => []) } as unknown as Parameters<typeof registrarResultadoGoogle>[0];
+      const semEfeito = { query: jest.fn(async () => [[], 0]) } as unknown as Parameters<typeof registrarResultadoGoogle>[0];
       await registrarResultadoGoogle(semEfeito, 'tenant-1', consulta, sucesso(), iniciarEscritaGoogle(consulta, projetar, '1'));
       for (const json of [consulta.notificacoes, consulta.payload]) {
         expect(json).toEqual({ lembrete: true, googleCalendar: sucesso() });

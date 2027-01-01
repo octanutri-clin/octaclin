@@ -325,9 +325,12 @@ function criarServico(dados: Record<string, unknown> = {}) {
       return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' };
     }),
     // R4-709-49: conferência do id determinístico da consulta cancelada sem vínculo (padrão: nenhum evento no Google).
-    cancelarEventoDaConsultaSemVinculo: jest.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({
-      sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true
-    }))
+    // R4-798-20: com vínculo, o DELETE também sai por aqui, depois da conferência.
+    cancelarEventoDaConsultaSemVinculo: jest.fn(async (...args: unknown[]): Promise<Record<string, unknown>> => {
+      const { vinculo, consultaId, credenciais, decidirAvisoNoEnvio } = args[0] as { vinculo?: object; consultaId: string; credenciais?: object; decidirAvisoNoEnvio?: () => Promise<unknown> };
+      return vinculo ? googleCalendar.cancelarEvento({ consultaId, ...vinculo, credenciais, decidirAvisoNoEnvio } as never)
+        : { sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true };
+    })
   };
   const comunicacoes = {
     listarCanais: jest.fn(async () => [

@@ -1822,10 +1822,10 @@ horizonte. As incrementais usam somente o `syncToken` persistido.
   cancelar consulta falham **tambem em quem nao usa o Google**, e a eliminacao de ficha falha. Ver `Migration 1100: etapa propria`, abaixo.
 - **Bloqueado por conexao (`google_desconectado`, `google_revogado`):** o profissional reconecta o Google na Agenda, e a rotina retoma. Nao
   apagar nem editar a linha a mao.
-- **Bloqueado por conta trocada (`conexao_trocada`), consulta aberta:** o evento esta em outra conta do Google, e nao foi atualizado. O
+- **Bloqueado por conta trocada (`conexao_trocada`), consulta aberta:** o evento esta em outra conta do Google, ou numa agenda que a conta de hoje le mas nao pode alterar, e nao foi atualizado. O
   profissional conecta essa conta e espera a rotina (ate dois minutos). Se o evento esta na agenda compartilhada da clinica, quem a alcanca e a
   configuracao do servidor: desconectar a conta propria. Sem acesso a ela, ajustar o evento nela a mao; o pedido sai quando a consulta comecar.
-- **Bloqueado por conta trocada (`conexao_trocada`), consulta cancelada:** o evento pode estar em outra conta do Google usada antes. O
+- **Bloqueado por conta trocada (`conexao_trocada`), consulta cancelada:** o evento pode estar em outra conta do Google usada antes, ou numa agenda que a conta de hoje nao pode alterar. O
   profissional conecta essa conta, espera a rotina (ate dois minutos) e reconecta a conta de hoje. A rotina apaga o evento ou confere que ele nao
   esta la, e guarda o resultado: cada conta so precisa ser conectada uma vez. Com mais de uma conta anterior, repetir com cada uma, ate o
   pedido sair. Sem acesso a uma delas, apagar o evento nela a mao; o pedido continua bloqueado, sem chamar o Google.
@@ -1833,7 +1833,10 @@ horizonte. As incrementais usam somente o `syncToken` persistido.
   esteve. A lista de agendas (`google_destinos`, da migration `1098`) esta incompleta: a consulta ou o vinculo com o evento e anterior a ela,
   uma versao que nao a preenche escreveu depois, ou o Google nao identificou a agenda na criacao. Um evento posterior a `1098` tambem pode
   cair aqui. Vale mesmo com o evento da conta de hoje ja apagado. O profissional confere a agenda das contas que usou e apaga o evento, se houver. O pedido continua bloqueado, sem chamar o Google.
-- **Bloqueado por falha (`falha_google_calendar`):** remarcar a consulta ou usar `Tentar integracoes novamente` recomeca as tentativas.
+- **Bloqueado por falha (`falha_google_calendar`):** remarcar a consulta ou usar `Tentar integracoes novamente` recomeca as tentativas. Se um cancelamento
+  volta a bloquear, o evento pode estar sem o marcador do OctaClin (os criados de 20 a 25/07/2026): o profissional apaga o evento a mao.
+- **Consulta que comecou sem a ultima mudanca chegar ao Google:** o pedido sai da fila, nada mais e enviado, e a consulta deixa de constar como
+  sincronizada. Se o horario importa, o profissional ajusta o evento a mao. Cancelar a consulta ainda apaga o evento.
 - **Log:** falha em `Envios ao Google Agenda`, so com contadores, e do banco ou do codigo. Falha do Google nao vai ao log: fica no pedido
   e na situacao mostrada na consulta.
 - **Rollback:** reverter o deploy e deixar a tabela. Os pedidos param, a versao anterior volta a chamar o Google na hora, e o botao de
@@ -1863,21 +1866,21 @@ acontecem antes do merge, que publica sozinho.
    from unnest(array['select', 'insert', 'update', 'delete']) p;
    select column_name, data_type from information_schema.columns
    where table_schema = 'public' and table_name = 'agenda_envios_google'
-     and column_name in ('sem_evento_em', 'sem_evento_visto', 'escrita_seq_vista');
+     and column_name in ('sem_evento_em', 'sem_evento_visto', 'resumo_visto', 'escrita_seq_vista');
    ```
 
-   O esperado e `t | t`, a policy `agenda_envios_google_tenant`, `t` nas quatro permissoes, e exatamente duas colunas: `sem_evento_em`
-   (`ARRAY`) e `sem_evento_visto` (`bigint`). Se faltar algo, nao publicar: o backend que esta no ar nao usa a tabela e continua funcionando.
+   O esperado e `t | t`, a policy `agenda_envios_google_tenant`, `t` nas quatro permissoes, e exatamente tres colunas: `sem_evento_em`
+   (`ARRAY`), `sem_evento_visto` (`bigint`) e `resumo_visto` (`bigint`). Se faltar algo, nao publicar: o backend que esta no ar nao usa a tabela e continua funcionando.
 4. Publicar o backend com o commit que tem a fila e conferir `/health/detalhado` e uma consulta sintetica marcada e cancelada.
 5. So entao religar o Auto-Deploy, se o proprietario quiser.
 
-**`1100` ja aplicada** (passo 2). Acontece quando o roteiro parou entre a migration e o deploy, ou se o banco recebeu a forma que a `1100`
-tinha durante a revisao, que nao foi publicada em nenhum ambiente. `migration:run` nao distingue as duas. Quem distingue sao as colunas: rodar
+**`1100` ja aplicada** (passo 2). Acontece quando o roteiro parou entre a migration e o deploy, ou se o banco recebeu uma das formas que a `1100`
+tinha durante a revisao, que nao foram publicadas em nenhum ambiente. `migration:run` nao as distingue. Quem distingue sao as colunas: rodar
 a ultima consulta do passo 3.
 
-- **`sem_evento_em` (`ARRAY`) e `sem_evento_visto` (`bigint`), sem `escrita_seq_vista`:** e a forma atual. Nao reverter. Repetir as outras
+- **`sem_evento_em` (`ARRAY`), `sem_evento_visto` e `resumo_visto` (`bigint`), sem `escrita_seq_vista`:** e a forma atual. Nao reverter. Repetir as outras
   conferencias do passo 3 e continuar no passo 4. A tabela pode ter pedidos.
-- **`escrita_seq_vista` presente, ou uma das outras duas ausente:** e a forma antiga. Com o deploy suspenso, conferir se ha pedidos e qual foi a
+- **`escrita_seq_vista` presente, ou uma das outras tres ausente:** e uma forma antiga. Com o deploy suspenso, conferir se ha pedidos e qual foi a
   ultima migration aplicada:
 
   ```sql

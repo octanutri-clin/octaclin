@@ -230,8 +230,12 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   evento esta em dia e a leitura dele no Google. O cancelamento termina quando
   cada agenda possivel tem prova de exclusao ou ausencia. As ausencias somam no
   pedido, e uma observacao mais nova do evento as invalida. Alem da agenda do
-  vinculo, vale a configurada na credencial, se ela recebeu envio. Sem acesso a uma
-  agenda, fica bloqueado com motivo, para uma pessoa resolver.
+  vinculo, vale a configurada na credencial, se ela recebeu envio. Nenhum DELETE
+  sai pelo vinculo sozinho: a agenda real e identificada, e so sai a versao do
+  evento com o marcador da consulta. A falha numa agenda nao impede conferir a
+  outra. Sem acesso ou sem permissao, fica bloqueado com motivo, para uma pessoa
+  resolver. Consulta que comeca sem o Google confirmar o ultimo pedido deixa de
+  constar como sincronizada.
 - Concorrencia: toda mutacao que ocupa ou libera horario adquire trava
   transacional por `tenantId` e `profissionalId`, cobrindo a corrida entre as
   tabelas de consulta e bloqueio manual.
