@@ -1822,7 +1822,10 @@ horizonte. As incrementais usam somente o `syncToken` persistido.
   cancelar consulta falham **tambem em quem nao usa o Google**, e a eliminacao de ficha falha. Ver `Migration 1100: etapa propria`, abaixo.
 - **Bloqueado por conexao (`google_desconectado`, `google_revogado`):** o profissional reconecta o Google na Agenda, e a rotina retoma. Nao
   apagar nem editar a linha a mao.
-- **Bloqueado por conta trocada (`conexao_trocada`):** a consulta foi cancelada, e o evento pode estar em outra conta do Google usada antes. O
+- **Bloqueado por conta trocada (`conexao_trocada`), consulta aberta:** o evento esta em outra conta do Google, e nao foi atualizado. O
+  profissional conecta essa conta e espera a rotina (ate dois minutos). Sem acesso a ela, ajustar o evento nela a mao; o pedido sai quando a
+  consulta comecar.
+- **Bloqueado por conta trocada (`conexao_trocada`), consulta cancelada:** o evento pode estar em outra conta do Google usada antes. O
   profissional conecta essa conta, espera a rotina (ate dois minutos) e reconecta a conta de hoje. A rotina apaga o evento ou confere que ele nao
   esta la, e guarda o resultado: cada conta so precisa ser conectada uma vez. Com mais de uma conta anterior, repetir com cada uma, ate o
   pedido sair. Sem acesso a uma delas, apagar o evento nela a mao; o pedido continua bloqueado, sem chamar o Google.
@@ -1857,10 +1860,15 @@ acontecem antes do merge, que publica sozinho.
    select p, has_table_privilege('<role do runtime>', 'public.agenda_envios_google', p)
    from unnest(array['select', 'insert', 'update', 'delete']) p;
    select count(*) from agenda_envios_google;
+   select column_name, data_type from information_schema.columns
+   where table_name = 'agenda_envios_google' and column_name in ('sem_evento_em', 'sem_evento_visto', 'escrita_seq_vista');
    ```
 
-   O esperado e `t | t`, a policy `agenda_envios_google_tenant`, `t` nas quatro permissoes e zero linhas. Se faltar algo, nao publicar: o
-   backend que esta no ar nao usa a tabela e continua funcionando.
+   O esperado e `t | t`, a policy `agenda_envios_google_tenant`, `t` nas quatro permissoes, zero linhas, e exatamente duas colunas:
+   `sem_evento_em` (`ARRAY`) e `sem_evento_visto` (`bigint`). Se faltar algo, nao publicar: o backend que esta no ar nao usa a tabela e
+   continua funcionando. A `1100` mudou durante a revisao, antes de ir a qualquer ambiente. Se `escrita_seq_vista` aparecer, ou se a `1100`
+   ja constar como aplicada no passo 2, o banco recebeu a forma antiga, e `migration:run` nao corrige: com a tabela vazia, `migration:revert`
+   dessa unica migration e `migration:run` de novo, com a mesma autorizacao do proprietario.
 4. Publicar o backend com o commit que tem a fila e conferir `/health/detalhado` e uma consulta sintetica marcada e cancelada.
 5. So entao religar o Auto-Deploy, se o proprietario quiser.
 

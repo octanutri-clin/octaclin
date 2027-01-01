@@ -72,11 +72,15 @@ export function destinosGoogleConhecidos(consulta: AgendaConsultaOrm): string[] 
   return destinos && seq === (escrita ?? '0') && vinculoRegistrado && !destinos.includes(DESTINO_GOOGLE_DESCONHECIDO) ? destinos : undefined;
 }
 
-/** R4-779-04: agenda que vai receber a criação do evento. */
+/**
+ * R4-779-04: agenda que vai receber a criação do evento. R4-798-14: também ganha um número de observação, mesmo com a agenda já na lista.
+ * Com ele, quem desiste antes do POST só tira a agenda se ninguém mais a preparou nem viu o evento nela.
+ */
 export const SQL_GRAVAR_DESTINO_GOOGLE = `UPDATE agenda_consultas SET google_destinos = CASE
       WHEN COALESCE($3::text, 'desconhecida') = ANY(google_destinos) THEN google_destinos
-      ELSE array_append(COALESCE(google_destinos, '{desconhecida}'), COALESCE($3::text, 'desconhecida')) END
-  WHERE id = $1 AND tenant_id = $2`;
+      ELSE array_append(COALESCE(google_destinos, '{desconhecida}'), COALESCE($3::text, 'desconhecida')) END,
+    google_visto_ativo = nextval('google_observacoes_seq')
+  WHERE id = $1 AND tenant_id = $2 RETURNING google_visto_ativo::text AS visto`;
 
 /**
  * R4-779-11: o Google mostrou, nesta agenda, o evento da consulta ativo. Lista nula já não prova nada. A observação ganha um
@@ -265,7 +269,11 @@ export async function decidirEscritaGoogle(
   });
   if (!consulta) return 'ficha_indisponivel';
   if (!escritaGoogleVigente(consulta, escrita) || (conferir && !(await conferir(consulta)))) return 'superada';
-  if (destino !== undefined) await gerenciador.query(SQL_GRAVAR_DESTINO_GOOGLE, [consultaId, tenantId, destino]);
+  if (destino !== undefined) {
+    const [[{ visto }]] = await gerenciador.query<[Array<{ visto: string }>, number]>(SQL_GRAVAR_DESTINO_GOOGLE, [consultaId, tenantId, destino]);
+    // O que o Google responder a este envio é mais novo que tudo o que foi observado até aqui.
+    escrita.vistoAtivo = visto;
+  }
   return 'vigente';
 }
 

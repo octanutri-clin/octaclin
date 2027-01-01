@@ -52,6 +52,8 @@ interface AtualizarEventoGoogleEntrada extends CriarEventoGoogleEntrada {
    * mudou e o PATCH atrasado recebe 412.
    */
   confirmarVigencia?: () => Promise<DecisaoEscritaGoogle>;
+  /** R4-798-12: marcas das agendas em que o evento pode estar. Ausente nesta conta, e ela fora da lista: o evento é de outra conta. */
+  agendas?: string[];
 }
 
 const TENTATIVAS_PATCH_CONDICIONAL = 3;
@@ -209,6 +211,9 @@ export class TokenRevogadoError extends Error {
     this.name = 'TokenRevogadoError';
   }
 }
+
+/** O Google não achou o evento nesta conta. Não prova exclusão: a conta pode ser outra, ou a agenda estar inacessível. */
+class EventoNaoEncontradoError extends InternalServerErrorException {}
 
 const marcaDeRevogada = (erro: unknown) => (erro instanceof TokenRevogadoError ? { conexaoRevogada: true as const } : {});
 
@@ -618,12 +623,14 @@ export class ServicoGoogleCalendar {
         return await this.lerRespostaEvento(resposta, entrada.calendarId, 'atualizar evento', aoLer);
       }
     };
-    const resultado = await enviar().catch((erro: unknown) => ({
-      sincronizado: false as const,
-      motivo: 'falha_google_calendar',
-      erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao atualizar Google Calendar.',
-      ...marcaDeRevogada(erro)
-    }));
+    const resultado = await enviar().catch(async (erro: unknown): Promise<ResultadoGoogleCalendar> => {
+      const falha = { sincronizado: false as const, motivo: 'falha_google_calendar' };
+      if (entrada.agendas && erro instanceof EventoNaoEncontradoError) {
+        const agenda = await this.agendaDoEventoVisto(entrada.consultaId, entrada.calendarId, accessToken);
+        if (agenda && !entrada.agendas.includes(agenda)) return { ...falha, erro: ERRO_OUTRA_CONTA_GOOGLE, outraAgenda: true };
+      }
+      return { ...falha, erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao atualizar Google Calendar.', ...marcaDeRevogada(erro) };
+    });
     return visto ? { ...resultado, destinoComEvento: await this.agendaDoEventoVisto(entrada.consultaId, entrada.calendarId, accessToken) } : resultado;
   }
 
@@ -702,7 +709,7 @@ export class ServicoGoogleCalendar {
       ...opcoesSegurasFetchExterno(),
       headers: { Authorization: `Bearer ${accessToken}` }
     });
-    const falha = new InternalServerErrorException(`Falha ao ler versao do evento Google Calendar: HTTP ${resposta.status}.`);
+    const falha = new (resposta.status === 404 ? EventoNaoEncontradoError : InternalServerErrorException)(`Falha ao ler versao do evento Google Calendar: HTTP ${resposta.status}.`);
     // R4-709-05: status antes do corpo; corpo que não é JSON vira a mesma mensagem fixa, sem conteúdo remoto.
     if (!resposta.ok) throw falha;
     const corpo = (await lerJsonSemConteudoRemoto(resposta)) as EventoGoogleBruto | undefined;

@@ -224,6 +224,8 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   Antes de cada POST, PATCH e DELETE, uma ultima conferencia sob as mesmas travas
   confirma conteudo, horario de inicio e reserva, renova a reserva e so entao
   aloca o numero da escrita; o horario e conferido de novo depois do commit.
+  A criacao tambem exige que a conexao ainda seja a lida no comeco; atualizar e
+  apagar seguem na conta em que o evento esta.
   Numeros de precedencia nao dispensam criacao nem atualizacao: quem prova que o
   evento esta em dia e a leitura dele no Google. O cancelamento termina quando
   cada agenda possivel tem prova de exclusao ou ausencia. As ausencias somam no

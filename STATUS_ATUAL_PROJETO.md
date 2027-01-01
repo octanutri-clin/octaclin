@@ -16,7 +16,7 @@ Observado em 2027-01-01 em `main` (`9ad0843a`), nas PRs, no banco do staging e n
 | CV-03 retenção | Política (#722), gate da matriz (#723), 20 anos (#744), base legal (#751), purga da fila (#752, #754), provedores (#753), registro financeiro (#756), agenda (#758), exportar a ficha (#759, #760) | Backups em até 30 dias (#724) e backup econômico (#749) |
 | CV-04 entregas assíncronas | Fatias 1 (#718), 2 (#741) e 3, Google (#778, #779, #780); anexos no storage (#781); plano da fatia 4 (#785, #787) e 4a, avisos na transação (#788) | Fatia 4b, fila de envio ao Google |
 
-- **Revisão independente:** #778 a #781, #788, #794, #749 e #724 com parecer favorável. A 4b (#798) recebeu onze achados em dois pareceres, corrigidos, e aguarda novo parecer.
+- **Revisão independente:** #778 a #781, #788, #794, #749 e #724 com parecer favorável. A 4b (#798) recebeu quinze achados em três pareceres, corrigidos, e aguarda novo parecer.
 - **Staging:** backend e web no ar em `9ad0843a`. Migrations 1083 a 1094 e 1096 a 1099 aplicadas. Não existe 1095. A 1100 (4b) não foi
   aplicada: entra com autorização, antes do merge da 4b.
 - **Rotinas automáticas em dobro:** corrigido na #792; cada `@Cron` roda uma vez por horário.

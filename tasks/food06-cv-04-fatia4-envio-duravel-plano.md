@@ -167,7 +167,13 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
 - **Última conferência antes de cada POST, PATCH e DELETE**, sob as travas ficha → consulta → pedido: o conteúdo ainda vale, a consulta não
   começou (o cancelamento sai mesmo depois) e a reserva ainda é de quem envia. Ela recomeça os 15 minutos. A chamada desiste em 15
   segundos, então outro envio só pode começar com a anterior encerrada e passada a janela de 10 minutos de um POST sem resposta.
-  O horário é conferido depois da última espera por trava e de novo depois do commit (R4-798-09).
+  O horário é conferido depois da última espera por trava e de novo depois do commit (R4-798-09). Se o envio desiste depois do commit, a
+  agenda que só ele preparou sai da lista, desde que ninguém mais a tenha preparado nem visto o evento nela (R4-798-14).
+- **Trocar a conta do Google durante o envio (R4-798-12).** A criação só sai se a conexão em uso ainda é a lida no começo; senão, a tentativa
+  seguinte usa a nova. Atualizar e apagar seguem na conta em que o evento está. Se a troca acontece depois de o evento sair, ele fica
+  registrado na conta usada, e a tentativa seguinte confere na de agora: se é a mesma conta reconectada, termina; se é outra, o pedido
+  bloqueia com `conexao_trocada`. Remarcar com outra conta conectada bloqueia do mesmo modo, na hora.
+- **Ordem das travas:** ficha, consulta e pedido, também quando a ficha foi eliminada por uma versão que conserva o pedido (R4-798-15).
 - **O número da escrita só existe a partir dessa conferência.** Envio abortado antes dela não deixa escrita sem resposta. Abortado depois de o
   Google recusar a versão (412), o número é dado por respondido, e o resumo passa a dizer que o evento está desatualizado: o sucesso gravado
   era do conteúdo anterior (R4-798-07).
@@ -190,6 +196,8 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
 
 Limites conhecidos:
 
+- **Criação sem resposta seguida de troca de conta:** a tentativa seguinte cria na conta nova. Se a primeira tinha chegado, fica um evento em
+  cada conta até a consulta ser cancelada; o cancelamento confere as duas. Não recriar deixaria sem evento quem saiu da conta antiga.
 - **Consulta com a lista de agendas incompleta** (vínculo ou consulta anterior à migration 1098, escrita de uma versão que não a preenche, ou
   agenda que o Google não identificou), cancelada, termina em `conta_desconhecida` mesmo com a exclusão confirmada.
 - **Reprocessar uma consulta já cancelada e resolvida** abre um pedido novo e confere as agendas da lista de novo.

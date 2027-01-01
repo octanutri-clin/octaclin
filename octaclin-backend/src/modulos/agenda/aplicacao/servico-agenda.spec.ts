@@ -261,7 +261,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
       }
       if (sql.includes('SET google_destinos')) {
         for (const linha of repositorios.consulta.linhas(id)) linha.googleDestinos = [...((linha.googleDestinos as string[] | undefined) ?? []), parametros[2] as string];
-        return [];
+        return [[{ visto: '1' }], 1];
       }
       if (sql.includes('SET google_calendar_id')) {
         for (const linha of repositorios.consulta.linhas(id)) {
