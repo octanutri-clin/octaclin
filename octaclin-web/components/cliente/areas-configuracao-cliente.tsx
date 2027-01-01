@@ -3,6 +3,7 @@
 import { AlertTriangle, CheckCircle2, Save, ShieldCheck } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho } from '@/components/ui/cartao';
+import { AlertaOperacional, BarraCarregamento } from '@/components/ui/feedback';
 import { AtualizarConfiguracoesClienteEntrada } from '@/lib/cliente-api';
 import { ModelosDocumentoCliente } from './modelos-documento';
 import { formatarData } from './portal-cliente-dominio';
@@ -25,7 +26,8 @@ export function AreasConfiguracaoCliente({ portal }: Props) {
     formularioConfiguracoes,
     setFormularioConfiguracoes,
     salvandoConfiguracoes,
-    salvarConfiguracoes
+    salvarConfiguracoes,
+    carregarConfiguracoes
   } = portal;
 
   return (
@@ -45,11 +47,18 @@ export function AreasConfiguracaoCliente({ portal }: Props) {
               <p className="mt-1 text-sm text-texto-suave">
                 {configuracoes
                   ? `Atualizado em ${formatarData(configuracoes.atualizadoEm)}`
-                  : 'Carregando preferências da conta'}
+                  : erroConfiguracoes ? 'Preferências não carregadas' : 'Carregando preferências da conta'}
               </p>
             </div>
           </CartaoCabecalho>
-          <form onSubmit={salvarConfiguracoes} className="grid gap-4 p-4">
+          {/* Sem a leitura, o formulário em branco gravaria por cima das preferências da clínica. */}
+          {!configuracoes ? (
+            <div className="p-4">
+              {erroConfiguracoes
+                ? <AlertaOperacional mensagem={erroConfiguracoes} aoTentarNovamente={() => void carregarConfiguracoes()} tentando={carregandoConfiguracoes} />
+                : <BarraCarregamento visivel rotulo="Carregando preferências" />}
+            </div>
+          ) : <form onSubmit={salvarConfiguracoes} className="grid gap-4 p-4">
             {erroConfiguracoes ? (
               <div className="flex items-center gap-2 rounded-lg border border-perigo-borda bg-perigo-suave px-4 py-3 text-sm text-perigo">
                 <AlertTriangle size={16} />
@@ -225,7 +234,7 @@ export function AreasConfiguracaoCliente({ portal }: Props) {
                 {salvandoConfiguracoes ? 'Salvando' : 'Salvar configurações'}
               </Botao>
             </div>
-          </form>
+          </form>}
         </Cartao>
       ) : null}
 

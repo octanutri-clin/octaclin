@@ -4,6 +4,7 @@ import { ChangeEventHandler } from 'react';
 import { AlertTriangle, CheckCircle2, FileText, Save } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho } from '@/components/ui/cartao';
+import { AlertaOperacional, BarraCarregamento } from '@/components/ui/feedback';
 import { AtualizarPerfilEmpresaClienteEntrada } from '@/lib/cliente-api';
 import { formatarData } from './portal-cliente-dominio';
 import { PortalClienteController } from './use-portal-cliente';
@@ -59,7 +60,8 @@ export function AreaPerfilCliente({ portal }: Props) {
     formularioPerfilEmpresa,
     setFormularioPerfilEmpresa,
     salvandoPerfilEmpresa,
-    salvarPerfilEmpresa
+    salvarPerfilEmpresa,
+    carregarPerfilEmpresa
   } = portal;
   if (!podeGerenciarConfiguracoes || areaAtiva !== 'fiscal') return null;
 
@@ -72,11 +74,18 @@ export function AreaPerfilCliente({ portal }: Props) {
           <p className="mt-1 text-sm text-texto-suave">
             {perfilEmpresa
               ? `Atualizado em ${formatarData(perfilEmpresa.atualizadoEm)}`
-              : 'Carregando dados fiscais da conta'}
+              : erroPerfilEmpresa ? 'Dados fiscais não carregados' : 'Carregando dados fiscais da conta'}
           </p>
         </div>
       </CartaoCabecalho>
-      <form onSubmit={salvarPerfilEmpresa} className="grid gap-4 p-4">
+      {/* Sem a leitura, o formulário em branco gravaria por cima dos dados da clínica. */}
+      {!perfilEmpresa ? (
+        <div className="p-4">
+          {erroPerfilEmpresa
+            ? <AlertaOperacional mensagem={erroPerfilEmpresa} aoTentarNovamente={() => void carregarPerfilEmpresa()} tentando={carregandoPerfilEmpresa} />
+            : <BarraCarregamento visivel rotulo="Carregando dados fiscais" />}
+        </div>
+      ) : <form onSubmit={salvarPerfilEmpresa} className="grid gap-4 p-4">
         {erroPerfilEmpresa ? (
           <div className="flex items-center gap-2 rounded-lg border border-perigo-borda bg-perigo-suave px-4 py-3 text-sm text-perigo">
             <AlertTriangle size={16} />
@@ -379,7 +388,7 @@ export function AreaPerfilCliente({ portal }: Props) {
             {salvandoPerfilEmpresa ? 'Salvando' : 'Salvar perfil fiscal'}
           </Botao>
         </div>
-      </form>
+      </form>}
     </Cartao>
   );
 }

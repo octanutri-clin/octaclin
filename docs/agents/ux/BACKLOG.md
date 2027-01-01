@@ -357,3 +357,9 @@ BACKLOG: menu de ações por cenário no celular (NUX-B-01). Paciente N/A. Simul
 Aplicados NUX-01 (P1), NUX-02 (P1), NUX-03, NUX-B-01, PUX-01 (P1), PUX-02 e PUX-B-01. BACKLOG: botão "Tentar novamente" nas filas que já não
 parecem vazias (NUX-B-02). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/CONSOLE-DADOS-NAO-SE-PERDEM-ABC-2027-01-01/consolidado.md).
+
+## Console e portal — avisar antes de sair sem salvar, revisões A, B e C, 2027-01-01
+
+Sem P0. Aplicados NUX-01 (P1), NUX-02, NUX-03, NUX-B-01, NUX-B-03 (P1), PUX-01 (P1) e PUX-02. BACKLOG: botão Voltar do navegador e saída da conta ainda não
+avisam (NUX-B-02). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/CONSOLE-SAIR-SEM-SALVAR-ABC-2027-01-01/consolidado.md).

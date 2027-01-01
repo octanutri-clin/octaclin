@@ -6,6 +6,7 @@ import { Botao } from '@/components/ui/botao';
 import { AreaTexto, Campo, Rotulo } from '@/components/ui/campo';
 import { AlertaOperacional, AlertaSucesso, BarraCarregamento, EstadoVazio } from '@/components/ui/feedback';
 import { dataCivilDeHoje } from '@/lib/data-civil';
+import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import { SeletorConsultaRecente } from './seletor-consulta-recente';
 import {
@@ -55,9 +56,11 @@ interface AbaExamesLaboratoriaisProps {
   pacienteId: string;
   podeGerenciar: boolean;
   podeGerenciarCatalogo?: boolean;
+  /** Há algo digitado aqui que ainda não foi salvo. */
+  aoAlterarRascunho?: (pendente: boolean) => void;
 }
 
-export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerenciarCatalogo = false }: AbaExamesLaboratoriaisProps) {
+export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerenciarCatalogo = false, aoAlterarRascunho }: AbaExamesLaboratoriaisProps) {
   const [coletas, setColetas] = useState<ColetaExameLaboratorialApi[]>([]);
   const [catalogo, setCatalogo] = useState<CatalogoMarcadorExameApi[]>([]);
   const [totalCatalogo, setTotalCatalogo] = useState(0);
@@ -73,6 +76,13 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
   const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [falhaCatalogo, setFalhaCatalogo] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
+
+  const naoSalvo = Boolean(
+    formulario.recebidaEm || formulario.laboratorio.trim() || formulario.observacoes.trim() || formulario.consultaId
+    || formulario.marcadores.some((marcador) => Object.values(marcador).some((valor) => typeof valor === 'string' && valor.trim()))
+    || Object.values(novoItemCatalogo).some((valor) => valor.trim())
+  );
+  useInformarRascunho(naoSalvo, aoAlterarRascunho);
 
   const carregarCatalogo = useCallback(async (pagina: number) => {
     setFalhaCatalogo(null);

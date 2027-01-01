@@ -8,6 +8,7 @@ import { AlertaOperacional, AlertaSucesso, BarraCarregamento, EstadoVazio } from
 import { ModalConfirmacao } from '@/components/ui/modal';
 import { listarConsentimentosFotograficos, registrarConsentimentoFotografico, revogarConsentimentoFotografico, type ConsentimentoFotograficoApi } from '@/lib/consentimentos-fotograficos-api';
 import { confirmarUploadEvolucaoFotografica, excluirEvolucaoFotografica, listarEvolucoesFotograficas, obterAcessoEvolucaoFotografica, solicitarEvolucaoFotografica, type EvolucaoFotograficaApi } from '@/lib/evolucoes-fotograficas-api';
+import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import { ComparacaoEvolucaoFotografica } from './comparacao-evolucao-fotografica';
 
@@ -26,9 +27,9 @@ function formatarData(valor: string) {
   return Number.isNaN(data.getTime()) ? valor : new Intl.DateTimeFormat('pt-BR', { dateStyle: 'medium', timeZone: 'UTC' }).format(data);
 }
 
-interface AbaEvolucaoFotograficaProps { pacienteId: string; podeGerenciar: boolean; podeVisualizar: boolean; }
+interface AbaEvolucaoFotograficaProps { pacienteId: string; podeGerenciar: boolean; podeVisualizar: boolean; aoAlterarRascunho?: (pendente: boolean) => void; }
 
-export function AbaEvolucaoFotografica({ pacienteId, podeGerenciar, podeVisualizar }: AbaEvolucaoFotograficaProps) {
+export function AbaEvolucaoFotografica({ pacienteId, podeGerenciar, podeVisualizar, aoAlterarRascunho }: AbaEvolucaoFotograficaProps) {
   const [itens, setItens] = useState<ConsentimentoFotograficoApi[]>([]);
   const [evolucoes, setEvolucoes] = useState<EvolucaoFotograficaApi[]>([]);
   const [versao, setVersao] = useState('foto-v1');
@@ -49,6 +50,8 @@ export function AbaEvolucaoFotografica({ pacienteId, podeGerenciar, podeVisualiz
   const [enviandoFoto, setEnviandoFoto] = useState(false);
   const [paraExcluir, setParaExcluir] = useState<EvolucaoFotograficaApi | null>(null);
   const [excluindoFoto, setExcluindoFoto] = useState(false);
+
+  useInformarRascunho(Boolean(evidencia.trim() || observacoes.trim() || arquivo), aoAlterarRascunho);
 
   const carregar = useCallback(async () => {
     setCarregando(true);

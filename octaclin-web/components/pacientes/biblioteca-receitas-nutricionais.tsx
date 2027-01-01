@@ -6,6 +6,7 @@ import { Botao } from '@/components/ui/botao';
 import { AreaTexto, Campo, Selecao } from '@/components/ui/campo';
 import { AlertaOperacional } from '@/components/ui/feedback';
 import { Modal, ModalConfirmacao } from '@/components/ui/modal';
+import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import { TEXTOS_INGREDIENTES_RECEITA, linhaAlternativasIngrediente, nomeIngredienteReceita } from '@/lib/ingredientes-receita-previa';
 import {
@@ -42,9 +43,13 @@ interface BibliotecaReceitasNutricionaisProps {
   refeicoes: () => RefeicaoDisponivel[];
   aoInserir: (chaveRefeicao: string, itens: ItemPlanoAlimentarEntrada[]) => void;
   validarAntesDeSalvar?: (chaveRefeicao: string) => void;
+  /** Há algo digitado aqui que ainda não foi salvo. */
+  aoAlterarRascunho?: (pendente: boolean) => void;
   desabilitado?: boolean;
   renderizarImpactoReceita?: (receita:{receitaId:string;versao:number;porcoes:number;refeicaoChave:string;receitaNome:string;refeicaoNome:string},eventos:{aoAtivar:(ativo:boolean)=>void;aoConfirmando:(confirmando:boolean)=>void;aoConcluir:()=>void})=>ReactNode;
 }
+
+const RECEITA_EM_BRANCO = JSON.stringify(['', '', '', '', '', '', '']);
 
 const ROTULO_TIPO: Record<TipoReceitaNutricionalApi, string> = {
   receita: 'Receita',
@@ -82,6 +87,7 @@ function BibliotecaReceitasNutricionaisInterna({
   aoInserir,
   validarAntesDeSalvar,
   renderizarImpactoReceita,
+  aoAlterarRascunho,
   desabilitado = false
 }: BibliotecaReceitasNutricionaisProps) {
   const id = useId();
@@ -146,6 +152,10 @@ function BibliotecaReceitasNutricionaisInterna({
     itensOriginais: ItemPlanoAlimentarEntrada[];
   } | null>(null);
   const geracaoRequisicao = useRef(0);
+
+  const receitaDigitada = JSON.stringify([nome, categoria, instrucoes, etiquetas, rendimentoPorcoes, tempoPreparoMinutos, baseQuantidades]);
+  const [receitaAberta, setReceitaAberta] = useState(RECEITA_EM_BRANCO);
+  useInformarRascunho(receitaDigitada !== receitaAberta, aoAlterarRascunho);
 
   const refeicoesAtuais = refeicoes();
   const refeicaoOrigemAtual = refeicoesAtuais.some((refeicao) => refeicao.chave === refeicaoOrigem)
@@ -381,6 +391,7 @@ function BibliotecaReceitasNutricionaisInterna({
       setBaseQuantidades(''); setRendimentoPorcoes(''); setTempoPreparoMinutos(''); setEtiquetas('');
       setInstrucoes('');
       setIdEmEdicao(null); setVersaoEmEdicao(null); setItensEmEdicao([]);
+      setReceitaAberta(RECEITA_EM_BRANCO);
       setAviso('Receita salva na biblioteca. Envios anteriores continuam com a versão recebida.');
       await carregar();
     } catch (falha) {
@@ -397,6 +408,10 @@ function BibliotecaReceitasNutricionaisInterna({
       const receita = await obterReceitaNutricional(selecionada);
       setIdEmEdicao(receita.id); setVersaoEmEdicao(receita.versaoAtual);
       setNome(receita.nome); setOrigem(receita.origem); setTipo(receita.tipo);
+      setReceitaAberta(JSON.stringify([
+        receita.nome, receita.categoria ?? '', receita.instrucoes ?? '', receita.metadados?.etiquetas.join(', ') ?? '',
+        receita.metadados?.rendimentoPorcoes?.toString() ?? '', receita.metadados?.tempoPreparoMinutos?.toString() ?? '', receita.metadados?.baseQuantidades ?? ''
+      ]));
       setCategoria(receita.categoria ?? ''); setInstrucoes(receita.instrucoes ?? ''); setItensEmEdicao(receita.itens);
       setBaseQuantidades(receita.metadados?.baseQuantidades ?? '');
       setRendimentoPorcoes(receita.metadados?.rendimentoPorcoes?.toString() ?? '');
@@ -664,7 +679,7 @@ function BibliotecaReceitasNutricionaisInterna({
         </fieldset>
         {idEmEdicao ? <p className="text-sm text-texto-suave">Itens e quantidades preservados da versão selecionada. Para criar outro conteúdo, cancele a edição e salve a refeição atual.</p> : null}
         <div className="flex gap-2">
-          {idEmEdicao ? <Botao type="button" variante="secundario" onClick={() => { setIdEmEdicao(null); setVersaoEmEdicao(null); setItensEmEdicao([]); setNome(''); setCategoria(''); setInstrucoes(''); setBaseQuantidades(''); setRendimentoPorcoes(''); setTempoPreparoMinutos(''); setEtiquetas(''); }}>Cancelar edição</Botao> : null}
+          {idEmEdicao ? <Botao type="button" variante="secundario" onClick={() => { setReceitaAberta(RECEITA_EM_BRANCO); setIdEmEdicao(null); setVersaoEmEdicao(null); setItensEmEdicao([]); setNome(''); setCategoria(''); setInstrucoes(''); setBaseQuantidades(''); setRendimentoPorcoes(''); setTempoPreparoMinutos(''); setEtiquetas(''); }}>Cancelar edição</Botao> : null}
           <Botao type="button" onClick={() => void salvar()} carregando={ocupado === 'salvando'} disabled={desabilitado || (!idEmEdicao && !refeicaoDestino) || ocupado !== null}><Plus size={16} /> {idEmEdicao ? 'Salvar nova versão' : 'Salvar na biblioteca'}</Botao>
         </div>
       </fieldset>

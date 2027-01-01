@@ -9,6 +9,7 @@ import { Modal } from '@/components/ui/modal';
 import { ModelosTextoClinico } from './modelos-texto-clinico';
 import { formatarValorBRL, listarConsultasAgenda } from '@/lib/agenda-api';
 import { useRequisicaoCancelavel } from '@/lib/hooks';
+import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import {
   DocumentoClinicoApi,
@@ -29,6 +30,8 @@ export interface ConsultaConcluidaOpcao {
 }
 
 interface AbaDocumentosProps {
+  /** Há algo digitado aqui que ainda não foi salvo. */
+  aoAlterarRascunho?: (pendente: boolean) => void;
   pacienteId: string;
   podeGerenciar: boolean;
   podeEmitirEncaminhamento: boolean;
@@ -65,7 +68,7 @@ function formatarInstante(valor: string) {
   return new Date(valor).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 }
 
-export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhamento, consultasConcluidas }: AbaDocumentosProps) {
+export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhamento, consultasConcluidas, aoAlterarRascunho }: AbaDocumentosProps) {
   const [documentos, setDocumentos] = useState<DocumentoClinicoApi[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
@@ -90,6 +93,11 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
   const [gerandoPrevia, setGerandoPrevia] = useState(false);
   const requisicaoPrevia = useRef(0);
   const requisicaoEmissao = useRef(0);
+  const naoSalvo = Boolean(
+    conteudo.trim() || motivoCancelamento.trim()
+    || Object.values(encaminhamento).some((valor) => typeof valor === 'string' && valor.trim())
+  );
+  useInformarRascunho(naoSalvo, aoAlterarRascunho);
   const emissaoAtiva = useRef(false);
   const pacienteAtual = useRef(pacienteId);
   const iniciarRequisicao = useRequisicaoCancelavel();
@@ -263,6 +271,7 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
     try {
       await cancelarDocumentoClinico(pacienteId, documento.id, motivoCancelamento.trim() || undefined);
       setDocumentoACancelar(null);
+      setMotivoCancelamento('');
       setSucesso('Documento cancelado. O registro continua no histórico.');
       if (documentoAbertoId === documento.id) setDocumentoAbertoId(null);
       await carregar();

@@ -338,6 +338,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   const [responsavelHistorico, setResponsavelHistorico] = useState('');
   const [areaAtiva, setAreaAtiva] = useState<AreaProntuario>('resumo');
   const [planoAlimentarNaoSalvo, setPlanoAlimentarNaoSalvo] = useState(false);
+  const [formularioDaAbaNaoSalvo, setFormularioDaAbaNaoSalvo] = useState(false);
   // NUX-01: os cenários não aplicados sobrevivem à troca de aba do mesmo paciente; só em memória.
   const [cenariosGuardados, setCenariosGuardados] = useState<CenariosGuardados | null>(null);
   const salvarPlanoAlimentarRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -830,12 +831,9 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   const envioMaterialNaoSalvo = Boolean(formularioEnvioMaterial.observacao.trim());
   const anexoNaoSalvo = Boolean(arquivoAnexo || consultaVinculadaId);
   const cenariosPlanoPendentes = cenariosGuardados?.pacienteId === pacienteId ? cenariosGuardados.lista.length : 0;
-  const outrasAlteracoesNaoSalvas = evolucaoNaoSalva || tarefaNaoSalva || materialNaoSalvo || envioMaterialNaoSalvo || anexoNaoSalvo;
-  const alteracoesNaoSalvas = evolucaoNaoSalva
-    || tarefaNaoSalva
-    || materialNaoSalvo
-    || envioMaterialNaoSalvo
-    || anexoNaoSalvo
+  const outrasAlteracoesNaoSalvas = evolucaoNaoSalva || tarefaNaoSalva || materialNaoSalvo || envioMaterialNaoSalvo || anexoNaoSalvo
+    || formularioDaAbaNaoSalvo;
+  const alteracoesNaoSalvas = outrasAlteracoesNaoSalvas
     || planoAlimentarNaoSalvo
     || cenariosPlanoPendentes > 0;
   // Trocar de aba do mesmo paciente não descarta cenários; sair do paciente ou fechar a página, sim.
@@ -851,6 +849,8 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       // Sair do paciente descarta os cenários mesmo salvando; trocar de aba com outra alteração pendente os mantém.
       : cenariosPlanoPendentes > 0 && saidaPendente?.tipo !== 'aba'
       ? `Você tem alterações clínicas não salvas. Ao sair, ${cenariosDescartados}, mesmo que você salve. ${avisoCenarios}`
+      : formularioDaAbaNaoSalvo
+      ? 'Há dados preenchidos nesta tela que ainda não foram salvos. Se você sair agora, eles serão perdidos.'
       : 'Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela.';
   const rotuloSalvarESair = cenariosPlanoPendentes > 0 ? 'Salvar rascunho e sair' : 'Salvar e sair';
   // FOOD06 P3-3: a mesma pergunta de disponibilidade alimenta o atalho de representantes e a aba "Restrições".
@@ -1155,6 +1155,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
             <Link
               href="/pacientes"
+              data-aviso-proprio={alteracoesNaoSalvas ? '' : undefined}
               onClick={(evento) => {
                 if (!alteracoesNaoSalvas) return;
                 evento.preventDefault();
@@ -1275,6 +1276,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           <LinkRepresentantesProntuario
             pacienteId={pacienteId}
             disponivel={areaRestricoesDisponivel}
+            avisoProprio={alteracoesNaoSalvas}
             aoClicar={(evento) => {
               if (!alteracoesNaoSalvas) return;
               evento.preventDefault();
@@ -1720,7 +1722,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           podeGerenciar={podeGerenciarPlano}
           selecoesCalculo={selecoesCalculo}
           aoMudarSelecoesCalculo={setSelecoesCalculo}
-          aoAlterarRascunho={setPlanoAlimentarNaoSalvo}
+          aoAlterarRascunho={setPlanoAlimentarNaoSalvo} aoAlterarBiblioteca={setFormularioDaAbaNaoSalvo}
           cenariosGuardados={cenariosGuardados}
           aoGuardarCenarios={setCenariosGuardados}
           aoRegistrarSalvamentoRascunho={registrarSalvamentoRascunho}
@@ -1731,7 +1733,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       {abaAtiva === 'restricoes' && areaRestricoesDisponivel ? (
         <AbaRestricoes key={pacienteId} pacienteId={pacienteId} papel={papel ?? undefined} podeGerenciar={permissoes.includes('pacientes.gerenciar')} />
       ) : null}
-      {abaAtiva === 'condutas_terapeuticas' ? <AbaCondutasTerapeuticas pacienteId={pacienteId} podeGerenciar={permissoes.includes('pacientes.gerenciar')} /> : null}
+      {abaAtiva === 'condutas_terapeuticas' ? <AbaCondutasTerapeuticas aoAlterarRascunho={setFormularioDaAbaNaoSalvo} pacienteId={pacienteId} podeGerenciar={permissoes.includes('pacientes.gerenciar')} /> : null}
 
       {abaAtiva === 'materiais' ? !materiaisCarregados ? (
         falhaMateriais ? (
@@ -1917,14 +1919,15 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
         </div>
       </section> : null}
 
-      {abaAtiva === 'antropometria' ? <AbaAntropometria podeGerenciarPediatria={papel === 'Professional' && permissoes.includes('pacientes.gerenciar')} pacienteId={pacienteId} dataNascimento={dados.paciente.dataNascimento} podeGerenciar={permissoes.includes('pacientes.gerenciar')} /> : null}
+      {abaAtiva === 'antropometria' ? <AbaAntropometria aoAlterarRascunho={setFormularioDaAbaNaoSalvo} podeGerenciarPediatria={papel === 'Professional' && permissoes.includes('pacientes.gerenciar')} pacienteId={pacienteId} dataNascimento={dados.paciente.dataNascimento} podeGerenciar={permissoes.includes('pacientes.gerenciar')} /> : null}
 
-      {abaAtiva === 'exames_laboratoriais' ? <AbaExamesLaboratoriais pacienteId={pacienteId} podeGerenciar={permissoes.includes('pacientes.gerenciar')} podeGerenciarCatalogo={permissoes.includes('pacientes.gerenciar') && (papel === 'SuperAdmin' || papel === 'Professional')} /> : null}
+      {abaAtiva === 'exames_laboratoriais' ? <AbaExamesLaboratoriais aoAlterarRascunho={setFormularioDaAbaNaoSalvo} pacienteId={pacienteId} podeGerenciar={permissoes.includes('pacientes.gerenciar')} podeGerenciarCatalogo={permissoes.includes('pacientes.gerenciar') && (papel === 'SuperAdmin' || papel === 'Professional')} /> : null}
 
-      {abaAtiva === 'evolucao_fotografica' ? <AbaEvolucaoFotografica pacienteId={pacienteId} podeVisualizar={(papel === 'Professional' || papel === 'SuperAdmin') && permissoes.includes('pacientes.ler')} podeGerenciar={(papel === 'Professional' || papel === 'SuperAdmin') && permissoes.includes('pacientes.gerenciar')} /> : null}
+      {abaAtiva === 'evolucao_fotografica' ? <AbaEvolucaoFotografica aoAlterarRascunho={setFormularioDaAbaNaoSalvo} pacienteId={pacienteId} podeVisualizar={(papel === 'Professional' || papel === 'SuperAdmin') && permissoes.includes('pacientes.ler')} podeGerenciar={(papel === 'Professional' || papel === 'SuperAdmin') && permissoes.includes('pacientes.gerenciar')} /> : null}
 
       {abaAtiva === 'documentos' ? (
         <AbaDocumentos
+          aoAlterarRascunho={setFormularioDaAbaNaoSalvo}
           key={pacienteId}
           pacienteId={pacienteId}
           podeGerenciar={podeGerenciarPaciente}

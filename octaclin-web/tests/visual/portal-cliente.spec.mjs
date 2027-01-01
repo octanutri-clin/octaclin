@@ -677,6 +677,43 @@ test.describe('portal do cliente', () => {
     await expect(areas.getByRole('tab', { name: 'Dados fiscais' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  for (const caso of [
+    { aba: 'Dados fiscais', cartao: '#perfil-fiscal', api: '**/api/cliente/perfil-empresa', salvar: 'Salvar perfil fiscal', campo: 'Nome fantasia' },
+    { aba: 'Preferências', cartao: '#configuracoes', api: '**/api/cliente/configuracoes', salvar: 'Salvar configurações', campo: 'Nome da clínica' }
+  ]) {
+    test(`${caso.aba}: sem a leitura, não deixa salvar um formulário em branco por cima dos dados da clínica`, async ({ page }) => {
+      await prepararSessaoCliente(page);
+      let falhar = true;
+      await page.route(caso.api, (rota) => falhar ? rota.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ mensagem: 'Falha sintética.' }) }) : rota.fallback());
+      await page.goto('/cliente');
+      await page.getByRole('tab', { name: caso.aba }).click();
+      const cartao = page.locator(caso.cartao);
+      await expect(cartao.getByRole('alert')).toBeVisible();
+      await expect(cartao.getByRole('button', { name: caso.salvar })).toHaveCount(0);
+      falhar = false;
+      await cartao.getByRole('button', { name: 'Tentar novamente' }).click();
+      await expect(cartao.getByLabel(caso.campo, { exact: true })).not.toHaveValue('');
+      await expect(cartao.getByRole('button', { name: caso.salvar })).toBeEnabled();
+      await expect(cartao.getByRole('alert')).toHaveCount(0);
+    });
+
+    test(`${caso.aba}: avisa antes de sair da página com alteração não salva`, async ({ page }) => {
+      await prepararSessaoCliente(page);
+      await page.goto('/cliente');
+      await page.getByRole('tab', { name: caso.aba }).click();
+      const campo = page.locator(caso.cartao).getByLabel(caso.campo, { exact: true });
+      await campo.fill('Clínica sintética alterada');
+      const perguntas = [];
+      page.on('dialog', (dialogo) => { perguntas.push(dialogo.type()); void dialogo.accept(); });
+      await page.reload();
+      expect(perguntas).toEqual(['beforeunload']);
+      // Sem nada alterado, a página recarrega sem perguntar.
+      await expect(page.getByRole('tab', { name: caso.aba })).toBeVisible();
+      await page.reload();
+      expect(perguntas).toHaveLength(1);
+    });
+  }
+
   test('renderiza base de conta sem expor console ou portal do paciente', async ({ page }, testInfo) => {
     await prepararSessaoCliente(page);
     await page.goto('/cliente', { waitUntil: 'domcontentloaded', timeout: 30000 });

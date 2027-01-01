@@ -23,11 +23,11 @@ export function useAreaRestricoesDisponivel(): boolean {
   return disponivel;
 }
 
-export function LinkRepresentantesProntuario({ pacienteId, disponivel, aoClicar }: { pacienteId: string; disponivel: boolean;
+export function LinkRepresentantesProntuario({ pacienteId, disponivel, avisoProprio, aoClicar }: { pacienteId: string; disponivel: boolean; avisoProprio: boolean;
   aoClicar?: (evento: MouseEvent<HTMLAnchorElement>) => void }) {
   if (!disponivel) return null;
   return (
-    <Link href={`/pacientes/${encodeURIComponent(pacienteId)}/representantes` as Route} onClick={aoClicar} className={classesBotao({ variante: 'secundario' })}>
+    <Link href={`/pacientes/${encodeURIComponent(pacienteId)}/representantes` as Route} data-aviso-proprio={avisoProprio ? '' : undefined} onClick={aoClicar} className={classesBotao({ variante: 'secundario' })}>
       <UsersRound size={16} />
       {T.linkRepresentantesProntuario}
     </Link>
