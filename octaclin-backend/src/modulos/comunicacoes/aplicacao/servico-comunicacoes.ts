@@ -27,6 +27,7 @@ import {
   canalAutorizado,
   dentroHorarioPermitido,
   interpretarPreferenciasComunicacao,
+  normalizarDestino,
   preferenciasComunicacaoPadrao
 } from '../dominio/preferencias-comunicacao';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
@@ -61,6 +62,13 @@ const LIMITE_CADEIA_SUBSTITUTOS = 20;
 const LIMITE_VOLTAS_PUBLICACAO = 3;
 
 const CONSTRAINT_IDEMPOTENCIA_MENSAGEM = 'uq_mensagens_notificacao_tenant_chave_idempotencia';
+
+/** A chave de idempotência já é de outra mensagem, gravada por outra operação. */
+export function ehConflitoIdempotenciaMensagem(erro: unknown): boolean {
+  if (!(erro instanceof QueryFailedError)) return false;
+  const postgres = erro.driverError as { code?: string; constraint?: string } | undefined;
+  return postgres?.code === '23505' && postgres.constraint === CONSTRAINT_IDEMPOTENCIA_MENSAGEM;
+}
 export const EVENTO_TEMPLATE_AUTOMACAO = 'automacao.regra.template';
 const INTERVALO_MINIMO_LEMBRETE_MATERIAL_HORAS = 72;
 
@@ -86,6 +94,18 @@ export type ResultadoMensagemAutomacao =
         | 'contato_ilegivel';
     };
 
+/**
+ * R4-788-21: de onde vem o destino do aviso. `da_ficha`: precisa continuar sendo o contato da ficha até sair, e a mensagem guarda
+ * isso em `destinoDaFicha`. `livre`: foi informado no agendamento. `perdido`: a ficha tem outro contato, e nada é gravado.
+ * `recusado` (R4-788-28): é o contato da ficha, mas o paciente recusa o canal; nada é gravado. `invalido` (R4-788-35): o valor informado
+ * no agendamento não é um contato, e nada é gravado.
+ */
+export type OrigemDoDestino = 'da_ficha' | 'livre' | 'perdido' | 'recusado' | 'invalido';
+type ConferenciaDeDestino = (gerenciador: EntityManager) => Promise<OrigemDoDestino>;
+export class ContatoNaoConfirmado extends Error {
+  constructor(readonly origem: 'perdido' | 'recusado' | 'invalido') { super(); }
+}
+
 /** Opção interna (nunca vem do DTO HTTP): exige que a ficha aceite escrita clínica. */
 type OpcoesEscopoFicha = {
   exigirFichaAceitaEscrita?: boolean;
@@ -97,6 +117,10 @@ type OpcoesEscopoFicha = {
   travarParaAtualizar?: boolean;
   /** R4-711-02: repeticao de chave no disparo manual passa pela ficha e pela carteira. */
   repeticaoNoEscopo?: boolean;
+  /** CV-04 fatia 4a: grava na transação de quem chama, que já trava a ficha. */
+  transacao?: EntityManager;
+  /** R4-788-21: conferido com a ficha travada, na transação que grava a mensagem. */
+  conferirDestino?: ConferenciaDeDestino;
 };
 
 /** R4-691-40: sinal interno de `dispararMensagemSistema`; nunca sai do serviço. */
@@ -156,8 +180,13 @@ export class ServicoComunicacoes {
     );
   }
 
-  async listarCanais(tenantId: string): Promise<CanalNotificacaoOrm[]> {
-    return this.executorTenant.executar(tenantId, (gerenciador) =>
+  /** Na transação de quem chama, quando informada (CV-04 fatia 4a); senão, em uma própria. */
+  private noTenant<T>(tenantId: string, transacao: EntityManager | undefined, operacao: (g: EntityManager) => Promise<T>): Promise<T> {
+    return transacao ? operacao(transacao) : this.executorTenant.executar(tenantId, operacao);
+  }
+
+  async listarCanais(tenantId: string, transacao?: EntityManager): Promise<CanalNotificacaoOrm[]> {
+    return this.noTenant(tenantId, transacao, (gerenciador) =>
       gerenciador.getRepository(CanalNotificacaoOrm).find({ where: { tenantId }, order: { nome: 'ASC' } })
     );
   }
@@ -177,8 +206,8 @@ export class ServicoComunicacoes {
     );
   }
 
-  async listarTemplates(tenantId: string): Promise<TemplateMensagemOrm[]> {
-    return this.executorTenant.executar(tenantId, (gerenciador) =>
+  async listarTemplates(tenantId: string, transacao?: EntityManager): Promise<TemplateMensagemOrm[]> {
+    return this.noTenant(tenantId, transacao, (gerenciador) =>
       gerenciador.getRepository(TemplateMensagemOrm).find({ where: { tenantId }, order: { nome: 'ASC' } })
     );
   }
@@ -573,8 +602,9 @@ export class ServicoComunicacoes {
         .filter((id): id is string => Boolean(id) && id !== escopo.paciente.id))];
 
       // CV-02b lote 3: associar contato grava na ficha (FOR UPDATE) e nas mensagens dela.
-      // R4-711-01: mensagem ligada a outra ficha so muda de dono se aquela ficha aceitar escrita (FOR SHARE na mesma
-      // transacao). DELETED, DELETION_PENDING ou ficha sumida ficam como estao.
+      // R4-711-01: mensagem ligada a outra ficha so muda de dono se aquela ficha aceitar escrita (travada na mesma
+      // transacao). R4-788-21: FOR NO KEY UPDATE, para esperar quem estiver gravando uma mensagem nela (FOR SHARE) e, na releitura,
+      // levar essa mensagem junto. DELETED, DELETION_PENDING ou ficha sumida ficam como estao.
       let destino: Awaited<ReturnType<typeof this.obterPacienteNoEscopo>> | undefined;
       const outrasAceitas = new Set<string>();
       for (const id of [escopo.paciente.id, ...outrasFichas].sort()) {
@@ -591,7 +621,7 @@ export class ServicoComunicacoes {
         const [outra] = (await repositorioPacientes.find({
           select: { id: true, statusCicloVida: true },
           where: { tenantId, id: In([id]) },
-          lock: { mode: 'pessimistic_read' }
+          lock: { mode: 'for_no_key_update' }
         })).filter((ficha) => ficha.id === id);
         if (outra && fichaAceitaEscrita(outra.statusCicloVida)) outrasAceitas.add(id);
       }
@@ -725,14 +755,16 @@ export class ServicoComunicacoes {
   async dispararMensagemSistema(
     tenantId: string,
     dados: DispararMensagemDto,
-    opcoes: { reenvioExplicito?: boolean } = {}
+    opcoes: Pick<OpcoesEscopoFicha, 'reenvioExplicito' | 'transacao' | 'conferirDestino'> = {}
   ): Promise<MensagemNotificacaoOrm | null> {
     try {
       // R4-691-39: só o reprocessamento explícito da agenda marca a mensagem; o worker não a suprime por entrega anterior.
       return await this.dispararMensagemNoEscopo(tenantId, dados, undefined, {
         reenvioExplicito: opcoes.reenvioExplicito === true,
         exigirFichaAceitaEscrita: true,
-        fichaBloqueadaSemErro: true
+        fichaBloqueadaSemErro: true,
+        transacao: opcoes.transacao,
+        conferirDestino: opcoes.conferirDestino
       });
     } catch (erro) {
       if (erro instanceof FichaIndisponivelParaAviso) return null;
@@ -744,11 +776,15 @@ export class ServicoComunicacoes {
    * R4-691-40: avisos da agenda (agendamento, cancelamento e reprocessamento). Mesmo caminho e mesma garantia de
    * `dispararMensagemSistema`; `null` é "nada a avisar" (`ficha_indisponivel`). Mensagem devolvida não autoriza
    * publicar: a agenda confere a ficha de novo antes de publicar (R4-701-01).
+   *
+   * CV-04 fatia 4a: com `transacao`, a mensagem e a outbox entram na transação que grava a consulta e só existem se ela
+   * for confirmada. Quem chama abre um savepoint: qualquer erro aqui deixa a transação inutilizável até voltar a ele. A
+   * mensagem devolvida é sempre nova; chave já usada é erro (`ehConflitoIdempotenciaMensagem`).
    */
   async dispararAvisoAgenda(
     tenantId: string,
     dados: DispararMensagemDto,
-    opcoes: { reenvioExplicito?: boolean } = {}
+    opcoes: Pick<OpcoesEscopoFicha, 'reenvioExplicito' | 'transacao' | 'conferirDestino'> = {}
   ): Promise<MensagemNotificacaoOrm | null> {
     return this.dispararMensagemSistema(tenantId, dados, opcoes);
   }
@@ -869,7 +905,9 @@ export class ServicoComunicacoes {
   ): Promise<MensagemNotificacaoOrm> {
     const chaveIdempotencia = dados.chaveIdempotencia?.trim() || undefined;
 
-    if (chaveIdempotencia) {
+    // R4-788-09: na transação de quem chama, só uma mensagem nova é devolvida. Quem chama já procurou a chave; achar aqui a
+    // de outra operação e devolvê-la a faria passar por nova, sem conferência. O índice único acusa a corrida.
+    if (chaveIdempotencia && !opcoes.transacao) {
       const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia);
       if (existente) return this.repeticaoNoEscopo(tenantId, existente, dados, usuario, opcoes);
     }
@@ -877,7 +915,8 @@ export class ServicoComunicacoes {
     try {
       return await this.criarMensagemNoEscopo(tenantId, dados, chaveIdempotencia, usuario, opcoes);
     } catch (erro) {
-      if (!chaveIdempotencia || !this.ehConflitoIdempotenciaMensagem(erro)) throw erro;
+      // Dentro da transação de quem chama, o conflito já a interrompeu: não dá para reler aqui.
+      if (opcoes.transacao || !chaveIdempotencia || !ehConflitoIdempotenciaMensagem(erro)) throw erro;
       const existente = await this.buscarMensagemPorChaveIdempotencia(tenantId, chaveIdempotencia);
       if (!existente) throw erro;
       return this.repeticaoNoEscopo(tenantId, existente, dados, usuario, opcoes);
@@ -917,7 +956,7 @@ export class ServicoComunicacoes {
     usuario?: UsuarioAutenticado,
     opcoes: OpcoesEscopoFicha = {}
   ): Promise<MensagemNotificacaoOrm> {
-    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+    return this.noTenant(tenantId, opcoes.transacao, async (gerenciador) => {
       if (dados.payload.evento === 'agenda.consulta.lembrete' && chaveIdempotencia?.startsWith('agenda-followup:')) {
         await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`followup-padrao:${tenantId}`]);
         const novoMotor = await gerenciador.query('select 1 from politicas_followup_agenda where tenant_id = $1 and consulta_id is null limit 1', [tenantId]);
@@ -948,6 +987,9 @@ export class ServicoComunicacoes {
       // A decisao humana autoriza apenas o fluxo; preferencias e janela podem mudar
       // entre a aprovacao e a gravacao atomica da mensagem/outbox.
       let payload = dados.payload;
+      const origemDoDestino = await opcoes.conferirDestino?.(gerenciador);
+      if (origemDoDestino === 'perdido' || origemDoDestino === 'recusado' || origemDoDestino === 'invalido') throw new ContatoNaoConfirmado(origemDoDestino);
+      if (origemDoDestino === 'da_ficha') payload = { ...payload, destinoDaFicha: true };
       if (dados.payload.evento === EVENTO_RETORNO) {
         await gerenciador.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`retorno:${tenantId}:${dados.pacienteId}`]);
         const impedimento = await impedimentoRetorno(gerenciador, tenantId, dados.pacienteId);
@@ -1070,12 +1112,6 @@ export class ServicoComunicacoes {
     return mensagemCriada;
   }
 
-  private ehConflitoIdempotenciaMensagem(erro: unknown): boolean {
-    if (!(erro instanceof QueryFailedError)) return false;
-    const postgres = erro.driverError as { code?: string; constraint?: string } | undefined;
-    return postgres?.code === '23505' && postgres.constraint === CONSTRAINT_IDEMPOTENCIA_MENSAGEM;
-  }
-
   private async obterPacienteNoEscopo(
     gerenciador: EntityManager,
     tenantId: string,
@@ -1137,13 +1173,21 @@ export class ServicoComunicacoes {
     mensagemId: string,
     esperado: Record<string, string>,
     templateId?: string,
-    opcoes: { preservarFalha?: boolean } = {}
+    /**
+     * `pacienteId`: a ficha da consulta. Mensagem não enviada que passou para outra ficha é substituída (R4-788-18).
+     * `contato`: o de agora na consulta. Mensagem não enviada para outro contato também é (R4-788-21), mesmo gravada antes de a
+     * consulta saber que o contato é da ficha (R4-788-25).
+     */
+    opcoes: { preservarFalha?: boolean; pacienteId?: string; contato?: { tipo: 'email' | 'whatsapp'; destino?: string } } = {}
   ): Promise<DecisaoConferenciaMensagem> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       if (!(await this.esperadoAindaVigente(gerenciador, tenantId, esperado, templateId))) {
         return { decisao: 'obsoleto', mensagemId };
       }
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
+      const { contato } = opcoes;
+      const destinoConfere = (payload: Record<string, unknown>) => !contato ||
+        normalizarDestino(contato.tipo, payload.destino) === normalizarDestino(contato.tipo, contato.destino);
       let atualId = mensagemId;
       // R4-691-39: no caminho automático, um elo já entregue do mesmo aviso lógico (antecessor de onde a
       // conferência começou ou elo visto ao seguir a cadeia) encerra a decisão como `enviada`: um sucessor
@@ -1194,6 +1238,8 @@ export class ServicoComunicacoes {
         if (opcoes.preservarFalha && !entregueId && mensagem.status === 'enviado') entregueId = atualId;
         const payload = lerPayloadMensagem(mensagem, this.criptografia);
         const confere = !payload.conteudoIlegivel &&
+          (mensagem.status === 'enviado' ||
+            ((!opcoes.pacienteId || mensagem.pacienteId === opcoes.pacienteId) && destinoConfere(payload))) &&
           Object.entries(esperado).every(([campo, valor]) => payload[campo] === valor);
         let status = mensagem.status;
         let tentouSair = Boolean(mensagem.tentativaExternaEm);
@@ -1296,9 +1342,10 @@ export class ServicoComunicacoes {
    */
   async ancoraOcorrenciaAvisoConsulta(
     tenantId: string,
-    aviso: { consultaId: string; canalId: string; tipo: TipoAvisoConsulta; versao: string }
+    aviso: { consultaId: string; canalId: string; tipo: TipoAvisoConsulta; versao: string },
+    transacao?: EntityManager
   ): Promise<string | undefined> {
-    return this.executorTenant.executar(tenantId, (gerenciador) => ultimaSaidaDeOutroAvisoConsulta(
+    return this.noTenant(tenantId, transacao, (gerenciador) => ultimaSaidaDeOutroAvisoConsulta(
       gerenciador.getRepository(MensagemNotificacaoOrm),
       {
         tenantId,

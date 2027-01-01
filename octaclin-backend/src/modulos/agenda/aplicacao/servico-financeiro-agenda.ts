@@ -126,7 +126,7 @@ export class ServicoFinanceiroAgenda {
         ].slice(-20)
       };
 
-      return this.servicoAgenda.mapearRespostaPublica(await repositorio.save(consulta));
+      return this.servicoAgenda.mapearRespostaAtual(gerenciador, await repositorio.save(consulta));
     });
   }
 

@@ -191,6 +191,23 @@ describe('ProcessadorNotificacoes', () => {
     expect(mensagem.status).toBe('cancelado');
     expect(mensagem.erro).toBe('preferencia_alterada');
   });
+  it.each([['a sala mudou', 'https://sala.exemplo.test/nova', false], ['a sala é a mesma', 'https://sala.exemplo.test/antiga', true]])(
+    'R4-788-29: etapa do calendário na fila e %s, com o mesmo início', async (_nome, linkTeleconsulta, sai) => {
+      const email = { enviar: jest.fn(async () => ({ id: 'envio-1' })) };
+      const { processador, mensagem, consulta, paciente, repoOcorrencia } = criarProcessador(email);
+      paciente.contatoCriptografado = Buffer.from(JSON.stringify({ email: 'paciente@example.com', preferencias: { horarioPermitido: { inicio: '00:00', fim: '23:59' } } }));
+      mensagem.pacienteId = 'paciente-1';
+      mensagem.chaveIdempotencia = 'chave-1';
+      mensagem.payload = { evento: 'agenda.consulta.followup', consultaId: 'consulta-1', consultaInicioEm: consulta.inicioEm.toISOString(), destino: 'paciente@example.com', modalidade: 'online' };
+      mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({ followupOcorrenciaId: 'ocorrencia-1', linkTeleconsulta: 'https://sala.exemplo.test/antiga' }));
+      Object.assign(consulta, { modalidade: 'online', linkTeleconsulta });
+      await processador.processarMensagem('tenant-1', mensagem.id);
+      expect(email.enviar).toHaveBeenCalledTimes(sai ? 1 : 0);
+      if (!sai) {
+        expect(mensagem).toMatchObject({ status: 'cancelado', erro: 'consulta_alterada' });
+        expect(repoOcorrencia.update).toHaveBeenCalledWith({ id: 'ocorrencia-1', tenantId: 'tenant-1' }, { status: 'suprimida', motivo: 'consulta_alterada' });
+      }
+    });
   it('nao envia mensagem de excecao removida com a mesma versao do padrao', async () => {
     const email = { enviar: jest.fn() };
     const { processador, mensagem, consulta, ocorrencia } = criarProcessador(email);
@@ -462,6 +479,23 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
     expect(mensagem.erro).toBe('conteudo_obsoleto');
   });
 
+  it.each([
+    ['agendamento', -1, 'cancelado', 'consulta_passada'],
+    ['agendamento', 60_000, 'enviado', undefined],
+    ['cancelamento', -1, 'enviado', undefined]
+  ] as const)('R4-788-05: aviso de %s com início em %i ms: %s', async (tipo, faltam, status, erro) => {
+    const { processador, mensagem, consulta, email } = prepararAviso(tipo, 'pendente');
+    consulta.inicioEm = new Date(Date.now() + faltam);
+    const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString());
+    mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({
+      ...conteudo, versaoAviso: versaoAvisoConsulta(consulta as never, tipo), consultaInicioEm: consulta.inicioEm.toISOString()
+    }));
+    await processador.processarMensagem('tenant-1', mensagem.id);
+    expect(mensagem.status).toBe(status);
+    expect(mensagem.erro).toBe(erro);
+    expect(email.enviar).toHaveBeenCalledTimes(status === 'enviado' ? 1 : 0);
+  });
+
   it('controles: aviso vigente de agendamento e de cancelamento saem, com a consulta lida sob lock compartilhado', async () => {
     for (const tipo of ['agendamento', 'cancelamento'] as const) {
       const { processador, mensagem, email, repoConsulta } = prepararAviso(tipo, 'pendente');
@@ -702,6 +736,8 @@ describe('ProcessadorNotificacoes · R4-691-20: aviso de agenda obsoleto não sa
     it('R4-691-52 (rodada 26, controle): WhatsApp ainda aprovado depois do lock sai', async () => {
       const { processador, mensagem, canal, adaptadorPlaceholder } = prepararAviso('agendamento', 'pendente');
       canal.tipo = 'whatsapp';
+      const conteudo = JSON.parse(mensagem.conteudoCriptografado!.toString('utf8')) as Record<string, unknown>;
+      mensagem.conteudoCriptografado = Buffer.from(JSON.stringify({ ...conteudo, destino: '5500000000000' }));
       adaptadorPlaceholder.enviar.mockResolvedValue({ id: 'provedor-1' });
       await processador.processarMensagem('tenant-1', mensagem.id);
       expect(adaptadorPlaceholder.enviar).toHaveBeenCalledTimes(1);

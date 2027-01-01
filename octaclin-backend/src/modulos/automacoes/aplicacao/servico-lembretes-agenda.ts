@@ -4,6 +4,7 @@ import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-ten
 import { executarPorItem } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { normalizarLinkTeleconsulta, normalizarModalidadeConsulta } from '../../agenda/dominio/teleconsulta';
+import { contatoSegueFicha } from '../../agenda/dominio/aviso-consulta';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { PoliticaFollowupAgendaOrm } from '../../agenda/infraestrutura/politica-followup-agenda.orm';
 import { ServicoComunicacoes } from '../../comunicacoes/aplicacao/servico-comunicacoes';
@@ -159,10 +160,11 @@ export class ServicoLembretesAgenda {
       return { status: 'ignorado', motivo: 'canal_nao_preferido' };
     }
 
-    const destino =
-      tipo === 'email'
-        ? preferencias.contatos.email ?? this.textoPayload(consulta, 'emailContato')
-        : preferencias.contatos.whatsapp ?? this.textoPayload(consulta, 'whatsappContato');
+    // R4-788-22: o contato guardado na consulta só substitui o da ficha se foi digitado à parte. O que veio dela e foi removido
+    // de lá pode já ser de outra pessoa.
+    const digitado = contatoSegueFicha(consulta, tipo) ? undefined : this.textoPayload(consulta, `${tipo}Contato`);
+    const daFicha = preferencias.contatos[tipo];
+    const destino = daFicha ?? digitado;
     if (!destino) return { status: 'ignorado', motivo: 'contato_ausente' };
 
     const canal = canais.find((item) => item.tipo === tipo && item.ativo);
@@ -177,7 +179,8 @@ export class ServicoLembretesAgenda {
         canalId: canal.id,
         templateId: template.id,
         chaveIdempotencia: `agenda-followup:${consulta.id}:${consulta.inicioEm.getTime()}:${consulta.inicioEm.getTime() - 86400000}`,
-        payload: this.montarPayload(tipo, template, consulta, destino)
+        // R4-788-26: o worker confere na hora do envio se o contato que veio da ficha continua nela.
+        payload: { ...this.montarPayload(tipo, template, consulta, destino), ...(daFicha ? { destinoDaFicha: true } : {}) }
       });
       if (!mensagem) return { status: 'ignorado', motivo: 'ficha_indisponivel' };
       await this.comunicacoes.publicarEventoNotificacao(tenantId, mensagem.id);

@@ -82,6 +82,11 @@ export function canalAutorizado(preferencias: PreferenciasComunicacaoPaciente, t
   return preferencias.canalPreferido === 'qualquer' || preferencias.canalPreferido === tipo;
 }
 
+export function normalizarDestino(tipo: TipoCanalDireto, destino: unknown): string | undefined {
+  if (typeof destino !== 'string') return undefined;
+  return tipo === 'email' ? normalizarEmail(destino) : normalizarWhatsapp(destino);
+}
+
 /** Canal utilizavel = autorizado pelo paciente e com destino cadastrado. */
 export function canalPermitido(preferencias: PreferenciasComunicacaoPaciente, tipo: TipoCanalDireto): boolean {
   return canalAutorizado(preferencias, tipo) && Boolean(preferencias.contatos[tipo]);

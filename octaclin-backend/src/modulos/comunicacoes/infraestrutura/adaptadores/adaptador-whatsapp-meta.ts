@@ -1,6 +1,6 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { ResultadoEnvioNotificacao } from '../../dominio/canal-notificacao';
-import { AdaptadorNotificacao, ContextoEnvioNotificacao } from './adaptador-notificacao';
+import { AdaptadorNotificacao, ContextoEnvioNotificacao, FalhaSemEnvio, provedorRecusou } from './adaptador-notificacao';
 import {
   opcoesSegurasFetchExterno,
   validarSegmentosMeta
@@ -21,7 +21,7 @@ export class AdaptadorWhatsAppMeta implements AdaptadorNotificacao {
     const idioma = String(contexto.payload.idioma ?? contexto.template.conteudo.idioma ?? 'pt_BR');
 
     if (!token || !phoneNumberId || !destino) {
-      throw new InternalServerErrorException('Configuracao WhatsApp incompleta.');
+      throw new FalhaSemEnvio('Configuracao WhatsApp incompleta.');
     }
     validarSegmentosMeta(versao, phoneNumberId);
 
@@ -46,7 +46,8 @@ export class AdaptadorWhatsAppMeta implements AdaptadorNotificacao {
 
     const corpo = (await resposta.json().catch(() => ({}))) as { messages?: Array<{ id?: string }>; error?: unknown };
     if (!resposta.ok) {
-      throw new InternalServerErrorException(`Falha Meta Cloud API: HTTP ${resposta.status}.`);
+      const texto = `Falha Meta Cloud API: HTTP ${resposta.status}.`;
+      throw provedorRecusou(resposta.status) ? new FalhaSemEnvio(texto) : new InternalServerErrorException(texto);
     }
 
     return {

@@ -3,14 +3,59 @@ import { Injectable, Logger } from '@nestjs/common';
 import { DataSource, In, IsNull, LessThan } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OutboxEventoOrm } from '../../../infraestrutura/outbox/outbox-evento.orm';
-import { executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
+import { executarPorItem, executarPorTenantAtivo } from '../../../infraestrutura/processamento/rodada-por-tenant';
 import { redisConfigurado } from './configuracao-redis';
-import { ProcessadorNotificacoes } from './processador-notificacoes';
+import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
+import { ERRO_ENTREGA_INCERTA, ProcessadorNotificacoes } from './processador-notificacoes';
 import { ServicoComunicacoes } from './servico-comunicacoes';
+
+/**
+ * Avisos da agenda que a fila pode ter perdido. Dez minutos passam de qualquer espera normal do worker; se o job ainda
+ * existir, retomá-lo não o duplica. Agendamento só antes do início da consulta; o cancelamento vale depois dele (R4-788-13).
+ * R4-788-14: a lista gira a partir do último aviso examinado, para os que ainda têm job não ocuparem sempre as mesmas vagas.
+ */
+const SQL_AVISOS_PARADOS = `select m.id from mensagens_notificacao m
+  join agenda_consultas c on c.id = m.aviso_consulta_id and c.tenant_id = m.tenant_id
+  where m.tenant_id = $1 and m.status = 'pendente' and m.tentativa_externa_em is null
+    and m.criado_em > now() - interval '7 days' and (c.inicio_em > now() or c.status = 'cancelada')
+    and not exists (
+      select 1 from outbox_eventos o
+      where o.tenant_id = m.tenant_id and o.tipo = 'notificacao.enviar' and o.payload->>'mensagemId' = m.id::text
+        and (o.status <> 'processado' or o.processado_em > now() - interval '10 minutes'))
+  order by (m.id <= $2::uuid), m.id limit 20`;
+
+/**
+ * R4-788-17: o aviso de agendamento que ficou parado até a consulta começar não sai mais. O desfecho fica registrado na
+ * própria mensagem, sem depender da fila. Mensagem que o worker está usando fica para a próxima rodada.
+ */
+const SQL_ENCERRAR_AVISOS_PASSADOS = `update mensagens_notificacao set status = 'cancelado', erro = 'consulta_passada'
+  where tenant_id = $1 and id in (
+    select m.id from mensagens_notificacao m
+    join agenda_consultas c on c.id = m.aviso_consulta_id and c.tenant_id = m.tenant_id
+    where m.tenant_id = $1 and m.status = 'pendente' and c.inicio_em <= now() and c.status <> 'cancelada'
+      and not exists (
+        select 1 from outbox_eventos o
+        where o.tenant_id = m.tenant_id and o.tipo = 'notificacao.enviar' and o.payload->>'mensagemId' = m.id::text
+          and (o.status in ('pendente', 'processando') or o.processado_em > now() - interval '10 minutes'))
+    limit 200 for update of m skip locked)`;
+
+/**
+ * R4-788-19: aviso reservado há mais de dez minutos, sem ninguém com a linha travada. O processo parou, ou o banco não aceitou o
+ * resultado; o provedor pode ter recebido. Vira falha com a marca da tentativa: a agenda avisa, e só um novo pedido reenvia.
+ */
+const SQL_ENCERRAR_RESERVAS_VENCIDAS = `update mensagens_notificacao set status = 'falhou', erro = $2
+  where tenant_id = $1 and id in (
+    select id from mensagens_notificacao
+    where tenant_id = $1 and status = 'processando' and aviso_consulta_id is not null
+      and tentativa_externa_em < now() - interval '10 minutes'
+    limit 200 for update skip locked)
+  returning id, paciente_id`;
 
 @Injectable()
 export class ProcessadorOutboxComunicacoes {
   private readonly logger = new Logger(ProcessadorOutboxComunicacoes.name);
+  /** Último aviso parado examinado em cada clínica. Só na memória: perdê-lo apenas recomeça a volta. */
+  private readonly ultimoAvisoParado = new Map<string, string>();
 
   constructor(
     private readonly fonteDados: DataSource,
@@ -45,6 +90,45 @@ export class ProcessadorOutboxComunicacoes {
       },
       { timeoutMs: 25_000 }
     );
+  }
+
+  /**
+   * CV-04 fatia 4a (R4-788-11): a outbox encerra quando a fila aceita o job. Se a fila o perder antes de o worker pegar a
+   * mensagem, nada mais a entregaria, e a agenda mostraria `Pendente` para sempre. Esta rodada retoma pelo mesmo id o aviso
+   * da agenda que segue pendente, sem tentativa externa e sem evento de entrega aberto. Não autoriza reenvio: o worker
+   * confere tudo de novo. Entrega que falhou na outbox fica de fora, porque já aparece na central.
+   *
+   * R4-788-12: com fila configurada, só o job envia. Uma entrega direta enquanto a fila não responde deixaria dois
+   * caminhos para a mesma mensagem, e a falha sem resposta de um poderia ser repetida pelo outro. A próxima rodada tenta.
+   * Enquanto isso, a agenda mostra o aviso como parado (R4-788-17, `situacao-avisos.ts`).
+   */
+  @Cron('45 */5 * * * *')
+  async recuperarAvisosParados(): Promise<void> {
+    await executarPorTenantAtivo(this.fonteDados, this.logger, 'Avisos da agenda parados', async (tenantId) => {
+      const parados = await this.executorTenant.executar(tenantId, async (gerenciador) => {
+        const [incertas] = await gerenciador.query<[Array<{ id: string; paciente_id: string | null }>, number]>(SQL_ENCERRAR_RESERVAS_VENCIDAS, [tenantId, ERRO_ENTREGA_INCERTA]);
+        for (const { id, paciente_id: pacienteId } of incertas) {
+          await registrarNotificacao(gerenciador, tenantId, { tipo: 'falha_envio', recursoTipo: 'mensagem_notificacao', recursoId: id, pacienteId });
+        }
+        await gerenciador.query(SQL_ENCERRAR_AVISOS_PASSADOS, [tenantId]);
+        return gerenciador.query<Array<{ id: string }>>(SQL_AVISOS_PARADOS, [tenantId, this.ultimoAvisoParado.get(tenantId) ?? null]);
+      });
+      let filaFora = false;
+      await executarPorItem(this.logger, 'Avisos da agenda parados', parados, async ({ id }) => {
+        if (filaFora) return;
+        this.ultimoAvisoParado.set(tenantId, id);
+        if (this.deveProcessarDiretamente()) {
+          await this.processadorNotificacoes.processarMensagem(tenantId, id, { somenteSemTentativa: true });
+          return;
+        }
+        try {
+          await this.servicoComunicacoes.recuperarEventoNotificacao(tenantId, id);
+        } catch {
+          filaFora = true;
+          this.logger.warn('Fila de notificacoes indisponivel; avisos parados ficam para a proxima rodada.');
+        }
+      });
+    }, { timeoutMs: 25_000 });
   }
 
   async processarMensagemPendente(tenantId: string, mensagemId: string): Promise<void> {

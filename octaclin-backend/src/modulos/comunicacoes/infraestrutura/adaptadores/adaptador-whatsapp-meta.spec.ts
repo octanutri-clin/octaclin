@@ -1,4 +1,5 @@
 import { AdaptadorWhatsAppMeta } from './adaptador-whatsapp-meta';
+import { FalhaSemEnvio } from './adaptador-notificacao';
 
 describe('AdaptadorWhatsAppMeta', () => {
   const fetchOriginal = global.fetch;
@@ -119,5 +120,36 @@ describe('AdaptadorWhatsAppMeta', () => {
       'https://graph.facebook.com/v25.0/1166704896532308/messages',
       expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal) })
     );
+  });
+
+  describe('R4-788-16: só a falha que prova que nada saiu permite repetir sozinho', () => {
+    const enviar = (configuracao: Record<string, unknown> = { token: 'token-canal', phoneNumberId: '1000000000000001', apiVersion: 'v25.0' }) =>
+      new AdaptadorWhatsAppMeta().enviar({
+        canal: { configuracao } as never, template: { nome: 'modelo', conteudo: {} } as never, payload: { destino: '5500000000000' }
+      }).catch((erro: unknown) => erro);
+    const responder = (status: number) => { global.fetch = jest.fn(async () => ({ ok: false, status, json: async () => ({}) })) as never; };
+
+    it.each([400, 401, 404, 429])('recusa HTTP %s', async (status) => {
+      responder(status);
+      expect(await enviar()).toBeInstanceOf(FalhaSemEnvio);
+    });
+
+    it('sem configuração, o provedor nem é chamado', async () => {
+      global.fetch = jest.fn();
+      expect(await enviar({})).toBeInstanceOf(FalhaSemEnvio);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it.each([408, 500, 502, 504])('HTTP %s pode ter sido aceito', async (status) => {
+      responder(status);
+      expect(await enviar()).not.toBeInstanceOf(FalhaSemEnvio);
+    });
+
+    it('resposta perdida pode ter sido aceita', async () => {
+      global.fetch = jest.fn(async () => { throw new TypeError('fetch failed'); }) as never;
+      const erro = await enviar();
+      expect(erro).toBeInstanceOf(Error);
+      expect(erro).not.toBeInstanceOf(FalhaSemEnvio);
+    });
   });
 });

@@ -55,6 +55,17 @@ export function linkTeleconsultaDoAviso(consulta: ConsultaDoAviso, tipo: TipoAvi
   return normalizarLinkTeleconsulta(consulta.linkTeleconsulta);
 }
 
+/**
+ * R4-788-29: o lembrete (o de 24 horas ou uma etapa do calendário) foi escrito para a consulta como ela é agora: horário, modalidade
+ * e sala. O payload dele guarda esses campos; a etapa do calendário não traz o fim, que também não aparece no texto.
+ */
+export function lembreteAtual(consulta: ConsultaDoAviso, payload: Record<string, unknown>): boolean {
+  return payload.consultaInicioEm === consulta.inicioEm.toISOString() &&
+    (payload.consultaFimEm === undefined || payload.consultaFimEm === consulta.fimEm.toISOString()) &&
+    normalizarModalidadeConsulta(payload.modalidade) === normalizarModalidadeConsulta(consulta.modalidade) &&
+    (payload.linkTeleconsulta ?? undefined) === linkTeleconsultaDoAviso(consulta, 'agendamento');
+}
+
 export function versaoAvisoConsulta(consulta: ConsultaDoAviso, tipo: TipoAvisoConsulta): string {
   const payload = consulta.payload ?? {};
   const partes = [
@@ -103,4 +114,12 @@ export function tipoAvisoConsultaLegado(payload: Record<string, unknown>): TipoA
   if (payload.assunto === ASSUNTO_AVISO_CONSULTA.agendamento) return 'agendamento';
   if (payload.assunto === ASSUNTO_AVISO_CONSULTA.cancelamento) return 'cancelamento';
   return undefined;
+}
+
+/**
+ * R4-788-22/25: a consulta usa o contato da ficha neste canal, e os avisos dela só valem enquanto esse for o contato de lá. A marca
+ * fica na consulta (`emailContatoConfirmado` e `whatsappContatoConfirmado`), fora da versão do aviso.
+ */
+export function contatoSegueFicha(consulta: { payload?: Record<string, unknown> | null }, tipo: 'email' | 'whatsapp'): boolean {
+  return consulta.payload?.[`${tipo}ContatoConfirmado`] !== undefined;
 }

@@ -1239,9 +1239,9 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
             } });
           } }))) });
         const servico = new ServicoAgenda(comPausa, new CriptografiaDadosSensiveis(), {} as never, {} as never, {} as never, {} as never);
-        return (servico as never as { atualizarResultadoIntegracoes(...v: unknown[]): Promise<{ gravado: boolean; consulta: { id: string } }> }).atualizarResultadoIntegracoes(
-          c.tenantId, id, { sincronizado: true, calendarId: 'cal', eventId: 'evt-criado' }, { email: { status: 'pendente' }, whatsapp: { status: 'pendente' } },
-          'versao', {}, { seq: '1', tipo: 'evento', chave: 'conteudo', projetar: () => 'conteudo' });
+        return (servico as never as { persistirResultadoIntegracoes(...v: unknown[]): Promise<{ gravado: boolean; consulta?: { id: string } }> }).persistirResultadoIntegracoes(
+          c.tenantId, id, { sincronizado: true, calendarId: 'cal', eventId: 'evt-criado' },
+          { tipo: 'agendamento', versao: 'versao', canais: { email: { status: 'pendente' }, whatsapp: { status: 'pendente' } } }, { seq: '1', tipo: 'evento', chave: 'conteudo', projetar: () => 'conteudo' });
       };
       const esperar = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 
@@ -1259,8 +1259,9 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
           });
           const gravado = await gravacao;
           await expect(eliminacao).resolves.toMatchObject({ status: 'DELETED' });
-          // Antes da ficha travada, a eliminação passa na frente e nada é gravado; depois, o vínculo entra. Sempre há tarefa.
-          expect(gravado).toMatchObject({ gravado: trava === 2, consulta: { id } });
+          // Antes da ficha travada, a eliminação passa na frente, nada é gravado e a consulta eliminada não volta; depois, o
+          // vínculo entra. Sempre há tarefa.
+          expect({ gravado: gravado.gravado, id: gravado.consulta?.id }).toEqual(trava === 2 ? { gravado: true, id } : { gravado: false, id: undefined });
           expect(await um('select google_event_id e, google_resumo_seq::int n from agenda_consultas where id=$1', [id]))
             .toEqual(trava === 2 ? { e: 'evt-criado', n: 1 } : { e: null, n: 0 });
           expect(await tarefas(a)).toEqual([id]);

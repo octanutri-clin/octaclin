@@ -1,26 +1,27 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Job } from 'bullmq';
-import { EntityManager, In, MoreThanOrEqual } from 'typeorm';
+import { EntityManager, FindOptionsWhere, In, IsNull, MoreThanOrEqual } from 'typeorm';
 import { SEM_EVIDENCIA_DE_PROVEDOR } from './evidencia-provedor';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
 import { OPCOES_WORKER_BULLMQ } from '../../../infraestrutura/processamento/opcoes-worker-bullmq';
 import { CriptografiaDadosSensiveis } from '../../../infraestrutura/seguranca/criptografia-dados-sensiveis';
 import { AgendaConsultaOrm } from '../../agenda/infraestrutura/agenda-consulta.orm';
 import { lerReagendamentoAposFalta, prazoReagendamentoVencido } from '../../agenda/dominio/reagendamento-apos-falta';
-import { avisoConsultaVigente, lerAvisoConsulta, tipoAvisoConsultaLegado } from '../../agenda/dominio/aviso-consulta';
+import { avisoConsultaVigente, contatoSegueFicha, lembreteAtual, lerAvisoConsulta, tipoAvisoConsultaLegado } from '../../agenda/dominio/aviso-consulta';
 import { revisaoTemplateMensagem } from '../dominio/revisao-mensagem';
 import { OcorrenciaFollowupAgendaOrm } from '../../agenda/infraestrutura/ocorrencia-followup-agenda.orm';
 import { PoliticaFollowupAgendaOrm } from '../../agenda/infraestrutura/politica-followup-agenda.orm';
-import { canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunicacao, preferenciasComunicacaoPadrao } from '../dominio/preferencias-comunicacao';
+import { canalAutorizado, canalPermitido, dentroHorarioPermitido, interpretarPreferenciasComunicacao, normalizarDestino, preferenciasComunicacaoPadrao } from '../dominio/preferencias-comunicacao';
 import { PacienteOrm } from '../../pacientes/infraestrutura/paciente.orm';
 import { fichaAceitaEscrita } from '../../pacientes/aplicacao/ciclo-vida-escrita-clinica';
 import { registrarNotificacao } from '../../notificacoes/aplicacao/registrar-notificacao';
 import { FILA_NOTIFICACOES } from './servico-comunicacoes';
 import { AdaptadorEmailSmtp } from '../infraestrutura/adaptadores/adaptador-email-smtp';
-import { AdaptadorNotificacao } from '../infraestrutura/adaptadores/adaptador-notificacao';
+import { AdaptadorNotificacao, FalhaSemEnvio } from '../infraestrutura/adaptadores/adaptador-notificacao';
 import { AdaptadorPushPlaceholder } from '../infraestrutura/adaptadores/adaptador-push-placeholder';
 import { AdaptadorWhatsAppMeta } from '../infraestrutura/adaptadores/adaptador-whatsapp-meta';
+import { ResultadoEnvioNotificacao } from '../dominio/canal-notificacao';
 import { CanalNotificacaoOrm } from '../infraestrutura/canal-notificacao.orm';
 import { MensagemNotificacaoOrm } from '../infraestrutura/mensagem-notificacao.orm';
 import { TemplateMensagemOrm } from '../infraestrutura/template-mensagem.orm';
@@ -36,9 +37,27 @@ interface JobEnvioNotificacao {
 
 interface OpcoesProcessamentoNotificacao {
   propagarErro?: boolean;
-  /** R4-703-10: só o job do BullMQ informa; reivindicar `falhou` passa a exigir `reenvioExplicito`. */
+  /** R4-703-10: só o job do BullMQ informa; reivindicar `falhou` passa a exigir `reenvioExplicito`. Para aviso da agenda, sempre vale (R4-788-16). */
   falhaExigeAutorizacao?: boolean;
+  /** R4-788-12: recuperação automática. Só reivindica `pendente` sem tentativa externa; reenvio já usado não autoriza outro. */
+  somenteSemTentativa?: boolean;
 }
+
+/**
+ * R4-788-19: tentativa de um aviso da agenda já gravada no banco, antes de o provedor ser chamado. `antes` é o que volta para a
+ * linha quando se prova que nada saiu.
+ */
+interface ReservaDeAviso {
+  em: Date;
+  antes: Pick<MensagemNotificacaoOrm, 'status' | 'reenvioExplicito'> & { tentativaExternaEm: Date | null };
+}
+
+/** O que se sabe do provedor numa tentativa reservada. `incerto`: ele foi chamado e não respondeu. */
+type DesfechoDoProvedor = 'nada_saiu' | 'incerto' | { resultado: ResultadoEnvioNotificacao };
+
+export const ERRO_ENTREGA_INCERTA = 'Entrega não confirmada; pode ter chegado.';
+
+const EVENTO_LEMBRETE_CONSULTA = 'agenda.consulta.lembrete';
 
 /** Fluxos ligados a consulta que já validam a origem por conta própria (inclusive conteúdo ilegível). */
 const EVENTOS_CONSULTA_COM_VALIDACAO_PROPRIA: string[] = ['agenda.consulta.followup', 'agenda.consulta.reagendamento_proativo', EVENTO_RETORNO];
@@ -60,7 +79,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
     // R4-703-10: na primeira execução do job (inclusive depois de `retry` com as tentativas zeradas), uma mensagem
     // em `falhou` só é reivindicada com autorização explícita ou sem tentativa externa registrada (R4-703-12). A falha pode ter tido tentativa externa ambígua;
     // um job retomado para um pendente (recuperação) ou um retry tardio não a reenvia. As novas tentativas do
-    // próprio job (`attemptsMade` > 0) continuam como antes.
+    // próprio job (`attemptsMade` > 0) continuam como antes, menos para o aviso da agenda (R4-788-16).
     await this.processarMensagem(job.data.tenantId, job.data.mensagemId, {
       falhaExigeAutorizacao: !(job.attemptsMade > 0)
     });
@@ -75,9 +94,11 @@ export class ProcessadorNotificacoes extends WorkerHost {
 
     // A reserva de contatos automaticos precisa estar COMMITADA antes do adaptador.
     // Se o processo morrer apos a chamada externa, a proxima rodada nao reenvia.
+    let avisoDaAgenda = false;
     const reservaFollowup = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repo = gerenciador.getRepository(MensagemNotificacaoOrm);
       const atual = await repo.findOne({ where: { id: mensagemId, tenantId } });
+      avisoDaAgenda = Boolean(atual?.avisoConsultaId);
       const lembreteAcompanhamento = atual?.chaveIdempotencia?.startsWith('plano-acompanhamento:') ||
         atual?.chaveIdempotencia?.startsWith('tarefa-acompanhamento:');
       if (!lembreteAcompanhamento && !['agenda.consulta.followup', 'agenda.consulta.reagendamento_proativo', EVENTO_RETORNO].includes(String(atual?.payload?.evento))) return 'legado' as const;
@@ -87,25 +108,38 @@ export class ProcessadorNotificacoes extends WorkerHost {
     });
     if (reservaFollowup === 'ignorar') return;
 
-    await this.executorTenant.executar(tenantId, async (gerenciador) => {
+    // R4-788-19: o aviso da agenda passa por aqui duas vezes, em duas transações. A primeira confere tudo e grava a tentativa e o
+    // consumo da autorização; a segunda trava e confere tudo de novo, e só então chama o provedor. Se o banco cair depois da
+    // chamada, a linha continua reservada, e nenhuma repetição automática a pega.
+    let desfecho: DesfechoDoProvedor = 'nada_saiu';
+    const etapa = (reserva?: ReservaDeAviso) => this.executorTenant.executar(tenantId, async (gerenciador): Promise<ReservaDeAviso | undefined> => {
       const repositorioMensagens = gerenciador.getRepository(MensagemNotificacaoOrm);
-      if (reservaFollowup === 'legado') {
+      let statusAnterior: MensagemNotificacaoOrm['status'] = 'pendente';
+      if (reservaFollowup === 'legado' && !reserva) {
         // R4-703-10: cada UPDATE é condicional e atômico no banco; sem autorização, `falhou` só é reivindicada
         // quando a falha foi anterior ao provedor. R4-703-12: `tentativa_externa_em` é gravada imediatamente antes do
         // adaptador (R4-691-38) e preservada na falha; nula prova que nenhuma tentativa chegou ao provedor (ex.:
         // fallback direto da outbox que falhou antes e um job novo depois que o Redis voltou).
-        const reivindicacao = opcoes.falhaExigeAutorizacao
+        // R4-788-16: o aviso da agenda segue essa regra em todo caminho, inclusive nas novas tentativas do mesmo job e da
+        // outbox. A autorização de um reenvio vale para uma tentativa: é consumida na reserva.
+        const falhaReivindicada = async (filtro: FindOptionsWhere<MensagemNotificacaoOrm>) => {
+          const { affected } = await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', ...filtro }, { status: 'processando' });
+          if (affected) statusAnterior = 'falhou';
+          return affected;
+        };
+        const reivindicacao = opcoes.somenteSemTentativa
+          ? (await repositorioMensagens.update(
+            { id: mensagemId, tenantId, status: 'pendente', tentativaExternaEm: IsNull() },
+            { status: 'processando' }
+          )).affected
+          : opcoes.falhaExigeAutorizacao || avisoDaAgenda
           ? (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'pendente' }, { status: 'processando' })).affected ||
-            (await repositorioMensagens.update({ id: mensagemId, tenantId, status: 'falhou', reenvioExplicito: true }, { status: 'processando' })).affected ||
-            (await repositorioMensagens.update(
-              { id: mensagemId, tenantId, status: 'falhou', ...SEM_EVIDENCIA_DE_PROVEDOR },
-              { status: 'processando' }
-            )).affected
+            (await falhaReivindicada({ reenvioExplicito: true })) || (await falhaReivindicada(SEM_EVIDENCIA_DE_PROVEDOR))
           : (await repositorioMensagens.update(
             { id: mensagemId, tenantId, status: In(['pendente', 'falhou']) },
             { status: 'processando' }
           )).affected;
-        if (!reivindicacao) return;
+        if (!reivindicacao) return undefined;
       }
 
       // CV-03 D6: a trava vale até o commit. No fluxo com reserva própria a reivindicação foi em outra transação, e
@@ -115,6 +149,12 @@ export class ProcessadorNotificacoes extends WorkerHost {
         lock: { mode: 'pessimistic_write' }
       });
       if (!mensagem) throw new NotFoundException('Mensagem de notificacao nao encontrada.');
+      if (reserva) {
+        // Entre as duas transações, a eliminação da ficha ou a rodada das reservas vencidas pode ter encerrado a mensagem.
+        if (mensagem.status !== 'processando' || mensagem.tentativaExternaEm?.getTime() !== reserva.em.getTime()) return undefined;
+        // Enquanto o provedor não é chamado, supressão e falha gravam a linha como ela era antes da reserva.
+        Object.assign(mensagem, { tentativaExternaEm: reserva.antes.tentativaExternaEm, reenvioExplicito: reserva.antes.reenvioExplicito });
+      }
 
       try {
         const canal = await gerenciador.getRepository(CanalNotificacaoOrm).findOneByOrFail({
@@ -136,7 +176,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // durante a chamada externa. A janela entre esta leitura e o envio fica aceita até a CV-04.
         if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
           await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
-          return;
+          return undefined;
         }
         // R4-691-20: aviso de agendamento ou cancelamento gravado com a outbox pode chegar aqui (primeiro envio
         // ou nova tentativa) depois que a consulta mudou. A consulta é lida no mesmo tenant sob lock
@@ -147,7 +187,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
           mensagem.status = 'cancelado';
           mensagem.erro = motivoAviso;
           await repositorioMensagens.save(mensagem);
-          return;
+          return undefined;
         }
         // R4-691-45: a leitura da consulta sob lock compartilhado pode esperar uma remarcação ou um cancelamento;
         // nesse intervalo a ficha pode ter entrado em eliminação. Para o aviso da agenda, a ficha é relida depois
@@ -155,7 +195,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
         if (mensagem.pacienteId && lerAvisoConsulta(payload) &&
             !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
           await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
-          return;
+          return undefined;
         }
         // R4-691-39 (rodada 23): uma entrega do mesmo aviso lógico pode terminar depois que o caminho automático
         // procurou e criou outro id. Os envios de aviso da mesma consulta e canal são serializados por lock
@@ -173,13 +213,13 @@ export class ProcessadorNotificacoes extends WorkerHost {
           const guarda = await this.guardaAvisoConsulta(gerenciador, tenantId, mensagem, canal, template, payload);
           if (guarda.tipo === 'ficha_indisponivel') {
             await this.cancelarPorFichaIndisponivel(gerenciador, tenantId, mensagem, payload);
-            return;
+            return undefined;
           }
           if (guarda.tipo === 'suprimir') {
             mensagem.status = 'cancelado';
             mensagem.erro = guarda.motivo;
             await repositorioMensagens.save(mensagem);
-            return;
+            return undefined;
           }
           templateEnvio = guarda.template;
         }
@@ -190,7 +230,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
             mensagem.status = 'cancelado';
             mensagem.erro = motivo;
             await repositorioMensagens.save(mensagem);
-            return;
+            return undefined;
           }
         }
         if (mensagem.payload.evento === 'agenda.consulta.followup') {
@@ -201,7 +241,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
             await repositorioMensagens.save(mensagem);
             const ocorrenciaId = payload.followupOcorrenciaId;
             if (typeof ocorrenciaId === 'string') await gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update({ id: ocorrenciaId, tenantId }, { status: 'suprimida', motivo });
-            return;
+            return undefined;
           }
           if (typeof payload.followupOcorrenciaId === 'string') {
             await gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).update({ id: payload.followupOcorrenciaId, tenantId }, { mensagemId: mensagem.id });
@@ -213,7 +253,16 @@ export class ProcessadorNotificacoes extends WorkerHost {
             mensagem.status = 'cancelado';
             mensagem.erro = motivo;
             await repositorioMensagens.save(mensagem);
-            return;
+            return undefined;
+          }
+        }
+        if (mensagem.payload.evento === EVENTO_LEMBRETE_CONSULTA && mensagem.chaveIdempotencia?.startsWith('agenda-followup:')) {
+          const motivo = await this.motivoSupressaoLembrete(gerenciador, tenantId, mensagem, canal, payload);
+          if (motivo) {
+            mensagem.status = 'cancelado';
+            mensagem.erro = motivo;
+            await repositorioMensagens.save(mensagem);
+            return undefined;
           }
         }
         if (mensagem.payload.evento === EVENTO_RETORNO) {
@@ -222,7 +271,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
             mensagem.status = 'cancelado';
             mensagem.erro = motivo;
             await repositorioMensagens.save(mensagem);
-            return;
+            return undefined;
           }
         }
         const adaptador = this.obterAdaptador(canal.tipo);
@@ -230,14 +279,30 @@ export class ProcessadorNotificacoes extends WorkerHost {
         // supressão posterior (que só troca status e erro). A conferência da agenda usa a marca para não criar,
         // sem ação explícita, outro aviso para uma mensagem que pode ter chegado ao provedor. Os fluxos com
         // reserva própria (follow-up, retorno, acompanhamento) já gravam a marca ao reservar.
-        if (reservaFollowup === 'legado') mensagem.tentativaExternaEm = new Date();
+        const antesDaTentativa = { tentativaExternaEm: mensagem.tentativaExternaEm ?? null, reenvioExplicito: mensagem.reenvioExplicito };
+        if (avisoDaAgenda && !reserva) {
+          const em = new Date();
+          await repositorioMensagens.update({ id: mensagem.id, tenantId }, { tentativaExternaEm: em, reenvioExplicito: false });
+          return { em, antes: { ...antesDaTentativa, status: statusAnterior } };
+        }
+        if (reservaFollowup === 'legado') mensagem.tentativaExternaEm = reserva?.em ?? new Date();
+        if (avisoDaAgenda) mensagem.reenvioExplicito = false;
+        desfecho = 'incerto';
         // Payload remontado vai so para o adaptador; a entidade continua com o
         // conteudo cifrado a parte, entao o save abaixo nao o escreve em claro.
         const resultado = await adaptador.enviar({
           canal,
           template: templateEnvio,
           payload
+        }).catch((erro: unknown) => {
+          // R4-788-16: nada saiu; a tentativa não conta, e as repetições continuam permitidas.
+          if (avisoDaAgenda && erro instanceof FalhaSemEnvio) {
+            Object.assign(mensagem, antesDaTentativa);
+            desfecho = 'nada_saiu';
+          }
+          throw erro;
         });
+        desfecho = { resultado };
 
         mensagem.status = 'enviado';
         mensagem.enviadoEm = new Date();
@@ -267,9 +332,43 @@ export class ProcessadorNotificacoes extends WorkerHost {
         });
         erroProcessamento = erro;
       }
+      return undefined;
     });
 
+    const reserva = await etapa();
+    if (reserva) {
+      try {
+        await etapa(reserva);
+      } catch (erro) {
+        // A transação do envio caiu. O que se sabe vai para a linha em outra; se nem isso passar, ela continua reservada até a
+        // rodada das reservas vencidas (`ProcessadorOutboxComunicacoes`).
+        const registrado = await this.registrarDesfecho(tenantId, mensagemId, reserva, desfecho).catch(() => false);
+        if (!registrado || typeof desfecho === 'string') throw erro;
+      }
+    }
+
     if (erroProcessamento && opcoes.propagarErro !== false) throw erroProcessamento;
+  }
+
+  /** Só escreve se a linha ainda estiver com esta reserva. */
+  private async registrarDesfecho(tenantId: string, mensagemId: string, { em, antes }: ReservaDeAviso, desfecho: DesfechoDoProvedor): Promise<boolean> {
+    return this.executorTenant.executar(tenantId, async (gerenciador) => {
+      const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
+      const filtro = { id: mensagemId, tenantId, status: 'processando' as const, tentativaExternaEm: em };
+      if (desfecho === 'nada_saiu') return Boolean((await repositorio.update(filtro, antes as never)).affected);
+      if (desfecho === 'incerto') {
+        if (!(await repositorio.update(filtro, { status: 'falhou', erro: ERRO_ENTREGA_INCERTA })).affected) return false;
+        const mensagem = await repositorio.findOne({ select: { id: true, pacienteId: true }, where: { id: mensagemId, tenantId } });
+        await registrarNotificacao(gerenciador, tenantId, {
+          tipo: 'falha_envio', recursoTipo: 'mensagem_notificacao', recursoId: mensagemId, pacienteId: mensagem?.pacienteId
+        });
+        return true;
+      }
+      const { affected } = await repositorio.createQueryBuilder().update()
+        .set({ status: 'enviado', enviadoEm: new Date(), payload: () => '"payload" || CAST(:resultado AS jsonb)' })
+        .where(filtro).setParameter('resultado', JSON.stringify({ resultadoEnvio: desfecho.resultado })).execute();
+      return Boolean(affected);
+    });
   }
 
   /**
@@ -346,6 +445,13 @@ export class ProcessadorNotificacoes extends WorkerHost {
     if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
       return { tipo: 'ficha_indisponivel' };
     }
+    const impedimento = await this.impedimentoDoDestino(gerenciador, tenantId, mensagem, canal, payload, marca.consultaId);
+    if (impedimento) return { tipo: 'suprimir', motivo: impedimento };
+    // R4-788-05: a mensagem pode ter esperado na fila até depois do início. A versão, já conferida com a consulta travada,
+    // garante que este é o horário dela.
+    if (marca.tipo === 'agendamento' && new Date(String(payload.consultaInicioEm)) <= new Date()) {
+      return { tipo: 'suprimir', motivo: 'consulta_passada' };
+    }
     return { tipo: 'segue', template: templateAtual };
   }
 
@@ -369,6 +475,42 @@ export class ProcessadorNotificacoes extends WorkerHost {
       where: { id: pacienteId, tenantId }
     });
     return fichaAceitaEscrita(paciente?.statusCicloVida);
+  }
+
+  /**
+   * R4-788-21: o aviso gravado com o contato confirmado na ficha (`destinoDaFicha`) só sai enquanto esse for o contato dela. O
+   * destino digitado no agendamento, que ninguém associou a outra ficha, continua valendo como foi informado.
+   * R4-788-25: a mensagem gravada antes de a consulta conhecer a origem não tem a marca; vale então a da consulta, já travada.
+   * R4-788-28: o paciente que passou a recusar o canal também impede o envio, com motivo próprio.
+   * R4-788-32: se nem a consulta tem a origem, ela é desconhecida. O destino igual ao contato da ficha respeita a recusa; o que é
+   * outro sai como antes, porque pode ter sido digitado à parte.
+   * R4-788-35: o destino que não é um contato (WhatsApp sem número nenhum) não chega ao provedor.
+   */
+  private async impedimentoDoDestino(
+    gerenciador: EntityManager, tenantId: string, mensagem: MensagemNotificacaoOrm, canal: CanalNotificacaoOrm, payload: Record<string, unknown>,
+    consultaId: string
+  ): Promise<'contato_alterado' | 'preferencia_desativada' | undefined> {
+    if (canal.tipo !== 'email' && canal.tipo !== 'whatsapp') return undefined;
+    if (normalizarDestino(canal.tipo, payload.destino) === undefined) return 'contato_alterado';
+    let origemConhecida = true;
+    if (payload.destinoDaFicha !== true) {
+      const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ select: { id: true, payload: true }, where: { id: consultaId, tenantId } });
+      if (consulta?.payload?.[`${canal.tipo}ContatoDigitado`] === true) return undefined;
+      origemConhecida = !consulta || contatoSegueFicha(consulta, canal.tipo);
+    }
+    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      select: { id: true, contatoCriptografado: true }, where: { id: mensagem.pacienteId, tenantId }
+    });
+    const outroContato = origemConhecida ? 'contato_alterado' : undefined;
+    if (!paciente?.contatoCriptografado) return outroContato;
+    try {
+      const preferencias = interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado));
+      const contato = preferencias.contatos[canal.tipo];
+      if (contato === undefined || contato !== normalizarDestino(canal.tipo, payload.destino)) return outroContato;
+      return preferencias[canal.tipo] ? undefined : 'preferencia_desativada';
+    } catch {
+      return outroContato;
+    }
   }
 
   /**
@@ -434,7 +576,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
     const ocorrenciaId = payload.followupOcorrenciaId;
     if (typeof consultaId !== 'string' || typeof ocorrenciaId !== 'string' || typeof payload.consultaInicioEm !== 'string') return 'payload_invalido';
     const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: consultaId, tenantId }, lock: { mode: 'pessimistic_read' } });
-    if (!consulta || consulta.pacienteId !== mensagem.pacienteId || !['agendada', 'reagendada'].includes(consulta.status) || consulta.inicioEm <= new Date() || consulta.inicioEm.toISOString() !== payload.consultaInicioEm) return 'consulta_alterada';
+    if (!consulta || consulta.pacienteId !== mensagem.pacienteId || !['agendada', 'reagendada'].includes(consulta.status) || consulta.inicioEm <= new Date() || !lembreteAtual(consulta, payload)) return 'consulta_alterada';
     const ocorrencia = await gerenciador.getRepository(OcorrenciaFollowupAgendaOrm).findOne({ where: { id: ocorrenciaId, tenantId, consultaId } });
     if (!ocorrencia || !['processando', 'enfileirada'].includes(ocorrencia.status) || ocorrencia.chaveIdempotencia !== mensagem.chaveIdempotencia) return 'etapa_alterada';
     const politica = await gerenciador.getRepository(PoliticaFollowupAgendaOrm).findOne({ where: { id: consulta.followupPoliticaId, tenantId } });
@@ -449,6 +591,36 @@ export class ProcessadorNotificacoes extends WorkerHost {
     if (canal.tipo !== 'email' && canal.tipo !== 'whatsapp') return 'canal_indisponivel';
     if (!canal.ativo || !canalPermitido(preferencias, canal.tipo) || !dentroHorarioPermitido(new Date(), preferencias.horarioPermitido) || preferencias.contatos[canal.tipo] !== payload.destino) return 'preferencia_alterada';
     return undefined;
+  }
+
+  /**
+   * R4-788-26: o lembrete de 24 horas pode esperar na fila. Imediatamente antes do provedor, a consulta (travada como no follow-up)
+   * precisa ser a mesma, com o horário, a modalidade e a sala que ele informa (R4-788-29), a ficha precisa aceitar envio e o canal,
+   * estar autorizado. O contato que veio da ficha precisa continuar nela. O digitado na consulta vale como foi informado. A mensagem gravada antes de existir a marca `destinoDaFicha` é da ficha
+   * se a consulta segue a ficha ou se o destino não é o contato guardado na consulta.
+   */
+  private async motivoSupressaoLembrete(
+    gerenciador: EntityManager, tenantId: string, mensagem: MensagemNotificacaoOrm, canal: CanalNotificacaoOrm, payload: Record<string, unknown>
+  ): Promise<string | undefined> {
+    const { tipo } = canal;
+    if ((tipo !== 'email' && tipo !== 'whatsapp') || typeof payload.consultaId !== 'string') return 'payload_invalido';
+    const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({ where: { id: payload.consultaId, tenantId }, lock: { mode: 'pessimistic_read' } });
+    if (!consulta || consulta.pacienteId !== mensagem.pacienteId || !['agendada', 'reagendada'].includes(consulta.status) ||
+        consulta.inicioEm <= new Date() || !lembreteAtual(consulta, payload)) return 'consulta_alterada';
+    const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
+      select: { id: true, statusCicloVida: true, contatoCriptografado: true }, where: { id: consulta.pacienteId, tenantId }
+    });
+    if (!fichaAceitaEscrita(paciente?.statusCicloVida)) return 'ficha_indisponivel';
+    let preferencias;
+    try {
+      preferencias = paciente?.contatoCriptografado
+        ? interpretarPreferenciasComunicacao(this.criptografia.descriptografar(paciente.contatoCriptografado)) : preferenciasComunicacaoPadrao();
+    } catch { return 'contato_ilegivel'; }
+    if (!canalAutorizado(preferencias, tipo)) return 'preferencia_alterada';
+    const destino = normalizarDestino(tipo, payload.destino);
+    const daFicha = payload.destinoDaFicha === true || contatoSegueFicha(consulta, tipo) ||
+      destino !== normalizarDestino(tipo, consulta.payload?.[`${tipo}Contato`]);
+    return destino === undefined || (daFicha && destino !== preferencias.contatos[tipo]) ? 'contato_alterado' : undefined;
   }
 
   private async motivoSupressaoReagendamento(

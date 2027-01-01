@@ -1267,6 +1267,23 @@ describe('ServicoComunicacoes', () => {
       expect(repositorios.outbox.save).not.toHaveBeenCalled();
     });
 
+    it('CV-04 fatia 4a: na transacao de quem chama, o conflito volta a quem chama sem nenhuma leitura pela chave', async () => {
+      const { servico, repositorios, gerenciador } = criarServico({
+        canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
+        template: { id: 'template-1', tenantId: 'tenant-1', canal: 'email', aprovado: true },
+        paciente: { statusCicloVida: 'ACTIVE', id: 'paciente-1', tenantId: 'tenant-1' }
+      });
+      const conflito = new QueryFailedError('insert into mensagens_notificacao', [], Object.assign(new Error('duplicate key'), {
+        code: '23505', constraint: 'uq_mensagens_notificacao_tenant_chave_idempotencia'
+      }));
+      repositorios.mensagem.findOne.mockResolvedValue(null);
+      repositorios.mensagem.save.mockRejectedValueOnce(conflito);
+      await expect(servico.dispararAvisoAgenda('tenant-1', {
+        pacienteId: 'paciente-1', canalId: 'canal-1', templateId: 'template-1', payload: { destino: 'paciente@example.com' }, chaveIdempotencia: 'aviso-1'
+      }, { transacao: gerenciador as never })).rejects.toBe(conflito);
+      expect(repositorios.mensagem.findOne).not.toHaveBeenCalled();
+    });
+
     it('deve propagar outros erros de gravacao sem tratar como conflito de idempotencia', async () => {
       const { servico, repositorios } = criarServico({
         canal: { id: 'canal-1', tenantId: 'tenant-1', tipo: 'email', ativo: true },
@@ -1779,7 +1796,8 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
       [{ id: 'mensagem-ativa', tenantId: 'tenant-1', pacienteId: 'paciente-ativo' }],
       [{ id: 'mensagem-livre', tenantId: 'tenant-1', pacienteId: IsNull() }]
     ]);
-    expect(repositorios.paciente.find).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'pessimistic_read' } }));
+    // R4-788-21: espera quem estiver gravando uma mensagem na outra ficha.
+    expect(repositorios.paciente.find).toHaveBeenCalledWith(expect.objectContaining({ lock: { mode: 'for_no_key_update' } }));
   });
 
   it('R4-711-03: associar contato trava a ficha de destino para atualizar (FOR UPDATE)', async () => {
@@ -1814,9 +1832,9 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
         return [typeof id === 'string' ? id : (id.value as string[]).join(','), args.lock?.mode];
       });
     expect(travas).toEqual([
-      ['paciente-0', 'pessimistic_read'],
+      ['paciente-0', 'for_no_key_update'],
       ['paciente-1', 'pessimistic_write'],
-      ['paciente-2', 'pessimistic_read']
+      ['paciente-2', 'for_no_key_update']
     ]);
     expect(resultado.mensagensAtualizadas).toBe(2);
   });

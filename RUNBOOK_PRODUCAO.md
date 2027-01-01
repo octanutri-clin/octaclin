@@ -896,6 +896,29 @@ cliente desistir dela, a conferencia se repete a cada hora ate 24 horas e so
 entao encerra a linha (R4-742-07). Nesse periodo ela fica `processando` e nao
 conta no alerta de outbox parado.
 
+**Avisos da agenda (CV-04 fatia 4a):** criar uma consulta grava tambem um
+pedido `agenda.avisos.conferir` na outbox, so com o id da consulta e os canais.
+A mensagem ao paciente nasce depois do Google, quando o pedido e atendido. Se o
+servidor cair antes, `ProcessadorConferenciaAvisos` o atende a partir de 5
+minutos, com o horario atual. Um pedido em `falhou` significa aviso que nao
+saiu: reabra-o na central de falhas. Se a API voltar para uma versao anterior a
+esta, um pedido aberto fica parado, sem aviso ao paciente, ate a versao nova
+voltar; ele pode contar no alerta de outbox atrasado. A cada 5 minutos, a rodada
+"Avisos da agenda parados" retoma o aviso que a fila perdeu (entrega publicada ha
+mais de 10 minutos, mensagem ainda pendente e sem tentativa, ate 7 dias; o de
+agendamento, so antes do inicio da consulta), ate 20 por clinica em cada rodada.
+Com a fila fora do ar, eles esperam a fila voltar, e a agenda mostra "Envio
+parado". O de agendamento que ficou parado ate a consulta comecar e encerrado
+como `consulta_passada`, sem sair. No primeiro deploy, as duas regras valem para
+os avisos que ja estavam parados. Se o provedor cair (5xx ou sem resposta), o
+aviso da agenda nao se repete sozinho, porque pode ter chegado: ele fica em
+`falhou`, na agenda e na central, e cada pedido da clinica faz uma tentativa. O
+mesmo vale se a API ou o banco cair durante o envio: a mensagem fica em
+`processando` e, depois de 10 minutos, a rodada a encerra em `falhou` com
+"Entrega nao confirmada; pode ter chegado.". Nao a devolva a mao para `pendente`:
+o paciente pode receber duas vezes. Antes de voltar a API para uma versao
+anterior a esta, espere essas mensagens encerrarem, porque ela nao as encerra.
+
 A remocao apaga todas as versoes da chave e so vale quando a listagem volta
 vazia (R4-742-10): em bucket versionado, DELETE sem versao apenas esconde o
 arquivo. A credencial S3 precisa poder listar e apagar versoes; sem isso, a
