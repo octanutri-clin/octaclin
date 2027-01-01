@@ -82,7 +82,7 @@ export function motivoRecusaNomeCenario(lista:{chave:string;rotulo:string;nome?:
  * do profissional ficam no editor e são descartados com ele (L5 R4 P2).
  */
 export function cenariosParaGuardar<T extends {chave:string;rotulo:string;nome?:string;alteracoes:unknown[]}>(lista:T[]):Pick<T,'chave'|'rotulo'|'nome'|'alteracoes'>[]{
- return lista.map(({chave,rotulo,nome,alteracoes})=>({chave,rotulo,nome,alteracoes}));
+ return lista.map(({chave,rotulo,nome,alteracoes})=>({chave,rotulo,...(nome?{nome}:{}),alteracoes}));
 }
 const operacoesValidas=(o:OperacaoCenario[])=>o.length>=1&&o.length<=LIMITE_OPERACOES_CENARIO;
 const rotaCenarios=(pacienteId:string,planoId:string)=>`/api/pacientes/${encodeURIComponent(pacienteId)}/planos-alimentares/${encodeURIComponent(planoId)}/rascunho/cenarios`;

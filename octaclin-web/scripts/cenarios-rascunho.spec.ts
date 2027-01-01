@@ -236,4 +236,5 @@ test('L5b R4 P2: o que o prontuário guarda dos cenários não leva resultado, r
  const guardado=cenariosParaGuardar(lista);
  assert.deepEqual(guardado,[{chave:'c1',rotulo:'Cenário 1',alteracoes:lista[0].alteracoes}]);
  assert.ok(!JSON.stringify(guardado).match(/tabagismo|chaveReferencias|resultado|referencias/));
+ assert.deepEqual(cenariosParaGuardar([{...lista[0],nome:'Mais proteína'}]),[{chave:'c1',rotulo:'Cenário 1',nome:'Mais proteína',alteracoes:lista[0].alteracoes}]);
 });
