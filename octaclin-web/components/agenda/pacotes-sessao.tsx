@@ -24,6 +24,12 @@ const FORMAS = Object.keys(ROTULOS_FORMA_PAGAMENTO).filter(
   (forma): forma is FormaPagamentoConsulta => forma !== 'pacote'
 );
 
+/** A validade chega como dia (`AAAA-MM-DD`); montar por partes evita virar o dia anterior no fuso do Brasil. */
+function formatarValidade(dia: string) {
+  const [ano, mes, data] = dia.slice(0, 10).split('-');
+  return `${data}/${mes}/${ano}`;
+}
+
 interface PacotesSessaoProps {
   pacientes: PacienteResumo[];
   pacienteIdSugerido?: string;
@@ -103,7 +109,7 @@ export function PacotesSessao({ pacientes, pacienteIdSugerido, aoMudar }: Pacote
   return (
     <Cartao>
       <CartaoCabecalho className="flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <CartaoTitulo icone={<Package className="h-4 w-4" />}>Pacotes de sessoes</CartaoTitulo>
+        <CartaoTitulo icone={<Package className="h-4 w-4" />}>Pacotes de sessões</CartaoTitulo>
         <BarraCarregamento visivel={carregando} rotulo="Carregando pacotes" />
       </CartaoCabecalho>
       <CartaoConteudo className="grid gap-3">
@@ -145,7 +151,7 @@ export function PacotesSessao({ pacientes, pacienteIdSugerido, aoMudar }: Pacote
                     </p>
                     <p className="text-texto-suave">
                       {formatarValorBRL(pacote.valorTotalCentavos)} - {ROTULOS_STATUS_PAGAMENTO[pacote.statusPagamento]}
-                      {pacote.validadeEm ? ` - validade ${pacote.validadeEm}` : ''}
+                      {pacote.validadeEm ? ` - validade ${formatarValidade(pacote.validadeEm)}` : ''}
                       {pacote.vencido ? ' (vencido)' : ''}
                       {pacote.canceladoEm ? ' (cancelado)' : ''}
                     </p>
@@ -168,7 +174,7 @@ export function PacotesSessao({ pacientes, pacienteIdSugerido, aoMudar }: Pacote
               </label>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1">
-                  <Rotulo>Sessoes</Rotulo>
+                  <Rotulo>Sessões</Rotulo>
                   <Campo name="sessoesContratadas" type="number" min={1} max={200} defaultValue={10} required />
                 </label>
                 <label className="grid gap-1">

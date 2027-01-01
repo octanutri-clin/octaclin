@@ -187,7 +187,7 @@ export function AreasConfiguracaoCliente({ portal }: Props) {
 
             {areaAtiva === 'integracoes' ? (
               <fieldset className="rounded-md border border-linha bg-superficie p-3">
-                <legend className="px-1 text-xs font-semibold text-texto-suave">Canais padrao</legend>
+                <legend className="px-1 text-xs font-semibold text-texto-suave">Canais padrão</legend>
                 <div className="mt-2 grid gap-2 md:grid-cols-3">
                   {[
                     ['email', 'Email'],

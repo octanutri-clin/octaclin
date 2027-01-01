@@ -56,14 +56,14 @@ export function ResumoAntropometrico({ pacienteId, aoAbrirDetalhes }: ResumoAntr
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 id="resumo-antropometrico-titulo" className="text-base font-semibold text-tinta">Evolução antropométrica</h2>
-          <p className="mt-1 text-sm text-texto-suave">Série registrada no prontuário, sem recalculo dos resultados historicos.</p>
+          <p className="mt-1 text-sm text-texto-suave">Série registrada no prontuário, sem recálculo dos resultados históricos.</p>
         </div>
         <Botao type="button" variante="secundario" onClick={aoAbrirDetalhes}>Abrir antropometria</Botao>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-          Metrica da série
+          Métrica da série
           <select
             className="h-10 min-w-48 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
             value={metricaId}
@@ -84,7 +84,7 @@ export function ResumoAntropometrico({ pacienteId, aoAbrirDetalhes }: ResumoAntr
 
       {!carregando && !erro && !pontos.length ? (
         <p className="rounded-md border border-linha bg-superficie p-4 text-sm text-texto-suave">
-          Nenhuma medida disponível para esta metrica.
+          Nenhuma medida disponível para esta métrica.
         </p>
       ) : null}
 

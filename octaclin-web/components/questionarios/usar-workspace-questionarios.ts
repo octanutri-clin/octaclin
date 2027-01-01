@@ -133,7 +133,7 @@ export function useWorkspaceQuestionarios() {
   const [categoriaBibliotecaId, setCategoriaBibliotecaId] = useState('');
   const [selecionadaId, setSelecionadaId] = useState<string | null>(null);
   const [titulo, setTitulo] = useState('Retorno de avaliação semanal de adesão');
-  const [descricao, setDescricao] = useState('Protocolo operacional de acompanhamento clinico.');
+  const [descricao, setDescricao] = useState('Protocolo operacional de acompanhamento clínico.');
   const [status, setStatus] = useState<'rascunho' | 'publicado' | 'arquivado'>('rascunho');
   const [pacienteAgendamentoId, setPacienteAgendamentoId] = useState('');
   const [pacienteEnvioId, setPacienteEnvioId] = useState('');
@@ -804,7 +804,7 @@ export function useWorkspaceQuestionarios() {
           ? {
               ...pergunta,
               tipo,
-              configuracao: { ...configuracaoPadrao(tipo), secao: textoConfig(pergunta.configuracao, 'secao', 'Sem secao') },
+              configuracao: { ...configuracaoPadrao(tipo), secao: textoConfig(pergunta.configuracao, 'secao', 'Sem seção') },
               opcoes: tipo === 'multipla_escolha' ? pergunta.opcoes.length >= 2 ? pergunta.opcoes : opcoesPadraoMultipla() : []
             }
           : pergunta
@@ -847,7 +847,7 @@ export function useWorkspaceQuestionarios() {
               opcoes: [
                 ...pergunta.opcoes,
                 {
-                  rotulo: `Opcao ${pergunta.opcoes.length + 1}`,
+                  rotulo: `Opção ${pergunta.opcoes.length + 1}`,
                   valor: `opcao_${pergunta.opcoes.length + 1}`,
                   ordem: pergunta.opcoes.length + 1
                 }

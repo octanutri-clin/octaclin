@@ -20,7 +20,7 @@ import {
 
 const ROTULO_ORIGEM: Record<OrigemModeloEvolucaoApi, string> = {
   pessoal: 'Pessoal',
-  clinica: 'Da clinica'
+  clinica: 'Da clínica'
 };
 
 const ROTULO_TIPO: Record<TipoEvolucaoClinicaApi, string> = {

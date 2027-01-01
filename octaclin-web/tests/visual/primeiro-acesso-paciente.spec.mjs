@@ -137,11 +137,11 @@ test.describe('primeiro acesso do paciente', () => {
 
     await expect(page.getByLabel('Aceito os Termos de uso do OctaClin')).toBeVisible();
     await expect(page.getByLabel('Aceito a Política de privacidade')).toBeVisible();
-    await expect(page.getByLabel('Autorizo o tratamento dos meus dados de saude')).toBeVisible();
+    await expect(page.getByLabel('Autorizo o tratamento dos meus dados de saúde')).toBeVisible();
 
     await page.getByLabel('Aceito os Termos de uso do OctaClin').check();
     await page.getByLabel('Aceito a Política de privacidade').check();
-    await page.getByLabel('Autorizo o tratamento dos meus dados de saude').check();
+    await page.getByLabel('Autorizo o tratamento dos meus dados de saúde').check();
     await page.getByRole('button', { name: 'Ativar acesso' }).click();
 
     await expect.poll(() => onboarding.payloadAtivacao()).toEqual(
@@ -197,7 +197,7 @@ test.describe('primeiro acesso do paciente', () => {
     await page.goto(`/primeiro-acesso?token=${encodeURIComponent(tokenInvalido)}`);
 
     await expect(page.getByRole('heading', { name: 'Convite não encontrado' })).toBeVisible();
-    await expect(page.getByText('Confira se o link foi copiado inteiro ou peca um novo convite ao profissional.')).toBeVisible();
+    await expect(page.getByText('Confira se o link foi copiado inteiro ou peça um novo convite ao profissional.')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Ir para login' })).toHaveAttribute('href', '/login');
   });
 });

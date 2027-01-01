@@ -35,7 +35,7 @@ function formatarNumero(valor: number, casasDecimais = 0) {
 
 function formatarData(valor: string) {
   const data = new Date(valor);
-  if (Number.isNaN(data.getTime())) return 'Data de publicacao indisponivel';
+  if (Number.isNaN(data.getTime())) return 'Data de publicação indisponível';
   return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'long' }).format(data);
 }
 
@@ -59,7 +59,7 @@ function ConteudoPlanoAlimentarPaciente({
           <CartaoTitulo icone={<Target className="h-4 w-4" />}>Plano alimentar</CartaoTitulo>
         </CartaoCabecalho>
         <CartaoConteudo>
-          <p className="text-sm text-texto-suave">Seu plano alimentar ainda não esta disponível. Quando ele for publicado, aparecera aqui.</p>
+          <p className="text-sm text-texto-suave">Seu plano alimentar ainda não está disponível. Quando ele for publicado, aparecerá aqui.</p>
         </CartaoConteudo>
       </Cartao>
     );

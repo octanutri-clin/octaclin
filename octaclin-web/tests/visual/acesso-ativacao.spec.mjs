@@ -47,7 +47,7 @@ test.describe('acesso e ativacao - Fase 191', () => {
       await route.fulfill({
         status: 410,
         contentType: 'application/json',
-        body: JSON.stringify({ mensagem: 'Token de redefinicao expirado.' })
+        body: JSON.stringify({ mensagem: 'Token de redefinição expirado.' })
       });
     });
 
@@ -61,7 +61,7 @@ test.describe('acesso e ativacao - Fase 191', () => {
       await route.fulfill({
         status: 404,
         contentType: 'application/json',
-        body: JSON.stringify({ mensagem: 'Token de redefinicao invalido.' })
+        body: JSON.stringify({ mensagem: 'Token de redefinição inválido.' })
       });
     });
 

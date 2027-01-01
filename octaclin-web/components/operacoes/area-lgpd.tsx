@@ -77,8 +77,8 @@ export function AreaLgpd({ controlador }: { controlador: PainelOperacoesControla
             aria-label="Tipo LGPD"
           >
             <option value="">Todos os tipos</option>
-            <option value="retificacao">Retificacao</option>
-            <option value="exclusao">Exclusao</option>
+            <option value="retificacao">Retificação</option>
+            <option value="exclusao">Exclusão</option>
           </select>
           <Botao type="submit" disabled={carregandoLgpd}>
             <Search size={16} />
@@ -90,7 +90,7 @@ export function AreaLgpd({ controlador }: { controlador: PainelOperacoesControla
       <div className="border-b border-linha bg-superficie px-4 py-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div>
-            <h3 className="text-base font-semibold">Retenção e exclusao programada</h3>
+            <h3 className="text-base font-semibold">Retenção e exclusão programada</h3>
             <p className="mt-1 text-sm text-texto-suave">
               {pluralizarItensRetencao(retencaoDados?.resumo.totalVencidos ?? 0)} | Política {retencaoDados?.versao ?? '-'}
             </p>

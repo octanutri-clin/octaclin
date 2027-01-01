@@ -32,7 +32,7 @@ const conteudoFalha: Record<TipoFalhaToken, { titulo: string; mensagem: string; 
   },
   nao_encontrado: {
     titulo: 'Convite não encontrado',
-    mensagem: 'Confira se o link foi copiado inteiro ou peca um novo convite ao profissional.',
+    mensagem: 'Confira se o link foi copiado inteiro ou peça um novo convite ao profissional.',
     detalhe: 'Não encontramos um convite ativo com o código informado.'
   },
   indisponivel: {
@@ -88,7 +88,7 @@ export function PrimeiroAcessoForm({ tokenInicial }: PrimeiroAcessoFormProps) {
         setConvite(resposta);
       })
       .catch((erroAtual) => {
-        const falha = classificarFalhaToken(erroAtual, 'Convite invalido ou expirado.');
+        const falha = classificarFalhaToken(erroAtual, 'Convite inválido ou expirado.');
         setFalhaConvite(falha.tipo);
         setErro(falha.mensagem ?? null);
       })
@@ -113,7 +113,7 @@ export function PrimeiroAcessoForm({ tokenInicial }: PrimeiroAcessoFormProps) {
     setErro(null);
 
     if (!aceiteTermosUso || !aceitePoliticaPrivacidade || !aceiteLgpd) {
-      setErro('Os aceites legais obrigatorios precisam ser marcados para ativar o acesso.');
+      setErro('Os aceites legais obrigatórios precisam ser marcados para ativar o acesso.');
       return;
     }
 
@@ -241,7 +241,7 @@ export function PrimeiroAcessoForm({ tokenInicial }: PrimeiroAcessoFormProps) {
                   onChange={(evento) => setAceiteLgpd(evento.target.checked)}
                   className="mt-0.5 h-4 w-4"
                 />
-                Autorizo o tratamento dos meus dados de saude para uso do portal OctaClin e acompanhamento clínico.
+                Autorizo o tratamento dos meus dados de saúde para uso do portal OctaClin e acompanhamento clínico.
               </label>
 
               {erro ? (

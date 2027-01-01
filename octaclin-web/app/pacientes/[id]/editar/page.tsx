@@ -1,5 +1,8 @@
+import type { Metadata } from 'next';
 import { ConsoleShell } from '@/components/app/console-shell';
 import { FormularioPaciente } from '@/components/cadastros/formulario-paciente';
+
+export const metadata: Metadata = { title: 'Editar paciente | OctaClin' };
 
 interface EditarPacientePageProps { params: Promise<{ id: string }> }
 

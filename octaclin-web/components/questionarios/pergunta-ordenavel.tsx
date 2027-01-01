@@ -29,7 +29,7 @@ interface Props {
 export function PerguntaOrdenavel({ pergunta, selecionada, pendente, categoriaNome, categoriaCor, aoSelecionar }: Props) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pergunta.id });
   const Icone = icones[pergunta.tipo];
-  const secao = typeof pergunta.configuracao?.secao === 'string' ? pergunta.configuracao.secao : 'Sem secao';
+  const secao = typeof pergunta.configuracao?.secao === 'string' ? pergunta.configuracao.secao : 'Sem seção';
   const style = {
     transform: CSS.Transform.toString(transform),
     transition

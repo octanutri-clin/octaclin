@@ -26,7 +26,7 @@ export async function solicitarGestacao<T>(url: string, method = 'GET', dados?: 
   const r = await fetch(url,{ method,cache: 'no-store',signal,headers: { 'Content-Type': 'application/json' },...(dados === undefined ? {} : { body: JSON.stringify(dados) }) });
   if (!r.ok) {
     const erro = await r.json().catch(() => null) as { mensagem?: string; message?: string|string[] }|null;
-    throw Object.assign(new Error(erro?.mensagem ?? (typeof erro?.message === 'string' ? erro.message : 'Nao foi possivel concluir a operacao.')),{ status: r.status });
+    throw Object.assign(new Error(erro?.mensagem ?? (typeof erro?.message === 'string' ? erro.message : 'Não foi possível concluir a operação.')),{ status: r.status });
   }
   return r.json() as Promise<T>;
 }

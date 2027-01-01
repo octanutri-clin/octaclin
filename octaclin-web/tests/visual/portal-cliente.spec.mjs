@@ -140,7 +140,7 @@ async function prepararSessaoCliente(page, opcoes = {}) {
     expect(corpo).toEqual({
       acao: 'upgrade',
       planoDesejado: 'clinica',
-      observacao: 'Solicitacao feita pelo portal do cliente.'
+      observacao: 'Solicitação feita pelo portal do cliente.'
     });
     await route.fulfill({
       status: 201,
@@ -152,7 +152,7 @@ async function prepararSessaoCliente(page, opcoes = {}) {
         planoAtualId: 'profissional',
         planoAtual: 'Profissional',
         planoDesejado: 'clinica',
-        observacao: 'Solicitacao feita pelo portal do cliente.',
+        observacao: 'Solicitação feita pelo portal do cliente.',
         solicitadoEm: '2026-07-22T10:00:00.000Z'
       })
     });
@@ -791,7 +791,7 @@ test.describe('portal do cliente', () => {
     await areas.getByRole('tab', { name: 'Assinatura' }).click();
     const assinatura = page.locator('#assinatura');
     await expect(assinatura.getByText('Assinatura suspensa.')).toBeVisible();
-    await expect(assinatura.getByText('Novas ações estao bloqueadas, mas os dados existentes continuam disponíveis.')).toBeVisible();
+    await expect(assinatura.getByText('Novas ações estão bloqueadas, mas os dados existentes continuam disponíveis.')).toBeVisible();
     await areas.getByRole('tab', { name: 'Equipe' }).click();
     await expect(page.locator('#gestao-usuarios').getByRole('button', { name: 'Assinatura bloqueada' })).toBeDisabled();
     await assertSemOverflowHorizontal(page);

@@ -21,7 +21,7 @@ function dadosDoArquivo(arquivo: File): { tipo: TipoMidiaMobile; mimeType: strin
   if (mimeType === 'application/pdf') {
     return { tipo: 'documento', mimeType, categoria: 'documento' };
   }
-  throw new Error('Formato nao permitido. Selecione JPEG, PNG, WebP ou PDF.');
+  throw new Error('Formato não permitido. Selecione JPEG, PNG, WebP ou PDF.');
 }
 
 function mensagemErro(erro: unknown) {
@@ -58,7 +58,7 @@ export async function enviarAnexosImportados(
       const arquivo = arquivosPorNome.get(normalizarNomeArquivo(linha.anexo as string));
       if (!arquivo) {
         naoSelecionados += 1;
-        linha.avisos.push(`Anexo nao enviado: o arquivo "${linha.anexo}" nao foi selecionado.`);
+        linha.avisos.push(`Anexo não enviado: o arquivo "${linha.anexo}" não foi selecionado.`);
         continue;
       }
 
@@ -82,7 +82,7 @@ export async function enviarAnexosImportados(
         confirmados += 1;
       } catch (erro) {
         falhas += 1;
-        linha.avisos.push(`Anexo nao enviado: ${mensagemErro(erro)}`);
+        linha.avisos.push(`Anexo não enviado: ${mensagemErro(erro)}`);
       }
     }
   }

@@ -450,8 +450,8 @@ test('L3 sair do paciente só com cenários pede confirmação; continuar e Esc 
  await voltar.click();
  const dialogo=page.getByRole('alertdialog',{name:'Descartar cenários',exact:true});
  await expect(dialogo).toBeVisible();
- await expect(dialogo).toContainText('Você tem 1 cenário não aplicado. Ao sair, ele será descartado. O rascunho salvo não muda.');
- await expect(dialogo).toContainText('Para manter um cenário, aplique-o ao rascunho antes de sair.');
+ await expect(dialogo).toContainText('Ao sair, 1 cenário não aplicado será descartado. O rascunho salvo não muda.');
+ await expect(dialogo).toContainText('Para manter um cenário, aplique-o antes de sair.');
  await expect(dialogo.getByRole('button',{name:'Salvar rascunho e sair',exact:true})).toHaveCount(0);
  await expect(dialogo.getByRole('button',{name:'Continuar comparando',exact:true})).toBeFocused(); // foco inicial na saída segura da confirmação
  await dialogo.getByRole('button',{name:'Continuar comparando',exact:true}).click();
@@ -475,7 +475,7 @@ test('L3 com dois cenários o texto usa o plural',async({page})=>{
  await preparar(page);
  await adicionar(page,150);await adicionar(page,200);
  await page.getByRole('link',{name:'Voltar',exact:true}).click();
- await expect(page.getByRole('alertdialog',{name:'Descartar cenários',exact:true})).toContainText('Você tem 2 cenários não aplicados. Ao sair, eles serão descartados. O rascunho salvo não muda.');
+ await expect(page.getByRole('alertdialog',{name:'Descartar cenários',exact:true})).toContainText('Ao sair, 2 cenários não aplicados serão descartados. O rascunho salvo não muda.');
 });
 
 const expandirRefeicao=async page=>{const e=page.getByRole('button',{name:/Expandir refeição/}).first();if(await e.isVisible())await e.click();};
@@ -523,7 +523,7 @@ test('NUX-01 sair sem salvar o rascunho editado descarta também os cenários',a
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
  const dialogo=page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true});
- await expect(dialogo).toContainText('Se sair sem salvar, os cenários não aplicados também serão descartados.');
+ await expect(dialogo).toContainText('Sair sem salvar descarta essas alterações e 1 cenário não aplicado.');
  await dialogo.getByRole('button',{name:'Sair sem salvar',exact:true}).click();
  await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
  await page.getByRole('tab',{name:/^Plano alimentar/}).click();
@@ -539,7 +539,7 @@ test('L3 rascunho não salvo com cenários avisa que sair sem salvar também des
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
  const dialogo=page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true});
- await expect(dialogo).toContainText('Se sair sem salvar, os cenários não aplicados também serão descartados.');
+ await expect(dialogo).toContainText('Sair sem salvar descarta essas alterações e 1 cenário não aplicado.');
  await expect(dialogo.getByRole('button',{name:'Salvar rascunho e sair',exact:true})).toBeVisible();
  await expect(dialogo.getByRole('button',{name:'Continuar editando',exact:true})).toBeFocused(); // foco inicial na saída segura da confirmação
 });
@@ -552,7 +552,7 @@ test('L3 trocar de plano com cenários pede confirmação antes de carregar o ou
  await botaoB.click();
  const dialogo=page.getByRole('alertdialog',{name:'Trocar de plano',exact:true});
  await expect(dialogo).toContainText('O cenário deste rascunho será descartado. O rascunho salvo não muda.');
- await expect(dialogo).toContainText('Para manter um cenário, aplique-o ao rascunho antes de sair.');
+ await expect(dialogo).toContainText('Para manter um cenário, aplique-o antes de trocar.');
  await expect(dialogo.getByRole('button',{name:'Continuar comparando',exact:true})).toBeFocused(); // foco inicial na saída segura da confirmação
  await dialogo.getByRole('button',{name:'Continuar comparando',exact:true}).click();
  await expect(dialogo).toHaveCount(0);
@@ -802,4 +802,49 @@ test('CEN-C a aba do plano mostra quantos cenários existem, também vista de ou
  await p.getByRole('button',{name:'Remover Cenário 1',exact:true}).click();
  await p.getByRole('button',{name:'Remover Cenário 2',exact:true}).click();
  await expect(aba).toHaveText('Plano alimentar');
+});
+
+test('CEN-D duplicar cria outro cenário igual, que muda sem mexer no original, e para no limite de três',async({page},testInfo)=>{
+ const c=await prepararReceitaPrevia(page);const cenarios=await rotaComparar(page);
+ await montarComposta(page);
+ const p=painel(page),montados=p.getByRole('list',{name:'Cenários montados',exact:true});
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByText('Calculado com o rascunho salvo atual.',{exact:true})).toBeVisible();
+ await p.getByRole('button',{name:'Duplicar Cenário 1',exact:true}).click();
+ const aviso=p.getByRole('status').filter({hasText:'Cenário 2 criado com as mesmas alterações do Cenário 1.'});
+ await expect(aviso).toBeFocused();await expect(aviso).toContainText('use “Adicionar ao Cenário 2”');
+ await expect(montados).toContainText('Cenário 2 · Combinação de 2 alterações');
+ await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
+ await expect(p.getByText('Calculado com o rascunho salvo atual.',{exact:true})).toBeVisible();
+ expect((await new AxeBuilder({page}).include('[aria-label="Comparar cenários"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);
+ await p.screenshot({path:testInfo.outputPath('cen-d-duplicado.png')});
+ await p.getByRole('button',{name:/^Remover alteração 2 do Cenário 2/}).click();
+ await expect(montados).toContainText('Cenário 1 · Combinação de 2 alterações');
+ await expect(montados).not.toContainText('Cenário 2 · Combinação');
+ await p.getByRole('button',{name:'Recalcular todos',exact:true}).click();
+ await expect.poll(()=>cenarios.at(-1).alternativas.map(a=>a.operacoes.length)).toEqual([2,1]);
+ await p.getByRole('button',{name:'Duplicar Cenário 2',exact:true}).click();
+ await expect(p.getByText('Limite de três cenários atingido. Para duplicar, remova um deles.',{exact:true})).toBeVisible();
+ for(const n of [1,2,3])await expect(p.getByRole('button',{name:`Duplicar Cenário ${n}`,exact:true})).toBeDisabled();
+ expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
+});
+
+test('CEN-D na tela estreita o que muda fica acima da tabela, e o cabeçalho tem só o nome do cenário',async({page},testInfo)=>{
+ await preparar(page);await adicionar(page,150);await adicionar(page,200);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ const cabecalho=p.getByRole('columnheader',{name:/^Cenário 1/}).first(),detalhe=cabecalho.getByText('100 g → 150 g',{exact:false});
+ const acima=p.locator('[data-alteracoes-exibidas]');
+ if(!testInfo.project.name.includes('mobile')){await expect(detalhe).toBeVisible();await expect(acima).toBeHidden();return;}
+ await expect(cabecalho).toBeVisible();await expect(detalhe).toBeHidden();
+ await expect(acima).toHaveText('Cenário 1: Almoço sintético: Alimento sintético 100 g → 150 g');
+ await p.getByLabel('Cenário exibido',{exact:true}).selectOption({label:'Cenário 2'});
+ await expect(acima).toHaveText('Cenário 2: Almoço sintético: Alimento sintético 100 g → 200 g');
+ await p.screenshot({path:testInfo.outputPath('cen-d-celular.png')});
+});
+
+test('CEN-D sair do paciente com rascunho alterado avisa que os cenários saem mesmo salvando',async({page})=>{
+ await preparar(page);await adicionar(page,150);await adicionar(page,200);
+ await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
+ await page.getByRole('link',{name:'Voltar',exact:true}).click();
+ await expect(page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true})).toContainText('Ao sair, 2 cenários não aplicados serão descartados, mesmo que você salve. Para manter um cenário, aplique-o antes de sair.');
 });

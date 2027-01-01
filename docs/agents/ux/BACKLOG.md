@@ -333,3 +333,21 @@ Oito telas trocadas e uma regra que impede a volta. O convite repetido para um c
 Aplicados NUX-02, NUX-03 e PUX-01 a PUX-03. BACKLOG: convidar pela lista de pacientes no celular (NUX-B-01). Simulações sequenciais pelo
 agente principal, não independentes.
 [A, B e C](reports/DIALOGOS-SISTEMA-ABC-2027-01-01/consolidado.md).
+
+## Console, portal e páginas públicas — acentos nos textos, revisões A, B e C, 2027-01-01
+
+Mais de 300 textos corrigidos, e o verificador passou a ver mapas de rótulos, avisos e textos com variáveis. Sem P0/P1; aplicados NUX-01,
+NUX-02 e PUX-01. BACKLOG: mensagens vindas do servidor (NUX-B-01). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/TEXTOS-ACENTOS-ABC-2027-01-01/consolidado.md).
+
+## Console, portal e páginas públicas — título das abas e página não encontrada, revisões A, B e C, 2027-01-01
+
+Toda página tem título próprio, sem dado da pessoa, e um teste cobra isso. Página não encontrada em português. Nenhum P1 aberto; aplicados
+NUX-01, NUX-02 e PUX-01. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/TITULOS-PAGINAS-ABC-2027-01-01/consolidado.md).
+
+## FOOD06 — duplicar cenário, colunas no celular e diálogos de saída, revisões A, B e C, 2027-01-01
+
+Fecha NUX-B-02 da L5 (colunas do celular) e NUX-05 da revisão entre abas (diálogo mais curto). Sem P0/P1; aplicados NUX-01, NUX-02 e NUX-03.
+BACKLOG: menu de ações por cenário no celular (NUX-B-01). Paciente N/A. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/FOOD06-CENARIOS-DUPLICAR-ABC-2027-01-01/consolidado.md).

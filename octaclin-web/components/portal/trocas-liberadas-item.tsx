@@ -231,8 +231,8 @@ export function TrocasLiberadasItem({ item, descricaoPorcao, substituicoesExpand
         descricao={
           pendente
             ? pendente.id
-              ? `Voce vai passar a seguir "${pendente.descricao} - ${pendente.porcao}" no lugar de "${item.descricao}". Seu profissional recebe o registro dessa troca.`
-              : `Voce vai voltar ao alimento principal, "${item.descricao}". Seu profissional recebe o registro dessa troca.`
+              ? `Você vai passar a seguir "${pendente.descricao} - ${pendente.porcao}" no lugar de "${item.descricao}". Seu profissional recebe o registro dessa troca.`
+              : `Você vai voltar ao alimento principal, "${item.descricao}". Seu profissional recebe o registro dessa troca.`
             : undefined
         }
       >

@@ -31,7 +31,7 @@ import {
 
 const ROTULO_ORIGEM: Record<OrigemModeloApi, string> = {
   pessoal: 'Pessoal',
-  clinica: 'Da clinica'
+  clinica: 'Da clínica'
 };
 
 export interface ModelosPlanoAlimentarProps {
@@ -289,7 +289,7 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
       aoAplicar(modelo.refeicoes);
       setAviso(
         modelo.alimentosIndisponiveis.length
-          ? `Modelo aplicado. ${modelo.alimentosIndisponiveis.length} alimento(s) sairam do catalogo ativo e precisam ser revistos antes de salvar.`
+          ? `Modelo aplicado. ${modelo.alimentosIndisponiveis.length} alimento(s) saíram do catálogo ativo e precisam ser revistos antes de salvar.`
           : 'Modelo aplicado ao rascunho. Revise e salve para confirmar.'
       );
     } catch (falha) {

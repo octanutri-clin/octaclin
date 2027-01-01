@@ -41,7 +41,7 @@
     "test:fase248": "playwright test tests/visual/fase-248-estados-recuperacao.spec.mjs --project=desktop-chromium --reporter=list",
     "test:fase249": "playwright test tests/visual/fase-249-densidade-responsividade.spec.mjs --project=desktop-chromium --reporter=list",
     "test:fase251": "playwright test tests/visual/fase-251-linguagem-microcopy.spec.mjs --project=desktop-chromium --reporter=list",
-    "test:linguagem": "node --test scripts/linguagem-interface-lib.spec.mjs && node scripts/test-linguagem-interface.mjs",
+    "test:linguagem": "node --test scripts/linguagem-interface-lib.spec.mjs scripts/titulos-paginas.spec.mjs && node scripts/test-linguagem-interface.mjs",
     "test:linguagem:fix": "node scripts/test-linguagem-interface.mjs --fix",
     "test:pwa": "node scripts/test-pwa-seguranca.mjs && playwright test tests/visual/pwa-portal.spec.mjs --reporter=list",
     "test:e2e:criticas": "playwright test tests/visual/jornadas-criticas.spec.mjs --reporter=list",

@@ -44,8 +44,8 @@ export interface PreferenciasNotificacaoApi {
 
 const rotulos: Record<TipoNotificacao, string> = {
   mensagem_recebida: 'Nova mensagem recebida',
-  solicitacao_agendamento: 'Nova solicitacao de agendamento',
-  formulario_respondido: 'Formulario respondido',
+  solicitacao_agendamento: 'Nova solicitação de agendamento',
+  formulario_respondido: 'Formulário respondido',
   falha_envio: 'Falha no envio de mensagem',
   tarefa_concluida: 'Tarefa concluída pelo paciente',
   automacao_executada: 'Automação executada'

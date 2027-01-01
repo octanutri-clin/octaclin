@@ -183,7 +183,7 @@ export function SinoNotificacoes() {
           ))}
         </div>
       ) : !resumos.length ? (
-        <p className="px-3 py-4 text-sm text-tinta-suave">Nenhuma notificacao por aqui.</p>
+        <p className="px-3 py-4 text-sm text-tinta-suave">Nenhuma notificação por aqui.</p>
       ) : null}
       <Link role="menuitem" href="/conta/notificacoes" className="block rounded px-3 py-2 text-sm text-primaria hover:bg-superficie-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaria">Preferências de notificações</Link>
     </Menu>

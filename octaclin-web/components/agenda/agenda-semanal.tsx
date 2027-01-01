@@ -378,9 +378,9 @@ export function AgendaSemanal({
           <p className="text-sm font-semibold text-tinta">Google Agenda opcional</p>
           <p className="text-xs text-texto-suave">
             {googlePodeGerenciar === false
-              ? 'A conexão e individual e deve ser feita pelo proprio profissional.'
+              ? 'A conexão é individual e deve ser feita pelo próprio profissional.'
               : googleConectado
-              ? 'Sincronizacao conectada; a agenda interna continua sendo a fonte principal.'
+              ? 'Sincronização conectada; a agenda interna continua sendo a fonte principal.'
               : 'Não conectado; a agenda interna permanece ativa e bloqueando horários.'}
           </p>
         </div>
@@ -575,7 +575,7 @@ export function AgendaSemanal({
                   return (
                     <div
                       key={item.id}
-                      aria-label={`${bloqueioManual ? 'Horario reservado' : 'Horario ocupado'}: ${nome}, ${formatarHora(inicio)} a ${formatarHora(fim)}`}
+                      aria-label={`${bloqueioManual ? 'Horário reservado' : 'Horário ocupado'}: ${nome}, ${formatarHora(inicio)} a ${formatarHora(fim)}`}
                       className={cn(
                         'absolute inset-x-1 z-10 overflow-hidden rounded-md border border-linha border-l-[3px] bg-white px-2 py-1.5 text-xs shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaria',
                         item.tipo === 'consulta'
@@ -601,7 +601,7 @@ export function AgendaSemanal({
                       {item.tipo === 'consulta' ? (
                         <button
                           type="button"
-                          aria-label={`Horario ocupado: ${nome}, ${formatarHora(inicio)} a ${formatarHora(fim)}`}
+                          aria-label={`Horário ocupado: ${nome}, ${formatarHora(inicio)} a ${formatarHora(fim)}`}
                           className="block max-w-full truncate text-left underline-offset-2 hover:underline"
                           onClick={() => onAbrirConsulta(item.id)}
                         >

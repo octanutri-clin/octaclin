@@ -149,7 +149,7 @@ test.describe('Fase 197 - modulos avancados', () => {
     });
 
     await page.goto('/ia');
-    await expect(page.getByLabel('Arquivo midia')).toContainText('almoco-sintetico.jpg');
+    await expect(page.getByLabel('Arquivo mídia')).toContainText('almoco-sintetico.jpg');
     await expect(page.getByLabel('Imagem URL')).toHaveCount(0);
     await page.getByLabel('Observação').fill('Prato sintetico com arroz.');
     await page.getByRole('button', { name: 'Reconhecer' }).click();

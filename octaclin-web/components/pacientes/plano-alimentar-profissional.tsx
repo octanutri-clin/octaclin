@@ -5,7 +5,7 @@ import { fonteRegistroRascunho } from '@/lib/registro-analise-factual';
 import { PreviaReceitaPlano } from './previa-receita-plano';
 import { PreviaAlteracaoAlimentar, type ResultadoAdicionarCenario } from './previa-alteracao-alimentar';
 import { ComparacaoCenariosRascunho, referenciasCenariosIniciais, type CenarioDefinido, type EstadoReferenciasCenarios } from './comparacao-cenarios-rascunho';
-import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, cenariosParaGuardar, motivoRecusaOperacaoCenario, nomeCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
+import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, cenariosParaGuardar, motivoRecusaOperacaoCenario, nomeCenario, novoCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
 import { confirmarPreviaMicronutrientesPlano, type PedidoPreviaMicronutrientes, type PedidoOperacaoPrevia } from '@/lib/previa-micronutrientes-plano';
 
 import { type ReactNode, type Dispatch, type SetStateAction, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -420,7 +420,7 @@ function alimentoDoModelo(entrada: SubstituicaoPlanoAlimentarEntrada): AlimentoF
     porcaoGramas: entrada.porcaoGramas,
     nutrientesPor100g: { ...(entrada.nutrientesPor100g ?? {}) },
     micronutrientesPor100g: entrada.alimentoComposicaoId ? undefined : { ...(entrada.micronutrientesPor100g ?? {}) },
-    fonteRotulo: entrada.alimentoComposicaoId ? 'Catalogo nutricional' : undefined
+    fonteRotulo: entrada.alimentoComposicaoId ? 'Catálogo nutricional' : undefined
   };
 }
 
@@ -844,7 +844,7 @@ function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo, valor,
       descricao: alimento.preparacao ? `${alimento.nome}, ${alimento.preparacao}` : alimento.nome,
       nutrientesPor100g: { ...alimento.nutrientesPor100g },
       micronutrientesPor100g: undefined,
-      fonteRotulo: alimento.fonte ? `${alimento.fonte.nome} - ${alimento.fonte.versao}` : 'Catalogo TACO',
+      fonteRotulo: alimento.fonte ? `${alimento.fonte.nome} - ${alimento.fonte.versao}` : 'Catálogo TACO',
       medidaCaseira: null,
       referenciaMedidaCaseira: undefined
     });
@@ -1058,7 +1058,7 @@ function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo, valor,
           />
         </div>
         <div className="grid gap-1">
-          <Rotulo htmlFor={`${id}-gramas`}>Porcao (g)</Rotulo>
+          <Rotulo htmlFor={`${id}-gramas`}>Porção (g)</Rotulo>
           <Campo
             id={`${id}-gramas`}
             type="text" inputMode="decimal" maxLength={32}
@@ -1102,7 +1102,7 @@ function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo, valor,
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {([
               ['energiaKcal', 'Energia (kcal)'],
-              ['proteinasG', 'Proteinas (g)'],
+              ['proteinasG', 'Proteínas (g)'],
               ['carboidratosG', 'Carboidratos (g)'],
               ['gordurasG', 'Gorduras (g)']
             ] as const).map(([campo, rotuloNutriente]) => (
@@ -1132,7 +1132,7 @@ function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo, valor,
             <div className="mt-2 grid gap-3 sm:grid-cols-2">
               {([
                 ['fibrasG', 'Fibras (g)'],
-                ['sodioMg', 'Sodio (mg)']
+                ['sodioMg', 'Sódio (mg)']
               ] as const).map(([campo, rotuloNutriente]) => (
                 <label key={campo} className="grid gap-1 text-xs font-semibold text-texto-suave">
                   {rotuloNutriente}
@@ -1275,23 +1275,23 @@ function EditorItem({ ferramentaPrevia, pacienteId, planoId, contextoEdicao, pod
           }}
         /> : null}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-semibold uppercase text-texto-suave">Substituicoes</p>
+          <p className="text-xs font-semibold uppercase text-texto-suave">Substituições</p>
           <Botao type="button" variante="fantasma" tamanho="sm" onClick={() => aoAlterar({ ...item, substituicoes: [...item.substituicoes, novaAlternativa()] })}>
             <Plus size={15} />
-            Adicionar substituicao
+            Adicionar substituição
           </Botao>
         </div>
         {item.substituicoes.length ? item.substituicoes.map((substituicao, indiceSubstituicao) => (
           <div key={substituicao.chaveCliente} className="grid gap-2">
             <div className="flex justify-end gap-1">
-              <Botao type="button" variante="fantasma" tamanho="sm" className="min-h-11 min-w-11" onClick={() => aoAlterar({ ...item, substituicoes: mover(item.substituicoes, indiceSubstituicao, indiceSubstituicao - 1) })} disabled={indiceSubstituicao === 0} aria-label="Mover substituicao para cima"><ArrowUp size={15} /></Botao>
-              <Botao type="button" variante="fantasma" tamanho="sm" className="min-h-11 min-w-11" onClick={() => aoAlterar({ ...item, substituicoes: mover(item.substituicoes, indiceSubstituicao, indiceSubstituicao + 1) })} disabled={indiceSubstituicao === item.substituicoes.length - 1} aria-label="Mover substituicao para baixo"><ArrowDown size={15} /></Botao>
+              <Botao type="button" variante="fantasma" tamanho="sm" className="min-h-11 min-w-11" onClick={() => aoAlterar({ ...item, substituicoes: mover(item.substituicoes, indiceSubstituicao, indiceSubstituicao - 1) })} disabled={indiceSubstituicao === 0} aria-label="Mover substituição para cima"><ArrowUp size={15} /></Botao>
+              <Botao type="button" variante="fantasma" tamanho="sm" className="min-h-11 min-w-11" onClick={() => aoAlterar({ ...item, substituicoes: mover(item.substituicoes, indiceSubstituicao, indiceSubstituicao + 1) })} disabled={indiceSubstituicao === item.substituicoes.length - 1} aria-label="Mover substituição para baixo"><ArrowDown size={15} /></Botao>
             </div>
             <EditorAlimento
               pacienteId={pacienteId}
               contextoEdicao={contextoEdicao}
               podeEditar={podeEditar}
-              rotulo={`Substituicao ${indiceSubstituicao + 1}`}
+              rotulo={`Substituição ${indiceSubstituicao + 1}`}
               mostrarResumo={mostrarResumo}
               valor={substituicao}
               resumo={resumo?.substituicoes[indiceSubstituicao]}
@@ -1338,10 +1338,10 @@ function EditorItem({ ferramentaPrevia, pacienteId, planoId, contextoEdicao, pod
               </label>
             </div>
           </div>
-        )) : <p className="text-sm text-texto-suave">Nenhuma substituicao cadastrada.</p>}
+        )) : <p className="text-sm text-texto-suave">Nenhuma substituição cadastrada.</p>}
         {item.substituicoes.length ? (
           <div className="grid gap-1">
-            <Rotulo htmlFor={`visiveis-${item.chaveCliente}`}>Trocas visiveis antes de expandir</Rotulo>
+            <Rotulo htmlFor={`visiveis-${item.chaveCliente}`}>Trocas visíveis antes de expandir</Rotulo>
             <Campo
               id={`visiveis-${item.chaveCliente}`}
               type="text" inputMode="decimal" maxLength={32}
@@ -2195,15 +2195,11 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
       setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.map((c) => c.chave === destino ? { chave: c.chave, rotulo: c.rotulo, nome: c.nome, alteracoes: [...c.alteracoes, { literal, operacao }] } : c) }));
       return { ok: true, rotulo: alvo.rotulo };
     }
-    if (cenariosCheios) return { ok: false, motivo: 'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a um cenário existente.' };
+    const novo = novoCenario(cenarios, [{ literal, operacao }]);
+    if (!novo) return { ok: false, motivo: 'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a um cenário existente.' };
     if (cenarios.some((c) => c.alteracoes.length === 1 && JSON.stringify(c.alteracoes[0].operacao) === JSON.stringify(operacao))) return { ok: false, motivo: 'Este cenário já foi adicionado.' };
-    const usados = new Set(cenarios.map((c) => c.rotulo));
-    let numero = 1;
-    while (usados.has(`Cenário ${numero}`)) numero += 1;
-    const rotulo = `Cenário ${numero}`;
-    const novo: CenarioDefinido = { chave: `cenario-${numero}-${Date.now().toString(36)}`, rotulo, alteracoes: [{ literal, operacao }] };
     setCenariosEstado({ dono: donoCenarios, planoId: plano?.id ?? '', lista: [...cenarios, novo] });
-    return { ok: true, rotulo };
+    return { ok: true, rotulo: novo.rotulo };
   }
   function removerCenario(chave: string) {
     setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.filter((c) => c.chave !== chave) }));
@@ -2869,7 +2865,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                   <div>
                     <CartaoTitulo>{plano.titulo}</CartaoTitulo>
                     <CartaoSubtitulo>
-                      {plano.draft ? `Rascunho da versao ${plano.draft.numero}` : 'Sem rascunho ativo'}
+                      {plano.draft ? `Rascunho da versão ${plano.draft.numero}` : 'Sem rascunho ativo'}
                     </CartaoSubtitulo>
                     {podeGerenciar ? <div className="mt-2 flex flex-wrap items-center gap-3">
                       <ControleAtivacao
@@ -2952,8 +2948,8 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                     </div>
                   ) : null}
                   <fieldset disabled={!edicaoEntreAbas.podeEditar} className="grid gap-4 rounded-md border border-linha bg-white p-4">
-                    <legend className="px-1 text-sm font-semibold text-tinta">Cálculo energetico</legend>
-                    <p className="text-sm text-texto-suave">{metaManual ? 'Condição especial: a fórmula populacional não se aplica. Informe a meta manualmente e registre a justificativa clínica.' : 'Estimativa baseada em equacao populacional. Revise os dados e a aplicabilidade antes de definir ou publicar uma meta.'}</p>
+                    <legend className="px-1 text-sm font-semibold text-tinta">Cálculo energético</legend>
+                    <p className="text-sm text-texto-suave">{metaManual ? 'Condição especial: a fórmula populacional não se aplica. Informe a meta manualmente e registre a justificativa clínica.' : 'Estimativa baseada em equação populacional. Revise os dados e a aplicabilidade antes de definir ou publicar uma meta.'}</p>
                     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                       <label className="grid gap-1 text-xs font-semibold uppercase text-texto-suave">
                         Avaliação antropométrica
@@ -2978,7 +2974,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                             <Campo type="text" inputMode="decimal" maxLength={32} min="1.4" max="2.4" step="0.01" value={formulario.fatorAtividade} onChange={(evento) => atualizar((atual) => ({ ...atual, fatorAtividade: evento.target.value }))} required />
                           </label>
                           <label className="grid gap-1 text-xs font-semibold uppercase text-texto-suave">
-                            Ajuste energetico (kcal)
+                            Ajuste energético (kcal)
                             <Campo type="text" inputMode="decimal" maxLength={32} min="-10000" max="10000" step="1" value={formulario.ajusteEnergeticoKcal} onChange={(evento) => atualizar((atual) => ({ ...atual, ajusteEnergeticoKcal: evento.target.value }))} />
                           </label>
                         </>
@@ -3004,7 +3000,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                       <div className="grid gap-3 rounded-md bg-superficie p-3 sm:grid-cols-3">
                         {([
                           ['carboidratosGPorKg', 'Carboidratos (g/kg)'],
-                          ['proteinasGPorKg', 'Proteinas (g/kg)'],
+                          ['proteinasGPorKg', 'Proteínas (g/kg)'],
                           ['gordurasGPorKg', 'Gorduras (g/kg)']
                         ] as const).map(([campo, rotulo]) => (
                           <label key={campo} className="grid gap-1 text-xs font-semibold uppercase text-texto-suave">
@@ -3018,7 +3014,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                       <div className="grid gap-3 rounded-md bg-superficie p-3 sm:grid-cols-3">
                         {([
                           ['carboidratosBasisPoints', 'Carboidratos (%)'],
-                          ['proteinasBasisPoints', 'Proteinas (%)'],
+                          ['proteinasBasisPoints', 'Proteínas (%)'],
                           ['gordurasBasisPoints', 'Gorduras (%)']
                         ] as const).map(([campo, rotulo]) => (
                           <label key={campo} className="grid gap-1 text-xs font-semibold uppercase text-texto-suave">
@@ -3037,9 +3033,9 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                     )}
                     <label className="flex min-h-11 items-start gap-3 rounded-md border border-linha p-3 text-sm text-tinta">
                       <input type="checkbox" className="mt-1 h-4 w-4 accent-primaria" checked={formulario.possuiCondicaoEspecial} onChange={(evento) => atualizar((atual) => ({ ...atual, possuiCondicaoEspecial: evento.target.checked }))} />
-                      <span>O paciente possui condicao especial que exige justificativa clínica.</span>
+                      <span>O paciente possui condição especial que exige justificativa clínica.</span>
                     </label>
-                    {metaManual ? <label className="grid gap-1 text-xs font-semibold uppercase text-texto-suave">Justificativa da condicao especial<AreaTexto value={formulario.justificativaCondicaoEspecial} onChange={(evento) => atualizar((atual) => ({ ...atual, justificativaCondicaoEspecial: evento.target.value }))} maxLength={2000} required /></label> : null}
+                    {metaManual ? <label className="grid gap-1 text-xs font-semibold uppercase text-texto-suave">Justificativa da condição especial<AreaTexto value={formulario.justificativaCondicaoEspecial} onChange={(evento) => atualizar((atual) => ({ ...atual, justificativaCondicaoEspecial: evento.target.value }))} maxLength={2000} required /></label> : null}
                   </fieldset>
 
                   <fieldset disabled={!edicaoEntreAbas.podeEditar} className="grid gap-3 rounded-md border border-linha bg-white p-4">
@@ -3286,7 +3282,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                       {plano.draft.calculo.alertasDivergenciaClinica?.length ? (
                         <div className="grid gap-3 rounded-md border border-alerta-borda bg-alerta-suave p-3">
                           <div>
-                            <p className="text-sm font-semibold text-alerta-forte">Divergencias que exigem revisão clínica</p>
+                            <p className="text-sm font-semibold text-alerta-forte">Divergências que exigem revisão clínica</p>
                             <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-alerta-forte">
                               {plano.draft.calculo.alertasDivergenciaClinica.map((alerta) => <li key={alerta}>{alerta}</li>)}
                             </ul>
@@ -3358,7 +3354,6 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                           <p className="text-xs text-texto-suave">{versao.status === 'publicada' ? `Publicada em ${formatarData(versao.publicadaEm)}` : `Descartada em ${formatarData(versao.descartadaEm)}`}</p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          {versao.hashConteudo ? <span className="max-w-48 truncate font-mono text-xs text-texto-suave" title={versao.hashConteudo}>{versao.hashConteudo}</span> : null}
                           <Botao
                             type="button"
                             variante={numeroVersaoConsultada === versao.numero ? 'primario' : 'fantasma'}
@@ -3424,7 +3419,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
       <ModalConfirmacao
         aberto={Boolean(trocaPlanoPendente)}
         titulo="Trocar de plano"
-        mensagem={`${cenarios.length === 1 ? 'O cenário deste rascunho será descartado.' : `Os ${cenarios.length} cenários deste rascunho serão descartados.`} O rascunho salvo não muda. Para manter um cenário, aplique-o ao rascunho antes de sair.`}
+        mensagem={`${cenarios.length === 1 ? 'O cenário deste rascunho será descartado.' : `Os ${cenarios.length} cenários deste rascunho serão descartados.`} O rascunho salvo não muda. Para manter um cenário, aplique-o antes de trocar.`}
         rotuloConfirmar="Descartar cenários e trocar"
         rotuloCancelar="Continuar comparando"
         aoCancelar={() => setTrocaPlanoPendente(null)}
@@ -3451,7 +3446,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
       {podeGerenciar ? <ModalConfirmacao
         aberto={confirmarArquivo}
         titulo="Arquivar plano alimentar"
-        mensagem="O plano deixara a lista ativa. As versões publicadas permanecem preservadas no histórico clínico."
+        mensagem="O plano deixará a lista ativa. As versões publicadas permanecem preservadas no histórico clínico."
         rotuloConfirmar="Arquivar plano"
         confirmando={operacao === 'arquivando'}
         aoCancelar={() => setConfirmarArquivo(false)}

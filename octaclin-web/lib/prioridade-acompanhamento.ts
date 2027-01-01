@@ -7,7 +7,7 @@ const DATA_CAMPO = /^(\d{4})-(\d{2})-(\d{2})$/;
  */
 export function converterDataOverrideParaIso(valor: string, agora = new Date()): string {
   const partes = DATA_CAMPO.exec(valor);
-  if (!partes) throw new Error('Data de expiracao invalida.');
+  if (!partes) throw new Error('Data de expiração inválida.');
 
   const ano = Number(partes[1]);
   const mes = Number(partes[2]);
@@ -18,7 +18,7 @@ export function converterDataOverrideParaIso(valor: string, agora = new Date()):
     dataValidacao.getUTCMonth() !== mes - 1 ||
     dataValidacao.getUTCDate() !== dia
   ) {
-    throw new Error('Data de expiracao invalida.');
+    throw new Error('Data de expiração inválida.');
   }
 
   const expiraEm = new Date(agora);

@@ -872,7 +872,7 @@ test('FOOD01 aplica medida explícita, recalcula com base escolhida e salva some
   await desativar.getByRole('button', { name: 'Desativar' }).click();
   await expect(linhaRevisada).toHaveCount(0);
   const quantidade = page.getByRole('textbox', { name: 'Quantidade' }).nth(1);
-  const gramas = page.getByRole('textbox', { name: 'Porcao (g)' }).nth(1);
+  const gramas = page.getByRole('textbox', { name: 'Porção (g)' }).nth(1);
   await expect(gramas).toHaveValue('25');
   await quantidade.fill('2,5');
   await expect(quantidade).toHaveValue('2,5');
@@ -894,11 +894,11 @@ test('FOOD01 aplica medida explícita, recalcula com base escolhida e salva some
   await expect(page.getByRole('textbox', { name: 'Objetivo clínico', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Expandir todas' }).click();
   await expect(page.getByRole('textbox', { name: 'Quantidade' }).nth(1)).toHaveValue('2,5');
-  await expect(page.getByRole('textbox', { name: 'Porcao (g)' }).nth(1)).toHaveValue('62.5');
+  await expect(page.getByRole('textbox', { name: 'Porção (g)' }).nth(1)).toHaveValue('62.5');
   await page.getByRole('textbox', { name: 'Quantidade' }).nth(1).fill('3');
-  await expect(page.getByRole('textbox', { name: 'Porcao (g)' }).nth(1)).toHaveValue('75');
+  await expect(page.getByRole('textbox', { name: 'Porção (g)' }).nth(1)).toHaveValue('75');
   await page.getByRole('textbox', { name: 'Quantidade' }).nth(1).fill('');
-  await expect(page.getByRole('textbox', { name: 'Porcao (g)' }).nth(1)).toHaveValue('');
+  await expect(page.getByRole('textbox', { name: 'Porção (g)' }).nth(1)).toHaveValue('');
   await page.getByRole('button', { name: 'Salvar rascunho' }).click();
   await expect.poll(() => fixture.escritas.length).toBe(2);
   expect(fixture.escritas[1].documento.refeicoes[0].itens[1].medidaCaseira.aplicacaoId).toBe(salvo.medidaCaseira.aplicacaoId);
@@ -910,10 +910,10 @@ test('FOOD01 aplica medida explícita, recalcula com base escolhida e salva some
   await expect(page.getByRole('textbox', { name: 'Objetivo clínico', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Expandir todas' }).click();
   await expect(page.getByText('A referência desta medida não está disponível.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Porcao (g)' }).nth(1)).toHaveValue('75');
+  await expect(page.getByRole('textbox', { name: 'Porção (g)' }).nth(1)).toHaveValue('75');
   await page.getByRole('textbox', { name: 'Quantidade' }).nth(1).fill('4');
-  await expect(page.getByRole('textbox', { name: 'Porcao (g)' }).nth(1)).toHaveValue('');
-  await page.getByRole('textbox', { name: 'Porcao (g)' }).nth(1).fill('80');
+  await expect(page.getByRole('textbox', { name: 'Porção (g)' }).nth(1)).toHaveValue('');
+  await page.getByRole('textbox', { name: 'Porção (g)' }).nth(1).fill('80');
   await page.getByRole('button', { name: 'Salvar rascunho' }).click();
   await expect.poll(() => fixture.escritas.length).toBe(4);
   expect(fixture.escritas[3].documento.refeicoes[0].itens[1].medidaCaseira).toBeNull();
@@ -1025,7 +1025,7 @@ async function abrirBibliotecaFood02(context, page, aoLerDetalhe) {
   await abrir(page);
   await page.getByRole('button', { name: 'Expandir todas' }).click();
   await page.getByRole('button', { name: 'Adicionar alimento', exact: true }).click();
-  const indice = await page.getByLabel('Porcao (g)', { exact: true }).count() - 1;
+  const indice = await page.getByLabel('Porção (g)', { exact: true }).count() - 1;
   const painel = page.getByRole('region', { name: 'Biblioteca de alimentos personalizados' }).nth(indice);
   await painel.getByRole('button', { name: 'Abrir biblioteca' }).click();
   await expect(painel.getByRole('button', { name: 'Aplicar revisão' })).toBeVisible();
@@ -1038,14 +1038,14 @@ test('FOOD02 detalhe tardio preserva porções e outros itens editados durante a
   await painel.getByRole('button', { name: 'Aplicar revisão' }).click();
   try {
     await pausa.iniciou;
-    await page.getByLabel('Porcao (g)', { exact: true }).nth(indice).fill('42');
-    await page.getByLabel('Porcao (g)', { exact: true }).nth(0).fill('21');
+    await page.getByLabel('Porção (g)', { exact: true }).nth(indice).fill('42');
+    await page.getByLabel('Porção (g)', { exact: true }).nth(0).fill('21');
     await page.getByRole('button', { name: 'Adicionar alimento', exact: true }).click();
   } finally { pausa.liberar(); }
   await expect(painel.getByRole('status').filter({ hasText: 'aplicado ao item' })).toBeVisible();
-  await expect(page.getByLabel('Porcao (g)', { exact: true }).nth(indice)).toHaveValue('42');
-  await expect(page.getByLabel('Porcao (g)', { exact: true }).nth(0)).toHaveValue('21');
-  await expect(page.getByLabel('Porcao (g)', { exact: true })).toHaveCount(indice + 2);
+  await expect(page.getByLabel('Porção (g)', { exact: true }).nth(indice)).toHaveValue('42');
+  await expect(page.getByLabel('Porção (g)', { exact: true }).nth(0)).toHaveValue('21');
+  await expect(page.getByLabel('Porção (g)', { exact: true })).toHaveCount(indice + 2);
 });
 
 test('FOOD02 detalhe anterior não substitui catálogo escolhido enquanto a leitura estava em voo', async ({ context, page }) => {
@@ -1068,7 +1068,7 @@ test('FOOD02 resposta pendente é invalidada ao perder e retomar posse na mesma 
   const pausa = pausaControlada();
   const { painel, indice } = await abrirBibliotecaFood02(context, page, pausa.aguardar);
   await painel.getByRole('button', { name: 'Aplicar revisão' }).click();
-  const porcao = page.getByLabel('Porcao (g)', { exact: true }).nth(indice);
+  const porcao = page.getByLabel('Porção (g)', { exact: true }).nth(indice);
   try {
     await pausa.iniciou;
     await page.evaluate(() => {

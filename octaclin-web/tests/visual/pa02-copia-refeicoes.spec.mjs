@@ -221,7 +221,7 @@ test.describe('PA06 - integridade editorial', () => {
     await expect(page.getByRole('combobox', { name: 'Avaliação antropométrica', exact: true })).toHaveValue('');
     await expect(page.getByLabel('Fator de atividade', { exact: true })).toHaveValue('-');
     await expect(page.getByLabel('Quantidade', { exact: true }).first()).toHaveValue('');
-    await expect(page.getByLabel('Porcao (g)', { exact: true }).first()).toHaveValue('');
+    await expect(page.getByLabel('Porção (g)', { exact: true }).first()).toHaveValue('');
     await expect(page.getByText('Existem alterações não salvas neste rascunho.')).toHaveCount(0);
     await page.clock.fastForward(120_000);
     expect(contexto.entradaSalva).toBeUndefined();
@@ -343,7 +343,7 @@ test.describe('PA03 - subtotal e refeições recolhidas no editor', () => {
     await refeicao.getByLabel('Quantidade', { exact: true }).first().fill('2');
     await expect(page.getByRole('region', { name: 'Prévia profissional' }).getByText('Energia', { exact: true })).toHaveCount(0);
     await expect(refeicao).toContainText('Pendente de materialização');
-    await refeicao.getByLabel('Porcao (g)', { exact: true }).first().fill('200');
+    await refeicao.getByLabel('Porção (g)', { exact: true }).first().fill('200');
     await refeicao.getByRole('button', { name: /^Recolher refeição/ }).press('Enter');
     await expect(refeicao).toContainText('Pendente de materialização');
     await expect(page.getByText('Existem alterações não salvas neste rascunho.')).toBeVisible();

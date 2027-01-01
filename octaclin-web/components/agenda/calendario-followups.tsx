@@ -42,7 +42,7 @@ export function CalendarioFollowups({ consultaId, inicioEm, timezone = 'America/
 
   async function carregar() {
     const resultado = consultaId ? await obterFollowupsConsulta(consultaId) : await obterPadraoFollowupsAgenda();
-    if (!politicaValida(resultado, Boolean(consultaId))) throw new Error('Calendario de follow-ups invalido.');
+    if (!politicaValida(resultado, Boolean(consultaId))) throw new Error('Calendário de follow-ups inválido.');
     setDados({ ativo: resultado.ativo, etapas: resultado.etapas, configurado: resultado.configurado, consultasHerdando: resultado.consultasHerdando });
     setDetalhe(consultaId ? resultado as CalendarioConsultaAgenda : null);
     setPrevia(null);
@@ -53,7 +53,7 @@ export function CalendarioFollowups({ consultaId, inicioEm, timezone = 'America/
     Promise.all([consultaId ? obterFollowupsConsulta(consultaId) : obterPadraoFollowupsAgenda(), obterSessao()])
       .then(([resultado, sessao]) => {
         if (!ativo) return;
-        if (!politicaValida(resultado, Boolean(consultaId))) throw new Error('Calendario de follow-ups invalido.');
+        if (!politicaValida(resultado, Boolean(consultaId))) throw new Error('Calendário de follow-ups inválido.');
         setDados({ ativo: resultado.ativo, etapas: resultado.etapas, configurado: resultado.configurado, consultasHerdando: resultado.consultasHerdando });
         setDetalhe(consultaId ? resultado as CalendarioConsultaAgenda : null);
         setPodeEditar(Boolean(sessao?.permissoes?.includes('automacoes.gerenciar')));

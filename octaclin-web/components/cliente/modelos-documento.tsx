@@ -15,7 +15,7 @@ import {
 
 const ROTULO_TIPO: Record<string, string> = {
   declaracao_comparecimento: 'Declaração de comparecimento',
-  relatorio_alta: 'Relatorio de alta',
+  relatorio_alta: 'Relatório de alta',
   recibo_consulta: 'Recibo',
   encaminhamento: 'Encaminhamento'
 };
@@ -77,8 +77,8 @@ export function ModelosDocumentoCliente() {
         <div>
           <CartaoTitulo>Modelos de documento</CartaoTitulo>
           <p className="mt-1 text-sm text-texto-suave">
-            O texto sai como esta escrito aqui, com as variaveis substituidas na emissao. Campo em branco volta ao
-            modelo padrao do OctaClin.
+            O texto sai como está escrito aqui, com as variáveis substituídas na emissão. Campo em branco volta ao
+            modelo padrão do OctaClin.
           </p>
         </div>
         <BarraCarregamento visivel={carregando} rotulo="Carregando modelos" />
@@ -100,7 +100,7 @@ export function ModelosDocumentoCliente() {
             <fieldset key={modelo.tipo} className="grid gap-3 rounded-md border border-linha p-4">
               <legend className="px-1 text-sm font-semibold text-tinta">
                 {ROTULO_TIPO[modelo.tipo] ?? modelo.tipo}
-                {modelo.personalizado ? ' (personalizado)' : ' (padrao)'}
+                {modelo.personalizado ? ' (personalizado)' : ' (padrão)'}
               </legend>
 
               <label className="grid gap-1">
@@ -140,13 +140,13 @@ export function ModelosDocumentoCliente() {
               </label>
 
               <p id={`variaveis-${modelo.tipo}`} className="text-xs text-texto-suave">
-                Variaveis aceitas: {modelo.variaveis.map((variavel) => `{{${variavel}}}`).join(', ')}. Variavel
+                Variáveis aceitas: {modelo.variaveis.map((variavel) => `{{${variavel}}}`).join(', ')}. Variavel
                 fora desta lista faz o salvamento falhar.
               </p>
 
               <div>
                 <Botao type="button" tamanho="sm" onClick={() => restaurarPadrao(modelo.tipo)}>
-                  Voltar ao padrao
+                  Voltar ao padrão
                 </Botao>
               </div>
             </fieldset>

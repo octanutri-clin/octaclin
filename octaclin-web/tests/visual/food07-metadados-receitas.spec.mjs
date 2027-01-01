@@ -148,7 +148,7 @@ test('FOOD07 portal comunica quantidades ajustadas sem repetir o texto original'
   const portalReceitas = page.getByRole('region', { name: 'Receitas compartilhadas' }).last();
   const largura = await portalReceitas.evaluate((element) => ({ conteudo: element.scrollWidth, viewport: element.clientWidth }));
   expect(largura.conteudo).toBeLessThanOrEqual(largura.viewport + 1);
-  const itensNav = await page.getByRole('navigation', { name: 'Navegacao mobile do portal' }).locator('a').evaluateAll((links) => links.map((link) => {
+  const itensNav = await page.getByRole('navigation', { name: 'Navegação mobile do portal' }).locator('a').evaluateAll((links) => links.map((link) => {
     const label = link.querySelector('span');
     if (!label) return { semLabel: true };
     const linkRect = link.getBoundingClientRect(); const labelRect = label.getBoundingClientRect();
@@ -159,7 +159,7 @@ test('FOOD07 portal comunica quantidades ajustadas sem repetir o texto original'
   await quantidade.scrollIntoViewIfNeeded();
   const posicao = await page.evaluate(() => {
     const alvo = [...document.querySelectorAll('body *')].find(el => el.textContent?.trim() === '1,5 medida (187,5 g)');
-    const nav = document.querySelector('nav[aria-label="Navegacao mobile do portal"]');
+    const nav = document.querySelector('nav[aria-label="Navegação mobile do portal"]');
     if (!alvo || !nav) return null;
     return { alvo: alvo.getBoundingClientRect().toJSON(), nav: nav.getBoundingClientRect().toJSON() };
   });

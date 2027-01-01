@@ -3,7 +3,7 @@ import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {Botao} from '@/components/ui/botao';
 import {Campo,Selecao} from '@/components/ui/campo';
 import {AjudaInterpretacaoMicronutrientes} from './ajuda-interpretacao-micronutrientes';
-import {LIMITE_NOME_CENARIO,compararCenariosRascunhoPlano,motivoRecusaNomeCenario,nomeCenario,normalizarNomeCenario,type AlternativaComparada,type BaseCenarios,type OperacaoCenario} from '@/lib/cenarios-rascunho';
+import {LIMITE_CENARIOS_RASCUNHO,LIMITE_NOME_CENARIO,LIMITE_OPERACOES_CENARIO,compararCenariosRascunhoPlano,motivoRecusaNomeCenario,nomeCenario,novoCenario,normalizarNomeCenario,type AlternativaComparada,type BaseCenarios,type OperacaoCenario} from '@/lib/cenarios-rascunho';
 import {CAMPOS_MACRO_FACTUAL,type LinhaPrevia,type ValorPrevia} from '@/lib/previa-micronutrientes-plano';
 import {formatarNutrientePlano} from '@/lib/micronutrientes-plano';
 import type {AjudaDietetica} from '@/lib/ajuda-dietetica';
@@ -14,7 +14,8 @@ import {AvisosReferencias,ComparacaoReferencias} from './comparacao-referencias-
 /**
  * FOOD06 M12-2/M12-3. Cenário montado no navegador: de uma a quatro alterações M04, em ordem, cada uma com o texto
  * literal para a tela, e o último resultado. A lista exibida é a mesma enviada ao calcular e ao aplicar.
- * Tudo fica no estado React do editor (nada em Web Storage, IndexedDB ou Cache Storage) e é descartado ao sair.
+ * Tudo fica em memória (nada em Web Storage, IndexedDB ou Cache Storage): o prontuário guarda a definição entre as abas do
+ * paciente, e sair do paciente, trocar de plano ou recarregar a página descarta.
  */
 export interface ResultadoCenario {base:string;alternativa:AlternativaComparada;/** L5: respostas com que as referências foram calculadas. */chaveReferencias?:string}
 /**
@@ -147,6 +148,14 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
   setErro(null);setAviso({chave:antes.chave,texto:`Alteração ${indice+1} de volta ao ${antes.rotulo}: ${antes.alteracoes[indice].literal}.`});
  }
 
+ function duplicar(cenario:CenarioDefinido){
+  const copia=novoCenario(cenarios,cenario.alteracoes);
+  if(!copia||ocupado?.startsWith('aplicar:'))return;
+  aoAtualizar(lista=>lista.length<LIMITE_CENARIOS_RASCUNHO?[...lista,copia]:lista);setErro(null);
+  const cheio=copia.alteracoes.length>=LIMITE_OPERACOES_CENARIO;
+  setAviso({chave:copia.chave,texto:`${copia.rotulo} criado com ${copia.alteracoes.length===1?'a mesma alteração':'as mesmas alterações'} do ${cenario.rotulo}. ${cheio?'Remova uma alteração antes de juntar outra.':`Para mudar a cópia, simule uma alteração no alimento ou na receita e use “Adicionar ao ${copia.rotulo}”.`}`});
+ }
+
  function fecharNome(chave:string){setNomeando(null);botoesNomeRef.current.get(chave)?.focus();}
  function salvarNome(cenario:CenarioDefinido){
   if(nomeando?.chave!==cenario.chave)return;
@@ -161,7 +170,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
  const tabela=(filtro:(l:LinhaPrevia)=>boolean,titulo:string)=>linhasOriginal?<div className="min-w-0 overflow-x-auto" tabIndex={0} role="region" aria-label={titulo}>
   <table className="w-full text-sm"><caption className="sr-only">{titulo}: rascunho salvo e cenários, com a diferença em relação ao rascunho salvo</caption>
    <thead><tr><th scope="col" className="p-2 text-left">Nutriente</th><th scope="col" className="p-2 text-left">Rascunho salvo</th>
-    {cenarios.map(c=><th key={c.chave} scope="col" className={`${classeColuna(c)} text-left`}><span className="break-words">{nomeCenario(c)}</span>{c.resultado&&!fresco(c)?' (desatualizado)':''}{c.alteracoes.map((a,i)=><span key={i} className="block text-xs font-normal text-texto-suave">{c.alteracoes.length>1?`${i+1}. `:''}{a.literal}</span>)}</th>)}</tr></thead>
+    {cenarios.map(c=><th key={c.chave} scope="col" className={`${classeColuna(c)} text-left`}><span className="break-words">{nomeCenario(c)}</span>{c.resultado&&!fresco(c)?' (desatualizado)':''}{c.alteracoes.map((a,i)=><span key={i} className="hidden text-xs font-normal text-texto-suave sm:block">{c.alteracoes.length>1?`${i+1}. `:''}{a.literal}</span>)}</th>)}</tr></thead>
    <tbody>{linhasOriginal.filter(filtro).map(l=><tr key={l.codigo}><th scope="row" className="p-2 text-left">{l.rotulo} ({l.unidade})</th><td className="p-2 align-top">{valor(l.antes,l.codigo)}{refsOriginal&&!MACROS.has(l.codigo)?celulaReferencia(refsOriginal.nutrientes[l.codigo]?.referencia,refsOriginal.nutrientes[l.codigo]?.ul):null}</td>
     {cenarios.map(c=>{const linha=c.resultado?.alternativa.linhas.find(x=>x.codigo===l.codigo);
      return <td key={c.chave} className={classeColuna(c)}>{linha?<>{valor(linha.depois,l.codigo)}<span className="block text-xs">{diferenca(linha)}</span>{(()=>{const ra=refsDe(c)?.referencias?.nutrientes[l.codigo];return ra&&!MACROS.has(l.codigo)?celulaReferencia(ra.referencia,ra.ul,refsOriginal?.nutrientes[l.codigo]?.ul):null;})()}</>:'Não calculado'}</td>;})}</tr>)}</tbody>
@@ -170,7 +179,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
  return <section aria-label="Comparar cenários" className="grid min-w-0 gap-3 rounded-md border border-linha bg-white p-4">
   <h3 className="font-semibold">Comparar cenários</h3>
   <p className="text-sm">Simulação não gravada. Compare até três cenários com o rascunho salvo; cada um pode juntar até quatro alterações. Aplicar um cenário grava todas as alterações dele de uma vez, ou nenhuma, e desatualiza os demais; a publicação continua separada.</p>
-  <p className="text-xs text-texto-suave">Os cenários são descartados ao sair do editor ou trocar de paciente. A diferença mostra a variação em relação ao rascunho salvo; o percentual das referências DRI só aparece quando a comparação abaixo é aplicada.</p>
+  <p className="text-xs text-texto-suave">Os cenários continuam aqui ao trocar de aba deste paciente. Sair do paciente, trocar de plano ou recarregar a página os descarta. A diferença mostra a variação em relação ao rascunho salvo; o percentual das referências DRI só aparece quando a comparação abaixo é aplicada.</p>
   {bloqueio?<p role="status" className="text-sm">{bloqueio} Os cenários calculados ficam desatualizados até recalcular.</p>:null}
   {!bloqueio&&desatualizados.length?<p role="status" className="text-sm">{desatualizados.length===1?'Um cenário está desatualizado':`${desatualizados.length} cenários estão desatualizados`}: o rascunho mudou depois do cálculo. Recalcule antes de aplicar.</p>:null}
   <div className="flex flex-wrap gap-2">
@@ -186,6 +195,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
    aoAplicar={()=>{const novo={...referencias,ativa:true};aoMudarReferencias(novo);const alvo=cenarios.filter(c=>!c.conflito);if(alvo.length&&!bloqueio)void calcular(alvo,novo);}}
    aoDesativar={()=>aoMudarReferencias({...referencias,ativa:false})}/>
   {motivoSemRefs?<p className="text-sm text-texto-suave" data-referencias-cenarios="indisponivel">Percentuais de RDA/AI e posição no UL não exibidos: {motivoSemRefs}</p>:null}
+  {cenarios.length>=LIMITE_CENARIOS_RASCUNHO?<p className="text-xs text-texto-suave">Limite de três cenários atingido. Para duplicar, remova um deles.</p>:null}
   <ul className="grid gap-2" aria-label="Cenários montados">
    {cenarios.map(c=>{const r=c.resultado,ok=fresco(c),estado=c.conflito?'Não pôde ser calculado com o rascunho atual.':!r?'Ainda não calculado.':ok?'Calculado com o rascunho salvo atual.':'Desatualizado: recalcule antes de aplicar.';
     return <li key={c.chave} className="grid gap-1 rounded-md border border-linha p-3 text-sm">
@@ -214,6 +224,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
       <Botao type="button" tamanho="sm" aria-describedby={`${id}-${c.chave}-estado`} onClick={()=>void aplicar(c)} disabled={!ok||Boolean(ocupado)}>Aplicar {c.rotulo} ao rascunho{c.alteracoes.length>1?` (${c.alteracoes.length} alterações)`:''}</Botao>
       {(r&&!ok)||c.conflito?<Botao type="button" tamanho="sm" variante="secundario" aria-label={`Recalcular este cenário: ${c.rotulo}`} onClick={()=>void calcular([c])} disabled={Boolean(ocupado)||Boolean(bloqueio)}>Recalcular este cenário</Botao>:null}
       <Botao type="button" tamanho="sm" variante="secundario" ref={e=>{if(e)botoesNomeRef.current.set(c.chave,e);else botoesNomeRef.current.delete(c.chave);}} aria-label={c.nome?`Renomear ${c.rotulo}`:`Dar nome ao ${c.rotulo}`} aria-expanded={nomeando?.chave===c.chave} onClick={()=>nomeando?.chave===c.chave?fecharNome(c.chave):setNomeando({chave:c.chave,texto:c.nome??''})}>{c.nome?'Renomear':'Dar nome'}</Botao>
+      <Botao type="button" tamanho="sm" variante="secundario" aria-label={`Duplicar ${c.rotulo}`} onClick={()=>duplicar(c)} disabled={cenarios.length>=LIMITE_CENARIOS_RASCUNHO||ocupado?.startsWith('aplicar:')}>Duplicar</Botao>
       <Botao type="button" tamanho="sm" variante="secundario" aria-label={`Remover ${c.rotulo}`} onClick={()=>remover(c)} disabled={ocupado?.startsWith('aplicar:')}>Remover cenário</Botao>
      </div>
     </li>;})}
@@ -221,6 +232,8 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
   {linhasOriginal?<>
    {cenarios.length>1?<div className="grid gap-1 text-sm sm:hidden"><label htmlFor={`${id}-exibida`}>Cenário exibido</label>
     <Selecao id={`${id}-exibida`} value={exibida} onChange={e=>setSelecionada(e.target.value)}>{cenarios.map(c=><option key={c.chave} value={c.chave}>{nomeCenario(c)}</option>)}</Selecao></div>:null}
+   {/* Na tela estreita as alterações saem do cabeçalho da coluna, que ficava com cinco linhas (NUX-B-02). */}
+   <p className="text-xs text-texto-suave sm:hidden" data-alteracoes-exibidas="true">{cenarios.filter(c=>c.chave===exibida).map(c=>`${nomeCenario(c)}: ${c.alteracoes.map(a=>a.literal).join('; ')}`)}</p>
    <AjudaInterpretacaoMicronutrientes ajuda={ajuda}/>
    {refsOriginal?<AvisosReferencias referencias={refsOriginal}/>:null}
    {tabela(l=>MACROS.has(l.codigo),'Energia e macronutrientes dos cenários')}

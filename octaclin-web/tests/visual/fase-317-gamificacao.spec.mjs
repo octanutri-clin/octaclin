@@ -128,7 +128,7 @@ test('Fase 317: gestor registra exceção com projeção sem evidência clínica
   expect(pedido.denunciaId).toBe(denunciaId);
   expect(pedido.versaoEsperada).toBe(1);
   expect(pedido).not.toHaveProperty('tenantId');
-  await expect(page.getByText(/Hold registrado até/)).toBeVisible();
+  await expect(page.getByText(/Exceção registrada até \d{2}\/\d{2}\/\d{4}/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(naoMockadas).toEqual([]);
   const accessibility = await new AxeBuilder({ page }).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();

@@ -49,11 +49,11 @@ export type FormaPagamentoConsulta =
 export const ROTULOS_FORMA_PAGAMENTO: Record<FormaPagamentoConsulta, string> = {
   dinheiro: 'Dinheiro',
   pix: 'Pix',
-  cartao_credito: 'Cartao de credito',
-  cartao_debito: 'Cartao de debito',
+  cartao_credito: 'Cartão de crédito',
+  cartao_debito: 'Cartão de débito',
   transferencia: 'Transferencia',
   convenio: 'Convenio',
-  pacote: 'Pacote de sessoes'
+  pacote: 'Pacote de sessões'
 };
 
 export const ROTULOS_STATUS_PAGAMENTO: Record<StatusPagamentoConsulta, string> = {

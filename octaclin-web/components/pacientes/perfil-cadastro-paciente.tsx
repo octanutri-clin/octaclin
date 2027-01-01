@@ -320,9 +320,9 @@ function EditorCadastroPaciente({ pacienteId, nomeCompleto: nomeInicial, dataNas
       setLinkConvite(convite.linkAtivacao);
       try {
         await navigator.clipboard.writeText(convite.linkAtivacao);
-        setSucesso('Convite criado e link copiado. A emissao anterior, se existia, foi revogada.');
+        setSucesso('Convite criado e link copiado. A emissão anterior, se existia, foi revogada.');
       } catch {
-        setSucesso('Convite criado. Copie o link temporario exibido abaixo.');
+        setSucesso('Convite criado. Copie o link temporário exibido abaixo.');
       }
       setQualidade(await obterQualidadeEAcessoPaciente(pacienteId));
     } catch (erroAtual) {
@@ -601,7 +601,7 @@ function EditorCadastroPaciente({ pacienteId, nomeCompleto: nomeInicial, dataNas
               <SalvarSecao carregando={salvando !== null} aoSalvar={() => void salvar('operacao')} />
             </Secao>
 
-            <Secao titulo="Acesso ao portal" descricao="Acompanhe o ciclo de acesso sem reexibir tokens antigos. Uma nova emissao invalida o convite pendente anterior.">
+            <Secao titulo="Acesso ao portal" descricao="Acompanhe o ciclo de acesso sem reexibir tokens antigos. Uma nova emissão invalida o convite pendente anterior.">
               <div className="grid gap-2 rounded-md border border-linha bg-superficie-hover p-3 md:grid-cols-2">
                 <div>
                   <p className="text-xs font-semibold text-texto-suave">Situação</p>
@@ -619,7 +619,7 @@ function EditorCadastroPaciente({ pacienteId, nomeCompleto: nomeInicial, dataNas
                 <p className="mt-1 text-xs text-tinta">
                   E-mail: {qualidade.acessoPortal.preferencias.email === undefined ? 'não informado' : qualidade.acessoPortal.preferencias.email ? 'permitido' : 'desativado'}
                   {' - '}WhatsApp: {qualidade.acessoPortal.preferencias.whatsapp === undefined ? 'não informado' : qualidade.acessoPortal.preferencias.whatsapp ? 'permitido' : 'desativado'}
-                  {qualidade.acessoPortal.preferencias.canalPreferido ? ` - Preferencia: ${qualidade.acessoPortal.preferencias.canalPreferido}` : ''}
+                  {qualidade.acessoPortal.preferencias.canalPreferido ? ` - Preferência: ${qualidade.acessoPortal.preferencias.canalPreferido}` : ''}
                 </p>
                 {qualidade.acessoPortal.preferencias.horarioPermitido?.inicio && qualidade.acessoPortal.preferencias.horarioPermitido?.fim ? <p className="mt-1 text-xs text-texto-suave">Janela: {qualidade.acessoPortal.preferencias.horarioPermitido.inicio}-{qualidade.acessoPortal.preferencias.horarioPermitido.fim} - {qualidade.acessoPortal.preferencias.horarioPermitido.timezone || 'fuso não informado'}</p> : null}
               </div> : null}
@@ -663,7 +663,7 @@ function EditorCadastroPaciente({ pacienteId, nomeCompleto: nomeInicial, dataNas
               </div> : null}
             </Secao>
 
-            {podeVerFiscal ? <Secao titulo="Dados fiscais opcionais" descricao="Visivel apenas para quem tem permissão financeira.">
+            {podeVerFiscal ? <Secao titulo="Dados fiscais opcionais" descricao="Visível apenas para quem tem permissão financeira.">
               <div className="grid gap-3 md:grid-cols-2">
                 <Campo campo="fiscal.nomePagador" rotulo="Nome do pagador"><input className="campo" value={fiscal.nomePagador ?? ''} onChange={(evento) => setFiscal((atual) => ({ ...atual, nomePagador: evento.target.value }))} /></Campo>
                 <Campo campo="fiscal.cpf" rotulo="CPF do paciente"><input className="campo" inputMode="numeric" value={fiscal.cpf ?? ''} onChange={(evento) => setFiscal((atual) => ({ ...atual, cpf: evento.target.value.replace(/\D/g, '') }))} /></Campo>
@@ -679,7 +679,7 @@ function EditorCadastroPaciente({ pacienteId, nomeCompleto: nomeInicial, dataNas
       <ModalConfirmacao
         aberto={confirmarRevogacao}
         titulo="Revogar convite pendente"
-        mensagem="O link atual deixara de funcionar imediatamente. O acesso ativo de um paciente que já concluiu o primeiro acesso não será alterado."
+        mensagem="O link atual deixará de funcionar imediatamente. O acesso ativo de um paciente que já concluiu o primeiro acesso não será alterado."
         rotuloConfirmar="Revogar convite"
         confirmando={salvando === 'revogar-portal'}
         aoConfirmar={() => void revogarConvitePortal()}

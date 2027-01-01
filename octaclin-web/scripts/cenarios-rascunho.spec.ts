@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CAMPOS_MICRONUTRIENTES_PLANO } from '../lib/micronutrientes-plano';
 import { textoPercentualCenario, textoUlCenario } from '../lib/textos-referencias-dieteticas';
-import { cenariosParaGuardar, LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, lerCenariosRascunho, compararCenariosRascunhoPlano, aplicarCenarioRascunhoPlano, motivoRecusaOperacaoCenario, type BaseCenarios, type OperacaoCenario } from '../lib/cenarios-rascunho';
+import { novoCenario, cenariosParaGuardar, LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, lerCenariosRascunho, compararCenariosRascunhoPlano, aplicarCenarioRascunhoPlano, motivoRecusaOperacaoCenario, type BaseCenarios, type OperacaoCenario } from '../lib/cenarios-rascunho';
 
 const base:BaseCenarios={rascunhoIdEsperado:'draft-1',rascunhoRevisaoEsperada:2,ativacaoRevisaoEsperada:1};
 const porcao=(g:number,itemChave='i'):Extract<OperacaoCenario,{itemChave:string}>=>({tipo:'definir_porcao_manual',refeicaoChave:'r',itemChave,quantidade:g/100,unidade:'porção',porcaoGramas:g});
@@ -228,6 +228,15 @@ test('L5b texto do UL na coluna do cenário: mostra o rascunho salvo só quando 
  assert.equal(textoUlCenario('igual',undefined),'UL: igual');
  assert.equal(textoPercentualCenario({tipo:'RDA',percentual:62.5}),'63% da RDA');
  assert.equal(textoPercentualCenario({tipo:'AI',percentual:0.4}),'menos de 1% da AI');
+});
+
+test('CEN-D cenário novo usa o menor número livre, copia a lista de alterações e para no limite', ()=>{
+ const alteracoes=[{literal:'x',operacao:porcao(150)}];
+ const novo=novoCenario([{rotulo:'Cenário 1'},{rotulo:'Cenário 3'}],alteracoes)!;
+ assert.equal(novo.rotulo,'Cenário 2');
+ assert.deepEqual(Object.keys(novo).sort(),['alteracoes','chave','rotulo']);
+ assert.deepEqual(novo.alteracoes,alteracoes);assert.notEqual(novo.alteracoes,alteracoes);
+ assert.equal(novoCenario([{rotulo:'Cenário 1'},{rotulo:'Cenário 2'},{rotulo:'Cenário 3'}],alteracoes),null);
 });
 
 test('L5b R4 P2: o que o prontuário guarda dos cenários não leva resultado, referências nem respostas', ()=>{

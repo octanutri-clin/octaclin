@@ -39,7 +39,7 @@ export function AreaDistribuicao({ workspace }: { workspace: WorkspaceQuestionar
         <div className="grid gap-3 rounded-md border border-linha bg-superficie p-3">
           <div>
             <p className="text-sm font-semibold text-tinta">Retorno de avaliação recorrente</p>
-            <p className="text-xs text-texto-suave">Agenda um envio automático para um paciente especifico.</p>
+            <p className="text-xs text-texto-suave">Agenda um envio automático para um paciente específico.</p>
           </div>
           <Selecao value={pacienteAgendamentoId} onChange={(event) => setPacienteAgendamentoId(event.target.value)} aria-label="Paciente do retorno de avaliação recorrente">
             <option value="">Selecione o paciente</option>

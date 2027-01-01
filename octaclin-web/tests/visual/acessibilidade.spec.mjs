@@ -627,7 +627,7 @@ const portalPacienteFixture = {
     {
       id: 'envio-material-1',
       materialId: 'material-1',
-      titulo: 'Guia de hidratacao',
+      titulo: 'Guia de hidratação',
       tipo: 'link',
       categoria: 'Habitos',
       resumo: 'Orientacoes para hidratar melhor.',
@@ -806,14 +806,14 @@ function prepararSolicitacaoRecuperacaoSenha(page, { falhar = false } = {}) {
       await route.fulfill({
         status: 500,
         contentType: 'application/json',
-        body: JSON.stringify({ mensagem: 'Falha ao solicitar redefinicao.' })
+        body: JSON.stringify({ mensagem: 'Falha ao solicitar redefinição.' })
       });
       return;
     }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ mensagem: 'Se o email estiver cadastrado, enviaremos as instrucoes.' })
+      body: JSON.stringify({ mensagem: 'Se o email estiver cadastrado, enviaremos as instruções.' })
     });
   });
 }
@@ -1044,7 +1044,7 @@ test.describe('gate de acessibilidade - acesso publico', () => {
     await prepararValidacaoTokenRecuperacao(page, {
       status: 404,
       contentType: 'application/json',
-      body: JSON.stringify({ mensagem: 'Token de redefinicao invalido.' })
+      body: JSON.stringify({ mensagem: 'Token de redefinição inválido.' })
     });
     await page.goto('/recuperar-senha?token=token-invalido');
     await expect(page.getByRole('heading', { name: 'Link não encontrado' })).toBeVisible();
@@ -1223,7 +1223,7 @@ test.describe('gate de acessibilidade - portal do paciente (complemento PR 18)',
 
     await expect(page.getByRole('cell', { name: '82,4' })).toBeVisible();
     await expect(page.getByRole('cell', { name: '78,6' })).toBeVisible();
-    await expect(page).toHaveTitle('Portal do paciente | OctaClin');
+    await expect(page).toHaveTitle('Registro de hábitos | OctaClin');
 
     await rodarChecagensDeAcessibilidadeSemNavegacaoPorTeclado(page);
   });
@@ -2591,7 +2591,7 @@ test.describe('gate de acessibilidade - automacoes (PR 24)', () => {
     await page.goto('/automacoes');
 
     await expect(page.getByRole('heading', { name: 'Automações', level: 1 })).toBeVisible();
-    await expect(page.getByText('8 regras, 6 simulacoes e execucoes no histórico')).toBeVisible();
+    await expect(page.getByText('8 regras, 6 simulações e execuções no histórico')).toBeVisible();
 
     await expect(page.getByText('Retomar contato após check-in atrasado').first()).toBeVisible();
     await expect(page.getByText('Alertar risco alto').first()).toBeVisible();
@@ -2681,7 +2681,7 @@ test.describe('gate de acessibilidade - automacoes (PR 24)', () => {
     await expect(page.getByLabel('Operador')).toHaveCount(0);
     await expect(page.getByLabel('Valor')).toHaveCount(0);
     await expect(page.getByLabel('Dias sem check-in')).toHaveValue('7');
-    await expect(page.getByLabel('Intervalo minimo entre lembretes (dias)')).toHaveValue('7');
+    await expect(page.getByLabel('Intervalo mínimo entre lembretes (dias)')).toHaveValue('7');
     await expect(page.getByLabel('Limite de pacientes por rodada')).toHaveValue('100');
     await expect(page.getByLabel('Ação', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Dias sem consulta')).toHaveCount(0);
@@ -2691,7 +2691,7 @@ test.describe('gate de acessibilidade - automacoes (PR 24)', () => {
     await expect(page.getByLabel('Dias sem check-in')).toHaveCount(0);
     await expect(page.getByLabel('Ação', { exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Dias sem consulta')).toHaveValue('60');
-    await expect(page.getByLabel('Intervalo minimo entre recalls (dias)')).toHaveValue('30');
+    await expect(page.getByLabel('Intervalo mínimo entre recalls (dias)')).toHaveValue('30');
     await expect(page.getByLabel('Limite de pacientes por rodada')).toHaveValue('25');
 
     await page.getByLabel('Gatilho').selectOption({ label: 'Paciente em risco alto' });
@@ -3097,7 +3097,7 @@ test.describe('gate de acessibilidade - ia assistida (PR 25)', () => {
     await expect(page.getByText('Revisão pendente')).toHaveCount(2);
     await expect(page.getByText('Aguardando revisão')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Abrir prontuário' })).toHaveCount(0);
-    await expect(page.getByLabel('Arquivo midia')).toContainText('refeição-sintetica.jpg');
+    await expect(page.getByLabel('Arquivo mídia')).toContainText('refeição-sintetica.jpg');
 
     await rodarChecagensDeAcessibilidade(page);
   });
@@ -3250,7 +3250,7 @@ const permissoesOperacoes = ['console.acessar', 'operacoes.auditoria.ler'];
 
 const abasOperacoesFixture = [
   { id: 'onboarding', rotulo: 'Onboarding' },
-  { id: 'saude', rotulo: 'Saude' },
+  { id: 'saude', rotulo: 'Saúde' },
   { id: 'rollout', rotulo: 'Rollout' },
   { id: 'incidentes', rotulo: 'Incidentes' },
   { id: 'comunicacoes', rotulo: 'Comunicações' },
@@ -3885,13 +3885,13 @@ test.describe('gate de acessibilidade - operacoes (PR 26)', () => {
     const chamadas = await prepararOperacoes(page);
     await abrirPainelOperacoes(page, chamadas);
 
-    const abaSaude = page.getByRole('tab', { name: 'Saude', exact: true });
+    const abaSaude = page.getByRole('tab', { name: 'Saúde', exact: true });
     await expect(abaSaude).toHaveAttribute('aria-selected', 'true');
     // O App Router pode manter a resposta inicial de streaming em uma arvore
     // `hidden` por alguns instantes enquanto hidrata a superficie interativa.
     // Selecione o tabpanel exposto na arvore de acessibilidade para que o gate
     // valide a experiencia do usuario sem confundir o fallback oculto do Next.
-    const painel = page.getByRole('tabpanel', { name: 'Saude' });
+    const painel = page.getByRole('tabpanel', { name: 'Saúde' });
     await expect(painel).toBeVisible();
     await expect(painel).toHaveAttribute('aria-labelledby', 'operacoes-saude-aba');
     await expect(painel.getByText('Pendentes')).toBeVisible();
@@ -3913,12 +3913,12 @@ test.describe('gate de acessibilidade - operacoes (PR 26)', () => {
     await expect(tablist.getByRole('tab')).toHaveCount(abasOperacoesFixture.length);
 
     // A area inicial e Saude (estado padrao do controlador).
-    const abaInicial = page.getByRole('tab', { name: 'Saude', exact: true });
+    const abaInicial = page.getByRole('tab', { name: 'Saúde', exact: true });
     await expect(abaInicial).toHaveAttribute('aria-selected', 'true');
     await abaInicial.focus();
 
     // ArrowRight percorre as oito abas em ordem e volta a primeira selecionada.
-    const ordemDireita = ['Rollout', 'Incidentes', 'Comunicações', 'LGPD', 'Auditoria', 'Filas', 'Onboarding', 'Saude'];
+    const ordemDireita = ['Rollout', 'Incidentes', 'Comunicações', 'LGPD', 'Auditoria', 'Filas', 'Onboarding', 'Saúde'];
     for (const rotulo of ordemDireita) {
       await page.keyboard.press('ArrowRight');
       const aba = page.getByRole('tab', { name: rotulo, exact: true });
@@ -3973,7 +3973,7 @@ test.describe('gate de acessibilidade - operacoes (PR 26)', () => {
     const painel = await abrirAreaOperacoes(page, 'Onboarding');
     await expect(painel.getByRole('heading', { name: 'Nova clínica' })).toBeVisible();
     await expect(painel.getByLabel('Nome da clínica')).toBeVisible();
-    await expect(painel.getByLabel('E-mail do proprietario')).toBeVisible();
+    await expect(painel.getByLabel('E-mail do proprietário')).toBeVisible();
     await expect(painel.getByRole('button', { name: 'Provisionar e convidar' })).toBeVisible();
     await expect(painel.getByText('Clínica Sintética Um', { exact: true })).toBeVisible();
     await expect(painel.getByText('Clínica Sintética Dois', { exact: true })).toBeVisible();
@@ -4069,7 +4069,7 @@ test.describe('gate de acessibilidade - operacoes (PR 26)', () => {
     await expect(painel.getByRole('heading', { name: 'Release sintetico0001' })).toBeVisible();
     await expect(painel.getByRole('heading', { name: 'Filas e integrações' })).toBeVisible();
     await expect(painel.getByRole('heading', { name: 'Rastreamentos sanitizados' })).toBeVisible();
-    await expect(painel.getByRole('heading', { name: 'Liberacao controlada' })).toBeVisible();
+    await expect(painel.getByRole('heading', { name: 'Liberação controlada' })).toBeVisible();
     await expect(painel.getByText('degradado')).toBeVisible();
     await expect(painel.getByLabel('Clínica', { exact: true })).toBeVisible();
     await expect(painel.getByRole('checkbox', { name: 'IA clínica' })).toBeVisible();
@@ -4122,7 +4122,7 @@ test.describe('gate de acessibilidade - operacoes (PR 26)', () => {
 
     const painel = await abrirAreaOperacoes(page, 'LGPD');
     await expect(painel.getByRole('heading', { name: 'Solicitações LGPD' })).toBeVisible();
-    await expect(painel.getByRole('heading', { name: 'Retenção e exclusao programada' })).toBeVisible();
+    await expect(painel.getByRole('heading', { name: 'Retenção e exclusão programada' })).toBeVisible();
     await expect(painel.getByText(protocoloLgpdFixture)).toBeVisible();
     await expect(painel.getByText('LGPD-SINTETICO-2')).toBeVisible();
     await expect(painel.getByLabel('Situação LGPD')).toBeVisible();
@@ -4202,7 +4202,7 @@ test.describe('gate de acessibilidade - operacoes (PR 26)', () => {
 
     const painelFilas = await abrirAreaOperacoes(page, 'Filas');
     await expect(painelFilas.getByText('Nenhuma falha carregada.')).toBeVisible();
-    await expect(painelFilas.getByText('Nenhuma sincronizacao carregada.')).toBeVisible();
+    await expect(painelFilas.getByText('Nenhuma sincronização carregada.')).toBeVisible();
 
     const painelOnboarding = await abrirAreaOperacoes(page, 'Onboarding');
     await expect(painelOnboarding.getByText('Nenhuma clínica encontrada.')).toBeVisible();
@@ -4275,13 +4275,13 @@ test.describe('gate de acessibilidade - operacoes (PR 26)', () => {
     const modal = page.locator('[role$="dialog"]');
     await expect(modal).toBeVisible();
     await expect(modal).toContainText('Clínica Sintética Dois');
-    await expect(modal.getByLabel('Protocolo da exportacao entregue')).toBeVisible();
+    await expect(modal.getByLabel('Protocolo da exportação entregue')).toBeVisible();
     await expect(modal.getByLabel('Motivo operacional')).toBeVisible();
 
     const confirmar = modal.getByRole('button', { name: 'Confirmar' });
     await expect(confirmar, 'Confirmar deveria comecar desabilitado sem protocolo e sem confirmacao').toBeDisabled();
 
-    await modal.getByLabel('Protocolo da exportacao entregue').fill('EXP-SINTETICO-001');
+    await modal.getByLabel('Protocolo da exportação entregue').fill('EXP-SINTETICO-001');
     await modal.getByRole('checkbox').check();
     await expect(confirmar).toBeEnabled();
 
@@ -4722,7 +4722,7 @@ test.describe('gate de acessibilidade - gamificacao (PR 27)', () => {
 
     await expect(page.getByText('0 metas e 0 conquistas individuais')).toBeVisible();
     await expect(page.getByText('Nenhum ranking carregado.')).toBeVisible();
-    await expect(page.getByText('Nenhum circulo criado.')).toBeVisible();
+    await expect(page.getByText('Nenhum círculo criado.')).toBeVisible();
     await expect(page.getByText('Nenhum desafio criado.')).toBeVisible();
     await expect(page.getByText('Nenhum badge criado.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Atualizar ranking' })).toHaveCount(0);
@@ -4848,7 +4848,7 @@ test.describe('gate de acessibilidade - gamificacao (PR 27)', () => {
 
     // Botoes de submissao de cada formulario, com nome acessivel proprio.
     await expect(page.getByRole('button', { name: 'Salvar ativação' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Criar circulo' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Criar círculo' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Publicar' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Criar desafio' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Conceder' })).toBeVisible();

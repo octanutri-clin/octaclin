@@ -178,7 +178,123 @@ export const termosInterface = new Map([
   ['visao', 'visão'],
   ['visualizacao', 'visualização'],
   ['vinculo', 'vínculo'],
-  ['voce', 'você']
+  ['voce', 'você'],
+  ['alguem', 'alguém'],
+  ['almoco', 'almoço'],
+  ['aparecera', 'aparecerá'],
+  ['aplicaveis', 'aplicáveis'],
+  ['ativacoes', 'ativações'],
+  ['audio', 'áudio'],
+  ['automacao', 'automação'],
+  ['automatica', 'automática'],
+  ['biologica', 'biológica'],
+  ['calendario', 'calendário'],
+  ['cartao', 'cartão'],
+  ['circulo', 'círculo'],
+  ['circulos', 'círculos'],
+  ['clinicos', 'clínicos'],
+  ['comparacao', 'comparação'],
+  ['concluidas', 'concluídas'],
+  ['concluido', 'concluído'],
+  ['concluidos', 'concluídos'],
+  ['condicao', 'condição'],
+  ['confirmara', 'confirmará'],
+  ['credito', 'crédito'],
+  ['cronologica', 'cronológica'],
+  ['debito', 'débito'],
+  ['decisao', 'decisão'],
+  ['deixara', 'deixará'],
+  ['diario', 'diário'],
+  ['diarios', 'diários'],
+  ['divergencia', 'divergência'],
+  ['divergencias', 'divergências'],
+  ['duracao', 'duração'],
+  ['edicoes', 'edições'],
+  ['emissao', 'emissão'],
+  ['energetico', 'energético'],
+  ['entao', 'então'],
+  ['equacao', 'equação'],
+  ['especifica', 'específica'],
+  ['especifico', 'específico'],
+  ['estao', 'estão'],
+  ['excluido', 'excluído'],
+  ['execucoes', 'execuções'],
+  ['exclusao', 'exclusão'],
+  ['explicita', 'explícita'],
+  ['explicito', 'explícito'],
+  ['exportacao', 'exportação'],
+  ['fotografico', 'fotográfico'],
+  ['fotograficos', 'fotográficos'],
+  ['gamificacao', 'gamificação'],
+  ['gestacao', 'gestação'],
+  ['gestacoes', 'gestações'],
+  ['habitos', 'hábitos'],
+  ['historicos', 'históricos'],
+  ['importacao', 'importação'],
+  ['instrucoes', 'instruções'],
+  ['invalido', 'inválido'],
+  ['invalidos', 'inválidos'],
+  ['irreversiveis', 'irreversíveis'],
+  ['irreversivel', 'irreversível'],
+  ['liberacao', 'liberação'],
+  ['mantem', 'mantém'],
+  ['maximo', 'máximo'],
+  ['metrica', 'métrica'],
+  ['midia', 'mídia'],
+  ['minimo', 'mínimo'],
+  ['navegacao', 'navegação'],
+  ['ninguem', 'ninguém'],
+  ['notificacao', 'notificação'],
+  ['notificacoes', 'notificações'],
+  ['numeros', 'números'],
+  ['obrigatorias', 'obrigatórias'],
+  ['obrigatorio', 'obrigatório'],
+  ['obrigatorios', 'obrigatórios'],
+  ['ola', 'olá'],
+  ['padrao', 'padrão'],
+  ['paginacao', 'paginação'],
+  ['peca', 'peça'],
+  ['porcao', 'porção'],
+  ['porcoes', 'porções'],
+  ['previa', 'prévia'],
+  ['propria', 'própria'],
+  ['proprio', 'próprio'],
+  ['proprietario', 'proprietário'],
+  ['receberao', 'receberão'],
+  ['recalculo', 'recálculo'],
+  ['recomendacao', 'recomendação'],
+  ['redefinicao', 'redefinição'],
+  ['responsaveis', 'responsáveis'],
+  ['retificacao', 'retificação'],
+  ['reutilizaveis', 'reutilizáveis'],
+  ['revogacao', 'revogação'],
+  ['revogara', 'revogará'],
+  ['revogavel', 'revogável'],
+  ['saida', 'saída'],
+  ['sairam', 'saíram'],
+  ['sao', 'são'],
+  ['saude', 'saúde'],
+  ['series', 'séries'],
+  ['servico', 'serviço'],
+  ['servicos', 'serviços'],
+  ['sessoes', 'sessões'],
+  ['simulacoes', 'simulações'],
+  ['sincronizacao', 'sincronização'],
+  ['sodio', 'sódio'],
+  ['substituida', 'substituída'],
+  ['substituidas', 'substituídas'],
+  ['substituicao', 'substituição'],
+  ['substituicoes', 'substituições'],
+  ['tecnica', 'técnica'],
+  ['tecnico', 'técnico'],
+  ['temporario', 'temporário'],
+  ['ultimas', 'últimas'],
+  ['ultimos', 'últimos'],
+  ['unicas', 'únicas'],
+  ['variacao', 'variação'],
+  ['variaveis', 'variáveis'],
+  ['visivel', 'visível'],
+  ['visiveis', 'visíveis']
 ]);
 
 const substituicoesExatas = new Map([
@@ -186,7 +302,13 @@ const substituicoesExatas = new Map([
   ['Dashboard', 'painel clínico'],
   ['Status', 'Situação'],
   ['ID recurso', 'Identificador do recurso'],
-  ['Traces sanitizados', 'Rastreamentos sanitizados']
+  ['Traces sanitizados', 'Rastreamentos sanitizados'],
+  // Palavras que também existem sem acento só entram com o contexto que tira a dúvida.
+  ['Data invalida', 'Data inválida'],
+  ['Você esta ', 'Você está '],
+  ['não esta disponível', 'não está disponível'],
+  ['já esta ', 'já está '],
+  [' esta disponível', ' está disponível']
 ]);
 
 const propriedadesVisiveis = new Set([
@@ -254,18 +376,49 @@ function ehNomeAcessivelPlaywright(no) {
     && chamada.arguments[1] === objeto;
 }
 
-function ehTextoVisivel(no) {
+/** Comparar com a mensagem do servidor, ou usá-la como chave, exige o texto exato dele, com ou sem acento. */
+function ehComparacao(no) {
+  const pai = no.parent;
+  if (ts.isPropertyAssignment(pai) && pai.name === no) return true;
+  if (ts.isCallExpression(pai) && ['get', 'set', 'has'].includes(nomeNo(pai.expression)) && pai.arguments[0] === no) return true;
+  if (ts.isBinaryExpression(pai)) {
+    return [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(pai.operatorToken.kind);
+  }
+  if (ts.isCaseClause(pai)) return true;
+  return ts.isCallExpression(pai) && ['includes', 'startsWith', 'endsWith', 'indexOf'].includes(nomeNo(pai.expression));
+}
+
+/** Uma frase, em qualquer lugar do código: mapas de rótulos, avisos lançados e pedaços de texto com variáveis. */
+function ehFrase(no) {
+  if (!/\S\s+\S|^\s\S|\S\s$/.test(no.text)) return false;
+  const pai = no.parent;
+  if (ts.isImportDeclaration(pai) || ts.isExternalModuleReference(pai) || ts.isLiteralTypeNode(pai)) return false;
+  return !ehComparacao(no);
+}
+
+function ehPedacoDeModelo(no) {
+  return ts.isTemplateHead(no) || ts.isTemplateMiddle(no) || ts.isTemplateTail(no);
+}
+
+function ehTextoVisivel(no, frases) {
   const pai = no.parent;
   if (ts.isJsxText(no)) return true;
+  if (ehPedacoDeModelo(no)) return frases && ehFrase(no);
   if (!ts.isStringLiteralLike(no)) return false;
-  if (ts.isJsxAttribute(pai)) return propriedadesVisiveis.has(nomeNo(pai.name));
+  if (ts.isJsxAttribute(pai)) {
+    // `navLabel` e outros atributos dos nossos componentes também chegam à tela.
+    return propriedadesVisiveis.has(nomeNo(pai.name)) || (frases && nomeNo(pai.name) !== 'className' && ehFrase(no));
+  }
   if (estaEmExpressaoJsx(no)) return true;
   if (estaEmAtributoJsxVisivel(no)) return true;
   if (ehNomeAcessivelPlaywright(no)) return true;
   if (ts.isPropertyAssignment(pai) && propriedadesVisiveis.has(nomeNo(pai.name))) return true;
   if (estaEmArgumentoVisivel(no)) return true;
-  return false;
+  return frases && ehFrase(no);
 }
+
+const FINAIS = new Map([['cao', 'ção'], ['coes', 'ções'], ['sao', 'são'], ['soes', 'sões']]);
+const FINAL_SEM_ACENTO = /(?<![\p{L}\p{M}\d\-_/.:#@{$])([\p{L}\p{M}]{2,})(cao|coes|sao|soes)(?![\p{L}\p{M}\d\-_/=}(]|\.[\p{L}])/giu;
 
 function preservarCaixa(original, corrigido) {
   if (original === original.toUpperCase()) return corrigido.toUpperCase();
@@ -277,17 +430,22 @@ export function corrigirTextoInterface(texto) {
   let resultado = texto;
   for (const [origem, destino] of substituicoesExatas) resultado = resultado.replaceAll(origem, destino);
   for (const [origem, destino] of termosInterface) {
-    const palavraIsolada = new RegExp(`(?<![\\p{L}\\p{M}])${origem}(?![\\p{L}\\p{M}])`, 'giu');
+    // Hífen, sublinhado, barra e ponto colados indicam identificador, classe ou caminho, e não texto.
+    const palavraIsolada = new RegExp(`(?<![\\p{L}\\p{M}\\d\\-_/.:#@{$])${origem}(?![\\p{L}\\p{M}\\d\\-_/=}]|\\.[\\p{L}])`, 'giu');
     resultado = resultado.replace(palavraIsolada, (termo) => preservarCaixa(termo, destino));
   }
+  // Nenhuma palavra do português termina em "cao", "coes", "sao" ou "soes" sem acento: a lista acima não precisa prever todas.
+  resultado = resultado.replace(FINAL_SEM_ACENTO, (palavra, inicio, final) =>
+    inicio + preservarCaixa(final, FINAIS.get(final.toLowerCase())));
   return resultado;
 }
 
-export function extrairTextosInterface(codigo, arquivo = 'interface.tsx') {
+/** `frases: false` olha só os lugares que sempre aparecem na tela. É o caso dos testes, que citam o servidor e têm títulos usados como filtro. */
+export function extrairTextosInterface(codigo, arquivo = 'interface.tsx', { frases = true } = {}) {
   const fonte = ts.createSourceFile(arquivo, codigo, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const textos = [];
   function visitar(no) {
-    if (ehTextoVisivel(no)) {
+    if (ehTextoVisivel(no, frases)) {
       const inicio = ts.isJsxText(no) ? no.getStart(fonte) : no.getStart(fonte) + 1;
       const fim = ts.isJsxText(no) ? no.getEnd() : no.getEnd() - 1;
       textos.push({ inicio, fim, texto: codigo.slice(inicio, fim), linha: fonte.getLineAndCharacterOfPosition(inicio).line + 1 });
@@ -298,15 +456,15 @@ export function extrairTextosInterface(codigo, arquivo = 'interface.tsx') {
   return textos;
 }
 
-export function auditarCodigoInterface(codigo, arquivo) {
-  return extrairTextosInterface(codigo, arquivo).flatMap((item) => {
+export function auditarCodigoInterface(codigo, arquivo, opcoes) {
+  return extrairTextosInterface(codigo, arquivo, opcoes).flatMap((item) => {
     const corrigido = corrigirTextoInterface(item.texto);
     return corrigido === item.texto ? [] : [{ ...item, corrigido }];
   });
 }
 
-export function corrigirCodigoInterface(codigo, arquivo) {
-  const alteracoes = auditarCodigoInterface(codigo, arquivo).sort((a, b) => b.inicio - a.inicio);
+export function corrigirCodigoInterface(codigo, arquivo, opcoes) {
+  const alteracoes = auditarCodigoInterface(codigo, arquivo, opcoes).sort((a, b) => b.inicio - a.inicio);
   return alteracoes.reduce(
     (resultado, item) => resultado.slice(0, item.inicio) + item.corrigido + resultado.slice(item.fim),
     codigo

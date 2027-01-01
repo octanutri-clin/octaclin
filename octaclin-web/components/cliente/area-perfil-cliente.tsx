@@ -133,7 +133,7 @@ export function AreaPerfilCliente({ portal }: Props) {
             maxLength={180}
           />
           <CampoTexto
-            rotulo="Inscricao estadual"
+            rotulo="Inscrição estadual"
             valor={formularioPerfilEmpresa.inscricaoEstadual}
             aoMudar={(evento) =>
               setFormularioPerfilEmpresa((atual) => ({ ...atual, inscricaoEstadual: evento.target.value }))
@@ -141,7 +141,7 @@ export function AreaPerfilCliente({ portal }: Props) {
             maxLength={40}
           />
           <CampoTexto
-            rotulo="Inscricao municipal"
+            rotulo="Inscrição municipal"
             valor={formularioPerfilEmpresa.inscricaoMunicipal}
             aoMudar={(evento) =>
               setFormularioPerfilEmpresa((atual) => ({ ...atual, inscricaoMunicipal: evento.target.value }))

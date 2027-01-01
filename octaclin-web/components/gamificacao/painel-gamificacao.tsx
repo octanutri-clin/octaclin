@@ -58,7 +58,7 @@ interface FormularioBadge {
 const circuloInicial: FormularioCirculo = {
   profissionalId: '',
   pacienteId: '',
-  nome: 'Grupo de adesao semanal',
+  nome: 'Grupo de adesão semanal',
   objetivo: 'Acompanhar consistencia alimentar e rotina de check-ins.',
   privado: true
 };
@@ -137,7 +137,7 @@ export function PainelGamificacao() {
       setDesafio((atual) => ({ ...atual, profissionalId: atual.profissionalId || profissionalId, pacienteId: atual.pacienteId || pacienteId }));
       setBadge((atual) => ({ ...atual, pacienteId: atual.pacienteId || pacienteId }));
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar gamificacao.');
+      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar gamificação.');
     } finally {
       setCarregando(false);
     }
@@ -152,7 +152,7 @@ export function PainelGamificacao() {
     try {
       const atualizada = await atualizarConfiguracaoGamificacao(configuracaoEdicao);
       await carregar(atualizada);
-      setSucesso('Configuração de gamificacao atualizada.');
+      setSucesso('Configuração de gamificação atualizada.');
     } catch (erroAtual) {
       setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao atualizar configuração.');
     } finally {
@@ -175,9 +175,9 @@ export function PainelGamificacao() {
       await entrarCirculo(criado.id, { pacienteId: circulo.pacienteId });
       setCirculos((atuais) => [criado, ...atuais]);
       setPost((atual) => ({ ...atual, circuloId: criado.id, pacienteId: circulo.pacienteId }));
-      setSucesso('Circulo criado e paciente adicionado.');
+      setSucesso('Círculo criado e paciente adicionado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar circulo.');
+      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar círculo.');
     } finally {
       setSalvando(false);
     }
@@ -281,11 +281,11 @@ export function PainelGamificacao() {
           <p className="mt-1 text-sm text-texto-suave">
             {configuracao?.metasBadgesHabilitados
               ? `${desafios.length} metas e ${badges.length} conquistas individuais`
-              : 'Recursos desabilitados por padrao'}
+              : 'Recursos desabilitados por padrão'}
           </p>
           {/* texto-suave (#596273, 6.14:1 sobre branco) e o token de texto secundario
               que passa WCAG 1.4.3; ver a nota de `texto-sutil` em tailwind.config.ts. */}
-          <p className="mt-1 text-xs text-texto-suave">Cada área exige ativação explicita da conta.</p>
+          <p className="mt-1 text-xs text-texto-suave">Cada área exige ativação explícita da conta.</p>
         </div>
         <Botao onClick={() => void carregar()} disabled={carregando}>
           <RefreshCcw size={16} />
@@ -335,7 +335,7 @@ export function PainelGamificacao() {
         <Cartao>
         <form onSubmit={salvarCirculo}>
           <CartaoCabecalho>
-            <CartaoTitulo icone={<UsersRound size={18} className="text-primaria" />}>Circulo</CartaoTitulo>
+            <CartaoTitulo icone={<UsersRound size={18} className="text-primaria" />}>Círculo</CartaoTitulo>
           </CartaoCabecalho>
           <CartaoConteudo>
           <div className="grid gap-3 md:grid-cols-2">
@@ -406,7 +406,7 @@ export function PainelGamificacao() {
           <div className="mt-3 flex justify-end">
             <Botao type="submit" variante="primario" disabled={salvando || !circulo.profissionalId || !circulo.pacienteId}>
               <Save size={16} />
-              Criar circulo
+              Criar círculo
             </Botao>
           </div>
           </CartaoConteudo>
@@ -421,7 +421,7 @@ export function PainelGamificacao() {
           <CartaoConteudo>
           <div className="grid gap-3">
             <div className="space-y-1.5">
-              <Rotulo htmlFor="gamificacao-post-circulo">Circulo</Rotulo>
+              <Rotulo htmlFor="gamificacao-post-circulo">Círculo</Rotulo>
               <Selecao
                 id="gamificacao-post-circulo"
                 value={post.circuloId}
@@ -429,7 +429,7 @@ export function PainelGamificacao() {
                 required
               >
                 <option value="" disabled>
-                  Crie um circulo
+                  Crie um círculo
                 </option>
                 {circulos.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -663,8 +663,8 @@ export function PainelGamificacao() {
           </CartaoCabecalho>
           <div className="grid gap-3 p-4 text-sm">
             {configuracao.comunidadeHabilitada ? <div className="rounded-md border border-linha bg-fundo p-3">
-              <p className="text-xs font-semibold uppercase text-texto-suave">Circulos</p>
-              <p className="mt-1 text-tinta">{circulos.map((item) => item.nome).join(', ') || 'Nenhum circulo criado.'}</p>
+              <p className="text-xs font-semibold uppercase text-texto-suave">Círculos</p>
+              <p className="mt-1 text-tinta">{circulos.map((item) => item.nome).join(', ') || 'Nenhum círculo criado.'}</p>
             </div> : null}
             {configuracao.metasBadgesHabilitados ? <>
             <div className="rounded-md border border-linha bg-fundo p-3">

@@ -19,8 +19,8 @@ test('deve traduzir multipla escolha em campo de preview com opcoes e cardinalid
   });
 
   assert.equal(campo.tipoEntrada, 'checkbox');
-  assert.equal(campo.ajuda, 'Selecione uma ou mais opcoes.');
-  assert.equal(campo.secao, 'Sem secao');
+  assert.equal(campo.ajuda, 'Selecione uma ou mais opções.');
+  assert.equal(campo.secao, 'Sem seção');
   assert.deepEqual(
     campo.opcoes.map((opcao) => opcao.rotulo),
     ['Cafe da manha', 'Almoco']
@@ -58,7 +58,7 @@ test('deve respeitar configuracao especifica de metrica, texto e upload', () => 
     }),
     {
       id: 'peso',
-      secao: 'Sem secao',
+      secao: 'Sem seção',
       enunciado: 'Peso atual',
       obrigatoria: true,
       tipoEntrada: 'number',

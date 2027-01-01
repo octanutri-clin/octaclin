@@ -95,7 +95,7 @@ async function criptografar(operacao: OperacaoPwa): Promise<RegistroCriptografad
 }
 
 async function descriptografar(registro: RegistroCriptografado): Promise<OperacaoPwa> {
-  if (!chaveSessao) throw new Error('Fila offline sem chave da sessao.');
+  if (!chaveSessao) throw new Error('Fila offline sem chave da sessão.');
   const claro = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: new Uint8Array(registro.iv) },
     chaveSessao,
@@ -109,7 +109,7 @@ export function ehFalhaDeRede(erro: unknown) {
 }
 
 export async function enfileirarOperacaoPwa(operacao: OperacaoPwa) {
-  if (!noNavegador()) throw new Error('Armazenamento offline indisponivel neste navegador.');
+  if (!noNavegador()) throw new Error('Armazenamento offline indisponível neste navegador.');
   await inicializar();
   const registro = await criptografar(operacao);
   await executarStore('readwrite', (store) => store.put(registro));

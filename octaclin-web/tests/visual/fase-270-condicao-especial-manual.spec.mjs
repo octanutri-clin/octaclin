@@ -263,7 +263,7 @@ async function prepararSessao(page) {
 // interno (a opcao selecionada, no caso dos selects). Localizar por papel +
 // prefixo evita a ambiguidade com o checkbox de aplicabilidade da formula.
 function condicaoEspecial(page) {
-  return page.getByRole('checkbox', { name: /condicao especial/i });
+  return page.getByRole('checkbox', { name: /condição especial/i });
 }
 
 const campos = {
@@ -271,7 +271,7 @@ const campos = {
   fatorAtividade: (page) => page.getByRole('textbox', { name: /Fator de atividade/ }),
   metaManual: (page) => page.getByRole('textbox', { name: /Meta energética/ }),
   metodoMacros: (page) => page.getByRole('combobox', { name: /Método dos macronutrientes/ }),
-  justificativa: (page) => page.getByRole('textbox', { name: /Justificativa da condicao especial/ }),
+  justificativa: (page) => page.getByRole('textbox', { name: /Justificativa da condição especial/ }),
   macroPorPeso: (page, macro) => page.getByRole('textbox', { name: new RegExp(`${macro} \\(g/kg\\)`) }),
   macroPercentual: (page, macro) => page.getByRole('textbox', { name: new RegExp(`${macro} \\(%\\)`) })
 };
@@ -316,7 +316,7 @@ test.describe('Fase 270 - caminho manual para condicao especial (PB-14)', () => 
     await campos.metodoMacros(page).selectOption('gramas_por_kg');
 
     await expect(campos.macroPorPeso(page, 'Carboidratos')).toBeVisible();
-    await expect(campos.macroPorPeso(page, 'Proteinas')).toBeVisible();
+    await expect(campos.macroPorPeso(page, 'Proteínas')).toBeVisible();
     await expect(campos.macroPorPeso(page, 'Gorduras')).toBeVisible();
     await expect(campos.macroPercentual(page, 'Carboidratos')).toHaveCount(0);
     // Em g/kg a energia vem dos gramas: nao ha meta energetica digitada.
@@ -344,7 +344,7 @@ test.describe('Fase 270 - caminho manual para condicao especial (PB-14)', () => 
     await condicaoEspecial(page).check();
     await campos.justificativa(page).fill('Doença renal crônica em tratamento conservador.');
     await campos.metodoMacros(page).selectOption('gramas_por_kg');
-    await campos.macroPorPeso(page, 'Proteinas').fill('0.6');
+    await campos.macroPorPeso(page, 'Proteínas').fill('0.6');
 
     await page.getByRole('button', { name: /salvar rascunho/i }).click();
 

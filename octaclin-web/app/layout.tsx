@@ -28,7 +28,7 @@ const plexMono = localFont({
 
 export const metadata: Metadata = {
   title: 'OctaClin',
-  description: 'Cuidado clinico, agenda e acompanhamento em um unico lugar.',
+  description: 'Cuidado clínico, agenda e acompanhamento em um único lugar.',
   applicationName: 'OctaClin',
   manifest: '/manifest.webmanifest',
   appleWebApp: { capable: true, statusBarStyle: 'default', title: 'OctaClin' },

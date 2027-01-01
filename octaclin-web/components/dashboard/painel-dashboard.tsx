@@ -44,7 +44,7 @@ const periodos: { valor: PeriodoDashboardClinico; rotulo: string }[] = [
 
 function formatarDataHora(valor: string) {
   const data = new Date(valor);
-  if (Number.isNaN(data.getTime())) return 'Data indisponivel';
+  if (Number.isNaN(data.getTime())) return 'Data indisponível';
   return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(data);
 }
 
@@ -75,11 +75,11 @@ function nomeAlerta(tipo: string) {
     tarefa_vencida: 'Tarefa vencida',
     conduta_vencida: 'Conduta terapêutica vencida',
     conduta_vencendo: 'Conduta terapêutica próxima do vencimento',
-    atendimento_proximo: 'Atendimento proximo',
-    formulario_pendente: 'Formulario pendente',
-    solicitacao_pendente: 'Solicitacao pendente',
-    comunicacao_alerta: 'Comunicacao requer atencao'
-  }[tipo] ?? 'Alerta clinico';
+    atendimento_proximo: 'Atendimento próximo',
+    formulario_pendente: 'Formulário pendente',
+    solicitacao_pendente: 'Solicitação pendente',
+    comunicacao_alerta: 'Comunicação requer atenção'
+  }[tipo] ?? 'Alerta clínico';
 }
 
 function podeAgir(sessao: SessaoPublica | null, permissao: string) {
@@ -239,7 +239,7 @@ export function PainelDashboard() {
 
     {profissional && sessao?.tenantSlug ? <GuiaConfiguracaoClinica tenantSlug={sessao.tenantSlug} /> : null}
 
-    {superAdmin ? <AlertaOperacional mensagem={profissionalId ? `Voce esta acompanhando o painel de ${contextoSelecionado?.nome ?? dados?.contexto.profissionalNome ?? 'outro profissional'}. Acoes serao registradas em auditoria.` : 'Selecione um profissional para acessar o contexto clínico. Apenas SuperAdmin pode trocar este contexto.'} /> : null}
+    {superAdmin ? <AlertaOperacional mensagem={profissionalId ? `Você está acompanhando o painel de ${contextoSelecionado?.nome ?? dados?.contexto.profissionalNome ?? 'outro profissional'}. Ações serão registradas em auditoria.` : 'Selecione um profissional para acessar o contexto clínico. Apenas SuperAdmin pode trocar este contexto.'} /> : null}
     {erro ? <div className="grid gap-3"><AlertaOperacional mensagem={erro} /><Botao type="button" onClick={() => void carregar()}><RefreshCcw size={16} />Tentar novamente</Botao></div> : null}
     {sucesso ? (
       <AvisoRegiao>
@@ -247,7 +247,7 @@ export function PainelDashboard() {
       </AvisoRegiao>
     ) : null}
     {carregando && !dados ? <BarraCarregamento visivel rotulo="Atualizando painel clínico" /> : null}
-    {dados?.selecaoObrigatoria ? <EstadoVazio titulo="Selecione um profissional" descricao="O painel clínico requer um contexto profissional explicito." /> : null}
+    {dados?.selecaoObrigatoria ? <EstadoVazio titulo="Selecione um profissional" descricao="O painel clínico requer um contexto profissional explícito." /> : null}
     {dados && !dados.selecaoObrigatoria ? <>
       <section aria-labelledby="agora" className="grid gap-4">
         <h2 id="agora" className="text-lg font-semibold text-tinta">Agora</h2>
@@ -280,11 +280,11 @@ export function PainelDashboard() {
       <section aria-labelledby="hoje-em-foco" className="grid gap-3 border-t border-linha pt-4">
         <div><h2 id="hoje-em-foco" className="text-base font-semibold text-tinta">Hoje em foco</h2><p className="mt-1 text-sm text-texto-suave">Indicadores para organizar a rotina clínica.</p></div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-        <Metrica rotulo="Hoje" valor={dados.indicadores.consultasHoje} delta={{ valor: `${dados.indicadores.proximas} proximas`, tipo: 'neutro' }} icone={<CalendarDays size={18} />} />
+        <Metrica rotulo="Hoje" valor={dados.indicadores.consultasHoje} delta={{ valor: `${dados.indicadores.proximas} próximas`, tipo: 'neutro' }} icone={<CalendarDays size={18} />} />
         <Metrica rotulo="Desfechos do período" valor={dados.indicadores.concluidas} delta={{ valor: `${dados.indicadores.faltas} faltas, ${dados.indicadores.canceladas} canceladas, ${dados.indicadores.reagendadas} reagendadas`, tipo: 'neutro' }} icone={<CheckCircle2 size={18} />} />
         <Metrica rotulo="Sem retorno" valor={dados.indicadores.semRetorno30} delta={{ valor: `${dados.indicadores.semRetorno60} em 60d, ${dados.indicadores.semRetorno90Mais} em 90+d`, tipo: 'neutro' }} icone={<UserRoundPlus size={18} />} />
-        <Metrica rotulo="Pendências" valor={dados.indicadores.tarefasVencidas + dados.indicadores.formulariosPendentes} delta={{ valor: `${dados.indicadores.tarefasVencidas} tarefas, ${dados.indicadores.formulariosPendentes} formularios`, tipo: 'neutro' }} icone={<ClipboardList size={18} />} />
-        <Metrica rotulo="Comunicações" valor={dados.indicadores.comunicacoesEmAlerta} delta={{ valor: `${dados.indicadores.solicitacoesPendentes} solicitacoes pendentes`, tipo: 'neutro' }} icone={<MessageSquareWarning size={18} />} />
+        <Metrica rotulo="Pendências" valor={dados.indicadores.tarefasVencidas + dados.indicadores.formulariosPendentes} delta={{ valor: `${dados.indicadores.tarefasVencidas} tarefas, ${dados.indicadores.formulariosPendentes} formulários`, tipo: 'neutro' }} icone={<ClipboardList size={18} />} />
+        <Metrica rotulo="Comunicações" valor={dados.indicadores.comunicacoesEmAlerta} delta={{ valor: `${dados.indicadores.solicitacoesPendentes} solicitações pendentes`, tipo: 'neutro' }} icone={<MessageSquareWarning size={18} />} />
         <Metrica rotulo="Alta prioridade" valor={dados.indicadores.pacientesRiscoAlto} delta={{ valor: 'Revisar acompanhamento', tipo: 'neutro' }} icone={<AlertTriangle size={18} />} />
         </div>
       </section>

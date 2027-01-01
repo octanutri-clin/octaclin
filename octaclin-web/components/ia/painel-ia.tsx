@@ -117,7 +117,7 @@ export function PainelIa() {
         contexto: { origem: sentimento.origem }
       });
       setAnalises((atuais) => [resultado, ...atuais].slice(0, 6));
-      setSucesso(`Sentimento analisado com frustracao ${formatarScore(resultado.frustracaoScore)}.`);
+      setSucesso(`Sentimento analisado com frustração ${formatarScore(resultado.frustracaoScore)}.`);
     } catch (erroAtual) {
       setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao analisar sentimento.');
     } finally {
@@ -227,7 +227,7 @@ export function PainelIa() {
             <p className="mt-1 text-sm text-texto-suave">
               {analises.length} analises, {reconhecimentos.length} reconhecimentos persistidos
             </p>
-            <p className="mt-1 text-xs text-texto-suave">Resultados de IA sao sugestões operacionais e exigem revisão do profissional antes de qualquer conduta.</p>
+            <p className="mt-1 text-xs text-texto-suave">Resultados de IA são sugestões operacionais e exigem revisão do profissional antes de qualquer conduta.</p>
           </div>
           <Botao onClick={carregar} disabled={carregando}>
             <RefreshCcw size={16} />
@@ -279,7 +279,7 @@ export function PainelIa() {
                 onChange={(evento) => setSentimento((atual) => ({ ...atual, origem: evento.target.value }))}
               >
                 <option value="checkin_manual">Check-in manual</option>
-                <option value="transcricao_audio">Transcricao de audio</option>
+                <option value="transcricao_audio">Transcrição de áudio</option>
                 <option value="mensagem_paciente">Mensagem do paciente</option>
               </Selecao>
             </div>
@@ -333,7 +333,7 @@ export function PainelIa() {
               </Selecao>
             </div>
             <div className="space-y-1.5">
-              <Rotulo htmlFor="ia-alimento-arquivo">Arquivo midia</Rotulo>
+              <Rotulo htmlFor="ia-alimento-arquivo">Arquivo mídia</Rotulo>
               <Selecao
                 id="ia-alimento-arquivo"
                 value={alimento.arquivoMidiaId}
@@ -393,13 +393,13 @@ export function PainelIa() {
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-xs text-texto-suave">
                     <span>Ansiedade: {formatarScore(analise.ansiedadeScore)}</span>
-                    <span>Frustracao: {formatarScore(analise.frustracaoScore)}</span>
-                    <span>Motivacao: {formatarScore(analise.motivacaoScore)}</span>
-                    <span>Confusao: {formatarScore(analise.confusaoScore)}</span>
+                    <span>Frustração: {formatarScore(analise.frustracaoScore)}</span>
+                    <span>Motivação: {formatarScore(analise.motivacaoScore)}</span>
+                    <span>Confusão: {formatarScore(analise.confusaoScore)}</span>
                   </div>
                   <p className="break-all text-xs text-texto-suave">Sugestão original: {resumirJson(analise.explicacao)}</p>
                   <p className="text-xs text-texto-suave">Fonte: {analise.modelo}.</p>
-                  <p className="text-xs text-texto-suave">Limitacoes: {limitacoesSentimento(analise.explicacao).join(' ') || 'O resultado exige avaliação clínica.'}</p>
+                  <p className="text-xs text-texto-suave">Limitações: {limitacoesSentimento(analise.explicacao).join(' ') || 'O resultado exige avaliação clínica.'}</p>
                   <strong className="text-xs">{rotuloRevisao(analise.revisaoHumana?.status)}</strong>
                   {analise.revisaoHumana?.status === 'editada' && analise.revisaoHumana.conteudoEditado ? (
                     <p className="break-all rounded-md border border-linha bg-fundo px-3 py-2 text-xs font-medium">
@@ -409,7 +409,7 @@ export function PainelIa() {
                   {(analise.revisaoHumana?.status ?? 'pendente') === 'pendente' ? (
                     <div className="grid gap-2">
                       <AreaTexto
-                        aria-label={`Observacao da revisao ${analise.id}`}
+                        aria-label={`Observação da revisão ${analise.id}`}
                         placeholder="Informe a interpretação clínica corrigida"
                         value={observacoes[analise.id] ?? ''}
                         onChange={(evento) => setObservacoes((atuais) => ({ ...atuais, [analise.id]: evento.target.value }))}
@@ -464,7 +464,7 @@ export function PainelIa() {
                   </p>
                   <p className="break-all text-xs text-texto-suave">Sugestão original: {resumirJson(item.alimentosDetectados)}</p>
                   <p className="text-xs text-texto-suave">Fonte: {item.provedor}.</p>
-                  <p className="text-xs text-texto-suave">Limitacoes: {item.limitacoes?.join(' ') || 'A estimativa exige confirmação profissional.'}</p>
+                  <p className="text-xs text-texto-suave">Limitações: {item.limitacoes?.join(' ') || 'A estimativa exige confirmação profissional.'}</p>
                   <strong className="text-xs">{rotuloRevisao(item.revisaoHumana?.status)}</strong>
                   {item.revisaoHumana?.status === 'editada' && item.revisaoHumana.conteudoEditado ? (
                     <p className="break-all rounded-md border border-linha bg-fundo px-3 py-2 text-xs font-medium">
@@ -474,8 +474,8 @@ export function PainelIa() {
                   {(item.revisaoHumana?.status ?? 'pendente') === 'pendente' ? (
                     <div className="grid gap-2">
                       <AreaTexto
-                        aria-label={`Observacao da revisao ${item.id}`}
-                        placeholder="Informe os alimentos ou porcoes corrigidos"
+                        aria-label={`Observação da revisão ${item.id}`}
+                        placeholder="Informe os alimentos ou porções corrigidos"
                         value={observacoes[item.id] ?? ''}
                         onChange={(evento) => setObservacoes((atuais) => ({ ...atuais, [item.id]: evento.target.value }))}
                       />

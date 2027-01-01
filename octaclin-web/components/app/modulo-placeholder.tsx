@@ -35,7 +35,7 @@ export function ModuloPlaceholder({ titulo, descricao, icone: Icone, itens }: Mo
         <CartaoConteudo>
         <h3 className="text-sm font-semibold">Próximo incremento</h3>
         <p className="mt-2 text-sm text-texto-suave">
-          Este módulo já esta posicionado na navegacao. A próxima etapa e conectar a tela aos endpoints do backend e
+          Este módulo já está posicionado na navegação. A próxima etapa é conectar a tela aos endpoints do backend e
           substituir estes estados por dados reais.
         </p>
         </CartaoConteudo>

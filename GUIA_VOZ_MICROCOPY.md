@@ -65,3 +65,7 @@ Detalhes técnicos ficam restritos às áreas operacionais do SuperAdmin.
 O teste cobre apenas conteúdo apresentável, para não alterar nomes de rotas,
 enums, IDs, chaves ou contratos. Novos termos recorrentes devem ser incluídos
 no glossário e no mapa do analisador no mesmo pull request.
+
+O mesmo comando exige um título próprio de aba em cada página (`Assunto |
+OctaClin`). O título fica no histórico do navegador: nunca inclui nome de
+pessoa nem dado clínico.

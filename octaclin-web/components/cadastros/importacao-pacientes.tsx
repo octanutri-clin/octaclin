@@ -21,7 +21,7 @@ interface ImportacaoPacientesProps {
 
 const ROTULO_SITUACAO: Record<LinhaImportacaoPaciente['situacao'], string> = {
   valido: 'Será criado',
-  duplicado: 'Ja cadastrado',
+  duplicado: 'Já cadastrado',
   invalido: 'Com erro',
   limite_plano: 'Fora do limite do plano'
 };
@@ -36,7 +36,7 @@ const COR_SITUACAO: Record<LinhaImportacaoPaciente['situacao'], string> = {
 /**
  * Importacao em duas etapas: o arquivo passa pela previa e so vai para o banco
  * depois que a clinica viu, linha a linha, o que sera criado, o que ja existe e
- * o que tem erro. Nada e gravado enquanto o relatorio nao estiver na tela.
+ * o que tem erro. Nada é gravado enquanto o relatorio nao estiver na tela.
  */
 export function ImportacaoPacientes({ aberto, profissionais, aoFechar, aoConcluir }: ImportacaoPacientesProps) {
   const [conteudo, setConteudo] = useState('');
@@ -109,7 +109,7 @@ export function ImportacaoPacientes({ aberto, profissionais, aoFechar, aoConclui
         aoFechar();
       }}
       titulo="Importar pacientes"
-      descricao="Envie um CSV com nome, contato, data de nascimento e, opcionalmente, anexo. Nada e gravado antes da previa."
+      descricao="Envie um CSV com nome, contato, data de nascimento e, opcionalmente, anexo. Nada é gravado antes da prévia."
     >
       <div className="grid gap-4">
         <label className="grid gap-1 text-xs font-semibold text-texto-suave">
@@ -141,7 +141,7 @@ export function ImportacaoPacientes({ aberto, profissionais, aoFechar, aoConclui
             ))}
           </select>
           <span className="text-[11px] font-normal text-texto-suave">
-            Se você e o profissional da conta, a importacao usa sempre a sua propria carteira.
+            Se você é o profissional da conta, a importação usa sempre a sua própria carteira.
           </span>
         </label>
 
@@ -158,7 +158,7 @@ export function ImportacaoPacientes({ aberto, profissionais, aoFechar, aoConclui
           />
           <span>
             <strong className="block font-semibold text-texto-forte">Criar convite para o portal</strong>
-            Pacientes cujo contato for um e-mail receberao um link de ativação no relatório.
+            Pacientes cujo contato for um e-mail receberão um link de ativação no relatório.
           </span>
         </label>
 
@@ -194,7 +194,7 @@ export function ImportacaoPacientes({ aberto, profissionais, aoFechar, aoConclui
               {nomeArquivo ? `${nomeArquivo}: ` : ''}
               {importado
                 ? `${relatorio.criados} paciente(s) criado(s) de ${relatorio.total} linha(s).`
-                : `Previa de ${relatorio.total} linha(s): ${relatorio.validos} sera(o) criado(s).`}
+                : `Prévia de ${relatorio.total} linha(s): ${relatorio.validos} será(o) criado(s).`}
             </p>
             <p className="text-xs text-texto-suave">
               {relatorio.duplicados} já cadastrado(s) - {relatorio.invalidos} com erro
@@ -206,7 +206,7 @@ export function ImportacaoPacientes({ aberto, profissionais, aoFechar, aoConclui
             {importado && resultadoAnexos ? (
               <p className="text-xs text-texto-suave">
                 {resultadoAnexos.confirmados} anexo(s) confirmado(s)
-                {resultadoAnexos.naoSelecionados ? ` - ${resultadoAnexos.naoSelecionados} nao selecionado(s)` : ''}
+                {resultadoAnexos.naoSelecionados ? ` - ${resultadoAnexos.naoSelecionados} não selecionado(s)` : ''}
                 {resultadoAnexos.falhas ? ` - ${resultadoAnexos.falhas} com falha` : ''}.
               </p>
             ) : null}
@@ -270,7 +270,7 @@ export function ImportacaoPacientes({ aberto, profissionais, aoFechar, aoConclui
           ) : (
             <>
               <Botao type="button" onClick={() => void executar(true)} disabled={!conteudo || processando}>
-                {processando ? 'Analisando' : 'Analisar previa'}
+                {processando ? 'Analisando' : 'Analisar prévia'}
               </Botao>
               <Botao
                 type="button"
