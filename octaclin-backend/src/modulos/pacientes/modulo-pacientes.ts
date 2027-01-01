@@ -97,7 +97,7 @@ import { ConversaPortalPacienteOrm, MensagemPortalPacienteOrm } from './infraest
 import { ControladorComunicacoesPortalPaciente } from './apresentacao/controlador-comunicacoes-portal-paciente';
 import { deveExecutarProcessadores } from '../../infraestrutura/processamento/papel-processo';
 
-const processadores = deveExecutarProcessadores() ? [ProcessadorRecalculoPrioridadeAcompanhamento] : [];
+const processadores = deveExecutarProcessadores() ? [ProcessadorRecalculoPrioridadeAcompanhamento, ProcessadorOutboxAuditoria] : [];
 
 @Module({
   imports: [
@@ -200,7 +200,6 @@ const processadores = deveExecutarProcessadores() ? [ProcessadorRecalculoPriorid
     CriptografiaDadosSensiveis,
     ServicoSenhas,
     ServicoAuditoria,
-    ProcessadorOutboxAuditoria,
     ServicoRecalculoPrioridadeAcompanhamento,
     ServicoModelosEvolucaoClinica,
     ServicoConversaPortalPaciente,
