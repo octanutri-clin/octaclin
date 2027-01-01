@@ -34,10 +34,13 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
   let agenda: ServicoAgenda, rotina: ProcessadorEnviosGoogle, envios: EnviosGoogle;
   const um = async (sql: string, parametros: unknown[] = []) => (await owner.query(sql, parametros))[0];
 
-  /** Google de mentira, com estado: uma conta só. O evento guarda o corpo recebido e muda de versão a cada escrita. */
+  /** Google de mentira, com estado. O evento guarda o corpo recebido e muda de versão a cada escrita. `token-outro` é de outra conta. */
   const eventos = new Map<string, Evento>();
+  const daOutra = (id: string) => `outra:${id}`;
   let chamadas: Array<{ metodo: string; url: string }>, tokens: string[];
-  let tokenRecusado: boolean, contaFora: string | undefined;
+  let tokenRecusado: boolean, agendaFora: boolean;
+  /** Antes de o Google devolver o acesso à conta. */
+  let aoAutenticar: () => Promise<void>;
   /** Antes de o Google aplicar a escrita. Devolver uma resposta a impede; lançar perde a conexão. */
   let aoReceber: (metodo: Metodo) => Promise<Response | void>;
   /** Depois de aplicada, antes de a resposta chegar. */
@@ -50,21 +53,24 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
     if (url.includes('oauth2') || url.includes('/token')) {
       const token = String(new URLSearchParams(String(opcoes?.body)).get('refresh_token'));
       tokens.push(token);
+      await aoAutenticar();
       if (tokenRecusado) return resposta(400, { error: 'invalid_grant', error_description: 'Conta de Ana' });
-      return contaFora === token ? resposta(503) : resposta(200, { access_token: token });
+      return resposta(200, { access_token: token });
     }
     chamadas.push({ metodo, url });
-    if (!url.includes('/events')) return resposta(200, { id: 'profissional@exemplo.test' });
+    const naOutra = opcoes?.headers?.Authorization === 'Bearer token-outro';
+    if (!url.includes('/events')) return agendaFora ? resposta(503) : resposta(200, { id: naOutra ? 'outra@exemplo.test' : 'profissional@exemplo.test' });
+    const chaveDe = (evento: string) => (naOutra ? daOutra(evento) : evento);
     const id = decodeURIComponent(/\/events\/([^?]+)/.exec(url)?.[1] ?? '');
     if (metodo === 'GET') {
-      if (!id) return resposta(200, { items: [...eventos.values()].map(({ corpo, versao }) => ({ ...corpo, etag: `"${versao}"` })), nextSyncToken: 'sintetico' });
-      const lido = eventos.get(id);
+      if (!id) return resposta(200, { items: [...eventos].filter(([chave]) => chave.startsWith('outra:') === naOutra).map(([, evento]) => evento).map(({ corpo, versao }) => ({ ...corpo, etag: `"${versao}"` })), nextSyncToken: 'sintetico' });
+      const lido = eventos.get(chaveDe(id));
       return lido ? resposta(200, { ...lido.corpo, etag: `"${lido.versao}"` }) : resposta(404);
     }
     const recusa = await aoReceber(metodo as Metodo);
     if (recusa) return recusa;
     const corpo = opcoes?.body ? JSON.parse(String(opcoes.body)) : {};
-    const chave = id || corpo.id, atual = eventos.get(chave);
+    const chave = chaveDe(id || corpo.id), atual = eventos.get(chave);
     if (metodo === 'POST') {
       if (atual) return resposta(409);
       eventos.set(chave, { versao: 1, corpo: { status: 'confirmed', ...corpo } });
@@ -125,7 +131,8 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
   beforeEach(async () => {
     await owner.query('truncate agenda_envios_google, agenda_remocoes_google, agenda_consultas, profissionais_google_conexao cascade');
     eventos.clear();
-    [chamadas, tokens, tokenRecusado, contaFora] = [[], [], false, undefined];
+    [chamadas, tokens, tokenRecusado, agendaFora] = [[], [], false, false];
+    aoAutenticar = async () => undefined;
     aoReceber = async () => undefined;
     aoResponder = async () => undefined;
     global.fetch = jest.fn(google) as never;
@@ -305,6 +312,146 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
     expect(escritas()).toEqual(['POST']);
     expect(chamadas.length).toBeGreaterThan(1);
     expect(await pedidos()).toEqual([]);
+    expect((await consulta(id)).resumo).toEqual({ sincronizado: false, motivo: 'evento_google_ausente' });
+  });
+
+  it('cancelada logo depois de uma criação sem resposta: o evento ainda pode estar chegando, e a ausência não encerra o pedido', async () => {
+    await conectar();
+    aoReceber = async () => { throw new Error('rede'); };
+    const { id } = await criar();
+    aoReceber = async () => undefined;
+    await cancelar(id);
+    expect(await pedidos()).toEqual([expect.objectContaining({ id, estado: 'pendente', tentativas: 1, erro: 'falha_google_calendar' })]);
+    expect(await consulta(id)).toMatchObject({ resumo: expect.objectContaining({ envioIncertoDesde: expect.any(String) }) });
+  });
+
+  describe('cancelamento com mais de uma agenda possível (R4-798-01)', () => {
+    const naPrimeira = (id: string) => marcaDestinoGoogle(id, 'profissional@exemplo.test');
+    /** A criação chega (ou não) à primeira conta, a resposta se perde, a janela dela passa e o profissional conecta outra conta. */
+    const criarSemRespostaETrocar = async (chegou = true) => {
+      await conectar();
+      const perder = async () => { throw new Error('rede'); };
+      if (chegou) aoResponder = perder; else aoReceber = perder;
+      const { id } = await criar();
+      aoReceber = async () => undefined;
+      aoResponder = async () => undefined;
+      await owner.query(`update agenda_consultas set google_resumo = google_resumo || jsonb_build_object('envioIncertoEm', $2::text, 'envioIncertoDesde', $2::text) where id=$1`,
+        [id, new Date(Date.now() - 3_600_000).toISOString()]);
+      await conectar(a, 'token-outro');
+      return id;
+    };
+    const incerta = expect.objectContaining({ sincronizado: false, envioIncertoDesde: expect.any(String) });
+
+    it('a conta de hoje não é a do envio: o pedido fica bloqueado, a incerteza continua, e voltar à conta anterior apaga o evento', async () => {
+      const id = await criarSemRespostaETrocar();
+      await cancelar(id);
+      expect(eventos.get(idFixo(id))!.corpo.status).toBe('confirmed');
+      expect(await pedidos()).toEqual([expect.objectContaining({ id, estado: 'bloqueado', erro: 'conexao_trocada' })]);
+      expect(await consulta(id)).toMatchObject({ resumo: incerta, destinos: [naPrimeira(id)] });
+      const antes = tokens.length;
+      await rodada();
+      expect(tokens).toHaveLength(antes);
+      await conectar();
+      await rodada();
+      expect(ativos()).toEqual([]);
+      expect(await pedidos()).toEqual([]);
+      expect(await consulta(id)).toMatchObject({ resumo: sincronizado, respondida: false, destinos: [] });
+    });
+
+    it.each([['chegou', true], ['não chegou', false]])('o envio %s à primeira conta, e o evento foi criado na segunda: só termina com as duas resolvidas', async (_nome, chegou) => {
+      const id = await criarSemRespostaETrocar(chegou);
+      await passar(1);
+      await rodada();
+      expect(eventos.get(daOutra(idFixo(id)))!.corpo.status).toBe('confirmed');
+      await cancelar(id);
+      expect(eventos.get(daOutra(idFixo(id)))!.corpo.status).toBe('cancelled');
+      expect(await pedidos()).toEqual([expect.objectContaining({ id, estado: 'bloqueado', erro: 'conexao_trocada' })]);
+      expect(await consulta(id)).toMatchObject({ destinos: [naPrimeira(id)] });
+      await conectar();
+      await rodada();
+      expect(ativos()).toEqual([]);
+      expect(await pedidos()).toEqual([]);
+    });
+
+    it('agenda do envio nunca identificada: "não achei" na conta de hoje não encerra, e o pedido termina bloqueado para conferência', async () => {
+      agendaFora = true;
+      const id = await criarSemRespostaETrocar();
+      agendaFora = false;
+      await cancelar(id);
+      expect(await consulta(id)).toMatchObject({ resumo: incerta, destinos: ['desconhecida'] });
+      for (const espera of [1, 5, 30, 120, 360, 1440]) {
+        expect(await pedidos()).toEqual([expect.objectContaining({ estado: 'pendente', espera })]);
+        await passar(espera);
+        await rodada();
+      }
+      expect(await pedidos()).toEqual([expect.objectContaining({ id, estado: 'bloqueado', erro: 'conta_desconhecida' })]);
+    });
+
+    it('agenda nunca identificada e evento vinculado: o evento é apagado, e o pedido espera conferência sem repetir', async () => {
+      await conectar();
+      agendaFora = true;
+      const { id } = await criar();
+      agendaFora = false;
+      await cancelar(id);
+      expect(ativos()).toEqual([]);
+      expect(await pedidos()).toEqual([expect.objectContaining({ id, estado: 'bloqueado', erro: 'conta_desconhecida' })]);
+      await rodada();
+      expect(escritas()).toEqual(['POST', 'DELETE']);
+    });
+
+    it('agenda nunca identificada e o Google fora do ar na exclusão: tenta de novo, em vez de pedir conferência', async () => {
+      await conectar();
+      agendaFora = true;
+      const { id } = await criar();
+      agendaFora = false;
+      aoReceber = fora;
+      await cancelar(id);
+      expect(await pedidos()).toEqual([expect.objectContaining({ id, estado: 'pendente', tentativas: 1, erro: 'falha_google_calendar' })]);
+    });
+
+    it('apagado, mas sem saber em qual agenda: confere de novo e termina, sem outro aviso', async () => {
+      await conectar();
+      const { id } = await criar();
+      agendaFora = true;
+      await cancelar(id);
+      expect(await pedidos()).toEqual([expect.objectContaining({ id, estado: 'pendente', tentativas: 1 })]);
+      agendaFora = false;
+      await passar(1);
+      await rodada();
+      expect(await pedidos()).toEqual([]);
+      expect(await consulta(id)).toMatchObject({ resumo: sincronizado, destinos: [] });
+    });
+
+    it('a Central escreve enquanto a ausência é conferida: confere outra vez antes de terminar', async () => {
+      await conectar();
+      aoReceber = async () => { throw new Error('rede'); };
+      const { id } = await criar();
+      await owner.query(`update agenda_consultas set google_resumo = google_resumo || jsonb_build_object('envioIncertoEm', $2::text, 'envioIncertoDesde', $2::text) where id=$1`,
+        [id, new Date(Date.now() - 3_600_000).toISOString()]);
+      let acessos = 0;
+      aoAutenticar = async () => {
+        if ((acessos += 1) > 1) return;
+        await owner.query('update agenda_consultas set google_escrita_seq = google_escrita_seq + 1, google_destinos_seq = google_escrita_seq + 1 where id=$1', [id]);
+      };
+      await cancelar(id);
+      expect(acessos).toBe(2);
+      expect(await pedidos()).toEqual([]);
+    });
+
+    it('visto ativo enquanto a ausência era conferida: a ausência não vale', async () => {
+      await conectar();
+      aoReceber = async () => { throw new Error('rede'); };
+      const { id } = await criar();
+      await owner.query(`update agenda_consultas set google_resumo = google_resumo || jsonb_build_object('envioIncertoEm', $2::text, 'envioIncertoDesde', $2::text) where id=$1`,
+        [id, new Date(Date.now() - 3_600_000).toISOString()]);
+      aoAutenticar = async () => { await owner.query(`update agenda_consultas set google_visto_ativo = nextval('google_observacoes_seq') where id=$1`, [id]); };
+      await cancelar(id);
+      expect(await pedidos()).toEqual([expect.objectContaining({ id, estado: 'pendente', tentativas: 1 })]);
+      aoAutenticar = async () => undefined;
+      await passar(1);
+      await rodada();
+      expect(await pedidos()).toEqual([]);
+    });
   });
 
   describe('a consulta muda durante o envio', () => {
@@ -441,6 +588,147 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
     });
   });
 
+  describe('reserva vencida com o envio parado (R4-798-03)', () => {
+    /** O primeiro envio para no acesso à conta, a reserva vence e outro envio conclui o pedido. */
+    const pararEAssumir = async () => {
+      let liberar!: () => void, chegou!: () => void;
+      const parado = new Promise<void>((r) => { liberar = r; }), noAcesso = new Promise<void>((r) => { chegou = r; });
+      aoAutenticar = async () => { aoAutenticar = async () => undefined; chegou(); await parado; };
+      const antigo = envios.enviarUm(a.tenantId);
+      await noAcesso;
+      await passar(15);
+      await rodada();
+      return async () => { liberar(); return antigo; };
+    };
+
+    it.each(['PATCH', 'DELETE'] as const)('%s: quem perdeu a reserva não chama o Google', async (metodo) => {
+      await conectar();
+      const { id } = await criar();
+      await semEnviar(() => (metodo === 'PATCH' ? remarcar(id) : cancelar(id)) as Promise<unknown>);
+      const retomar = await pararEAssumir();
+      expect(escritas()).toEqual(['POST', metodo]);
+      // Alguém mexe no evento depois: sem a conferência da reserva, o envio antigo escreveria por cima.
+      const gravado = eventos.get(idFixo(id))!;
+      gravado.versao += 1;
+      gravado.corpo.status = 'confirmed';
+      gravado.corpo.summary = 'trocado no Google';
+      await expect(retomar()).resolves.toBe('sem_reserva');
+      expect(escritas()).toEqual(['POST', metodo]);
+      expect(await consulta(id)).toMatchObject({ resumo: sincronizado, respondida: true });
+      expect(await pedidos()).toEqual([]);
+    });
+
+    it('quem perdeu a reserva não a renova para quem a tem agora, nem envia no lugar dele', async () => {
+      await conectar();
+      const { id } = await semEnviar(() => criar());
+      const parar = async () => {
+        let liberar!: () => void, chegou!: () => void;
+        const parado = new Promise<void>((r) => { liberar = r; }), noAcesso = new Promise<void>((r) => { chegou = r; });
+        aoAutenticar = async () => { chegou(); await parado; };
+        const envio = envios.enviarUm(a.tenantId);
+        await noAcesso;
+        return { envio, liberar };
+      };
+      const antigo = await parar();
+      await passar(15);
+      const novo = await parar();
+      await passar(5);
+      antigo.liberar();
+      await expect(antigo.envio).resolves.toBe('sem_reserva');
+      expect(escritas()).toEqual([]);
+      expect(await pedidos()).toEqual([expect.objectContaining({ id, reservado: true, espera: 10 })]);
+      novo.liberar();
+      await expect(novo.envio).resolves.toBe('enviado');
+      expect(escritas()).toEqual(['POST']);
+      expect(await consulta(id)).toMatchObject({ resumo: sincronizado, respondida: true });
+    });
+
+    it('versão recusada e repetida na mesma chamada: é uma escrita só, com um número e a resposta dela', async () => {
+      await conectar();
+      const { id } = await criar();
+      aoReceber = async () => { aoReceber = async () => undefined; return resposta(412); };
+      await remarcar(id);
+      expect(escritas()).toEqual(['POST', 'PATCH', 'PATCH']);
+      expect(await consulta(id)).toMatchObject({ resumo: sincronizado, respondida: true });
+    });
+
+    it('abandonada depois de uma recusa, com uma escrita da Central em curso: a da Central continua sem resposta', async () => {
+      await conectar();
+      const { id } = await criar();
+      aoReceber = async () => {
+        aoReceber = async () => undefined;
+        await owner.query('update agenda_consultas set google_escrita_seq = google_escrita_seq + 1, google_destinos_seq = google_escrita_seq + 1 where id=$1', [id]);
+        await semEnviar(() => remarcar(id));
+        return resposta(412);
+      };
+      await remarcar(id);
+      expect(await consulta(id)).toMatchObject({ resumo: sincronizado, respondida: false });
+    });
+
+    it('POST: quem perdeu a reserva não chama o Google', async () => {
+      await conectar();
+      const { id } = await semEnviar(() => criar());
+      const retomar = await pararEAssumir();
+      await expect(retomar()).resolves.toBe('sem_reserva');
+      expect(escritas()).toEqual(['POST']);
+      expect(await consulta(id)).toMatchObject({ resumo: sincronizado, respondida: true });
+    });
+
+    it('a reserva recomeça na última conferência: a chamada que sai tem o prazo inteiro', async () => {
+      await conectar();
+      await semEnviar(() => criar());
+      aoAutenticar = async () => { await passar(14); };
+      let espera: number | undefined;
+      aoReceber = async () => { espera = (await pedidos())[0].espera; };
+      await rodada();
+      expect(espera).toBe(15);
+    });
+
+    it('atualização aceita pelo Google com a resposta perdida: a tentativa seguinte vê o evento em dia e não avisa de novo', async () => {
+      await conectar();
+      const { id } = await criar();
+      aoResponder = async () => { throw new Error('rede'); };
+      const novo = await remarcar(id);
+      aoResponder = async () => undefined;
+      await passar(1);
+      await rodada();
+      expect(escritas()).toEqual(['POST', 'PATCH']);
+      expect(ativos()).toEqual([{ id: idFixo(id), inicio: novo }]);
+      expect(await pedidos()).toEqual([]);
+      expect(await consulta(id)).toMatchObject({ resumo: sincronizado });
+    });
+  });
+
+  describe('o mesmo conteúdo pedido de novo durante o envio (R4-798-05)', () => {
+    it('a criação em trânsito atende o pedido novo: nenhum PATCH', async () => {
+      await conectar();
+      let feito = false;
+      aoResponder = async () => {
+        if (feito) return;
+        feito = true;
+        await agenda.reprocessarIntegracoes(a.tenantId, (await um('select id from agenda_consultas')).id, a.admin);
+      };
+      const { id, inicio } = await criar();
+      expect(escritas()).toEqual(['POST']);
+      // Nem a leitura: o resultado já respondeu.
+      expect(chamadas.filter(({ metodo, url }) => metodo === 'GET' && url.includes('/events/'))).toEqual([]);
+      expect(ativos()).toEqual([{ id: idFixo(id), inicio }]);
+      expect(await pedidos()).toEqual([]);
+    });
+
+    it('com outra conta conectada no meio, o pedido novo continua na fila', async () => {
+      await conectar();
+      const { id } = await semEnviar(() => criar());
+      aoResponder = async () => {
+        aoResponder = async () => undefined;
+        await conectar(a, 'token-outro');
+        await semEnviar(() => agenda.reprocessarIntegracoes(a.tenantId, id, a.admin));
+      };
+      await expect(envios.enviarUm(a.tenantId)).resolves.toBe('repetir');
+      expect(await pedidos()).toEqual([expect.objectContaining({ id, pedido: 2, estado: 'pendente' })]);
+    });
+  });
+
   describe('falhas do Google', () => {
     it('espera cada vez mais entre as tentativas; depois da última, bloqueia e para', async () => {
       await conectar();
@@ -565,6 +853,9 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
   describe('consulta que já começou (decisão 2)', () => {
     const comecou = (id: string) => owner.query(`update agenda_consultas set inicio_em=now() - interval '1 minute' where id=$1`, [id]);
 
+    /** O relógio é o de verdade: trocar o horário mudaria também o conteúdo do evento, e seria outra a razão de não enviar. */
+    const comecaEmUmSegundo = (id: string) => owner.query(`update agenda_consultas set inicio_em=now() + interval '1 second' where id=$1`, [id]);
+
     it.each([['criação', false], ['atualização', true]])('%s na fila sai sem chamar o Google', async (_nome, comEvento) => {
       await conectar();
       const { id } = await (comEvento ? criar() : semEnviar(() => criar()));
@@ -574,6 +865,43 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
       await rodada();
       expect(chamadas).toEqual([]);
       expect(await pedidos()).toEqual([]);
+    });
+
+    it.each([['a criação', false], ['a atualização', true]])('o horário chega durante o acesso à conta: %s não sai (R4-798-02)', async (_nome, comEvento) => {
+      await conectar();
+      const { id } = await (comEvento ? criar() : semEnviar(() => criar()));
+      if (comEvento) await semEnviar(() => remarcar(id));
+      await comecaEmUmSegundo(id);
+      chamadas = [];
+      aoAutenticar = () => esperar(1_200);
+      await rodada();
+      expect(tokens.length).toBeGreaterThan(0);
+      expect(escritas()).toEqual([]);
+      expect(await pedidos()).toEqual([]);
+      expect(await consulta(id)).toMatchObject({ respondida: true });
+    });
+
+    it('o horário chega entre uma tentativa e outra da atualização recusada por versão: ela não se repete (R4-798-02)', async () => {
+      await conectar();
+      const { id } = await criar();
+      await semEnviar(() => remarcar(id));
+      await comecaEmUmSegundo(id);
+      chamadas = [];
+      aoReceber = async () => { await esperar(1_200); return resposta(412); };
+      await rodada();
+      expect(escritas()).toEqual(['PATCH']);
+      expect(await pedidos()).toEqual([]);
+      expect(await consulta(id)).toMatchObject({ respondida: true });
+    });
+
+    it('cancelamento ainda sai, mesmo que o horário chegue durante o envio', async () => {
+      await conectar();
+      const { id } = await criar();
+      await semEnviar(() => cancelar(id));
+      await comecaEmUmSegundo(id);
+      aoAutenticar = () => esperar(1_200);
+      await rodada();
+      expect(ativos()).toEqual([]);
     });
 
     it('cancelamento ainda sai', async () => {
@@ -620,6 +948,31 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
       await rodada();
       expect(escritas()).toEqual([]);
       expect(await pedidos()).toEqual([expect.objectContaining({ id, estado: 'pendente', tentativas: 0, erro: null })]);
+      // R4-798-04: nada saiu, então não há envio sem resposta, nem agora nem depois que a ficha volta e o evento é criado.
+      expect(await consulta(id)).toMatchObject({ respondida: true, destinos: [] });
+      jest.restoreAllMocks();
+      await estadoDaFicha(id, 'ACTIVE');
+      await passar(1);
+      await rodada();
+      expect(ativos()).toHaveLength(1);
+      expect(await consulta(id)).toMatchObject({ respondida: true });
+    });
+
+    it('a conta falha enquanto a ficha entra em eliminação: também não fica envio sem resposta (R4-798-04)', async () => {
+      await conectar();
+      const { id } = await semEnviar(() => criar());
+      aoAutenticar = async () => { await estadoDaFicha(id, 'DELETION_PENDING'); throw new Error('rede'); };
+      await rodada();
+      expect(await consulta(id)).toMatchObject({ respondida: true, destinos: [] });
+    });
+
+    it('a atualização recusada por versão é abandonada com a ficha em eliminação: a recusa é resposta (R4-798-04)', async () => {
+      await conectar();
+      const { id } = await criar();
+      aoReceber = async () => { await estadoDaFicha(id, 'DELETION_PENDING'); return resposta(412); };
+      await remarcar(id);
+      expect(escritas()).toEqual(['POST', 'PATCH']);
+      expect(await consulta(id)).toMatchObject({ respondida: true });
     });
 
     it('entra em eliminação depois da reserva: nem o acesso à conta é pedido, e nenhum envio fica sem resposta', async () => {

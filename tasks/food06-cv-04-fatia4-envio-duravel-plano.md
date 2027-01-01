@@ -165,6 +165,17 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
 - **Reserva de 15 minutos.** Quem reservou e caiu devolve o pedido depois disso. Uma mudança durante o envio não toma a reserva: soma 1 ao
   `pedido`, e quem está enviando repete ao terminar, até três vezes na requisição; o resto fica para a rotina. Dois envios da mesma
   consulta nunca andam juntos.
+- **Última conferência antes de cada POST, PATCH e DELETE**, sob as travas ficha → consulta → pedido: o conteúdo ainda vale, a consulta não
+  começou (o cancelamento sai mesmo depois) e a reserva ainda é de quem envia. Ela recomeça os 15 minutos. A chamada desiste em 15
+  segundos, então outro envio só pode começar com a anterior encerrada e passada a janela de 10 minutos de um POST sem resposta.
+- **O número da escrita só existe a partir dessa conferência.** Envio abortado antes dela não deixa escrita sem resposta. Abortado depois de o
+  Google recusar a versão (412), o número é dado por respondido.
+- **Evento que já está como o PATCH o deixaria não é escrito de novo:** uma atualização aceita cuja resposta se perdeu termina sem outro aviso.
+  Vale também para a Central.
+- **Pedido renovado durante o envio** é dado por atendido se o que o Google confirmou é o estado de agora, na mesma conta. Senão, repete.
+- **Cancelamento só termina com todas as agendas possíveis resolvidas.** A agenda da conexão de hoje é identificada antes. Se ela não está
+  na lista, nada é conferido nela, e o pedido bloqueia com `conexao_trocada`. "Não achei" vale só para a agenda conferida. Lista
+  que não conta a história inteira: tenta, e termina em `conta_desconhecida`, para conferência por uma pessoa.
 - **Um caminho só para criar, remarcar, cancelar e reprocessar** pela agenda. `compensarEventoGoogleCriado` deixou de existir na agenda.
 - **Pedido bloqueado volta sozinho** com uma credencial diferente da que falhou, própria ou compartilhada. Também sai, sem chamar o Google,
   quando a consulta começa ou é cancelada sem nunca ter ido ao Google.
@@ -174,6 +185,11 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
 
 Limites conhecidos:
 
+- **Consulta com evento anterior à migration 1094**, cancelada, termina em `conta_desconhecida` mesmo com a exclusão confirmada: no banco, ela é
+  igual a uma consulta cujo envio foi para uma agenda que o Google não identificou.
+- **Processo congelado entre a última conferência e a chamada** por mais de 15 minutos ainda poderia enviar depois de perder a reserva. Nenhuma
+  conferência no nosso lado fecha isso; no PATCH, o `If-Match` recusa se o evento já mudou.
+- **Os motivos `conexao_trocada` e `conta_desconhecida` ainda não têm texto na tela**, até a 4c.
 - **Mudança com o Google desconectado não entra na fila** (decisão 4). Se a consulta já tinha evento, ele fica com o estado antigo até
   alguém reprocessar depois de reconectar, como antes. Se ela já tinha pedido na fila, o pedido vale pelo estado novo.
 - **A Central ainda chama o Google por conta própria**, com a precedência atual, até a 4c. O pedido que ela tornou desnecessário sai da fila

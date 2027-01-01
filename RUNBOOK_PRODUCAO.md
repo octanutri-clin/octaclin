@@ -364,8 +364,9 @@ versao nova. Executar exige a autorizacao do proprietario no dia, no formato de 
 **O commit em vigor.** E o commit aprovado para esta atualizacao, completo, com 40 caracteres. Backend, web e bloco do PowerShell usam sempre
 o mesmo. Se for preciso trocar, o novo passa a valer em todos os passos, **nos dois servicos**, e entra por `Republicar fechado`, no fim
 desta secao. Ele tem de ser anterior a migration `1100`: com ela no codigo, o comando do passo 11 para sem alterar nada, porque a lista de
-pendentes deixa de ser a das seis. A `1100` entra depois, pelo procedimento comum, e antes de publicar um commit que a tenha: inclusive antes
-de religar o Auto-Deploy no passo 19.
+pendentes deixa de ser a das seis. Este roteiro termina inteiro, com as provas dele e com o Auto-Deploy desligado, antes de qualquer passo da
+`1100`. Depois dela, a prova `estado` daqui recusa o banco, porque encontra uma migration que o commit em vigor nao conhece. A `1100` tem etapa
+propria: `Migration 1100: etapa propria`, em `Google Calendar`.
 
 **O registro da atualizacao.** Uma anotacao so, sem segredo, comecada no passo 1 e nunca sobrescrita ao retomar. Guarda:
 
@@ -578,8 +579,10 @@ novas ou alteradas. Nenhuma pode dar erro. Em outra janela, anonima, o endereco 
     - as rotinas que a versao antiga ja tinha, como os lembretes e a que apaga dados vencidos da comunidade, a cada 5 minutos.
 18. Esperar `Live` e mais 10 minutos. Conferir nos eventos o commit em vigor e, em `/health/detalhado`, o `papel` esperado (`all` se a variavel
     nao existia), `manutencao` `false`, e `banco`, `migracoes` e `redis` `ok`. Se algo faltar, `Parada`.
-19. Se o `Health Check Path` foi trocado no passo 2, ele pode voltar ao valor original agora. So depois disso religar o Auto-Deploy, se o
-    proprietario quiser, e liberar merges na `main`. Remover a copia de trabalho com `git worktree remove ../octaclin-producao`.
+19. Se o `Health Check Path` foi trocado no passo 2, ele pode voltar ao valor original agora. Remover a copia de trabalho com
+    `git worktree remove ../octaclin-producao`. Este roteiro acaba aqui, e **o Auto-Deploy continua desligado**: se a `main` ja tem a migration
+    `1100`, liga-lo publicaria um backend que precisa dela. Religar e o ultimo passo de `Migration 1100: etapa propria`, se o proprietario
+    quiser. Se a `main` ainda nao a tem, pode ser agora, e volta a ser desligado antes do merge dela.
 
 **Se precisar voltar atras**
 
@@ -1815,16 +1818,48 @@ horizonte. As incrementais usam somente o `syncToken` persistido.
 `ProcessadorEnviosGoogle` repete o que falhou, a cada minuto, em `OCTACLIN_PROCESSO=all` ou `worker`. As esperas sao de 1, 5 e 30 minutos e
 2, 6 e 24 horas; depois, ou com o Google desconectado ou revogado, o pedido fica `bloqueado`.
 
-- **Antes do deploy:** aplicar a migration `1720000001100-EnviosGoogleAgenda` fora de banda. Sem ela, marcar, remarcar e cancelar consulta
-  falham em quem usa o Google. Ela cria uma tabela vazia e nao envia nada do passado.
-- **Bloqueado por conexao:** o profissional reconecta o Google na Agenda, e a rotina retoma. Nao apagar nem editar a linha a mao.
-- **Bloqueado por falha:** remarcar a consulta ou usar `Tentar integracoes novamente` recomeca as tentativas.
+- **Antes do deploy:** a migration `1720000001100-EnviosGoogleAgenda` e pre-requisito do backend inteiro. Sem a tabela, marcar, remarcar e
+  cancelar consulta falham **tambem em quem nao usa o Google**, e a eliminacao de ficha falha. Ver `Migration 1100: etapa propria`, abaixo.
+- **Bloqueado por conexao (`google_desconectado`, `google_revogado`):** o profissional reconecta o Google na Agenda, e a rotina retoma. Nao
+  apagar nem editar a linha a mao.
+- **Bloqueado por conta trocada (`conexao_trocada`):** a consulta foi cancelada, e o evento pode estar na conta do Google usada antes. O
+  profissional conecta a conta anterior, a rotina apaga o evento e, depois disso, ele reconecta a conta de hoje. Sem acesso a conta anterior, apagar o
+  evento nela a mao; o pedido continua bloqueado, sem chamar o Google.
+- **Bloqueado por conta nao identificada (`conta_desconhecida`):** a consulta foi cancelada, e o OctaClin nao sabe em quais contas o evento ja
+  esteve. E o caso das consultas com evento criadas antes da migration `1094`, mesmo com o evento da conta de hoje ja apagado. O profissional
+  confere a agenda das contas que usou e apaga o evento, se houver. O pedido continua bloqueado, sem chamar o Google.
+- **Bloqueado por falha (`falha_google_calendar`):** remarcar a consulta ou usar `Tentar integracoes novamente` recomeca as tentativas.
 - **Log:** falha em `Envios ao Google Agenda`, so com contadores, e do banco ou do codigo. Falha do Google nao vai ao log: fica no pedido
   e na situacao mostrada na consulta.
 - **Rollback:** reverter o deploy e deixar a tabela. Os pedidos param, a versao anterior volta a chamar o Google na hora, e o botao de
   reprocessar funciona. Ao publicar de novo, o pedido ja atendido sai sem outro aviso ao paciente. A versao anterior nao
   conhece a tabela: com a limpeza da agenda ligada, eliminar ou limpar uma ficha com pedido na fila e recusado pelo banco, sem perder nada, ate
   a versao nova voltar. Desfazer a migration recusa com pedido na fila.
+
+#### Migration 1100: etapa propria
+
+Vale para staging e para producao, cada um com a sua autorizacao do proprietario no dia. Em producao, so depois de o roteiro
+`Producao parada antes da 1093: sequencia unica` ter terminado, e com o Auto-Deploy desligado ate o passo 5. No staging, os passos 1 a 3
+acontecem antes do merge, que publica sozinho.
+
+1. Conferir o alvo sem copiar a URL para lugar nenhum: projeto, branch e banco no painel do Neon, e `select current_database(), current_user`.
+   O usuario e a role owner, e nunca a do runtime.
+2. Com um commit que tenha a `1100`, rodar `migration:show` nesse banco. A unica pendente tem de ser `EnviosGoogleAgenda1720000001100`. Com
+   qualquer outra, parar sem aplicar nada.
+3. Guardar um ponto de restauracao (branch do Neon) e rodar `migration:run` com a role owner. Depois conferir, trocando `<role do runtime>`:
+
+   ```sql
+   select relrowsecurity, relforcerowsecurity from pg_class where oid = 'public.agenda_envios_google'::regclass;
+   select policyname from pg_policies where tablename = 'agenda_envios_google';
+   select p, has_table_privilege('<role do runtime>', 'public.agenda_envios_google', p)
+   from unnest(array['select', 'insert', 'update', 'delete']) p;
+   select count(*) from agenda_envios_google;
+   ```
+
+   O esperado e `t | t`, a policy `agenda_envios_google_tenant`, `t` nas quatro permissoes e zero linhas. Se faltar algo, nao publicar: o
+   backend que esta no ar nao usa a tabela e continua funcionando.
+4. Publicar o backend com o commit que tem a fila e conferir `/health/detalhado` e uma consulta sintetica marcada e cancelada.
+5. So entao religar o Auto-Deploy, se o proprietario quiser.
 
 ## Healthchecks recomendados
 

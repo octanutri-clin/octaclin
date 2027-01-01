@@ -205,6 +205,15 @@ export function iniciarCancelamentoGoogle(consulta: AgendaConsultaOrm, seq: stri
 }
 
 /**
+ * R4-798-04: a escrita tinha número, mas ficou provado que nada dela está em trânsito (o Google recusou a versão, e ela foi abandonada).
+ * O resumo não muda. Só o último número alocado: um mais antigo já ficou para trás na alocação seguinte.
+ */
+export async function responderEscritaAbandonada(gerenciador: EntityManager, tenantId: string, consultaId: string, seq: string): Promise<void> {
+  await gerenciador.query(`UPDATE agenda_consultas SET google_resumo_seq = google_escrita_seq
+    WHERE id = $1 AND tenant_id = $2 AND google_escrita_seq = $3::bigint AND google_resumo_seq < google_escrita_seq`, [consultaId, tenantId, seq]);
+}
+
+/**
  * O conteúdo desta escrita ainda é o que a consulta pede. Escrita de evento: consulta não cancelada e mesma
  * projeção (status encerrado estável, como `concluida`, não supera a escrita: R4-709-12). Cancelamento: consulta
  * cancelada.
@@ -229,21 +238,22 @@ export function escritaGoogleVigente(consulta: AgendaConsultaOrm, escrita: Escri
 /**
  * Decisão única, sob o lock ficha → consulta, logo antes do PATCH (R4-709-03): ficha que não aceita escrita não
  * envia; conteúdo superado não envia. R4-779-04: quando o envio é um POST (`destino` informado), grava antes dele a agenda
- * que vai recebê-lo. Não grava mais nada.
+ * que vai recebê-lo. Não grava mais nada. `conferir` (CV-04 fatia 4b): o que mais quem chama precisa provar sob as mesmas travas.
  */
 export async function decidirEscritaGoogle(
   gerenciador: EntityManager,
   tenantId: string,
   consultaId: string,
   escrita: EscritaGoogle,
-  destino?: string | null
+  destino?: string | null,
+  conferir?: (consulta: AgendaConsultaOrm) => Promise<boolean>
 ): Promise<DecisaoEscritaGoogle> {
   const consulta = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
-    finalidade: 'escrita',
+    finalidade: escrita.tipo === 'cancelamento' ? 'cancelamento' : 'escrita',
     ignorarFichaBloqueada: true
   });
   if (!consulta) return 'ficha_indisponivel';
-  if (!escritaGoogleVigente(consulta, escrita)) return 'superada';
+  if (!escritaGoogleVigente(consulta, escrita) || (conferir && !(await conferir(consulta)))) return 'superada';
   if (destino !== undefined) await gerenciador.query(SQL_GRAVAR_DESTINO_GOOGLE, [consultaId, tenantId, destino]);
   return 'vigente';
 }
@@ -526,7 +536,9 @@ async function registrarResultado(
   let gravou = false;
   const vinculoDoResultado = google.sincronizado ? { calendarId: google.calendarId, eventId: google.eventId } : undefined;
   if (google.sincronizado && !vinculoDaConsulta(consulta)) {
-    await gravarVinculoGoogle(gerenciador, tenantId, consulta, google, { destino: google.destinoComEvento });
+    await gravarVinculoGoogle(gerenciador, tenantId, consulta, google,
+      // R4-798-01: o que um cancelamento acha, ele apaga. Não é um evento ativo numa agenda que falta identificar.
+      { destino: google.destinoComEvento, excluido: escrita.tipo === 'cancelamento' });
     gravou = true;
   }
   const vinculo = vinculoDaConsulta(consulta);
@@ -592,6 +604,8 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
     destinoSemEvento: _destinoSemEvento,
     destinoComEvento: _destinoComEvento,
     conexaoRevogada: _conexaoRevogada,
+    outraAgenda: _outraAgenda,
+    agendaConferida: _agendaConferida,
     ...resto
   } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;

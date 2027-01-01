@@ -112,6 +112,10 @@ export type ResultadoGoogleCalendar = {
       erro?: string;
       /** CV-04 fatia 4b: marca interna (nunca gravada) de credencial recusada pelo Google: só reconectar resolve. */
       conexaoRevogada?: true;
+      /** R4-798-01: marca interna (nunca gravada): a conta de hoje não alcança nenhuma das agendas em que o evento pode estar. */
+      outraAgenda?: true;
+      /** R4-798-01: marca interna (nunca gravada): a agenda em que esta conferência não achou o evento. */
+      agendaConferida?: string;
       /**
        * R4-709-49: marca interna (nunca gravada) de falha depois de o POST, a leitura ou o DELETE terem saído: o
        * evento de id determinístico da consulta pode existir no Google.
@@ -176,6 +180,7 @@ interface EventoGoogleBruto {
   etag?: unknown;
   status: string;
   htmlLink?: string;
+  summary?: string;
   description?: string;
   location?: string;
   attendees?: Array<{ email?: string }>;
@@ -333,12 +338,30 @@ function conteudoRecuperadoConfere(evento: EventoGoogleBruto, entrada: CriarEven
   );
 }
 
+/**
+ * R4-798-03: o evento lido já é o que o PATCH escreveria. Uma atualização aceita cuja resposta se perdeu termina aqui, sem avisar os
+ * convidados outra vez. Na dúvida (texto que o Google reformatou, outro convidado na lista), é diferente, e o PATCH sai.
+ */
+function eventoEmDia(evento: EventoGoogleBruto, entrada: CriarEventoGoogleEntrada): boolean {
+  const convidados = Array.isArray(evento.attendees) ? evento.attendees.length : 0;
+  return (
+    evento.status === 'confirmed' &&
+    evento.extendedProperties?.private?.octaclinConsultaId === entrada.consultaId &&
+    textoComparavel(evento.summary) === textoComparavel(entrada.resumo) &&
+    convidados === (textoComparavel(entrada.emailConvidado) ? 1 : 0) &&
+    conteudoRecuperadoConfere(evento, entrada)
+  );
+}
+
 /** Id determinístico do evento que o OctaClin cria para a consulta (o mesmo usado no POST idempotente). */
 /**
  * R4-709-29: o evento da consulta (id determinístico) existe cancelado no Google. Não é reprocessável: o OctaClin não
  * recria nem restaura o evento por conta própria.
  */
 export const MOTIVO_EVENTO_GOOGLE_CANCELADO = 'evento_google_cancelado';
+
+/** R4-798-01: erro fixo do cancelamento que depende de uma conta que não é a conectada hoje. */
+export const ERRO_OUTRA_CONTA_GOOGLE = 'O evento pode estar em outra conta do Google; conecte a conta anterior ou confira nela.';
 
 export function identificadorEventoGoogleDaConsulta(consultaId: string): string {
   return `octaclin${createHash('sha256').update(consultaId).digest('hex')}`;
@@ -422,6 +445,11 @@ export class ServicoGoogleCalendar {
      */
     envioIncertoDesde?: string;
     vinculo?: { calendarId: string; eventId: string };
+    /**
+     * R4-798-01: marcas de todas as agendas em que o evento pode estar. A agenda desta credencial é identificada antes: fora da lista,
+     * nada é conferido nem apagado, porque não provaria nada.
+     */
+    agendas?: string[];
     credenciais?: CredenciaisGoogleCalendar;
     decidirAvisoNoEnvio?: CancelarEventoGoogleEntrada['decidirAvisoNoEnvio'];
   }): Promise<ResultadoGoogleCalendar> {
@@ -431,6 +459,10 @@ export class ServicoGoogleCalendar {
     const eventId = entrada.vinculo?.eventId ?? this.identificadorEvento(entrada.consultaId);
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
+      const agenda = entrada.agendas && await this.lerDestino(entrada.consultaId, calendarId, accessToken);
+      if (agenda && !entrada.agendas?.includes(agenda)) {
+        return { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_OUTRA_CONTA_GOOGLE, outraAgenda: true };
+      }
       const resposta = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
         { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
@@ -459,7 +491,7 @@ export class ServicoGoogleCalendar {
             eventId
           )) ?? (await this.listarAlteradosDesde(calendarId, accessToken, undefined, eventId));
         if (!listado) throw new InternalServerErrorException('Listagem inconclusiva ao conferir evento Google Calendar.');
-        if (!listado.evento) return { ...nadaAApagar, eventoNaoEncontrado: true, naoEncontradoEm: listado.observadoEm };
+        if (!listado.evento) return { ...nadaAApagar, eventoNaoEncontrado: true, naoEncontradoEm: listado.observadoEm, ...(agenda ? { agendaConferida: agenda } : {}) };
         evento = listado.evento;
       } else {
         if (resposta.status === 410) return await excluido();
@@ -564,7 +596,10 @@ export class ServicoGoogleCalendar {
       const urlEvento = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(entrada.calendarId)}/events/${encodeURIComponent(entrada.eventId)}`;
       const condicional = Boolean(entrada.confirmarVigencia);
       for (let tentativa = 1; ; tentativa += 1) {
-        const etag = condicional ? await this.lerVersaoEvento(urlEvento, accessToken, aoLer) : undefined;
+        const atual = condicional ? await this.lerEventoComVersao(urlEvento, accessToken, aoLer) : undefined;
+        if (atual && eventoEmDia(atual, entrada)) {
+          return { sincronizado: true, calendarId: entrada.calendarId, eventId: entrada.eventId, ...(atual.htmlLink ? { htmlLink: atual.htmlLink } : {}) };
+        }
         const bloqueio = await this.conferirAntesDoEnvio(entrada);
         if (bloqueio) return bloqueio;
         const resposta = await fetch(`${urlEvento}?sendUpdates=all`, {
@@ -573,7 +608,7 @@ export class ServicoGoogleCalendar {
           headers: {
             Authorization: `Bearer ${accessToken}`,
             'Content-Type': 'application/json',
-            ...(etag ? { 'If-Match': etag } : {})
+            ...(atual ? { 'If-Match': atual.etag } : {})
           },
           body: JSON.stringify(this.montarCorpoEvento(entrada))
         });
@@ -657,8 +692,10 @@ export class ServicoGoogleCalendar {
     return corpo.id;
   }
 
-  /** R4-691-43: etag atual do evento, para o PATCH condicional. Sem etag, a escrita não é feita. */
-  private async lerVersaoEvento(urlEvento: string, accessToken: string, aoLer: (evento: RespostaEventoGoogle) => void): Promise<string> {
+  /** R4-691-43: o evento com a etag atual, para o PATCH condicional. Sem etag, a escrita não é feita. */
+  private async lerEventoComVersao(
+    urlEvento: string, accessToken: string, aoLer: (evento: RespostaEventoGoogle) => void
+  ): Promise<EventoGoogleBruto & { etag: string }> {
     const resposta = await fetch(urlEvento, {
       ...opcoesSegurasFetchExterno(),
       headers: { Authorization: `Bearer ${accessToken}` }
@@ -666,10 +703,10 @@ export class ServicoGoogleCalendar {
     const falha = new InternalServerErrorException(`Falha ao ler versao do evento Google Calendar: HTTP ${resposta.status}.`);
     // R4-709-05: status antes do corpo; corpo que não é JSON vira a mesma mensagem fixa, sem conteúdo remoto.
     if (!resposta.ok) throw falha;
-    const corpo = (await lerJsonSemConteudoRemoto(resposta)) as (RespostaEventoGoogle & { etag?: unknown }) | undefined;
+    const corpo = (await lerJsonSemConteudoRemoto(resposta)) as EventoGoogleBruto | undefined;
     if (corpo && typeof corpo === 'object') aoLer(corpo);
     if (typeof corpo?.etag !== 'string' || !corpo.etag) throw falha;
-    return corpo.etag;
+    return corpo as EventoGoogleBruto & { etag: string };
   }
 
   async cancelarEvento(entrada: CancelarEventoGoogleEntrada): Promise<ResultadoGoogleCalendar> {
@@ -689,6 +726,10 @@ export class ServicoGoogleCalendar {
           headers: { Authorization: `Bearer ${accessToken}`, ...(entrada.versao ? { 'If-Match': entrada.versao } : {}) }
         }
       );
+      // R4-798-01: não está na agenda do vínculo com esta credencial. Não prova nada sozinho; quem chama confere.
+      if (resposta.status === 404) {
+        return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Falha ao cancelar evento Google Calendar: HTTP 404.', eventoNaoEncontrado: true };
+      }
       if (!resposta.ok && resposta.status !== 410) {
         throw new InternalServerErrorException(`Falha ao cancelar evento Google Calendar: HTTP ${resposta.status}.`);
       }

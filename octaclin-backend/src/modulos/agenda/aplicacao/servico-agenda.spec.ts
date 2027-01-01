@@ -29,10 +29,6 @@ const REVISAO_TEMPLATE_EMAIL = revisaoTemplateMensagem({ id: 'template-email', c
 const avisosForaDaTransacao = (comunicacoes: { dispararAvisoAgenda: jest.Mock }) =>
   comunicacoes.dispararAvisoAgenda.mock.calls.filter(([, , opcoes]) => !(opcoes as { transacao?: unknown } | undefined)?.transacao);
 
-/** O que o envio decidiu sobre o aviso aos convidados, perguntado agora. */
-const avisoDoDelete = (google: { cancelarEvento: jest.Mock }) =>
-  (google.cancelarEvento.mock.calls.at(-1)![0] as { decidirAvisoNoEnvio: () => Promise<string> }).decidirAvisoNoEnvio();
-
 const usuarioColaborador: UsuarioAutenticado = {
   usuarioId: 'usuario-colaborador-1',
   tenantId: 'tenant-1',
@@ -82,6 +78,7 @@ function criarRepositorioFake(nome: string, dados: Record<string, unknown>) {
   ];
   return {
     linhas,
+    findOneOrFail: jest.fn(async ({ where }: { where: { id: unknown } }) => linhas(where.id)[0]),
     create: jest.fn((entrada: Record<string, unknown>) => entrada),
     save: jest.fn(async (entrada: Record<string, unknown>) => {
       const atual = nome === 'consulta' && entrada.id ? linhas(entrada.id)[0] : undefined;
@@ -238,6 +235,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
       Object.assign(linha, { reserva: undefined, estado, erro, venceEm: espera ? Infinity : 0 });
       return [[], 1];
     }
+    if (sql.startsWith('update agenda_envios_google set proxima_tentativa_em')) return [[], linha?.reserva === reserva ? 1 : 0];
     if (linha) linha.pedido += 1;
     return [[], linha ? 1 : 0];
   };
@@ -315,12 +313,17 @@ function criarServico(dados: Record<string, unknown> = {}) {
     gerarChaveAvisoConsulta: jest.fn((tenant: string, marca: { consultaId: string; tipo: string; versao: string }) =>
       `cega:${tenant}:${marca.consultaId}:${marca.tipo}:${marca.versao}`)
   } as unknown as CriptografiaDadosSensiveis;
+  /** O que o envio decidiu sobre o aviso aos convidados, perguntado como o adaptador: logo antes do DELETE. */
+  const avisosDoDelete: unknown[] = [];
   const googleCalendar = {
     // Sem conexão própria, a agenda compartilhada do servidor (padrão destes testes).
     versaoDaAgendaCompartilhada: jest.fn((): Buffer | undefined => Buffer.from('compartilhada')),
     criarEvento: jest.fn(async (): Promise<Record<string, unknown>> => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event', criadoAgora: true })),
     atualizarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' })),
-    cancelarEvento: jest.fn(async () => ({ sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' })),
+    cancelarEvento: jest.fn(async (entrada?: { decidirAvisoNoEnvio?: () => Promise<unknown> }) => {
+      avisosDoDelete.push(await entrada?.decidirAvisoNoEnvio?.());
+      return { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: 'https://calendar.google/event-editado' };
+    }),
     // R4-709-49: conferência do id determinístico da consulta cancelada sem vínculo (padrão: nenhum evento no Google).
     cancelarEventoDaConsultaSemVinculo: jest.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({
       sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true
@@ -364,6 +367,7 @@ function criarServico(dados: Record<string, unknown> = {}) {
   };
 
   return {
+    avisosDoDelete,
     templatesBanco,
     servico: new ServicoAgenda(
       executorTenant as never,
@@ -1439,7 +1443,9 @@ describe('ServicoAgenda', () => {
             googleEventId: null,
             googleResumo: { sincronizado: false, motivo: 'evento_google_ausente' },
             googleResumoSeq: '1',
-            googleEscritaSeq: '1'
+            googleEscritaSeq: '1',
+            googleDestinos: [],
+            googleDestinosSeq: '1'
           });
         /** Quem não usa a fila (a Central) confirmou a exclusão enquanto A estava no Google. */
         const excluirPelaCentral = (montado: ReturnType<typeof cenario>) =>
@@ -1542,6 +1548,10 @@ describe('ServicoAgenda', () => {
             envioIncertoEm: expect.any(String),
             envioIncertoDesde: expect.any(String)
           };
+          /** Como o adaptador: a agenda que vai receber o POST é registrada na última conferência antes dele. */
+          const enviar = async (entrada: unknown) => {
+            expect(await (entrada as { confirmarVigencia: (agenda: string) => Promise<Decisao> }).confirmarVigencia('agenda-a')).toBe('vigente');
+          };
           const respostaPerdida = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true };
           /** CV-04 fatia 4b: o pedido do cancelamento confere em seguida, mas a criação ainda pode estar chegando ao Google. */
           const aindaNaoAchou = { sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true };
@@ -1550,7 +1560,8 @@ describe('ServicoAgenda', () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
             montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(aindaNaoAchou);
-            montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+            montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: unknown) => {
+              await enviar(entrada);
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               return respostaPerdida;
             }) as never);
@@ -1564,7 +1575,8 @@ describe('ServicoAgenda', () => {
           it('tentar de novo confere o id da consulta no Google e apaga o evento ativo', async () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
-            montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+            montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: unknown) => {
+              await enviar(entrada);
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               return respostaPerdida;
             }) as never);
@@ -1582,7 +1594,8 @@ describe('ServicoAgenda', () => {
           it('conferência que falha mantém a pendência', async () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
-            montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+            montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: unknown) => {
+              await enviar(entrada);
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               return respostaPerdida;
             }) as never);
@@ -1596,7 +1609,8 @@ describe('ServicoAgenda', () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
             montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(aindaNaoAchou);
-            montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+            montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: unknown) => {
+              await enviar(entrada);
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               return respostaPerdida;
             }) as never);
@@ -1649,7 +1663,8 @@ describe('ServicoAgenda', () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
             montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(aindaNaoAchou);
-            montado.googleCalendar.criarEvento.mockImplementationOnce((async () => {
+            montado.googleCalendar.criarEvento.mockImplementationOnce((async (entrada: unknown) => {
+              await enviar(entrada);
               await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
               return respostaPerdida;
             }) as never);
@@ -1758,7 +1773,9 @@ describe('ServicoAgenda', () => {
         await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
         expect(montado.googleCalendar.atualizarEvento).toHaveBeenCalledTimes(2);
         expect(resumo(montado)).toEqual(expect.objectContaining({ sincronizado: true }));
-        expect(estadoBanco(montado).googleResumoSeq).toBe('2');
+        // R4-798-04: a que não saiu não gasta número; só a repetição tem um.
+        expect(estadoBanco(montado).googleEscritaSeq).toBe('1');
+        expect(estadoBanco(montado).googleResumoSeq).toBe('1');
       });
 
       it('controle: sem concorrência, a escrita é vigente e o resultado é gravado com o número da escrita', async () => {
@@ -1905,7 +1922,7 @@ describe('ServicoAgenda', () => {
       expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith({
         consultaId: 'consulta-1', calendarId: 'primary', eventId: 'event-1', credenciais: undefined, decidirAvisoNoEnvio: expect.any(Function)
       });
-      expect(await avisoDoDelete(montado.googleCalendar)).toBe('silencioso');
+      expect(montado.avisosDoDelete).toEqual(['silencioso']);
       expect(montado.comunicacoes.dispararAvisoAgenda).not.toHaveBeenCalled();
       expect(montado.comunicacoes.publicarEventoNotificacao).not.toHaveBeenCalled();
       ordemDeLocks(montado);
@@ -2017,7 +2034,7 @@ describe('ServicoAgenda', () => {
         const montado = cenario('DELETION_PENDING');
         await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
         expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'primary', eventId: 'event-1' }));
-        expect(await avisoDoDelete(montado.googleCalendar)).toBe('silencioso');
+        expect(montado.avisosDoDelete).toEqual(['silencioso']);
       });
 
       it('R4-691-01: ficha que entra em eliminação depois do commit também cancela no Google sem aviso', async () => {
@@ -2028,15 +2045,13 @@ describe('ServicoAgenda', () => {
         });
         await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
         expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledTimes(1);
-        expect(await avisoDoDelete(montado.googleCalendar)).toBe('silencioso');
+        expect(montado.avisosDoDelete).toEqual(['silencioso']);
       });
 
       it('R4-691-01: ficha ACTIVE mantém o aviso normal do Google (controle)', async () => {
         const montado = cenario('ACTIVE');
         await montado.servico.cancelarConsulta('tenant-1', 'consulta-1', {}, usuarioColaborador);
-        const entrada = (montado.googleCalendar.cancelarEvento.mock.calls as unknown[][])[0]?.[0] as Record<string, unknown> | undefined;
-        expect(entrada).toBeDefined();
-        expect(entrada?.notificarConvidados).not.toBe(false);
+        expect(montado.avisosDoDelete).toEqual(['notificar']);
       });
 
       describe('R4-691-44: o aviso do Google no cancelamento é decidido pela leitura no momento do DELETE', () => {

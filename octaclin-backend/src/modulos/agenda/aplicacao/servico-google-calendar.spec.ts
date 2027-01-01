@@ -310,6 +310,38 @@ describe('ServicoGoogleCalendar', () => {
       expect(((fetch as jest.Mock).mock.calls[3][1] as { headers: Record<string, string> }).headers['If-Match']).toBe('"v1"');
     });
 
+    describe('R4-798-01: com as agendas possíveis, a desta credencial é identificada antes de qualquer conferência', () => {
+      const agenda = { ok: true, status: 200, json: jest.fn(async () => ({ id: 'conta@exemplo.test' })) };
+      const marca = marcaDestinoGoogle('consulta-1', 'conta@exemplo.test');
+      const conferir = (agendas: string[]) =>
+        new ServicoGoogleCalendar().cancelarEventoDaConsultaSemVinculo({ consultaId: 'consulta-1', agendas, envioIncertoDesde: '2026-07-01T12:00:00.000Z' });
+
+      it('fora da lista: nada é conferido nem apagado, e a falha não prova nada', async () => {
+        configurar();
+        (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce(agenda);
+        const resultado = await conferir(['outra-marca']);
+        expect(resultado).toEqual({ sincronizado: false, motivo: 'falha_google_calendar', erro: expect.stringContaining('outra conta'), outraAgenda: true });
+        expect(metodos()).toHaveLength(2);
+      });
+
+      it('na lista e sem o evento: a ausência diz em que agenda foi conferida', async () => {
+        configurar();
+        (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce(agenda)
+          .mockResolvedValueOnce({ ok: false, status: 404 })
+          .mockResolvedValueOnce({ ok: true, status: 200, json: jest.fn(async () => ({ items: [], nextSyncToken: 'fim' })) });
+        expect(await conferir(['outra-marca', marca])).toMatchObject({ conferidoNoGoogle: true, eventoNaoEncontrado: true, agendaConferida: marca });
+      });
+
+      it('agenda que o Google não identifica: falha, sem conferência', async () => {
+        configurar();
+        (fetch as jest.Mock).mockResolvedValueOnce(token).mockResolvedValueOnce({ ok: false, status: 503 });
+        const resultado = await conferir([marca]);
+        expect(resultado).toMatchObject({ sincronizado: false, motivo: 'falha_google_calendar' });
+        expect(resultado).not.toHaveProperty('conferidoNoGoogle');
+        expect(metodos()).toHaveLength(2);
+      });
+    });
+
     it('R4-779-08: evento mudou depois da conferência (412) → falha que continua incerta', async () => {
       configurar();
       (fetch as jest.Mock)
@@ -939,6 +971,18 @@ describe('ServicoGoogleCalendar', () => {
     await expect(cancelar(identificadorEventoGoogleDaConsulta('consulta-1'))).resolves.toMatchObject({ destinoSemEvento: marcaDestinoGoogle('consulta-1', 'agenda@exemplo.test') });
   });
 
+  it('R4-798-01: 404 no DELETE do evento vinculado é falha marcada, e não prova de exclusão', async () => {
+    process.env.GOOGLE_CALENDAR_CLIENT_ID = 'c';
+    process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 's';
+    process.env.GOOGLE_CALENDAR_REFRESH_TOKEN = 'r';
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ access_token: 'token-1' }) })
+      .mockResolvedValueOnce({ ok: false, status: 404 }) as unknown as typeof fetch;
+    expect(await new ServicoGoogleCalendar().cancelarEvento({ consultaId: 'consulta-1', calendarId: 'primary', eventId: 'event-1' })).toEqual({
+      sincronizado: false, motivo: 'falha_google_calendar', erro: 'Falha ao cancelar evento Google Calendar: HTTP 404.', eventoNaoEncontrado: true
+    });
+  });
+
   it('R4-691-01: cancela sem avisar convidados quando notificarConvidados é false', async () => {
     process.env.GOOGLE_CALENDAR_CLIENT_ID = 'client-id';
     process.env.GOOGLE_CALENDAR_CLIENT_SECRET = 'client-secret';
@@ -1513,6 +1557,44 @@ describe('ServicoGoogleCalendar', () => {
       expect(requisicoes[2].ifMatch).toBe('"v1"');
       expect(resultado).toEqual({
         sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: undefined, ...visto
+      });
+    });
+
+    describe('R4-798-03: o evento que já está como o PATCH o deixaria não é escrito de novo', () => {
+      const igual = {
+        id: 'event-1', etag: '"v1"', status: 'confirmed', summary: 'Consulta sintetica', description: 'Sintetico',
+        htmlLink: 'https://calendar.exemplo.test/e', attendees: [{ email: 'Paciente@exemplo.test' }],
+        start: { dateTime: '2026-07-22T13:00:00-03:00' }, end: { dateTime: '2026-07-22T14:00:00-03:00' },
+        extendedProperties: { private: { octaclinConsultaId: 'consulta-1' } }
+      };
+      const atualizar = async (evento: Record<string, unknown>, mais: Record<string, unknown> = {}) => {
+        const requisicoes = googleFalso([200], { status: 200, texto: JSON.stringify(evento) });
+        const confirmarVigencia = jest.fn(async () => 'vigente' as const);
+        const resultado = await new ServicoGoogleCalendar().atualizarEvento({ ...entrada, emailConvidado: 'paciente@exemplo.test', confirmarVigencia, ...mais });
+        return { resultado, metodos: requisicoes.map((r) => r.metodo), decisoes: confirmarVigencia.mock.calls.length };
+      };
+
+      it('igual: sincronizado com o link do evento, sem PATCH e sem decisão de envio', async () => {
+        expect(await atualizar(igual)).toEqual({
+          resultado: { sincronizado: true, calendarId: 'primary', eventId: 'event-1', htmlLink: igual.htmlLink, ...visto }, metodos: ['POST', 'GET'], decisoes: 0
+        });
+      });
+
+      it.each<[string, Record<string, unknown>]>([
+        ['cancelado', { status: 'cancelled' }],
+        ['sem marcador da consulta', { extendedProperties: undefined }],
+        ['outro título', { summary: 'Outro' }],
+        ['outra descrição', { description: 'Outra' }],
+        ['outro horário', { start: { dateTime: '2026-07-22T12:00:00-03:00' } }],
+        ['outro local', { location: 'Sala 2' }],
+        ['sem o convidado', { attendees: undefined }],
+        ['um convidado a mais', { attendees: [...igual.attendees, { email: 'outro@exemplo.test' }] }]
+      ])('controle, %s: o PATCH sai', async (_nome, diferenca) => {
+        expect((await atualizar({ ...igual, ...diferenca })).metodos).toEqual(['POST', 'GET', 'PATCH']);
+      });
+
+      it('controle, convidado que a consulta não tem mais: o PATCH sai', async () => {
+        expect((await atualizar(igual, { emailConvidado: undefined })).metodos).toEqual(['POST', 'GET', 'PATCH']);
       });
     });
 

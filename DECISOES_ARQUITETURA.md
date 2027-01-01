@@ -221,6 +221,11 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   transacao e registram com a precedencia abaixo. Dono unico por estado: ficha
   nao eliminada, esta fila; ficha `DELETED`, a fila de remocao
   (`agenda_remocoes_google`). Excecao ate a fatia 4c: a Central operacional.
+  Antes de cada POST, PATCH e DELETE, uma ultima conferencia sob as mesmas travas
+  confirma conteudo, horario de inicio e reserva, renova a reserva e so entao
+  aloca o numero da escrita. O cancelamento termina quando cada agenda possivel
+  tem prova de exclusao ou ausencia; sem acesso a uma delas, fica bloqueado com
+  motivo, para uma pessoa resolver.
 - Concorrencia: toda mutacao que ocupa ou libera horario adquire trava
   transacional por `tenantId` e `profissionalId`, cobrindo a corrida entre as
   tabelas de consulta e bloqueio manual.
