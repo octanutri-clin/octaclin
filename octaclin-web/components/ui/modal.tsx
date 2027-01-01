@@ -140,6 +140,8 @@ interface ModalConfirmacaoProps {
   rotuloConfirmar?: string;
   rotuloCancelar?: string;
   rotuloSecundario?: string;
+  /** `primario` quando confirmar não apaga nem interrompe nada. */
+  varianteConfirmar?: 'primario' | 'perigo';
   confirmando?: boolean;
   aoConfirmar: () => void;
   aoCancelar: () => void;
@@ -153,6 +155,7 @@ export function ModalConfirmacao({
   rotuloConfirmar = 'Confirmar',
   rotuloCancelar = 'Cancelar',
   rotuloSecundario,
+  varianteConfirmar = 'perigo',
   confirmando = false,
   aoConfirmar,
   aoCancelar,
@@ -169,7 +172,7 @@ export function ModalConfirmacao({
         {rotuloSecundario && aoAcaoSecundaria ? <Botao type="button" variante="secundario" onClick={aoAcaoSecundaria} disabled={confirmando}>
           {confirmando ? 'Processando' : rotuloSecundario}
         </Botao> : null}
-        <Botao type="button" variante="perigo" onClick={aoConfirmar} disabled={confirmando}>
+        <Botao type="button" variante={varianteConfirmar} onClick={aoConfirmar} disabled={confirmando}>
           {confirmando ? 'Processando' : rotuloConfirmar}
         </Botao>
       </div>

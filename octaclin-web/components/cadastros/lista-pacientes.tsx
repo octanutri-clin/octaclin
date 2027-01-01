@@ -13,6 +13,7 @@ import { FiltrosPacientes } from '@/components/cadastros/filtros-pacientes';
 import { LixeiraPacientes } from '@/components/cadastros/lixeira-pacientes';
 import { Cartao, CartaoConteudo } from '@/components/ui/cartao';
 import { Etiqueta } from '@/components/ui/etiqueta';
+import { useDialogos } from '@/components/ui/dialogos';
 import { Aviso, AvisoRegiao, EsqueletoPagina, EstadoFalha, EstadoPermissaoNegada } from '@/components/ui/feedback';
 import { ModalConfirmacao } from '@/components/ui/modal';
 import { Tabela, TabelaCabecalho, TabelaConteudo, TabelaLinha, TabelaLinhas, TabelaVazia } from '@/components/ui/tabela';
@@ -80,6 +81,7 @@ function nomeProfissional(profissionais: ProfissionalResumo[], id: string) {
 }
 
 export function ListaPacientes() {
+  const { pedirTexto, dialogos } = useDialogos();
   const router = useRouter();
   const pathname = usePathname();
   const parametrosUrl = useSearchParams();
@@ -253,7 +255,16 @@ export function ListaPacientes() {
 
   async function convidar(paciente: PacienteResumo) {
     const emailPadrao = paciente.contato?.includes('@') ? paciente.contato : '';
-    const email = window.prompt(`Email para convite de ${paciente.nome}`, emailPadrao);
+    const email = await pedirTexto({
+      titulo: `Convidar ${paciente.nome} para o portal`,
+      mensagem: 'O convite gera um link de ativação para você enviar. Confira o endereço: ele será o acesso da pessoa ao portal.',
+      rotuloCampo: 'E-mail',
+      tipo: 'email',
+      valorInicial: emailPadrao,
+      tamanhoMaximo: 180,
+      rotuloConfirmar: 'Criar convite',
+      variante: 'primario'
+    });
     if (!email) return;
     setConvidandoId(paciente.id);
     setFalhaAcao(null);
@@ -285,6 +296,7 @@ export function ListaPacientes() {
 
   return (
     <section className="grid gap-4">
+      {dialogos}
       <Cartao><CartaoConteudo className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div><h2 className="text-base font-semibold">Lista de pacientes</h2><p className="mt-1 text-sm text-texto-suave">{dados?.total ?? 0} registros encontrados</p></div>
         <FaixaAcoes rotulo="Ações da lista de pacientes">

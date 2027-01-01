@@ -864,8 +864,12 @@ test('FOOD01 aplica medida explícita, recalcula com base escolhida e salva some
   await painelMedidas.getByRole('button', { name: 'Salvar edição' }).click();
   await expect(painelMedidas.getByText('Biblioteca atualizada.', { exact: false })).toBeVisible();
   const linhaRevisada = painelMedidas.getByRole('listitem').filter({ hasText: 'Copo revisado' });
-  page.once('dialog', dialog => dialog.accept());
   await linhaRevisada.getByRole('button', { name: 'Desativar' }).click();
+  const desativar = page.getByRole('alertdialog', { name: 'Desativar “Copo revisado”?' });
+  await desativar.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(linhaRevisada).toBeVisible();
+  await linhaRevisada.getByRole('button', { name: 'Desativar' }).click();
+  await desativar.getByRole('button', { name: 'Desativar' }).click();
   await expect(linhaRevisada).toHaveCount(0);
   const quantidade = page.getByRole('textbox', { name: 'Quantidade' }).nth(1);
   const gramas = page.getByRole('textbox', { name: 'Porcao (g)' }).nth(1);

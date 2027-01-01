@@ -29,6 +29,12 @@ async function preparar(page, papel, permissoes) {
 
 function pagina(itens) { return { itens, temMais: false }; }
 
+async function responder(page, pergunta, botao) {
+  const dialogo = page.getByRole('alertdialog', { name: pergunta });
+  await dialogo.getByRole('button', { name: botao, exact: true }).click();
+  await expect(dialogo).toHaveCount(0);
+}
+
 test('Fase 317: console revisa atividade e denúncias como texto simples', async ({ page }) => {
   const naoMockadas = await preparar(page, 'Professional', ['console.acessar', 'gamificacao.gerenciar', 'pacientes.gerenciar']);
   const textoSintetico = '<script>window.xssExecutou = true</script> texto da comunidade';
@@ -148,7 +154,6 @@ test('Fase 317: retirada elimina comentários e curtidas em memória e ignora re
     if(acao==='retirar-comentario'){retirado=true;payload={id:commentId,estado:'retirado',versao:2};}
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(payload)});
   });
-  page.on('dialog',dialog=>dialog.accept());
   await page.goto('/portal/gamificacao');
   await expect(page.getByText(post.texto,{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Comentários',exact:true}).click();
@@ -158,6 +163,7 @@ test('Fase 317: retirada elimina comentários e curtidas em memória e ignora re
   await page.getByRole('button',{name:'Comentários',exact:true}).click();
   await expect.poll(()=>typeof liberar).toBe('function');
   await page.getByRole('button',{name:'Retirar',exact:true}).click();
+  await responder(page,'Retirar este comentário?','Retirar comentário');
   await expect.poll(()=>retirado).toBe(true);
   await expect(page.getByText('Solicitação registrada.',{exact:false})).toBeVisible();
   const respostaAntiga=page.waitForResponse(response=>response.url().includes('/api/gamificacao-piloto/portal')&&response.request().postDataJSON().acao==='portal-comentarios');
@@ -181,15 +187,16 @@ test('Fase 317: moderador retira comentário e publicação sem denúncia',async
     if(acao==='console-retirar-post'){postRemoved=true;payload={id:postId,estado:'retirado',versao:2};}
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(payload)});
   });
-  page.on('dialog',dialog=>dialog.accept());
   await page.goto('/gamificacao/piloto');
   await expect(page.getByText(post.texto,{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Ver comentários',exact:true}).click();
   await expect(page.getByText('Comentário sintético sem denúncia',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Retirar comentário',exact:true}).click();
+  await responder(page,'Retirar este comentário?','Retirar comentário');
   await expect.poll(()=>commentRemoved).toBe(true);
   await expect(page.getByText('Comentário sintético sem denúncia',{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Retirar publicação',exact:true}).click();
+  await responder(page,'Retirar esta publicação?','Retirar publicação');
   await expect.poll(()=>postRemoved).toBe(true);await expect(page.getByText(post.texto,{exact:true})).toHaveCount(0);
 });
 
@@ -202,7 +209,7 @@ test('Fase 317: termo integral e novo convite exigem checkbox novo',async({page}
     if(acao==='portal-circulos')payload=pagina([{id:circleId,nome:'Convite Sintético',destinatarios:{clinica:'Clínica sintética',profissional:'Profissional sintético'},estado:'ativo',participacao:ativo?'ativo':'convidado',participacaoVersao:geracao,geracao,termoVersao:'317-comunidade-v1'}]);
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(payload)});
   });
-  page.on('dialog',dialog=>dialog.accept());await page.goto('/portal/gamificacao');
+  await page.goto('/portal/gamificacao');
   await expect(page.getByText(/Clínica: Clínica sintética · Profissional responsável: Profissional sintético/)).toBeVisible();
   await expect(page.getByText(/pela necessidade legal específica registrada/)).toBeVisible();
   await expect(page.getByText(/Para retornar, precisarei de novo convite e aceite/)).toBeVisible();
@@ -211,5 +218,83 @@ test('Fase 317: termo integral e novo convite exigem checkbox novo',async({page}
   await aceite.check();await page.getByRole('button',{name:'Aceitar convite',exact:true}).click();
   const sairDoCirculo=page.locator('#conteudo-principal').getByRole('button',{name:'Sair',exact:true});
   await expect(sairDoCirculo).toBeVisible();await sairDoCirculo.click();
+  await responder(page,'Sair do círculo?','Sair do círculo');
   await expect(aceite).not.toBeChecked();await expect(page.getByRole('button',{name:'Aceitar convite',exact:true})).toBeDisabled();
+});
+
+test('Fase 317: convite repetido diz o que se perde, e a decisão da denúncia exige texto',async({page})=>{
+  await preparar(page,'Professional',['console.acessar','gamificacao.gerenciar','pacientes.gerenciar']);
+  const caixasDoNavegador=[];page.on('dialog',dialog=>{caixasDoNavegador.push(dialog.type());void dialog.dismiss();});
+  let estado='nenhum';const enviados=[];
+  await page.route('**/api/pacientes/buscar',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({itens:[{id:patientId,nome:'Paciente Sintético'}],total:1})}));
+  await page.route('**/api/gamificacao-piloto/console',async route=>{
+    const corpo=route.request().postDataJSON();const {acao}=corpo;let payload=pagina([]);
+    if(acao==='console-circulos')payload=pagina([{id:circleId,nome:'Círculo Sintético',estado:'ativo',versao:1}]);
+    if(acao==='console-denuncias')payload=pagina([{id:'40000000-0000-4000-8000-000000000004',estado:'aberta',versao:1,evidencia:{texto:'Conteúdo sintético',motivo:'Revisão sintética'}}]);
+    if(acao==='console-convite')payload={estado,versao:3};
+    if(['convidar','decidir-denuncia'].includes(acao)){enviados.push(corpo);payload={id:circleId,estado:'convidado',versao:4};}
+    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(payload)});
+  });
+  await page.goto('/gamificacao/piloto');
+  await page.getByLabel('Escolha uma pessoa').selectOption(patientId);
+  await page.getByLabel('Círculo',{exact:true}).selectOption(circleId);
+  const convidar=page.getByRole('button',{name:'Convidar paciente selecionado'});
+
+  await convidar.click();
+  const primeiro=page.getByRole('alertdialog',{name:'Enviar convite?'});
+  await expect(primeiro).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(primeiro).toHaveCount(0);
+  await expect(convidar).toBeFocused();
+  expect(enviados).toEqual([]);
+
+  estado='ativo';await convidar.click();
+  const repetido=page.getByRole('alertdialog',{name:'Enviar um novo convite?'});
+  await expect(repetido).toContainText('encerra o atual e oculta o que ela publicou');
+  await repetido.getByRole('button',{name:'Enviar novo convite'}).click();
+  await expect.poll(()=>enviados.length).toBe(1);
+  expect(enviados[0]).toMatchObject({acao:'convidar',versaoEsperada:3});
+
+  await page.getByRole('button',{name:'Manter após revisão'}).click();
+  const decisao=page.getByRole('dialog',{name:'Manter conteúdo denunciado?'});
+  await expect(decisao.getByLabel('Justificativa')).toBeFocused();
+  await decisao.getByLabel('Justificativa').fill('   ');
+  await expect(decisao.getByRole('button',{name:'Manter conteúdo'})).toBeDisabled();
+  expect((await new AxeBuilder({page}).include('[role="dialog"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()).violations).toEqual([]);
+  await decisao.getByRole('button',{name:'Cancelar'}).click();
+  await expect(decisao).toHaveCount(0);
+  expect(enviados).toHaveLength(1);
+  await page.getByRole('button',{name:'Manter após revisão'}).click();
+  await decisao.getByLabel('Justificativa').fill('  Sem violação sintética.  ');
+  await decisao.getByRole('button',{name:'Manter conteúdo'}).click();
+  await expect.poll(()=>enviados.length).toBe(2);
+  expect(enviados[1]).toMatchObject({acao:'decidir-denuncia',retirar:false,justificativa:'Sem violação sintética.'});
+  expect(caixasDoNavegador).toEqual([]);
+});
+
+test('Fase 317: paciente denuncia em uma só janela, e desistir não envia',async({page})=>{
+  await preparar(page,'Patient',[]);const enviados=[];
+  const post={id:postId,texto:'Publicação sintética de outra pessoa',autor:'Nome B',versao:2,proprio:false,reacoes:{total:0,curti:false}};
+  await page.route('**/api/gamificacao-piloto/portal',async route=>{
+    const corpo=route.request().postDataJSON();const {acao}=corpo;let payload=pagina([]);
+    if(acao==='portal-circulos')payload=pagina([{id:circleId,nome:'Círculo Sintético',estado:'ativo',participacao:'ativo',participacaoVersao:1,geracao:1}]);
+    if(acao==='portal-feed')payload=pagina([post]);
+    if(acao==='denunciar'){enviados.push(corpo);payload={id:postId,estado:'aberta',versao:1};}
+    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(payload)});
+  });
+  await page.goto('/portal/gamificacao');
+  const denunciar=page.getByRole('button',{name:'Denunciar',exact:true});
+  const dialogo=page.getByRole('dialog',{name:'Denunciar este conteúdo?'});
+  await denunciar.click();
+  await expect(dialogo).toContainText('não remove o conteúdo automaticamente');
+  await dialogo.getByLabel('Por que este conteúdo precisa de revisão?').fill('Texto abandonado');
+  await page.keyboard.press('Escape');
+  await expect(dialogo).toHaveCount(0);await expect(denunciar).toBeFocused();
+  expect(enviados).toEqual([]);
+  await denunciar.click();
+  await expect(dialogo.getByLabel('Por que este conteúdo precisa de revisão?')).toHaveValue('');
+  await dialogo.getByLabel('Por que este conteúdo precisa de revisão?').fill('Motivo sintético');
+  await dialogo.getByRole('button',{name:'Enviar denúncia'}).click();
+  await expect.poll(()=>enviados.length).toBe(1);
+  expect(enviados[0]).toMatchObject({acao:'denunciar',motivo:'Motivo sintético',versaoEsperada:2});
 });

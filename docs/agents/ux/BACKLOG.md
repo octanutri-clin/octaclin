@@ -326,3 +326,10 @@ cada documento legal antes do aceite, hoje só há um resumo (PUX-05). Nutricion
 Desistir no motivo deixou de cancelar o documento (NUX-01, P1, corrigido); aplicados NUX-02 e NUX-03. Paciente N/A. Simulações sequenciais pelo
 agente principal, não independentes.
 [A, B e C](reports/DOCUMENTOS-CANCELAR-ABC-2027-01-01/consolidado.md).
+
+## Console e portal — janelas do sistema no lugar das caixas do navegador, revisões A, B e C, 2027-01-01
+
+Oito telas trocadas e uma regra que impede a volta. O convite repetido para um círculo passou a dizer o que se perde (NUX-01, P1, corrigido).
+Aplicados NUX-02, NUX-03 e PUX-01 a PUX-03. BACKLOG: convidar pela lista de pacientes no celular (NUX-B-01). Simulações sequenciais pelo
+agente principal, não independentes.
+[A, B e C](reports/DIALOGOS-SISTEMA-ABC-2027-01-01/consolidado.md).

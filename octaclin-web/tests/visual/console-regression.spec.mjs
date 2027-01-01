@@ -2956,6 +2956,36 @@ test.describe('lista de pacientes operacional', () => {
   });
 });
 
+test.describe('convite de acesso pela lista de pacientes', () => {
+  test('pede o e-mail em uma janela do sistema e só envia depois de confirmar', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop-chromium', 'No celular, os cartões da lista não têm a ação de convidar.');
+    await prepararDashboardMockado(page);
+    const convites = [];
+    await page.route('**/api/pacientes/*/convites-acesso', async (route) => {
+      convites.push(route.request().postDataJSON());
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ linkAtivacao: 'http://localhost/ativar/token-sintetico' }) });
+    });
+    await page.goto('/pacientes');
+    const convidar = page.getByRole('button', { name: 'Convidar paciente' }).first();
+    const janela = page.getByRole('dialog', { name: /^Convidar .+ para o portal$/ });
+    await convidar.click();
+    await expect(janela.getByLabel('E-mail')).toBeFocused();
+    await janela.getByLabel('E-mail').fill('paciente-sem-arroba');
+    await janela.getByRole('button', { name: 'Criar convite' }).click();
+    await expect(janela).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(janela).toHaveCount(0);
+    await expect(convidar).toBeFocused();
+    expect(convites).toEqual([]);
+    await convidar.click();
+    await janela.getByLabel('E-mail').fill('paciente@example.test');
+    expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
+    await janela.getByLabel('E-mail').press('Enter');
+    await expect(page.getByText('http://localhost/ativar/token-sintetico')).toBeVisible();
+    expect(convites).toEqual([{ email: 'paciente@example.test' }]);
+  });
+});
+
 test.describe('prontuario do paciente', () => {
   test('combina respostas históricas e medidas com data, origem e unidades no resumo', async ({ page }) => {
     const prontuario = await prepararProntuarioMockado(page);
@@ -4348,6 +4378,16 @@ test.describe('prontuario do paciente', () => {
     await expect(bibliotecaUi.getByRole('alert').filter({ hasText: 'Use pelo menos 3 letras ou números' })).toBeVisible();
     await bibliotecaUi.getByLabel('Buscar alimentos personalizados').fill('');
     await bibliotecaUi.getByRole('button', { name: 'Cadastrar alimento' }).click();
+    await bibliotecaUi.getByLabel('Nome', { exact: true }).fill('Alimento sintético abandonado');
+    await bibliotecaUi.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    const descartar = page.getByRole('alertdialog', { name: 'Descartar este alimento?' });
+    await descartar.getByRole('button', { name: 'Continuar editando' }).click();
+    await expect(bibliotecaUi.getByLabel('Nome', { exact: true })).toHaveValue('Alimento sintético abandonado');
+    await bibliotecaUi.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await descartar.getByRole('button', { name: 'Descartar' }).click();
+    await expect(bibliotecaUi.getByLabel('Nome', { exact: true })).toHaveCount(0);
+    await bibliotecaUi.getByRole('button', { name: 'Cadastrar alimento' }).click();
+    await expect(bibliotecaUi.getByLabel('Nome', { exact: true })).toHaveValue('');
     await bibliotecaUi.getByLabel('Nome', { exact: true }).fill('Alimento sintético parcial');
     await bibliotecaUi.locator('label').filter({ hasText: 'Base informada' }).locator('select').selectOption('porcao');
     await bibliotecaUi.getByLabel('Peso da porção (g)').fill('30');
@@ -5382,7 +5422,6 @@ test('Fase 313: episodios, series separadas, duplicatas e cobertura acessivel', 
     if (url.pathname.endsWith('/gestacoes')) return route.fulfill({ json: { itens: [g], proximoCursor: null } });
     return route.fulfill({ json: url.searchParams.has('cursor') ? { ...g, avaliacoes: [], proximoCursor: null } : g });
   });
-  page.on('dialog', dialog => dialog.accept());
   await page.goto('/pacientes/paciente-1');
   await page.getByRole('tab', { name: 'Avaliações', exact: true }).click();
   await page.getByRole('tab', { name: 'Antropometria', exact: true }).click();
@@ -5393,6 +5432,12 @@ test('Fase 313: episodios, series separadas, duplicatas e cobertura acessivel', 
   await page.getByRole('combobox', { name: 'Versão da referência', exact: true }).selectOption('2');
   await expect(page.getByRole('table', { name: 'Avaliações da referência 2' }).getByRole('row')).toHaveCount(2);
   await page.getByRole('button', { name: 'Liberar no portal' }).click();
+  const liberar = page.getByRole('alertdialog', { name: 'Liberar no portal?' });
+  await expect(liberar).toContainText('O paciente também precisará aceitar o termo');
+  await liberar.getByRole('button', { name: 'Cancelar' }).click();
+  expect(confirmouCompartilhamento).toBe(false);
+  await page.getByRole('button', { name: 'Liberar no portal' }).click();
+  await liberar.getByRole('button', { name: 'Liberar no portal' }).click();
   await expect.poll(() => confirmouCompartilhamento).toBe(true);
   await page.getByRole('button', { name: 'Carregar mais avaliações', exact: true }).click();
   await expect(page.getByText('Todas as avaliações disponíveis desta gestação foram carregadas. Cada versão usa sua própria base de peso e altura.')).toBeVisible();
