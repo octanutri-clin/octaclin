@@ -396,3 +396,10 @@ agendador registra todas as rotinas da aplicação. As travas por clínica escon
 `ModuloProcessamento`. Como evitar: `forRoot()` de infraestrutura fica em um módulo; mensagem de concorrência com uma instância só
 é sintoma, não ruído. Controle: `octaclin-backend/src/modulo-aplicacao.spec.ts` exige um agendador e nenhuma rotina declarada em dois
 módulos. Status do controle: automated.
+
+## 2027-01-01 — Exceção com prazo que o CI nunca cobrou
+
+Problema: a divergência de `@types/node` valia até 2026-10-28, e o CI seguiu verde mais de dois meses depois. Causa: o teste que confere
+o repositório real passava uma data fixa, anterior ao prazo; a regra do vencimento só era provada em repositório de mentira. Correção:
+Node 26 nos quatro lugares e a exceção removida. Como evitar: exceção com prazo se confere contra o repositório real na data de hoje.
+Controle: `scripts/validar-versao-node.spec.mjs`, sem data fixa. Status do controle: automated.
