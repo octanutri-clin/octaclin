@@ -351,3 +351,10 @@ NUX-01, NUX-02 e PUX-01. Simulações sequenciais pelo agente principal, não in
 Fecha NUX-B-02 da L5 (colunas do celular) e NUX-05 da revisão entre abas (diálogo mais curto). Sem P0/P1; aplicados NUX-01, NUX-02 e NUX-03.
 BACKLOG: menu de ações por cenário no celular (NUX-B-01). Paciente N/A. Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/FOOD06-CENARIOS-DUPLICAR-ABC-2027-01-01/consolidado.md).
+
+## Console — lixeira, convite no celular, consulta passada, entrega da ficha e horário LGPD, revisões A, B e C, 2027-01-01
+
+Fecha o convite pela lista no celular (NUX-B-01 dos diálogos), o lembrete ao remarcar consulta passada (NUX-03 do reenvio) e a orientação de
+entregar só o PDF (PUX-03 da exportação). Aplicados NUX-01 (P1), NUX-02 a NUX-04 e PUX-01 a PUX-03. BACKLOG: horário de Brasília na área de
+auditoria da clínica (NUX-B-03). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/CONSOLE-DIA-A-DIA-ABC-2027-01-01/consolidado.md).

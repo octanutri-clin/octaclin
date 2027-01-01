@@ -2720,6 +2720,22 @@ test.describe('agenda de producao', () => {
     await expect(antiga.getByText('Não enviado: a consulta já tinha começado').first()).toBeVisible();
     await expect(antiga.getByRole('button', { name: 'Tentar integrações novamente' })).toHaveCount(0);
     await expect(page.getByText('consulta_passada')).toHaveCount(0);
+
+    // Só a consulta que já começou lembra de avisar o paciente, antes e depois de remarcar.
+    const detalhes = page.getByRole('dialog', { name: 'Detalhes da consulta' });
+    const lembrete = detalhes.getByText('o OctaClin não avisa o paciente do horário novo');
+    await futura.getByRole('button', { name: 'Gerenciar consulta' }).click();
+    await expect(detalhes.getByLabel('Nova data e hora')).toBeVisible();
+    await expect(lembrete).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.route('**/api/agenda/consultas/passada', (rota) => rota.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify(consulta('passada', 'Paciente Que Passou', Date.now() + dia))
+    }));
+    await antiga.getByRole('button', { name: 'Gerenciar consulta' }).click();
+    await expect(lembrete).toBeVisible();
+    await detalhes.getByRole('button', { name: 'Remarcar' }).click();
+    await expect(page.getByText('O OctaClin não avisou o paciente do horário novo.')).toBeVisible();
+    await expect(lembrete).toHaveCount(0);
     await assertSemOverflowHorizontal(page);
   });
 
@@ -2957,8 +2973,7 @@ test.describe('lista de pacientes operacional', () => {
 });
 
 test.describe('convite de acesso pela lista de pacientes', () => {
-  test('pede o e-mail em uma janela do sistema e só envia depois de confirmar', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop-chromium', 'No celular, os cartões da lista não têm a ação de convidar.');
+  test('pede o e-mail em uma janela do sistema e só envia depois de confirmar', async ({ page }) => {
     await prepararDashboardMockado(page);
     const convites = [];
     await page.route('**/api/pacientes/*/convites-acesso', async (route) => {
@@ -2966,7 +2981,8 @@ test.describe('convite de acesso pela lista de pacientes', () => {
       await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ linkAtivacao: 'http://localhost/ativar/token-sintetico' }) });
     });
     await page.goto('/pacientes');
-    const convidar = page.getByRole('button', { name: 'Convidar paciente' }).first();
+    // Na tabela o botão é só o ícone; nos cartões do celular ele traz o nome do paciente.
+    const convidar = page.getByRole('button', { name: /^Convidar (paciente|.+ para o portal)$/ }).first();
     const janela = page.getByRole('dialog', { name: /^Convidar .+ para o portal$/ });
     await convidar.click();
     await expect(janela.getByLabel('E-mail')).toBeFocused();
@@ -2981,7 +2997,7 @@ test.describe('convite de acesso pela lista de pacientes', () => {
     await janela.getByLabel('E-mail').fill('paciente@example.test');
     expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
     await janela.getByLabel('E-mail').press('Enter');
-    await expect(page.getByText('http://localhost/ativar/token-sintetico')).toBeVisible();
+    await expect(page.getByText('http://localhost/ativar/token-sintetico')).toBeInViewport();
     expect(convites).toEqual([{ email: 'paciente@example.test' }]);
   });
 });

@@ -105,6 +105,9 @@ export function DialogoExportarFicha({ paciente, aoFechar, aoConcluir }: Props) 
         <p className="text-sm text-texto-suave">
           Entra só o que já foi salvo. Se algo não puder ser incluído, o arquivo LEIA-ME, dentro do ZIP, diz o que faltou.
         </p>
+        <p className="text-sm text-texto-suave">
+          Se o paciente só quer ler ou imprimir, entregue apenas o <strong className="text-tinta">ficha.pdf</strong>, que está dentro do ZIP. Se ele pediu a cópia completa, entregue o ZIP inteiro.
+        </p>
         {preparando ? (
           <p role="status" className="text-sm text-tinta">Preparando o arquivo. Pode levar alguns minutos; mantenha esta página aberta.</p>
         ) : (

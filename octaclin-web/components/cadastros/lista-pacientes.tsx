@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import type { Route } from 'next';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArchiveRestore, CheckCircle2, Download, Edit3, FileText, HeartPulse, KeyRound, Plus, RefreshCcw, Trash2, Upload } from 'lucide-react';
 import { Botao, classesBotao } from '@/components/ui/botao';
 import { ImportacaoPacientes } from '@/components/cadastros/importacao-pacientes';
@@ -33,6 +33,8 @@ import {
   listarProfissionais,
   restaurarPaciente
 } from '@/lib/cadastros-api';
+
+const ARQUIVADOS_POR_PAGINA = 100;
 
 function formatarData(valor?: string) {
   if (!valor) return '-';
@@ -95,10 +97,14 @@ export function ListaPacientes() {
   const [restaurandoId, setRestaurandoId] = useState<string | null>(null);
   const [arquivados, setArquivados] = useState<PacienteResumo[]>([]);
   const [lixeiraAberta, setLixeiraAberta] = useState(false);
+  const [totalArquivados, setTotalArquivados] = useState(0);
+  const [carregandoMaisArquivados, setCarregandoMaisArquivados] = useState(false);
+  const [erroMaisArquivados, setErroMaisArquivados] = useState<string | null>(null);
   const [carregandoLixeira, setCarregandoLixeira] = useState(false);
   const [ultimoArquivado, setUltimoArquivado] = useState<PacienteResumo | null>(null);
   const [convidandoId, setConvidandoId] = useState<string | null>(null);
   const [linkConvite, setLinkConvite] = useState<string | null>(null);
+  const linkConviteRef = useRef<HTMLDivElement>(null);
   const [pacienteParaArquivar, setPacienteParaArquivar] = useState<PacienteResumo | null>(null);
   const [busca, setBusca] = useState(() => parametrosUrl.get('busca') ?? '');
   const [filtroRisco, setFiltroRisco] = useState<'todos' | 'alto' | 'medio' | 'baixo'>(() => (parametrosUrl.get('risco') as 'todos' | 'alto' | 'medio' | 'baixo') || 'todos');
@@ -227,13 +233,40 @@ export function ListaPacientes() {
     setCarregandoLixeira(true);
     setFalhaAcao(null);
     try {
-      const resposta = await listarPacientesArquivados({ limite: 100 });
+      const resposta = await listarPacientesArquivados({ limite: ARQUIVADOS_POR_PAGINA });
       setArquivados(resposta.itens);
+      setTotalArquivados(resposta.total);
+      setErroMaisArquivados(null);
       setLixeiraAberta(true);
     } catch (erroAtual) {
       setFalhaAcao(classificarFalhaInterface(erroAtual, 'Não foi possível carregar a lixeira de pacientes.'));
     } finally {
       setCarregandoLixeira(false);
+    }
+  }
+
+  /** `todos`: a busca por nome só vale se percorrer a lixeira inteira. */
+  async function carregarMaisArquivados(todos: boolean) {
+    setCarregandoMaisArquivados(true);
+    setErroMaisArquivados(null);
+    let lista = arquivados;
+    let total = totalArquivados;
+    try {
+      do {
+        // Quem foi restaurado encurta a lista: a página sai do que já está na tela, e o repetido é descartado.
+        const resposta = await listarPacientesArquivados({ pagina: Math.floor(lista.length / ARQUIVADOS_POR_PAGINA) + 1, limite: ARQUIVADOS_POR_PAGINA });
+        const conhecidos = new Set(lista.map((item) => item.id));
+        const novos = resposta.itens.filter((item) => !conhecidos.has(item.id));
+        lista = [...lista, ...novos];
+        // Página sem ninguém novo: não há mais o que buscar, mesmo que a contagem do servidor tenha mudado.
+        total = novos.length ? resposta.total : lista.length;
+        setArquivados(lista);
+        setTotalArquivados(total);
+      } while (todos && lista.length < total);
+    } catch (erroAtual) {
+      setErroMaisArquivados(classificarFalhaInterface(erroAtual, 'Não foi possível carregar o restante da lixeira.').mensagem);
+    } finally {
+      setCarregandoMaisArquivados(false);
     }
   }
 
@@ -243,6 +276,7 @@ export function ListaPacientes() {
     try {
       await restaurarPaciente(paciente.id);
       setArquivados((atuais) => atuais.filter((item) => item.id !== paciente.id));
+      setTotalArquivados((atual) => Math.max(0, atual - 1));
       setUltimoArquivado((atual) => atual?.id === paciente.id ? null : atual);
       await carregar();
       setSucesso(`${paciente.nome} foi restaurado.`);
@@ -252,6 +286,11 @@ export function ListaPacientes() {
       setRestaurandoId(null);
     }
   }
+
+  // No celular o botão fica longe do topo: sem isto, o link aparece fora da tela.
+  useEffect(() => {
+    if (linkConvite) linkConviteRef.current?.scrollIntoView({ block: 'center' });
+  }, [linkConvite]);
 
   async function convidar(paciente: PacienteResumo) {
     const emailPadrao = paciente.contato?.includes('@') ? paciente.contato : '';
@@ -320,7 +359,7 @@ export function ListaPacientes() {
 
       {falhaVisivel ? <AvisoRegiao><Aviso variante="erro" mensagem={falhaVisivel.mensagem} aoFechar={() => { setFalhaAcao(null); setFalhaCarregamento(null); }} /></AvisoRegiao> : null}
       {sucesso ? <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte"><CheckCircle2 size={16} aria-hidden="true" /><span role="status" className="flex-1">{sucesso}</span>{ultimoArquivado && podeGerenciar ? <Botao type="button" tamanho="sm" variante="fantasma" onClick={() => void restaurar(ultimoArquivado)} carregando={restaurandoId === ultimoArquivado.id}><ArchiveRestore size={14} />Desfazer</Botao> : null}</div> : null}
-      {linkConvite ? <Cartao><CartaoConteudo className="text-sm text-texto-suave"><p className="font-medium text-tinta">Link de primeiro acesso</p><p className="mt-1 break-all">{linkConvite}</p></CartaoConteudo></Cartao> : null}
+      {linkConvite ? <Cartao ref={linkConviteRef}><CartaoConteudo className="text-sm text-texto-suave"><p className="font-medium text-tinta">Link de primeiro acesso</p><p className="mt-1 break-all">{linkConvite}</p></CartaoConteudo></Cartao> : null}
 
       <Tabela className="hidden lg:block"><TabelaConteudo larguraMinima="840px"><TabelaCabecalho densidade="compacta" className="grid-cols-[1.2fr_0.9fr_0.7fr_0.65fr_0.85fr_0.95fr_196px]"><span>Paciente</span><span>Responsável</span><span>Situação</span><span>Prioridade</span><span>Última consulta</span><span>Próxima ação</span><span>Ações</span></TabelaCabecalho><TabelaLinhas>
         {pacientes.length ? pacientes.map((paciente) => (
@@ -338,12 +377,12 @@ export function ListaPacientes() {
         )) : <TabelaVazia mensagem="Nenhum paciente encontrado com estes filtros." />}
       </TabelaLinhas></TabelaConteudo></Tabela>
 
-      <div className="grid gap-3 lg:hidden">{pacientes.map((paciente) => <Cartao key={paciente.id}><CartaoConteudo className="grid gap-3"><div className="flex items-start justify-between gap-3"><div className="min-w-0">{podeSelecionar ? <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={selecionados.includes(paciente.id)} onChange={(evento) => setSelecionados((atuais) => evento.target.checked ? [...atuais, paciente.id] : atuais.filter((id) => id !== paciente.id))} />Selecionar {paciente.nome}</label> : null}<Link href={`/pacientes/${paciente.id}` as Route} className="font-semibold text-tinta hover:underline">{paciente.nome}</Link><p className="mt-1 truncate text-xs text-texto-suave">{paciente.contato ?? paciente.id}</p></div><Etiqueta variante={variantePrioridade(paciente)}>{rotuloPrioridade(paciente)}</Etiqueta></div><div className="grid grid-cols-2 gap-2 text-xs text-texto-suave"><span>Responsável<br /><strong className="text-tinta">{nomeProfissional(profissionais, paciente.profissionalResponsavelId)}</strong></span><span>Última consulta<br /><strong className="text-tinta">{formatarData(paciente.ultimaConsultaConcluidaEm)}</strong></span><span className="col-span-2">Próxima ação<br /><strong className="text-tinta">{proximaAcao(paciente)}</strong></span></div><div className="flex flex-wrap gap-1"><Link href={`/pacientes/${paciente.id}` as Route} className="inline-flex min-h-11 items-center px-3 text-sm font-medium text-tinta hover:bg-superficie-hover">Abrir prontuário</Link>{podeGerenciar ? <><Link href={`/pacientes/${paciente.id}/editar` as Route} className={classesBotao({ variante: 'fantasma' })} aria-label={`Editar ${paciente.nome}`}><Edit3 size={16} /></Link><Botao type="button" variante="fantasma" onClick={() => setPacienteParaArquivar(paciente)} aria-label={`Arquivar ${paciente.nome}`}><Trash2 size={16} /></Botao></> : null}</div></CartaoConteudo></Cartao>)}{!pacientes.length ? <p className="px-1 py-6 text-sm text-texto-suave">Nenhum paciente encontrado com estes filtros.</p> : null}</div>
+      <div className="grid gap-3 lg:hidden">{pacientes.map((paciente) => <Cartao key={paciente.id}><CartaoConteudo className="grid gap-3"><div className="flex items-start justify-between gap-3"><div className="min-w-0">{podeSelecionar ? <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={selecionados.includes(paciente.id)} onChange={(evento) => setSelecionados((atuais) => evento.target.checked ? [...atuais, paciente.id] : atuais.filter((id) => id !== paciente.id))} />Selecionar {paciente.nome}</label> : null}<Link href={`/pacientes/${paciente.id}` as Route} className="font-semibold text-tinta hover:underline">{paciente.nome}</Link><p className="mt-1 truncate text-xs text-texto-suave">{paciente.contato ?? paciente.id}</p></div><Etiqueta variante={variantePrioridade(paciente)}>{rotuloPrioridade(paciente)}</Etiqueta></div><div className="grid grid-cols-2 gap-2 text-xs text-texto-suave"><span>Responsável<br /><strong className="text-tinta">{nomeProfissional(profissionais, paciente.profissionalResponsavelId)}</strong></span><span>Última consulta<br /><strong className="text-tinta">{formatarData(paciente.ultimaConsultaConcluidaEm)}</strong></span><span className="col-span-2">Próxima ação<br /><strong className="text-tinta">{proximaAcao(paciente)}</strong></span></div><div className="flex flex-wrap gap-1"><Link href={`/pacientes/${paciente.id}` as Route} className="inline-flex min-h-11 items-center px-3 text-sm font-medium text-tinta hover:bg-superficie-hover">Abrir prontuário</Link>{podeGerenciar ? <>{!paciente.usuarioId ? <Botao type="button" variante="fantasma" onClick={() => void convidar(paciente)} disabled={convidandoId === paciente.id} aria-label={`Convidar ${paciente.nome} para o portal`}><KeyRound size={16} />Convidar</Botao> : null}<Link href={`/pacientes/${paciente.id}/editar` as Route} className={classesBotao({ variante: 'fantasma' })} aria-label={`Editar ${paciente.nome}`}><Edit3 size={16} /></Link><Botao type="button" variante="fantasma" onClick={() => setPacienteParaArquivar(paciente)} aria-label={`Arquivar ${paciente.nome}`}><Trash2 size={16} /></Botao></> : null}</div></CartaoConteudo></Cartao>)}{!pacientes.length ? <p className="px-1 py-6 text-sm text-texto-suave">Nenhum paciente encontrado com estes filtros.</p> : null}</div>
 
       <nav className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" aria-label="Paginação de pacientes"><p className="text-sm text-texto-suave" aria-live="polite">Página {pagina} de {totalPaginas} | {dados?.total ?? 0} pacientes</p><div className="flex gap-2"><Botao type="button" variante="secundario" onClick={() => setPagina((atual) => Math.max(1, atual - 1))} disabled={pagina <= 1 || carregando}>Anterior</Botao><Botao type="button" variante="secundario" onClick={() => setPagina((atual) => Math.min(totalPaginas, atual + 1))} disabled={pagina >= totalPaginas || carregando}>Próxima</Botao></div></nav>
 
       <ImportacaoPacientes aberto={modalImportacaoAberto} profissionais={profissionais} aoFechar={() => setModalImportacaoAberto(false)} aoConcluir={() => { setModalImportacaoAberto(false); void carregar(); }} />
-      <LixeiraPacientes aberta={lixeiraAberta} pacientes={arquivados} podeGerenciar={podeGerenciar} restaurandoId={restaurandoId} aoFechar={() => setLixeiraAberta(false)} aoRestaurar={(paciente) => void restaurar(paciente)} aoExportar={podeExportar ? (paciente) => { setLixeiraAberta(false); setPacienteParaExportar(paciente); } : undefined} />
+      <LixeiraPacientes aberta={lixeiraAberta} pacientes={arquivados} total={totalArquivados} carregandoMais={carregandoMaisArquivados} erro={erroMaisArquivados} aoCarregarMais={(todos) => void carregarMaisArquivados(todos)} podeGerenciar={podeGerenciar} restaurandoId={restaurandoId} aoFechar={() => setLixeiraAberta(false)} aoRestaurar={(paciente) => void restaurar(paciente)} aoExportar={podeExportar ? (paciente) => { setLixeiraAberta(false); setPacienteParaExportar(paciente); } : undefined} />
       <DialogoExportarFicha paciente={pacienteParaExportar} aoFechar={() => setPacienteParaExportar(null)} aoConcluir={(mensagem) => { setUltimoArquivado(null); setSucesso(mensagem); }} />
       <ModalConfirmacao aberto={pacienteParaArquivar !== null} titulo="Arquivar paciente" mensagem={pacienteParaArquivar ? `Arquivar o paciente ${pacienteParaArquivar.nome}?` : ''} rotuloConfirmar="Arquivar" confirmando={Boolean(arquivandoId)} aoConfirmar={() => void confirmarArquivar()} aoCancelar={() => setPacienteParaArquivar(null)} />
     </section>
