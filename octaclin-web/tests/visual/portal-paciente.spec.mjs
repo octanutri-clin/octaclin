@@ -809,7 +809,7 @@ test.describe('portal do paciente', () => {
 
     await expect(page.getByRole('heading', { name: 'Privacidade' })).toBeVisible();
     await page.getByRole('button', { name: 'Baixar meus dados' }).click();
-    await expect(page.getByText('Exportação LGPD completa gerada para Ana Paula. Hash 0123456789ab.')).toBeVisible();
+    await expect(page.getByText('Exportação LGPD completa gerada para Ana Paula. Código de conferência: 0123456789ab.')).toBeVisible();
     await page.getByLabel('Tipo de solicitação LGPD').selectOption('retificacao');
     await page.getByLabel('Detalhes da solicitação').fill('Atualizar telefone cadastrado.');
     await page.getByRole('button', { name: 'Enviar solicitação LGPD' }).click();
