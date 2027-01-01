@@ -3918,7 +3918,7 @@ test.describe('gate de acessibilidade - operacoes (PR 26)', () => {
     await abaInicial.focus();
 
     // ArrowRight percorre as oito abas em ordem e volta a primeira selecionada.
-    const ordemDireita = ['Rollout', 'Incidentes', 'Comunicações', 'LGPD', 'Auditoria', 'Filas', 'Onboarding', 'Saude'];
+    const ordemDireita = ['Rollout', 'Incidentes', 'Comunicações', 'LGPD', 'Auditoria', 'Filas', 'Onboarding', 'Saúde'];
     for (const rotulo of ordemDireita) {
       await page.keyboard.press('ArrowRight');
       const aba = page.getByRole('tab', { name: rotulo, exact: true });

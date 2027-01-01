@@ -270,11 +270,8 @@ function tipoMidiaDoArquivo(arquivo: File): TipoMidiaMobile {
   throw new Error('Selecione uma imagem JPEG, PNG, WebP ou um PDF.');
 }
 
-function textoCenariosNaoAplicados(quantidade: number) {
-  return quantidade === 1
-    ? 'Você tem 1 cenário não aplicado. Ao sair, ele será descartado.'
-    : `Você tem ${quantidade} cenários não aplicados. Ao sair, eles serão descartados.`;
-}
+const contagemCenariosNaoAplicados = (quantidade: number) =>
+  quantidade === 1 ? '1 cenário não aplicado' : `${quantidade} cenários não aplicados`;
 
 export function ProntuarioPaciente({ pacienteId }: { pacienteId: string }) {
   return <ProntuarioPacienteConteudo key={pacienteId} pacienteId={pacienteId} />;
@@ -844,14 +841,16 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   // Trocar de aba do mesmo paciente não descarta cenários; sair do paciente ou fechar a página, sim.
   const alteracoesPerdidasNaTrocaDeAba = outrasAlteracoesNaoSalvas || planoAlimentarNaoSalvo;
   const saidaSoDescartaCenarios = cenariosPlanoPendentes > 0 && !planoAlimentarNaoSalvo && !outrasAlteracoesNaoSalvas;
-  const avisoCenarios = 'Para manter um cenário, aplique-o ao rascunho antes de sair.';
+  const avisoCenarios = 'Para manter um cenário, aplique-o antes de sair.';
+  const cenariosDescartados = `${contagemCenariosNaoAplicados(cenariosPlanoPendentes)} ${cenariosPlanoPendentes === 1 ? 'será descartado' : 'serão descartados'}`;
   const mensagemSaida = saidaSoDescartaCenarios
-    ? `${textoCenariosNaoAplicados(cenariosPlanoPendentes)} O rascunho salvo não muda. ${avisoCenarios}`
+    ? `Ao sair, ${cenariosDescartados}. O rascunho salvo não muda. ${avisoCenarios}`
     : cenariosPlanoPendentes > 0 && saidaPendente?.tipo === 'aba' && planoAlimentarNaoSalvo
       // NUX-01: salvar e trocar de aba mantém os cenários; só descartar o rascunho os descarta.
-      ? `Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela. Se sair sem salvar, os cenários não aplicados também serão descartados. ${avisoCenarios}`
-      : cenariosPlanoPendentes > 0
-      ? `Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela. Os cenários não aplicados também serão descartados. ${avisoCenarios}`
+      ? `Você tem alterações clínicas não salvas. Sair sem salvar descarta essas alterações e ${contagemCenariosNaoAplicados(cenariosPlanoPendentes)}.`
+      // Sair do paciente descarta os cenários mesmo salvando; trocar de aba com outra alteração pendente os mantém.
+      : cenariosPlanoPendentes > 0 && saidaPendente?.tipo !== 'aba'
+      ? `Você tem alterações clínicas não salvas. Ao sair, ${cenariosDescartados}, mesmo que você salve. ${avisoCenarios}`
       : 'Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela.';
   const rotuloSalvarESair = cenariosPlanoPendentes > 0 ? 'Salvar rascunho e sair' : 'Salvar e sair';
   // FOOD06 P3-3: a mesma pergunta de disponibilidade alimenta o atalho de representantes e a aba "Restrições".
@@ -1493,7 +1492,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
                   <li key={`${indicador.tipo}-${indicador.registradoEm}`} className="rounded-md border border-linha bg-superficie p-3">
                     <p className="text-xs font-semibold uppercase text-texto-suave">{indicador.tipo === 'adesao' ? 'Adesão relatada' : 'Sintomas relatados'}</p>
                     <p className="mt-1 text-sm font-medium text-tinta">{indicador.valor}</p>
-                    <p className="mt-2 text-xs text-texto-suave">Fonte: {indicador.fonte} em {formatarDataHora(indicador.registradoEm)}</p>
+                    <p className="mt-2 text-xs text-texto-suave">{/* O servidor manda um valor fixo, sem acento. */}Fonte: {indicador.fonte === 'Registro de habitos' ? 'Registro de hábitos' : indicador.fonte} em {formatarDataHora(indicador.registradoEm)}</p>
                   </li>
                 ))}
               </ul>

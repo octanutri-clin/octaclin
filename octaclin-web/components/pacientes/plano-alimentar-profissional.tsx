@@ -5,7 +5,7 @@ import { fonteRegistroRascunho } from '@/lib/registro-analise-factual';
 import { PreviaReceitaPlano } from './previa-receita-plano';
 import { PreviaAlteracaoAlimentar, type ResultadoAdicionarCenario } from './previa-alteracao-alimentar';
 import { ComparacaoCenariosRascunho, referenciasCenariosIniciais, type CenarioDefinido, type EstadoReferenciasCenarios } from './comparacao-cenarios-rascunho';
-import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, cenariosParaGuardar, motivoRecusaOperacaoCenario, nomeCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
+import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, cenariosParaGuardar, motivoRecusaOperacaoCenario, nomeCenario, novoCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
 import { confirmarPreviaMicronutrientesPlano, type PedidoPreviaMicronutrientes, type PedidoOperacaoPrevia } from '@/lib/previa-micronutrientes-plano';
 
 import { type ReactNode, type Dispatch, type SetStateAction, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -2195,15 +2195,11 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
       setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.map((c) => c.chave === destino ? { chave: c.chave, rotulo: c.rotulo, nome: c.nome, alteracoes: [...c.alteracoes, { literal, operacao }] } : c) }));
       return { ok: true, rotulo: alvo.rotulo };
     }
-    if (cenariosCheios) return { ok: false, motivo: 'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a um cenário existente.' };
+    const novo = novoCenario(cenarios, [{ literal, operacao }]);
+    if (!novo) return { ok: false, motivo: 'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a um cenário existente.' };
     if (cenarios.some((c) => c.alteracoes.length === 1 && JSON.stringify(c.alteracoes[0].operacao) === JSON.stringify(operacao))) return { ok: false, motivo: 'Este cenário já foi adicionado.' };
-    const usados = new Set(cenarios.map((c) => c.rotulo));
-    let numero = 1;
-    while (usados.has(`Cenário ${numero}`)) numero += 1;
-    const rotulo = `Cenário ${numero}`;
-    const novo: CenarioDefinido = { chave: `cenario-${numero}-${Date.now().toString(36)}`, rotulo, alteracoes: [{ literal, operacao }] };
     setCenariosEstado({ dono: donoCenarios, planoId: plano?.id ?? '', lista: [...cenarios, novo] });
-    return { ok: true, rotulo };
+    return { ok: true, rotulo: novo.rotulo };
   }
   function removerCenario(chave: string) {
     setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.filter((c) => c.chave !== chave) }));
@@ -3423,7 +3419,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
       <ModalConfirmacao
         aberto={Boolean(trocaPlanoPendente)}
         titulo="Trocar de plano"
-        mensagem={`${cenarios.length === 1 ? 'O cenário deste rascunho será descartado.' : `Os ${cenarios.length} cenários deste rascunho serão descartados.`} O rascunho salvo não muda. Para manter um cenário, aplique-o ao rascunho antes de sair.`}
+        mensagem={`${cenarios.length === 1 ? 'O cenário deste rascunho será descartado.' : `Os ${cenarios.length} cenários deste rascunho serão descartados.`} O rascunho salvo não muda. Para manter um cenário, aplique-o antes de trocar.`}
         rotuloConfirmar="Descartar cenários e trocar"
         rotuloCancelar="Continuar comparando"
         aoCancelar={() => setTrocaPlanoPendente(null)}

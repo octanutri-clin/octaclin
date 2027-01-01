@@ -4269,6 +4269,8 @@ test.describe('prontuario do paciente', () => {
     await page.getByRole('tab', { name: 'Plano', exact: true }).click();
     await page.getByRole('tab', { name: 'Plano alimentar', exact: true }).click();
     const alcaArraste = page.getByRole('button', { name: 'Arrastar refeição Café da manhã' });
+    // A alça nasce desabilitada até a edição desta aba ser confirmada; focar antes disso não tem efeito.
+    await expect(alcaArraste).toBeEnabled();
     await alcaArraste.focus();
     await alcaArraste.press('Space');
     await expect(alcaArraste).toHaveAttribute('aria-pressed', 'true');

@@ -77,6 +77,13 @@ export function motivoRecusaNomeCenario(lista:{chave:string;rotulo:string;nome?:
  const igual=lista.find(c=>c.chave!==chave&&c.nome?.toLocaleLowerCase('pt-BR')===nome.toLocaleLowerCase('pt-BR'));
  return nome&&igual?`O ${igual.rotulo} já tem esse nome. Escolha outro.`:null;
 }
+/** Cenário novo com o menor "Cenário N" livre, sem nome nem resultado; `null` quando a lista está cheia. */
+export function novoCenario<A>(lista:{rotulo:string}[],alteracoes:A[]):{chave:string;rotulo:string;alteracoes:A[]}|null{
+ if(lista.length>=LIMITE_CENARIOS_RASCUNHO)return null;
+ const usados=new Set(lista.map(c=>c.rotulo));
+ let numero=1;while(usados.has(`Cenário ${numero}`))numero+=1;
+ return {chave:`cenario-${numero}-${Date.now().toString(36)}`,rotulo:`Cenário ${numero}`,alteracoes:[...alteracoes]};
+}
 /**
  * O que o prontuário guarda dos cenários ao trocar de aba: só a definição. Resultado, referências DRI e a chave das respostas
  * do profissional ficam no editor e são descartados com ele (L5 R4 P2).

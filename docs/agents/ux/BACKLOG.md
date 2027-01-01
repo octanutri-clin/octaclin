@@ -345,3 +345,9 @@ NUX-02 e PUX-01. BACKLOG: mensagens vindas do servidor (NUX-B-01). Simulações 
 Toda página tem título próprio, sem dado da pessoa, e um teste cobra isso. Página não encontrada em português. Nenhum P1 aberto; aplicados
 NUX-01, NUX-02 e PUX-01. Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/TITULOS-PAGINAS-ABC-2027-01-01/consolidado.md).
+
+## FOOD06 — duplicar cenário, colunas no celular e diálogos de saída, revisões A, B e C, 2027-01-01
+
+Fecha NUX-B-02 da L5 (colunas do celular) e NUX-05 da revisão entre abas (diálogo mais curto). Sem P0/P1; aplicados NUX-01, NUX-02 e NUX-03.
+BACKLOG: menu de ações por cenário no celular (NUX-B-01). Paciente N/A. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/FOOD06-CENARIOS-DUPLICAR-ABC-2027-01-01/consolidado.md).
