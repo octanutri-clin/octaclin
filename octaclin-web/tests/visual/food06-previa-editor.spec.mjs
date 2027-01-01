@@ -10,7 +10,7 @@ test('M04 prévia mostra antes/depois sem gravar, cancelar conserva o editor e a
  await expect(modal.getByRole('row',{name:/Ferro/})).toContainText('3');await expect(modal).toContainText('Desconhecido');
  expect(c.pedidos).toHaveLength(1);expect(c.confirmacoes).toHaveLength(0);expect(c.saves).toHaveLength(0);
  await modal.screenshot({path:testInfo.outputPath('food06-m04-previa.png')});
- expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);
+ expect((await new AxeBuilder({page}).include('[role$="dialog"]').analyze()).violations).toEqual([]);
  await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);await expect(botao).toBeFocused();expect(c.confirmacoes).toHaveLength(0);
 });
 test('M04 confirmação exige revisão válida e mantém autosave de sessenta segundos após ACK',async({page})=>{

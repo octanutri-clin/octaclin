@@ -182,7 +182,7 @@ test.describe('Sessoes da conta', () => {
     await page.goto('/conta/sessoes');
     await page.getByRole('button', { name: 'Encerrar todas as sessões ativas', exact: true }).click();
     await page.getByLabel('Confirme sua senha').fill('SenhaSintetica123');
-    await page.getByRole('dialog').getByRole('button', { name: 'Encerrar todas' }).click();
+    await page.locator('[role$="dialog"]').getByRole('button', { name: 'Encerrar todas' }).click();
 
     await expect.poll(() => chamou).toBe(true);
     await expect(page).toHaveURL(/\/login$/);
@@ -199,7 +199,7 @@ test.describe('Sessoes da conta', () => {
     await page.goto('/conta/sessoes');
     await page.getByRole('button', { name: 'Limpar histórico de acessos' }).click();
     await page.getByLabel('Confirme sua senha').fill('SenhaSintetica123');
-    await page.getByRole('dialog').getByRole('button', { name: 'Limpar histórico' }).click();
+    await page.locator('[role$="dialog"]').getByRole('button', { name: 'Limpar histórico' }).click();
 
     await expect.poll(() => chamou).toBe(true);
     await expect(page.getByText('5 acessos removidos do histórico.')).toBeVisible();

@@ -11,6 +11,7 @@ import {
 } from '@/lib/plano-alimentar-api';
 import type { MedidaCaseiraAplicadaApi, MedidaCaseiraReferenciaApi } from '@/lib/medidas-caseiras-plano';
 import { calcularPesoMedidaCaseira } from '@/lib/medidas-caseiras-plano';
+import { useDialogos } from '@/components/ui/dialogos';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 
 type Campo = 'nome' | 'quantidadeReferencia' | 'pesoReferenciaGramas';
@@ -37,6 +38,7 @@ interface Props {
 
 export function MedidasCaseirasAlimento({ alimentoId, quantidade, aplicada, referenciaAplicada, podeEditar, origemBiblioteca = 'catalogo', aoAplicar }: Props) {
   const montado = useRef(true);
+  const { confirmar, dialogos } = useDialogos();
   const [aberto, setAberto] = useState(false);
   const [pagina, setPagina] = useState(1);
   const [total, setTotal] = useState(0);
@@ -153,7 +155,8 @@ export function MedidasCaseirasAlimento({ alimentoId, quantidade, aplicada, refe
   }
 
   async function desativar(item: MedidaCaseiraAlimentoApi) {
-    if (!alimentoId || !podeEditar || !item.podeEditar || !window.confirm(`Desativar “${item.nome}”? Ela deixará de aparecer em novas aplicações; itens existentes permanecem iguais.`)) return;
+    if (!alimentoId || !podeEditar || !item.podeEditar ) return;
+    if (!(await confirmar({ titulo: `Desativar “${item.nome}”?`, mensagem: 'Ela deixará de aparecer em novas aplicações; itens existentes permanecem iguais.', rotuloConfirmar: 'Desativar' }))) return;
     setSalvando(true);
     setErro('');
     try {
@@ -177,6 +180,7 @@ export function MedidasCaseirasAlimento({ alimentoId, quantidade, aplicada, refe
 
   return (
     <section className="grid gap-2 rounded-md border border-linha p-3" aria-label="Medidas caseiras do alimento">
+      {dialogos}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-tinta">Medidas caseiras</h3>

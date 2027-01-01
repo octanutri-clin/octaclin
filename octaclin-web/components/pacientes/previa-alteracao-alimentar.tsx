@@ -21,7 +21,7 @@ interface Props {
  aoAdicionarCenario?:(operacao:OperacaoCenario,literal:string,destino?:string)=>ResultadoAdicionarCenario;
  cenariosCheios?:boolean;
  /** M12-3: cenários com menos de quatro alterações, que podem receber esta alteração. */
- cenariosReceptores?:{chave:string;rotulo:string;resumo:string}[];
+ cenariosReceptores?:{chave:string;rotulo:string;titulo:string;resumo:string}[];
 }
 function numero(v:string){return /^\d+(?:[.,]\d{1,3})?$/.test(v.trim())?Number(v.trim().replace(',','.')):NaN;}
 export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios,cenariosReceptores}:Props){
@@ -107,7 +107,7 @@ export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,
       {aoAdicionarCenario?<Botao type="button" variante="secundario" onClick={()=>adicionarCenario()} disabled={Boolean(ocupado)||Boolean(bloqueio)||cenariosCheios} aria-describedby={cenariosCheios?`${id}-limite`:undefined}>Adicionar como cenário</Botao>:null}
       {aoAdicionarCenario?cenariosReceptores?.map(a=><Botao key={a.chave} type="button" variante="secundario" onClick={()=>adicionarCenario(a.chave)} disabled={Boolean(ocupado)||Boolean(bloqueio)}>Adicionar ao {a.rotulo}</Botao>):null}
      </div>
-     {aoAdicionarCenario&&cenariosReceptores?.length?<ul className="grid gap-1 text-xs text-texto-suave" aria-label="Conteúdo dos cenários">{cenariosReceptores.map(a=><li key={a.chave}>{a.rotulo}: {a.resumo}</li>)}</ul>:null}
+     {aoAdicionarCenario&&cenariosReceptores?.length?<ul className="grid gap-1 text-xs text-texto-suave" aria-label="Conteúdo dos cenários">{cenariosReceptores.map(a=><li key={a.chave} className="break-words">{a.titulo}: {a.resumo}</li>)}</ul>:null}
      {aoAdicionarCenario&&cenariosCheios?<p id={`${id}-limite`} className="text-xs text-texto-suave">{cenariosReceptores?.length?'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a um cenário existente.':'Limite de três cenários atingido. Remova um cenário no painel “Comparar cenários” para adicionar outro.'}</p>:null}
     </fieldset>
     {erro?<p role="alert" className="text-sm">{erro}</p>:null}

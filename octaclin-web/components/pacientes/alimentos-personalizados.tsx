@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Star } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
+import { useDialogos } from '@/components/ui/dialogos';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import { useProtecaoAlteracoesNaoSalvas } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { montarComposicaoAlimentoPersonalizado, montarCriacaoAlimentoPersonalizado, type FormularioAlimentoPersonalizadoApi } from '@/lib/alimento-personalizado-formulario';
@@ -68,6 +69,7 @@ interface Props {
 export function AlimentosPersonalizados({ podeEditar, contextoSelecao, aoSelecionar }: Props) {
   const id = useId();
   const montado = useRef(true);
+  const { confirmar, dialogos } = useDialogos();
   const sequencia = useRef(0);
   const sequenciaSelecao = useRef(0);
   const estadoSelecaoAtual = useRef({ podeEditar, contextoSelecao, aoSelecionar });
@@ -148,9 +150,18 @@ export function AlimentosPersonalizados({ podeEditar, contextoSelecao, aoSelecio
     } finally { if (montado.current && requisicao === sequenciaSelecao.current) setCarregando(false); }
   }
 
-  function iniciarCriacao() {
+  const confirmarDescarte = () => confirmar({ titulo: 'Descartar este alimento?', mensagem: 'Os dados não salvos serão perdidos.', rotuloConfirmar: 'Descartar', rotuloCancelar: 'Continuar editando' });
+
+  async function cancelarFormulario() {
+    if (criacaoIncerta) {
+      if (!(await confirmar({ titulo: 'Abandonar este cadastro?', mensagem: 'O cadastro pode já ter sido salvo. Confirme na biblioteca antes de iniciar outro. Abandonar também descarta este pedido pendente.', rotuloConfirmar: 'Abandonar', rotuloCancelar: 'Voltar' }))) return;
+    } else if (formularioAlterado && !(await confirmarDescarte())) return;
+    setFormularioAberto(false); setFormulario(formularioVazio()); setEditando(null); chavePendente.current = null; setCriacaoIncerta(false);
+  }
+
+  async function iniciarCriacao() {
     if (criacaoIncerta) return;
-    if (formularioAlterado && !window.confirm('Descartar os dados não salvos deste alimento?')) return;
+    if (formularioAlterado && !(await confirmarDescarte())) return;
     chavePendente.current = null; setCriacaoIncerta(false);
     setEditando(null); setFormulario(formularioVazio()); setFormularioAberto(true); setErro(''); setMensagem('');
   }
@@ -208,7 +219,8 @@ export function AlimentosPersonalizados({ podeEditar, contextoSelecao, aoSelecio
   }
 
   async function desativar(alimento: AlimentoPersonalizadoApi) {
-    if (!podeEditar || !alimento.podeEditar || criacaoIncerta || !window.confirm(`Desativar “${alimento.nome}”? As aplicações existentes continuarão iguais.`)) return;
+    if (!podeEditar || !alimento.podeEditar || criacaoIncerta) return;
+    if (!(await confirmar({ titulo: `Desativar “${alimento.nome}”?`, mensagem: 'As aplicações existentes continuarão iguais.', rotuloConfirmar: 'Desativar' }))) return;
     setSalvando(true); setErro(''); setMensagem('');
     try {
       await atualizarAlimentoPersonalizado(alimento.id, { revisaoEsperada: alimento.revisao, ativo: false });
@@ -234,6 +246,7 @@ export function AlimentosPersonalizados({ podeEditar, contextoSelecao, aoSelecio
   function atualizarMicro(codigo: keyof MicronutrientesPor100gApi, valor: string) { setFormulario(atual => ({ ...atual, micronutrientes: { ...atual.micronutrientes, [codigo]: valor } })); }
 
   return <section className="grid gap-2 rounded-md border border-linha p-3" aria-label="Biblioteca de alimentos personalizados">
+    {dialogos}
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h3 className="text-sm font-semibold text-tinta">Alimentos personalizados</h3><p className="text-xs text-texto-suave">Dados informados pela clínica. Campos não informados continuam ausentes.</p></div>
       <Botao type="button" tamanho="sm" aria-expanded={aberto} onClick={() => { setAberto(v => !v); setErro(''); }}>{aberto ? 'Fechar biblioteca' : 'Abrir biblioteca'}</Botao>
@@ -272,7 +285,7 @@ export function AlimentosPersonalizados({ podeEditar, contextoSelecao, aoSelecio
         <p className="text-xs text-texto-suave">Valores ausentes permanecem ausentes. Líquidos também exigem peso explícito em gramas. A normalização é feita pelo servidor.</p>
         </fieldset>
         {criacaoIncerta ? <p role="alert" className="text-sm text-perigo">O servidor pode ter salvo este alimento. Repita o mesmo pedido para conferir o resultado ou cancele após verificar a biblioteca.</p> : null}
-        <div className="flex flex-wrap gap-2"><Botao type="button" carregando={salvando} disabled={salvando || !podeEditar} onClick={() => void salvar()}>{criacaoIncerta ? 'Repetir cadastro' : editando ? 'Salvar nova revisão' : 'Salvar na biblioteca'}</Botao><Botao type="button" disabled={salvando} onClick={() => { if (criacaoIncerta ? window.confirm('O cadastro pode já ter sido salvo. Confirme na biblioteca antes de iniciar outro cadastro. Cancelar também descarta este pedido pendente.') : !formularioAlterado || window.confirm('Descartar os dados não salvos deste alimento?')) { setFormularioAberto(false); setFormulario(formularioVazio()); setEditando(null); chavePendente.current = null; setCriacaoIncerta(false); } }}>Cancelar</Botao></div>
+        <div className="flex flex-wrap gap-2"><Botao type="button" carregando={salvando} disabled={salvando || !podeEditar} onClick={() => void salvar()}>{criacaoIncerta ? 'Repetir cadastro' : editando ? 'Salvar nova revisão' : 'Salvar na biblioteca'}</Botao><Botao type="button" disabled={salvando} onClick={() => void cancelarFormulario()}>Cancelar</Botao></div>
       </fieldset> : null}
     </div> : null}
   </section>;

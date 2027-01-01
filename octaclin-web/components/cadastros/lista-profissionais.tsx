@@ -237,8 +237,8 @@ export function ListaProfissionais() {
       ) : null}
       {sucesso ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte">
-          <CheckCircle2 size={16} />
-          <span className="flex-1">{sucesso}</span>
+          <CheckCircle2 size={16} aria-hidden="true" />
+          <span role="status" className="flex-1">{sucesso}</span>
           {ultimoArquivado ? (
             <Botao type="button" tamanho="sm" variante="fantasma" onClick={() => void restaurar(ultimoArquivado)} carregando={restaurandoId === ultimoArquivado.id}>
               <ArchiveRestore size={14} /> Desfazer

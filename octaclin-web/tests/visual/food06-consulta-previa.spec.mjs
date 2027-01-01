@@ -28,7 +28,7 @@ for(const modo of ['cancelar','confirmar','editar','conflito','indisponivel','ta
   if(modo==='confirmar'){await expect(modal).toHaveCount(0);await expect(page.getByLabel(/Por[cç][aã]o \(g\)/).first()).toHaveValue('75');await expect(page.getByLabel('Unidade',{exact:true}).first()).toHaveValue('g');}
   else{await expect(page.getByRole('alert').filter({hasText:/Não foi possível confirmar/})).toBeVisible();await expect(page.locator('body')).not.toContainText('CANARIO_PRIVADO');}
  }else{
-  expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);await modal.getByRole('button',{name:'Cancelar',exact:true}).click();await expect(modal).toHaveCount(0);expect(c.confirmacoes).toHaveLength(0);await expect(page.getByLabel(/Por[cç][aã]o \(g\)/).first()).toHaveValue('100');
+  expect((await new AxeBuilder({page}).include('[role$="dialog"]').analyze()).violations).toEqual([]);await modal.getByRole('button',{name:'Cancelar',exact:true}).click();await expect(modal).toHaveCount(0);expect(c.confirmacoes).toHaveLength(0);await expect(page.getByLabel(/Por[cç][aã]o \(g\)/).first()).toHaveValue('100');
  }
  expect(consultas).toBe(1);
 });

@@ -2466,8 +2466,8 @@ test.describe('painel clinico profissional', () => {
     await page.getByLabel('Profissional em contexto').selectOption('profissional-2');
     await expect(page.getByText('Revisar exames')).toBeVisible();
     await page.getByRole('button', { name: 'Concluir tarefa' }).click();
-    await expect(page.getByRole('dialog', { name: 'Confirmar ação' })).toBeVisible();
-    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click();
+    await expect(page.getByRole('alertdialog', { name: 'Confirmar ação' })).toBeVisible();
+    await page.locator('[role$="dialog"]').getByRole('button', { name: 'Confirmar' }).click();
     await expect(page.getByText('Tarefa concluída.')).toBeVisible();
     await assertSemOverflowHorizontal(page);
   });
@@ -2572,7 +2572,7 @@ test.describe('agenda de producao', () => {
     await agendaInterna.getByRole('button', { name: 'lista' }).click();
     await agendaInterna.getByRole('button', { name: 'Liberar Reunião clínica' }).click();
 
-    const confirmacao = page.getByRole('dialog', { name: 'Liberar horário reservado' });
+    const confirmacao = page.getByRole('alertdialog', { name: 'Liberar horário reservado' });
     await expect(confirmacao).toBeVisible();
     await confirmacao.getByRole('button', { name: 'Liberar horário' }).click();
 
@@ -2641,7 +2641,7 @@ test.describe('agenda de producao', () => {
     await expect(consultaAna.getByText('Reagendada')).toBeVisible();
 
     await detalhes.getByRole('button', { name: 'Cancelar', exact: true }).click();
-    const confirmacao = page.getByRole('dialog', { name: 'Cancelar consulta' });
+    const confirmacao = page.getByRole('alertdialog', { name: 'Cancelar consulta' });
     await expect(confirmacao).toBeVisible();
     await expect(confirmacao.getByText(/libera o horário na agenda interna/)).toBeVisible();
     await confirmacao.getByRole('button', { name: 'Cancelar consulta', exact: true }).click();
@@ -2956,6 +2956,36 @@ test.describe('lista de pacientes operacional', () => {
   });
 });
 
+test.describe('convite de acesso pela lista de pacientes', () => {
+  test('pede o e-mail em uma janela do sistema e só envia depois de confirmar', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop-chromium', 'No celular, os cartões da lista não têm a ação de convidar.');
+    await prepararDashboardMockado(page);
+    const convites = [];
+    await page.route('**/api/pacientes/*/convites-acesso', async (route) => {
+      convites.push(route.request().postDataJSON());
+      await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ linkAtivacao: 'http://localhost/ativar/token-sintetico' }) });
+    });
+    await page.goto('/pacientes');
+    const convidar = page.getByRole('button', { name: 'Convidar paciente' }).first();
+    const janela = page.getByRole('dialog', { name: /^Convidar .+ para o portal$/ });
+    await convidar.click();
+    await expect(janela.getByLabel('E-mail')).toBeFocused();
+    await janela.getByLabel('E-mail').fill('paciente-sem-arroba');
+    await janela.getByRole('button', { name: 'Criar convite' }).click();
+    await expect(janela).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(janela).toHaveCount(0);
+    await expect(convidar).toBeFocused();
+    expect(convites).toEqual([]);
+    await convidar.click();
+    await janela.getByLabel('E-mail').fill('paciente@example.test');
+    expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
+    await janela.getByLabel('E-mail').press('Enter');
+    await expect(page.getByText('http://localhost/ativar/token-sintetico')).toBeVisible();
+    expect(convites).toEqual([{ email: 'paciente@example.test' }]);
+  });
+});
+
 test.describe('prontuario do paciente', () => {
   test('combina respostas históricas e medidas com data, origem e unidades no resumo', async ({ page }) => {
     const prontuario = await prepararProntuarioMockado(page);
@@ -2987,8 +3017,9 @@ test.describe('prontuario do paciente', () => {
     await dialogo.getByLabel('Confirme sua senha').fill('senha-sintetica');
     const download = page.waitForEvent('download');
     await dialogo.getByRole('button', { name: 'Exportar ficha' }).click();
-    expect((await download).suggestedFilename()).toBe('ficha-paciente.zip');
-    await expect(page.getByText(/foi baixada como ficha-paciente\.zip/)).toBeVisible();
+    const nome = (await download).suggestedFilename();
+    expect(nome).toMatch(/^ficha-paciente-\d{4}-\d{2}-\d{2}-\d{2}h\d{2}\.zip$/);
+    await expect(page.getByRole('status').filter({ hasText: `foi baixada como ${nome}` })).toBeVisible();
     await assertSemOverflowHorizontal(page);
   });
 
@@ -3231,8 +3262,36 @@ test.describe('prontuario do paciente', () => {
     await expect(page.getByRole('button', { name: 'Enviar por e-mail' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Imprimir / salvar PDF' })).toBeVisible();
     await expect(page.getByText(/Destino: Neurologia/)).toBeVisible();
-    page.once('dialog', (dialog) => dialog.accept('Correção do conteúdo solicitado.'));
-    await page.getByRole('button', { name: 'Cancelar' }).click();
+    let pedidosCancelamento = 0;
+    page.on('request', (pedido) => { if (pedido.url().endsWith('/cancelamento')) pedidosCancelamento += 1; });
+    const abrirCancelamento = page.getByRole('button', { name: 'Cancelar', exact: true });
+    const cancelamento = page.getByRole('dialog', { name: 'Cancelar documento?' });
+    // Desistir, de qualquer jeito, não cancela o documento.
+    for (const desistir of [
+      () => cancelamento.getByRole('button', { name: 'Voltar' }).click(),
+      () => cancelamento.getByRole('button', { name: 'Fechar' }).click(),
+      () => page.keyboard.press('Escape')
+    ]) {
+      await abrirCancelamento.click();
+      await cancelamento.getByLabel('Motivo (opcional)').fill('Texto abandonado.');
+      await desistir();
+      await expect(cancelamento).toHaveCount(0);
+      await expect(abrirCancelamento).toBeFocused();
+    }
+    expect(pedidosCancelamento).toBe(0);
+    await abrirCancelamento.click();
+    await expect(cancelamento).toContainText('Encaminhamento');
+    await expect(cancelamento.getByLabel('Motivo (opcional)')).toHaveValue('');
+    const acessibilidadeCancelamento = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(acessibilidadeCancelamento.violations).toEqual([]);
+    await cancelamento.getByLabel('Motivo (opcional)').fill('Correção do conteúdo solicitado.');
+    // Uma falha não fecha a janela nem perde o motivo.
+    await page.route('**/cancelamento', (rota) => rota.fulfill({ status: 503, contentType: 'application/json', body: '{}' }), { times: 1 });
+    await cancelamento.getByRole('button', { name: 'Cancelar documento' }).click();
+    await expect(cancelamento.getByRole('alert')).toBeVisible();
+    await expect(cancelamento.getByLabel('Motivo (opcional)')).toHaveValue('Correção do conteúdo solicitado.');
+    await cancelamento.getByRole('button', { name: 'Cancelar documento' }).click();
+    await expect(cancelamento).toHaveCount(0);
     await expect(page.getByText('Documento cancelado. O registro continua no histórico.')).toBeVisible();
     await expect(page.getByText('Encaminhamento (cancelado)')).toBeVisible();
     await page.getByRole('button', { name: 'Ver' }).click();
@@ -3248,8 +3307,8 @@ test.describe('prontuario do paciente', () => {
     const abaAcompanhamento = page.getByRole('tab', { name: 'Acompanhamento', exact: true });
     await abaAcompanhamento.focus();
     await page.keyboard.press('ArrowRight');
-    await expect(page.getByRole('dialog', { name: 'Sair sem salvar' })).toBeVisible();
-    await page.getByRole('dialog', { name: 'Sair sem salvar' }).getByRole('button', { name: 'Continuar editando' }).click();
+    await expect(page.getByRole('alertdialog', { name: 'Sair sem salvar' })).toBeVisible();
+    await page.getByRole('alertdialog', { name: 'Sair sem salvar' }).getByRole('button', { name: 'Continuar editando' }).click();
     await expect(abaAcompanhamento).toBeFocused();
     await expect(page.getByLabel('Título da tarefa')).toHaveValue('Revisar diário alimentar');
     await expect(abaAcompanhamento).toHaveAttribute('aria-selected', 'true');
@@ -3274,7 +3333,7 @@ test.describe('prontuario do paciente', () => {
     await expect(confirmar.getByRole('button', { name: 'Sair sem salvar', exact: true })).toBeFocused();
     await page.keyboard.press('Shift+Tab');
     await expect(confirmar.getByRole('button', { name: 'Continuar editando' })).toBeFocused();
-    expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({ page }).include('[role$="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath('cadastro-pendente.png') });
     await page.keyboard.press('Escape');
     await expect(cadastro.getByLabel('Nome completo', { exact: true })).toHaveValue('Pessoa Sintética Editada');
@@ -3594,7 +3653,7 @@ test.describe('prontuario do paciente', () => {
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
     await assertSemOverflowHorizontal(page);
     await expect(confirmar.getByRole('button', { name: 'Continuar editando' })).toBeVisible();
-    expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({ page }).include('[role$="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
     await confirmar.getByRole('button', { name: 'Continuar editando' }).click();
     await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
     for (let indice = 0; indice < campos.length; indice += 1) {
@@ -3616,7 +3675,7 @@ test.describe('prontuario do paciente', () => {
     await page.getByRole('button', { name: 'Sair sem salvar', exact: true }).click();
     await expect(page).toHaveURL(/\/pacientes\/paciente-2$/);
     await expect(page.getByLabel('Nome completo', { exact: true })).toHaveCount(0);
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('[role$="dialog"]')).toHaveCount(0);
     await expect(page.getByText('Edição exclusiva do primeiro contexto', { exact: true })).toHaveCount(0);
   });
 
@@ -3735,7 +3794,7 @@ test.describe('prontuario do paciente', () => {
     await cadastro.getByLabel('E-mail', { exact: true }).fill('corrigido@example.com');
     await expect(resumo.getByRole('button')).toHaveCount(1);
     await expect(cadastro.getByLabel('Responsável', { exact: true })).toHaveAttribute('aria-invalid', 'true');
-    expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({ page }).include('[role$="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
   });
 
   test('C2-F05 identificação parcialmente salva associa erro somente ao campo da segunda escrita', async ({ page }) => {
@@ -3783,7 +3842,7 @@ test.describe('prontuario do paciente', () => {
     const mensagemId = await cadastro.getByLabel('CPF do paciente').getAttribute('aria-describedby');
     await expect(page.locator(`[id="${mensagemId}"]`)).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath('erros-cadastro.png') });
-    expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({ page }).include('[role$="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
   });
 
   test('C2-F05 erro dos básicos aponta ao nome e impede a segunda escrita', async ({ page }) => {
@@ -3821,7 +3880,7 @@ test.describe('prontuario do paciente', () => {
     await expect(cadastro.locator('a[href*="primeiro-acesso"]')).toHaveCount(0);
 
     await cadastro.getByRole('button', { name: 'Revogar convite' }).click();
-    const confirmacao = page.getByRole('dialog', { name: 'Revogar convite pendente' });
+    const confirmacao = page.getByRole('alertdialog', { name: 'Revogar convite pendente' });
     await confirmacao.getByRole('button', { name: 'Revogar convite' }).click();
     await expect.poll(() => prontuario.revogouConvite()).toBe(true);
     await expect(cadastro.getByText('Convite revogado', { exact: true })).toBeVisible();
@@ -3839,7 +3898,7 @@ test.describe('prontuario do paciente', () => {
     await expect(cadastro.getByText('Acesso ativo', { exact: true })).toBeVisible();
 
     await cadastro.getByRole('button', { name: 'Desativar conta de acesso' }).click();
-    const confirmacaoConta = page.getByRole('dialog', { name: 'Desativar conta de acesso' });
+    const confirmacaoConta = page.getByRole('alertdialog', { name: 'Desativar conta de acesso' });
     await expect(confirmacaoConta.getByText(/prontuário.*não são alterados nem apagados/)).toBeVisible();
     await confirmacaoConta.getByRole('button', { name: 'Desativar conta' }).click();
     await expect.poll(() => prontuario.desativouContaAcesso()).toBe(true);
@@ -3847,7 +3906,7 @@ test.describe('prontuario do paciente', () => {
     await expect(cadastro.getByText('Conta de acesso desativada. O prontuário do paciente não foi alterado.')).toBeVisible();
 
     await cadastro.getByRole('button', { name: 'Solicitar eliminação de dados (LGPD)' }).click();
-    const confirmacaoLgpd = page.getByRole('dialog', { name: 'Solicitar eliminação de dados (LGPD)' });
+    const confirmacaoLgpd = page.getByRole('alertdialog', { name: 'Solicitar eliminação de dados (LGPD)' });
     await expect(confirmacaoLgpd.getByText(/prazo legal de guarda/)).toBeVisible();
     await confirmacaoLgpd.getByRole('button', { name: 'Solicitar eliminação' }).click();
     await expect.poll(() => prontuario.solicitacoesEliminacaoLgpd()).toBe(1);
@@ -4244,7 +4303,7 @@ test.describe('prontuario do paciente', () => {
       .toEqual(['Almoço', 'Jantar', 'Café da manhã']);
     await page.getByLabel('Objetivo clínico').fill('Objetivo revisado após recarregar.');
     await page.getByRole('tab', { name: 'Atendimentos', exact: true }).click();
-    const saida = page.getByRole('dialog', { name: 'Sair sem salvar' });
+    const saida = page.getByRole('alertdialog', { name: 'Sair sem salvar' });
     await expect(saida.getByRole('button', { name: 'Salvar e sair' })).toBeVisible();
     await assertSemOverflowHorizontal(page);
     await saida.getByRole('button', { name: 'Salvar e sair' }).click();
@@ -4319,6 +4378,16 @@ test.describe('prontuario do paciente', () => {
     await expect(bibliotecaUi.getByRole('alert').filter({ hasText: 'Use pelo menos 3 letras ou números' })).toBeVisible();
     await bibliotecaUi.getByLabel('Buscar alimentos personalizados').fill('');
     await bibliotecaUi.getByRole('button', { name: 'Cadastrar alimento' }).click();
+    await bibliotecaUi.getByLabel('Nome', { exact: true }).fill('Alimento sintético abandonado');
+    await bibliotecaUi.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    const descartar = page.getByRole('alertdialog', { name: 'Descartar este alimento?' });
+    await descartar.getByRole('button', { name: 'Continuar editando' }).click();
+    await expect(bibliotecaUi.getByLabel('Nome', { exact: true })).toHaveValue('Alimento sintético abandonado');
+    await bibliotecaUi.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await descartar.getByRole('button', { name: 'Descartar' }).click();
+    await expect(bibliotecaUi.getByLabel('Nome', { exact: true })).toHaveCount(0);
+    await bibliotecaUi.getByRole('button', { name: 'Cadastrar alimento' }).click();
+    await expect(bibliotecaUi.getByLabel('Nome', { exact: true })).toHaveValue('');
     await bibliotecaUi.getByLabel('Nome', { exact: true }).fill('Alimento sintético parcial');
     await bibliotecaUi.locator('label').filter({ hasText: 'Base informada' }).locator('select').selectOption('porcao');
     await bibliotecaUi.getByLabel('Peso da porção (g)').fill('30');
@@ -4422,7 +4491,7 @@ test.describe('prontuario do paciente', () => {
     await page.locator('input[id$="-refeicao-0-nome"]').fill('Lanche da tarde');
     await page.locator('input[id$="-alternativa-0-0-0-descricao"]').fill('Coalhada sem açúcar');
     await page.getByRole('button', { name: 'Revisar e confirmar nova versão' }).click();
-    const confirmar = page.getByRole('dialog', { name: 'Salvar nova versão do modelo' });
+    const confirmar = page.getByRole('alertdialog', { name: 'Salvar nova versão do modelo' });
     await confirmar.getByRole('button', { name: 'Salvar nova versão' }).click();
     await expect.poll(() => corpoEdicao?.versaoEsperada).toBe(1);
     expect(corpoEdicao.nome).toBe('Modelo de lanche revisado');
@@ -4434,7 +4503,7 @@ test.describe('prontuario do paciente', () => {
     await page.getByRole('button', { name: 'Ver snapshot' }).last().click();
     await expect(page.getByRole('heading', { name: 'Snapshot v1 · Modelo clínico' })).toBeVisible();
     await page.getByRole('button', { name: 'Restaurar…' }).last().click();
-    const confirmarRestauracao = page.getByRole('dialog', { name: 'Restaurar versão do modelo' });
+    const confirmarRestauracao = page.getByRole('alertdialog', { name: 'Restaurar versão do modelo' });
     await confirmarRestauracao.getByRole('button', { name: 'Criar nova versão' }).click();
     await expect.poll(() => corpoRestauracao?.versaoEsperada).toBe(2);
     await expect(page.getByText(/restaurada como nova versão/)).toBeVisible();
@@ -4873,7 +4942,7 @@ test.describe('prontuario do paciente', () => {
     await expect(page.getByText('Versão 2: rascunho')).toBeVisible();
 
     await page.getByRole('button', { name: 'Arquivar' }).click();
-    const dialogo = page.getByRole('dialog', { name: 'Arquivar conduta terapêutica' });
+    const dialogo = page.getByRole('alertdialog', { name: 'Arquivar conduta terapêutica' });
     await expect(dialogo).toBeVisible();
     await dialogo.getByRole('button', { name: 'Arquivar conduta' }).click();
     await expect.poll(() => prontuario.condutas()[0]?.arquivadaEm).toBeTruthy();
@@ -5202,12 +5271,12 @@ test.describe('prontuario do paciente', () => {
     await secao.getByRole('button', { name: 'Ajustar prioridade' }).click();
     const modal = page.getByRole('dialog', { name: 'Ajustar prioridade de acompanhamento' });
     await modal.getByRole('button', { name: 'Remover ajuste' }).click();
-    const confirmacao = page.getByRole('dialog', { name: 'Remover ajuste manual' });
+    const confirmacao = page.getByRole('alertdialog', { name: 'Remover ajuste manual' });
     await expect(modal).toBeHidden();
     await expect(confirmacao).toBeVisible();
     await confirmacao.getByRole('button', { name: 'Remover' }).click();
 
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('[role$="dialog"]')).toHaveCount(0);
     await expect(secao.getByText('Sem ajuste manual em vigor.')).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('');
     await page.reload();
@@ -5353,7 +5422,6 @@ test('Fase 313: episodios, series separadas, duplicatas e cobertura acessivel', 
     if (url.pathname.endsWith('/gestacoes')) return route.fulfill({ json: { itens: [g], proximoCursor: null } });
     return route.fulfill({ json: url.searchParams.has('cursor') ? { ...g, avaliacoes: [], proximoCursor: null } : g });
   });
-  page.on('dialog', dialog => dialog.accept());
   await page.goto('/pacientes/paciente-1');
   await page.getByRole('tab', { name: 'Avaliações', exact: true }).click();
   await page.getByRole('tab', { name: 'Antropometria', exact: true }).click();
@@ -5364,6 +5432,12 @@ test('Fase 313: episodios, series separadas, duplicatas e cobertura acessivel', 
   await page.getByRole('combobox', { name: 'Versão da referência', exact: true }).selectOption('2');
   await expect(page.getByRole('table', { name: 'Avaliações da referência 2' }).getByRole('row')).toHaveCount(2);
   await page.getByRole('button', { name: 'Liberar no portal' }).click();
+  const liberar = page.getByRole('alertdialog', { name: 'Liberar no portal?' });
+  await expect(liberar).toContainText('O paciente também precisará aceitar o termo');
+  await liberar.getByRole('button', { name: 'Cancelar' }).click();
+  expect(confirmouCompartilhamento).toBe(false);
+  await page.getByRole('button', { name: 'Liberar no portal' }).click();
+  await liberar.getByRole('button', { name: 'Liberar no portal' }).click();
   await expect.poll(() => confirmouCompartilhamento).toBe(true);
   await page.getByRole('button', { name: 'Carregar mais avaliações', exact: true }).click();
   await expect(page.getByText('Todas as avaliações disponíveis desta gestação foram carregadas. Cada versão usa sua própria base de peso e altura.')).toBeVisible();

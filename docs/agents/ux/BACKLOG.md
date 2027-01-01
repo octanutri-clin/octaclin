@@ -302,9 +302,34 @@ Página única para quando o sistema é fechado de propósito. Sem P0/P1; aplica
 sistema, dia e hora da manutenção (NUX-02). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/MANUTENCAO-2026-12-30/consolidado.md).
 
+## Console — avisos de sucesso, confirmações e nome do arquivo da ficha, revisões A, B e C, 2027-01-01
+
+Aviso verde anunciado em doze telas, confirmação compartilhada (console e portal) abre na opção segura, ficha exportada com data e
+hora no nome. Sem P0/P1; aplicados NUX-01 a NUX-03 e PUX-01. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/CONSOLE-AVISOS-CONFIRMACAO-ABC-2027-01-01/consolidado.md).
+
+## FOOD06 — nome, desfazer e contagem nos cenários, revisões A, B e C, 2027-01-01
+
+Fecha três itens do backlog dos cenários: nome editável, desfazer a remoção de uma alteração e contagem na aba. Sem P0; P1 aplicado
+(NUX-B-01). Aplicados NUX-01 a NUX-05. Paciente N/A. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/FOOD06-CENARIOS-NOME-DESFAZER-ABC-2027-01-01/consolidado.md).
+
 ## Portal do paciente — "Entrar" na gestação e nas conquistas e caminho até o aceite, revisões A, B e C, 2027-01-01
 
 Fecha o restante do "Entrar" (PUX-03 de 2026-12-07) e a caixa de aceite (PUX-04 de 2026-12-07). "Ver troca atual" já estava coberto por
 "Atualizar plano". Sem P0/P1; aplicados PUX-01 a PUX-04 e PUX-B-01. BACKLOG, para decisão do proprietário: link para o texto completo de
 cada documento legal antes do aceite, hoje só há um resumo (PUX-05). Nutricionista N/A. Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/PORTAL-ENTRAR-ACEITE-ABC-2027-01-01/consolidado.md).
+
+## Console — cancelar documento emitido, revisões A, B e C, 2027-01-01
+
+Desistir no motivo deixou de cancelar o documento (NUX-01, P1, corrigido); aplicados NUX-02 e NUX-03. Paciente N/A. Simulações sequenciais pelo
+agente principal, não independentes.
+[A, B e C](reports/DOCUMENTOS-CANCELAR-ABC-2027-01-01/consolidado.md).
+
+## Console e portal — janelas do sistema no lugar das caixas do navegador, revisões A, B e C, 2027-01-01
+
+Oito telas trocadas e uma regra que impede a volta. O convite repetido para um círculo passou a dizer o que se perde (NUX-01, P1, corrigido).
+Aplicados NUX-02, NUX-03 e PUX-01 a PUX-03. BACKLOG: convidar pela lista de pacientes no celular (NUX-B-01). Simulações sequenciais pelo
+agente principal, não independentes.
+[A, B e C](reports/DIALOGOS-SISTEMA-ABC-2027-01-01/consolidado.md).

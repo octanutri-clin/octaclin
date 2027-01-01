@@ -119,7 +119,7 @@ export function AreaEquipeCliente({ portal }: Props) {
               </div>
             ) : null}
             {sucessoUsuarios ? (
-              <div className="flex items-center gap-2 rounded-lg border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte">
+              <div role="status" className="flex items-center gap-2 rounded-lg border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte">
                 <CheckCircle2 size={16} />
                 {sucessoUsuarios}
               </div>

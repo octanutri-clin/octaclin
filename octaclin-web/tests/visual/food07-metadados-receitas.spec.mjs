@@ -68,7 +68,7 @@ test('FOOD07 confirma reinterpretação da base e cancela sem alterar ingredient
   await page.getByRole('button', { name: 'Editar', exact: true }).click();
   await expect(page.getByRole('combobox', { name: /Base das quantidades/ })).toHaveValue('receita_inteira');
   await page.getByRole('combobox', { name: /Base das quantidades/ }).selectOption('por_porcao');
-  const modal = page.getByRole('dialog', { name: 'Confirmar mudança da base' });
+  const modal = page.getByRole('alertdialog', { name: 'Confirmar mudança da base' });
   await expect(modal).toContainText('reinterpretada'); await expect(modal).toContainText('500');
   await modal.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await expect(page.getByRole('combobox', { name: /Base das quantidades/ })).toHaveValue('receita_inteira');
@@ -79,7 +79,7 @@ test('FOOD07 confirma ao remover a base e envia null para limpar metadados opcio
   await page.getByRole('combobox', { name: 'Biblioteca', exact: true }).selectOption({ label: 'Receita sintética FOOD07 - Lanche - Receita - 1 item(ns)' });
   await page.getByRole('button', { name: 'Editar', exact: true }).click();
   await page.getByRole('combobox', { name: /Base das quantidades/ }).selectOption('');
-  const modal = page.getByRole('dialog', { name: 'Confirmar mudança da base' });
+  const modal = page.getByRole('alertdialog', { name: 'Confirmar mudança da base' });
   await expect(modal).toContainText('não informada');
   await modal.getByRole('button', { name: 'Confirmar base', exact: true }).click();
   await expect(page.getByRole('combobox', { name: /Base das quantidades/ })).toHaveValue('');
@@ -104,7 +104,7 @@ test('FOOD07 prévia fracionária identifica denominador, ausência, destino e c
   await expect(modal.getByRole('button', { name: 'Confirmar e inserir' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(modal.getByRole('button', { name: 'Fechar' })).toBeFocused();
-  expect((await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+  expect((await new AxeBuilder({ page }).include('[role$="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await modal.getByRole('button', { name: 'Cancelar', exact: true }).click();
   expect(prova.gravacoes).toHaveLength(0); expect(prova.previas).toHaveLength(1);
@@ -193,7 +193,7 @@ test('FOOD07 ao arquivar o último item da página volta para a página disponí
   await expect(page.getByText('26 receita(s) · página 2 de 2')).toBeVisible();
   await page.getByRole('combobox', { name: 'Biblioteca', exact: true }).selectOption({ label: 'Receita sintética FOOD07 26 - Lanche - Receita - 1 item(ns)' });
   await page.getByRole('button', { name: 'Arquivar item selecionado da biblioteca' }).click();
-  await page.getByRole('dialog', { name: 'Arquivar item da biblioteca' }).getByRole('button', { name: 'Arquivar', exact: true }).click();
+  await page.getByRole('alertdialog', { name: 'Arquivar item da biblioteca' }).getByRole('button', { name: 'Arquivar', exact: true }).click();
   await expect(page.getByText('25 receita(s) · página 1 de 1')).toBeVisible();
 });
 
@@ -271,7 +271,7 @@ test('FOOD07 salva base e etiquetas internas explicitamente e não infere metada
   await page.getByLabel('Refeição de origem').selectOption({ label: 'Jantar sintético' });
   await expect(page.getByLabel('Inserir na refeição')).toHaveValue('food07-refeicao');
   await page.getByRole('combobox', { name: 'Base das quantidades' }).selectOption('receita_inteira');
-  const confirmacaoBase = page.getByRole('dialog', { name: 'Confirmar mudança da base' });
+  const confirmacaoBase = page.getByRole('alertdialog', { name: 'Confirmar mudança da base' });
   await expect(confirmacaoBase).toContainText('receita inteira'); await expect(confirmacaoBase).toContainText('250 g');
   await confirmacaoBase.getByRole('button', { name: 'Confirmar base', exact: true }).click();
   await page.getByLabel('Rendimento (porções)').fill('4');

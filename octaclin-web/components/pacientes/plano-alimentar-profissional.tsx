@@ -5,7 +5,7 @@ import { fonteRegistroRascunho } from '@/lib/registro-analise-factual';
 import { PreviaReceitaPlano } from './previa-receita-plano';
 import { PreviaAlteracaoAlimentar, type ResultadoAdicionarCenario } from './previa-alteracao-alimentar';
 import { ComparacaoCenariosRascunho, referenciasCenariosIniciais, type CenarioDefinido, type EstadoReferenciasCenarios } from './comparacao-cenarios-rascunho';
-import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, cenariosParaGuardar, motivoRecusaOperacaoCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
+import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, cenariosParaGuardar, motivoRecusaOperacaoCenario, nomeCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
 import { confirmarPreviaMicronutrientesPlano, type PedidoPreviaMicronutrientes, type PedidoOperacaoPrevia } from '@/lib/previa-micronutrientes-plano';
 
 import { type ReactNode, type Dispatch, type SetStateAction, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -1647,7 +1647,7 @@ function restaurarCenarios(guardados: CenariosGuardados | null | undefined, paci
   return {
     dono: guardados.dono,
     planoId: guardados.planoId,
-    lista: guardados.lista.map(({ chave, rotulo, alteracoes }) => ({ chave, rotulo, alteracoes }))
+    lista: guardados.lista.map(({ chave, rotulo, nome, alteracoes }) => ({ chave, rotulo, nome, alteracoes }))
   };
 }
 
@@ -2184,7 +2184,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   const cenariosCheios = cenarios.length >= LIMITE_CENARIOS_RASCUNHO;
   // M12-3 (decisão do proprietário, 2026-12-06): o cenário composto é montado pelos diálogos, com "Adicionar ao
   // Cenário N"; ocupa uma vaga e volta a "Ainda não calculado" a cada alteração adicionada.
-  const cenariosReceptores = cenarios.filter((c) => c.alteracoes.length < LIMITE_OPERACOES_CENARIO).map(({ chave, rotulo, alteracoes }) => ({ chave, rotulo, resumo: alteracoes.map((x) => x.literal).join('; ') }));
+  const cenariosReceptores = cenarios.filter((c) => c.alteracoes.length < LIMITE_OPERACOES_CENARIO).map((c) => ({ chave: c.chave, rotulo: c.rotulo, titulo: nomeCenario(c), resumo: c.alteracoes.map((x) => x.literal).join('; ') }));
   function adicionarCenario(operacao: OperacaoCenario, literal: string, destino?: string): ResultadoAdicionarCenario {
     if (!donoCenarios) return { ok: false, motivo: 'Abra um rascunho calculável antes de montar cenários.' };
     if (destino) {
@@ -2192,7 +2192,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
       if (!alvo) return { ok: false, motivo: 'O cenário não está mais na lista. Escolha outro ou adicione como novo cenário.' };
       const motivo = motivoRecusaOperacaoCenario(alvo.alteracoes.map((a) => a.operacao), operacao);
       if (motivo) return { ok: false, motivo };
-      setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.map((c) => c.chave === destino ? { chave: c.chave, rotulo: c.rotulo, alteracoes: [...c.alteracoes, { literal, operacao }] } : c) }));
+      setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.map((c) => c.chave === destino ? { chave: c.chave, rotulo: c.rotulo, nome: c.nome, alteracoes: [...c.alteracoes, { literal, operacao }] } : c) }));
       return { ok: true, rotulo: alvo.rotulo };
     }
     if (cenariosCheios) return { ok: false, motivo: 'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a um cenário existente.' };
@@ -2211,7 +2211,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   // NUX-B-04: a lista nova faz o resultado em voo ser descartado (mesma conferência do "adicionar"); sem resultado, exige recalcular.
   function removerAlteracaoCenario(chave: string, indice: number) {
     setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.map((c) => c.chave === chave && c.alteracoes.length > 1
-      ? { chave: c.chave, rotulo: c.rotulo, alteracoes: c.alteracoes.filter((_, i) => i !== indice) } : c) }));
+      ? { chave: c.chave, rotulo: c.rotulo, nome: c.nome, alteracoes: c.alteracoes.filter((_, i) => i !== indice) } : c) }));
   }
   function conferirBasePrevia(p:Pick<PedidoPreviaMicronutrientes,'rascunhoIdEsperado'|'rascunhoRevisaoEsperada'>, operacaoPermitida?:Promise<void>) {
     const c=coordenadorEdicaoRef.current,operacaoAtual=operacaoRascunhoRef.current;
@@ -2940,7 +2940,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                       if (salvo) {
                         // Só remove a alternativa aplicada; se uma alteração entrou durante a aplicação, ela fica na lista (R4 P3-3).
                         setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.filter((c) => c.chave !== cenario.chave || c.alteracoes !== cenario.alteracoes) }));
-                        setSucesso(`${cenario.rotulo} aplicado ao rascunho${operacoes.length > 1 ? ` (${operacoes.length} alterações gravadas juntas)` : ''}. Os demais cenários ficaram desatualizados; recalcule antes de aplicar outro. A publicação permanece separada.`);
+                        setSucesso(`${nomeCenario(cenario)} aplicado ao rascunho${operacoes.length > 1 ? ` (${operacoes.length} alterações gravadas juntas)` : ''}. Os demais cenários ficaram desatualizados; recalcule antes de aplicar outro. A publicação permanece separada.`);
                       }
                       return salvo;
                     }}

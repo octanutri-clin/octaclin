@@ -4,11 +4,13 @@ import { useEffect, useState } from 'react';
 import { obterConfiguracaoPiloto, atualizarConfiguracaoPiloto, listarRetencoesPiloto, registrarExcecaoRetencaoPiloto, chavePiloto, type ConfiguracaoPilotoApi, type ItemRetencaoPilotoApi } from '@/lib/gamificacao-piloto-api';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
+import { useDialogos } from '@/components/ui/dialogos';
 import { Aviso } from '@/components/ui/feedback';
 import { obterSessao } from '@/lib/auth-api';
 import { listarTenantsOnboarding, type TenantOnboardingOperacional } from '@/lib/onboarding-operacoes-api';
 
 export function ConfiguracaoPiloto() {
+  const { confirmar, dialogos } = useDialogos();
   const [configState, setConfigState] = useState<{ destino: string; config: ConfiguracaoPilotoApi } | null>(null);
   const [tenants, setTenants] = useState<TenantOnboardingOperacional[]>([]);
   const [tenantId, setTenantId] = useState('');
@@ -52,7 +54,10 @@ export function ConfiguracaoPiloto() {
     if (!config) return;
     const value = !config[chave];
     if (value && !config.operacaoAprovada) return;
-    if (!window.confirm(value ? 'Habilitar esta função para a clínica? Os pacientes ainda precisarão aceitar cada compartilhamento ou convite.' : 'Desabilitar esta função? Os dados e opções de privacidade existentes serão preservados.')) return;
+    const nome = chave === 'conquistas' ? 'conquistas' : 'círculos';
+    if (!(await confirmar(value
+      ? { titulo: `Habilitar ${nome}?`, mensagem: 'Os pacientes ainda precisarão aceitar cada compartilhamento ou convite.', rotuloConfirmar: 'Habilitar', variante: 'primario' }
+      : { titulo: `Desabilitar ${nome}?`, mensagem: 'Os dados e opções de privacidade existentes serão preservados.', rotuloConfirmar: 'Desabilitar' }))) return;
     setSalvando(true); setErro(null);
     try { const updated = await atualizarConfiguracaoPiloto({ ...config, [chave]: value }, papel === 'SuperAdmin' ? tenantId : undefined); setConfigState({ destino: destinoAtual, config: updated }); }
     catch (e) { setErro(e instanceof Error ? e.message : 'Não foi possível salvar. Recarregue e confira o estado.'); }
@@ -86,6 +91,7 @@ export function ConfiguracaoPiloto() {
 
   return (
     <Cartao>
+      {dialogos}
       <CartaoCabecalho><CartaoTitulo>Disponibilidade na clínica</CartaoTitulo></CartaoCabecalho>
       <CartaoConteudo className="grid gap-4">
         {erro ? <Aviso variante="alerta" mensagem={erro} /> : null}

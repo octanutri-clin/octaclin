@@ -68,12 +68,21 @@ export function motivoRecusaOperacaoCenario(operacoes:OperacaoCenario[],nova:Ope
  if(operacoes.some(o=>alvoOperacao(o)===alvo))return nova.tipo==='inserir_receita'?'Este cenário já insere a mesma receita nesta refeição.':'Este cenário já altera o mesmo alimento. Monte outro cenário para comparar.';
  return null;
 }
+/** Nome dado pela nutricionista: fica só na memória da tela, nunca é enviado. O rótulo "Cenário N" não muda com ele. */
+export const LIMITE_NOME_CENARIO = 40;
+export const nomeCenario=(c:{rotulo:string;nome?:string})=>c.nome?`${c.rotulo} (${c.nome})`:c.rotulo;
+export const normalizarNomeCenario=(nome:string)=>nome.replace(/\s+/g,' ').trim().slice(0,LIMITE_NOME_CENARIO).trim();
+/** Dois cenários com o mesmo nome não se distinguem na tabela; maiúsculas e minúsculas contam como iguais. */
+export function motivoRecusaNomeCenario(lista:{chave:string;rotulo:string;nome?:string}[],chave:string,nome:string):string|null{
+ const igual=lista.find(c=>c.chave!==chave&&c.nome?.toLocaleLowerCase('pt-BR')===nome.toLocaleLowerCase('pt-BR'));
+ return nome&&igual?`O ${igual.rotulo} já tem esse nome. Escolha outro.`:null;
+}
 /**
  * O que o prontuário guarda dos cenários ao trocar de aba: só a definição. Resultado, referências DRI e a chave das respostas
  * do profissional ficam no editor e são descartados com ele (L5 R4 P2).
  */
-export function cenariosParaGuardar<T extends {chave:string;rotulo:string;alteracoes:unknown[]}>(lista:T[]):Pick<T,'chave'|'rotulo'|'alteracoes'>[]{
- return lista.map(({chave,rotulo,alteracoes})=>({chave,rotulo,alteracoes}));
+export function cenariosParaGuardar<T extends {chave:string;rotulo:string;nome?:string;alteracoes:unknown[]}>(lista:T[]):Pick<T,'chave'|'rotulo'|'nome'|'alteracoes'>[]{
+ return lista.map(({chave,rotulo,nome,alteracoes})=>({chave,rotulo,...(nome?{nome}:{}),alteracoes}));
 }
 const operacoesValidas=(o:OperacaoCenario[])=>o.length>=1&&o.length<=LIMITE_OPERACOES_CENARIO;
 const rotaCenarios=(pacienteId:string,planoId:string)=>`/api/pacientes/${encodeURIComponent(pacienteId)}/planos-alimentares/${encodeURIComponent(planoId)}/rascunho/cenarios`;

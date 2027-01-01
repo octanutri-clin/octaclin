@@ -868,6 +868,9 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
     () => abasDisponiveis.filter((aba) => areaPorAba[aba.id] === areaAtiva),
     [abasDisponiveis, areaAtiva]
   );
+  const abasComContagem = abasDaAreaAtiva.map((aba) => aba.id === 'plano_alimentar' && cenariosPlanoPendentes > 0
+    ? { ...aba, rotulo: `${aba.rotulo} · ${cenariosPlanoPendentes === 1 ? '1 cenário' : `${cenariosPlanoPendentes} cenários`}` }
+    : aba);
 
   useEffect(() => {
     if (!sessaoCarregada || deepLinkAplicado) return;
@@ -1294,14 +1297,14 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       />
 
       {sucesso ? (
-        <div className="rounded-md border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte">{sucesso}</div>
+        <div role="status" className="rounded-md border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte">{sucesso}</div>
       ) : null}
 
       <div id={`prontuario-area-${areaAtiva}-painel`} role="tabpanel" aria-labelledby={`prontuario-area-${areaAtiva}-aba`} className="grid gap-4">
       {abasDaAreaAtiva.length > 1 ? (
         <Abas
           identificador="prontuario-subarea"
-          abas={abasDaAreaAtiva}
+          abas={abasComContagem}
           ativaId={abaAtiva}
           aoMudar={(id) => solicitarTrocaAba(id as AbaProntuario)}
           rotulo={`Subáreas de ${areasProntuario.find((area) => area.id === areaAtiva)?.rotulo ?? 'prontuário'}`}

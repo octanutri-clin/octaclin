@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Botao } from '@/components/ui/botao';
 import { Selecao } from '@/components/ui/campo';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
+import { useDialogos } from '@/components/ui/dialogos';
 import { solicitarGestacao, urlGestacoes, type DetalheGestacaoApi, type GestacaoApi, type PaginaGestacoesApi, type ReferenciaGestacaoApi } from '@/lib/gestacoes-paciente-api';
 import { FormularioReferenciaGestacao } from './formulario-gestacao';
 import { GraficoGestacional } from './grafico-gestacional';
@@ -10,6 +11,7 @@ export function GestacoesPaciente({ pacienteId,podeGerenciar }: { pacienteId: st
   const [itens,setItens] = useState<GestacaoApi[]>([]),[cursor,setCursor] = useState<string|null>(null);
   const [id,setId] = useState(''),[detalhe,setDetalhe] = useState<DetalheGestacaoApi|null>(null);
   const [nova,setNova] = useState(false),[erro,setErro] = useState(''),[ocupado,setOcupado] = useState(false);
+  const { confirmar, dialogos } = useDialogos();
   const montado = useRef(false),selecao = useRef(0),chave = useRef<{ body: string; id: string }|null>(null);
   const base = urlGestacoes(pacienteId);
   const carregar = useCallback(async (mais?: string) => {
@@ -31,8 +33,18 @@ export function GestacoesPaciente({ pacienteId,podeGerenciar }: { pacienteId: st
   async function executar(acao: 'criar'|'referencias'|'encerrar'|'reabrir'|'compartilhamento',referencia?: ReferenciaGestacaoApi) {
     const selecionada = detalhe;
     if (acao !== 'criar' && !selecionada) return;
-    const mensagem = acao === 'compartilhamento' ? selecionada?.compartilhada ? 'Retirar todo o acompanhamento gestacional do portal?' : 'Liberar todas as avaliações atuais e futuras desta gestação no portal? O paciente também precisará aceitar o termo. Notas internas não serão incluídas.' : acao === 'referencias' ? 'Criar uma nova versão desta referência para as próximas avaliações? O histórico será preservado.' : acao === 'encerrar' ? 'Encerrar esta gestação? Novos registros ficam bloqueados; o histórico e o compartilhamento autorizado permanecem.' : acao === 'reabrir' ? 'Reabrir esta gestação para novos registros?' : 'Abrir esta gestação com a referência informada?';
-    if (!window.confirm(mensagem)) return;
+    const pergunta: Parameters<typeof confirmar>[0] = acao === 'compartilhamento'
+      ? selecionada?.compartilhada
+        ? { titulo: 'Retirar do portal?',mensagem: 'Todo o acompanhamento gestacional deixa de aparecer no portal.',rotuloConfirmar: 'Retirar do portal' }
+        : { titulo: 'Liberar no portal?',mensagem: 'Todas as avaliações atuais e futuras desta gestação ficam liberadas. O paciente também precisará aceitar o termo. Notas internas não serão incluídas.',rotuloConfirmar: 'Liberar no portal',variante: 'primario' }
+      : acao === 'referencias'
+        ? { titulo: 'Criar uma nova versão da referência?',mensagem: 'Ela vale para as próximas avaliações. O histórico será preservado.',rotuloConfirmar: 'Criar nova versão',variante: 'primario' }
+        : acao === 'encerrar'
+          ? { titulo: 'Encerrar esta gestação?',mensagem: 'Novos registros ficam bloqueados; o histórico e o compartilhamento autorizado permanecem.',rotuloConfirmar: 'Encerrar gestação' }
+          : acao === 'reabrir'
+            ? { titulo: 'Reabrir esta gestação?',mensagem: 'Ela volta a aceitar novos registros.',rotuloConfirmar: 'Reabrir gestação',variante: 'primario' }
+            : { titulo: 'Abrir esta gestação?',mensagem: 'Ela começa com a referência informada.',rotuloConfirmar: 'Abrir gestação',variante: 'primario' };
+    if (!(await confirmar(pergunta))) return;
     setOcupado(true);setErro('');
     try {
       let d: GestacaoApi;
@@ -51,6 +63,7 @@ export function GestacoesPaciente({ pacienteId,podeGerenciar }: { pacienteId: st
     finally {if (montado.current) setOcupado(false);}
   }
   return <Cartao><CartaoCabecalho><CartaoTitulo>Acompanhamento gestacional</CartaoTitulo></CartaoCabecalho><CartaoConteudo className="grid gap-4">
+    {dialogos}
     {erro ? <p role="alert">{erro}</p> : null}
     <div className="flex flex-wrap gap-2"><label className="min-w-60 flex-1">Gestação<Selecao disabled={ocupado} value={id} onChange={e => {setNova(false);void abrir(e.target.value);}}><option value="">Selecione uma gestação</option>{itens.map((g,i) => <option key={g.id} value={g.id}>Gestação {i+1} — {g.status} — {g.criadoEm.slice(0,10)}</option>)}</Selecao></label>
       {podeGerenciar ? <Botao disabled={ocupado} onClick={() => {selecao.current++;setDetalhe(null);setId('');setNova(true);}}>Abrir gestação</Botao> : null}

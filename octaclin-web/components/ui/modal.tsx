@@ -15,9 +15,13 @@ interface ModalProps {
   descricao?: string;
   children: React.ReactNode;
   className?: string;
+  /** `alertdialog`: o leitor de tela lê a pergunta inteira ao abrir. */
+  papel?: 'dialog' | 'alertdialog';
+  /** Quem recebe o foco ao abrir. Sem isto, o primeiro elemento que aceita foco. */
+  focoInicialRef?: React.RefObject<HTMLElement | null>;
 }
 
-export function Modal({ aberto, aoFechar, titulo, descricao, children, className }: ModalProps) {
+export function Modal({ aberto, aoFechar, titulo, descricao, children, className, papel = 'dialog', focoInicialRef }: ModalProps) {
   const conteudoRef = React.useRef<HTMLDivElement>(null);
   const gatilhoAnteriorRef = React.useRef<HTMLElement | null>(null);
   const tituloId = React.useId();
@@ -47,7 +51,8 @@ export function Modal({ aberto, aoFechar, titulo, descricao, children, className
       );
     }
 
-    focaveisDoModal()[0]?.focus();
+    const inicial = focoInicialRef?.current;
+    (inicial && focaveisDoModal().includes(inicial) ? inicial : focaveisDoModal()[0])?.focus();
 
     function aoTeclar(evento: KeyboardEvent) {
       if (evento.key === 'Escape') {
@@ -88,7 +93,7 @@ export function Modal({ aberto, aoFechar, titulo, descricao, children, className
       document.body.style.overflow = overflowOriginal;
       gatilhoAnteriorRef.current?.focus();
     };
-  }, [aberto]);
+  }, [aberto, focoInicialRef]);
 
   if (!aberto) return null;
 
@@ -97,7 +102,7 @@ export function Modal({ aberto, aoFechar, titulo, descricao, children, className
       <div className="absolute inset-0 bg-tinta/40" onClick={aoFechar} aria-hidden="true" />
       <div
         ref={conteudoRef}
-        role="dialog"
+        role={papel}
         aria-modal="true"
         aria-labelledby={tituloId}
         aria-describedby={descricao ? descricaoId : undefined}
@@ -135,6 +140,8 @@ interface ModalConfirmacaoProps {
   rotuloConfirmar?: string;
   rotuloCancelar?: string;
   rotuloSecundario?: string;
+  /** `primario` quando confirmar não apaga nem interrompe nada. */
+  varianteConfirmar?: 'primario' | 'perigo';
   confirmando?: boolean;
   aoConfirmar: () => void;
   aoCancelar: () => void;
@@ -148,21 +155,24 @@ export function ModalConfirmacao({
   rotuloConfirmar = 'Confirmar',
   rotuloCancelar = 'Cancelar',
   rotuloSecundario,
+  varianteConfirmar = 'perigo',
   confirmando = false,
   aoConfirmar,
   aoCancelar,
   aoAcaoSecundaria
 }: ModalConfirmacaoProps) {
+  // O foco abre na saída segura: Enter por reflexo não confirma nada.
+  const cancelarRef = React.useRef<HTMLButtonElement>(null);
   return (
-    <Modal aberto={aberto} aoFechar={() => { if (!confirmando) aoCancelar(); }} titulo={titulo} descricao={mensagem}>
+    <Modal aberto={aberto} aoFechar={() => { if (!confirmando) aoCancelar(); }} titulo={titulo} descricao={mensagem} papel="alertdialog" focoInicialRef={cancelarRef}>
       <div className="flex flex-wrap justify-end gap-2">
-        <Botao type="button" variante="secundario" onClick={aoCancelar} disabled={confirmando}>
+        <Botao ref={cancelarRef} type="button" variante="secundario" onClick={aoCancelar} disabled={confirmando}>
           {rotuloCancelar}
         </Botao>
         {rotuloSecundario && aoAcaoSecundaria ? <Botao type="button" variante="secundario" onClick={aoAcaoSecundaria} disabled={confirmando}>
           {confirmando ? 'Processando' : rotuloSecundario}
         </Botao> : null}
-        <Botao type="button" variante="perigo" onClick={aoConfirmar} disabled={confirmando}>
+        <Botao type="button" variante={varianteConfirmar} onClick={aoConfirmar} disabled={confirmando}>
           {confirmando ? 'Processando' : rotuloConfirmar}
         </Botao>
       </div>

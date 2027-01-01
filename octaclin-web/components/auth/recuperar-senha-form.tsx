@@ -128,7 +128,7 @@ export function RecuperarSenhaForm({ tokenInicial }: RecuperarSenhaFormProps) {
 
       {!carregando && sucesso ? (
         <div className="grid gap-4">
-          <div className="flex items-start gap-2 rounded-lg border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte">
+          <div role="status" className="flex items-start gap-2 rounded-lg border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte">
             <CheckCircle2 size={17} className="mt-0.5 shrink-0" />
             <span>{ehPrimeiroAcessoStaff ? 'Conta ativada. Entre com sua senha.' : 'Senha redefinida. Entre novamente com a nova senha.'}</span>
           </div>

@@ -651,7 +651,7 @@ test.describe('portal do paciente', () => {
     await expect(cartaoTarefaOrientacao.getByRole('button', { name: 'Marcar como concluída' })).toHaveCount(0);
 
     await botaoConcluirMeta.click();
-    const dialogo = page.getByRole('dialog', { name: 'Concluir tarefa' });
+    const dialogo = page.getByRole('alertdialog', { name: 'Concluir tarefa' });
     await expect(dialogo).toBeVisible();
     expect(chamouConcluir).toBe(false);
 
@@ -660,7 +660,7 @@ test.describe('portal do paciente', () => {
     expect(chamouConcluir).toBe(false);
 
     await cartaoTarefaMeta.getByRole('button', { name: 'Marcar como concluída' }).click();
-    await page.getByRole('dialog', { name: 'Concluir tarefa' }).getByRole('button', { name: 'Concluir tarefa' }).click();
+    await page.getByRole('alertdialog', { name: 'Concluir tarefa' }).getByRole('button', { name: 'Concluir tarefa' }).click();
 
     await expect.poll(() => chamouConcluir).toBe(true);
     await expect(page.getByText('Tarefa concluída.')).toBeVisible();
@@ -829,7 +829,7 @@ test.describe('portal do paciente', () => {
     await page.goto('/portal/agenda');
     await page.getByRole('button', { name: 'Desmarcar', exact: true }).click();
 
-    const dialogo = page.getByRole('dialog', { name: 'Desmarcar consulta' });
+    const dialogo = page.getByRole('alertdialog', { name: 'Desmarcar consulta' });
     await expect(dialogo).toBeVisible();
     expect(chamouDesmarcar).toBe(false);
 
@@ -838,7 +838,7 @@ test.describe('portal do paciente', () => {
     expect(chamouDesmarcar).toBe(false);
 
     await page.getByRole('button', { name: 'Desmarcar', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Desmarcar consulta' }).getByRole('button', { name: 'Desmarcar consulta' }).click();
+    await page.getByRole('alertdialog', { name: 'Desmarcar consulta' }).getByRole('button', { name: 'Desmarcar consulta' }).click();
 
     await expect.poll(() => chamouDesmarcar).toBe(true);
     await expect(page.getByText('Consulta desmarcada.')).toBeVisible();

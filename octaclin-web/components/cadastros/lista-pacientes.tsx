@@ -13,6 +13,7 @@ import { FiltrosPacientes } from '@/components/cadastros/filtros-pacientes';
 import { LixeiraPacientes } from '@/components/cadastros/lixeira-pacientes';
 import { Cartao, CartaoConteudo } from '@/components/ui/cartao';
 import { Etiqueta } from '@/components/ui/etiqueta';
+import { useDialogos } from '@/components/ui/dialogos';
 import { Aviso, AvisoRegiao, EsqueletoPagina, EstadoFalha, EstadoPermissaoNegada } from '@/components/ui/feedback';
 import { ModalConfirmacao } from '@/components/ui/modal';
 import { Tabela, TabelaCabecalho, TabelaConteudo, TabelaLinha, TabelaLinhas, TabelaVazia } from '@/components/ui/tabela';
@@ -80,6 +81,7 @@ function nomeProfissional(profissionais: ProfissionalResumo[], id: string) {
 }
 
 export function ListaPacientes() {
+  const { pedirTexto, dialogos } = useDialogos();
   const router = useRouter();
   const pathname = usePathname();
   const parametrosUrl = useSearchParams();
@@ -253,7 +255,16 @@ export function ListaPacientes() {
 
   async function convidar(paciente: PacienteResumo) {
     const emailPadrao = paciente.contato?.includes('@') ? paciente.contato : '';
-    const email = window.prompt(`Email para convite de ${paciente.nome}`, emailPadrao);
+    const email = await pedirTexto({
+      titulo: `Convidar ${paciente.nome} para o portal`,
+      mensagem: 'O convite gera um link de ativação para você enviar. Confira o endereço: ele será o acesso da pessoa ao portal.',
+      rotuloCampo: 'E-mail',
+      tipo: 'email',
+      valorInicial: emailPadrao,
+      tamanhoMaximo: 180,
+      rotuloConfirmar: 'Criar convite',
+      variante: 'primario'
+    });
     if (!email) return;
     setConvidandoId(paciente.id);
     setFalhaAcao(null);
@@ -285,6 +296,7 @@ export function ListaPacientes() {
 
   return (
     <section className="grid gap-4">
+      {dialogos}
       <Cartao><CartaoConteudo className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div><h2 className="text-base font-semibold">Lista de pacientes</h2><p className="mt-1 text-sm text-texto-suave">{dados?.total ?? 0} registros encontrados</p></div>
         <FaixaAcoes rotulo="Ações da lista de pacientes">
@@ -307,7 +319,7 @@ export function ListaPacientes() {
       </div> : null}
 
       {falhaVisivel ? <AvisoRegiao><Aviso variante="erro" mensagem={falhaVisivel.mensagem} aoFechar={() => { setFalhaAcao(null); setFalhaCarregamento(null); }} /></AvisoRegiao> : null}
-      {sucesso ? <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte"><CheckCircle2 size={16} /><span className="flex-1">{sucesso}</span>{ultimoArquivado && podeGerenciar ? <Botao type="button" tamanho="sm" variante="fantasma" onClick={() => void restaurar(ultimoArquivado)} carregando={restaurandoId === ultimoArquivado.id}><ArchiveRestore size={14} />Desfazer</Botao> : null}</div> : null}
+      {sucesso ? <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte"><CheckCircle2 size={16} aria-hidden="true" /><span role="status" className="flex-1">{sucesso}</span>{ultimoArquivado && podeGerenciar ? <Botao type="button" tamanho="sm" variante="fantasma" onClick={() => void restaurar(ultimoArquivado)} carregando={restaurandoId === ultimoArquivado.id}><ArchiveRestore size={14} />Desfazer</Botao> : null}</div> : null}
       {linkConvite ? <Cartao><CartaoConteudo className="text-sm text-texto-suave"><p className="font-medium text-tinta">Link de primeiro acesso</p><p className="mt-1 break-all">{linkConvite}</p></CartaoConteudo></Cartao> : null}
 
       <Tabela className="hidden lg:block"><TabelaConteudo larguraMinima="840px"><TabelaCabecalho densidade="compacta" className="grid-cols-[1.2fr_0.9fr_0.7fr_0.65fr_0.85fr_0.95fr_196px]"><span>Paciente</span><span>Responsável</span><span>Situação</span><span>Prioridade</span><span>Última consulta</span><span>Próxima ação</span><span>Ações</span></TabelaCabecalho><TabelaLinhas>

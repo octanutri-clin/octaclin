@@ -181,7 +181,7 @@ test.describe('Fase 254 - rotas e formulario de pacientes', () => {
     liberarArquivamento();
     await expect(visaoSalva.locator('option[value="filtro-1"]')).toHaveCount(0);
     await expect(visaoSalva).toHaveValue('');
-    await expect(page.getByRole('dialog', { name: 'Remover visão salva', exact: true })).toBeHidden();
+    await expect(page.getByRole('alertdialog', { name: 'Remover visão salva', exact: true })).toBeHidden();
 
     await visaoSalva.selectOption({ label: 'Carteira antiga' });
     await expect(page.getByText('Esta visão referencia um profissional que não está mais disponível.')).toBeVisible();

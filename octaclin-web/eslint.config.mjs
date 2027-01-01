@@ -21,7 +21,9 @@ export default defineConfig([
     rules: {
       'react-hooks/set-state-in-effect': 'warn',
       'react-hooks/purity': 'warn',
-      'react-hooks/refs': 'warn'
+      'react-hooks/refs': 'warn',
+      // As caixas do navegador não têm a linguagem nem a acessibilidade do sistema. Use `useDialogos` ou `ModalConfirmacao`.
+      'no-alert': 'error'
     }
   }
 ]);

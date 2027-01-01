@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
+import { useDialogos } from '@/components/ui/dialogos';
 import { ehSessaoEncerrada, EntrarNovamente, SESSAO_ENCERRADA } from './entrar-novamente';
 import { usePortalPaciente } from './portal-contexto';
 import { GraficoGestacional } from '../pacientes/grafico-gestacional';
@@ -19,6 +20,7 @@ export function AcompanhamentoGestacionalPortal() {
 function ConteudoGestacional() {
   const [itens,setItens] = useState<ConviteGestacaoApi[]>([]),[cursor,setCursor] = useState<string|null>(null);
   const [detalhe,setDetalhe] = useState<DetalheGestacaoPortalApi|null>(null),[erro,setErro] = useState<ErroGestacional|null>(null),[ocupado,setOcupado] = useState(false);
+  const { confirmar, dialogos } = useDialogos();
   const vivo = useRef(false),geracao = useRef(0);
   const carregar = useCallback(async (mais?: string) => {
     const atual = geracao.current;
@@ -42,7 +44,9 @@ function ConteudoGestacional() {
     finally {if (vivo.current && atual === geracao.current) setOcupado(false);}
   }
   async function consentir(g: ConviteGestacaoApi,aceitar: boolean) {
-    if (!window.confirm(aceitar ? g.termo : 'Revogar seu aceite e ocultar todo o acompanhamento desta gestação?')) return;
+    if (!(await confirmar(aceitar
+      ? { titulo: 'Aceitar o acompanhamento?',mensagem: g.termo,rotuloConfirmar: 'Aceitar',rotuloCancelar: 'Agora não',variante: 'primario' }
+      : { titulo: 'Revogar seu aceite?',mensagem: 'Todo o acompanhamento desta gestação deixa de aparecer aqui.',rotuloConfirmar: 'Revogar aceite',rotuloCancelar: 'Voltar' }))) return;
     geracao.current++;setDetalhe(null);setItens([]);setErro(null);setOcupado(true);
     try {
       await solicitarGestacao(`${base}/${encodeURIComponent(g.id)}/consentimento`,'PUT',{ confirmar: true,aceitar,geracao: g.geracao,versao: g.consentimentoVersao,termoVersao: g.termoVersao });
@@ -50,8 +54,10 @@ function ConteudoGestacional() {
     } catch (falha) {if (vivo.current) setErro(descrever(falha,'Não foi possível confirmar a alteração. Atualize antes de tentar novamente.'));}
     finally {if (vivo.current) setOcupado(false);}
   }
-  if (!itens.length && !erro) return null;
+  // Ao voltar para a janela, a lista recarrega: a pergunta aberta continua na tela.
+  if (!itens.length && !erro) return dialogos;
   return <Cartao><CartaoCabecalho><CartaoTitulo>Acompanhamento gestacional</CartaoTitulo></CartaoCabecalho><CartaoConteudo className="grid gap-3">
+    {dialogos}
     {erro ? <div role="alert" className="grid gap-2"><p>{erro.mensagem}</p>{erro.sessao ? <EntrarNovamente /> : null}</div> : null}
     {itens.map((g,i) => <div key={g.id} className="grid gap-2"><p>Acompanhamento {i+1}</p>{!g.aceito ? <p>{g.termo}</p> : null}<div className="flex flex-wrap gap-2">{g.aceito ? <><Botao disabled={ocupado} onClick={() => void abrir(g)}>Ver acompanhamento</Botao><Botao disabled={ocupado} onClick={() => void consentir(g,false)}>Revogar aceite</Botao></> : <Botao disabled={ocupado} onClick={() => void consentir(g,true)}>Ler e aceitar</Botao>}</div></div>)}
     <Botao disabled={ocupado} onClick={() => {geracao.current++;setDetalhe(null);void carregar().catch(falha => setErro(descrever(falha,'Não foi possível atualizar.')));}}>Atualizar</Botao>

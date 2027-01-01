@@ -128,10 +128,10 @@ test.describe('Editor de questionarios', () => {
     const storageAntes = await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }));
     const requests=[];page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/')) requests.push(r.method());});
     const gatilho=page.getByRole('button',{name:'Ampliar prévia',exact:true});await gatilho.click();
-    await expect(page.getByRole('dialog').getByText('Pergunta sintética ainda não salva',{exact:true})).toBeVisible();
+    await expect(page.locator('[role$="dialog"]').getByText('Pergunta sintética ainda não salva',{exact:true})).toBeVisible();
     await page.getByRole('button',{name:'Desktop — 1024 px',exact:true}).click();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toHaveCount(0);await expect(gatilho).toBeFocused();
+    await expect(page.locator('[role$="dialog"]')).toHaveCount(0);await expect(gatilho).toBeFocused();
     await expect(page.getByLabel('Enunciado',{exact:true})).toHaveValue('Pergunta sintética ainda não salva');
     expect(requests).toEqual([]);
     expect(await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }))).toEqual(storageAntes);
@@ -144,7 +144,7 @@ test.describe('Editor de questionarios', () => {
     await page.getByRole('button',{name:'Desktop — 1024 px',exact:true}).click();await page.keyboard.press('Escape');
     await page.getByRole('tab',{name:'Formulários',exact:true}).click();await page.getByLabel('Selecionar',{exact:true}).selectOption('q-2');
     await page.getByRole('tab',{name:'Editor',exact:true}).click();await page.getByRole('button',{name:'Ampliar prévia',exact:true}).click();
-    const dialogo=page.getByRole('dialog');
+    const dialogo=page.locator('[role$="dialog"]');
     await expect(dialogo.getByRole('button',{name:'Celular — 390 px',exact:true})).toHaveAttribute('aria-pressed','true');
     await expect(dialogo.getByRole('heading',{name:'Avaliação mensal',exact:true})).toBeVisible();
     await expect(dialogo.getByRole('heading',{name:'Check-in semanal',exact:true})).toHaveCount(0);
@@ -154,7 +154,7 @@ test.describe('Editor de questionarios', () => {
     await criarSessao(page);await mockarBff(page);await page.goto('/questionarios');
     await page.getByRole('tab',{name:'Editor',exact:true}).click();await page.getByRole('button',{name:'Ampliar prévia',exact:true}).click();
     await page.evaluate(()=>{document.documentElement.style.fontSize='200%';});
-    const dialogo=page.getByRole('dialog');
+    const dialogo=page.locator('[role$="dialog"]');
     await dialogo.getByRole('button',{name:'Desktop — 1024 px',exact:true}).click();
     await dialogo.getByRole('button', { name: 'Fechar', exact: true }).focus();
     await page.keyboard.press('Shift+Tab');
@@ -162,7 +162,7 @@ test.describe('Editor de questionarios', () => {
     await page.keyboard.press('Tab');
     await expect(dialogo.getByRole('button', { name: 'Fechar', exact: true })).toBeFocused();
     expect(await dialogo.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
-    const axe=await new AxeBuilder({page}).include('[role="dialog"]').analyze();expect(axe.violations).toEqual([]);
+    const axe=await new AxeBuilder({page}).include('[role$="dialog"]').analyze();expect(axe.violations).toEqual([]);
     await dialogo.locator('[data-qst-p04-area]').getByRole('heading', { name: 'Check-in semanal', exact: true }).scrollIntoViewIfNeeded();
     await expect(dialogo.locator('[data-qst-p04-area]').getByRole('heading', { name: 'Check-in semanal', exact: true })).toBeInViewport();
     await dialogo.screenshot({path:test.info().outputPath('p04-previa.png')});
@@ -314,7 +314,7 @@ test('P05 cancela com teclado e mantém acessibilidade com fonte ampliada',async
   const d=page.getByRole('dialog',{name:'Duplicar pergunta salva'});await expect(d).toBeVisible();
   await page.evaluate(()=>{document.documentElement.style.fontSize='200%';});
   expect(await d.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
-  expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);
+  expect((await new AxeBuilder({page}).include('[role$="dialog"]').analyze()).violations).toEqual([]);
   await d.screenshot({path:test.info().outputPath('p05-modal.png')});
   await page.keyboard.press('Escape');await expect(d).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Duplicar pergunta',exact:true})).toBeFocused();expect(comandos).toEqual([]);

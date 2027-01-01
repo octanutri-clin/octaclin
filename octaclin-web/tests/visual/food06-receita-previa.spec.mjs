@@ -11,7 +11,7 @@ test('M04 receita compara antes/depois sem gravar e cancelar mantém o plano',as
  await modal.screenshot({path:`/tmp/food06-receita-ui-${testInfo.project.name}-topo.png`});
  await modal.getByRole('button',{name:'Confirmar impacto e inserir no rascunho',exact:true}).scrollIntoViewIfNeeded();
  await modal.screenshot({path:`/tmp/food06-receita-ui-${testInfo.project.name}-acao.png`});
- expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);
+ expect((await new AxeBuilder({page}).include('[role$="dialog"]').analyze()).violations).toEqual([]);
  const regiao=modal.getByRole('region',{name:'Comparação nutricional da proposta',exact:true});
  if(testInfo.project.name==='mobile-chromium'){
   await regiao.focus();await page.keyboard.press('ArrowRight');
