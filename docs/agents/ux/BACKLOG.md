@@ -358,3 +358,9 @@ Fecha o convite pela lista no celular (NUX-B-01 dos diálogos), o lembrete ao re
 entregar só o PDF (PUX-03 da exportação). Aplicados NUX-01 (P1), NUX-02 a NUX-04 e PUX-01 a PUX-03. BACKLOG: horário de Brasília na área de
 auditoria da clínica (NUX-B-03). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/CONSOLE-DIA-A-DIA-ABC-2027-01-01/consolidado.md).
+
+## Console e portal — expediente, data à noite e falha que parecia lista vazia, revisões A, B e C, 2027-01-01
+
+Aplicados NUX-01 (P1), NUX-02 (P1), NUX-03, NUX-B-01, PUX-01 (P1), PUX-02 e PUX-B-01. BACKLOG: botão "Tentar novamente" nas filas que já não
+parecem vazias (NUX-B-02). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/CONSOLE-DADOS-NAO-SE-PERDEM-ABC-2027-01-01/consolidado.md).

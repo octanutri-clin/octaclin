@@ -117,6 +117,7 @@ function BibliotecaReceitasNutricionaisInterna({
   const [instrucoes, setInstrucoes] = useState('');
   const [ocupado, setOcupado] = useState<'carregando' | 'aplicando' | 'salvando' | 'arquivando' | 'compartilhando' | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [confirmarArquivo, setConfirmarArquivo] = useState(false);
   const [confirmarCompartilhamento, setConfirmarCompartilhamento] = useState(false);
@@ -180,6 +181,7 @@ function BibliotecaReceitasNutricionaisInterna({
     const sequencia = ++sequenciaCarregamento.current;
     setOcupado('carregando');
     setErro(null);
+    setFalhaCarga(null);
     try {
       const pagina = await consultarReceitasNutricionais({
         pagina: paginaBiblioteca,
@@ -194,7 +196,7 @@ function BibliotecaReceitasNutricionaisInterna({
       setTotalBiblioteca(pagina.total);
       setReceitasConhecidas((atuais) => ({ ...atuais, ...Object.fromEntries(pagina.itens.map((receita) => [receita.id, receita])) }));
     } catch (falha) {
-      if (sequencia === sequenciaCarregamento.current) setErro(mensagemFalhaInterface(falha, 'Não foi possível carregar as receitas.'));
+      if (sequencia === sequenciaCarregamento.current) setFalhaCarga(mensagemFalhaInterface(falha, 'Não foi possível carregar as receitas.'));
     } finally {
       if (sequencia === sequenciaCarregamento.current) setOcupado(null);
     }
@@ -537,6 +539,7 @@ function BibliotecaReceitasNutricionaisInterna({
       </div>
 
       {erro ? <AlertaOperacional mensagem={erro} /> : null}
+      {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} /> : null}
       {aviso ? <p role="status" className="rounded-md border border-sucesso-borda bg-sucesso-suave p-3 text-sm text-sucesso-forte">{aviso}</p> : null}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 xl:items-end">
@@ -566,7 +569,7 @@ function BibliotecaReceitasNutricionaisInterna({
         <label className="grid gap-1 text-xs font-semibold uppercase text-texto-suave" htmlFor={`${id}-selecionada`}>
           Biblioteca
           <Selecao id={`${id}-selecionada`} value={selecionada} onChange={(evento) => { setSelecionada(evento.target.value); setPorcoesDesejadas('1'); setPreviaAplicacao(null); }} disabled={desabilitado || ocupado !== null || !itens.length}>
-            <option value="">{ocupado === 'carregando' ? 'Carregando...' : itens.length ? 'Escolha uma receita' : 'Nenhum item salvo'}</option>
+            <option value="">{ocupado === 'carregando' ? 'Carregando...' : itens.length ? 'Escolha uma receita' : falhaCarga ? 'Lista não carregada' : 'Nenhum item salvo'}</option>
             {itens.map((item) => <option key={item.id} value={item.id}>{item.nome} - {item.categoria ?? 'Sem categoria'} - {ROTULO_TIPO[item.tipo]} - {item.totalItens} item(ns)</option>)}
           </Selecao>
         </label>

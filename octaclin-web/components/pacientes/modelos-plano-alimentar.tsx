@@ -54,6 +54,7 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
   const [origem, setOrigem] = useState<OrigemModeloApi>('pessoal');
   const [ocupado, setOcupado] = useState<'carregando' | 'aplicando' | 'salvando' | 'arquivando' | 'editando' | 'historico' | 'restaurando' | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [confirmarArquivo, setConfirmarArquivo] = useState(false);
   const [edicao, setEdicao] = useState<{ id: string; versaoEsperada: number; nome: string; refeicoes: RefeicaoPlanoAlimentarEntrada[] } | null>(null);
@@ -72,7 +73,7 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
 
   const carregar = useCallback(async () => {
     setOcupado('carregando');
-    setErro(null);
+    setFalhaCarga(null);
     try {
       // Limite alto: o seletor ainda carrega tudo de uma vez, e esconder um
       // modelo do profissional seria pior que a consulta extra.
@@ -82,7 +83,7 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
       setPaginaModelos(1);
       setEstruturasIniciais(pagina.estruturasIniciais ?? []);
     } catch (falha) {
-      setErro(mensagemFalhaInterface(falha, 'Não foi possível carregar os modelos.'));
+      setFalhaCarga(mensagemFalhaInterface(falha, 'Não foi possível carregar os modelos.'));
     } finally {
       setOcupado(null);
     }
@@ -350,6 +351,7 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
         <h3 className="text-sm font-semibold text-tinta">Modelos</h3>
       </div>
 
+      {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} /> : null}
       {erro ? <AlertaOperacional mensagem={erro} /> : null}
       {aviso ? (
         <p role="status" className="rounded-md bg-superficie px-3 py-2 text-sm text-tinta">
@@ -391,7 +393,7 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
             }}
             disabled={desabilitado || !modelos.length}
           >
-            <option value="">{modelos.length ? 'Escolha um modelo' : 'Nenhum modelo salvo'}</option>
+            <option value="">{modelos.length ? 'Escolha um modelo' : falhaCarga ? 'Lista não carregada' : 'Nenhum modelo salvo'}</option>
             {modelos.map((modelo) => (
               <option key={modelo.id} value={modelo.id}>
                 {modelo.nome} - {ROTULO_ORIGEM[modelo.origem]} - {modelo.totalRefeicoes} refeições

@@ -39,17 +39,18 @@ export function BibliotecaCondutas({ formularioAtual, aoAplicar, desabilitado = 
   const [nome, setNome] = useState('');
   const [ocupado, setOcupado] = useState<'carregando' | 'aplicando' | 'salvando' | 'arquivando' | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [confirmarRemocao, setConfirmarRemocao] = useState(false);
 
   const carregar = useCallback(async () => {
     setOcupado('carregando');
-    setErro(null);
+    setFalhaCarga(null);
     try {
       const pagina = await listarBibliotecaCondutas();
       setItens(pagina.itens);
     } catch (falha) {
-      setErro(mensagemFalhaInterface(falha, 'Não foi possível carregar a biblioteca de condutas.'));
+      setFalhaCarga(mensagemFalhaInterface(falha, 'Não foi possível carregar a biblioteca de condutas.'));
     } finally {
       setOcupado(null);
     }
@@ -120,6 +121,7 @@ export function BibliotecaCondutas({ formularioAtual, aoAplicar, desabilitado = 
         <h3 className="text-sm font-semibold text-tinta">Biblioteca de condutas</h3>
       </div>
 
+      {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} /> : null}
       {erro ? <AlertaOperacional mensagem={erro} /> : null}
       {aviso ? (
         <p role="status" className="rounded-md bg-superficie px-3 py-2 text-sm text-tinta">
@@ -136,7 +138,7 @@ export function BibliotecaCondutas({ formularioAtual, aoAplicar, desabilitado = 
             onChange={(evento) => setSelecionado(evento.target.value)}
             disabled={desabilitado || !itens.length}
           >
-            <option value="">{itens.length ? 'Escolha um item' : 'Nenhum item salvo'}</option>
+            <option value="">{itens.length ? 'Escolha um item' : falhaCarga ? 'Lista não carregada' : 'Nenhum item salvo'}</option>
             {itens.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.nome} - {ROTULO_TIPO[item.tipo]}
