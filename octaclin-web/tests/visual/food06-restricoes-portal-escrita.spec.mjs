@@ -111,7 +111,7 @@ test.describe('FOOD06 P3 — portal de restrições (escrita)', () => {
     const regiao = area(page);
     await regiao.getByRole('button', { name: 'Cancelar pedido' }).click();
     const resumosAntes = pedidosAoBff.filter((p) => p.caminho.endsWith('/resumo')).length;
-    await page.getByRole('dialog', { name: 'Cancelar este pedido?' }).getByRole('button', { name: 'Sim, cancelar pedido' }).click();
+    await page.getByRole('alertdialog', { name: 'Cancelar este pedido?' }).getByRole('button', { name: 'Sim, cancelar pedido' }).click();
     await expect(regiao.getByRole('status').filter({ hasText: 'Este pedido mudou enquanto você tentava cancelar. Confira a lista atualizada.' })).toBeVisible();
     await expect.poll(() => pedidosAoBff.filter((p) => p.caminho.endsWith('/resumo')).length).toBeGreaterThan(resumosAntes);
     await expect(regiao).not.toContainText('CANARIO');
@@ -151,7 +151,7 @@ test.describe('FOOD06 P3 — portal de restrições (escrita)', () => {
     await page.goto('/portal/restricoes');
     const regiao = area(page);
     await regiao.getByRole('button', { name: 'Cancelar pedido' }).click();
-    const dialogo = page.getByRole('dialog', { name: 'Cancelar este pedido?' });
+    const dialogo = page.getByRole('alertdialog', { name: 'Cancelar este pedido?' });
     await expect(dialogo).toBeVisible();
     // PUX-06: o foco começa numa opção que não cancela (o modal compartilhado foca o primeiro controle, o "Fechar").
     await expect(dialogo.getByRole('button', { name: 'Sim, cancelar pedido' })).not.toBeFocused();
@@ -162,7 +162,7 @@ test.describe('FOOD06 P3 — portal de restrições (escrita)', () => {
     await expect(dialogo).toHaveCount(0);
     expect(enviados(pedidosAoBff, '/cancelar')).toEqual([]);
     await regiao.getByRole('button', { name: 'Cancelar pedido' }).click();
-    await page.getByRole('dialog', { name: 'Cancelar este pedido?' }).getByRole('button', { name: 'Sim, cancelar pedido' }).click();
+    await page.getByRole('alertdialog', { name: 'Cancelar este pedido?' }).getByRole('button', { name: 'Sim, cancelar pedido' }).click();
     await expect(regiao.getByRole('status').filter({ hasText: 'Pedido cancelado.' })).toBeVisible();
     const cancelados = pedidosAoBff.filter((p) => p.caminho.endsWith('/cancelar'));
     expect(cancelados).toHaveLength(1);

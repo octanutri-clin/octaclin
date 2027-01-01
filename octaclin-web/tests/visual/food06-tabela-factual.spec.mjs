@@ -165,7 +165,7 @@ test('FOOD06 fonte, ordem global e consulta exata da origem publicada',async({pa
   await expect(dialogo).toContainText('Almoço sintético');await expect(dialogo).toContainText('Original 2');
   await expect(dialogo).not.toContainText('CANARIO_PRIVADO');
   await dialogo.screenshot({path:testInfo.outputPath('food06-origem-publicada.png')});
-  expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);
+  expect((await new AxeBuilder({page}).include('[role$="dialog"]').analyze()).violations).toEqual([]);
   await page.keyboard.press('Escape');await expect(dialogo).toHaveCount(0);await expect(botao).toBeFocused();
   await page.route(u=>u.pathname.endsWith('/versoes/1'),r=>r.fulfill({status:200,json:{id:'versao-errada',numero:1,status:'publicada',publicadaEm:'2026-10-31T12:00:00Z',refeicoes:[]}}));
   await botao.click();await expect(dialogo.getByRole('alert')).toContainText('Não foi possível confirmar');
@@ -176,7 +176,7 @@ test('FOOD06 fonte, ordem global e consulta exata da origem publicada',async({pa
   await expect(dialogo).toHaveCount(0);await expect(page.locator('body')).not.toContainText('Resposta tardia sintética');
   await page.route(u=>u.pathname.endsWith('/versoes/1'),r=>r.fulfill({status:403,json:{message:'CANARIO_INTERNO'}}));
   await botao.click();await expect(page.getByText('200 kcal',{exact:true})).toHaveCount(0);
-  await expect(page.getByRole('dialog')).toHaveCount(0);await expect(page.locator('body')).not.toContainText('CANARIO_INTERNO');
+  await expect(page.locator('[role$="dialog"]')).toHaveCount(0);await expect(page.locator('body')).not.toContainText('CANARIO_INTERNO');
 });
 
 test('FOOD06 M10 histórico pagina registros parciais sem interpolar e mantém tabela acessível',async({page})=>{

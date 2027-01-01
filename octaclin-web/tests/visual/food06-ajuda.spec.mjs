@@ -13,7 +13,7 @@ test('M09 prévia oferece explicações por teclado e fontes sem enviar contexto
  await modal.getByText('Ingestão recomendada (RDA)',{exact:true}).click();await expect(modal).toContainText('não comprova deficiência');
  const fonte=modal.getByRole('link',{name:'NIH ODS — Nutrient Recommendations',exact:true});await expect(fonte).toHaveAttribute('href','https://ods.od.nih.gov/HealthInformation/nutrientrecommendations.aspx');await expect(fonte).toHaveAttribute('rel',/noreferrer/);await expect(fonte).toHaveAttribute('referrerpolicy','no-referrer');
  expect(externas).toBe(0);expect(c.confirmacoes).toHaveLength(0);expect(c.saves).toHaveLength(0);
- expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);
+ expect((await new AxeBuilder({page}).include('[role$="dialog"]').analyze()).violations).toEqual([]);
  await modal.screenshot({path:`/tmp/food06-m09-${testInfo.project.name}.png`});
  await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);
 });

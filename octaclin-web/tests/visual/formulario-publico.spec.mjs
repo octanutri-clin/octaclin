@@ -430,7 +430,7 @@ test('QST10-05 só anuncia sucesso após ACK e não duplica confirmação', asyn
   await expect(dialogo.getByText('Não', { exact: true })).toBeVisible();
   await expect(dialogo.getByText('0', { exact: true })).toBeVisible();
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
-  const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+  const axe = await new AxeBuilder({ page }).include('[role$="dialog"]').analyze();
   expect(axe.violations).toEqual([]);
   await dialogo.getByRole('button', { name: 'Confirmar envio', exact: true }).click();
   await expect.poll(() => comandos).toBe(1);

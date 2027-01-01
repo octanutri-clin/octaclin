@@ -159,7 +159,7 @@ test.describe('FOOD06 P4-1 — restrições no editor do plano', () => {
     await bloco(page).getByRole('button', { name: 'Abrir restrições' }).click();
     const aba = page.getByRole('region', { name: 'Restrições alimentares' });
     await aba.getByRole('button', { name: 'Confirmar: alergia alimentar: Amendoim' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click();
+    await page.locator('[role$="dialog"]').getByRole('button', { name: 'Confirmar' }).click();
     await expect(aba.getByRole('heading', { name: 'Para conferir (1)' })).toBeVisible();
     await page.getByRole('tab', { name: 'Plano alimentar', exact: true }).click();
     await expect(bloco(page).getByText('1 informação para conferir. Ela não aparece nesta lista.')).toBeVisible();

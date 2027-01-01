@@ -2281,14 +2281,31 @@ test.describe('gate de acessibilidade - profissionais (PR 23)', () => {
 
     await page.getByRole('button', { name: 'Arquivar profissional' }).first().click();
 
-    const dialog = page.getByRole('dialog', { name: 'Arquivar profissional' });
+    const dialog = page.getByRole('alertdialog', { name: 'Arquivar profissional' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('Arquivar o profissional Dra. Marina Alves?')).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Fechar' })).toBeFocused();
+    // A pergunta inteira pertence ao diálogo, e o foco abre na saída segura.
+    await expect(dialog).toHaveAccessibleDescription(/Arquivar o profissional Dra\. Marina Alves\?/);
+    await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused();
 
-    await dialog.getByRole('button', { name: 'Cancelar' }).click();
+    // Enter por reflexo fecha sem arquivar.
+    await page.keyboard.press('Enter');
     await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Arquivar profissional' }).first()).toBeFocused();
 
+    await rodarChecagensDeAcessibilidadeSemNavegacaoPorTeclado(page);
+  });
+
+  test('diretorio - o aviso verde de profissional arquivado e anunciado', async ({ page }) => {
+    await prepararProfissionais(page);
+    await page.route('**/api/profissionais/*', (route) => route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }) : route.fallback());
+    await page.goto('/profissionais');
+
+    await page.getByRole('button', { name: 'Arquivar profissional' }).first().click();
+    await page.getByRole('alertdialog', { name: 'Arquivar profissional' }).getByRole('button', { name: 'Arquivar', exact: true }).click();
+
+    await expect(page.getByRole('status').filter({ hasText: 'Profissional arquivado.' })).toBeVisible();
     await rodarChecagensDeAcessibilidadeSemNavegacaoPorTeclado(page);
   });
 });
@@ -4253,7 +4270,7 @@ test.describe('gate de acessibilidade - operacoes (PR 26)', () => {
     const painel = await abrirAreaOperacoes(page, 'Onboarding');
     await painel.getByRole('button', { name: 'Encerrar definitivamente' }).click();
 
-    const modal = page.getByRole('dialog');
+    const modal = page.locator('[role$="dialog"]');
     await expect(modal).toBeVisible();
     await expect(modal).toContainText('Clínica Sintética Dois');
     await expect(modal.getByLabel('Protocolo da exportacao entregue')).toBeVisible();
@@ -4270,7 +4287,7 @@ test.describe('gate de acessibilidade - operacoes (PR 26)', () => {
 
     // O fluxo destrutivo nao e executado: sai pelo "Voltar", sem POST.
     await modal.getByRole('button', { name: 'Voltar' }).click();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('[role$="dialog"]')).toHaveCount(0);
     expect(chamadas.mutacoes).toEqual([]);
     expect(chamadas.naoMockadas).toEqual([]);
   });
@@ -5417,7 +5434,7 @@ function descreverFoco(page) {
     if (!ativo || ativo === document.body) return { descricao: 'body', dentroDoDialogo: false, dentroDoMenu: false };
     return {
       descricao: `${ativo.tagName}${ativo.id ? `#${ativo.id}` : ''} "${(ativo.getAttribute('aria-label') ?? ativo.textContent ?? '').trim().slice(0, 40)}"`,
-      dentroDoDialogo: Boolean(ativo.closest('[role="dialog"]')),
+      dentroDoDialogo: Boolean(ativo.closest('[role$="dialog"]')),
       dentroDoMenu: Boolean(ativo.closest('[role="menu"]')),
       papel: ativo.getAttribute('role')
     };
@@ -5427,7 +5444,7 @@ function descreverFoco(page) {
 async function abrirModalCriticoOnboarding(page) {
   const painel = await abrirAreaOperacoes(page, 'Onboarding');
   await painel.getByRole('button', { name: 'Encerrar definitivamente' }).click();
-  const modal = page.getByRole('dialog');
+  const modal = page.locator('[role$="dialog"]');
   await expect(modal).toBeVisible();
   return modal;
 }
@@ -5445,7 +5462,7 @@ test.describe('gate de acessibilidade - componentes compartilhados (PR 29)', () 
     const gatilho = painel.getByRole('button', { name: 'Encerrar definitivamente' });
     await gatilho.click();
 
-    const modal = page.getByRole('dialog');
+    const modal = page.locator('[role$="dialog"]');
     await expect(modal).toHaveAttribute('aria-modal', 'true');
     await expect(modal).not.toHaveAccessibleName('');
     await expect(modal).not.toHaveAccessibleDescription('');
@@ -5454,7 +5471,7 @@ test.describe('gate de acessibilidade - componentes compartilhados (PR 29)', () 
     expect(focoInicial.dentroDoDialogo, `foco inicial fora do dialogo: ${focoInicial.descricao}`).toBe(true);
 
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('[role$="dialog"]')).toHaveCount(0);
     await expect(gatilho).toBeFocused();
 
     expect(chamadas.naoMockadas).toEqual([]);
@@ -5528,7 +5545,7 @@ test.describe('gate de acessibilidade - componentes compartilhados (PR 29)', () 
 
     // Fecha pelo overlay, sem executar o fluxo destrutivo.
     await page.mouse.click(5, 5);
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('[role$="dialog"]')).toHaveCount(0);
 
     expect(chamadas.naoMockadas).toEqual([]);
     expect(chamadas.mutacoes).toEqual([]);

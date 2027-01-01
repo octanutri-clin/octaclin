@@ -41,7 +41,7 @@ test.describe('CV-03 - exportar a ficha completa', () => {
     await abrirLixeira(page);
     await page.getByRole('button', { name: 'Exportar ficha de Ana Sintética' }).click();
     // Um diálogo por vez: dois abertos disputariam o foco do teclado.
-    await expect(page.getByRole('dialog')).toHaveCount(1);
+    await expect(page.locator('[role$="dialog"]')).toHaveCount(1);
     await expect(dialogo(page)).toContainText('Ana Sintética');
     await dialogo(page).getByLabel('Confirme sua senha').fill('senha-sintetica');
     const download = page.waitForEvent('download');
@@ -51,7 +51,7 @@ test.describe('CV-03 - exportar a ficha completa', () => {
     await page.keyboard.press('Escape');
     await expect(dialogo(page)).toBeVisible();
     liberar();
-    expect((await download).suggestedFilename()).toBe('ficha-paciente.zip');
+    expect((await download).suggestedFilename()).toMatch(/^ficha-paciente-\d{4}-\d{2}-\d{2}-\d{2}h\d{2}\.zip$/);
     await expect(dialogo(page)).toHaveCount(0);
     await expect(page.getByText('A ficha de Ana Sintética foi baixada')).toBeVisible();
     expect(senhas).toEqual([{ senha: 'senha-sintetica' }]);

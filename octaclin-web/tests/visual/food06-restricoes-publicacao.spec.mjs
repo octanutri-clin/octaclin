@@ -64,7 +64,7 @@ async function preparar(page, { disponivel = true, conferencia = () => conferenc
 const dialogo = (page) => page.getByRole('dialog', { name: 'Conferir restrições antes de publicar' });
 
 async function semViolacoes(page) {
-  const { violations } = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(TAGS).analyze();
+  const { violations } = await new AxeBuilder({ page }).include('[role$="dialog"]').withTags(TAGS).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((no) => no.target).join(',')}`)).toEqual([]);
 }
 

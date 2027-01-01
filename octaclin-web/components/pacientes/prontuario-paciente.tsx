@@ -1294,7 +1294,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       />
 
       {sucesso ? (
-        <div className="rounded-md border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte">{sucesso}</div>
+        <div role="status" className="rounded-md border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte">{sucesso}</div>
       ) : null}
 
       <div id={`prontuario-area-${areaAtiva}-painel`} role="tabpanel" aria-labelledby={`prontuario-area-${areaAtiva}-aba`} className="grid gap-4">

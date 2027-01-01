@@ -412,7 +412,7 @@ test('M12-2 resultado da comparação que chega depois de trocar de plano não a
  expect(cenarios[0].rascunhoIdEsperado).toBe('draft-sintetico');
  await page.getByRole('list',{name:'Planos alimentares',exact:true}).getByRole('button',{name:/Plano B sintético/}).click();
  // L3: trocar de plano com cenários pede confirmação; aqui a nutricionista descarta.
- await page.getByRole('dialog',{name:'Trocar de plano',exact:true}).getByRole('button',{name:'Descartar cenários e trocar',exact:true}).click();
+ await page.getByRole('alertdialog',{name:'Trocar de plano',exact:true}).getByRole('button',{name:'Descartar cenários e trocar',exact:true}).click();
  await expect(page.getByRole('list',{name:'Planos alimentares',exact:true}).getByRole('button',{name:/Plano B sintético/})).toHaveAttribute('aria-current','true');
  // No plano B a nutricionista monta outro cenário, ainda sem calcular.
  const expandir=page.getByRole('button',{name:/Expandir refeição/}).first();
@@ -448,12 +448,12 @@ test('L3 sair do paciente só com cenários pede confirmação; continuar e Esc 
  const abaPlano=page.getByRole('tab',{name:'Plano alimentar',exact:true});
  const voltar=page.getByRole('link',{name:'Voltar',exact:true});
  await voltar.click();
- const dialogo=page.getByRole('dialog',{name:'Descartar cenários',exact:true});
+ const dialogo=page.getByRole('alertdialog',{name:'Descartar cenários',exact:true});
  await expect(dialogo).toBeVisible();
  await expect(dialogo).toContainText('Você tem 1 cenário não aplicado. Ao sair, ele será descartado. O rascunho salvo não muda.');
  await expect(dialogo).toContainText('Para manter um cenário, aplique-o ao rascunho antes de sair.');
  await expect(dialogo.getByRole('button',{name:'Salvar rascunho e sair',exact:true})).toHaveCount(0);
- await expect(dialogo.getByRole('button',{name:'Fechar',exact:true})).toBeFocused(); // foco inicial no fechar do modal compartilhado: ação não destrutiva
+ await expect(dialogo.getByRole('button',{name:'Continuar comparando',exact:true})).toBeFocused(); // foco inicial na saída segura da confirmação
  await dialogo.getByRole('button',{name:'Continuar comparando',exact:true}).click();
  await expect(dialogo).toHaveCount(0);
  await expect(page).toHaveURL(new RegExp(`/pacientes/${pacienteId}`));
@@ -475,7 +475,7 @@ test('L3 com dois cenários o texto usa o plural',async({page})=>{
  await preparar(page);
  await adicionar(page,150);await adicionar(page,200);
  await page.getByRole('link',{name:'Voltar',exact:true}).click();
- await expect(page.getByRole('dialog',{name:'Descartar cenários',exact:true})).toContainText('Você tem 2 cenários não aplicados. Ao sair, eles serão descartados. O rascunho salvo não muda.');
+ await expect(page.getByRole('alertdialog',{name:'Descartar cenários',exact:true})).toContainText('Você tem 2 cenários não aplicados. Ao sair, eles serão descartados. O rascunho salvo não muda.');
 });
 
 const expandirRefeicao=async page=>{const e=page.getByRole('button',{name:/Expandir refeição/}).first();if(await e.isVisible())await e.click();};
@@ -492,7 +492,7 @@ test('NUX-01 trocar de aba só com cenários não pergunta e mantém o plano e a
  await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
  await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeEnabled();
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
- await expect(page.getByRole('dialog')).toHaveCount(0);
+ await expect(page.locator('[role$="dialog"]')).toHaveCount(0);
  await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
  await page.getByRole('tab',{name:'Plano alimentar',exact:true}).click();
  await expect(botaoB).toHaveAttribute('aria-current','true');
@@ -522,7 +522,7 @@ test('NUX-01 sair sem salvar o rascunho editado descarta também os cenários',a
  await adicionar(page,150);
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
- const dialogo=page.getByRole('dialog',{name:'Sair sem salvar',exact:true});
+ const dialogo=page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true});
  await expect(dialogo).toContainText('Se sair sem salvar, os cenários não aplicados também serão descartados.');
  await dialogo.getByRole('button',{name:'Sair sem salvar',exact:true}).click();
  await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
@@ -538,10 +538,10 @@ test('L3 rascunho não salvo com cenários avisa que sair sem salvar também des
  await adicionar(page,150);
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
- const dialogo=page.getByRole('dialog',{name:'Sair sem salvar',exact:true});
+ const dialogo=page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true});
  await expect(dialogo).toContainText('Se sair sem salvar, os cenários não aplicados também serão descartados.');
  await expect(dialogo.getByRole('button',{name:'Salvar rascunho e sair',exact:true})).toBeVisible();
- await expect(dialogo.getByRole('button',{name:'Fechar',exact:true})).toBeFocused(); // foco inicial no fechar do modal compartilhado: ação não destrutiva
+ await expect(dialogo.getByRole('button',{name:'Continuar editando',exact:true})).toBeFocused(); // foco inicial na saída segura da confirmação
 });
 
 test('L3 trocar de plano com cenários pede confirmação antes de carregar o outro plano',async({page})=>{
@@ -550,10 +550,10 @@ test('L3 trocar de plano com cenários pede confirmação antes de carregar o ou
  await adicionar(page,150);
  const botaoB=listaPlanos(page).getByRole('button',{name:/Plano B sintético/});
  await botaoB.click();
- const dialogo=page.getByRole('dialog',{name:'Trocar de plano',exact:true});
+ const dialogo=page.getByRole('alertdialog',{name:'Trocar de plano',exact:true});
  await expect(dialogo).toContainText('O cenário deste rascunho será descartado. O rascunho salvo não muda.');
  await expect(dialogo).toContainText('Para manter um cenário, aplique-o ao rascunho antes de sair.');
- await expect(dialogo.getByRole('button',{name:'Fechar',exact:true})).toBeFocused(); // foco inicial no fechar do modal compartilhado: ação não destrutiva
+ await expect(dialogo.getByRole('button',{name:'Continuar comparando',exact:true})).toBeFocused(); // foco inicial na saída segura da confirmação
  await dialogo.getByRole('button',{name:'Continuar comparando',exact:true}).click();
  await expect(dialogo).toHaveCount(0);
  await expect(botaoB).toBeFocused();
@@ -594,7 +594,7 @@ test('NUX-01 salvar o rascunho e trocar de aba mantém os cenários, sem o resul
  await adicionar(page,150);
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
- const dialogo=page.getByRole('dialog',{name:'Sair sem salvar',exact:true});
+ const dialogo=page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true});
  await dialogo.getByRole('button',{name:'Salvar rascunho e sair',exact:true}).click();
  await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
  expect(c.saves.length).toBeGreaterThan(0);

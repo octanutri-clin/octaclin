@@ -53,7 +53,7 @@ test.describe('FOOD06 P3-6 — delegação da carteira', () => {
     await expect(regiao.getByRole('button', { name: 'Dar acesso à carteira' })).toBeDisabled();
     await selecao.selectOption(COLAB_B);
     await regiao.getByRole('button', { name: 'Dar acesso à carteira' }).click();
-    const modal = page.getByRole('dialog', { name: 'Dar acesso a bia.sintetica@example.test?' });
+    const modal = page.getByRole('alertdialog', { name: 'Dar acesso a bia.sintetica@example.test?' });
     await expect(modal).toContainText('inclusive os futuros');
     await semViolacoesModal(page);
     await modal.getByRole('button', { name: 'Dar acesso' }).click();
@@ -70,7 +70,7 @@ test.describe('FOOD06 P3-6 — delegação da carteira', () => {
     await page.goto('/conta/delegacao');
     const regiao = delegacao(page);
     await regiao.getByRole('button', { name: 'Remover acesso: carla.sintetica@example.test' }).click();
-    const modal = page.getByRole('dialog', { name: 'Remover o acesso de carla.sintetica@example.test?' });
+    const modal = page.getByRole('alertdialog', { name: 'Remover o acesso de carla.sintetica@example.test?' });
     await expect(modal).toContainText('O que já foi registrado continua no histórico.');
     await expect(modal.getByRole('button', { name: 'Remover acesso' })).not.toBeFocused();
     await modal.getByRole('button', { name: 'Remover acesso' }).click();
@@ -101,7 +101,7 @@ test.describe('FOOD06 P3-6 — delegação da carteira', () => {
     const regiao = delegacao(page);
     await regiao.getByLabel('Colaborador da clínica').selectOption(COLAB_B);
     await regiao.getByRole('button', { name: 'Dar acesso à carteira' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Dar acesso' }).click();
+    await page.locator('[role$="dialog"]').getByRole('button', { name: 'Dar acesso' }).click();
     await expect(regiao.getByRole('status').filter({ hasText: 'Esta informação mudou ou um limite foi atingido.' })).toBeVisible();
     await expect(regiao).not.toContainText('CANARIO');
     await expect.poll(() => pedidos.filter((p) => p.caminho.endsWith('/listar')).length).toBeGreaterThanOrEqual(2);
@@ -109,7 +109,7 @@ test.describe('FOOD06 P3-6 — delegação da carteira', () => {
 });
 
 async function semViolacoesModal(page) {
-  const { violations } = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(TAGS).analyze();
+  const { violations } = await new AxeBuilder({ page }).include('[role$="dialog"]').withTags(TAGS).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(',')}`)).toEqual([]);
 }
 
@@ -207,7 +207,7 @@ test.describe('FOOD06 P3-6 — quem acompanha pelo portal', () => {
     await page.goto(`/pacientes/${PACIENTE}/representantes`);
     const regiao = representantes(page);
     await regiao.getByRole('button', { name: 'Remover: Conta p***@e***.test' }).click();
-    const modal = page.getByRole('dialog', { name: 'Remover Conta p***@e***.test?' });
+    const modal = page.getByRole('alertdialog', { name: 'Remover Conta p***@e***.test?' });
     await expect(modal).toContainText('A pessoa deixa de ver as informações deste paciente no portal.');
     // NUX-03: contas mascaradas parecidas se distinguem pela verificação e pela data na confirmação.
     await expect(modal).toContainText('Procuração em 10/11/2026.');

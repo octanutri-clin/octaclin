@@ -301,3 +301,9 @@ fora da agenda quando um aviso ficar parado (NUX-05). Simulações sequenciais p
 Página única para quando o sistema é fechado de propósito. Sem P0/P1; aplicados PUX-01, PUX-02 e NUX-01. BACKLOG: avisar antes, dentro do
 sistema, dia e hora da manutenção (NUX-02). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/MANUTENCAO-2026-12-30/consolidado.md).
+
+## Console — avisos de sucesso, confirmações e nome do arquivo da ficha, revisões A, B e C, 2027-01-01
+
+Aviso verde anunciado em doze telas, confirmação compartilhada (console e portal) abre na opção segura, ficha exportada com data e
+hora no nome. Sem P0/P1; aplicados NUX-01 a NUX-03 e PUX-01. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/CONSOLE-AVISOS-CONFIRMACAO-ABC-2027-01-01/consolidado.md).

@@ -43,7 +43,7 @@ async function login(page, tipo = 'chave') {
 }
 
 async function confirmarIdentidade(page) {
-  const modal = page.getByRole('dialog');
+  const modal = page.locator('[role$="dialog"]');
   await modal.getByLabel('Confirme sua senha').fill('SenhaSintetica123');
   await modal.getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(modal).not.toBeVisible();

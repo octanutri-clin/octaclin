@@ -52,7 +52,7 @@ async function trocarComFalha(page, falha) {
   await page.goto('/portal/plano');
   await page.getByRole('radio', { name: /Alternativa sintética/ }).click();
   await page.getByRole('button', { name: 'Confirmar troca' }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('[role$="dialog"]')).toHaveCount(0);
   return leitura;
 }
 

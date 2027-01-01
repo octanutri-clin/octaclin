@@ -135,7 +135,7 @@ test.describe('disparo manual de mensagens - opt-out', () => {
     await page.getByLabel('WhatsApp de destino').fill('5511999999999');
     await page.getByRole('button', { name: 'Disparar' }).click();
 
-    const dialogo = page.getByRole('dialog', { name: 'Paciente optou por não receber neste canal' });
+    const dialogo = page.getByRole('alertdialog', { name: 'Paciente optou por não receber neste canal' });
     await expect(dialogo).toBeVisible();
     await expect(dialogo.getByText('Confirme para enviar mesmo assim.')).toBeVisible();
     expect(console_.chamouDisparo()).toBe(1);
@@ -159,7 +159,7 @@ test.describe('disparo manual de mensagens - opt-out', () => {
     await page.getByLabel('WhatsApp de destino').fill('5511999999999');
     await page.getByRole('button', { name: 'Disparar' }).click();
 
-    const dialogo = page.getByRole('dialog', { name: 'Paciente optou por não receber neste canal' });
+    const dialogo = page.getByRole('alertdialog', { name: 'Paciente optou por não receber neste canal' });
     await expect(dialogo).toBeVisible();
 
     await dialogo.getByRole('button', { name: 'Cancelar' }).click();
@@ -180,7 +180,7 @@ test.describe('disparo manual de mensagens - opt-out', () => {
     await page.getByRole('button', { name: 'Disparar' }).click();
 
     await expect(page.getByText(/Mensagem aguardando envio\./)).toBeVisible();
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('[role$="dialog"]')).toHaveCount(0);
     expect(console_.chamouDisparo()).toBe(1);
   });
 });

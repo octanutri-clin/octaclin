@@ -65,7 +65,7 @@ test.describe('FOOD06 P3-3 — aba Restrições no prontuário', () => {
     await abrirAba(page);
     const regiao = aba(page);
     await regiao.getByRole('button', { name: 'Confirmar: alergia alimentar: Amendoim' }).click();
-    const dialogo = page.getByRole('dialog', { name: 'Confirmar alergia alimentar: Amendoim?' });
+    const dialogo = page.getByRole('alertdialog', { name: 'Confirmar alergia alimentar: Amendoim?' });
     await expect(dialogo).toContainText('A restrição passa a valer como confirmada');
     await dialogo.getByRole('button', { name: 'Confirmar' }).click();
     await expect(regiao.getByRole('status').filter({ hasText: 'alergia alimentar: Amendoim foi confirmada.' })).toBeVisible();
@@ -87,7 +87,7 @@ test.describe('FOOD06 P3-3 — aba Restrições no prontuário', () => {
     await expect(dialogo.getByText('Escreva a justificativa.', { exact: false })).toBeVisible();
     expect(pedidos.filter((p) => p.caminho.endsWith('/rejeitar'))).toEqual([]);
     await campo.fill('Item já registrado em outra restrição (sintético).');
-    await semViolacoes(page, '[role="dialog"]');
+    await semViolacoes(page, '[role$="dialog"]');
     await dialogo.getByRole('button', { name: 'Rejeitar registro' }).click();
     await expect(regiao.getByRole('status').filter({ hasText: 'foi rejeitada.' })).toBeVisible();
     expect(pedidos.find((p) => p.caminho.endsWith(`/${R_DECLARADA}/rejeitar`)).corpo)
@@ -141,7 +141,7 @@ test.describe('FOOD06 P3-3 — aba Restrições no prontuário', () => {
     await abrirAba(page);
     const regiao = aba(page);
     await regiao.getByRole('button', { name: 'Confirmar: alergia alimentar: Amendoim' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Confirmar' }).click();
+    await page.locator('[role$="dialog"]').getByRole('button', { name: 'Confirmar' }).click();
     await expect(regiao.getByRole('status').filter({ hasText: 'Esta informação mudou ou um limite foi atingido.' })).toBeVisible();
     await expect(regiao).not.toContainText('CANARIO');
     await expect.poll(() => pedidos.filter((p) => p.caminho.endsWith('/listar')).length).toBeGreaterThanOrEqual(2);
@@ -212,12 +212,12 @@ test.describe('FOOD06 P3-3 — aba Restrições no prontuário', () => {
     await expect(leite.getByText('Tipo não informado pelo paciente')).toBeVisible();
     await expect(leite.getByText('Outra restrição clínica')).toHaveCount(0);
     await regiao.getByRole('button', { name: 'Confirmar: restrição de tipo não informado: Leite' }).click();
-    const dialogoLeite = page.getByRole('dialog', { name: 'Confirmar restrição de tipo não informado: Leite?' });
+    const dialogoLeite = page.getByRole('alertdialog', { name: 'Confirmar restrição de tipo não informado: Leite?' });
     await expect(dialogoLeite).toContainText('O tipo e a gravidade continuam não informados');
     await dialogoLeite.getByRole('button', { name: 'Voltar' }).click();
     // NUX-02: gravidade, origem e observação no diálogo.
     await regiao.getByRole('button', { name: 'Confirmar: alergia alimentar: Amendoim' }).click();
-    const dialogo = page.getByRole('dialog', { name: 'Confirmar alergia alimentar: Amendoim?' });
+    const dialogo = page.getByRole('alertdialog', { name: 'Confirmar alergia alimentar: Amendoim?' });
     await expect(dialogo).toContainText('Gravidade: Grave');
     await expect(dialogo).toContainText('Registrada por colaborador');
     await expect(dialogo).toContainText('Reação relatada na infância (sintético)');
@@ -235,7 +235,7 @@ test.describe('FOOD06 P3-3 — aba Restrições no prontuário', () => {
     await expect(regiao.getByLabel('Tipo', { exact: true })).toBeFocused();
     // PUX-01: a rejeição avisa que o paciente não é notificado.
     await regiao.getByRole('button', { name: 'Rejeitar: alergia alimentar: Amendoim' }).click();
-    await expect(page.getByRole('dialog')).toContainText('O paciente não é avisado automaticamente');
+    await expect(page.locator('[role$="dialog"]')).toContainText('O paciente não é avisado automaticamente');
   });
 
   test('UX B: 409 ao rejeitar não perde a justificativa; o diálogo continua aberto com a versão atual', async ({ page }) => {
@@ -247,7 +247,7 @@ test.describe('FOOD06 P3-3 — aba Restrições no prontuário', () => {
     await abrirAba(page);
     const regiao = aba(page);
     await regiao.getByRole('button', { name: 'Rejeitar: alergia alimentar: Amendoim' }).click();
-    const dialogo = page.getByRole('dialog');
+    const dialogo = page.locator('[role$="dialog"]');
     await dialogo.getByLabel('Justificativa (só a equipe vê)').fill('Texto longo sintético que não pode se perder.');
     await dialogo.getByRole('button', { name: 'Rejeitar registro' }).click();
     await expect(dialogo.getByRole('alert')).toContainText('Esta informação mudou');
@@ -289,13 +289,13 @@ test.describe('FOOD06 P3-4a — reavaliar, inativar e corrigir restrição confi
     await abrirAba(page);
     const regiao = aba(page);
     await regiao.getByRole('button', { name: 'Marcar para reavaliação: escolha alimentar: Carne vermelha' }).click();
-    const dialogo = page.getByRole('dialog', { name: 'Marcar escolha alimentar: Carne vermelha para reavaliação?' });
+    const dialogo = page.getByRole('alertdialog', { name: 'Marcar escolha alimentar: Carne vermelha para reavaliação?' });
     await expect(dialogo).toContainText('A restrição continua valendo enquanto é reavaliada.');
     await dialogo.getByRole('button', { name: 'Marcar para reavaliação' }).click();
     await expect(regiao.getByRole('status').filter({ hasText: 'foi marcada para reavaliação e continua valendo.' })).toBeVisible();
     await expect(regiao.getByRole('heading', { name: 'Em reavaliação (1)' })).toBeVisible();
     await regiao.getByRole('button', { name: 'Manter como confirmada: escolha alimentar: Carne vermelha' }).click();
-    await page.getByRole('dialog', { name: 'Encerrar a reavaliação de escolha alimentar: Carne vermelha?' }).getByRole('button', { name: 'Manter como confirmada' }).click();
+    await page.getByRole('alertdialog', { name: 'Encerrar a reavaliação de escolha alimentar: Carne vermelha?' }).getByRole('button', { name: 'Manter como confirmada' }).click();
     await expect(regiao.getByRole('status').filter({ hasText: 'continua confirmada.' })).toBeVisible();
     expect(pedidos.filter((p) => p.caminho.endsWith('/reavaliar')).map((p) => p.corpo))
       .toEqual([{ revisao: 3, destino: 'em_reavaliacao' }, { revisao: 4, destino: 'ativa' }]);
@@ -316,12 +316,12 @@ test.describe('FOOD06 P3-4a — reavaliar, inativar e corrigir restrição confi
     await dialogo.getByLabel('Motivo').selectOption({ label: 'Informação clínica revisada' });
     await dialogo.getByLabel('Justificativa (só a equipe vê)').fill('Teste de provocação negativo\nem consulta (sintético).');
     await expect(dialogo.getByText('As quebras de linha foram trocadas por espaços.', { exact: false })).toBeVisible();
-    await semViolacoes(page, '[role="dialog"]');
+    await semViolacoes(page, '[role$="dialog"]');
     await dialogo.getByRole('button', { name: 'Continuar' }).click();
     const frase = dialogo.getByText('Você está inativando alergia alimentar confirmada: Amendoim. O histórico é preservado.');
     await expect(frase).toBeFocused();
     expect(pedidos.filter((p) => p.caminho.endsWith('/inativar'))).toEqual([]);
-    await semViolacoes(page, '[role="dialog"]');
+    await semViolacoes(page, '[role$="dialog"]');
     // Voltar preserva o texto digitado.
     await dialogo.getByRole('button', { name: 'Voltar' }).click();
     await expect(dialogo.getByLabel('Justificativa (só a equipe vê)')).toHaveValue('Teste de provocação negativo em consulta (sintético).');
@@ -361,7 +361,7 @@ test.describe('FOOD06 P3-4a — reavaliar, inativar e corrigir restrição confi
     await expect(dialogo.getByLabel('Alimento ou item')).toHaveValue('Amendoim');
     await expect(dialogo.getByLabel('Gravidade')).toHaveValue('grave');
     await dialogo.getByLabel('Gravidade').selectOption('moderada');
-    await semViolacoes(page, '[role="dialog"]');
+    await semViolacoes(page, '[role$="dialog"]');
     await dialogo.getByRole('button', { name: 'Registrar a corrigida' }).click();
     await expect(dialogo.getByRole('heading', { name: 'Passo 2 de 3: Confirmar a restrição corrigida', level: 3 })).toBeFocused();
     expect(pedidos.filter((p) => /\/(confirmar|inativar)$/.test(p.caminho))).toEqual([]);
@@ -512,7 +512,7 @@ test.describe('FOOD06 P3-4b — reconfirmação de 180 dias', () => {
     await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
     await expect(dialogo.getByText('Marque a confirmação para registrar.')).toBeVisible();
     expect(pedidos.filter((p) => p.caminho.endsWith('/reconfirmar'))).toEqual([]);
-    await semViolacoes(page, '[role="dialog"]');
+    await semViolacoes(page, '[role$="dialog"]');
     await dialogo.getByRole('checkbox', { name: /Confirmo que perguntei/ }).check();
     await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
     await expect(aba(page).getByRole('status').filter({ hasText: 'Reconfirmação registrada: Lista atual correta.' })).toBeVisible();
@@ -595,7 +595,7 @@ test.describe('FOOD06 P3-4b — reconfirmação de 180 dias', () => {
     await dialogo.getByLabel('Como foi a conversa').selectOption({ label: 'Contato documentado' });
     await dialogo.getByRole('radio', { name: 'Lista atual correta' }).check();
     await dialogo.getByRole('checkbox', { name: /Confirmo que perguntei/ }).check();
-    await semViolacoes(page, '[role="dialog"]');
+    await semViolacoes(page, '[role$="dialog"]');
     await dialogo.getByRole('button', { name: 'Registrar', exact: true }).click();
     await expect(aba(page).getByRole('status').filter({ hasText: 'Reconfirmação registrada: Lista atual correta.' })).toBeVisible();
     expect(pedidos.find((p) => p.caminho.endsWith('/reconfirmar')).corpo).toMatchObject({ restricaoId: R_PENDENTE, revisaoRestricao: 3, resultado: 'sem_alteracao', meio: 'contato_documentado' });
@@ -674,20 +674,20 @@ test.describe('FOOD06 P3-4d — orientação da reconfirmação depois de tratar
     await expect(orientacao).toBeVisible();
     const id = await orientacao.getAttribute('id');
     expect(await dialogo.locator('fieldset').getAttribute('aria-describedby')).toContain(id);
-    await semViolacoes(page, '[role="dialog"]');
+    await semViolacoes(page, '[role$="dialog"]');
   });
 
   test('sem a marca ou na reconfirmação individual: sem orientação', async ({ page }) => {
     await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: comUltima('sem_alteracao', '2026-11-30T14:00:00.000Z') });
     await abrirAba(page);
     await aba(page).getByRole('button', { name: 'Registrar reconfirmação', exact: true }).click();
-    await expect(page.getByRole('dialog').getByText(ORIENTACAO)).toHaveCount(0);
-    await page.getByRole('dialog').getByRole('button', { name: 'Voltar' }).click();
+    await expect(page.locator('[role$="dialog"]').getByText(ORIENTACAO)).toHaveCount(0);
+    await page.locator('[role$="dialog"]').getByRole('button', { name: 'Voltar' }).click();
     await prepararAbaRestricoes(page, { lista: listaSemPendentes, avaliacao: comUltima('alteracao_informada', '2026-11-30T14:00:00.000Z') });
     await abrirAba(page);
     await aba(page).getByRole('button', { name: 'Reconfirmar com o paciente' }).first().click();
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(page.getByRole('dialog').getByText(ORIENTACAO)).toHaveCount(0);
+    await expect(page.locator('[role$="dialog"]')).toBeVisible();
+    await expect(page.locator('[role$="dialog"]').getByText(ORIENTACAO)).toHaveCount(0);
   });
 });
 
@@ -777,7 +777,7 @@ test.describe('FOOD06 P3-5 — solicitações do paciente', () => {
     await dialogo.getByLabel('Anotação para a equipe (opcional)').fill('Conferido com o laudo (sintético).');
     await expect(previa).not.toContainText('Conferido com o laudo');
     await expect(dialogo.getByLabel('Anotação para a equipe (opcional)')).toHaveAccessibleDescription('Fica só no prontuário: não aparece para o paciente.');
-    await semViolacoes(page, '[role="dialog"]');
+    await semViolacoes(page, '[role$="dialog"]');
     expect(pedidos.filter((p) => p.caminho.endsWith('/decidir'))).toEqual([]);
     await dialogo.getByRole('button', { name: 'Registrar resposta' }).click();
     await expect(regiao(page).getByRole('status')).toHaveText('Resposta registrada. O paciente já pode vê-la no portal.');

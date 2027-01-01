@@ -41,7 +41,7 @@ test('P4-2c lista ingredientes e alternativas como texto, sem afirmar comparaç�
  // ids únicos dentro do diálogo (título e lista não podem compartilhar id).
  const ids=await modal.evaluate(el=>[...el.querySelectorAll('[id]')].map(n=>n.id));
  expect(new Set(ids).size).toBe(ids.length);
- expect((await new AxeBuilder({page}).include('[role="dialog"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);
+ expect((await new AxeBuilder({page}).include('[role$="dialog"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);
 });
 
 test('P4-2c ingrediente sem descrição usa o nome resolvido do catálogo',async({page})=>{

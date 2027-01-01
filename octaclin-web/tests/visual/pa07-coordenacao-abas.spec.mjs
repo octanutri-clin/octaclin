@@ -540,13 +540,13 @@ test('FOOD05 desvincula somente após confirmação e preserva a porção salva'
   await page.getByRole('button', { name: 'Expandir todas' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'porção confirmada 80 g' })).toBeVisible();
   await page.getByRole('button', { name: 'Desvincular equivalência' }).click();
-  const modal = page.getByRole('dialog', { name: 'Desvincular equivalência' });
+  const modal = page.getByRole('alertdialog', { name: 'Desvincular equivalência' });
   await expect(modal).toBeVisible();
   await modal.getByRole('button', { name: 'Cancelar' }).click();
   await expect(modal).toHaveCount(0);
   expect(fixture.escritas).toHaveLength(0);
   await page.getByRole('button', { name: 'Desvincular equivalência' }).click();
-  await page.getByRole('dialog', { name: 'Desvincular equivalência' }).getByRole('button', { name: 'Desvincular cálculo' }).click();
+  await page.getByRole('alertdialog', { name: 'Desvincular equivalência' }).getByRole('button', { name: 'Desvincular cálculo' }).click();
   await page.clock.fastForward(60_000);
   await expect.poll(() => fixture.escritas.length).toBe(1);
   const alternativa = fixture.escritas[0].documento.refeicoes[0].itens[0].substituicoes[0];

@@ -22,6 +22,12 @@ export function podeExportarFicha(papel: string | null | undefined, permissoes: 
   return (papel === 'Professional' || papel === 'SuperAdmin') && permissoes.includes('pacientes.gerenciar');
 }
 
+/** Dia e hora do aparelho distinguem duas exportações. O nome do paciente fica fora: o arquivo passa por pastas e e-mails. */
+function nomeDoArquivo(agora: Date) {
+  const dois = (valor: number) => String(valor).padStart(2, '0');
+  return `ficha-paciente-${agora.getFullYear()}-${dois(agora.getMonth() + 1)}-${dois(agora.getDate())}-${dois(agora.getHours())}h${dois(agora.getMinutes())}.zip`;
+}
+
 async function baixar(pacienteId: string, signal: AbortSignal) {
   const resposta = await fetch(`/api/pacientes/${encodeURIComponent(pacienteId)}/exportacao`, { method: 'POST', cache: 'no-store', signal });
   if (!resposta.ok) {
@@ -32,17 +38,19 @@ async function baixar(pacienteId: string, signal: AbortSignal) {
   const arquivo = await resposta.blob().catch(() => { throw new Error(INTERROMPIDO); });
   if (!(await zipCompleto(arquivo, signal))) throw new Error(INTERROMPIDO);
   signal.throwIfAborted();
+  const nome = nomeDoArquivo(new Date());
   const url = URL.createObjectURL(arquivo);
   const link = document.createElement('a');
   try {
     link.href = url;
-    link.download = 'ficha-paciente.zip';
+    link.download = nome;
     document.body.appendChild(link);
     link.click();
   } finally {
     link.remove();
     URL.revokeObjectURL(url);
   }
+  return nome;
 }
 
 export function DialogoExportarFicha({ paciente, aoFechar, aoConcluir }: Props) {
@@ -74,9 +82,9 @@ export function DialogoExportarFicha({ paciente, aoFechar, aoConcluir }: Props) 
     try {
       await reautenticar(senha);
       controle.signal.throwIfAborted();
-      await baixar(paciente.id, controle.signal);
+      const nome = await baixar(paciente.id, controle.signal);
       fechar();
-      aoConcluir(`A ficha de ${paciente.nome} foi baixada como ficha-paciente.zip. Entregue só ao paciente ou a quem ele autorizou.`);
+      aoConcluir(`A ficha de ${paciente.nome} foi baixada como ${nome}. Entregue só ao paciente ou a quem ele autorizou.`);
     } catch (falha) {
       if (controle.signal.aborted) return;
       emVoo.current = null;

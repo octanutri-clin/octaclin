@@ -68,7 +68,7 @@ test.describe('FOOD06 P3-11 — portal sem ninguém para conferir', () => {
     await page.goto('/portal/restricoes');
     const regiao = area(page);
     await regiao.getByRole('button', { name: 'Cancelar pedido' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Sim, cancelar pedido' }).click();
+    await page.locator('[role$="dialog"]').getByRole('button', { name: 'Sim, cancelar pedido' }).click();
     await expect(regiao.getByText('Pedido cancelado.')).toBeVisible();
     expect(pedidosAoBff.filter((p) => p.caminho.endsWith('/cancelar'))).toHaveLength(1);
     await expect(regiao.getByRole('note', { name: 'Envio pelo portal' })).toBeVisible();

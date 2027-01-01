@@ -23,7 +23,7 @@ async function abrir(page, responder) {
   await page.getByRole('tab', { name: 'LGPD' }).click();
   return page.getByRole('region', { name: 'Eventos do Google de fichas eliminadas' });
 }
-const dialogo = (page) => page.getByRole('dialog', { name: 'O evento não está mais no Google?' });
+const dialogo = (page) => page.getByRole('alertdialog', { name: 'O evento não está mais no Google?' });
 
 const lista = (itens, extra = {}) => json({ aguardando: 0, total: itens.length, depoisDe: null, proxima: null, itens, ...extra });
 const ONDE = 'em todas as agendas do Google que o OctaClin possa ter usado, de qualquer época e de qualquer conta';
@@ -70,7 +70,7 @@ test.describe('CV-04 3c - eventos do Google de fichas eliminadas', () => {
     expect(confirmados).toEqual([]);
 
     await secao.getByRole('button', { name: /consulta de 01\/07\/2026/ }).click();
-    const axe = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    const axe = await new AxeBuilder({ page }).include('[role$="dialog"]').analyze();
     expect(axe.violations).toEqual([]);
     await dialogo(page).getByRole('button', { name: 'Confirmo, não existe mais' }).click();
     await expect(dialogo(page)).toHaveCount(0);
