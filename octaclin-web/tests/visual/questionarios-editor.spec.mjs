@@ -310,6 +310,7 @@ test('P05 bloqueia pendências com explicação visível e sem POST',async({page
 });
 test('P05 cancela com teclado e mantém acessibilidade com fonte ampliada',async({page})=>{
   const {comandos}=await cenarioCopiaP05(page);
+  await expect(page.getByRole('button',{name:'Duplicar pergunta',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Duplicar pergunta',exact:true}).focus();await page.keyboard.press('Enter');
   const d=page.getByRole('dialog',{name:'Duplicar pergunta salva'});await expect(d).toBeVisible();
   await page.evaluate(()=>{document.documentElement.style.fontSize='200%';});

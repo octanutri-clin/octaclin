@@ -59,7 +59,7 @@ export function PortalCliente() {
       subtitulo="Conta OctaClin"
       descricao={descricaoCabecalho}
       navegacao={[]}
-      navLabel="Navegacao do cliente"
+      navLabel="Navegação do cliente"
       acoes={acoesCabecalho}
       maxWidth="1180px"
     >

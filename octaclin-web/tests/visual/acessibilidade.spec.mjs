@@ -627,7 +627,7 @@ const portalPacienteFixture = {
     {
       id: 'envio-material-1',
       materialId: 'material-1',
-      titulo: 'Guia de hidratacao',
+      titulo: 'Guia de hidratação',
       tipo: 'link',
       categoria: 'Habitos',
       resumo: 'Orientacoes para hidratar melhor.',

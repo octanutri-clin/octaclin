@@ -105,6 +105,15 @@ test('nao altera identificador, chave nem comparacao com a mensagem do servidor'
   assert.equal(corrigirCodigoInterface(codigo, 'teste.ts'), codigo);
 });
 
+test('acentua finais que o português nunca escreve sem acento e atributos próprios dos componentes', () => {
+  const corrigir = (codigo) => corrigirCodigoInterface(codigo, 'x.tsx');
+  assert.equal(corrigir(`<Casca navLabel="Navegacao do portal" />`), `<Casca navLabel="Navegação do portal" />`);
+  assert.equal(corrigir(`<p>Frustracao, REQUISICOES, confusoes e pressao</p>`), `<p>Frustração, REQUISIÇÕES, confusões e pressão</p>`);
+  for (const intacto of [`<p className="grid navegacao gap-2" />`, `<p>/api/navegacao</p>`, `const a = navegacao.map(() => 1);`, `<p>Separação, São Paulo e cão</p>`]) {
+    assert.equal(corrigir(intacto), intacto);
+  }
+});
+
 test('nos testes, titulo usado como filtro e resposta simulada do servidor ficam como estao', () => {
   const codigo = `test('area de operacoes', () => { const corpo = { message: 'Nao foi possivel concluir.' }; page.getByText('Nao foi possivel'); });`;
   const corrigido = corrigirCodigoInterface(codigo, 'teste.spec.mjs', { frases: false });

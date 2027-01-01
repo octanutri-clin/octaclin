@@ -80,7 +80,7 @@ export function AreaEquipeCliente({ portal }: Props) {
             </p>
           </article>
           <article className="rounded-md border border-linha bg-superficie p-3">
-            <p className="text-xs text-texto-suave">Separacao de acesso</p>
+            <p className="text-xs text-texto-suave">Separação de acesso</p>
             <p className="mt-1 text-sm font-semibold">
               {resumo
                 ? `${formatarQuantidade(resumo.usuarios.profissionais, 'profissional', 'profissionais')} e ${formatarQuantidade(

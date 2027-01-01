@@ -124,7 +124,7 @@ const portalPaciente = {
     {
       id: 'envio-material-1',
       materialId: 'material-1',
-      titulo: 'Guia de hidratacao',
+      titulo: 'Guia de hidratação',
       tipo: 'link',
       categoria: 'Habitos',
       resumo: 'Orientacoes para hidratar melhor.',
@@ -618,7 +618,7 @@ test.describe('portal do paciente', () => {
         { ...portalPaciente.tarefasAcompanhamento[0] },
         {
           id: 'tarefa-2',
-          titulo: 'Ler material sobre hidratacao',
+          titulo: 'Ler material sobre hidratação',
           categoria: 'orientacao',
           prioridade: 'media',
           status: 'pendente',
@@ -643,7 +643,7 @@ test.describe('portal do paciente', () => {
     await page.goto('/portal/plano');
 
     const cartaoTarefaMeta = page.locator('article', { hasText: 'Registrar agua diariamente' });
-    const cartaoTarefaOrientacao = page.locator('article', { hasText: 'Ler material sobre hidratacao' });
+    const cartaoTarefaOrientacao = page.locator('article', { hasText: 'Ler material sobre hidratação' });
     const botaoConcluirMeta = cartaoTarefaMeta.getByRole('button', { name: 'Marcar como concluída' });
     // Espera o conteudo real carregar antes de checar ausencia: um `toHaveCount(0)`
     // checado cedo demais passa de forma vazia com a pagina ainda em carregamento.
@@ -692,7 +692,7 @@ test.describe('portal do paciente', () => {
 
     await page.goto('/portal/plano');
 
-    const cartaoMaterial = page.locator('article', { hasText: 'Guia de hidratacao' });
+    const cartaoMaterial = page.locator('article', { hasText: 'Guia de hidratação' });
     const botaoMarcarLido = cartaoMaterial.getByRole('button', { name: 'Marcar como lido' });
     await expect(botaoMarcarLido).toBeVisible();
 

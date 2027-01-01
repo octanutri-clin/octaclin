@@ -1906,7 +1906,7 @@ async function prepararProntuarioMockado(page, {
           id: 'material-1',
           tenantId: 'tenant-1',
           criadoPorUsuarioId: 'usuario-profissional-1',
-          titulo: 'Guia de hidratacao',
+          titulo: 'Guia de hidratação',
           tipo: 'link',
           categoria: 'Habitos',
           resumo: 'Orientacao simples para rotina diaria.',
@@ -1935,7 +1935,7 @@ async function prepararProntuarioMockado(page, {
                 id: 'material-1',
                 tenantId: 'tenant-1',
                 criadoPorUsuarioId: 'usuario-profissional-1',
-                titulo: 'Guia de hidratacao',
+                titulo: 'Guia de hidratação',
                 tipo: 'link',
                 categoria: 'Habitos',
                 resumo: 'Orientacao simples para rotina diaria.',
@@ -1962,7 +1962,7 @@ async function prepararProntuarioMockado(page, {
           pacienteId: 'paciente-1',
           materialId: 'material-1',
           enviadoPorUsuarioId: 'usuario-profissional-1',
-          titulo: 'Guia de hidratacao',
+          titulo: 'Guia de hidratação',
           tipo: 'link',
           categoria: 'Habitos',
           resumo: 'Orientacao simples para rotina diaria.',
@@ -1995,7 +1995,7 @@ async function prepararProntuarioMockado(page, {
                 pacienteId: 'paciente-1',
                 materialId: 'material-1',
                 enviadoPorUsuarioId: 'usuario-profissional-1',
-                titulo: 'Guia de hidratacao',
+                titulo: 'Guia de hidratação',
                 tipo: 'link',
                 categoria: 'Habitos',
                 resumo: 'Orientacao simples para rotina diaria.',
@@ -2167,7 +2167,7 @@ async function prepararProntuarioMockado(page, {
       id: 'plano-alimentar-1',
       pacienteId: 'paciente-1',
       profissionalId: 'profissional-1',
-      titulo: 'Plano de manutencao',
+      titulo: 'Plano de manutenção',
       criadoEm: '2026-08-09T12:00:00.000Z',
       atualizadoEm: '2026-08-10T12:00:00.000Z',
       current: versaoResumo,
@@ -3944,7 +3944,7 @@ test.describe('prontuario do paciente', () => {
     await page.getByRole('tab', { name: 'Plano alimentar', exact: true }).click();
 
     await expect(page.getByText('Acesso somente para consulta.')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Plano de manutencao' }).first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Plano de manutenção' }).first()).toBeVisible();
     await expect(page.getByText('Aveia em flocos', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Trocas registradas pelo paciente' })).toBeVisible();
     await expect(page.getByText('Escolheu Pao integral.')).toBeVisible();
@@ -5112,7 +5112,7 @@ test.describe('prontuario do paciente', () => {
 
     await page.getByRole('tab', { name: 'Plano' }).click();
     await page.getByRole('tablist', { name: 'Subáreas de Plano' }).getByRole('tab', { name: 'Materiais' }).click();
-    await page.getByLabel('Título do material').fill('Guia de hidratacao');
+    await page.getByLabel('Título do material').fill('Guia de hidratação');
     await page.getByLabel('Tipo do material').selectOption('link');
     await page.getByLabel('Categoria do material').fill('Habitos');
     await page.getByLabel('URL do material').fill('https://example.com/hidratacao');
@@ -5128,7 +5128,7 @@ test.describe('prontuario do paciente', () => {
     await expect.poll(() => prontuario.enviouMaterial()).toBe(true);
     await expect(page.getByText('Material enviado ao paciente.', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Materiais enviados' })).toBeVisible();
-    await expect(page.locator('article').filter({ hasText: 'Guia de hidratacao' })).toBeVisible();
+    await expect(page.locator('article').filter({ hasText: 'Guia de hidratação' })).toBeVisible();
     await expect(page.getByText('Ler antes do retorno.')).toBeVisible();
     await assertSemOverflowHorizontal(page);
   });

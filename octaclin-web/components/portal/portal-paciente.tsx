@@ -793,9 +793,9 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       subtitulo="OctaClin"
       marca={{ icone: HeartPulse, rotulo: 'OctaClin', subrotulo: 'Portal do paciente' }}
       navegacao={portal ? navegacaoPortal : []}
-      navLabel="Navegacao do portal"
+      navLabel="Navegação do portal"
       navegacaoMobile={portal ? navegacaoPortalMobile : []}
-      navLabelMobile="Navegacao mobile do portal"
+      navLabelMobile="Navegação mobile do portal"
       acoes={acoesCabecalho}
       maxWidth="72rem"
     >
@@ -1303,7 +1303,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                     </article>
                   ))
                 ) : (
-                  <p className="text-sm text-texto-suave">Nenhuma movimentacao recente registrada.</p>
+                  <p className="text-sm text-texto-suave">Nenhuma movimentação recente registrada.</p>
                 )}
               </CartaoConteudo>
             </Cartao>

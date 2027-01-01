@@ -117,7 +117,7 @@ export function PainelIa() {
         contexto: { origem: sentimento.origem }
       });
       setAnalises((atuais) => [resultado, ...atuais].slice(0, 6));
-      setSucesso(`Sentimento analisado com frustracao ${formatarScore(resultado.frustracaoScore)}.`);
+      setSucesso(`Sentimento analisado com frustração ${formatarScore(resultado.frustracaoScore)}.`);
     } catch (erroAtual) {
       setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao analisar sentimento.');
     } finally {
@@ -279,7 +279,7 @@ export function PainelIa() {
                 onChange={(evento) => setSentimento((atual) => ({ ...atual, origem: evento.target.value }))}
               >
                 <option value="checkin_manual">Check-in manual</option>
-                <option value="transcricao_audio">Transcricao de áudio</option>
+                <option value="transcricao_audio">Transcrição de áudio</option>
                 <option value="mensagem_paciente">Mensagem do paciente</option>
               </Selecao>
             </div>
@@ -393,13 +393,13 @@ export function PainelIa() {
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-xs text-texto-suave">
                     <span>Ansiedade: {formatarScore(analise.ansiedadeScore)}</span>
-                    <span>Frustracao: {formatarScore(analise.frustracaoScore)}</span>
-                    <span>Motivacao: {formatarScore(analise.motivacaoScore)}</span>
-                    <span>Confusao: {formatarScore(analise.confusaoScore)}</span>
+                    <span>Frustração: {formatarScore(analise.frustracaoScore)}</span>
+                    <span>Motivação: {formatarScore(analise.motivacaoScore)}</span>
+                    <span>Confusão: {formatarScore(analise.confusaoScore)}</span>
                   </div>
                   <p className="break-all text-xs text-texto-suave">Sugestão original: {resumirJson(analise.explicacao)}</p>
                   <p className="text-xs text-texto-suave">Fonte: {analise.modelo}.</p>
-                  <p className="text-xs text-texto-suave">Limitacoes: {limitacoesSentimento(analise.explicacao).join(' ') || 'O resultado exige avaliação clínica.'}</p>
+                  <p className="text-xs text-texto-suave">Limitações: {limitacoesSentimento(analise.explicacao).join(' ') || 'O resultado exige avaliação clínica.'}</p>
                   <strong className="text-xs">{rotuloRevisao(analise.revisaoHumana?.status)}</strong>
                   {analise.revisaoHumana?.status === 'editada' && analise.revisaoHumana.conteudoEditado ? (
                     <p className="break-all rounded-md border border-linha bg-fundo px-3 py-2 text-xs font-medium">
@@ -464,7 +464,7 @@ export function PainelIa() {
                   </p>
                   <p className="break-all text-xs text-texto-suave">Sugestão original: {resumirJson(item.alimentosDetectados)}</p>
                   <p className="text-xs text-texto-suave">Fonte: {item.provedor}.</p>
-                  <p className="text-xs text-texto-suave">Limitacoes: {item.limitacoes?.join(' ') || 'A estimativa exige confirmação profissional.'}</p>
+                  <p className="text-xs text-texto-suave">Limitações: {item.limitacoes?.join(' ') || 'A estimativa exige confirmação profissional.'}</p>
                   <strong className="text-xs">{rotuloRevisao(item.revisaoHumana?.status)}</strong>
                   {item.revisaoHumana?.status === 'editada' && item.revisaoHumana.conteudoEditado ? (
                     <p className="break-all rounded-md border border-linha bg-fundo px-3 py-2 text-xs font-medium">

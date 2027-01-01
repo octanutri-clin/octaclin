@@ -405,7 +405,10 @@ function ehTextoVisivel(no, frases) {
   if (ts.isJsxText(no)) return true;
   if (ehPedacoDeModelo(no)) return frases && ehFrase(no);
   if (!ts.isStringLiteralLike(no)) return false;
-  if (ts.isJsxAttribute(pai)) return propriedadesVisiveis.has(nomeNo(pai.name));
+  if (ts.isJsxAttribute(pai)) {
+    // `navLabel` e outros atributos dos nossos componentes também chegam à tela.
+    return propriedadesVisiveis.has(nomeNo(pai.name)) || (frases && nomeNo(pai.name) !== 'className' && ehFrase(no));
+  }
   if (estaEmExpressaoJsx(no)) return true;
   if (estaEmAtributoJsxVisivel(no)) return true;
   if (ehNomeAcessivelPlaywright(no)) return true;
@@ -413,6 +416,9 @@ function ehTextoVisivel(no, frases) {
   if (estaEmArgumentoVisivel(no)) return true;
   return frases && ehFrase(no);
 }
+
+const FINAIS = new Map([['cao', 'ção'], ['coes', 'ções'], ['sao', 'são'], ['soes', 'sões']]);
+const FINAL_SEM_ACENTO = /(?<![\p{L}\p{M}\d\-_/.:#@{$])([\p{L}\p{M}]{2,})(cao|coes|sao|soes)(?![\p{L}\p{M}\d\-_/=}(]|\.[\p{L}])/giu;
 
 function preservarCaixa(original, corrigido) {
   if (original === original.toUpperCase()) return corrigido.toUpperCase();
@@ -428,6 +434,9 @@ export function corrigirTextoInterface(texto) {
     const palavraIsolada = new RegExp(`(?<![\\p{L}\\p{M}\\d\\-_/.:#@{$])${origem}(?![\\p{L}\\p{M}\\d\\-_/=}]|\\.[\\p{L}])`, 'giu');
     resultado = resultado.replace(palavraIsolada, (termo) => preservarCaixa(termo, destino));
   }
+  // Nenhuma palavra do português termina em "cao", "coes", "sao" ou "soes" sem acento: a lista acima não precisa prever todas.
+  resultado = resultado.replace(FINAL_SEM_ACENTO, (palavra, inicio, final) =>
+    inicio + preservarCaixa(final, FINAIS.get(final.toLowerCase())));
   return resultado;
 }
 

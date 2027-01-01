@@ -999,7 +999,7 @@ export function PainelAutomacoes() {
               />
             </div>
             <div className="space-y-1.5">
-              <Rotulo htmlFor="avaliacao-frustracao">Frustracao</Rotulo>
+              <Rotulo htmlFor="avaliacao-frustracao">Frustração</Rotulo>
               <Campo
                 id="avaliacao-frustracao"
                 type="number"
