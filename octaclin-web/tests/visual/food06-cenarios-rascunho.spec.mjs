@@ -445,7 +445,7 @@ async function rotaPlanoB(page,c){
 test('L3 sair do paciente só com cenários pede confirmação; continuar e Esc mantêm tudo',async({page})=>{
  const c=await preparar(page);
  await adicionar(page,150);
- const abaPlano=page.getByRole('tab',{name:'Plano alimentar',exact:true});
+ const abaPlano=page.getByRole('tab',{name:/^Plano alimentar/});
  const voltar=page.getByRole('link',{name:'Voltar',exact:true});
  await voltar.click();
  const dialogo=page.getByRole('alertdialog',{name:'Descartar cenários',exact:true});
@@ -494,7 +494,7 @@ test('NUX-01 trocar de aba só com cenários não pergunta e mantém o plano e a
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
  await expect(page.locator('[role$="dialog"]')).toHaveCount(0);
  await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
- await page.getByRole('tab',{name:'Plano alimentar',exact:true}).click();
+ await page.getByRole('tab',{name:/^Plano alimentar/}).click();
  await expect(botaoB).toHaveAttribute('aria-current','true');
  expect(pedidosB.length).toBeGreaterThan(1);
  await expandirRefeicao(page);
@@ -526,7 +526,7 @@ test('NUX-01 sair sem salvar o rascunho editado descarta também os cenários',a
  await expect(dialogo).toContainText('Se sair sem salvar, os cenários não aplicados também serão descartados.');
  await dialogo.getByRole('button',{name:'Sair sem salvar',exact:true}).click();
  await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
- await page.getByRole('tab',{name:'Plano alimentar',exact:true}).click();
+ await page.getByRole('tab',{name:/^Plano alimentar/}).click();
  await expect(listaPlanos(page)).toBeVisible();
  await expandirRefeicao(page);
  await expect(page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true})).toBeVisible();
@@ -598,7 +598,7 @@ test('NUX-01 salvar o rascunho e trocar de aba mantém os cenários, sem o resul
  await dialogo.getByRole('button',{name:'Salvar rascunho e sair',exact:true}).click();
  await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
  expect(c.saves.length).toBeGreaterThan(0);
- await page.getByRole('tab',{name:'Plano alimentar',exact:true}).click();
+ await page.getByRole('tab',{name:/^Plano alimentar/}).click();
  await expandirRefeicao(page);
  const p=painel(page);
  await expect(p).toContainText('Alimento sintético 100 g → 150 g');
@@ -683,4 +683,123 @@ test('L5b desativar a comparação esconde os percentuais e o próximo cálculo 
  await p.getByRole('button',{name:'Recalcular todos',exact:true}).click();
  await expect.poll(()=>c.cenarios.length).toBe(3);
  expect('incluirReferencias' in c.cenarios[2]).toBe(false);
+});
+
+// NUX-04 da L3: dar nome, desfazer a remoção de uma alteração e contar os cenários na aba.
+const nomear=async(p,cenario,nome)=>{
+ await p.getByRole('button',{name:`Dar nome ao ${cenario}`,exact:true}).click();
+ const campo=p.getByLabel(`Nome do ${cenario}`,{exact:true});await expect(campo).toBeFocused();await campo.fill(nome);return campo;
+};
+test('CEN-C nome do cenário aparece na lista, na tabela e nos diálogos, e nunca é enviado',async({page},testInfo)=>{
+ const c=await prepararReceitaPrevia(page);const cenarios=await rotaComparar(page);const a=await rotaAplicar(page,c);
+ await montarComposta(page);
+ const p=painel(page);
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByRole('row',{name:/^Energia/})).toBeVisible();
+ const campo=await nomear(p,'Cenário 1','  Mais   proteína ');
+ expect((await new AxeBuilder({page}).include('[aria-label="Comparar cenários"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);
+ await p.screenshot({path:testInfo.outputPath('cen-c-nomeando.png')});
+ await campo.press('Enter');
+ await expect(campo).toHaveCount(0);
+ await expect(p.getByRole('button',{name:'Renomear Cenário 1',exact:true})).toBeFocused();
+ await expect(p.getByRole('list',{name:'Cenários montados',exact:true})).toContainText('Cenário 1 (Mais proteína) · Combinação de 2 alterações');
+ // Dar nome não muda o que foi calculado.
+ await expect(p.getByRole('columnheader',{name:/^Cenário 1 \(Mais proteína\)/}).first()).toBeVisible();
+ await expect(p.getByText('Calculado com o rascunho salvo atual.',{exact:true})).toBeVisible();
+ await p.screenshot({path:testInfo.outputPath('cen-c-nomeado.png')});
+ const modal=await abrirReceita(page,'2');
+ await expect(modal.getByRole('list',{name:'Conteúdo dos cenários',exact:true})).toContainText('Cenário 1 (Mais proteína): ');
+ await modal.getByRole('button',{name:'Adicionar ao Cenário 1',exact:true}).click();
+ await expect(modal.getByRole('status').filter({hasText:'Alteração adicionada ao Cenário 1'})).toBeVisible();
+ await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);
+ await expect(p).toContainText('Cenário 1 (Mais proteína) · Combinação de 3 alterações');
+ await p.getByRole('button',{name:/^Remover alteração 3 do Cenário 1/}).click();
+ await expect(p).toContainText('Cenário 1 (Mais proteína) · Combinação de 2 alterações');
+ // O nome acompanha os cenários ao trocar de aba do mesmo paciente.
+ await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
+ await page.getByRole('tab',{name:/^Plano alimentar/}).click();
+ await expect(p).toContainText('Cenário 1 (Mais proteína) · Combinação de 2 alterações');
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho (2 alterações)',exact:true}).click();
+ await expect(page.getByText('Cenário 1 (Mais proteína) aplicado ao rascunho (2 alterações gravadas juntas)',{exact:false})).toBeVisible();
+ expect(cenarios.length).toBeGreaterThan(1);expect(a.aplicacoes).toHaveLength(1);
+ expect(JSON.stringify([cenarios,a.aplicacoes,c.saves])).not.toMatch(/prote[ií]na/i);
+ expect(await page.evaluate(()=>JSON.stringify({...localStorage})+JSON.stringify({...sessionStorage})+location.href)).not.toMatch(/prote/i);
+});
+
+test('CEN-C nome repetido é recusado; Esc cancela, vazio tira o nome e Enter não salva o rascunho',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);await adicionar(page,200);
+ const p=painel(page);
+ await (await nomear(p,'Cenário 1','Jantar leve')).press('Enter');
+ const campo=await nomear(p,'Cenário 2','jantar LEVE');
+ await p.getByRole('button',{name:'Salvar nome',exact:true}).click();
+ await expect(p.getByRole('alert')).toHaveText('O Cenário 1 já tem esse nome. Escolha outro.');
+ await expect(campo).toBeFocused();await expect(campo).toHaveAttribute('aria-invalid','true');
+ await campo.press('Escape');await expect(campo).toHaveCount(0);
+ await expect(p.getByRole('button',{name:'Dar nome ao Cenário 2',exact:true})).toBeFocused();
+ await p.getByRole('button',{name:'Renomear Cenário 1',exact:true}).click();
+ const campo1=p.getByLabel('Nome do Cenário 1',{exact:true});await expect(campo1).toHaveValue('Jantar leve');
+ await campo1.fill('   ');await campo1.press('Enter');
+ await expect(p.getByRole('button',{name:'Dar nome ao Cenário 1',exact:true})).toBeFocused();
+ await expect(p).not.toContainText('Jantar leve');
+ // O rascunho continua salvo: dar nome não edita o plano.
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeEnabled();
+ expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
+});
+
+test('CEN-C desfazer devolve a alteração na mesma posição, com o cálculo que ainda vale',async({page},testInfo)=>{
+ const c=await prepararReceitaPrevia(page);const cenarios=await rotaComparar(page);
+ await montarComposta(page);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ const aplicar=p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho (2 alterações)',exact:true});
+ await expect(aplicar).toBeEnabled();
+ await p.getByRole('button',{name:/^Remover alteração 1 do Cenário 1/}).click();
+ await expect(p.getByText('Ainda não calculado.',{exact:true})).toBeVisible();
+ await (await nomear(p,'Cenário 1','Com receita')).press('Enter');
+ const desfazer=p.getByRole('button',{name:'Desfazer a remoção da alteração 1 do Cenário 1',exact:true});
+ await expect(desfazer).toBeVisible();await p.screenshot({path:testInfo.outputPath('cen-c-desfazer.png')});
+ await desfazer.press('Enter');
+ await expect(p.getByRole('status').filter({hasText:'Alteração 1 de volta ao Cenário 1: Almoço sintético: + Receita sintética M04'})).toBeFocused();
+ await expect(desfazer).toHaveCount(0);
+ await expect(p).toContainText('Cenário 1 (Com receita) · Combinação de 2 alterações');
+ await expect(p.getByRole('list',{name:'Alterações do Cenário 1',exact:true}).getByRole('listitem')).toContainText(['+ Receita sintética M04','Alimento sintético 100 g → 150 g']);
+ await expect(p.getByText('Calculado com o rascunho salvo atual.',{exact:true})).toBeVisible();
+ await expect(aplicar).toBeEnabled();
+ expect(cenarios).toHaveLength(1);expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
+});
+
+test('CEN-C desfazer some quando o cenário muda de novo ou é recalculado',async({page})=>{
+ await prepararReceitaPrevia(page);await rotaComparar(page);
+ await montarComposta(page);
+ const p=painel(page),desfazer=p.getByRole('button',{name:/^Desfazer a remoção/});
+ await p.getByRole('button',{name:/^Remover alteração 1 do Cenário 1/}).click();
+ await expect(desfazer).toBeVisible();
+ const modal=await abrirReceita(page,'2');
+ await modal.getByRole('button',{name:'Adicionar ao Cenário 1',exact:true}).click();
+ await expect(modal.getByRole('status').filter({hasText:'Alteração adicionada ao Cenário 1'})).toBeVisible();
+ await page.keyboard.press('Escape');await expect(modal).toHaveCount(0);
+ await expect(p).toContainText('Combinação de 2 alterações');
+ await expect(desfazer).toHaveCount(0);
+ await p.getByRole('button',{name:/^Remover alteração 2 do Cenário 1/}).click();
+ await expect(desfazer).toBeVisible();
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeEnabled();
+ await expect(desfazer).toHaveCount(0);
+});
+
+test('CEN-C a aba do plano mostra quantos cenários existem, também vista de outra aba',async({page})=>{
+ await preparar(page);
+ const aba=page.getByRole('tab',{name:/^Plano alimentar/});
+ await expect(aba).toHaveText('Plano alimentar');
+ await adicionar(page,150);await expect(aba).toHaveText('Plano alimentar · 1 cenário');
+ await adicionar(page,200);await expect(aba).toHaveText('Plano alimentar · 2 cenários');
+ await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
+ await expect(aba).toHaveText('Plano alimentar · 2 cenários');
+ await aba.click();
+ const p=painel(page);
+ await p.getByRole('button',{name:'Remover Cenário 1',exact:true}).click();
+ await p.getByRole('button',{name:'Remover Cenário 2',exact:true}).click();
+ await expect(aba).toHaveText('Plano alimentar');
 });

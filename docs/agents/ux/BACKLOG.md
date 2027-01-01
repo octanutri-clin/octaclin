@@ -307,3 +307,9 @@ sistema, dia e hora da manutenção (NUX-02). Simulações sequenciais pelo agen
 Aviso verde anunciado em doze telas, confirmação compartilhada (console e portal) abre na opção segura, ficha exportada com data e
 hora no nome. Sem P0/P1; aplicados NUX-01 a NUX-03 e PUX-01. Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/CONSOLE-AVISOS-CONFIRMACAO-ABC-2027-01-01/consolidado.md).
+
+## FOOD06 — nome, desfazer e contagem nos cenários, revisões A, B e C, 2027-01-01
+
+Fecha três itens do backlog dos cenários: nome editável, desfazer a remoção de uma alteração e contagem na aba. Sem P0; P1 aplicado
+(NUX-B-01). Aplicados NUX-01 a NUX-05. Paciente N/A. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/FOOD06-CENARIOS-NOME-DESFAZER-ABC-2027-01-01/consolidado.md).

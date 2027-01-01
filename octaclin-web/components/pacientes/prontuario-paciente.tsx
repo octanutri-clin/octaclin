@@ -868,6 +868,9 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
     () => abasDisponiveis.filter((aba) => areaPorAba[aba.id] === areaAtiva),
     [abasDisponiveis, areaAtiva]
   );
+  const abasComContagem = abasDaAreaAtiva.map((aba) => aba.id === 'plano_alimentar' && cenariosPlanoPendentes > 0
+    ? { ...aba, rotulo: `${aba.rotulo} · ${cenariosPlanoPendentes === 1 ? '1 cenário' : `${cenariosPlanoPendentes} cenários`}` }
+    : aba);
 
   useEffect(() => {
     if (!sessaoCarregada || deepLinkAplicado) return;
@@ -1301,7 +1304,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       {abasDaAreaAtiva.length > 1 ? (
         <Abas
           identificador="prontuario-subarea"
-          abas={abasDaAreaAtiva}
+          abas={abasComContagem}
           ativaId={abaAtiva}
           aoMudar={(id) => solicitarTrocaAba(id as AbaProntuario)}
           rotulo={`Subáreas de ${areasProntuario.find((area) => area.id === areaAtiva)?.rotulo ?? 'prontuário'}`}
