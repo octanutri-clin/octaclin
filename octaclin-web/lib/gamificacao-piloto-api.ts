@@ -31,7 +31,7 @@ async function solicitar<T>(lado: LadoPiloto, dados: Record<string, unknown>): P
       : response.status === 409 ? 'Os dados mudaram. Atualize a tela e confira antes de continuar.'
         : response.status === 429 ? 'Aguarde um pouco antes de tentar novamente.'
           : 'Não foi possível concluir a solicitação.';
-    throw new Error(mensagem);
+    throw Object.assign(new Error(mensagem), { status: response.status });
   }
   return result as T;
 }

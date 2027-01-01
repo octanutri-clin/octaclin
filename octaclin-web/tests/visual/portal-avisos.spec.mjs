@@ -135,6 +135,106 @@ test.describe('avisos do portal do paciente', () => {
     });
   }
 
+  test('gestação: sessão encerrada oferece Entrar e a leitura seguinte tira o aviso', async ({ page }) => {
+    await preparar(page);
+    let encerrada = true;
+    await page.route(em('/api/portal/paciente/gestacoes'), (rota) => rota.fulfill(encerrada ? json(401, { mensagem: SESSAO }) : json(200, { itens: [], proximoCursor: null })));
+    await page.goto('/portal');
+    const aviso = page.getByRole('alert').filter({ hasText: SESSAO });
+    await expect(aviso.getByRole('link', { name: 'Entrar' })).toHaveAttribute('href', '/portal');
+    await semRolagemLateral(page);
+    expect((await new AxeBuilder({ page }).include('main').analyze()).violations).toEqual([]);
+
+    encerrada = false;
+    // Voltar para a aba lê de novo.
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(aviso).toHaveCount(0);
+  });
+
+  test('gestação: outra falha não oferece Entrar', async ({ page }) => {
+    await preparar(page);
+    await page.route(em('/api/portal/paciente/gestacoes'), (rota) => rota.fulfill(json(503, { mensagem: 'Falha sintética.' })));
+    await page.goto('/portal');
+    await expect(page.getByRole('alert').filter({ hasText: 'Não foi possível atualizar o acompanhamento.' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Entrar' })).toHaveCount(0);
+  });
+
+  test('conquistas: sessão encerrada ao abrir oferece Entrar e não diz que não há conquistas', async ({ page }) => {
+    await preparar(page);
+    await page.route(em('/api/gamificacao-piloto/portal'), (rota) => rota.fulfill(json(401, { mensagem: SESSAO })));
+    await page.goto('/portal/gamificacao');
+    await expect(page.getByRole('status').filter({ hasText: SESSAO })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Entrar' })).toHaveAttribute('href', '/portal/gamificacao');
+    await expect(page.getByText('Nenhuma conquista compartilhada')).toHaveCount(0);
+    await expect(page.getByText('Conquistas e círculos não estão disponíveis agora.')).toHaveCount(0);
+    await semRolagemLateral(page);
+    expect((await new AxeBuilder({ page }).include('main').analyze()).violations).toEqual([]);
+  });
+
+  test('conquistas: sessão encerrada numa ação leva o foco ao aviso e mantém o texto digitado', async ({ page }) => {
+    await preparar(page);
+    const circulo = { id: '20000000-0000-4000-8000-000000000002', nome: 'Círculo Sintético', objetivo: 'Apoio', estado: 'ativo', participacao: 'ativo', participacaoVersao: 1, geracao: 1 };
+    await page.route(em('/api/gamificacao-piloto/portal'), (rota) => {
+      const { acao } = rota.request().postDataJSON();
+      if (acao === 'publicar') return rota.fulfill(json(401, { mensagem: SESSAO }));
+      return rota.fulfill(json(200, { itens: acao === 'portal-circulos' ? [circulo] : [], temMais: false }));
+    });
+    await page.goto('/portal/gamificacao');
+    const campo = page.getByLabel('Publicação em texto');
+    await campo.fill('Texto sintético que ainda não foi publicado.');
+    await page.getByRole('button', { name: 'Publicar' }).click();
+    const aviso = page.locator('div[tabindex="-1"]').filter({ hasText: SESSAO });
+    await expect(aviso).toBeFocused();
+    await expect(aviso).toContainText('copie o texto antes de entrar');
+    await expect(aviso.getByRole('link', { name: 'Entrar' })).toBeVisible();
+    await expect(campo).toHaveValue('Texto sintético que ainda não foi publicado.');
+  });
+
+  test.describe('aceite pendente', () => {
+    const documento = (tipo, titulo, aceito, obrigatorio = true) => ({ tipo, titulo, versao: '2026-07', perfil: 'paciente', resumo: 'Resumo sintético.', obrigatorio, aceito });
+    const comDocumentos = (...documentosLegais) => ({ ...portal, lgpd: { versaoAtual: '2026-07', documentosLegais, consentimentos: [], solicitacoes: [] } });
+    const caixa = (page) => page.getByRole('group', { name: 'Documentos legais' });
+
+    test('o início leva até a caixa de aceite, e o aviso some depois do aceite', async ({ page }) => {
+      await preparar(page);
+      const pendente = comDocumentos(documento('termos_uso', 'Termos de uso', false), documento('politica_privacidade', 'Política de privacidade', false), documento('consentimento_lgpd', 'Consentimento LGPD', true));
+      const aceito = comDocumentos(documento('termos_uso', 'Termos de uso', true), documento('politica_privacidade', 'Política de privacidade', true), documento('consentimento_lgpd', 'Consentimento LGPD', true));
+      await page.route(em('/api/portal/paciente'), (rota) => rota.fulfill(json(200, pendente)));
+      await page.route(em('/api/portal/paciente/lgpd/consentimentos'), (rota) => rota.fulfill(json(201, { paciente: aceito.paciente, perfil: aceito.perfil, lgpd: aceito.lgpd })));
+      await page.goto('/portal');
+      await expect(page.getByText('Falta o seu aceite em 2 documentos do portal.')).toBeVisible();
+      await semRolagemLateral(page);
+      expect((await new AxeBuilder({ page }).include('main').analyze()).violations).toEqual([]);
+
+      await page.getByRole('link', { name: 'Ver documentos' }).click();
+      await expect(page).toHaveURL(/\/portal\/privacidade#aceite$/);
+      await expect(caixa(page)).toBeFocused();
+      await expect(caixa(page)).toBeInViewport();
+      await caixa(page).getByRole('button', { name: 'Registrar aceite' }).click();
+      await expect(page.getByText('Consentimento LGPD registrado.')).toBeVisible();
+      await expect(caixa(page).getByText('Pendente')).toHaveCount(0);
+      await page.getByRole('link', { name: 'Início' }).filter({ visible: true }).first().press('Enter');
+      await expect(page.getByRole('heading', { name: 'Seu acompanhamento hoje' })).toBeVisible();
+      await expect(page.getByText(/Falta o seu aceite/)).toHaveCount(0);
+    });
+
+    test('o endereço com #aceite aberto direto também chega à caixa', async ({ page }) => {
+      await preparar(page);
+      await page.route(em('/api/portal/paciente'), (rota) => rota.fulfill(json(200, comDocumentos(documento('termos_uso', 'Termos de uso', false)))));
+      await page.goto('/portal/privacidade#aceite');
+      await expect(caixa(page)).toBeFocused();
+      await expect(caixa(page)).toBeInViewport();
+    });
+
+    test('sem documento obrigatório pendente, o início não pede nada', async ({ page }) => {
+      await preparar(page);
+      await page.route(em('/api/portal/paciente'), (rota) => rota.fulfill(json(200, comDocumentos(documento('termos_uso', 'Termos de uso', true), documento('opcional', 'Documento opcional', false, false)))));
+      await page.goto('/portal');
+      await expect(page.getByRole('heading', { name: 'Seu acompanhamento hoje' })).toBeVisible();
+      await expect(page.getByText(/Falta o seu aceite/)).toHaveCount(0);
+    });
+  });
+
   test('a conversa mostra quantos caracteres foram usados e avisa no limite', async ({ page }) => {
     await preparar(page);
     await page.goto('/portal/mensagens');

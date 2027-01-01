@@ -448,6 +448,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
   const [formularioCheckin, setFormularioCheckin] = useState<FormularioCheckinRapido>(formularioCheckinInicial);
   const [erro, setErro] = useState<ErroTela | null>(null);
   const caixaErroRef = useRef<HTMLDivElement>(null);
+  const caixaAceiteRef = useRef<HTMLDivElement>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
   const [carregandoDetalheId, setCarregandoDetalheId] = useState<string | null>(null);
   const [salvandoPerfil, setSalvandoPerfil] = useState(false);
@@ -471,6 +472,13 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
 
   // O aviso fica no topo da tela: com a sessão encerrada numa ação da pessoa, o foco vai até ele para o botão "Entrar" não passar despercebido.
   useEffect(() => { if (erro?.sessaoEncerrada && !erro.semFoco) caixaErroRef.current?.focus(); }, [erro]);
+
+  // Quem chega pelo aviso de aceite pendente (`#aceite`) cai na caixa dos documentos, também quando os dados só chegam depois.
+  const portalCarregado = portal !== null;
+  useEffect(() => {
+    if (secao !== 'privacidade' || !portalCarregado || window.location.hash !== '#aceite') return;
+    caixaAceiteRef.current?.focus();
+  }, [secao, portalCarregado]);
 
   useEffect(() => {
     if (secao !== 'mensagens') return;
@@ -764,6 +772,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
   const diariosRecentes = portal?.diariosRecentes ?? [];
   const notificacoesPaciente = portal?.notificacoesPaciente ?? [];
   const notificacoesPendentes = notificacoesPaciente.filter((notificacao) => ehNotificacaoPendente(notificacao.status));
+  const aceitesPendentes = (portal?.lgpd.documentosLegais ?? []).filter((documento) => documento.obrigatorio && !documento.aceito).length;
   const navegacaoPortal = secao === 'inicio' ? linksPortal : linksPortal.map((item, indice) => indice === 0 ? { ...item, href: '/portal?origem=navegacao' } : item);
   const navegacaoPortalMobile = secao === 'inicio' ? linksPortalMobile : linksPortalMobile.map((item, indice) => indice === 0 ? { ...item, href: '/portal?origem=navegacao' } : item);
 
@@ -823,6 +832,14 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
               <section aria-label="Restrições alimentares" className="scroll-mt-4">
                 <RestricoesPortal />
               </section>
+            ) : null}
+            {secao === 'inicio' && aceitesPendentes > 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-alerta-borda bg-alerta-suave px-4 py-3 text-sm text-alerta-forte">
+                <p className="min-w-0 break-words">
+                  {aceitesPendentes === 1 ? 'Falta o seu aceite em 1 documento do portal.' : `Falta o seu aceite em ${aceitesPendentes} documentos do portal.`}
+                </p>
+                <Link href="/portal/privacidade#aceite" className={classesBotao({ variante: 'secundario' })}>Ver documentos</Link>
+              </div>
             ) : null}
             <section id="resumo" className={secao === 'inicio' ? 'scroll-mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_repeat(3,minmax(0,1fr))]' : 'hidden'}>
               <div className="self-center">
@@ -1641,9 +1658,16 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                     <p className="mt-1 text-sm font-semibold">{portal.lgpd.versaoAtual}</p>
                     <p className="mt-1 text-xs text-texto-suave">Último aceite {formatarDataHora(portal.lgpd.ultimoAceiteEm)}</p>
                   </div>
-                  <div className="grid gap-3 rounded-md border border-linha bg-superficie p-3">
+                  <div
+                    id="aceite"
+                    ref={caixaAceiteRef}
+                    role="group"
+                    aria-labelledby="aceite-titulo"
+                    tabIndex={-1}
+                    className="grid scroll-mt-4 gap-3 rounded-md border border-linha bg-superficie p-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-primaria"
+                  >
                     <div>
-                      <p className="text-sm font-semibold">Documentos legais</p>
+                      <p id="aceite-titulo" className="text-sm font-semibold">Documentos legais</p>
                       <p className="mt-1 text-xs text-texto-suave">Versões obrigatorias aplicaveis ao portal do paciente.</p>
                     </div>
                     <div className="grid gap-2">
@@ -1666,11 +1690,11 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                         <p className="text-sm text-texto-suave">Nenhum documento legal versionado retornado.</p>
                       ) : null}
                     </div>
+                    <Botao type="button" variante="primario" onClick={() => void registrarAceiteLgpd()} disabled={salvandoConsentimento}>
+                      <ShieldCheck className="h-4 w-4" />
+                      {salvandoConsentimento ? 'Registrando' : 'Registrar aceite'}
+                    </Botao>
                   </div>
-                  <Botao type="button" variante="primario" onClick={() => void registrarAceiteLgpd()} disabled={salvandoConsentimento}>
-                    <ShieldCheck className="h-4 w-4" />
-                    {salvandoConsentimento ? 'Registrando' : 'Registrar aceite'}
-                  </Botao>
                   <div className="grid gap-3 rounded-md border border-linha bg-superficie p-3">
                     <div>
                       <p className="text-sm font-semibold">Meus dados</p>

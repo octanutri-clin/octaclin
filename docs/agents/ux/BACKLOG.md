@@ -301,3 +301,10 @@ fora da agenda quando um aviso ficar parado (NUX-05). Simulações sequenciais p
 Página única para quando o sistema é fechado de propósito. Sem P0/P1; aplicados PUX-01, PUX-02 e NUX-01. BACKLOG: avisar antes, dentro do
 sistema, dia e hora da manutenção (NUX-02). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/MANUTENCAO-2026-12-30/consolidado.md).
+
+## Portal do paciente — "Entrar" na gestação e nas conquistas e caminho até o aceite, revisões A, B e C, 2027-01-01
+
+Fecha o restante do "Entrar" (PUX-03 de 2026-12-07) e a caixa de aceite (PUX-04 de 2026-12-07). "Ver troca atual" já estava coberto por
+"Atualizar plano". Sem P0/P1; aplicados PUX-01 a PUX-04 e PUX-B-01. BACKLOG, para decisão do proprietário: link para o texto completo de
+cada documento legal antes do aceite, hoje só há um resumo (PUX-05). Nutricionista N/A. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/PORTAL-ENTRAR-ACEITE-ABC-2027-01-01/consolidado.md).
