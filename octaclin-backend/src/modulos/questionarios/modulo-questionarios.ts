@@ -13,6 +13,7 @@ import { ModuloMobile } from '../mobile/modulo-mobile';
 import { ServicoQuestionarios } from './aplicacao/servico-questionarios';
 import { ServicoRevisaoFormularios } from './aplicacao/servico-revisao-formularios';
 import { CriptografiaDadosSensiveis } from '../../infraestrutura/seguranca/criptografia-dados-sensiveis';
+import { deveExecutarProcessadores } from '../../infraestrutura/processamento/papel-processo';
 import { ProcessadorAgendamentosQuestionario } from './aplicacao/processador-agendamentos';
 import { ControladorFormulariosPublicos } from './apresentacao/controlador-formularios-publicos';
 import { ControladorQuestionarios } from './apresentacao/controlador-questionarios';
@@ -24,6 +25,8 @@ import { PerguntaOrm } from './infraestrutura/pergunta.orm';
 import { QuestionarioOrm } from './infraestrutura/questionario.orm';
 import { RespostaCheckinOrm } from './infraestrutura/resposta-checkin.orm';
 import { RespostaValorOrm } from './infraestrutura/resposta-valor.orm';
+
+const processadores = deveExecutarProcessadores() ? [ProcessadorAgendamentosQuestionario] : [];
 
 @Module({
   imports: [
@@ -46,7 +49,7 @@ import { RespostaValorOrm } from './infraestrutura/resposta-valor.orm';
     ModuloMobile
   ],
   controllers: [ControladorRespostasPaginadas, ControladorQuestionarios, ControladorFormulariosPublicos],
-  providers: [ServicoRespostasPaginadas, ServicoQuestionarios, ServicoRevisaoFormularios, CriptografiaDadosSensiveis, ProcessadorAgendamentosQuestionario, ServicoAuditoria],
+  providers: [ServicoRespostasPaginadas, ServicoQuestionarios, ServicoRevisaoFormularios, CriptografiaDadosSensiveis, ServicoAuditoria, ...processadores],
   exports: [ServicoQuestionarios]
 })
 export class ModuloQuestionarios {}

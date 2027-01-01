@@ -186,6 +186,9 @@ clínica, jurídica ou de produto nova, pare só aquele item e registre a pergun
   etc.) e `--moduleNameMapper='{"^testcontainers$":"<abs>/octaclin-backend/scripts/testcontainers-pg-local-shim.cjs"}'`
   (shim versionado; cria role/banco do `POSTGRES_USER/DB` pedido). Subir o cluster:
   `mkdir -p /tmp/pgdesc && chown postgres /tmp/pgdesc && su postgres -c "/usr/lib/postgresql/16/bin/initdb -D /tmp/pgdesc/data -A trust -U postgres && /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pgdesc/data -o '-p 55432 -k /tmp' -l /tmp/pgdesc/log -w start"`.
+  Marque o cluster novo, ainda vazio, com `PG_LOCAL_PORTA=55432 node octaclin-backend/scripts/testcontainers-pg-local-shim.cjs --marcar`
+  e passe a mesma `PG_LOCAL_PORTA` às suítes. O shim apaga o cluster inteiro a cada suíte: sem a marca ou sem a porta,
+  ele recusa antes de qualquer DDL, e não marca um cluster que já tenha banco, role ou tabela (issue #512).
   Apague o cluster ao final (`pg_ctl ... stop` e `rm -rf /tmp/pgdesc`).
   O CI usa PostgreSQL 15 com Testcontainers e continua sendo a prova oficial.
 - **Playwright:** o navegador pré-instalado corresponde ao Playwright 1.63. Com
