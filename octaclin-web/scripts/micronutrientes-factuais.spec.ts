@@ -37,6 +37,22 @@ test('FOOD06 rejeita resposta de outra publicação/revisão ou comparação hab
   }
   const r=resposta();r.comparacoes.estado='comparavel';assert.throws(()=>lerAnaliseMicronutrientesFactual(r,entrada));
 });
+test('NUX-10: só os comparáveis, e a ordem por percentual deixa quem não tem percentual por último',()=>{
+  const r=resposta(),a=lerAnaliseMicronutrientesFactual(r,entrada),antes=JSON.stringify(a);
+  const comparavel=(codigo:string,percentual:number)=>({codigo,referencia:{estado:'comparavel',percentual},ul:{estado:'indisponivel',motivo:'nao_estabelecido'}});
+  const sem=(codigo:string)=>({codigo,referencia:{estado:'indisponivel',motivo:'dados_incompletos'},ul:{estado:'comparavel',percentual:10}});
+  const nutrientes=Object.fromEntries(a.linhas.map(l=>[l.codigo,sem(l.codigo)]));
+  Object.assign(nutrientes,{calcioMg:comparavel('calcioMg',50),ferroMg:comparavel('ferroMg',120),zincoMg:comparavel('zincoMg',0)});
+  const refs={nutrientes} as never,f={grupo:'todos',cobertura:'todas',ordem:'nome'} as const;
+  const codigos=(filtros:object,referencias?:never)=>filtrarMicronutrientesFactuais(a.linhas,{...f,...filtros} as never,referencias).map(l=>l.codigo);
+  assert.deepEqual(codigos({referencia:'comparaveis',ordem:'percentual_menor'},refs),['zincoMg','calcioMg','ferroMg']);
+  assert.deepEqual(codigos({ordem:'percentual_maior'},refs).slice(0,3),['ferroMg','calcioMg','zincoMg']);
+  assert.deepEqual(codigos({ordem:'percentual_menor'},refs).slice(0,3),['zincoMg','calcioMg','ferroMg']);
+  assert.equal(codigos({ordem:'percentual_menor'},refs).length,22);
+  // Sem a comparação calculada, nada some e a ordem volta a ser por nome.
+  assert.deepEqual(codigos({referencia:'comparaveis',ordem:'percentual_maior'}),codigos({}));
+  assert.equal(JSON.stringify(a),antes);
+});
 test('FOOD06 filtra grupo/cobertura sem alterar entrada e ordena ausentes por último',()=>{
   const r=resposta();conhecido(r,'calcioMg',0);conhecido(r,'ferroMg',1.2,true);
   const a=lerAnaliseMicronutrientesFactual(r,entrada),antes=JSON.stringify(a);

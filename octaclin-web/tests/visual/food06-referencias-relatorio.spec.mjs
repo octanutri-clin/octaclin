@@ -98,7 +98,7 @@ test('FOOD06 T4b desligada por padrão: folha de sempre, pedido sem a flag e lem
   await expect(caixa(previa)).not.toBeChecked();
   await expect(previa).toContainText('A folha impressa pode ser lida pelo paciente sem você por perto.');
   await expect(folha(previa)).not.toContainText('Comparação com referências DRI');
-  await expect(folha(previa)).toContainText('Referências RDA/AI/UL e percentuais indisponíveis.');
+  await expect(folha(previa)).toContainText('Este relatório não compara o plano com valores de referência de nutrientes.');
   await imprimir(page, previa);
   for (const p of pedidos) expect(p.incluirReferencias).toBeUndefined();
   if (pdfReal) {
@@ -121,7 +121,7 @@ test('FOOD06 T4b com a escolha: seção em página própria com "Como ler", font
   await expect(folha(previa)).toContainText('A comparação usa a versão de referência registrada nesta análise.');
   // Tabagismo (dado de saúde) não vai para a folha, nem no contexto nem na célula.
   await expect(folha(previa)).not.toContainText(/Tabagismo|fuma/);
-  await expect(folha(previa)).not.toContainText('Referências RDA/AI/UL e percentuais indisponíveis.');
+  await expect(folha(previa)).not.toContainText('Este relatório não compara o plano com valores de referência de nutrientes.');
   // Lembrete e controles ficam fora da folha.
   await expect(folha(previa)).not.toContainText('pode ser lida pelo paciente');
   await imprimir(page, previa);
@@ -147,7 +147,7 @@ test('FOOD06 T4b com a escolha: seção em página própria com "Como ler", font
   // Desligar volta à folha de sempre.
   await caixa(previa).uncheck();
   await expect(folha(previa)).not.toContainText('Comparação com referências DRI');
-  await expect(folha(previa)).toContainText('Referências RDA/AI/UL e percentuais indisponíveis.');
+  await expect(folha(previa)).toContainText('Este relatório não compara o plano com valores de referência de nutrientes.');
 });
 
 test('FOOD06 T4b registro sem referências: explicação só na tela, nada no papel', async ({ page }, testInfo) => {

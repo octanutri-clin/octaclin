@@ -15,7 +15,7 @@ import { AvisosReferencias, CelulaReferencia, ComparacaoReferencias, DetalheRefe
 const ESTADOS: Record<EstadoCoberturaFactual,string> = {
   COMPLETO:'Dados completos', PARCIAL:'Dados parciais', DESCONHECIDO:'Composição desconhecida', INCOMPATIVEL:'Dados incompatíveis', INDISPONIVEL:'Cálculo indisponível'
 };
-const FILTROS_INICIAIS: FiltrosMicronutrientesFactuais = {grupo:'todos',cobertura:'todas',ordem:'nome',origem:'todas'};
+const FILTROS_INICIAIS: FiltrosMicronutrientesFactuais = {grupo:'todos',cobertura:'todas',ordem:'nome',origem:'todas',referencia:'todos'};
 interface Props { planosRegistro:SelecaoCalculoLocal[];  aoInvalidarLeitura:(status:number)=>void; nomesPlanos:Record<string,string>; pacienteId: string; entrada: CalcularCombinadoEntradaApi; chaveContexto: string; aoAtualizarSelecao: () => Promise<boolean>; atualizando: boolean; leituraPermitida: boolean }
 export function MicronutrientesFactuais({planosRegistro,aoInvalidarLeitura,nomesPlanos,pacienteId,entrada,chaveContexto,aoAtualizarSelecao,atualizando,leituraPermitida}:Props) {
   const id=useId();
@@ -58,7 +58,10 @@ export function MicronutrientesFactuais({planosRegistro,aoInvalidarLeitura,nomes
     },300);
     return()=>{controller.abort();window.clearTimeout(timer);};
   },[aberta,pacienteId,corpo,chave,leituraPermitida,confirmacoesJson]);
-  const linhas=dados?filtrarMicronutrientesFactuais(dados.linhas,filtros):[];
+  // Sem contexto elegível ninguém tem percentual: o filtro não aparece e também não esconde a tabela inteira.
+  const comPercentual=Boolean(dados?.referencias?.contextoElegivel);
+  const linhas=dados?filtrarMicronutrientesFactuais(dados.linhas,filtros,comPercentual?dados.referencias:undefined):[];
+  const ordemPorPercentual=filtros.ordem==='percentual_menor'||filtros.ordem==='percentual_maior';
   return <section aria-label="Micronutrientes da seleção" className="grid min-w-0 gap-3 rounded-md border border-linha p-3">
     <button type="button" aria-expanded={aberta} aria-controls={id} className="min-h-11 text-left font-semibold text-primaria underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaria" onClick={()=>{setAberta(!aberta);if(!aberta)setTentativa(v=>v+1);}}>
       {aberta?'Fechar micronutrientes e cobertura':'Ver micronutrientes e cobertura'}
@@ -75,14 +78,16 @@ export function MicronutrientesFactuais({planosRegistro,aoInvalidarLeitura,nomes
         {erro?<div className="grid gap-2"><p role="alert">{erro}</p>{ativa&&!falhaAtual?.conflito?<button type="button" className="min-h-11 text-left text-primaria underline" onClick={()=>setTentativa(v=>v+1)}>Tentar novamente</button>:null}{falhaAtual?.conflito?<button type="button" disabled={atualizando} className="min-h-11 text-left text-primaria underline" onClick={()=>{void aoAtualizarSelecao().then(sucesso=>{if(sucesso)setTentativa(v=>v+1);});}}>Atualizar seleção</button>:<button type="button" className="min-h-11 text-left text-primaria underline" onClick={()=>setTentativa(v=>v+1)}>Tentar novamente</button>}</div>:null}
         {dados?<>
           <p className="text-xs text-texto-suave">Análise factual em {new Date(dados.calculadoEm).toLocaleString('pt-BR')}. {dados.linhas[0]?.contagens.incluidos===0?'Nenhum alimento ativo incluído.':null}</p>
-          {dados.referencias?<AvisosReferencias referencias={dados.referencias}/>:null}
+          {dados.referencias?<AvisosReferencias referencias={dados.referencias} pacienteId={pacienteId} desabilitado={atualizando} aoConferir={()=>setTentativa(v=>v+1)}/>:null}
           <div className="grid gap-2 sm:grid-cols-3">
             <label className="grid gap-1 text-sm">Grupo de nutrientes<select value={filtros.grupo} onChange={e=>setFiltros(v=>({...v,grupo:e.target.value as FiltrosMicronutrientesFactuais['grupo']}))} className="min-h-11 min-w-0 rounded border border-linha bg-white px-2"><option value="todos">Vitaminas e minerais</option><option value="vitaminas">Vitaminas</option><option value="minerais">Minerais</option></select></label>
             <label className="grid gap-1 text-sm">Cobertura dos dados<select value={filtros.cobertura} onChange={e=>setFiltros(v=>({...v,cobertura:e.target.value as FiltrosMicronutrientesFactuais['cobertura']}))} className="min-h-11 min-w-0 rounded border border-linha bg-white px-2"><option value="todas">Todas as coberturas</option>{Object.entries(ESTADOS).map(([valor,rotulo])=><option key={valor} value={valor}>{rotulo}</option>)}</select></label>
-            <label className="grid gap-1 text-sm">Ordenar nutrientes<select value={filtros.ordem} onChange={e=>setFiltros(v=>({...v,ordem:e.target.value as FiltrosMicronutrientesFactuais['ordem']}))} className="min-h-11 min-w-0 rounded border border-linha bg-white px-2"><option value="nome">Nome</option><option value="quantidade">Quantidade por unidade</option><option value="cobertura">Cobertura</option></select></label>
+            <label className="grid gap-1 text-sm">Ordenar nutrientes<select value={ordemPorPercentual&&!comPercentual?'nome':filtros.ordem} onChange={e=>setFiltros(v=>({...v,ordem:e.target.value as FiltrosMicronutrientesFactuais['ordem']}))} className="min-h-11 min-w-0 rounded border border-linha bg-white px-2"><option value="nome">Nome</option><option value="quantidade">Quantidade por unidade</option><option value="cobertura">Cobertura</option>{comPercentual?<><option value="percentual_menor">% da referência, do menor ao maior</option><option value="percentual_maior">% da referência, do maior ao menor</option></>:null}</select></label>
+            {comPercentual?<label className="grid gap-1 text-sm">Comparação com a referência<select value={filtros.referencia??'todos'} onChange={e=>setFiltros(v=>({...v,referencia:e.target.value as NonNullable<FiltrosMicronutrientesFactuais['referencia']>}))} className="min-h-11 min-w-0 rounded border border-linha bg-white px-2"><option value="todos">Todos os nutrientes</option><option value="comparaveis">Só os que têm % da RDA ou AI</option></select></label>:null}
             {dados.linhas.some(l=>l.origem)?<label className="grid gap-1 text-sm">Origem dos dados<select value={filtros.origem??'todas'} onChange={e=>setFiltros(v=>({...v,origem:e.target.value as NonNullable<FiltrosMicronutrientesFactuais['origem']>}))} className="min-h-11 min-w-0 rounded border border-linha bg-white px-2"><option value="todas">Todas as origens</option><option value="entrada_manual">Com entrada manual</option><option value="atencao">Com origem a conferir</option></select></label>:null}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-sm"><p role="status">{linhas.length} de {dados.linhas.length} nutrientes exibidos.</p><button type="button" className="min-h-11 text-primaria underline" onClick={()=>setFiltros(FILTROS_INICIAIS)}>Limpar filtros</button></div>
+          {comPercentual&&ordemPorPercentual?<p className="text-xs text-texto-suave">Nutrientes sem % da RDA ou AI vêm por último. A ordem não indica adequação nutricional.</p>:null}
           {filtros.ordem==='quantidade'?<p className="text-xs text-texto-suave">Quantidades agrupadas por unidade; dados sem valor vêm por último. A ordem não indica adequação nutricional.</p>:null}
           {resumirOrigemTabela(dados.linhas)?(()=>{const r=resumirOrigemTabela(dados.linhas)!;return <div className="grid gap-0.5 text-sm" data-origem-resumo="true">
             <p className="font-medium">{r.entradaManual>0?`Entrada manual em ${r.entradaManual} de ${r.total} nutrientes.`:'Nenhum nutriente com entrada manual.'}</p>
