@@ -286,12 +286,13 @@ export class EnviosGoogle {
     if (!linha) return 'sem_reserva';
     // Outra escrita da consulta começou depois da decisão: o que este envio viu já pode não valer.
     if (numerada === false && !abandonada) return this.repetir(g, tenantId, reserva);
-    const mesmaConta = consulta && resultado.sincronizado ? await this.mesmaConexao(g, tenantId, consulta, envio) : undefined;
     // R4-798-12: criado na conta que o profissional acabou de trocar. O evento fica registrado nela, e a tentativa seguinte confere na de agora.
     // Desconectar não conta: não há outra conta em que conferir.
-    if (mesmaConta === false && criacao(escrita)) return this.repetir(g, tenantId, reserva);
-    // R4-798-05: o pedido novo pode querer exatamente o que acabou de ser confirmado, na mesma conta.
-    const atendido = linha.pedido === envio.pedido || (consulta && mesmaConta && conteudoVigente(consulta, escrita));
+    if (consulta && resultado.sincronizado && criacao(escrita) && (await this.mesmaConexao(g, tenantId, consulta, envio)) === false) {
+      return this.repetir(g, tenantId, reserva);
+    }
+    // R4-798-05: o pedido novo pode querer exatamente o que acabou de ser confirmado.
+    const atendido = linha.pedido === envio.pedido || (consulta && resultado.sincronizado && conteudoVigente(consulta, escrita));
     if (!atendido) return this.repetir(g, tenantId, reserva);
     if (!consulta || (!resultado.sincronizado && resultado.motivo === 'ficha_indisponivel')) return this.esperarFicha(g, tenantId, reserva);
     // A consulta mudou no meio sem um pedido novo (cancelada pelo próprio Google, contato trocado) ou outra escrita passou na frente.

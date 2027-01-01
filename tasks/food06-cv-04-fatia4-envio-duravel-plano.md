@@ -181,7 +181,7 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
   já confirmado, com a lista de agendas completa e vazia.
 - **Evento que já está como o PATCH o deixaria não é escrito de novo:** uma atualização aceita cuja resposta se perdeu termina sem outro aviso.
   Vale também para a Central. Os fusos de início e fim também são comparados; ausentes na resposta, o PATCH sai (R4-798-10).
-- **Pedido renovado durante o envio** é dado por atendido se o que o Google confirmou é o estado de agora, na mesma conta. Senão, repete.
+- **Pedido renovado durante o envio** é dado por atendido se o que o Google confirmou é o estado de agora. Senão, repete.
 - **Cancelamento só termina com todas as agendas possíveis resolvidas.** A agenda da conexão de hoje é identificada antes. Se ela não está
   na lista, nada é conferido nela, e o pedido bloqueia com `conexao_trocada`. "Não achei" vale só para a agenda conferida e fica guardado no
   pedido, para somar com as outras (R4-798-08). Deixa de valer se depois o evento for visto ativo ou se uma criação mais antiga terminar sem

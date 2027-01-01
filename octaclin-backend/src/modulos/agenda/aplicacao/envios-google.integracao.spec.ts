@@ -895,6 +895,21 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
       await expect(envios.enviarUm(a.tenantId)).resolves.toBe('repetir');
       expect(await pedidos()).toEqual([expect.objectContaining({ id, pedido: 2, estado: 'pendente' })]);
     });
+
+    it('atualização aceita na conta do evento, com outra conectada no meio: atende o pedido novo (R4-798-12)', async () => {
+      await conectar();
+      const { id } = await criar();
+      const novo = await semEnviar(() => remarcar(id));
+      aoResponder = async () => {
+        aoResponder = async () => undefined;
+        await conectar(a, 'token-outro');
+        await semEnviar(() => agenda.reprocessarIntegracoes(a.tenantId, id, a.admin));
+      };
+      await rodada();
+      expect(escritas()).toEqual(['POST', 'PATCH']);
+      expect(ativos()).toEqual([{ id: idFixo(id), inicio: novo }]);
+      expect(await pedidos()).toEqual([]);
+    });
   });
 
   describe('falhas do Google', () => {
