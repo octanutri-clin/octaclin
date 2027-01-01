@@ -9,6 +9,9 @@ export function ehSessaoEncerrada(erro: unknown): boolean {
   return typeof erro === 'object' && erro !== null && 'status' in erro && erro.status === 401;
 }
 
+/** Para os avisos que não repetem o texto do servidor. */
+export const SESSAO_ENCERRADA = 'Sua sessão terminou. Entre novamente.';
+
 interface EntrarNovamenteProps {
   /** Numa ação do paciente pode haver texto digitado, que se perde ao sair da tela. */
   avisarTexto?: boolean;
