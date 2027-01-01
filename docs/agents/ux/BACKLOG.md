@@ -339,3 +339,9 @@ agente principal, não independentes.
 Mais de 300 textos corrigidos, e o verificador passou a ver mapas de rótulos, avisos e textos com variáveis. Sem P0/P1; aplicados NUX-01,
 NUX-02 e PUX-01. BACKLOG: mensagens vindas do servidor (NUX-B-01). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/TEXTOS-ACENTOS-ABC-2027-01-01/consolidado.md).
+
+## Console, portal e páginas públicas — título das abas e página não encontrada, revisões A, B e C, 2027-01-01
+
+Toda página tem título próprio, sem dado da pessoa, e um teste cobra isso. Página não encontrada em português. Nenhum P1 aberto; aplicados
+NUX-01, NUX-02 e PUX-01. Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/TITULOS-PAGINAS-ABC-2027-01-01/consolidado.md).
