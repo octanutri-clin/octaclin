@@ -308,3 +308,9 @@ Fecha o restante do "Entrar" (PUX-03 de 2026-12-07) e a caixa de aceite (PUX-04 
 "Atualizar plano". Sem P0/P1; aplicados PUX-01 a PUX-04 e PUX-B-01. BACKLOG, para decisão do proprietário: link para o texto completo de
 cada documento legal antes do aceite, hoje só há um resumo (PUX-05). Nutricionista N/A. Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/PORTAL-ENTRAR-ACEITE-ABC-2027-01-01/consolidado.md).
+
+## Console — cancelar documento emitido, revisões A, B e C, 2027-01-01
+
+Desistir no motivo deixou de cancelar o documento (NUX-01, P1, corrigido); aplicados NUX-02 e NUX-03. Paciente N/A. Simulações sequenciais pelo
+agente principal, não independentes.
+[A, B e C](reports/DOCUMENTOS-CANCELAR-ABC-2027-01-01/consolidado.md).

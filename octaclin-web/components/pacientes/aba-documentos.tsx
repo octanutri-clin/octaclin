@@ -5,6 +5,7 @@ import { Botao } from '@/components/ui/botao';
 import { AreaTexto, Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { BarraCarregamento } from '@/components/ui/feedback';
+import { Modal } from '@/components/ui/modal';
 import { ModelosTextoClinico } from './modelos-texto-clinico';
 import { formatarValorBRL, listarConsultasAgenda } from '@/lib/agenda-api';
 import { useRequisicaoCancelavel } from '@/lib/hooks';
@@ -74,6 +75,10 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
   const [consultaId, setConsultaId] = useState('');
   const [conteudo, setConteudo] = useState('');
   const [cidadeEmissao, setCidadeEmissao] = useState('');
+  const [documentoACancelar, setDocumentoACancelar] = useState<DocumentoClinicoApi | null>(null);
+  const [motivoCancelamento, setMotivoCancelamento] = useState('');
+  const [erroCancelamento, setErroCancelamento] = useState<string | null>(null);
+  const [cancelando, setCancelando] = useState(false);
   const [documentoAbertoId, setDocumentoAbertoId] = useState<string | null>(null);
   const [consultasPagas, setConsultasPagas] = useState<ConsultaConcluidaOpcao[]>([]);
   const [encaminhamento, setEncaminhamento] = useState<EncaminhamentoDocumentoEntradaApi>({
@@ -239,17 +244,30 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
     }
   }
 
-  async function cancelar(documento: DocumentoClinicoApi) {
-    const motivo = window.prompt('Motivo do cancelamento (opcional):') ?? undefined;
+  function abrirCancelamento(documento: DocumentoClinicoApi) {
+    setMotivoCancelamento('');
+    setErroCancelamento(null);
+    setDocumentoACancelar(documento);
+  }
+
+  async function cancelar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    const documento = documentoACancelar;
+    if (!documento || cancelando) return;
+    setCancelando(true);
+    setErroCancelamento(null);
     setErro(null);
     setSucesso(null);
     try {
-      await cancelarDocumentoClinico(pacienteId, documento.id, motivo);
+      await cancelarDocumentoClinico(pacienteId, documento.id, motivoCancelamento.trim() || undefined);
+      setDocumentoACancelar(null);
       setSucesso('Documento cancelado. O registro continua no histórico.');
       if (documentoAbertoId === documento.id) setDocumentoAbertoId(null);
       await carregar();
     } catch (erroAtual) {
-      setErro(mensagemFalhaInterface(erroAtual, 'Não foi possível cancelar o documento.'));
+      setErroCancelamento(mensagemFalhaInterface(erroAtual, 'Não foi possível cancelar o documento.'));
+    } finally {
+      setCancelando(false);
     }
   }
 
@@ -488,7 +506,7 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
                       </Botao>
                     ) : null}
                     {podeGerenciar && !documento.canceladoEm ? (
-                      <Botao type="button" tamanho="sm" variante="perigo" onClick={() => void cancelar(documento)}>
+                      <Botao type="button" tamanho="sm" variante="perigo" onClick={() => abrirCancelamento(documento)}>
                         Cancelar
                       </Botao>
                     ) : null}
@@ -499,6 +517,35 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
           )}
         </CartaoConteudo>
       </Cartao>
+
+      <Modal
+        aberto={documentoACancelar !== null}
+        aoFechar={() => { if (!cancelando) setDocumentoACancelar(null); }}
+        titulo="Cancelar documento?"
+        descricao={`${documentoACancelar?.titulo ?? ''}: o documento passa a constar como cancelado e continua no histórico. Não dá para desfazer.`}
+      >
+        <form className="grid gap-4" onSubmit={(evento) => void cancelar(evento)}>
+          <div>
+            <Rotulo htmlFor="motivo-cancelamento-documento">Motivo (opcional)</Rotulo>
+            <AreaTexto
+              id="motivo-cancelamento-documento"
+              rows={3}
+              maxLength={300}
+              value={motivoCancelamento}
+              onChange={(evento) => setMotivoCancelamento(evento.target.value)}
+            />
+          </div>
+          {erroCancelamento ? <p role="alert" className="text-sm text-perigo">{erroCancelamento}</p> : null}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Botao type="button" disabled={cancelando} onClick={() => setDocumentoACancelar(null)}>
+              Voltar
+            </Botao>
+            <Botao type="submit" variante="perigo" carregando={cancelando}>
+              Cancelar documento
+            </Botao>
+          </div>
+        </form>
+      </Modal>
 
       {documentoAberto ? (
         <section aria-label="Visualização do documento" className="grid gap-3">
