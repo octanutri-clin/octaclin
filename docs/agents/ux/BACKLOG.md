@@ -351,3 +351,9 @@ NUX-01, NUX-02 e PUX-01. Simulações sequenciais pelo agente principal, não in
 Fecha NUX-B-02 da L5 (colunas do celular) e NUX-05 da revisão entre abas (diálogo mais curto). Sem P0/P1; aplicados NUX-01, NUX-02 e NUX-03.
 BACKLOG: menu de ações por cenário no celular (NUX-B-01). Paciente N/A. Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/FOOD06-CENARIOS-DUPLICAR-ABC-2027-01-01/consolidado.md).
+
+## Aviso de manutenção com dia e hora, revisões A, B e C, 2027-01-01
+
+Fecha o NUX-02 da página de manutenção. Sem P0/P1; aplicados NUX-01, NUX-02, NUX-B-01 e PUX-01. BACKLOG: recolher a faixa quando o aviso durar
+vários dias (NUX-B-02). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/AVISO-MANUTENCAO-ABC-2027-01-01/consolidado.md).
