@@ -3232,8 +3232,36 @@ test.describe('prontuario do paciente', () => {
     await expect(page.getByRole('button', { name: 'Enviar por e-mail' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Imprimir / salvar PDF' })).toBeVisible();
     await expect(page.getByText(/Destino: Neurologia/)).toBeVisible();
-    page.once('dialog', (dialog) => dialog.accept('Correção do conteúdo solicitado.'));
-    await page.getByRole('button', { name: 'Cancelar' }).click();
+    let pedidosCancelamento = 0;
+    page.on('request', (pedido) => { if (pedido.url().endsWith('/cancelamento')) pedidosCancelamento += 1; });
+    const abrirCancelamento = page.getByRole('button', { name: 'Cancelar', exact: true });
+    const cancelamento = page.getByRole('dialog', { name: 'Cancelar documento?' });
+    // Desistir, de qualquer jeito, não cancela o documento.
+    for (const desistir of [
+      () => cancelamento.getByRole('button', { name: 'Voltar' }).click(),
+      () => cancelamento.getByRole('button', { name: 'Fechar' }).click(),
+      () => page.keyboard.press('Escape')
+    ]) {
+      await abrirCancelamento.click();
+      await cancelamento.getByLabel('Motivo (opcional)').fill('Texto abandonado.');
+      await desistir();
+      await expect(cancelamento).toHaveCount(0);
+      await expect(abrirCancelamento).toBeFocused();
+    }
+    expect(pedidosCancelamento).toBe(0);
+    await abrirCancelamento.click();
+    await expect(cancelamento).toContainText('Encaminhamento');
+    await expect(cancelamento.getByLabel('Motivo (opcional)')).toHaveValue('');
+    const acessibilidadeCancelamento = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(acessibilidadeCancelamento.violations).toEqual([]);
+    await cancelamento.getByLabel('Motivo (opcional)').fill('Correção do conteúdo solicitado.');
+    // Uma falha não fecha a janela nem perde o motivo.
+    await page.route('**/cancelamento', (rota) => rota.fulfill({ status: 503, contentType: 'application/json', body: '{}' }), { times: 1 });
+    await cancelamento.getByRole('button', { name: 'Cancelar documento' }).click();
+    await expect(cancelamento.getByRole('alert')).toBeVisible();
+    await expect(cancelamento.getByLabel('Motivo (opcional)')).toHaveValue('Correção do conteúdo solicitado.');
+    await cancelamento.getByRole('button', { name: 'Cancelar documento' }).click();
+    await expect(cancelamento).toHaveCount(0);
     await expect(page.getByText('Documento cancelado. O registro continua no histórico.')).toBeVisible();
     await expect(page.getByText('Encaminhamento (cancelado)')).toBeVisible();
     await page.getByRole('button', { name: 'Ver' }).click();
