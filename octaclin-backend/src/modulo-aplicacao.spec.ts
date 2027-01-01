@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 /**
  * Monta o grafo de injecao real, com todos os modulos. O modo `preview` do Nest
  * resolve cada dependencia como no boot, mas nao executa construtores nem
@@ -46,10 +49,13 @@ describe('grafo de injecao da aplicacao', () => {
     } finally { delete process.env.OCTACLIN_MANUTENCAO_CHAVE; }
   });
 
-  // Cada `ScheduleModule.forRoot()` cria outra instancia, e cada instancia agenda todos os `@Cron` da aplicacao. Uma
-  // classe com `@Cron` declarada em dois modulos tambem roda duas vezes.
-  it('agenda cada rotina uma vez so', async () => {
-    process.env.OCTACLIN_PROCESSO = 'all';
+  // O inventario sai do codigo-fonte: uma rotina nova entra na conta sozinha, e uma classe com `@Cron` que nenhum
+  // modulo declara (rotina que nunca roda) derruba o teste. Cada `ScheduleModule.forRoot()` cria outra instancia, e
+  // cada instancia agenda todos os `@Cron`; uma classe declarada em dois modulos tambem roda duas vezes.
+  it.each([['web', 0], ['worker', 1], ['all', 1]])('no papel %s, cada rotina do codigo e agendada %s vez', async (papel, vezes) => {
+    const esperadas = rotinasNoCodigo();
+    expect(esperadas.length).toBeGreaterThan(20);
+    process.env.OCTACLIN_PROCESSO = papel;
 
     await jest.isolateModulesAsync(async () => {
       const { ModulesContainer, NestFactory } = await import('@nestjs/core');
@@ -58,8 +64,9 @@ describe('grafo de injecao da aplicacao', () => {
       const aplicacao = await NestFactory.create(ModuloAplicacao, { preview: true, abortOnError: false, logger: false });
       const modulos = [...aplicacao.get(ModulesContainer).values()];
 
-      const rotinas = modulos.flatMap((modulo) =>
-        [...modulo.providers.values()].flatMap(({ metatype }) => {
+      // O agendador do Nest olha providers e controllers.
+      const agendadas = modulos.flatMap((modulo) =>
+        [...modulo.providers.values(), ...modulo.controllers.values()].flatMap(({ metatype }) => {
           const prototipo = (metatype as { prototype?: object } | null)?.prototype;
           if (!prototipo) return [];
           return Object.getOwnPropertyNames(prototipo)
@@ -72,8 +79,22 @@ describe('grafo de injecao da aplicacao', () => {
       );
 
       expect(modulos.filter((modulo) => modulo.metatype === ScheduleModule)).toHaveLength(1);
-      expect(rotinas.length).toBeGreaterThan(15);
-      expect(rotinas.filter((rotina, i) => rotinas.indexOf(rotina) !== i)).toEqual([]);
+      expect(agendadas.sort()).toEqual(vezes ? esperadas : []);
     });
   }, 120_000);
 });
+
+/** `Classe.metodo` de cada `@Cron(` nos arquivos que nao sao teste. */
+function rotinasNoCodigo(): string[] {
+  const arquivos = (readdirSync(__dirname, { recursive: true }) as string[]).filter((nome) => nome.endsWith('.ts') && !nome.endsWith('.spec.ts'));
+  return arquivos
+    .flatMap((nome) => {
+      const fonte = readFileSync(join(__dirname, nome), 'utf8');
+      return [...fonte.matchAll(/^ *@Cron\(/gm)].map(({ index }) => {
+        const classe = [...fonte.slice(0, index).matchAll(/^export class (\w+)/gm)].at(-1)?.[1];
+        const metodo = /^ *(?:async )?(\w+)\(/m.exec(fonte.slice(fonte.indexOf('\n', index)))?.[1];
+        return `${classe}.${metodo}`;
+      });
+    })
+    .sort();
+}
