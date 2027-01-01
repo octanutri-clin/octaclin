@@ -1068,6 +1068,8 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
       await conectar();
       const { id } = await (comEvento ? criar() : semEnviar(() => criar()));
       if (comEvento) await semEnviar(() => remarcar(id));
+      const numero = () => um('select google_escrita_seq as seq from agenda_consultas where id=$1', [id]);
+      const antes = await numero();
       await comecaEmUmSegundo(id);
       chamadas = [];
       let solto!: Promise<unknown>;
@@ -1083,6 +1085,8 @@ suite('CV-04 fatia 4b: envio ao Google por fila (PostgreSQL descartável)', () =
       expect(escritas()).toEqual([]);
       expect(await pedidos()).toEqual([]);
       expect(await consulta(id)).toMatchObject({ respondida: true });
+      // A desistência é na própria trava: a tentativa não gasta número de escrita.
+      expect(await numero()).toEqual(antes);
       // Nenhuma agenda entra na lista por uma criação que não saiu.
       if (!comEvento) expect(await consulta(id)).toMatchObject({ destinos: [] });
     });
