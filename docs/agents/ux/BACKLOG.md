@@ -333,3 +333,9 @@ Oito telas trocadas e uma regra que impede a volta. O convite repetido para um c
 Aplicados NUX-02, NUX-03 e PUX-01 a PUX-03. BACKLOG: convidar pela lista de pacientes no celular (NUX-B-01). Simulações sequenciais pelo
 agente principal, não independentes.
 [A, B e C](reports/DIALOGOS-SISTEMA-ABC-2027-01-01/consolidado.md).
+
+## Console, portal e páginas públicas — acentos nos textos, revisões A, B e C, 2027-01-01
+
+Mais de 300 textos corrigidos, e o verificador passou a ver mapas de rótulos, avisos e textos com variáveis. Sem P0/P1; aplicados NUX-01,
+NUX-02 e PUX-01. BACKLOG: mensagens vindas do servidor (NUX-B-01). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/TEXTOS-ACENTOS-ABC-2027-01-01/consolidado.md).
