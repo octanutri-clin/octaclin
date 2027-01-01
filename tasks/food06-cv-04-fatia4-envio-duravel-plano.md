@@ -169,10 +169,16 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
   segundos, então outro envio só pode começar com a anterior encerrada e passada a janela de 10 minutos de um POST sem resposta.
   O horário é conferido depois da última espera por trava e de novo depois do commit (R4-798-09). Se o envio desiste depois do commit, a
   agenda que só ele preparou sai da lista, desde que ninguém mais a tenha preparado nem visto o evento nela (R4-798-14).
-- **Trocar a conta do Google durante o envio (R4-798-12).** A criação só sai se a conexão em uso ainda é a lida no começo; senão, a tentativa
-  seguinte usa a nova. Atualizar e apagar seguem na conta em que o evento está. Se a troca acontece depois de o evento sair, ele fica
-  registrado na conta usada, e a tentativa seguinte confere na de agora: se é a mesma conta reconectada, termina; se é outra, o pedido
-  bloqueia com `conexao_trocada`. Remarcar com outra conta conectada bloqueia do mesmo modo, na hora.
+- **Trocar ou desligar a conta do Google durante o envio (R4-798-12/17).** Criar e atualizar só saem se a conexão em uso ainda é a lida no
+  começo, mesmo que a anterior ainda funcione no Google; senão, a tentativa seguinte decide pela de agora. Apagar sai pela conta lida, porque só
+  remove. Se a troca acontece depois de o evento criado sair, ele fica vinculado e registrado na conta usada, a consulta passa a mostrar que o
+  evento pode estar em outra conta, e a tentativa seguinte confere: se é a mesma conta reconectada, volta a mostrar sincronizado; se é outra, o
+  pedido bloqueia com `conexao_trocada`. Se a consulta começa antes dessa conferência, o pedido sai e a dúvida continua na consulta (R4-798-18).
+  Remarcar com outra conta conectada bloqueia do mesmo modo, na hora.
+- **Uma credencial, duas agendas possíveis (R4-798-16).** O vínculo guarda uma agenda só. No cancelamento, se a do vínculo já está resolvida ou
+  fora do alcance da credencial, vale a agenda configurada nela, desde que esteja na lista das que receberam envio e ainda faltam. Nela, só o
+  evento com o id da consulta e com o marcador dela é apagado. Resolvida uma agenda, a repetição procura outra ao alcance da mesma conta, e só
+  depois bloqueia. A fila de remoção da ficha eliminada usa a mesma escolha.
 - **Ordem das travas:** ficha, consulta e pedido, também quando a ficha foi eliminada por uma versão que conserva o pedido (R4-798-15).
 - **O número da escrita só existe a partir dessa conferência.** Envio abortado antes dela não deixa escrita sem resposta. Abortado depois de o
   Google recusar a versão (412), o número é dado por respondido, e o resumo passa a dizer que o evento está desatualizado: o sucesso gravado
@@ -197,7 +203,9 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
 Limites conhecidos:
 
 - **Criação sem resposta seguida de troca de conta:** a tentativa seguinte cria na conta nova. Se a primeira tinha chegado, fica um evento em
-  cada conta até a consulta ser cancelada; o cancelamento confere as duas. Não recriar deixaria sem evento quem saiu da conta antiga.
+  cada conta até a consulta ser cancelada; o cancelamento confere as duas. Enquanto isso, só a cópia vinculada recebe remarcações, e o paciente
+  pode receber dois convites e lembretes com horários diferentes. Não recriar deixaria sem evento quem saiu da conta antiga. **Aceitar este efeito
+  depende de decisão do proprietário**, pedida em 2027-01-01.
 - **Consulta com a lista de agendas incompleta** (vínculo ou consulta anterior à migration 1098, escrita de uma versão que não a preenche, ou
   agenda que o Google não identificou), cancelada, termina em `conta_desconhecida` mesmo com a exclusão confirmada.
 - **Reprocessar uma consulta já cancelada e resolvida** abre um pedido novo e confere as agendas da lista de novo.

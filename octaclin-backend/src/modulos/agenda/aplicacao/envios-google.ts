@@ -13,7 +13,7 @@ import {
 } from './escrita-google';
 import { lerEstadoFichaParaEfeitos, OpcoesTravarConsultaComFicha, travarConsultaComFicha } from './ficha-da-consulta';
 import type { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
-import type { ResultadoGoogleCalendar, ServicoGoogleCalendar } from './servico-google-calendar';
+import { ERRO_OUTRA_CONTA_GOOGLE, type ResultadoGoogleCalendar, type ServicoGoogleCalendar } from './servico-google-calendar';
 
 /** Espera depois da 1ª, 2ª... falha. A falha seguinte à última bloqueia o pedido: cerca de um dia e meio (decisão 5). */
 const ESPERAS_MINUTOS = [1, 5, 30, 120, 360, 1440];
@@ -73,9 +73,9 @@ interface Reserva { id: string; consultaId: string; reserva: string; tentativas:
 interface Pedido { pedido: string; semEventoEm: string[]; semEventoVisto: string }
 /**
  * O que sair da decisão tomada sob trava, para usar fora dela. `escrita.seq` fica vazio até a última conferência antes da chamada: o
- * número só existe se algo pode ter saído (R4-798-04).
+ * número só existe se algo pode ter saído (R4-798-04). `agendas`: em que o evento pode estar; num cancelamento, só as que ainda faltam.
  */
-interface Envio { consulta: AgendaConsultaOrm; escrita: EscritaGoogle; pedido: string; conexao?: ProfissionalGoogleConexaoOrm; conexaoVista: Buffer }
+interface Envio { consulta: AgendaConsultaOrm; agendas?: string[]; escrita: EscritaGoogle; pedido: string; conexao?: ProfissionalGoogleConexaoOrm; conexaoVista: Buffer }
 /** `repetir`: a consulta mudou durante o envio (ou falta atualizar o evento achado), e o pedido continua na fila para já. */
 export type SituacaoEnvio = 'enviado' | 'dispensado' | 'adiado' | 'bloqueado' | 'repetir' | 'sem_reserva';
 type Bloqueio = 'google_desconectado' | 'google_revogado' | 'falha_google_calendar' | 'conexao_trocada' | 'conta_desconhecida';
@@ -190,14 +190,19 @@ export class EnviosGoogle {
       await this.responderSemEnviar(g, tenantId, consulta, 'configuracao_ausente');
       return this.bloquear(g, tenantId, reserva, 'google_desconectado', null);
     }
-    return { consulta, escrita: iniciarEscrita(consulta, ''), pedido: linha.pedido, conexao: conexao.propria, conexaoVista: conexao.versao };
+    const conhecidas = destinosGoogleConhecidos(consulta);
+    const ausentes = ausenciasValidas(linha, consulta);
+    return {
+      consulta, agendas: cancelada ? conhecidas?.filter((agenda) => !ausentes.includes(agenda)) : conhecidas, escrita: iniciarEscrita(consulta, ''), pedido: linha.pedido,
+      conexao: conexao.propria, conexaoVista: conexao.versao
+    };
   }
 
   /**
    * Última conferência antes de cada chamada que muda o Google, com ficha, consulta e pedido travados: a escrita ainda vale, a consulta
    * ainda não começou (decisão 2, R4-798-02) e a reserva ainda é desta execução (R4-798-03). A reserva recomeça e o número é alocado aqui.
    * R4-798-09: o horário é conferido depois da última espera por trava e, outra vez, depois do commit. Dali até a chamada não há espera.
-   * R4-798-12: a criação só sai pela conta que o profissional usa agora. Atualizar e apagar seguem na conta em que o evento está.
+   * R4-798-12/17: criar e atualizar só saem pela conta em uso agora, mesmo que a anterior ainda funcione no Google. Apagar sai: só remove.
    */
   private async confirmarEnvio(
     tenantId: string, reserva: Reserva, envio: Envio,
@@ -210,7 +215,7 @@ export class EnviosGoogle {
     const comecou = () => escrita.tipo === 'evento' && inicioEm <= new Date();
     const decisao = await this.executorTenant.executar(tenantId, (g) => decidirEscritaGoogle(g, tenantId, id, escrita, destino, async (consulta) => {
       const [, minha] = await g.query<[unknown[], number]>(SQL_RENOVAR_RESERVA, [tenantId, reserva.id, reserva.reserva]);
-      if (!minha || (criacao(escrita) && !(await this.mesmaConexao(g, tenantId, consulta, envio))) || comecou()) return false;
+      if (!minha || (escrita.tipo === 'evento' && !(await this.mesmaConexao(g, tenantId, consulta, envio))) || comecou()) return false;
       await aoConferir?.(g);
       agendaNova = destino !== undefined && destinosGoogleConhecidos(consulta)?.includes(destino ?? DESTINO_GOOGLE_DESCONHECIDO) === false;
       seq ||= await alocarSeqEscritaGoogle(g, tenantId, id);
@@ -225,7 +230,7 @@ export class EnviosGoogle {
   }
 
   private async chamarGoogle(tenantId: string, reserva: Reserva, envio: Envio): Promise<ResultadoGoogleCalendar> {
-    const { consulta, escrita, conexao } = envio;
+    const { consulta, escrita, conexao, agendas } = envio;
     const estadoFicha = (g: EntityManager) => lerEstadoFichaParaEfeitos(g, tenantId, consulta.pacienteId);
     try {
       const credenciais = conexao && this.conexoes.credenciaisDaConexao(conexao);
@@ -240,9 +245,10 @@ export class EnviosGoogle {
           return decisao !== 'vigente' ? 'abortar' as const : avisar ? 'notificar' as const : 'silencioso' as const;
         };
         const apagado = evento && await this.google.cancelarEvento({ consultaId: consulta.id, ...evento, credenciais, decidirAvisoNoEnvio });
-        if (apagado && (apagado.sincronizado || !apagado.eventoNaoEncontrado)) return apagado;
+        // R4-798-16: a agenda do vínculo já estava resolvida, e faltam outras: esta conta pode alcançar uma delas.
+        const faltaOutra = apagado?.sincronizado && apagado.destinoSemEvento && agendas?.length && !agendas.includes(apagado.destinoSemEvento);
+        if (apagado && !faltaOutra && (apagado.sincronizado || !apagado.eventoNaoEncontrado)) return apagado;
         // R4-709-49: a criação pode ter chegado ao Google. Sem o início do envio, a conferência cobre desde a criação da consulta.
-        const agendas = destinosGoogleConhecidos(consulta);
         return await this.google.cancelarEventoDaConsultaSemVinculo({
           consultaId: consulta.id, vinculo: evento, agendas: agendas?.length ? agendas : undefined,
           envioIncertoDesde: envioIncertoDesdeDaConsulta(consulta) ?? consulta.criadoEm.toISOString(), credenciais, decidirAvisoNoEnvio
@@ -256,7 +262,7 @@ export class EnviosGoogle {
         confirmarVigencia: (destino?: string | null) => this.confirmarEnvio(tenantId, reserva, envio, { destino })
       };
       return evento
-        ? await this.google.atualizarEvento({ ...comum, ...evento, agendas: destinosGoogleConhecidos(consulta) })
+        ? await this.google.atualizarEvento({ ...comum, ...evento, agendas })
         : await this.google.criarEvento(comum);
     } catch {
       return { sincronizado: false, motivo: 'falha_google_calendar', erro: 'Falha desconhecida ao sincronizar Google Calendar.' };
@@ -289,6 +295,8 @@ export class EnviosGoogle {
     // R4-798-12: criado na conta que o profissional acabou de trocar. O evento fica registrado nela, e a tentativa seguinte confere na de agora.
     // Desconectar não conta: não há outra conta em que conferir.
     if (consulta && resultado.sincronizado && criacao(escrita) && (await this.mesmaConexao(g, tenantId, consulta, envio)) === false) {
+      // R4-798-18: a consulta pode começar antes dela, e aí o pedido sai. A dúvida fica na consulta desde já, e a conferência a desfaz.
+      await this.responderSemEnviar(g, tenantId, consulta, 'falha_google_calendar', ERRO_OUTRA_CONTA_GOOGLE);
       return this.repetir(g, tenantId, reserva);
     }
     // R4-798-05: o pedido novo pode querer exatamente o que acabou de ser confirmado.
@@ -302,6 +310,7 @@ export class EnviosGoogle {
     if (escrita.tipo === 'cancelamento') {
       const falta = await this.faltaNoCancelamento(g, tenantId, reserva, linha, consulta, escrita, resultado);
       if (falta === 'nada') return this.retirar(g, tenantId, reserva, 'enviado');
+      if (falta === 'outra_agenda') return this.repetir(g, tenantId, reserva);
       if (falta === 'conta_desconhecida' && envioGoogleIncerto(consulta)) erro = falta;
       else if (falta !== 'conferir') return this.bloquear(g, tenantId, reserva, falta, envio.conexaoVista);
     } else if (resultado.sincronizado) {
@@ -333,11 +342,12 @@ export class EnviosGoogle {
    * tempo. Ela continua na lista: numa eliminação da ficha, a fila de remoção confere de novo com a espera maior dela.
    * R4-798-08: a ausência fica guardada no pedido, porque cada agenda pode depender de conectar uma conta diferente. Vale enquanto o
    * número de observação da consulta é o mesmo.
+   * R4-798-16: resolvida uma agenda, a repetição confere se a mesma conta alcança outra que falta. Não alcança: bloqueia como conta trocada.
    */
   private async faltaNoCancelamento(
-    g: EntityManager, tenantId: string, { id }: Reserva, { semEventoEm, semEventoVisto }: Pedido, consulta: AgendaConsultaOrm, escrita: EscritaGoogle,
+    g: EntityManager, tenantId: string, { id }: Reserva, pedido: Pedido, consulta: AgendaConsultaOrm, escrita: EscritaGoogle,
     resultado: ResultadoGoogleCalendar
-  ): Promise<'nada' | 'conferir' | 'conexao_trocada' | 'conta_desconhecida'> {
+  ): Promise<'nada' | 'conferir' | 'outra_agenda' | 'conta_desconhecida'> {
     if (!resultado.sincronizado && !resultado.conferidoNoGoogle) return 'conferir';
     const atual = await g.getRepository(AgendaConsultaOrm).findOneOrFail({ where: { id: consulta.id, tenantId } });
     const agendas = destinosGoogleConhecidos(atual);
@@ -345,12 +355,12 @@ export class EnviosGoogle {
     if (envioGoogleIncerto(consulta)) return 'conferir';
     const visto = atual.googleVistoAtivo ?? '0';
     const ausenteEm = !resultado.sincronizado && visto === escrita.vistoAtivo ? resultado.agendaConferida : undefined;
-    const ausentes = [...new Set([...(semEventoVisto === visto ? semEventoEm : []), ...(ausenteEm ? [ausenteEm] : [])])];
+    const ausentes = [...new Set([...ausenciasValidas(pedido, atual), ...(ausenteEm ? [ausenteEm] : [])])];
     await g.query('update agenda_envios_google set sem_evento_em = $3, sem_evento_visto = $4 where tenant_id = $1 and id = $2', [tenantId, id, ausentes, visto]);
     const faltam = agendas.filter((agenda) => !ausentes.includes(agenda));
     if (!faltam.length) return 'nada';
     const resolvida = resultado.destinoSemEvento ?? ausenteEm;
-    return resolvida && !faltam.includes(resolvida) ? 'conexao_trocada' : 'conferir';
+    return resolvida && !faltam.includes(resolvida) ? 'outra_agenda' : 'conferir';
   }
 
   /** A própria do profissional ou, sem ela, a agenda compartilhada do servidor. `versao` muda a cada credencial nova. */
@@ -368,8 +378,8 @@ export class EnviosGoogle {
   }
 
   /** Nada sai para o Google: o número é alocado e respondido na mesma transação, então não fica envio sem resposta. */
-  private async responderSemEnviar(g: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, motivo: string): Promise<void> {
-    await registrarResultadoGoogle(g, tenantId, consulta, { sincronizado: false, motivo }, iniciarEscrita(consulta, await alocarSeqEscritaGoogle(g, tenantId, consulta.id)));
+  private async responderSemEnviar(g: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, motivo: string, erro?: string): Promise<void> {
+    await registrarResultadoGoogle(g, tenantId, consulta, { sincronizado: false, motivo, ...(erro ? { erro } : {}) }, iniciarEscrita(consulta, await alocarSeqEscritaGoogle(g, tenantId, consulta.id)));
   }
 
   private async retirar(g: EntityManager, tenantId: string, { id }: Reserva, situacao: SituacaoEnvio): Promise<SituacaoEnvio> {
@@ -414,6 +424,11 @@ async function travar(
     if (erro instanceof NotFoundException) return undefined;
     throw erro;
   });
+}
+
+/** Agendas já conferidas sem o evento. Valem enquanto ninguém o viu ativo depois (R4-798-08). */
+function ausenciasValidas({ semEventoEm, semEventoVisto }: Pedido, { googleVistoAtivo }: AgendaConsultaOrm): string[] {
+  return semEventoVisto === (googleVistoAtivo ?? '0') ? semEventoEm : [];
 }
 
 /** O evento ainda não existe: este envio escolhe a conta que vai recebê-lo. */

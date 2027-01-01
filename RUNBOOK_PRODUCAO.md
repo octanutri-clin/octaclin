@@ -1823,8 +1823,8 @@ horizonte. As incrementais usam somente o `syncToken` persistido.
 - **Bloqueado por conexao (`google_desconectado`, `google_revogado`):** o profissional reconecta o Google na Agenda, e a rotina retoma. Nao
   apagar nem editar a linha a mao.
 - **Bloqueado por conta trocada (`conexao_trocada`), consulta aberta:** o evento esta em outra conta do Google, e nao foi atualizado. O
-  profissional conecta essa conta e espera a rotina (ate dois minutos). Sem acesso a ela, ajustar o evento nela a mao; o pedido sai quando a
-  consulta comecar.
+  profissional conecta essa conta e espera a rotina (ate dois minutos). Se o evento esta na agenda compartilhada da clinica, quem a alcanca e a
+  configuracao do servidor: desconectar a conta propria. Sem acesso a ela, ajustar o evento nela a mao; o pedido sai quando a consulta comecar.
 - **Bloqueado por conta trocada (`conexao_trocada`), consulta cancelada:** o evento pode estar em outra conta do Google usada antes. O
   profissional conecta essa conta, espera a rotina (ate dois minutos) e reconecta a conta de hoje. A rotina apaga o evento ou confere que ele nao
   esta la, e guarda o resultado: cada conta so precisa ser conectada uma vez. Com mais de uma conta anterior, repetir com cada uma, ate o
@@ -1850,8 +1850,10 @@ acontecem antes do merge, que publica sozinho.
 
 1. Conferir o alvo sem copiar a URL para lugar nenhum: projeto, branch e banco no painel do Neon, e `select current_database(), current_user`.
    O usuario e a role owner, e nunca a do runtime.
-2. Com um commit que tenha a `1100`, rodar `migration:show` nesse banco. A unica pendente tem de ser `EnviosGoogleAgenda1720000001100`. Com
-   qualquer outra, parar sem aplicar nada.
+2. Com o mesmo commit que vai ser publicado, rodar `migration:show` nesse banco:
+   - a unica pendente e `EnviosGoogleAgenda1720000001100`: seguir para o passo 3;
+   - nenhuma pendente, e a `1100` ja consta como aplicada: nao aplicar nem reverter nada ainda. Ir para `1100 ja aplicada`, abaixo;
+   - qualquer outra pendente: parar sem aplicar nada.
 3. Guardar um ponto de restauracao (branch do Neon) e rodar `migration:run` com a role owner. Depois conferir, trocando `<role do runtime>`:
 
    ```sql
@@ -1859,18 +1861,38 @@ acontecem antes do merge, que publica sozinho.
    select policyname from pg_policies where tablename = 'agenda_envios_google';
    select p, has_table_privilege('<role do runtime>', 'public.agenda_envios_google', p)
    from unnest(array['select', 'insert', 'update', 'delete']) p;
-   select count(*) from agenda_envios_google;
    select column_name, data_type from information_schema.columns
-   where table_name = 'agenda_envios_google' and column_name in ('sem_evento_em', 'sem_evento_visto', 'escrita_seq_vista');
+   where table_schema = 'public' and table_name = 'agenda_envios_google'
+     and column_name in ('sem_evento_em', 'sem_evento_visto', 'escrita_seq_vista');
    ```
 
-   O esperado e `t | t`, a policy `agenda_envios_google_tenant`, `t` nas quatro permissoes, zero linhas, e exatamente duas colunas:
-   `sem_evento_em` (`ARRAY`) e `sem_evento_visto` (`bigint`). Se faltar algo, nao publicar: o backend que esta no ar nao usa a tabela e
-   continua funcionando. A `1100` mudou durante a revisao, antes de ir a qualquer ambiente. Se `escrita_seq_vista` aparecer, ou se a `1100`
-   ja constar como aplicada no passo 2, o banco recebeu a forma antiga, e `migration:run` nao corrige: com a tabela vazia, `migration:revert`
-   dessa unica migration e `migration:run` de novo, com a mesma autorizacao do proprietario.
+   O esperado e `t | t`, a policy `agenda_envios_google_tenant`, `t` nas quatro permissoes, e exatamente duas colunas: `sem_evento_em`
+   (`ARRAY`) e `sem_evento_visto` (`bigint`). Se faltar algo, nao publicar: o backend que esta no ar nao usa a tabela e continua funcionando.
 4. Publicar o backend com o commit que tem a fila e conferir `/health/detalhado` e uma consulta sintetica marcada e cancelada.
 5. So entao religar o Auto-Deploy, se o proprietario quiser.
+
+**`1100` ja aplicada** (passo 2). Acontece quando o roteiro parou entre a migration e o deploy, ou se o banco recebeu a forma que a `1100`
+tinha durante a revisao, que nao foi publicada em nenhum ambiente. `migration:run` nao distingue as duas. Quem distingue sao as colunas: rodar
+a ultima consulta do passo 3.
+
+- **`sem_evento_em` (`ARRAY`) e `sem_evento_visto` (`bigint`), sem `escrita_seq_vista`:** e a forma atual. Nao reverter. Repetir as outras
+  conferencias do passo 3 e continuar no passo 4. A tabela pode ter pedidos.
+- **`escrita_seq_vista` presente, ou uma das outras duas ausente:** e a forma antiga. Com o deploy suspenso, conferir se ha pedidos e qual foi a
+  ultima migration aplicada:
+
+  ```sql
+  begin read only;
+  set local row_security = off;
+  select exists (select 1 from public.agenda_envios_google) as tem_pedido;
+  select name from public.migrations order by id desc limit 1;
+  rollback;
+  ```
+
+  `row_security = off` faz a consulta falhar, em vez de responder vazio, se a role nao enxergar todas as clinicas. Erro nao e tabela vazia.
+  - `tem_pedido` = `f` e a ultima migration e `EnviosGoogleAgenda1720000001100`: guardar um ponto de restauracao, `migration:revert` uma vez,
+    `migration:run` e o passo 3 inteiro, com a autorizacao do proprietario para o revert. `migration:revert` desfaz sempre a ultima aplicada.
+  - qualquer outro resultado, ou erro: nao reverter nem esvaziar a tabela. O deploy continua suspenso ate haver uma migration nova, incremental,
+    que acrescente o que falta e preserve os pedidos.
 
 ## Healthchecks recomendados
 

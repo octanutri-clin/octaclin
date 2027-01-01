@@ -215,6 +215,12 @@ export class TokenRevogadoError extends Error {
 /** O Google não achou o evento nesta conta. Não prova exclusão: a conta pode ser outra, ou a agenda estar inacessível. */
 class EventoNaoEncontradoError extends InternalServerErrorException {}
 
+/** R4-798-16: a agenda não existe para esta credencial. Uma nova tentativa com a mesma credencial não muda isso. */
+class AgendaInacessivelError extends InternalServerErrorException {}
+
+/** Onde conferir e apagar o evento. `agenda`: a marca dela, quando há uma lista com que comparar. */
+export interface LocalDoEventoGoogle { calendarId: string; eventId: string; agenda?: string }
+
 const marcaDeRevogada = (erro: unknown) => (erro instanceof TokenRevogadoError ? { conexaoRevogada: true as const } : {});
 
 function textoEnv(valor: unknown): string | undefined {
@@ -462,14 +468,11 @@ export class ServicoGoogleCalendar {
   }): Promise<ResultadoGoogleCalendar> {
     const configuracao = this.obterConfiguracao(entrada.credenciais);
     if (!configuracao) return { sincronizado: false, motivo: 'configuracao_ausente', envioIncerto: true };
-    const calendarId = entrada.vinculo?.calendarId ?? configuracao.calendarId;
-    const eventId = entrada.vinculo?.eventId ?? this.identificadorEvento(entrada.consultaId);
     try {
       const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
-      const agenda = entrada.agendas && await this.lerDestino(entrada.consultaId, calendarId, accessToken);
-      if (agenda && !entrada.agendas?.includes(agenda)) {
-        return { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_OUTRA_CONTA_GOOGLE, outraAgenda: true };
-      }
+      const local = await this.escolherLocal(entrada, configuracao.calendarId, accessToken);
+      if (!local) return { sincronizado: false, motivo: 'falha_google_calendar', erro: ERRO_OUTRA_CONTA_GOOGLE, outraAgenda: true };
+      const { calendarId, eventId, agenda } = local;
       const resposta = await fetch(
         `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
         { ...opcoesSegurasFetchExterno(), headers: { Authorization: `Bearer ${accessToken}` } }
@@ -539,6 +542,41 @@ export class ServicoGoogleCalendar {
         envioIncerto: true
       };
     }
+  }
+
+  /**
+   * R4-798-16: o vínculo guarda uma agenda só, e outra cópia pode estar na agenda configurada desta credencial, de um envio sem resposta.
+   * Vale a primeira das duas que estiver em `agendas`, as que receberam algum envio e ainda faltam. Nenhuma delas: `undefined`. Na
+   * configurada, o evento é sempre o do id da consulta. Sem `agendas`, não há com que comparar, e vale o vínculo.
+   */
+  async localizarEvento(entrada: {
+    consultaId: string; vinculo?: { calendarId: string; eventId: string }; agendas?: string[]; credenciais?: CredenciaisGoogleCalendar;
+  }): Promise<LocalDoEventoGoogle | undefined> {
+    const configuracao = this.obterConfiguracao(entrada.credenciais);
+    if (!configuracao) throw new InternalServerErrorException('Google Calendar sem configuracao.');
+    const accessToken = await this.obterAccessToken(configuracao.clientId, configuracao.clientSecret, configuracao.refreshToken);
+    return this.escolherLocal(entrada, configuracao.calendarId, accessToken);
+  }
+
+  private async escolherLocal(
+    { consultaId, vinculo, agendas }: { consultaId: string; vinculo?: { calendarId: string; eventId: string }; agendas?: string[] },
+    calendarIdConfigurado: string, accessToken: string
+  ): Promise<LocalDoEventoGoogle | undefined> {
+    const configurado = { calendarId: calendarIdConfigurado, eventId: this.identificadorEvento(consultaId) };
+    if (!agendas) return vinculo ?? configurado;
+    const locais = !vinculo || vinculo.calendarId === calendarIdConfigurado ? [vinculo ?? configurado] : [vinculo, configurado];
+    let falha: unknown;
+    for (const local of locais) {
+      try {
+        const agenda = await this.lerDestino(consultaId, local.calendarId, accessToken);
+        if (agendas.includes(agenda)) return { ...local, agenda };
+      } catch (erro) {
+        // A agenda do vínculo fora do alcance desta credencial não é dúvida: falta saber só da configurada.
+        if (local === configurado || locais.length === 1 || !(erro instanceof AgendaInacessivelError)) falha ??= erro;
+      }
+    }
+    if (falha) throw falha;
+    return undefined;
   }
 
   /**
@@ -626,8 +664,12 @@ export class ServicoGoogleCalendar {
     const resultado = await enviar().catch(async (erro: unknown): Promise<ResultadoGoogleCalendar> => {
       const falha = { sincronizado: false as const, motivo: 'falha_google_calendar' };
       if (entrada.agendas && erro instanceof EventoNaoEncontradoError) {
-        const agenda = await this.agendaDoEventoVisto(entrada.consultaId, entrada.calendarId, accessToken);
-        if (agenda && !entrada.agendas.includes(agenda)) return { ...falha, erro: ERRO_OUTRA_CONTA_GOOGLE, outraAgenda: true };
+        // R4-798-16: a agenda do vínculo fora do alcance de uma credencial que usa outra agenda também é de outra conta.
+        const deOutra = await this.lerDestino(entrada.consultaId, entrada.calendarId, accessToken).then(
+          (agenda) => !entrada.agendas?.includes(agenda),
+          (motivo: unknown) => motivo instanceof AgendaInacessivelError && configuracao.calendarId !== entrada.calendarId
+        );
+        if (deOutra) return { ...falha, erro: ERRO_OUTRA_CONTA_GOOGLE, outraAgenda: true };
       }
       return { ...falha, erro: erro instanceof Error ? erro.message : 'Falha desconhecida ao atualizar Google Calendar.', ...marcaDeRevogada(erro) };
     });
@@ -645,11 +687,6 @@ export class ServicoGoogleCalendar {
     const decisao = await entrada.confirmarVigencia(destino);
     if (decisao === 'vigente') return undefined;
     return { sincronizado: false, motivo: decisao === 'ficha_indisponivel' ? 'ficha_indisponivel' : 'remarcacao_superada' };
-  }
-
-  /** R4-779-04: marca da agenda que estas credenciais alcançam em `calendarId`. Lança erro se o Google não a identificar. */
-  async identificarDestino(entrada: { consultaId: string; calendarId?: string; credenciais?: CredenciaisGoogleCalendar }): Promise<string> {
-    return marcaDestinoGoogle(entrada.consultaId, await this.lerAgenda(entrada.credenciais, entrada.calendarId));
   }
 
   /** Id real da agenda (é o e-mail da conta): só em memória, para calcular a marca de várias consultas com uma leitura. */
@@ -696,7 +733,7 @@ export class ServicoGoogleCalendar {
     const corpo = resposta.ok ? ((await lerJsonSemConteudoRemoto(resposta)) as { id?: unknown } | undefined) : undefined;
     // `primary` de volta seria o apelido, não a agenda: serviria a qualquer conta.
     if (typeof corpo?.id !== 'string' || !corpo.id.trim() || corpo.id === 'primary') {
-      throw new InternalServerErrorException(`Falha ao identificar agenda Google Calendar: HTTP ${resposta.status}.`);
+      throw new (resposta.status === 404 ? AgendaInacessivelError : InternalServerErrorException)(`Falha ao identificar agenda Google Calendar: HTTP ${resposta.status}.`);
     }
     return corpo.id;
   }

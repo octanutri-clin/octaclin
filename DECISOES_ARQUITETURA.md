@@ -224,12 +224,13 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
   Antes de cada POST, PATCH e DELETE, uma ultima conferencia sob as mesmas travas
   confirma conteudo, horario de inicio e reserva, renova a reserva e so entao
   aloca o numero da escrita; o horario e conferido de novo depois do commit.
-  A criacao tambem exige que a conexao ainda seja a lida no comeco; atualizar e
-  apagar seguem na conta em que o evento esta.
+  Criar e atualizar tambem exigem que a conexao ainda seja a lida no comeco;
+  apagar nao, porque so remove.
   Numeros de precedencia nao dispensam criacao nem atualizacao: quem prova que o
   evento esta em dia e a leitura dele no Google. O cancelamento termina quando
   cada agenda possivel tem prova de exclusao ou ausencia. As ausencias somam no
-  pedido, e uma observacao mais nova do evento as invalida. Sem acesso a uma
+  pedido, e uma observacao mais nova do evento as invalida. Alem da agenda do
+  vinculo, vale a configurada na credencial, se ela recebeu envio. Sem acesso a uma
   agenda, fica bloqueado com motivo, para uma pessoa resolver.
 - Concorrencia: toda mutacao que ocupa ou libera horario adquire trava
   transacional por `tenantId` e `profissionalId`, cobrindo a corrida entre as
