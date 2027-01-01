@@ -9,8 +9,8 @@ const TENANT_ATUAL = "nullif(current_setting('app.tenant_id', true), '')::uuid";
  * `pedido` aumenta a cada mudança da consulta: quem envia só encerra o pedido que leu. `reserva` identifica quem está enviando.
  * `sem_evento_em`: no cancelamento, agendas já conferidas sem o evento (os mesmos hashes de `google_destinos`, da 1098). Valem enquanto
  * `sem_evento_visto` é o `google_visto_ativo` da consulta: se o evento for visto ativo depois, a conferência recomeça.
- * `resumo_visto`: no último pedido feito antes de a consulta começar, o número do resumo do Google que ela tinha. Se ela começa e nenhum
- * resultado mais novo confirmou o conteúdo, a consulta deixa de constar como sincronizada. Nulo: nenhum pedido antes do início.
+ * `resumo_visto`: no último pedido feito antes de a consulta começar, o número do resumo do Google que ela tinha. Preenchido, um envio era
+ * esperado: se a consulta começa sem nada no Google, ela mostra que ele não saiu. Nulo: nenhum pedido antes do início.
  * `conexao_vista`: sha256 da credencial cifrada que a última tentativa leu. Uma credencial diferente reabre o pedido bloqueado.
  * `on delete restrict`: enquanto o pedido existir, o banco recusa apagar a consulta.
  * Aditiva e sem preencher nada do passado. Precisa estar aplicada antes do deploy: a consulta grava o pedido na mesma transação.

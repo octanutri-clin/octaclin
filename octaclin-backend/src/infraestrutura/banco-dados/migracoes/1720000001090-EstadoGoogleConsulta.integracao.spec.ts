@@ -149,7 +149,8 @@ suite('1090 estado do Google da consulta em PostgreSQL/RLS descartável', () => 
     expect(await lerColunas(id)).toEqual(expect.objectContaining({
       google_calendar_id: 'primary',
       google_event_id: 'event-sintetico',
-      google_resumo: { sincronizado: true, calendarId: 'primary', eventId: 'event-sintetico' },
+      // R4-798-26: a coluna guarda também a marca do conteúdo confirmado, que não sai na leitura.
+      google_resumo: { sincronizado: true, calendarId: 'primary', eventId: 'event-sintetico', conteudo: expect.stringMatching(/^[0-9a-f]{64}$/) },
       google_resumo_seq: '1',
       google_escrita_seq: '1',
       notificacoes: { confirmacaoPaciente: { status: 'confirmada' } }

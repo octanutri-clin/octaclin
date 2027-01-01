@@ -272,7 +272,8 @@ function criarServico(dados: Record<string, unknown> = {}) {
         }
         return [];
       }
-      if (sql.includes('SET google_resumo')) {
+      // R4-798-26: a marca do conteúdo fica só na coluna; aqui não muda nada, e é coberta no PostgreSQL.
+      if (sql.includes('SET google_resumo = $3')) {
         for (const linha of repositorios.consulta.linhas(id)) {
           // R4-709-19: o SQL também espelha o resumo e o número no JSON legado.
           const resumo = JSON.parse(parametros[2] as string);
@@ -1556,6 +1557,8 @@ describe('ServicoAgenda', () => {
             expect(await (entrada as { confirmarVigencia: (agenda: string) => Promise<Decisao> }).confirmarVigencia('agenda-a')).toBe('vigente');
           };
           const respostaPerdida = { sincronizado: false, motivo: 'falha_google_calendar', erro: 'rede', envioIncerto: true };
+          /** O envio registra a agenda antes de sair, e a resposta se perde. */
+          const perderResposta = (async (entrada: unknown) => { await enviar(entrada); return respostaPerdida; }) as never;
           /** CV-04 fatia 4b: o pedido do cancelamento confere em seguida, mas a criação ainda pode estar chegando ao Google. */
           const aindaNaoAchou = { sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true, eventoNaoEncontrado: true };
 
@@ -1627,7 +1630,7 @@ describe('ServicoAgenda', () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
             montado.googleCalendar.criarEvento
-              .mockResolvedValueOnce(respostaPerdida)
+              .mockImplementationOnce(perderResposta)
               .mockResolvedValueOnce({ sincronizado: false, motivo: 'falha_google_calendar', erro: 'HTTP 503 oauth sintetico' });
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
@@ -1648,7 +1651,7 @@ describe('ServicoAgenda', () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
             const primeiro = '2026-07-01T08:00:00.000Z';
-            montado.googleCalendar.criarEvento.mockResolvedValueOnce(respostaPerdida).mockResolvedValueOnce(respostaPerdida);
+            montado.googleCalendar.criarEvento.mockImplementationOnce(perderResposta).mockImplementationOnce(perderResposta);
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             Object.assign(estadoBanco(montado).googleResumo, { envioIncertoEm: primeiro, envioIncertoDesde: primeiro });
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
@@ -1684,7 +1687,7 @@ describe('ServicoAgenda', () => {
           it('cancelar a consulta com a resposta do POST perdida antes confere e apaga o evento', async () => {
             const montado = cenario('ACTIVE');
             semVinculo(montado);
-            montado.googleCalendar.criarEvento.mockResolvedValueOnce(respostaPerdida);
+            montado.googleCalendar.criarEvento.mockImplementationOnce(perderResposta);
             await montado.servico.reprocessarIntegracoes('tenant-1', 'consulta-1', usuarioColaborador);
             expect(resumo(montado)).toEqual(incerta);
             montado.googleCalendar.cancelarEventoDaConsultaSemVinculo.mockResolvedValueOnce(sucesso('a'));

@@ -39,6 +39,8 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
   const calendarios = new Map<string, string | undefined>();
   /** Agendas com id próprio que a conta do profissional também alcança. A conta da clínica alcança todas. */
   const compartilhadasComEle = new Set<string>();
+  /** O motivo que o Google dá a quem não pode saber qual é a agenda. */
+  let motivoDaAgenda: string | undefined;
   let chamadas: Array<{ metodo: string; url: string; versao?: string }>, tokenRecusado: boolean, aoExcluir: (() => Promise<void>) | undefined, aoCriar: (() => Promise<void>) | undefined, aoListar: (() => Promise<void>) | undefined, aoAtualizar: (() => Promise<Response | void>) | undefined, itensListados: unknown[], segundaPagina: (() => Response | Promise<Response>) | undefined, tokenIntermediario: string | undefined;
   const exclusoes = () => chamadas.filter(({ metodo }) => metodo === 'DELETE').map(({ url }) => url);
 
@@ -128,6 +130,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
     contas.clear();
     calendarios.clear();
     compartilhadasComEle.clear();
+    motivoDaAgenda = undefined;
     calendarios.set('token-sintetico', 'profissional@exemplo.test');
     calendarios.set('compartilhado', 'clinica@exemplo.test');
     chamadas = [];
@@ -147,7 +150,7 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
       const pedida = decodeURIComponent(/\/calendars\/([^/?]+)/.exec(url)![1]);
       if (pedida !== 'primary' && conta !== 'compartilhado' && !compartilhadasComEle.has(pedida)) return resposta(404);
       const calendario = pedida === 'primary' ? calendarios.get(conta) : pedida;
-      if (!url.includes('/events')) return calendario ? resposta(200, { id: calendario, summary: 'Agenda de Ana' }) : resposta(403, { error: { message: 'Conta de Ana' } });
+      if (!url.includes('/events')) return calendario ? resposta(200, { id: calendario, summary: 'Agenda de Ana' }) : resposta(403, { error: { message: 'Conta de Ana', ...(motivoDaAgenda ? { errors: [{ reason: motivoDaAgenda }] } : {}) } });
       const id = decodeURIComponent(/\/events\/([^?]+)/.exec(url)?.[1] ?? '');
       if (!id && metodo === 'POST') {
         await aoCriar?.();
@@ -452,6 +455,30 @@ suite('CV-04 fatia 3b: apagar no Google os eventos da ficha eliminada (PostgreSQ
       // Foi vista ativa: a prova de outra conferência, começada antes, não a tira da lista.
       await new ExecutorTenant(runtime).executar(a.tenantId, (g) => tirarDestinoGoogle(g, a.tenantId, id, marcaDestinoGoogle(id, compartilhada), antesDeVer));
       expect(await destinosDe(id)).toEqual([marcaDestinoGoogle(id, compartilhada)]);
+    });
+
+    it.each([
+      ['requiredAccessLevel', { bloqueados: 1 }, { estado: 'bloqueada', ultimo_erro: 'conexao_trocada' }],
+      ['rateLimitExceeded', { adiados: 1 }, { estado: 'pendente', ultimo_erro: 'falha_google_calendar' }]
+    ])('a conta é recusada até para dizer qual é a agenda configurada, com %s (R4-798-25)', async (motivo, contagem, esperada) => {
+      const id = await comCopia([pessoal, compartilhada]);
+      calendarios.set('token-sintetico', undefined);
+      motivoDaAgenda = motivo;
+      await expect(processador.processar()).resolves.toMatchObject({ bloqueados: 0, adiados: 0, ...contagem });
+      expect(exclusoes()).toEqual([]);
+      expect(await tarefa(id)).toMatchObject(esperada);
+      expect(await destinosDe(id)).toHaveLength(2);
+    });
+
+    it('apagada a compartilhada, e a pessoal recusada: falta outra conta, e não outra tentativa (R4-798-25)', async () => {
+      const id = await comCopia([pessoal, compartilhada]);
+      compartilhadasComEle.add(compartilhada);
+      calendarios.set('token-sintetico', undefined);
+      motivoDaAgenda = 'forbidden';
+      await expect(processador.processar()).resolves.toMatchObject({ bloqueados: 1, adiados: 0 });
+      expect(exclusoes()).toHaveLength(1);
+      expect(await tarefa(id)).toMatchObject({ estado: 'bloqueada', ultimo_erro: 'conexao_trocada' });
+      expect(await destinosDe(id)).toEqual([marcaDestinoGoogle(id, pessoal)]);
     });
 
     it('as duas recusam: cada uma foi vista ativa, e a prova de outra conferência já em curso não tira nenhuma da lista (R4-798-21)', async () => {

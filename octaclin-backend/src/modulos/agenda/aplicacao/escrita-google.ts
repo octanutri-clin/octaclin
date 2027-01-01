@@ -1,5 +1,6 @@
 import { EntityManager } from 'typeorm';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
+import { marcaDoConteudoGoogle } from './conteudo-evento-google';
 import { travarConsultaComFicha } from './ficha-da-consulta';
 import { MOTIVO_EVENTO_GOOGLE_CANCELADO, type ResultadoGoogleCalendar } from './servico-google-calendar';
 
@@ -35,6 +36,8 @@ export interface EscritaGoogle<P = unknown> {
   vinculoInicial?: VinculoEventoGoogle;
   chave: string;
   projetar: (consulta: AgendaConsultaOrm) => P;
+  /** R4-798-26: marca do conteúdo da consulta no início. Confirmada a escrita, é guardada com o resumo. */
+  conteudo?: string;
   /** R4-779-11: última observação do evento ativo antes desta escrita. */
   vistoAtivo: string;
 }
@@ -141,9 +144,11 @@ export const SQL_GRAVAR_VINCULO_GOOGLE = `UPDATE agenda_consultas
  * lê essa cópia depois que há número; a volta depois de um rollback passa pela reconciliação fora de banda
  * (`scripts/sql/reconciliar-resumo-google-pos-rollback.sql`). R4-709-30: a mesma gravação remove o número que a v5
  * deixava no JSON (`googleCalendarSeq`).
+ * R4-798-26: `conteudo` (a marca do conteúdo confirmado) fica só na coluna, e sai na leitura. Uma versão que não a conhece grava o resumo
+ * inteiro e a remove.
  */
 export const SQL_GRAVAR_RESUMO_GOOGLE = `UPDATE agenda_consultas
-    SET google_resumo = $3::jsonb, google_resumo_seq = $4::bigint,
+    SET google_resumo = $3::jsonb || jsonb_strip_nulls(jsonb_build_object('conteudo', $5::text)), google_resumo_seq = $4::bigint,
       notificacoes = (COALESCE(notificacoes, '{}'::jsonb) - 'googleCalendarSeq') || jsonb_build_object('googleCalendar', $3::jsonb),
       payload = (COALESCE(payload, '{}'::jsonb) - 'googleCalendarSeq') || jsonb_build_object('googleCalendar', $3::jsonb),
       atualizado_em = now()
@@ -203,7 +208,7 @@ export function iniciarEscritaGoogle<P>(
   projetar: (consulta: AgendaConsultaOrm) => P,
   seq: string
 ): EscritaGoogle<P> {
-  return { seq, tipo: 'evento', vinculoInicial: vinculoDaConsulta(consulta), chave: chaveConteudo(consulta, projetar), projetar, vistoAtivo: consulta.googleVistoAtivo ?? '0' };
+  return { seq, tipo: 'evento', vinculoInicial: vinculoDaConsulta(consulta), chave: chaveConteudo(consulta, projetar), projetar, conteudo: marcaDoConteudoGoogle(consulta), vistoAtivo: consulta.googleVistoAtivo ?? '0' };
 }
 
 /** Escrita de cancelamento do evento (DELETE, ou constatação de que não há evento). */
@@ -228,21 +233,39 @@ export async function responderEscritaAbandonada(
     WHERE id = $1 AND tenant_id = $2 AND google_escrita_seq = $3::bigint AND google_resumo_seq < google_escrita_seq`, [consultaId, tenantId, seq]);
 }
 
+/** R4-798-26: a marca do conteúdo que o Google confirmou, gravada com o sucesso que o resumo mostra. */
+const conteudoConfirmado = (consulta: AgendaConsultaOrm) => (consulta.googleResumo as { conteudo?: string } | null | undefined)?.conteudo;
+
 /**
- * R4-798-22: a consulta começou, e o envio pedido antes disso não sai mais. Se nada confirmou o conteúdo depois do pedido, o resumo deixa
- * de dizer "sincronizado" (ou "ausente", ou nada). É a correção do mesmo estado, no número dele: uma escrita em curso ainda a substitui.
- * Vínculo e agendas não mudam, e o cancelamento continua alcançando o evento. `resumoVisto`: o número do resumo na hora do pedido; nulo,
- * nenhum pedido foi feito antes do início.
+ * R4-798-26: o sucesso que o resumo mostra veio de uma versão que não guardava o conteúdo. Ele confirmou o que a consulta tinha antes da
+ * mudança de agora (`conteudo`), e isso fica guardado para saber depois se ela mudou. Quem chama travou a consulta.
  */
-export async function registrarEnvioDispensado(gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, resumoVisto: string | null): Promise<void> {
-  if (resumoVisto === null) return;
+export async function guardarConteudoConfirmado(gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, conteudo: string): Promise<void> {
+  if (!resumoGoogleDaConsulta(consulta)?.sincronizado || conteudoConfirmado(consulta)) return;
+  await gerenciador.query(`UPDATE agenda_consultas SET google_resumo = COALESCE(google_resumo, '{}') || jsonb_build_object('conteudo', $3::text)
+    WHERE id = $1 AND tenant_id = $2 AND (google_resumo ->> 'conteudo') IS NULL`, [consulta.id, tenantId, conteudo]);
+}
+
+/**
+ * R4-798-22: a consulta começou, e o que mudou nela não sai mais para o Google. Se o resumo diz "sincronizado" e o conteúdo de agora não é o
+ * confirmado, ele passa a dizer "desatualizado", mesmo que a mudança tenha sido feita depois do início. Se é o mesmo, foi só um reenvio, e o
+ * sucesso fica (R4-798-26). Sem a marca, quem confirmou foi uma versão anterior, depois do último pedido: todo pedido a preenche.
+ * Se o resumo diz "ausente", ou nada, só faltou alguma coisa se houve um pedido antes do início (`pedidoAntesDoInicio`).
+ * É a correção do mesmo estado, no número dele: uma escrita em curso ainda a substitui. Vínculo e agendas não mudam, e o cancelamento
+ * continua alcançando o evento. R4-798-27: o primeiro resultado de uma escrita em curso também vale mais, então com o resumo em zero a
+ * correção fica em zero, lida pela cópia legada. Um número novo só é alocado se nenhuma escrita existe.
+ */
+export async function registrarEnvioDispensado(
+  gerenciador: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, pedidoAntesDoInicio: boolean
+): Promise<void> {
   const resumo = resumoGoogleDaConsulta(consulta);
-  const seq = seqValida(consulta.googleResumoSeq);
-  const confirmadoDepois = resumo?.sincronizado && seq > BigInt(resumoVisto);
-  const jaMostraFalha = resumo && !resumo.sincronizado && resumo.motivo !== 'evento_google_ausente';
-  if (confirmadoDepois || jaMostraFalha) return;
+  if (resumo?.sincronizado) {
+    const confirmado = conteudoConfirmado(consulta);
+    if (!confirmado || confirmado === marcaDoConteudoGoogle(consulta)) return;
+  } else if (!pedidoAntesDoInicio || (resumo && resumo.motivo !== 'evento_google_ausente')) return;
+  const nenhumaEscrita = seqValida(consulta.googleEscritaSeq) === 0n;
   await gravarResumo(gerenciador, tenantId, consulta, vinculoDaConsulta(consulta) ? FALHA_DESATUALIZADO : FALHA_PENDENTE,
-    seq || BigInt(await alocarSeqEscritaGoogle(gerenciador, tenantId, consulta.id)));
+    nenhumaEscrita ? BigInt(await alocarSeqEscritaGoogle(gerenciador, tenantId, consulta.id)) : seqValida(consulta.googleResumoSeq));
 }
 
 /**
@@ -352,10 +375,11 @@ async function gravarResumo(
   tenantId: string,
   consulta: AgendaConsultaOrm,
   resumo: ResultadoGoogleCalendar,
-  seq: bigint
+  seq: bigint,
+  conteudo?: string
 ): Promise<void> {
   const semMarca = semMetadadosInternos(resumo) as ResultadoGoogleCalendar;
-  await gerenciador.query(SQL_GRAVAR_RESUMO_GOOGLE, [consulta.id, tenantId, JSON.stringify(semMarca), seq.toString()]);
+  await gerenciador.query(SQL_GRAVAR_RESUMO_GOOGLE, [consulta.id, tenantId, JSON.stringify(semMarca), seq.toString(), conteudo ?? null]);
   consulta.googleResumo = semMarca as unknown as Record<string, unknown>;
   consulta.googleResumoSeq = seq.toString();
   // R4-709-19/21/25: cópia sem número, só para o código anterior em rollback; a v6 nunca a lê depois do número.
@@ -604,7 +628,7 @@ async function registrarResultado(
       gravou = true;
     }
     if (seq > seqResumo) {
-      await gravarResumo(gerenciador, tenantId, consulta, google, seq);
+      await gravarResumo(gerenciador, tenantId, consulta, google, seq, google.sincronizado ? escrita.conteudo : undefined);
       gravou = true;
     }
     return gravou;
@@ -656,6 +680,7 @@ function semMetadadosInternos(resumo: unknown): ResultadoGoogleCalendar | undefi
     outraAgenda: _outraAgenda,
     agendaConferida: _agendaConferida,
     agendaResolvida: _agendaResolvida,
+    conteudo: _conteudo,
     ...resto
   } = resumo as Record<string, unknown>;
   return resto as unknown as ResultadoGoogleCalendar;

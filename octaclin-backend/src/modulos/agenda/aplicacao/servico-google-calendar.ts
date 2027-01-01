@@ -219,7 +219,7 @@ export class TokenRevogadoError extends Error {
 /** O Google não achou o evento nesta conta. Não prova exclusão: a conta pode ser outra, ou a agenda estar inacessível. */
 class EventoNaoEncontradoError extends InternalServerErrorException {}
 
-/** R4-798-16: a agenda não existe, ou está fechada, para esta credencial. Uma nova tentativa com a mesma credencial não muda isso. */
+/** R4-798-16: a agenda não existe, ou está escondida, para esta credencial. A do vínculo pode ser de outra conta; a configurada é falha comum. */
 class AgendaInacessivelError extends InternalServerErrorException {}
 
 /** R4-798-21: a agenda existe para esta credencial, que não pode ler ou alterar o evento nela. Só outra conta resolve. */
@@ -543,12 +543,13 @@ export class ServicoGoogleCalendar {
 
   /**
    * R4-798-20: a marca da agenda real, se ela está entre as que faltam. `undefined`: nada a conferir nela. `null`: não há lista com que comparar.
-   * A agenda do vínculo fora do alcance desta credencial não é dúvida: falta saber só da configurada.
+   * A agenda do vínculo fora do alcance desta credencial não é dúvida: falta saber só da configurada. Na configurada, a recusa explícita
+   * segue como recusa, porque repetir com a mesma conta não a muda (R4-798-25).
    */
   private async identificarLocal(busca: BuscaDoEventoGoogle, local: LocalDoEventoGoogle, calendarIdConfigurado: string, accessToken: string): Promise<string | null | undefined> {
     if (!busca.agendas) return null;
     const agenda = await this.lerDestino(busca.consultaId, local.calendarId, accessToken).catch((erro: unknown) => {
-      if (erro instanceof AgendaInacessivelError && local.calendarId !== calendarIdConfigurado) return undefined;
+      if ((erro instanceof AgendaInacessivelError || erro instanceof SemPermissaoError) && local.calendarId !== calendarIdConfigurado) return undefined;
       throw erro;
     });
     return agenda && busca.agendas.includes(agenda) ? agenda : undefined;
@@ -564,7 +565,7 @@ export class ServicoGoogleCalendar {
       try {
         if (await this.identificarLocal(busca, local, configuracao.calendarId, accessToken)) return true;
       } catch (erro) {
-        falha ??= erro;
+        if (!(erro instanceof SemPermissaoError)) falha ??= erro;
       }
     }
     if (falha) throw falha;
@@ -741,7 +742,7 @@ export class ServicoGoogleCalendar {
         // R4-798-16: a agenda do vínculo fora do alcance de uma credencial que usa outra agenda também é de outra conta.
         const deOutra = await this.lerDestino(entrada.consultaId, entrada.calendarId, accessToken).then(
           (agenda) => !entrada.agendas?.includes(agenda),
-          (motivo: unknown) => motivo instanceof AgendaInacessivelError && configuracao.calendarId !== entrada.calendarId
+          (motivo: unknown) => motivo instanceof SemPermissaoError || (motivo instanceof AgendaInacessivelError && configuracao.calendarId !== entrada.calendarId)
         );
         if (deOutra) return { ...falha, erro: ERRO_OUTRA_CONTA_GOOGLE, outraAgenda: true };
       }
@@ -808,8 +809,8 @@ export class ServicoGoogleCalendar {
     const corpo = resposta.ok ? ((await lerJsonSemConteudoRemoto(resposta)) as { id?: unknown } | undefined) : undefined;
     // `primary` de volta seria o apelido, não a agenda: serviria a qualquer conta.
     if (typeof corpo?.id !== 'string' || !corpo.id.trim() || corpo.id === 'primary') {
-      const falha = await falhaDaResposta(resposta, `Falha ao identificar agenda Google Calendar: HTTP ${resposta.status}.`);
-      throw resposta.status === 404 || falha instanceof SemPermissaoError ? new AgendaInacessivelError(falha.message) : falha;
+      const mensagem = `Falha ao identificar agenda Google Calendar: HTTP ${resposta.status}.`;
+      throw resposta.status === 404 ? new AgendaInacessivelError(mensagem) : await falhaDaResposta(resposta, mensagem);
     }
     return corpo.id;
   }

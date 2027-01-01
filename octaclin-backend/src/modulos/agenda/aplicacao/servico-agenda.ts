@@ -73,6 +73,7 @@ import {
 import { exigirPacienteAgendavel } from './exigir-paciente-agendavel';
 import { ServicoConexaoGoogleCalendar } from './servico-conexao-google-calendar';
 import { gravarVinculoGoogle, reconhecerVinculoAdotadoGoogle, resumoGoogleDaConsulta } from './escrita-google';
+import { marcaDoConteudoGoogle } from './conteudo-evento-google';
 import { EnviosGoogle } from './envios-google';
 import { comSituacaoDosAvisos } from './situacao-avisos';
 import { ServicoFollowupsAgenda } from './servico-followups-agenda';
@@ -728,9 +729,10 @@ export class ServicoAgenda {
         escopo: { profissionalId: profissionalIdDoUsuario }
       });
       if (!atual) throw new NotFoundException('Consulta nao encontrada.');
+      const conteudoAntes = marcaDoConteudoGoogle(atual);
       await this.adotarContatoDaFicha(gerenciador, tenantId, atual);
       // CV-04 fatia 4b: "tentar agora". O pedido novo recomeça as tentativas, inclusive o que estava bloqueado.
-      await this.enviosGoogle.pedir(gerenciador, tenantId, atual);
+      await this.enviosGoogle.pedir(gerenciador, tenantId, atual, conteudoAntes);
       return atual;
     });
     await this.enviosGoogle.enviarAgora(tenantId, consulta.id);
@@ -868,6 +870,7 @@ export class ServicoAgenda {
       }
 
       await this.validarConflitoHorario(gerenciador, tenantId, atual.profissionalId, { inicioEm, fimEm }, atual.id);
+      const conteudoAntes = marcaDoConteudoGoogle(atual);
       const inicioAnterior = atual.inicioEm;
       const fimAnterior = atual.fimEm;
       atual.inicioEm = inicioEm;
@@ -889,7 +892,7 @@ export class ServicoAgenda {
       });
       const salva = await this.salvarConsultaProtegidaContraSobreposicao(() => repositorio.save(atual));
       await this.followups.reconciliarConsultaNaTransacao(gerenciador, tenantId, salva);
-      await this.enviosGoogle.pedir(gerenciador, tenantId, salva);
+      await this.enviosGoogle.pedir(gerenciador, tenantId, salva, conteudoAntes);
       return salva;
     });
 

@@ -298,7 +298,8 @@ describe('escrita-google (R4-709 v4)', () => {
       await registrarResultadoGoogle(gerenciador, 'tenant-1', consulta, { ...sucesso(), criadoAgora: true } as ResultadoGoogleCalendar, iniciarEscritaGoogle(consulta, projetar, '1'));
       expect(consulta.googleResumo).toEqual(sucesso());
       const parametros = gerenciador.query.mock.calls.find(([sql]) => sql.includes('SET google_resumo'))![1] as unknown[];
-      expect(parametros).toEqual(['consulta-1', 'tenant-1', JSON.stringify(sucesso()), '1']);
+      // R4-798-26: a marca do conteúdo confirmado vai à parte, só para a coluna.
+      expect(parametros).toEqual(['consulta-1', 'tenant-1', JSON.stringify(sucesso()), '1', expect.stringMatching(/^[0-9a-f]{64}$/)]);
       // A Central lista falhas por `atualizado_em`: as gravações explícitas também o atualizam.
       for (const [sql] of gerenciador.query.mock.calls) expect(sql).toMatch(/atualizado_em = now\(\)/);
     });

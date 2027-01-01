@@ -178,16 +178,25 @@ Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até
 - **Nenhum cancelamento apaga direto pelo vínculo (R4-798-20).** Ele pode dizer só `primary`, que muda com a conta. A agenda real é identificada
   antes; fora da lista das que receberam envio e ainda faltam, nada é lido nem apagado nela. Dentro, o evento é lido, e só sai a versão que tem
   o marcador da consulta. Sem lista completa não há com que comparar: vale o vínculo, com a mesma leitura e o mesmo marcador.
+- **Lista completa sem nada a conferir não é lista desconhecida (R4-798-24).** Quando cada agenda já tem prova, porque saiu da lista (por exemplo
+  na sincronização) ou porque o próprio pedido a conferiu, o cancelamento termina sob as travas, sem chamar o Google e com qualquer conta
+  conectada, ou nenhuma. O pedido que estava bloqueado volta à fila para isso.
 - **Uma credencial, duas agendas possíveis (R4-798-16/21).** O vínculo guarda uma agenda só. No cancelamento, se a do vínculo já está resolvida,
   fora do alcance da credencial ou falha, a tentativa segue para a agenda configurada, pela mesma regra. O evento visto ativo na que falhou é
   registrado antes, e ela continua na lista. Resolvida uma agenda, a repetição procura outra ao alcance da mesma conta, e só depois bloqueia. A
   fila de remoção da ficha eliminada usa a mesma função.
 - **Falta de permissão não é falha passageira (R4-798-21).** Um 403 com motivo `forbidden`, `requiredAccessLevel` ou `forbiddenForNonOrganizer`
   pede outra conta (`conexao_trocada`), também na atualização. Limite de uso, 403 sem motivo legível e o resto continuam sendo repetidos, e
-  valem mais que a falta de permissão quando as duas agendas falham.
-- **O que o Google não confirmou até o início da consulta fica registrado (R4-798-22).** O pedido guarda em `resumo_visto` o número do resultado
-  que a consulta mostrava no último pedido feito antes do início. Se ela começa e nenhum sucesso mais novo existe, o "sincronizado" vira
-  "desatualizado", ou "pendente" se não há evento. Vínculo e agendas não mudam, e nada é enviado depois do início. Uma falha já mostrada fica.
+  valem mais que a falta de permissão quando as duas agendas falham. A mesma regra vale quando a conta é recusada até para dizer qual é a agenda
+  configurada, nas duas filas e na atualização (R4-798-25). Agenda configurada que não existe (404) continua sendo repetida.
+- **O que o Google não confirmou até o início da consulta fica registrado (R4-798-22/26).** O sucesso guarda, em `google_resumo.conteudo`, a marca
+  (sha256 com a consulta) do conteúdo enviado. Depois do início nada é enviado: se o conteúdo de agora é outro, o "sincronizado" vira
+  "desatualizado", também quando a consulta foi remarcada para um horário que já passou. Se é o mesmo, era só um reenvio, e o sucesso fica.
+  Sucesso gravado por uma versão sem a marca: o primeiro pedido guarda a do conteúdo anterior à mudança. Se ela falta na hora de dispensar, quem
+  confirmou foi uma versão anterior, depois do último pedido. Sem evento, a consulta mostra "pendente" só se houve um pedido antes do início
+  (`resumo_visto` preenchido). Vínculo e agendas não mudam, e uma falha já mostrada fica. A marca não sai pela API nem na exportação da ficha.
+- **A dispensa nunca passa na frente de uma escrita em curso (R4-798-27).** O diagnóstico é gravado no número do resumo atual, mesmo que seja zero:
+  a primeira confirmação da Central que chegar depois o substitui. Número novo, só se nenhuma escrita existe.
 - **A dúvida de um envio antigo não cobre um resultado mais novo (R4-798-23).** Ela é gravada no número da própria escrita, e só se o resultado
   mostrado ainda é dela. A agenda antiga continua na lista.
 - **Ordem das travas:** ficha, consulta e pedido, também quando a ficha foi eliminada por uma versão que conserva o pedido (R4-798-15).

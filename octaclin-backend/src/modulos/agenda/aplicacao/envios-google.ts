@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto';
 import { NotFoundException } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
-import { normalizarModalidadeConsulta } from '../dominio/teleconsulta';
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import type { ProfissionalGoogleConexaoOrm } from '../infraestrutura/profissional-google-conexao.orm';
+import { conteudoEventoGoogle, marcaDoConteudoGoogle } from './conteudo-evento-google';
 import {
   alocarSeqEscritaGoogle, conteudoVigente, decidirEscritaGoogle, DESTINO_GOOGLE_DESCONHECIDO, destinosGoogleConhecidos, envioGoogleIncerto,
-  envioIncertoDesdeDaConsulta, eventoGoogleExcluido, iniciarCancelamentoGoogle, iniciarEscritaGoogle, observarEventoDoResultado,
-  observarEventoGoogle, registrarEnvioDispensado, registrarResultadoGoogle, responderEscritaAbandonada, resumoGoogleDaConsulta, SQL_SEM_EVENTO_NO_GOOGLE,
+  envioIncertoDesdeDaConsulta, eventoGoogleExcluido, guardarConteudoConfirmado, iniciarCancelamentoGoogle, iniciarEscritaGoogle, observarEventoDoResultado,
+  observarEventoGoogle, registrarEnvioDispensado, registrarResultadoGoogle, responderEscritaAbandonada, resumoGoogleDaConsulta,
   tirarDestinoGoogle, trocarResumoDaEscrita,
   type DecisaoEscritaGoogle, type EscritaGoogle
 } from './escrita-google';
@@ -32,7 +32,7 @@ const REPETICOES_NA_HORA = 3;
  */
 const RENOVAR = `pedido = e.pedido + 1, resumo_visto = coalesce(excluded.resumo_visto, e.resumo_visto), estado = 'pendente', tentativas = 0, ultimo_erro = null, atualizado_em = clock_timestamp(),
   proxima_tentativa_em = case when e.reserva is not null and e.proxima_tentativa_em > clock_timestamp() then e.proxima_tentativa_em else clock_timestamp() end`;
-/** R4-798-22: depois do início nada mais é enviado, e um pedido novo não muda o que faltava confirmar antes dele. */
+/** R4-798-22: preenchido só por um pedido feito antes do início. Depois dele nada mais é enviado, e um pedido novo não muda isso. */
 const RESUMO_VISTO = `(select c.google_resumo_seq from agenda_consultas c where c.tenant_id = $1 and c.id = $2 and c.inicio_em > clock_timestamp())`;
 const SQL_PEDIR = `insert into agenda_envios_google as e (tenant_id, consulta_id, resumo_visto) values ($1, $2, ${RESUMO_VISTO})
   on conflict (tenant_id, consulta_id) do update set ${RENOVAR}`;
@@ -53,7 +53,8 @@ const SQL_RESERVAR = `update agenda_envios_google set tentativas = tentativas + 
 
 /**
  * Pedido bloqueado que volta à fila, do começo: há uma credencial ativa que não é a que a última tentativa leu, ou não há mais o que
- * enviar (a consulta já começou, ou foi cancelada sem nada no Google) e quem decide sob trava precisa tirá-lo.
+ * enviar e quem decide sob trava precisa tirá-lo: a consulta já começou, ou foi cancelada e cada agenda que podia ter o evento já tem prova
+ * (R4-798-24), porque saiu da lista, por exemplo na sincronização, ou porque o próprio pedido a conferiu.
  * `$2`: versão da agenda compartilhada, usada por quem não tem conexão própria ativa. `$3`: o servidor tem como usar a conexão própria.
  * `skip locked`: reabre vários de uma vez, e a eliminação da ficha também trava vários. Sem esperar, não há impasse; fica para a próxima.
  */
@@ -62,7 +63,8 @@ const SQL_REABRIR = `update agenda_envios_google set estado = 'pendente', tentat
       join agenda_consultas c on c.tenant_id = e.tenant_id and c.id = e.consulta_id
       left join profissionais_google_conexao x on x.tenant_id = c.tenant_id and x.profissional_id = c.profissional_id and x.desconectado_em is null
     where e.tenant_id = $1 and e.estado = 'bloqueado' and (coalesce(case when $3 then sha256(x.refresh_token_criptografado) end, $2::bytea) <> coalesce(e.conexao_vista, '')
-      or (c.status <> 'cancelada' and c.inicio_em <= clock_timestamp()) or (c.status = 'cancelada' and ${SQL_SEM_EVENTO_NO_GOOGLE}))
+      or (c.status <> 'cancelada' and c.inicio_em <= clock_timestamp()) or (c.status = 'cancelada' and c.google_destinos_seq = c.google_escrita_seq and (c.google_event_id is null or c.google_vinculo_registrado)
+        and c.google_destinos <@ case when e.sem_evento_visto = coalesce(c.google_visto_ativo, 0) then e.sem_evento_em else '{}' end))
     for update of e skip locked)`;
 
 /** Apaga os pedidos da ficha eliminada: a fila de remoção assume. Roda na transação da eliminação, com as consultas travadas. */
@@ -84,33 +86,6 @@ export type SituacaoEnvio = 'enviado' | 'dispensado' | 'adiado' | 'bloqueado' | 
 type Bloqueio = 'google_desconectado' | 'google_revogado' | 'falha_google_calendar' | 'conexao_trocada' | 'conta_desconhecida';
 
 const vinculada = (consulta: AgendaConsultaOrm) => Boolean(consulta.googleCalendarId && consulta.googleEventId);
-/** Consulta cancelada que nunca teve envio não chama o Google: quem diz é a lista de agendas, gravada antes de cada criação. */
-const podeTerEvento = (consulta: AgendaConsultaOrm) =>
-  vinculada(consulta) || envioGoogleIncerto(consulta) || destinosGoogleConhecidos(consulta)?.length !== 0;
-
-/** R4-691-43: campos do evento do Google derivados da consulta (o mesmo conteúdo no envio e na vigência). */
-export function conteudoEventoGoogle(consulta: AgendaConsultaOrm) {
-  const { pacienteNome, profissionalNome, emailContatoConfirmado, emailContato } = (consulta.payload ?? {}) as Record<string, unknown>;
-  const texto = (valor: unknown) => (typeof valor === 'string' ? valor : undefined);
-  return {
-    resumo: consulta.titulo,
-    descricao: [
-      `Paciente: ${texto(pacienteNome) ?? consulta.titulo}`,
-      texto(profissionalNome) ? `Profissional: ${profissionalNome}` : undefined,
-      consulta.local ? `Local: ${consulta.local}` : undefined,
-      normalizarModalidadeConsulta(consulta.modalidade) === 'online' && consulta.linkTeleconsulta ? `Sala online: ${consulta.linkTeleconsulta}` : undefined,
-      consulta.observacoes ? `Observacoes: ${consulta.observacoes}` : undefined,
-      '',
-      'Evento criado automaticamente pelo OctaClin.'
-    ].filter((parte) => parte !== undefined).join('\n'),
-    inicioEm: consulta.inicioEm,
-    fimEm: consulta.fimEm,
-    timezone: consulta.timezone,
-    local: consulta.local,
-    emailConvidado: texto(emailContatoConfirmado ?? emailContato)
-  };
-}
-
 /**
  * CV-04 fatia 4b: dono único da criação, atualização e exclusão do evento de uma consulta de ficha que não foi eliminada.
  * O pedido é gravado na transação da consulta. O envio reserva o pedido, decide pelo estado atual sob as travas ficha → consulta →
@@ -126,9 +101,10 @@ export class EnviosGoogle {
 
   /**
    * Grava o pedido na transação de quem mudou a consulta, que já a travou. Sem conexão com o Google não há pedido: fica o resumo de
-   * sempre, com um número alocado e respondido aqui mesmo.
+   * sempre, com um número alocado e respondido aqui mesmo. `conteudoAntes`: a marca do conteúdo antes desta mudança (ausente: nada mudou).
    */
-  async pedir(g: EntityManager, tenantId: string, consulta: AgendaConsultaOrm): Promise<void> {
+  async pedir(g: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, conteudoAntes = marcaDoConteudoGoogle(consulta)): Promise<void> {
+    await guardarConteudoConfirmado(g, tenantId, consulta, conteudoAntes);
     if (await this.conexaoEmUso(g, tenantId, consulta.profissionalId)) {
       await g.query(SQL_PEDIR, [tenantId, consulta.id]);
       return;
@@ -174,21 +150,22 @@ export class EnviosGoogle {
     if (!linha) return 'sem_reserva';
     if (!consulta) return this.retirar(g, tenantId, reserva, 'dispensado');
     const cancelada = consulta.status === 'cancelada';
+    const conhecidas = destinosGoogleConhecidos(consulta);
+    const ausentes = ausenciasValidas(linha, consulta);
+    const faltam = cancelada ? conhecidas?.filter((agenda) => !ausentes.includes(agenda)) : conhecidas;
     if (!cancelada) {
       // Decisão 2: depois do início, nem criação nem atualização. R4-709-33: o evento excluído no Google não é recriado.
       const comecou = consulta.inicioEm <= new Date();
       if (comecou || eventoGoogleExcluido(consulta)) {
-        if (comecou) await registrarEnvioDispensado(g, tenantId, consulta, linha.resumoVisto);
+        if (comecou) await registrarEnvioDispensado(g, tenantId, consulta, linha.resumoVisto !== null);
         return this.retirar(g, tenantId, reserva, 'dispensado');
       }
       if ((await lerEstadoFichaParaEfeitos(g, tenantId, consulta.pacienteId)) !== 'aceita') return this.esperarFicha(g, tenantId, reserva);
-    } else if (!podeTerEvento(consulta)) {
-      await this.responderSemEnviar(g, tenantId, consulta, 'evento_google_ausente');
-      return this.retirar(g, tenantId, reserva, 'dispensado');
-    }
-    // R4-798-07: só dispensa a chamada com prova da ação de agora: cancelada, e nenhuma agenda ainda pode ter o evento. Criação e
-    // atualização leem o evento, e `atualizarEvento` não escreve, nem avisa de novo, o que já está igual.
-    if (cancelada && resumoGoogleDaConsulta(consulta)?.sincronizado && destinosGoogleConhecidos(consulta)?.length === 0) {
+    } else if (faltam?.length === 0) {
+      // R4-798-07/24: só dispensa a chamada com prova da ação de agora: cancelada, e nenhuma agenda ainda pode ter o evento. Sem nada a conferir,
+      // a conta conectada não importa, e perguntar a ela seria olhar uma agenda fora da lista. Lista desconhecida (`undefined`) não é vazia.
+      // Criação e atualização leem o evento, e `atualizarEvento` não escreve, nem avisa de novo, o que já está igual.
+      await this.concluirSemConferir(g, tenantId, consulta, !conhecidas?.length);
       return this.retirar(g, tenantId, reserva, 'dispensado');
     }
 
@@ -197,10 +174,8 @@ export class EnviosGoogle {
       await this.responderSemEnviar(g, tenantId, consulta, 'configuracao_ausente');
       return this.bloquear(g, tenantId, reserva, 'google_desconectado', null);
     }
-    const conhecidas = destinosGoogleConhecidos(consulta);
-    const ausentes = ausenciasValidas(linha, consulta);
     return {
-      consulta, agendas: cancelada ? conhecidas?.filter((agenda) => !ausentes.includes(agenda)) : conhecidas, escrita: iniciarEscrita(consulta, ''), pedido: linha.pedido,
+      consulta, agendas: faltam, escrita: iniciarEscrita(consulta, ''), pedido: linha.pedido,
       conexao: conexao.propria, conexaoVista: conexao.versao
     };
   }
@@ -255,7 +230,7 @@ export class EnviosGoogle {
         // evento é lido antes, e sai só a versão que tem o marcador da consulta.
         // R4-709-49: a criação pode ter chegado ao Google. Sem o início do envio, a conferência cobre desde a criação da consulta.
         return await this.google.cancelarEventoDaConsultaSemVinculo({
-          consultaId: consulta.id, vinculo: evento, agendas: agendas?.length ? agendas : undefined,
+          consultaId: consulta.id, vinculo: evento, agendas,
           envioIncertoDesde: envioIncertoDesdeDaConsulta(consulta) ?? consulta.criadoEm.toISOString(), credenciais, decidirAvisoNoEnvio,
           // A agenda seguinte é conferida depois disto: a prova dela é mais nova que esta observação.
           aoVerAtivo: async (destino) => {
@@ -389,7 +364,24 @@ export class EnviosGoogle {
 
   /** Nada sai para o Google: o número é alocado e respondido na mesma transação, então não fica envio sem resposta. */
   private async responderSemEnviar(g: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, motivo: string): Promise<void> {
-    await registrarResultadoGoogle(g, tenantId, consulta, { sincronizado: false, motivo }, iniciarEscrita(consulta, await alocarSeqEscritaGoogle(g, tenantId, consulta.id)));
+    await this.registrarSemEnviar(g, tenantId, consulta, { sincronizado: false, motivo });
+  }
+
+  private async registrarSemEnviar(g: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, resultado: ResultadoGoogleCalendar): Promise<void> {
+    await registrarResultadoGoogle(g, tenantId, consulta, resultado, iniciarEscrita(consulta, await alocarSeqEscritaGoogle(g, tenantId, consulta.id)));
+  }
+
+  /**
+   * R4-798-24: o cancelamento já está cumprido. Com o evento vinculado e excluído de todas as agendas, a consulta mostra sincronizada, como
+   * depois do DELETE. Sem vínculo, ou se em alguma só se provou que ele não estava, mostra que não há evento. A prova vale como a de uma
+   * conferência: encerra também a dúvida de um envio sem resposta.
+   */
+  private async concluirSemConferir(g: EntityManager, tenantId: string, consulta: AgendaConsultaOrm, excluido: boolean): Promise<void> {
+    const { googleCalendarId: calendarId, googleEventId: eventId } = consulta;
+    if (!excluido || !calendarId || !eventId) {
+      return this.registrarSemEnviar(g, tenantId, consulta, { sincronizado: false, motivo: 'evento_google_ausente', conferidoNoGoogle: true });
+    }
+    if (!resumoGoogleDaConsulta(consulta)?.sincronizado) await this.registrarSemEnviar(g, tenantId, consulta, { sincronizado: true, calendarId, eventId });
   }
 
   private async retirar(g: EntityManager, tenantId: string, { id }: Reserva, situacao: SituacaoEnvio): Promise<SituacaoEnvio> {

@@ -1798,6 +1798,32 @@ describe('ServicoGoogleCalendar', () => {
         await expect(identificar([403])).rejects.toThrow('HTTP 403');
       });
 
+      it('a agenda configurada recusa dizer qual é: também é falta de alcance, menos no limite de uso e sem motivo (R4-798-25)', async () => {
+        const identificar = (recusa: Passo) => {
+          global.fetch = jest.fn(async (url: string) => {
+            const [status, corpo]: Passo = String(url).includes('/token') ? [200, { access_token: 't' }] : recusa;
+            return new Response(JSON.stringify(corpo ?? {}), { status });
+          }) as unknown as typeof fetch;
+          return new ServicoGoogleCalendar().alcancaAlgumaAgenda({ consultaId: 'consulta-1', credenciais: entrada.credenciais, agendas: [marca('primary@exemplo.test')] });
+        };
+        await expect(identificar([403, RECUSA])).resolves.toBe(false);
+        await expect(identificar([403, { error: { errors: [{ reason: 'rateLimitExceeded' }] } }])).rejects.toThrow('HTTP 403');
+        await expect(identificar([404])).rejects.toThrow('HTTP 404');
+      });
+
+      it('atualizar: o evento não aparece, e a conta é recusada ao dizer qual é a agenda: pede a outra conta (R4-798-25)', async () => {
+        const atualizar = (recusa: Passo) => {
+          global.fetch = jest.fn(async (url: string) => {
+            const [status, corpo]: Passo = String(url).includes('/token') ? [200, { access_token: 't' }] : String(url).includes('/events/') ? [404] : recusa;
+            return new Response(JSON.stringify(corpo ?? {}), { status });
+          }) as unknown as typeof fetch;
+          return new ServicoGoogleCalendar().atualizarEvento({ ...entrada, calendarId: 'primary', agendas: [marca('primary@exemplo.test')], confirmarVigencia: async () => 'vigente' });
+        };
+        await expect(atualizar([403, RECUSA])).resolves.toMatchObject({ sincronizado: false, outraAgenda: true });
+        await expect(atualizar([403])).resolves.not.toHaveProperty('outraAgenda');
+        await expect(atualizar([404])).resolves.not.toHaveProperty('outraAgenda');
+      });
+
       it.each<[string, Passo]>([['410', [410]], ['evento já cancelado', [200, { ...ativo('event-1'), status: 'cancelled' }]]])(
         '%s: com vínculo, o cancelamento está cumprido; sem vínculo, nada havia a apagar', async (_nome, evento) => {
           const comVinculo = await conferir({ vinculada: { evento }, primary: { evento: [503] } });
