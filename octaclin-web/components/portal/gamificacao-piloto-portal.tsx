@@ -6,6 +6,7 @@ import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { Campo, Rotulo } from '@/components/ui/campo';
 import { Aviso, EstadoVazio } from '@/components/ui/feedback';
+import { ehSessaoEncerrada, EntrarNovamente, SESSAO_ENCERRADA } from '@/components/portal/entrar-novamente';
 
 type Comentario = PublicacaoPilotoApi;
 interface Privacidade { id: string; geracao: number; versao?: number; consentimentoVersao?: number; termoVersao?: string; aceito?: boolean; estado?: string }
@@ -23,14 +24,21 @@ export function GamificacaoPilotoPortal() {
   const [textos,setTextos]=useState<Record<string,string>>({});
   const [consentimentos,setConsentimentos]=useState<Record<string,boolean>>({});
   const [erro,setErro]=useState<string|null>(null);
+  const [sessaoEncerrada,setSessaoEncerrada]=useState(false);
   const [aviso,setAviso]=useState<string|null>(null);
   const [indisponivel,setIndisponivel]=useState(false);
   const [busy,setBusy]=useState(false);
   const [paginacao,setPaginacao]=useState<Record<string,{cursor?:string;temMais:boolean}>>({});
   const pendingKeys=useRef(new Map<string,string>());
   const leituraAtual=useRef(0);
+  const avisoRef=useRef<HTMLDivElement>(null);
+  const focarAviso=useRef(false);
+  // O aviso fica no topo: numa ação da pessoa, o foco vai até ele para o botão "Entrar" não passar despercebido.
+  useEffect(()=>{if(sessaoEncerrada&&focarAviso.current)avisoRef.current?.focus();focarAviso.current=false;},[sessaoEncerrada]);
 
-  const carregarFeed = useCallback(async (circleId:string,cursor?:string,acrescentar=false) => { const leitura=leituraAtual.current; try { const page=await consultarPortal<PaginaPiloto<PublicacaoPilotoApi>>('portal-feed',{circuloId:circleId,...(cursor?{cursor}:{})}); if(leitura!==leituraAtual.current)return; setFeeds(v=>({...v,[circleId]:acrescentar?[...(v[circleId]??[]),...page.itens]:page.itens})); setPaginacao(v=>({...v,[`feed:${circleId}`]:{cursor:page.proximoCursor,temMais:page.temMais}})); } catch { if(leitura===leituraAtual.current){setFeeds(v=>({...v,[circleId]:[]}));setErro('Não foi possível carregar o conteúdo deste círculo agora.');} } }, []);
+  const falhar = useCallback((falha:unknown,padrao:string,mostrarServico=false)=>{const encerrada=ehSessaoEncerrada(falha);setSessaoEncerrada(encerrada);setErro(encerrada?SESSAO_ENCERRADA:mostrarServico&&falha instanceof Error?falha.message:padrao);},[]);
+
+  const carregarFeed = useCallback(async (circleId:string,cursor?:string,acrescentar=false) => { const leitura=leituraAtual.current; try { const page=await consultarPortal<PaginaPiloto<PublicacaoPilotoApi>>('portal-feed',{circuloId:circleId,...(cursor?{cursor}:{})}); if(leitura!==leituraAtual.current)return; setFeeds(v=>({...v,[circleId]:acrescentar?[...(v[circleId]??[]),...page.itens]:page.itens})); setPaginacao(v=>({...v,[`feed:${circleId}`]:{cursor:page.proximoCursor,temMais:page.temMais}})); } catch(falha) { if(leitura===leituraAtual.current){setFeeds(v=>({...v,[circleId]:[]}));falhar(falha,'Não foi possível carregar o conteúdo deste círculo agora.');} } }, [falhar]);
 
   const carregar = useCallback(async () => {
     const leitura=++leituraAtual.current;
@@ -43,16 +51,18 @@ export function GamificacaoPilotoPortal() {
       consultarPortal<PaginaPiloto<Privacidade>>('portal-privacidade-circulos')
     ]);
     if(leitura!==leituraAtual.current)return;
-    setErro(null);
+    setErro(null);setSessaoEncerrada(false);
     setData({conquistas:result[0].status==='fulfilled'?result[0].value.itens:[],circulos:result[1].status==='fulfilled'?result[1].value.itens:[],privacyAwards:result[2].status==='fulfilled'?result[2].value.itens:[],privacyCircles:result[3].status==='fulfilled'?result[3].value.itens:[]});
     const pageState:Record<string,{cursor?:string;temMais:boolean}>={};
     (['conquistas','circulos','privacyAwards','privacyCircles'] as const).forEach((key,index)=>{const resultPage=result[index];if(resultPage.status==='fulfilled')pageState[key]={cursor:resultPage.value.proximoCursor,temMais:resultPage.value.temMais};});
     setPaginacao(pageState);
-    const failed=result.slice(0,2).some(r=>r.status==='rejected');setIndisponivel(failed);
+    const encerrada=result.find(r=>r.status==='rejected'&&ehSessaoEncerrada(r.reason));
+    setIndisponivel(!encerrada&&result.slice(0,2).some(r=>r.status==='rejected'));
+    if(encerrada?.status==='rejected'){falhar(encerrada.reason,SESSAO_ENCERRADA);return;}
     const privacyFailed=result.slice(2).some(r=>r.status==='rejected');if(privacyFailed)setErro('Não foi possível carregar suas opções de privacidade.');
     const circles=result[1].status==='fulfilled'?result[1].value.itens:[];
     for(const circle of circles){if(circle.participacao==='ativo')void carregarFeed(circle.id);}
-  }, [carregarFeed]);
+  }, [carregarFeed,falhar]);
   useEffect(()=>{const controleLeitura=leituraAtual;const timer=window.setTimeout(()=>void carregar(),0);return()=>{window.clearTimeout(timer);controleLeitura.current++;};},[carregar]);
   async function carregarMaisLista(tipo:'conquistas'|'circulos'|'privacyAwards'|'privacyCircles'){
     const cursor=paginacao[tipo]?.cursor;if(!cursor)return;const leitura=leituraAtual.current;setBusy(true);
@@ -61,19 +71,24 @@ export function GamificacaoPilotoPortal() {
       if(tipo==='circulos'){const page=await consultarPortal<PaginaPiloto<CirculoPilotoApi>>('portal-circulos',{cursor});if(leitura!==leituraAtual.current)return;setData(v=>({...v,circulos:[...v.circulos,...page.itens]}));setPaginacao(v=>({...v,[tipo]:{cursor:page.proximoCursor,temMais:page.temMais}}));for(const circle of page.itens)if(circle.participacao==='ativo')void carregarFeed(circle.id);}
       if(tipo==='privacyAwards'){const page=await consultarPortal<PaginaPiloto<Privacidade>>('portal-privacidade-conquistas',{cursor});if(leitura!==leituraAtual.current)return;setData(v=>({...v,privacyAwards:[...v.privacyAwards,...page.itens]}));setPaginacao(v=>({...v,[tipo]:{cursor:page.proximoCursor,temMais:page.temMais}}));}
       if(tipo==='privacyCircles'){const page=await consultarPortal<PaginaPiloto<Privacidade>>('portal-privacidade-circulos',{cursor});if(leitura!==leituraAtual.current)return;setData(v=>({...v,privacyCircles:[...v.privacyCircles,...page.itens]}));setPaginacao(v=>({...v,[tipo]:{cursor:page.proximoCursor,temMais:page.temMais}}));}
-    }catch(e){if(leitura===leituraAtual.current)setErro(e instanceof Error?e.message:'Não foi possível carregar mais itens.');}finally{setBusy(false);}
+    }catch(e){if(leitura===leituraAtual.current)falhar(e,'Não foi possível carregar mais itens.',true);}finally{setBusy(false);}
   }
-  async function carregarComentarios(circleId:string,postId:string,cursor?:string,acrescentar=false){const leitura=leituraAtual.current;try{const page=await consultarPortal<PaginaPiloto<Comentario>>('portal-comentarios',{circuloId:circleId,postId,...(cursor?{cursor}:{})});if(leitura!==leituraAtual.current)return;setComments(v=>({...v,[postId]:acrescentar?[...(v[postId]??[]),...page.itens]:page.itens}));setPaginacao(v=>({...v,[`comments:${postId}`]:{cursor:page.proximoCursor,temMais:page.temMais}}));}catch(e){if(leitura===leituraAtual.current){setComments(v=>({...v,[postId]:[]}));setErro(e instanceof Error?e.message:'Não foi possível abrir os comentários.');}}}
+  async function carregarComentarios(circleId:string,postId:string,cursor?:string,acrescentar=false){const leitura=leituraAtual.current;try{const page=await consultarPortal<PaginaPiloto<Comentario>>('portal-comentarios',{circuloId:circleId,postId,...(cursor?{cursor}:{})});if(leitura!==leituraAtual.current)return;setComments(v=>({...v,[postId]:acrescentar?[...(v[postId]??[]),...page.itens]:page.itens}));setPaginacao(v=>({...v,[`comments:${postId}`]:{cursor:page.proximoCursor,temMais:page.temMais}}));}catch(e){if(leitura===leituraAtual.current){setComments(v=>({...v,[postId]:[]}));falhar(e,'Não foi possível abrir os comentários.',true);}}}
   async function carregarMaisFeed(circleId:string){const page=paginacao[`feed:${circleId}`];if(!page?.cursor)return;setBusy(true);try{await carregarFeed(circleId,page.cursor,true);}finally{setBusy(false);}}
   async function carregarMaisComentarios(circleId:string,postId:string){const page=paginacao[`comments:${postId}`];if(!page?.cursor)return;setBusy(true);try{await carregarComentarios(circleId,postId,page.cursor,true);}finally{setBusy(false);}}
-  async function executar(acao:string,dados:Record<string,unknown>):Promise<boolean>{setBusy(true);setErro(null);setAviso(null);const fingerprint=JSON.stringify([acao,dados]);const chave=pendingKeys.current.get(fingerprint)??chavePiloto();pendingKeys.current.set(fingerprint,chave);try{await consultarPortal(acao,{...dados,chave});pendingKeys.current.delete(fingerprint);setAviso('Solicitação registrada. Atualize a tela para conferir o estado.');await carregar();return true;}catch(e){setErro(e instanceof Error?e.message:'A solicitação não foi confirmada. Atualize e confira o estado.');return false;}finally{setBusy(false);}}
+  async function executar(acao:string,dados:Record<string,unknown>):Promise<boolean>{setBusy(true);setErro(null);setSessaoEncerrada(false);setAviso(null);const fingerprint=JSON.stringify([acao,dados]);const chave=pendingKeys.current.get(fingerprint)??chavePiloto();pendingKeys.current.set(fingerprint,chave);try{await consultarPortal(acao,{...dados,chave});pendingKeys.current.delete(fingerprint);setAviso('Solicitação registrada. Atualize a tela para conferir o estado.');await carregar();return true;}catch(e){focarAviso.current=true;falhar(e,'A solicitação não foi confirmada. Atualize e confira o estado.',true);return false;}finally{setBusy(false);}}
   async function reagir(circleId:string,post:PublicacaoPilotoApi,comment?:Comentario){await executar('curtir',{circuloId:circleId,postId:post.id,...(comment?{comentarioId:comment.id}:{}),curti:!(comment?.reacoes.curti??post.reacoes.curti),versaoEsperada:comment?.versao??post.versao});}
   async function denunciar(circleId:string,post:PublicacaoPilotoApi,comment?:Comentario){const alvo=comment??post;if(!window.confirm('Enviar uma denúncia privada ao profissional responsável? A denúncia não remove o conteúdo automaticamente.'))return;const motivo=window.prompt('Explique por que este conteúdo precisa de revisão (até 1.000 caracteres).');if(!motivo?.trim()||motivo.length>1000)return;await executar('denunciar',{circuloId:circleId,postId:post.id,...(comment?{comentarioId:comment.id}:{}),motivo:motivo.trim(),versaoEsperada:alvo.versao});}
-  async function mostrarCurtidas(circleId:string,postId:string,commentId?:string,cursor?:string,acrescentar=false){const leitura=leituraAtual.current;const key=commentId??postId;try{const page=await consultarPortal<PaginaPiloto<{nome:string}>>('portal-curtidas',{circuloId:circleId,postId,...(commentId?{comentarioId:commentId}:{}),...(cursor?{cursor}:{})});if(leitura!==leituraAtual.current)return;setLikeNames(v=>({...v,[key]:acrescentar?[...(v[key]??[]),...page.itens.map(x=>x.nome)]:page.itens.map(x=>x.nome)}));setPaginacao(v=>({...v,[`likes:${key}`]:{cursor:page.proximoCursor,temMais:page.temMais}}));}catch(e){if(leitura===leituraAtual.current){setLikeNames(v=>({...v,[key]:[]}));setErro(e instanceof Error?e.message:'Não foi possível ver as curtidas.');}}}
+  async function mostrarCurtidas(circleId:string,postId:string,commentId?:string,cursor?:string,acrescentar=false){const leitura=leituraAtual.current;const key=commentId??postId;try{const page=await consultarPortal<PaginaPiloto<{nome:string}>>('portal-curtidas',{circuloId:circleId,postId,...(commentId?{comentarioId:commentId}:{}),...(cursor?{cursor}:{})});if(leitura!==leituraAtual.current)return;setLikeNames(v=>({...v,[key]:acrescentar?[...(v[key]??[]),...page.itens.map(x=>x.nome)]:page.itens.map(x=>x.nome)}));setPaginacao(v=>({...v,[`likes:${key}`]:{cursor:page.proximoCursor,temMais:page.temMais}}));}catch(e){if(leitura===leituraAtual.current){setLikeNames(v=>({...v,[key]:[]}));falhar(e,'Não foi possível ver as curtidas.',true);}}}
   async function carregarMaisCurtidas(circleId:string,postId:string,commentId?:string){const key=commentId??postId;const page=paginacao[`likes:${key}`];if(!page?.cursor)return;setBusy(true);try{await mostrarCurtidas(circleId,postId,commentId,page.cursor,true);}finally{setBusy(false);}}
 
+  const vazio=!data.conquistas.length&&!data.circulos.length&&!data.privacyAwards.length&&!data.privacyCircles.length;
+  const avisoErro=erro?<div ref={avisoRef} tabIndex={-1} className="grid gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primaria"><Aviso variante="alerta" mensagem={erro}/>{sessaoEncerrada?<EntrarNovamente avisarTexto={!vazio}/>:null}</div>:null;
+  // Sem sessão nada foi lido: "Nenhuma conquista" seria falso.
+  if(sessaoEncerrada&&vazio)return avisoErro;
+
   return <div className="grid gap-6">
-    {erro?<Aviso variante="alerta" mensagem={erro}/>:null}{aviso?<Aviso variante="sucesso" mensagem={aviso}/>:null}
+    {avisoErro}{aviso?<Aviso variante="sucesso" mensagem={aviso}/>:null}
     {indisponivel?<Aviso variante="alerta" mensagem="Conquistas e círculos não estão disponíveis agora. As opções pessoais de privacidade abaixo continuam disponíveis para revisar ou retirar aceites anteriores."/>:null}
     <Cartao><CartaoCabecalho><CartaoTitulo>Conquistas compartilhadas</CartaoTitulo></CartaoCabecalho><CartaoConteudo className="grid gap-3">
       {data.conquistas.map(item=><article key={item.id} className="rounded-md border border-linha p-3">{item.aceito?<><h3 className="font-semibold">{item.titulo}</h3><p className="mt-1 text-sm text-texto-suave">{item.descricao||'Marco registrado pelo profissional'} · {item.origem}</p><Botao className="mt-3" type="button" disabled={busy} onClick={()=>void executar('consentir-conquista',{conquistaId:item.id,aceitar:false,geracao:item.geracao,termoVersao:item.termoVersao,versaoEsperada:item.consentimentoVersao??0})}>Revogar exibição</Botao></>:<><h3 className="font-semibold">Uma conquista foi compartilhada</h3><p className="mt-2 text-sm">{termosConquistas}</p><label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={!!consentimentos[item.id]} onChange={e=>setConsentimentos(v=>({...v,[item.id]:e.target.checked}))}/><span>Li e aceito a exibição desta conquista no meu portal.</span></label><Botao className="mt-3" type="button" disabled={busy||!consentimentos[item.id]} onClick={()=>void executar('consentir-conquista',{conquistaId:item.id,aceitar:true,geracao:item.geracao,termoVersao:item.termoVersao,versaoEsperada:item.consentimentoVersao??0})}>Aceitar e visualizar</Botao></>}</article>)}
