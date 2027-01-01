@@ -1,11 +1,11 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Package, RefreshCcw } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
-import { BarraCarregamento } from '@/components/ui/feedback';
+import { AlertaOperacional, BarraCarregamento } from '@/components/ui/feedback';
 import {
   FormaPagamentoConsulta,
   PacoteSessaoApi,
@@ -43,24 +43,37 @@ export function PacotesSessao({ pacientes, pacienteIdSugerido, aoMudar }: Pacote
   const [carregando, setCarregando] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
 
+  const pacienteAtual = useRef(pacienteId);
+  const sequencia = useRef(0);
+
   const carregar = useCallback(async (paciente: string) => {
+    // Criar ou cancelar pode terminar depois da troca: a lista é sempre a do paciente escolhido.
+    if (paciente !== pacienteAtual.current) return;
+    const atual = ++sequencia.current;
+    setFalhaCarga(null);
     if (!paciente) {
-      setPacotes([]);
+      setCarregando(false);
       return;
     }
     setCarregando(true);
     try {
-      setPacotes(await listarPacotesSessao(paciente));
+      const dados = await listarPacotesSessao(paciente);
+      if (atual === sequencia.current) setPacotes(dados);
     } catch (erroAtual) {
-      setErro(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar os pacotes.'));
+      if (atual === sequencia.current) setFalhaCarga(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar os pacotes.'));
     } finally {
-      setCarregando(false);
+      if (atual === sequencia.current) setCarregando(false);
     }
   }, []);
 
   useEffect(() => {
+    pacienteAtual.current = pacienteId;
+    setPacotes([]);
+    setErro(null);
+    setSucesso(null);
     void carregar(pacienteId);
   }, [carregar, pacienteId]);
 
@@ -138,7 +151,8 @@ export function PacotesSessao({ pacientes, pacienteIdSugerido, aoMudar }: Pacote
 
         {pacienteId ? (
           <>
-            {pacotes.length === 0 && !carregando ? (
+            {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar(pacienteId)} /> : null}
+            {pacotes.length === 0 && !carregando ? falhaCarga ? null : (
               <p className="text-sm text-texto-suave">Nenhum pacote para este paciente.</p>
             ) : (
               <ul className="grid gap-2">

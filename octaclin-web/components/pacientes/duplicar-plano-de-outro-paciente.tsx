@@ -48,6 +48,7 @@ export function DuplicarPlanoDeOutroPaciente({
   const [planoId, setPlanoId] = useState('');
   const [ocupado, setOcupado] = useState<'buscando' | 'carregando-planos' | 'duplicando' | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaPlanos, setFalhaPlanos] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
 
   async function buscar() {
@@ -58,6 +59,7 @@ export function DuplicarPlanoDeOutroPaciente({
     setPacienteOrigemId('');
     setPlanos([]);
     setPlanoId('');
+    setFalhaPlanos(null);
     try {
       const pagina = await listarPacientes({ busca: termo.trim(), limite: 10 });
       // O backend ja limita a busca ao escopo do profissional; aqui so tiramos
@@ -76,6 +78,7 @@ export function DuplicarPlanoDeOutroPaciente({
     setPlanos([]);
     setPlanoId('');
     setAviso(null);
+    setFalhaPlanos(null);
     if (!novoPacienteId) return;
     setOcupado('carregando-planos');
     setErro(null);
@@ -84,7 +87,7 @@ export function DuplicarPlanoDeOutroPaciente({
       setPlanos(pagina.itens);
       if (!pagina.itens.length) setAviso('Esse paciente ainda não tem plano alimentar para duplicar.');
     } catch (falha) {
-      setErro(mensagemFalhaInterface(falha, 'Não foi possível carregar os planos desse paciente.'));
+      setFalhaPlanos(mensagemFalhaInterface(falha, 'Não foi possível carregar os planos desse paciente.'));
     } finally {
       setOcupado(null);
     }
@@ -135,6 +138,7 @@ export function DuplicarPlanoDeOutroPaciente({
       </p>
 
       {erro ? <AlertaOperacional mensagem={erro} /> : null}
+      {falhaPlanos ? <AlertaOperacional mensagem={falhaPlanos} aoTentarNovamente={() => void selecionarPaciente(pacienteOrigemId)} /> : null}
       {aviso ? (
         <p role="status" className="rounded-md bg-superficie px-3 py-2 text-sm text-tinta">
           {aviso}
@@ -204,7 +208,7 @@ export function DuplicarPlanoDeOutroPaciente({
               onChange={(evento) => setPlanoId(evento.target.value)}
               disabled={desabilitado || !planos.length || Boolean(ocupado)}
             >
-              <option value="">{planos.length ? 'Escolha um plano' : 'Nenhum plano disponível'}</option>
+              <option value="">{planos.length ? 'Escolha um plano' : falhaPlanos ? 'Lista não carregada' : 'Nenhum plano disponível'}</option>
               {planos.map((plano) => (
                 <option key={plano.id} value={plano.id}>
                   {descreverPlano(plano)}

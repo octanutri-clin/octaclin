@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Botao } from '@/components/ui/botao';
 import { Selecao } from '@/components/ui/campo';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
+import { AlertaOperacional } from '@/components/ui/feedback';
 import { useDialogos } from '@/components/ui/dialogos';
 import { solicitarGestacao, urlGestacoes, type DetalheGestacaoApi, type GestacaoApi, type PaginaGestacoesApi, type ReferenciaGestacaoApi } from '@/lib/gestacoes-paciente-api';
 import { FormularioReferenciaGestacao } from './formulario-gestacao';
@@ -10,16 +11,16 @@ import { GraficoGestacional } from './grafico-gestacional';
 export function GestacoesPaciente({ pacienteId,podeGerenciar }: { pacienteId: string; podeGerenciar: boolean }) {
   const [itens,setItens] = useState<GestacaoApi[]>([]),[cursor,setCursor] = useState<string|null>(null);
   const [id,setId] = useState(''),[detalhe,setDetalhe] = useState<DetalheGestacaoApi|null>(null);
-  const [nova,setNova] = useState(false),[erro,setErro] = useState(''),[ocupado,setOcupado] = useState(false);
+  const [nova,setNova] = useState(false),[erro,setErro] = useState(''),[falhaCarga,setFalhaCarga] = useState(false),[ocupado,setOcupado] = useState(false);
   const { confirmar, dialogos } = useDialogos();
   const montado = useRef(false),selecao = useRef(0),chave = useRef<{ body: string; id: string }|null>(null);
   const base = urlGestacoes(pacienteId);
   const carregar = useCallback(async (mais?: string) => {
     const r = await solicitarGestacao<PaginaGestacoesApi<GestacaoApi>>(`${base}${mais ? '?cursor='+encodeURIComponent(mais) : ''}`);
     if (!montado.current) return;
-    setItens(anterior => mais ? [...anterior,...r.itens] : r.itens);setCursor(r.proximoCursor);
+    setFalhaCarga(false);setItens(anterior => mais ? [...anterior,...r.itens] : r.itens);setCursor(r.proximoCursor);
   },[base]);
-  useEffect(() => { montado.current = true;void carregar().catch(() => {if (montado.current) setErro('Não foi possível carregar as gestações.');});return () => {montado.current = false;selecao.current++;}; },[carregar]);
+  useEffect(() => { montado.current = true;void carregar().catch(() => {if (montado.current) setFalhaCarga(true);});return () => {montado.current = false;selecao.current++;}; },[carregar]);
   async function abrir(escolha: string,mais?: string) {
     const request = ++selecao.current;setId(escolha);setErro('');if (!mais) setDetalhe(null);
     if (!escolha) return;
@@ -65,12 +66,13 @@ export function GestacoesPaciente({ pacienteId,podeGerenciar }: { pacienteId: st
   return <Cartao><CartaoCabecalho><CartaoTitulo>Acompanhamento gestacional</CartaoTitulo></CartaoCabecalho><CartaoConteudo className="grid gap-4">
     {dialogos}
     {erro ? <p role="alert">{erro}</p> : null}
+    {falhaCarga ? <AlertaOperacional mensagem="Não foi possível carregar as gestações." aoTentarNovamente={() => void carregar().catch(() => {if (montado.current) setFalhaCarga(true);})}/> : null}
     <div className="flex flex-wrap gap-2"><label className="min-w-60 flex-1">Gestação<Selecao disabled={ocupado} value={id} onChange={e => {setNova(false);void abrir(e.target.value);}}><option value="">Selecione uma gestação</option>{itens.map((g,i) => <option key={g.id} value={g.id}>Gestação {i+1} — {g.status} — {g.criadoEm.slice(0,10)}</option>)}</Selecao></label>
       {podeGerenciar ? <Botao disabled={ocupado} onClick={() => {selecao.current++;setDetalhe(null);setId('');setNova(true);}}>Abrir gestação</Botao> : null}
       <Botao disabled={ocupado} onClick={() => void carregar().catch(() => setErro('Não foi possível atualizar.'))}>Atualizar</Botao>
       {cursor ? <Botao disabled={ocupado} onClick={() => void carregar(cursor).catch(() => setErro('Não foi possível carregar mais.'))}>Mais gestações</Botao> : null}
     </div>
-    {!itens.length && !nova ? <p>Nenhuma gestação registrada. Os registros antigos não são vinculados automaticamente.</p> : null}
+    {!itens.length && !nova && !falhaCarga ? <p>Nenhuma gestação registrada. Os registros antigos não são vinculados automaticamente.</p> : null}
     {nova ? <FormularioReferenciaGestacao key="nova" ocupado={ocupado} salvar={r => void executar('criar',r)}/> : null}
     {detalhe ? <>
       <p>Gestação {detalhe.status}. Referência atual: versão {detalhe.numero}. Portal: {detalhe.compartilhada ? 'liberado, sujeito ao aceite do paciente' : 'não liberado'}.</p>

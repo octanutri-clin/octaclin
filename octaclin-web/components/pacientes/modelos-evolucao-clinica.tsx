@@ -52,17 +52,18 @@ export function ModelosEvolucaoClinica({
   const [origem, setOrigem] = useState<OrigemModeloEvolucaoApi>('pessoal');
   const [ocupado, setOcupado] = useState<'carregando' | 'aplicando' | 'salvando' | 'arquivando' | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [confirmarArquivo, setConfirmarArquivo] = useState(false);
 
   const carregar = useCallback(async () => {
     setOcupado('carregando');
-    setErro(null);
+    setFalhaCarga(null);
     try {
       const pagina = await listarModelosEvolucaoClinica();
       setModelos(pagina.itens);
     } catch (falha) {
-      setErro(mensagemFalhaInterface(falha, 'Não foi possível carregar os modelos.'));
+      setFalhaCarga(mensagemFalhaInterface(falha, 'Não foi possível carregar os modelos.'));
     } finally {
       setOcupado(null);
     }
@@ -135,6 +136,7 @@ export function ModelosEvolucaoClinica({
         <h3 className="text-sm font-semibold text-tinta">Modelos de evolução</h3>
       </div>
 
+      {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} /> : null}
       {erro ? <AlertaOperacional mensagem={erro} /> : null}
       {aviso ? (
         <p role="status" className="rounded-md bg-superficie px-3 py-2 text-sm text-tinta">
@@ -151,7 +153,7 @@ export function ModelosEvolucaoClinica({
             onChange={(evento) => setSelecionado(evento.target.value)}
             disabled={desabilitado || !modelos.length}
           >
-            <option value="">{modelos.length ? 'Escolha um modelo' : 'Nenhum modelo salvo'}</option>
+            <option value="">{modelos.length ? 'Escolha um modelo' : falhaCarga ? 'Lista não carregada' : 'Nenhum modelo salvo'}</option>
             {modelos.map((modelo) => (
               <option key={modelo.id} value={modelo.id}>
                 {modelo.nome} - {ROTULO_ORIGEM[modelo.origem]} - {ROTULO_TIPO[modelo.tipo]}
