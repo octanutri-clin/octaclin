@@ -20,7 +20,7 @@
 # login.defs), que ganharam correcao no Debian; cada um reprova o build abaixo da versao corrigida.
 # SQ-2026-262 (2026-12-11): OpenSSL (libssl3t64, openssl, openssl-provider-legacy) 3.5.9-1~deb13u1 na base;
 # trixie-security publica 3.5.10-1~deb13u1. Mesma regra.
-FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS base
+FROM python:3.15.3-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS base
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libc6 libc-bin passwd login.defs libssl3t64 openssl openssl-provider-legacy \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' zlib1g)" ge '1:1.3.dfsg+really1.3.1-1+deb13u1' \
