@@ -422,6 +422,8 @@ jobs:
       OCTACLIN_COOKIE_SECURE: "true"
       OCTACLIN_API_ORIGENS_PERMITIDAS: http://localhost:3001
       OCTACLIN_WEB_ORIGENS_PERMITIDAS: http://localhost:3000
+      # Desligada por padrao no produto; ligada aqui para a tela ter teste.
+      OCTACLIN_WEB_CALCULADORAS_RAPIDAS: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

@@ -54,13 +54,13 @@ export function HistoricoMicronutrientesFactuais({pacienteId,nomesPlanos,leitura
  useEffect(()=>{if(!leituraPermitida){geracao.current++;controle.current?.abort();controle.current=null;}},[leituraPermitida]);
  useEffect(()=>()=>{controle.current?.abort();},[]);
  const pontos=useMemo(()=>graficoPontos(itens,codigo),[itens,codigo]);
- return <section aria-label="Histórico de micronutrientes planejados" className="grid min-w-0 gap-2 rounded border border-linha p-3">
+ return <section aria-label="Histórico de micronutrientes planejados" className="grid min-w-0 grid-cols-1 gap-2 rounded border border-linha p-3">
   {leituraPermitida&&registroRelatorio?<RelatorioFactualProfissional key={`${pacienteId}:${registroRelatorio.id}:${registroRelatorio.formato}`} pacienteId={pacienteId} registroId={registroRelatorio.id} formato={registroRelatorio.formato} semReferencias={registroRelatorio.semReferencias} aoFechar={()=>{setRegistroRelatorio(null);requestAnimationFrame(()=>gatilhoRelatorio.current?.focus());}} aoInvalidar={aoInvalidar}/>:null}
   <button type="button" aria-expanded={aberto} aria-controls={id} disabled={!leituraPermitida} className="min-h-11 text-left font-semibold text-primaria underline disabled:text-texto-suave" onClick={()=>{const proximo=!aberto;setAberto(proximo);if(proximo&&!itens.length)void carregar();}}>
    {aberto?'Fechar histórico de micronutrientes':'Ver histórico de micronutrientes'}
   </button>
   <div id={id} hidden={!aberto}>
-   {aberto?<div className="grid min-w-0 gap-3">
+   {aberto?<div className="grid min-w-0 grid-cols-1 gap-3">
     <p className="text-sm text-texto-suave">Registros de composição planejada, não de consumo real. Cada ponto corresponde a uma análise salva; não há interpolação entre datas. RDA/AI/UL permanecem indisponíveis.</p>
     <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={incluirContexto} disabled={!leituraPermitida||carregando} onChange={e=>{const valor=e.target.checked;setIncluirContexto(valor);setItens([]);setCursor(undefined);setTemMais(false);void carregar(undefined,valor);}}/>Carregar contextos registrados</label>
     <label className="grid gap-1 text-sm">Nutriente no histórico<select className="min-h-11 rounded border border-linha bg-white px-2" value={codigo} onChange={e=>setCodigo(e.target.value as CodigoMicronutrienteApi)}>{CAMPOS_MICRONUTRIENTES_PLANO.map(c=><option key={c.codigo} value={c.codigo}>{c.rotulo} ({c.unidade})</option>)}</select></label>
