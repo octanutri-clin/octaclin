@@ -4,7 +4,8 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Clock3, RefreshCcw, Send } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
-import { AreaTexto } from '@/components/ui/campo';
+import { AreaTexto, Selecao } from '@/components/ui/campo';
+import { RESPOSTAS_PRONTAS } from '@/lib/respostas-prontas';
 import { AlertaOperacional, EstadoVazio } from '@/components/ui/feedback';
 import {
   encerrarConversaPortalPaciente,
@@ -187,6 +188,17 @@ export function CaixaRespostaPortalPaciente() {
                   ))}
                 </div>
                 <form onSubmit={responder} className="grid gap-2">
+                  <label className="grid gap-1 text-sm">
+                    <span className="font-semibold">Usar uma resposta pronta</span>
+                    <Selecao value="" onChange={(evento) => {
+                      const pronta = RESPOSTAS_PRONTAS[Number(evento.target.value)];
+                      if (pronta) setTexto((atual) => (atual.trim() ? `${atual.trimEnd()}\n\n${pronta.texto}` : pronta.texto).slice(0, 5000));
+                    }}>
+                      <option value="">Escolha para preencher o texto abaixo</option>
+                      {RESPOSTAS_PRONTAS.map((resposta, indice) => <option key={resposta.titulo} value={indice}>{resposta.titulo}</option>)}
+                    </Selecao>
+                    <span className="text-xs text-texto-suave">O texto entra no campo para você revisar. Nada é enviado sozinho.</span>
+                  </label>
                   <label htmlFor="resposta-portal-paciente" className="text-sm font-semibold">Responder pelo portal</label>
                   <AreaTexto id="resposta-portal-paciente" value={texto} onChange={(evento) => setTexto(evento.target.value)} maxLength={5000} required rows={4} />
                   <div className="flex flex-wrap justify-end gap-2">

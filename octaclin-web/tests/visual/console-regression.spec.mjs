@@ -2590,7 +2590,7 @@ test.describe('agenda de producao', () => {
     await expect(agendaInterna).toBeVisible();
     await expect(agendaInterna.getByText('Google Agenda opcional')).toBeVisible();
     if (mobile) {
-      await expect(agendaInterna.getByRole('button', { name: 'dia' })).toHaveAttribute('aria-pressed', 'true');
+      await expect(agendaInterna.getByRole('button', { name: 'dia', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await expect(agendaInterna.getByRole('button', { name: /Horário ocupado: Bruno Lima/ })).toBeVisible();
       await agendaInterna.getByRole('button', { name: 'semana' }).click();
     }

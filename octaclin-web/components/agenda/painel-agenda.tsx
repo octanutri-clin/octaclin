@@ -70,6 +70,7 @@ import {
   StatusPagamentoConsulta
 } from '@/lib/agenda-api';
 import { copiarParaAreaDeTransferencia } from '@/lib/copiar';
+import { montarMensagemConfirmacao } from '@/lib/mensagem-consulta';
 
 const FORMAS_PAGAMENTO = Object.keys(ROTULOS_FORMA_PAGAMENTO).filter(
   // Pacote nao e escolha manual: vem de consulta vinculada a pacote de sessoes.
@@ -303,6 +304,7 @@ export function PainelAgenda() {
   const [sucesso, setSucesso] = useState<string | null>(null);
   const [statusGoogleAgenda, setStatusGoogleAgenda] = useState<ConexaoGoogleAgendaStatus | null>(null);
   const [sincronizandoGoogle, setSincronizandoGoogle] = useState(false);
+  const [mensagemCopiada, setMensagemCopiada] = useState<{ consultaId: string; copiado: boolean } | null>(null);
   const [modalCriarAberto, setModalCriarAberto] = useState(false);
   const [consultaSelecionadaId, setConsultaSelecionadaId] = useState<string | null>(null);
   const [desfechoPendente, setDesfechoPendente] = useState<{ consulta: ConsultaAgendaApi; status: DesfechoConsultaAgenda } | null>(null);
@@ -723,6 +725,11 @@ export function PainelAgenda() {
     setFalha(copiado ? null : { tipo: 'indisponivel', mensagem: `Não foi possível copiar. Selecione o endereço da sala e copie: ${link}`, recuperavel: false });
   }
 
+  async function copiarMensagemConfirmacao(consulta: ConsultaAgendaApi) {
+    const copiado = await copiarParaAreaDeTransferencia(montarMensagemConfirmacao(consulta));
+    setMensagemCopiada({ consultaId: consulta.id, copiado });
+  }
+
   function rotacionarLink() {
     setRotacionarLinkPendente(true);
   }
@@ -854,6 +861,11 @@ export function PainelAgenda() {
         onSincronizarGoogle={() => void sincronizarGoogle()}
         sincronizandoGoogle={sincronizandoGoogle}
         onAbrirConsulta={setConsultaSelecionadaId}
+        duracaoMinutos={formulario.duracaoMinutos}
+        onAgendar={(inicio, profissionalId) => {
+          setFormulario((atual) => ({ ...atual, inicioEm: valorDatetimeLocal(inicio), profissionalId }));
+          setModalCriarAberto(true);
+        }}
       />
 
       {falha ? (
@@ -908,6 +920,25 @@ export function PainelAgenda() {
               ) : null}
             </div>
             <CalendarioFollowups consultaId={consultaSelecionada.id} inicioEm={consultaSelecionada.inicioEm} timezone={consultaSelecionada.timezone} />
+            {consultaAtiva(consultaSelecionada) && new Date(consultaSelecionada.inicioEm) > new Date() ? (
+              <div className="grid gap-2 rounded-md border border-linha bg-superficie p-3">
+                <p className="text-sm font-semibold text-tinta">Mensagem de confirmação</p>
+                <p className="select-all whitespace-pre-wrap break-words text-sm text-texto-suave">{montarMensagemConfirmacao(consultaSelecionada)}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p role="status" className="text-sm text-tinta">
+                    {mensagemCopiada?.consultaId !== consultaSelecionada.id
+                      ? ''
+                      : mensagemCopiada.copiado
+                        ? 'Mensagem copiada. Cole na conversa com o paciente.'
+                        : 'Não foi possível copiar. Selecione o texto acima e copie.'}
+                  </p>
+                  <Botao type="button" onClick={() => void copiarMensagemConfirmacao(consultaSelecionada)}>
+                    <MessageCircle size={16} />
+                    Copiar mensagem
+                  </Botao>
+                </div>
+              </div>
+            ) : null}
             <div className="flex justify-end">
               <Botao
                 type="button"

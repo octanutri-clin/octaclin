@@ -409,6 +409,8 @@ agente principal, não independentes.
 | Restrições: lista completa no editor, atalho para conferir, volta ao plano e nome da pessoa no portal (área desligada) | [A, B e C](reports/FOOD06-RESTRICOES-IDA-E-VOLTA-ABC-2027-01-02/consolidado.md) |
 | Guias rápidos da clínica e do paciente, e textos corrigidos no caminho | [A, B e C](reports/GUIAS-E-TEXTOS-ABC-2027-01-02/consolidado.md) |
 | Cópia que só diz "copiado" quando copiou, idade na ficha, agenda e conta que lembram onde a pessoa estava, atalhos | [A, B e C](reports/CONSOLE-GANHOS-RAPIDOS-ABC-2027-01-02/consolidado.md) |
+| Agenda do dia (resumo, vaga livre, impressão, mensagem), busca no histórico, gráfico de exame, lista de compras, calendário e resposta pronta | [A, B e C](reports/DIA-A-DIA-ABC-2027-01-02/consolidado.md) |
+| Respostas prontas criadas pela própria clínica | P3, precisa guardar dado novo no servidor; sem aprovação |
 
 ### FOOD07: as linhas "PENDENTE" do topo já foram entregues
 

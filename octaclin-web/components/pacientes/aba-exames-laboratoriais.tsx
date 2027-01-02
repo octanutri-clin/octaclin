@@ -9,6 +9,8 @@ import { AlertaOperacional, AlertaSucesso, BarraCarregamento, EstadoVazio } from
 import { dataCivilDeHoje } from '@/lib/data-civil';
 import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
+import { montarSerieExame } from '@/lib/serie-exame';
+import { GraficoEvolucao } from '@/components/ui/grafico-evolucao';
 import { SeletorConsultaRecente } from './seletor-consulta-recente';
 import {
   arquivarCatalogoMarcadorExame,
@@ -262,6 +264,7 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
     .filter((marcador) => marcador.catalogoMarcadorId === serieAtivaId)
     .map((marcador) => ({ ...marcador, coletadaEm: coleta.coletadaEm })))
     .sort((a, b) => a.coletadaEm.localeCompare(b.coletadaEm));
+  const serieDesenhavel = montarSerieExame(pontosSerie);
 
   if (carregando) return <BarraCarregamento visivel rotulo="Carregando exames laboratoriais" />;
 
@@ -350,7 +353,11 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
           <div><h3 className="text-sm font-semibold text-tinta">Série por marcador</h3><p className="text-sm text-texto-suave">Resultados vinculados ao mesmo marcador, em ordem de coleta.</p></div>
           <div className="grid gap-1"><Rotulo htmlFor="serie-marcador">Marcador da série</Rotulo><select id="serie-marcador" className="h-10 rounded-md border border-linha bg-white px-3 text-sm text-tinta" value={serieAtivaId} onChange={(evento) => setSerieSelecionadaId(evento.target.value)}>{[...opcoesSerie].map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}</select></div>
         </div>
-        {pontosSerie.length ? <div className="overflow-x-auto"><table aria-label={`Série de ${nomeSerie}`} className="w-full min-w-[480px] text-left text-sm"><thead className="border-b border-linha text-xs uppercase text-texto-suave"><tr><th className="px-2 py-2">Coleta</th><th className="px-2 py-2">Resultado</th><th className="px-2 py-2">Faixa informada</th></tr></thead><tbody>{pontosSerie.map((ponto) => <tr key={ponto.id} className="border-b border-linha last:border-0"><td className="px-2 py-2">{formatarData(ponto.coletadaEm)}</td><td className="px-2 py-2">{ponto.valor}{ponto.unidade ? ` ${ponto.unidade}` : ''}</td><td className="px-2 py-2">{ponto.limiteInferior ?? '—'} a {ponto.limiteSuperior ?? '—'}{ponto.unidade ? ` ${ponto.unidade}` : ''}{ponto.situacaoFaixa === 'fora_da_faixa' ? ' · Fora da faixa informada' : ''}</td></tr>)}</tbody></table></div> : <p className="text-sm text-texto-suave">Ainda não há resultados vinculados a este marcador.</p>}
+        {serieDesenhavel ? <div className="grid gap-1 lg:max-w-3xl">
+          <GraficoEvolucao pontos={serieDesenhavel.pontos} rotulo={nomeSerie} unidade={serieDesenhavel.unidade || 'sem unidade'} casas={serieDesenhavel.casas} descricao="Mostra só os resultados registrados. Não indica se o valor é adequado." />
+          {serieDesenhavel.foraDoGrafico ? <p className="text-xs text-texto-suave">{serieDesenhavel.foraDoGrafico === 1 ? '1 resultado ficou' : `${serieDesenhavel.foraDoGrafico} resultados ficaram`} fora do gráfico, por não ser número claro ou ter outra unidade. Veja todos na tabela.</p> : null}
+        </div> : null}
+        {pontosSerie.length ? <div className="overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaria" tabIndex={0} role="region" aria-label="Tabela da série, com rolagem lateral"><table aria-label={`Série de ${nomeSerie}`} className="w-full min-w-[480px] text-left text-sm"><thead className="border-b border-linha text-xs uppercase text-texto-suave"><tr><th className="px-2 py-2">Coleta</th><th className="px-2 py-2">Resultado</th><th className="px-2 py-2">Faixa informada</th></tr></thead><tbody>{pontosSerie.map((ponto) => <tr key={ponto.id} className="border-b border-linha last:border-0"><td className="px-2 py-2">{formatarData(ponto.coletadaEm)}</td><td className="px-2 py-2">{ponto.valor}{ponto.unidade ? ` ${ponto.unidade}` : ''}</td><td className="px-2 py-2">{ponto.limiteInferior ?? '—'} a {ponto.limiteSuperior ?? '—'}{ponto.unidade ? ` ${ponto.unidade}` : ''}{ponto.situacaoFaixa === 'fora_da_faixa' ? ' · Fora da faixa informada' : ''}</td></tr>)}</tbody></table></div> : <p className="text-sm text-texto-suave">Ainda não há resultados vinculados a este marcador.</p>}
       </section> : null}
 
       {falhaCarga && !coletas.length ? null : <div className="grid gap-3">

@@ -7,6 +7,7 @@ import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { Dica } from '@/components/ui/dica';
 import { AlertaSucesso, EstadoFalha } from '@/components/ui/feedback';
 import { ModalConfirmacao } from '@/components/ui/modal';
+import { ResumoDoDia } from '@/components/agenda/resumo-do-dia';
 import { useRequisicaoCancelavel } from '@/lib/hooks';
 import { classificarFalhaInterface, type FalhaInterface } from '@/lib/erros-interface';
 import {
@@ -33,6 +34,8 @@ interface AgendaSemanalProps {
   onSincronizarGoogle: () => void;
   sincronizandoGoogle?: boolean;
   onAbrirConsulta: (consultaId: string) => void;
+  duracaoMinutos: number;
+  onAgendar: (inicio: Date, profissionalId: string) => void;
 }
 
 function consultaAtiva(consulta: ConsultaAgendaApi) {
@@ -164,7 +167,9 @@ export function AgendaSemanal({
   onDesconectarGoogle,
   onSincronizarGoogle,
   sincronizandoGoogle,
-  onAbrirConsulta
+  onAbrirConsulta,
+  duracaoMinutos,
+  onAgendar
 }: AgendaSemanalProps) {
   const consultasAtivas = useMemo(() => consultas.filter(consultaAtiva), [consultas]);
   const [semanaInicio, setSemanaInicio] = useState(() => inicioDaSemana(new Date()));
@@ -174,6 +179,8 @@ export function AgendaSemanal({
   const visao = visaoEscolhida ?? (telaPequena ? 'dia' : 'semana');
   const [profissionalId, setProfissionalId] = useState('');
   const [itensFeed, setItensFeed] = useState<ItemFeedAgendaApi[] | null>(null);
+  /** De qual período e agenda são os itens lidos: sem isso, a troca de semana mostraria vaga que não existe. */
+  const [periodoLido, setPeriodoLido] = useState('');
   const [falhaFeed, setFalhaFeed] = useState<FalhaInterface | null>(null);
   const [sucessoFeed, setSucessoFeed] = useState<string | null>(null);
   const [carregandoFeed, setCarregandoFeed] = useState(false);
@@ -229,7 +236,9 @@ export function AgendaSemanal({
       { signal }
     )
       .then((resultado) => {
-        if (ehAtual()) setItensFeed(resultado);
+        if (!ehAtual()) return;
+        setItensFeed(resultado);
+        setPeriodoLido(`${profissionalId}:${periodo.inicio.toISOString()}:${periodo.fim.toISOString()}`);
       })
       .catch((erro: unknown) => {
         if (signal.aborted || !ehAtual()) return;
@@ -281,6 +290,8 @@ export function AgendaSemanal({
   );
   const alturaGrade = horas.length * ALTURA_HORA;
   const hoje = new Date();
+  const inicioDeHoje = useMemo(() => new Date(new Date().setHours(0, 0, 0, 0)), []);
+  const diaDoResumo = visao === 'dia' ? periodo.inicio : periodo.inicio <= inicioDeHoje && inicioDeHoje < periodo.fim ? inicioDeHoje : null;
 
   function mudarSemana(diasParaSomar: number) {
     setSemanaInicio((atual) => {
@@ -492,6 +503,22 @@ export function AgendaSemanal({
           {carregandoFeed ? ' (atualizando)' : ''}
         </p>
       </div>
+
+      {diaDoResumo ? (
+        <ResumoDoDia
+          dia={diaDoResumo}
+          itens={itensDoProfissional}
+          profissionalId={profissionalId}
+          profissionalNome={profissionais.find((profissional) => profissional.id === profissionalId)?.nome}
+          duracaoMinutos={duracaoMinutos}
+          incompleto={periodoLido !== `${profissionalId}:${periodo.inicio.toISOString()}:${periodo.fim.toISOString()}` || Boolean(falhaFeed)}
+          aoIrParaDia={(dia) => {
+            setSemanaInicio(dia);
+            setSemanaInicializada(true);
+          }}
+          aoAgendar={onAgendar}
+        />
+      ) : null}
 
       {visao === 'lista' ? (
         <div className="divide-y divide-linha border-t border-linha" aria-label="Lista de horários do período">

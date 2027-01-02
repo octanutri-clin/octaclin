@@ -9,6 +9,7 @@ import {
   BellRing,
   BookOpen,
   CalendarDays,
+  CalendarPlus,
   CheckCircle2,
   Clock3,
   ClipboardList,
@@ -59,6 +60,7 @@ import { ReceitasCompartilhadasPortal } from '@/components/portal/receitas-compa
 import { LinkRestricoesPortal, RestricoesPortal } from '@/components/portal/restricoes-portal';
 import { StatusPwaPortal } from '@/components/pwa/status-pwa-portal';
 import { assinarOperacoesSincronizadas } from '@/lib/pwa-private-queue';
+import { montarEventoCalendario } from '@/lib/evento-calendario';
 import { CopiarTexto } from '@/components/portal/copiar-texto';
 import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
@@ -183,6 +185,16 @@ function rotuloCanalNotificacao(canal: string) {
 
 function ehNotificacaoPendente(status: string) {
   return ['pendente', 'agendada', 'processando', 'em_fila'].includes(status);
+}
+
+/** O arquivo leva só "Consulta" e o horário: o calendário do celular pode aparecer na tela bloqueada. */
+function baixarEventoCalendario(inicioEm: string, fimEm: string) {
+  const endereco = URL.createObjectURL(new Blob([montarEventoCalendario(inicioEm, fimEm)], { type: 'text/calendar;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = endereco;
+  link.download = 'consulta.ics';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(endereco), 60_000);
 }
 
 function rotuloPrioridade(prioridade: string) {
@@ -1617,6 +1629,12 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                               <a className="inline-flex text-sm font-semibold text-primaria" href={consulta.googleEventHtmlLink}>
                                 Abrir no Google Agenda
                               </a>
+                            ) : null}
+                            {consulta.status === 'agendada' || consulta.status === 'reagendada' ? (
+                              <Botao type="button" onClick={() => baixarEventoCalendario(consulta.inicioEm, consulta.fimEm)}>
+                                <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+                                Adicionar ao calendário
+                              </Botao>
                             ) : null}
                             {consulta.status === 'agendada' ? (
                               <Botao

@@ -85,6 +85,17 @@ function autoriaEvento(evento: EventoProntuarioPacienteApi, profissionais: Profi
   return partes.join(' - ');
 }
 
+/** Procura no que a tela mostra, sem diferenciar acento nem maiúscula. */
+export function filtrarEventos(eventos: EventoProntuarioPacienteApi[], busca: string, profissionais: ProfissionalResumo[]) {
+  const simplificar = (texto: string) => texto.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
+  const palavras = simplificar(busca).split(/\s+/).filter(Boolean);
+  if (!palavras.length) return eventos;
+  return eventos.filter((evento) => {
+    const texto = simplificar([rotuloTipo(evento.tipo), evento.titulo, evento.descricao, evento.status, autoriaEvento(evento, profissionais)].filter(Boolean).join(' '));
+    return palavras.every((palavra) => texto.includes(palavra));
+  });
+}
+
 export function LinhaDoTempoProntuario({
   eventos,
   aoAbrirEvento,
