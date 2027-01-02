@@ -27,6 +27,9 @@ export function textoUl(codigo: string, c: Extract<ComparacaoNutrienteFactual, {
   return `Limite superior (UL): total planejado ${POSICAO_UL[c.posicao ?? 'abaixo']} ${formatarNutrientePlano(codigo, c.valorReferencia)} ${c.unidadeReferencia}`;
 }
 
+/** Resumo acima da tabela: aponta a linha, sem dizer se é bom ou ruim. */
+export const ACIMA_DO_UL_TITULO = 'Total planejado acima do limite superior (UL)';
+
 /** L5 (cenários): percentual curto da RDA/AI na coluna do cenário. */
 export function textoPercentualCenario(c: { tipo: 'RDA' | 'AI' | 'UL'; percentual: number }): string {
   const pct = formatarPercentualReferencia(c.percentual);
