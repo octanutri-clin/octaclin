@@ -4,7 +4,7 @@ import Link from 'next/link';
 import type { Route } from 'next';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { ChevronDown, LogOut, Menu as MenuIcon, ShieldCheck, type LucideIcon } from 'lucide-react';
+import { ChevronDown, CircleHelp, LogOut, Menu as MenuIcon, ShieldCheck, Sparkles, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { GuardaSaida, pedirSaida } from '@/components/app/guarda-saida';
 import { Avatar } from '@/components/ui/avatar';
@@ -145,7 +145,11 @@ export function PortalShell({
           <ShieldCheck size={16} />
           Sessões e segurança
         </Link>
-        {linksConta.map((link) => (
+        {[
+          ...linksConta,
+          { href: '/conta/ajuda', rotulo: 'Ajuda', icone: <CircleHelp size={16} /> },
+          { href: '/conta/novidades', rotulo: 'O que mudou', icone: <Sparkles size={16} /> }
+        ].map((link) => (
           <Link
             key={link.href}
             href={link.href as Route}

@@ -21,6 +21,7 @@ import {
   listarProfissionaisArquivados,
   restaurarProfissional
 } from '@/lib/cadastros-api';
+import { TituloOrdenavel, useOrdenacao } from '@/components/ui/ordenacao';
 import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 interface FormularioProfissional {
@@ -30,6 +31,14 @@ interface FormularioProfissional {
   registroProfissional: string;
   especialidade: string;
 }
+
+const SEM_PROFISSIONAIS: ProfissionalResumo[] = [];
+const VALORES_ORDENACAO = {
+  nome: (profissional: ProfissionalResumo) => profissional.nome,
+  registro: (profissional: ProfissionalResumo) => profissional.registroProfissional,
+  especialidade: (profissional: ProfissionalResumo) => profissional.especialidade,
+  criadoEm: (profissional: ProfissionalResumo) => profissional.criadoEm
+};
 
 const formularioInicial: FormularioProfissional = {
   email: '',
@@ -202,6 +211,7 @@ export function ListaProfissionais() {
     void carregar();
   }, [carregar]);
 
+  const { ordenados: profissionaisOrdenados, ordem, alternar: alternarOrdem } = useOrdenacao(dados?.itens ?? SEM_PROFISSIONAIS, VALORES_ORDENACAO);
   const totalPaginas = Math.max(1, Math.ceil((dados?.total ?? 0) / limite));
 
   return (
@@ -338,19 +348,20 @@ export function ListaProfissionais() {
       </Cartao>
       ) : null}
 
+      {ordem && totalPaginas > 1 ? <p role="status" className="text-xs text-texto-suave">A ordem vale só para os {profissionaisOrdenados.length} profissionais desta página.</p> : null}
       <Tabela tabIndex={0} aria-label="Lista de profissionais">
         <TabelaConteudo larguraMinima="820px">
           <TabelaCabecalho className="grid-cols-[1.2fr_0.9fr_1fr_0.7fr_0.8fr_96px]">
-            <span>Profissional</span>
-            <span>Registro</span>
-            <span>Especialidade</span>
-            <span>Criado em</span>
+            <TituloOrdenavel coluna="nome" ordem={ordem} aoAlternar={alternarOrdem}>Profissional</TituloOrdenavel>
+            <TituloOrdenavel coluna="registro" ordem={ordem} aoAlternar={alternarOrdem}>Registro</TituloOrdenavel>
+            <TituloOrdenavel coluna="especialidade" ordem={ordem} aoAlternar={alternarOrdem}>Especialidade</TituloOrdenavel>
+            <TituloOrdenavel coluna="criadoEm" ordem={ordem} aoAlternar={alternarOrdem}>Criado em</TituloOrdenavel>
             <span>Google Agenda</span>
             <span>Ações</span>
           </TabelaCabecalho>
           <TabelaLinhas>
-            {dados?.itens.length ? (
-              dados.itens.map((profissional) => (
+            {profissionaisOrdenados.length ? (
+              profissionaisOrdenados.map((profissional) => (
                 <TabelaLinha key={profissional.id} className="grid-cols-[1.2fr_0.9fr_1fr_0.7fr_0.8fr_96px]">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">

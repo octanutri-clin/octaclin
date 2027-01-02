@@ -17,6 +17,7 @@ import { useDialogos } from '@/components/ui/dialogos';
 import { Aviso, AvisoRegiao, EsqueletoPagina, EstadoFalha, EstadoPermissaoNegada } from '@/components/ui/feedback';
 import { ModalConfirmacao } from '@/components/ui/modal';
 import { Tabela, TabelaCabecalho, TabelaConteudo, TabelaLinha, TabelaLinhas, TabelaVazia } from '@/components/ui/tabela';
+import { TituloOrdenavel, useOrdenacao } from '@/components/ui/ordenacao';
 import { FaixaAcoes } from '@/components/ui/faixa-acoes';
 import { obterSessao } from '@/lib/auth-api';
 import { DialogoExportarFicha, podeExportarFicha } from '@/components/pacientes/dialogo-exportar-ficha';
@@ -78,6 +79,8 @@ function proximaAcao(paciente: PacienteResumo) {
   if (!paciente.proximaConsultaEm) return 'Agendar retorno';
   return `Consulta em ${formatarData(paciente.proximaConsultaEm)}`;
 }
+
+const SEM_PACIENTES: PacienteResumo[] = [];
 
 function nomeProfissional(profissionais: ProfissionalResumo[], id: string) {
   return profissionais.find((profissional) => profissional.id === id)?.nome ?? id;
@@ -322,11 +325,19 @@ export function ListaPacientes() {
     }
   }
 
+  const valoresOrdenacao = useMemo(() => ({
+    nome: (paciente: PacienteResumo) => paciente.nome,
+    responsavel: (paciente: PacienteResumo) => nomeProfissional(profissionais, paciente.profissionalResponsavelId),
+    situacao: (paciente: PacienteResumo) => statusRotulo(paciente.statusAdesao),
+    prioridade: (paciente: PacienteResumo) => paciente.prioridadeAcompanhamento ? { baixa: 1, media: 2, alta: 3 }[paciente.prioridadeAcompanhamento.faixa] : null,
+    ultimaConsulta: (paciente: PacienteResumo) => paciente.ultimaConsultaConcluidaEm
+  }), [profissionais]);
+  const { ordenados: pacientes, ordem, alternar: alternarOrdem } = useOrdenacao(dados?.itens ?? SEM_PACIENTES, valoresOrdenacao);
+
   if (!dados && !falhaCarregamento) return <EsqueletoPagina rotulo="Carregando pacientes" />;
   if (!dados && falhaCarregamento?.tipo === 'permissao') return <EstadoPermissaoNegada />;
   if (!dados && falhaCarregamento) return <EstadoFalha titulo="Não foi possível carregar os pacientes" descricao={falhaCarregamento.mensagem} aoTentarNovamente={falhaCarregamento.recuperavel ? () => void carregar() : undefined} tentando={carregando} />;
 
-  const pacientes = dados?.itens ?? [];
   const podeSelecionar = podeEnviarMaterial || podeEnviarFormulario || (podeContatarRetorno && apenasSemProximaConsulta);
   const totalPaginas = Math.max(1, Math.ceil((dados?.total ?? 0) / limite));
   const falhaVisivel = falhaAcao ?? falhaCarregamento;
@@ -359,7 +370,8 @@ export function ListaPacientes() {
       {sucesso ? <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte"><CheckCircle2 size={16} aria-hidden="true" /><span role="status" className="flex-1">{sucesso}</span>{ultimoArquivado && podeGerenciar ? <Botao type="button" tamanho="sm" variante="fantasma" onClick={() => void restaurar(ultimoArquivado)} carregando={restaurandoId === ultimoArquivado.id}><ArchiveRestore size={14} />Desfazer</Botao> : null}</div> : null}
       {linkConvite ? <Cartao ref={linkConviteRef}><CartaoConteudo className="text-sm text-texto-suave"><p className="font-medium text-tinta">Link de primeiro acesso</p><p className="mt-1 break-all">{linkConvite}</p></CartaoConteudo></Cartao> : null}
 
-      <Tabela className="hidden lg:block"><TabelaConteudo larguraMinima="840px"><TabelaCabecalho densidade="compacta" className="grid-cols-[1.2fr_0.9fr_0.7fr_0.65fr_0.85fr_0.95fr_196px]"><span>Paciente</span><span>Responsável</span><span>Situação</span><span>Prioridade</span><span>Última consulta</span><span>Próxima ação</span><span>Ações</span></TabelaCabecalho><TabelaLinhas>
+      {ordem && totalPaginas > 1 ? <p role="status" className="hidden text-xs text-texto-suave lg:block">A ordem vale só para os {pacientes.length} pacientes desta página.</p> : null}
+      <Tabela className="hidden lg:block"><TabelaConteudo larguraMinima="840px"><TabelaCabecalho densidade="compacta" className="grid-cols-[1.2fr_0.9fr_0.7fr_0.65fr_0.85fr_0.95fr_196px]"><TituloOrdenavel coluna="nome" ordem={ordem} aoAlternar={alternarOrdem}>Paciente</TituloOrdenavel><TituloOrdenavel coluna="responsavel" ordem={ordem} aoAlternar={alternarOrdem}>Responsável</TituloOrdenavel><TituloOrdenavel coluna="situacao" ordem={ordem} aoAlternar={alternarOrdem}>Situação</TituloOrdenavel><TituloOrdenavel coluna="prioridade" ordem={ordem} aoAlternar={alternarOrdem}>Prioridade</TituloOrdenavel><TituloOrdenavel coluna="ultimaConsulta" ordem={ordem} aoAlternar={alternarOrdem}>Última consulta</TituloOrdenavel><span>Próxima ação</span><span>Ações</span></TabelaCabecalho><TabelaLinhas>
         {pacientes.length ? pacientes.map((paciente) => (
           <TabelaLinha data-testid="linha-paciente" densidade="compacta" key={paciente.id} className="grid-cols-[1.2fr_0.9fr_0.7fr_0.65fr_0.85fr_0.95fr_196px] items-center hover:bg-superficie-hover">
             <div className="min-w-0"><div className="flex items-center gap-2">{podeSelecionar ? <input type="checkbox" aria-label={`Selecionar ${paciente.nome}`} checked={selecionados.includes(paciente.id)} onChange={(evento) => setSelecionados((atuais) => evento.target.checked ? [...atuais, paciente.id] : atuais.filter((id) => id !== paciente.id))} /> : null}<HeartPulse size={16} className="shrink-0 text-primaria" /><Link href={`/pacientes/${paciente.id}` as Route} className="truncate font-semibold hover:underline">{paciente.nome}</Link></div><p className="mt-1 truncate text-xs text-texto-suave">{paciente.contato ?? paciente.id} · Nasc. {formatarData(paciente.dataNascimento)}</p></div>

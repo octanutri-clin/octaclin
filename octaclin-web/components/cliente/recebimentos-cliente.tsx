@@ -6,9 +6,22 @@ import { Botao, classesBotao } from '@/components/ui/botao';
 import { Campo, Rotulo } from '@/components/ui/campo';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { BarraCarregamento, AlertaOperacional } from '@/components/ui/feedback';
+import { ariaOrdem, TituloOrdenavel, useOrdenacao } from '@/components/ui/ordenacao';
+import { GraficosMensais } from './graficos-mensais';
 import { FaixaAcoes } from '@/components/ui/faixa-acoes';
 import { ResumoRecebimentosApi, formatarValorBRL, obterRecebimentosAgenda } from '@/lib/agenda-api';
 import { mensagemErro } from '@/lib/erros-interface';
+
+type LinhaProfissional = ResumoRecebimentosApi['porProfissional'][number];
+const SEM_LINHAS: LinhaProfissional[] = [];
+const VALORES_ORDENACAO = {
+  nome: (linha: LinhaProfissional) => linha.profissionalNome,
+  consultas: (linha: LinhaProfissional) => linha.consultas,
+  recebido: (linha: LinhaProfissional) => linha.recebidoCentavos,
+  aReceber: (linha: LinhaProfissional) => linha.pendenteCentavos,
+  comparecimento: (linha: LinhaProfissional) => linha.performance.taxaComparecimentoPercentual,
+  ticket: (linha: LinhaProfissional) => linha.performance.ticketMedioRecebidoCentavos
+};
 
 /** Primeiro e ultimo dia do mes corrente, em `yyyy-MM-dd` para o campo `date`. */
 function mesCorrente() {
@@ -57,6 +70,8 @@ export function ResumoRecebimentos({ contexto = 'gestor', pacienteId }: ResumoRe
   const [resumo, setResumo] = useState<ResumoRecebimentosApi | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
+
+  const { ordenados: linhasPorProfissional, ordem, alternar: alternarOrdem } = useOrdenacao(resumo?.porProfissional ?? SEM_LINHAS, VALORES_ORDENACAO);
 
   const carregar = useCallback(async (de: string, ate: string) => {
     setCarregando(true);
@@ -281,6 +296,8 @@ export function ResumoRecebimentos({ contexto = 'gestor', pacienteId }: ResumoRe
         </Cartao>
       ) : null}
 
+      <GraficosMensais pacienteId={pacienteId} />
+
       {contexto === 'gestor' ? <Cartao>
         <CartaoCabecalho>
           <CartaoTitulo>Por profissional</CartaoTitulo>
@@ -294,16 +311,16 @@ export function ResumoRecebimentos({ contexto = 'gestor', pacienteId }: ResumoRe
                 <caption className="sr-only">Recebimentos por profissional no período selecionado</caption>
                 <thead>
                   <tr className="text-left text-xs text-texto-suave">
-                    <th scope="col" className="py-2">Profissional</th>
-                    <th scope="col" className="py-2 text-right">Atendimentos</th>
-                    <th scope="col" className="py-2 text-right">Recebido</th>
-                    <th scope="col" className="py-2 text-right">A receber</th>
-                    <th scope="col" className="py-2 text-right">Comparecimento</th>
-                    <th scope="col" className="py-2 text-right">Ticket médio</th>
+                    <th scope="col" aria-sort={ariaOrdem(ordem, 'nome')} className="py-2"><TituloOrdenavel coluna="nome" ordem={ordem} aoAlternar={alternarOrdem} className="normal-case">Profissional</TituloOrdenavel></th>
+                    <th scope="col" aria-sort={ariaOrdem(ordem, 'consultas')} className="py-2 text-right"><TituloOrdenavel coluna="consultas" ordem={ordem} aoAlternar={alternarOrdem} className="normal-case">Atendimentos</TituloOrdenavel></th>
+                    <th scope="col" aria-sort={ariaOrdem(ordem, 'recebido')} className="py-2 text-right"><TituloOrdenavel coluna="recebido" ordem={ordem} aoAlternar={alternarOrdem} className="normal-case">Recebido</TituloOrdenavel></th>
+                    <th scope="col" aria-sort={ariaOrdem(ordem, 'aReceber')} className="py-2 text-right"><TituloOrdenavel coluna="aReceber" ordem={ordem} aoAlternar={alternarOrdem} className="normal-case">A receber</TituloOrdenavel></th>
+                    <th scope="col" aria-sort={ariaOrdem(ordem, 'comparecimento')} className="py-2 text-right"><TituloOrdenavel coluna="comparecimento" ordem={ordem} aoAlternar={alternarOrdem} className="normal-case">Comparecimento</TituloOrdenavel></th>
+                    <th scope="col" aria-sort={ariaOrdem(ordem, 'ticket')} className="py-2 text-right"><TituloOrdenavel coluna="ticket" ordem={ordem} aoAlternar={alternarOrdem} className="normal-case">Ticket médio</TituloOrdenavel></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {resumo.porProfissional.map((linha) => (
+                  {linhasPorProfissional.map((linha) => (
                     <tr key={linha.profissionalId ?? 'sem-profissional'} className="border-t border-linha">
                       <th scope="row" className="py-2 text-left font-normal">{linha.profissionalNome}</th>
                       <td className="py-2 text-right">{linha.consultas}</td>

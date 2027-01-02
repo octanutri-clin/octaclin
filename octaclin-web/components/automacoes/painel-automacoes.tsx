@@ -21,6 +21,7 @@ import {
 import { PacienteResumo, ProfissionalResumo, RespostaPaginada } from '@/lib/cadastros-api';
 import { CanalNotificacaoApi, TemplateMensagemApi } from '@/lib/comunicacoes-api';
 import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
+import { contemBusca } from '@/lib/busca-texto';
 
 const GATILHO_INATIVIDADE = 'paciente.inativo';
 const GATILHO_CHECKIN_ATRASADO = 'checkin.atrasado';
@@ -327,6 +328,8 @@ function ResumoAcoesExecucao({ execucao }: { execucao: ExecucaoRegraApi }) {
 }
 
 export function PainelAutomacoes() {
+  const [buscaRegras, setBuscaRegras] = useState('');
+  const [situacaoRegras, setSituacaoRegras] = useState<'todas' | 'ativas' | 'inativas'>('todas');
   const [regras, setRegras] = useState<RegraAutomacaoApi[]>([]);
   const [profissionais, setProfissionais] = useState<RespostaPaginada<ProfissionalResumo> | null>(null);
   const [pacientes, setPacientes] = useState<RespostaPaginada<PacienteResumo> | null>(null);
@@ -668,6 +671,16 @@ export function PainelAutomacoes() {
     </>
   );
 
+  const filtrandoRegras = Boolean(buscaRegras.trim()) || situacaoRegras !== 'todas';
+  const regrasVisiveis = filtrandoRegras ? regras.filter((regra) =>
+    (situacaoRegras === 'todas' || regra.ativa === (situacaoRegras === 'ativas'))
+    && contemBusca([
+      regra.nome,
+      nomeProfissional(profissionais?.itens ?? [], regra.profissionalId),
+      descreverGatilho(regra.gatilho),
+      descreverAcao(regra.acoes, canais, templates)
+    ].join(' '), buscaRegras)) : regras;
+
   return (
     <section className="grid gap-4">
       <Cartao>
@@ -883,9 +896,26 @@ export function PainelAutomacoes() {
           <CartaoCabecalho>
             <CartaoTitulo icone={<SlidersHorizontal size={16} />}>Regras cadastradas</CartaoTitulo>
           </CartaoCabecalho>
+          {regras.length > 1 ? (
+            <div className="grid gap-3 border-b border-linha px-4 py-3 sm:grid-cols-[minmax(0,1fr)_160px]">
+              <div className="space-y-1.5">
+                <Rotulo htmlFor="regras-busca">Buscar regra</Rotulo>
+                <Campo id="regras-busca" type="search" value={buscaRegras} onChange={(evento) => setBuscaRegras(evento.target.value)} placeholder="Nome, profissional ou ação" />
+              </div>
+              <div className="space-y-1.5">
+                <Rotulo htmlFor="regras-situacao">Situação da regra</Rotulo>
+                <Selecao id="regras-situacao" value={situacaoRegras} onChange={(evento) => setSituacaoRegras(evento.target.value as typeof situacaoRegras)}>
+                  <option value="todas">Todas</option>
+                  <option value="ativas">Ativas</option>
+                  <option value="inativas">Inativas</option>
+                </Selecao>
+              </div>
+              <p role="status" className="text-xs text-texto-suave sm:col-span-2">{filtrandoRegras ? `${regrasVisiveis.length} de ${regras.length} regras` : ''}</p>
+            </div>
+          ) : null}
           <div tabIndex={0} aria-label="Regras cadastradas" className="max-h-[520px] divide-y divide-linha overflow-auto">
-            {regras.length ? (
-              regras.map((regra) => (
+            {regrasVisiveis.length ? (
+              regrasVisiveis.map((regra) => (
                 <div key={regra.id} className="grid gap-2 px-4 py-3 text-sm">
                   <div className="flex items-center justify-between gap-3">
                     <strong className="truncate">{regra.nome}</strong>
@@ -930,7 +960,7 @@ export function PainelAutomacoes() {
                 </div>
               ))
             ) : (
-              <EstadoVazio titulo="Nenhuma regra carregada." />
+              <EstadoVazio titulo={filtrandoRegras ? 'Nenhuma regra com essa busca.' : 'Nenhuma regra carregada.'} />
             )}
           </div>
         </Cartao>

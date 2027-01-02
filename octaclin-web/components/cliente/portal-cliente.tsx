@@ -41,6 +41,7 @@ export function PortalCliente() {
         <ShieldCheck className="h-4 w-4 text-primaria" />
         Acesso profissional separado
       </div>
+      <Link className="text-sm font-semibold text-primaria underline" href={'/conta/ajuda' as Route}>Ajuda</Link>
       <Link className="text-sm font-semibold text-primaria underline" href={'/cliente/gamificacao-piloto' as Route}>Disponibilidade do piloto</Link>
     </div>
   );

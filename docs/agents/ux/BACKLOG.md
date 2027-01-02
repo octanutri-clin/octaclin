@@ -411,6 +411,8 @@ agente principal, não independentes.
 | Cópia que só diz "copiado" quando copiou, idade na ficha, agenda e conta que lembram onde a pessoa estava, atalhos | [A, B e C](reports/CONSOLE-GANHOS-RAPIDOS-ABC-2027-01-02/consolidado.md) |
 | Agenda do dia (resumo, vaga livre, impressão, mensagem), busca no histórico, gráfico de exame, lista de compras, calendário e resposta pronta | [A, B e C](reports/DIA-A-DIA-ABC-2027-01-02/consolidado.md) |
 | Editor do plano (desfazer, índice, usados há pouco, cenário removido), plano resumido no papel e modo cozinha | [A, B e C](reports/PLANO-RECEITAS-ABC-2027-01-02/consolidado.md) |
+| Aniversariantes, gráficos mensais, colunas ordenáveis, ajuda, novidades, explicação das telas, busca de regras e impressão de respostas | [A, B e C](reports/GESTAO-AJUDA-ABC-2027-01-02/consolidado.md) |
+| Ordenar a lista inteira de pacientes, e não só a página aberta | P3, precisa de mudança no servidor; sem aprovação |
 | Alimentos usados há pouco valerem entre planos e pacientes | P3, precisa guardar dado novo no servidor; sem aprovação |
 | Partes do portal e do editor carregadas só quando abertas, com limite de peso no CI | [A, B e C](reports/VELOCIDADE-ABC-2027-01-02/consolidado.md) |
 | Respostas prontas criadas pela própria clínica | P3, precisa guardar dado novo no servidor; sem aprovação |
