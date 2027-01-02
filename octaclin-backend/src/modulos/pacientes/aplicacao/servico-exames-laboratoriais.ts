@@ -63,7 +63,7 @@ export class ServicoExamesLaboratoriais {
 
 
   private garantirTenantDaCredencial(tenantId: string, usuario: UsuarioAutenticado) {
-    if (tenantId !== usuario.tenantId) throw new ForbiddenException('Tenant nao corresponde a credencial.');
+    if (tenantId !== usuario.tenantId) throw new ForbiddenException('Tenant não corresponde à credencial.');
   }
 
   private async prepararMarcador(
@@ -76,7 +76,7 @@ export class ServicoExamesLaboratoriais {
       const item = await gerenciador.getRepository(CatalogoMarcadorExameOrm).findOne({
         where: { id: marcador.catalogoMarcadorId, tenantId, arquivadoEm: IsNull() }
       });
-      if (!item) throw new NotFoundException('Marcador do catalogo nao encontrado.');
+      if (!item) throw new NotFoundException('Marcador do catálogo não encontrado.');
       definicao = JSON.parse(this.criptografia.descriptografar(item.definicaoCriptografada)) as DefinicaoCatalogo;
     }
     const unidade = marcador.unidade === null ? undefined : marcador.unidade?.trim() || definicao?.unidade;
@@ -90,7 +90,7 @@ export class ServicoExamesLaboratoriais {
     if ((limiteInferior !== undefined && inferior === undefined)
       || (limiteSuperior !== undefined && superior === undefined)
       || (inferior !== undefined && superior !== undefined && inferior > superior)) {
-      throw new BadRequestException('Faixa de referencia numerica invalida.');
+      throw new BadRequestException('Faixa de referência numérica inválida.');
     }
     return {
       catalogoMarcadorId: marcador.catalogoMarcadorId,

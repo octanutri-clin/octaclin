@@ -289,7 +289,7 @@ describe('ServicoQuestionarios', () => {
       pacientes: [{ id: 'p1', tenantId: 'tenant-1' }]
     };
     const { servico } = criarServico(dados);
-    await expect(servico.criarEnviosQuestionarioLote('tenant-1', 'q1', { pacienteIds: ['p1'] }, usuarioColaborador)).rejects.toThrow('Questionario nao publicado.');
+    await expect(servico.criarEnviosQuestionarioLote('tenant-1', 'q1', { pacienteIds: ['p1'] }, usuarioColaborador)).rejects.toThrow('Questionário não publicado.');
     expect(dados.envios).toHaveLength(0);
   });
 
@@ -689,7 +689,7 @@ describe('ServicoQuestionarios', () => {
     expect(duplicado).toEqual(
       expect.objectContaining({
         id: 'questionario-2',
-        titulo: 'Check-in original (copia)',
+        titulo: 'Check-in original (cópia)',
         status: 'rascunho',
         versao: 1
       })
@@ -1154,7 +1154,7 @@ describe('ServicoQuestionarios', () => {
 
     await expect(servico.finalizarFormularioPaciente(token, {
       respostas: [{ perguntaId: 'p-upload', valor: ['arquivo-estranho'] }]
-    })).rejects.toThrow('Anexo nao pertence a este formulario.');
+    })).rejects.toThrow('Anexo não pertence a este formulário.');
     expect(dados.respostaCheckins).toHaveLength(0);
 
     await expect(servico.finalizarFormularioPaciente(token, {
@@ -1219,7 +1219,7 @@ describe('ServicoQuestionarios', () => {
     })).rejects.toThrow('Resposta duplicada');
     await expect(apiRascunho.salvarRascunhoFormularioPaciente(token, {
       versaoBase: 1, respostas: [{ perguntaId: 'p1', valor: 'sim' }]
-    })).rejects.toThrow('tipo invalido');
+    })).rejects.toThrow('tipo inválido');
   });
 
   it('deve listar respostas recebidas por questionario com valores por pergunta', async () => {
@@ -1546,7 +1546,7 @@ describe('ServicoQuestionarios', () => {
       });
 
       await expect(servico.listarVersoesQuestionario('tenant-1', 'q1', usuarioColaborador)).rejects.toThrow(
-        'Questionario nao encontrado.'
+        'Questionário não encontrado.'
       );
     });
   });
@@ -1688,7 +1688,7 @@ describe('ServicoQuestionarios', () => {
 
       await expect(
         servico.atualizarQuestionario('tenant-1', 'q-outro', { titulo: 'Tentativa' } as any, usuarioProfissional)
-      ).rejects.toThrow('Questionario nao encontrado.');
+      ).rejects.toThrow('Questionário não encontrado.');
     });
 
     it('deve marcar envio respondido como revisado apenas pelo profissional responsavel', async () => {
@@ -1747,7 +1747,7 @@ describe('ServicoQuestionarios', () => {
 
       await expect(
         servico.marcarEnvioComoRevisado('tenant-1', 'envio-outro', usuarioProfissional)
-      ).rejects.toThrow('Envio nao encontrado.');
+      ).rejects.toThrow('Envio não encontrado.');
     });
 
     it('deve preservar a primeira revisao quando a acao for repetida', async () => {
@@ -1946,7 +1946,7 @@ describe('QST10-07 presença histórica não é qualidade da submissão', () => 
       await expect(f.servico.finalizarFormularioPaciente(f.token, { respostas: [] })).resolves.toMatchObject({ respostaCheckinId: 'r-1' });
     });
     it('DELETED: todas as rotas do token dão o 404 de envio inexistente, inclusive a repetição', async () => {
-      const ausente = { status: 404, message: 'Envio de questionario nao encontrado.' };
+      const ausente = { status: 404, message: 'Envio de questionário não encontrado.' };
       const f = montar('DELETED');
       await expect(f.servico.obterFormularioPaciente(f.token)).rejects.toMatchObject(ausente);
       await expect(f.servico.obterContextoFormularioPaciente(f.token)).rejects.toMatchObject(ausente);

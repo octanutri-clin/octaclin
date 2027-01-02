@@ -609,7 +609,7 @@ describe('ServicoDashboardClinico', () => {
       });
 
       await expect(servico.ocultarAlerta('tenant-1', alertaId, usuarioUuid))
-        .rejects.toMatchObject({ status: 400, message: 'Alerta indisponivel para ocultacao.' });
+        .rejects.toMatchObject({ status: 400, message: 'Alerta indisponível para ocultação.' });
       expect(salvarOcultacao).not.toHaveBeenCalled();
     });
 
@@ -617,7 +617,7 @@ describe('ServicoDashboardClinico', () => {
       buscarMensagem.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(null);
 
       await expect(servico.ocultarAlerta('tenant-1', alertaId, usuarioUuid))
-        .rejects.toMatchObject({ status: 400, message: 'Alerta indisponivel para ocultacao.' });
+        .rejects.toMatchObject({ status: 400, message: 'Alerta indisponível para ocultação.' });
       expect(buscarMensagem).toHaveBeenCalledTimes(2);
       expect(salvarOcultacao).not.toHaveBeenCalled();
     });

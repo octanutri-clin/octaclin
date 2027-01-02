@@ -22,7 +22,7 @@ function listaTexto(valor: unknown, padrao: string[]): string[] {
 
 function validarFaixa(minimo: number, maximo: number, contexto: string) {
   if (minimo >= maximo) {
-    throw new BadRequestException(`${contexto}: minimo deve ser menor que maximo.`);
+    throw new BadRequestException(`${contexto}: mínimo deve ser menor que máximo.`);
   }
 }
 

@@ -62,7 +62,7 @@ export class ServicoPerfilCadastroPaciente {
     usuario: UsuarioAutenticado
   ): Promise<AtualizarIdentificacaoCadastroPacienteDto> {
     if (dados.condicaoBiologica && dados.sexo !== 'feminino') {
-      throw new BadRequestException('A condicao biologica so pode ser registrada para sexo feminino.');
+      throw new BadRequestException('A condição biológica só pode ser registrada para sexo feminino.');
     }
     return this.atualizarBloco(tenantId, pacienteId, 'identificacaoCriptografada', dados, usuario);
   }
@@ -142,7 +142,7 @@ export class ServicoPerfilCadastroPaciente {
     dados: T,
     usuario: UsuarioAutenticado
   ): Promise<T> {
-    if (tenantId !== usuario.tenantId) throw new ForbiddenException('Tenant invalido.');
+    if (tenantId !== usuario.tenantId) throw new ForbiddenException('Tenant inválido.');
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const paciente = await this.garantirPacienteAcessivel(gerenciador, tenantId, pacienteId, usuario, true);
       exigirFichaAceitaEscrita(paciente.statusCicloVida);
@@ -157,9 +157,9 @@ export class ServicoPerfilCadastroPaciente {
           { id: pacienteId, tenantId, statusCicloVida: Not('DELETED') },
           { perfilFiltrosHashes: gerarIndicesPerfilPaciente(this.criptografia, tenantId, dados as AtualizarOperacaoCadastroPacienteDto) }
         );
-        if (resultado.affected !== 1) throw new NotFoundException('Paciente nao encontrado.');
+        if (resultado.affected !== 1) throw new NotFoundException('Paciente não encontrado.');
         const dataNova = (dados as AtualizarOperacaoCadastroPacienteDto).proximaRevisaoEm;
-        if (dataNova && !dataCivilRevisaoValida(dataNova)) throw new BadRequestException('Data de proxima revisao invalida.');
+        if (dataNova && !dataCivilRevisaoValida(dataNova)) throw new BadRequestException('Data de próxima revisão inválida.');
         if (dataAnterior && dataAnterior !== dataNova) {
           await cancelarTarefaRevisaoPerfil(gerenciador, tenantId, pacienteId, dataAnterior);
         }
@@ -178,7 +178,7 @@ export class ServicoPerfilCadastroPaciente {
     usuario: UsuarioAutenticado,
     bloquear = false
   ): Promise<PacienteOrm> {
-    if (tenantId !== usuario.tenantId) throw new ForbiddenException('Tenant invalido.');
+    if (tenantId !== usuario.tenantId) throw new ForbiddenException('Tenant inválido.');
     const profissionalResponsavelId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
       where: {
@@ -190,7 +190,7 @@ export class ServicoPerfilCadastroPaciente {
       },
       ...(bloquear ? { lock: { mode: 'pessimistic_write' as const } } : {})
     });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    if (!paciente) throw new NotFoundException('Paciente não encontrado.');
     return paciente;
   }
 
@@ -212,7 +212,7 @@ export class ServicoPerfilCadastroPaciente {
         ['Data de nascimento', paciente.dataNascimento],
         ['Apelido ou nome de uso', identificacao?.nomeUso],
         ['Sexo', identificacao?.sexo],
-        ...(identificacao?.sexo === 'feminino' ? [['Condicao biologica', identificacao.condicaoBiologica] as [string, unknown]] : [])
+        ...(identificacao?.sexo === 'feminino' ? [['Condição biológica', identificacao.condicaoBiologica] as [string, unknown]] : [])
       ]),
       criarSecao('contato', 'Contato e endereco', [
         ['E-mail', contato?.email], ['DDI', contato?.ddi], ['Celular com DDD', contato?.celular],
@@ -313,7 +313,7 @@ export class ServicoPerfilCadastroPaciente {
 
   private garantirPermissaoFinanceira(usuario: UsuarioAutenticado): void {
     if (!usuario.permissoes.includes('agenda.financeiro.ler')) {
-      throw new ForbiddenException('Usuario sem permissao para dados fiscais.');
+      throw new ForbiddenException('Usuário sem permissão para dados fiscais.');
     }
   }
 

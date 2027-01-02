@@ -122,7 +122,7 @@ function localizarFimDiretorioCentral(buffer: Buffer): number {
   for (let offset = buffer.length - 22; offset >= inicio; offset -= 1) {
     if (buffer.readUInt32LE(offset) === assinatura) return offset;
   }
-  throw new Error('Arquivo XLSX invalido: diretorio ZIP nao encontrado.');
+  throw new Error('Arquivo XLSX inválido: diretório ZIP não encontrado.');
 }
 
 function extrairZip(buffer: Buffer): Map<string, Buffer> {
@@ -133,7 +133,7 @@ function extrairZip(buffer: Buffer): Map<string, Buffer> {
 
   for (let indice = 0; indice < totalEntradas; indice += 1) {
     if (buffer.readUInt32LE(offset) !== 0x02014b50) {
-      throw new Error('Arquivo XLSX invalido: entrada do diretorio ZIP corrompida.');
+      throw new Error('Arquivo XLSX inválido: entrada do diretório ZIP corrompida.');
     }
     const tamanhoNome = buffer.readUInt16LE(offset + 28);
     const tamanhoExtra = buffer.readUInt16LE(offset + 30);
@@ -151,7 +151,7 @@ function extrairZip(buffer: Buffer): Map<string, Buffer> {
   for (const [nome, entrada] of entradas) {
     const local = entrada.offsetCabecalhoLocal;
     if (buffer.readUInt32LE(local) !== 0x04034b50) {
-      throw new Error(`Arquivo XLSX invalido: cabecalho local ausente para ${nome}.`);
+      throw new Error(`Arquivo XLSX inválido: cabeçalho local ausente para ${nome}.`);
     }
     const tamanhoNome = buffer.readUInt16LE(local + 26);
     const tamanhoExtra = buffer.readUInt16LE(local + 28);
@@ -159,14 +159,14 @@ function extrairZip(buffer: Buffer): Map<string, Buffer> {
     const comprimido = buffer.subarray(inicioDados, inicioDados + entrada.tamanhoComprimido);
     if (entrada.metodo === 0) arquivos.set(nome, Buffer.from(comprimido));
     else if (entrada.metodo === 8) arquivos.set(nome, inflateRawSync(comprimido));
-    else throw new Error(`Metodo de compressao ZIP nao suportado (${entrada.metodo}) em ${nome}.`);
+    else throw new Error(`Método de compressão ZIP não suportado (${entrada.metodo}) em ${nome}.`);
   }
   return arquivos;
 }
 
 function arquivoObrigatorio(arquivos: Map<string, Buffer>, caminho: string): string {
   const arquivo = arquivos.get(caminho);
-  if (!arquivo) throw new Error(`Arquivo obrigatorio ausente no XLSX: ${caminho}.`);
+  if (!arquivo) throw new Error(`Arquivo obrigatório ausente no XLSX: ${caminho}.`);
   return arquivo.toString('utf8');
 }
 
@@ -185,12 +185,12 @@ function localizarXmlDaAba(arquivos: Map<string, Buffer>, nomeAba: string): stri
   const folha = [...workbook.matchAll(/<sheet\b([^>]*)\/?\s*>/g)]
     .map((item) => atributosXml(item[1]))
     .find((item) => item.name === nomeAba);
-  if (!folha?.['r:id']) throw new Error(`Aba nao encontrada no XLSX: ${nomeAba}.`);
+  if (!folha?.['r:id']) throw new Error(`Aba não encontrada no XLSX: ${nomeAba}.`);
 
   const relacao = [...relacionamentos.matchAll(/<Relationship\b([^>]*)\/?\s*>/g)]
     .map((item) => atributosXml(item[1]))
     .find((item) => item.Id === folha['r:id']);
-  if (!relacao?.Target) throw new Error(`Relacionamento da aba ${nomeAba} nao encontrado.`);
+  if (!relacao?.Target) throw new Error(`Relacionamento da aba ${nomeAba} não encontrado.`);
 
   const alvo = relacao.Target.replace(/^\//, '').replace(/\\/g, '/');
   const caminho = alvo.startsWith('xl/') ? alvo : `xl/${alvo}`;
@@ -254,10 +254,10 @@ export function validarIdentidadeCatalogoTaco(catalogo: CatalogoTaco): {
   sha256Alimentos: string;
 } {
   const versaoArtefato = catalogo.metadados.versaoArtefato.trim();
-  if (!versaoArtefato) throw new Error('Catalogo TACO sem versao de artefato.');
+  if (!versaoArtefato) throw new Error('Catálogo TACO sem versão de artefato.');
   const sha256Alimentos = calcularSha256Alimentos(catalogo.alimentos);
   if (sha256Alimentos !== catalogo.metadados.sha256Alimentos) {
-    throw new Error('Catalogo TACO recusado: hash dos alimentos normalizados nao confere.');
+    throw new Error('Catálogo TACO recusado: hash dos alimentos normalizados não confere.');
   }
   return { versaoArtefato, sha256Alimentos };
 }

@@ -68,7 +68,7 @@ describe('tarefa de revisao do perfil', () => {
     expect(lerDataRevisaoPerfilEstrita(criptografia as never, Buffer.from('{"proximaRevisaoEm":"2026-10-01"}')))
       .toBe('2026-10-01');
     expect(() => lerDataRevisaoPerfilEstrita(criptografia as never, Buffer.from('{"proximaRevisaoEm":"2026-02-31"}')))
-      .toThrow('Bloco de operacao invalido');
+      .toThrow('Bloco de operação inválido');
   });
 
   it('cria uma unica tarefa cifrada para o usuario ativo do profissional responsavel', async () => {

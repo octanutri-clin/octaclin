@@ -44,7 +44,7 @@ function normalizarEmail(email: string) {
 
 function extrairTenantToken(token: string) {
   const [tenantId, segredo] = token.split('.', 2);
-  if (!tenantId || !segredo) throw new BadRequestException('Convite invalido.');
+  if (!tenantId || !segredo) throw new BadRequestException('Convite inválido.');
   return tenantId;
 }
 
@@ -69,7 +69,7 @@ export class ServicoConvitesPaciente {
 
     const convite = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const paciente = await garantirEscopoPaciente(gerenciador, tenantId, pacienteId, usuario, false, 'escrita');
-      if (paciente.usuarioId) throw new ConflictException('Paciente ja possui acesso ativo.');
+      if (paciente.usuarioId) throw new ConflictException('Paciente já possui acesso ativo.');
 
       const repositorio = gerenciador.getRepository(ConvitePacienteOrm);
       const convitesPendentes = await repositorio.find({
@@ -122,7 +122,7 @@ export class ServicoConvitesPaciente {
         where: { tenantId, pacienteId, status: 'pendente', revogadoEm: IsNull() },
         order: { criadoEm: 'DESC' }
       });
-      if (!convite) throw new NotFoundException('Nao existe convite pendente para revogar.');
+      if (!convite) throw new NotFoundException('Não existe convite pendente para revogar.');
       convite.status = 'revogado';
       convite.revogadoEm = new Date();
       await repositorio.save(convite);
@@ -141,7 +141,7 @@ export class ServicoConvitesPaciente {
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
         where: { id: convite!.pacienteId, tenantId, arquivadoEm: IsNull() }
       });
-      if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+      if (!paciente) throw new NotFoundException('Paciente não encontrado.');
 
       return {
         pacienteId: paciente.id,
@@ -155,7 +155,7 @@ export class ServicoConvitesPaciente {
 
   async ativarConvite(dados: AtivarConvitePacienteDto) {
     if (!dados.aceiteTermosUso || !dados.aceitePoliticaPrivacidade || !dados.aceiteLgpd) {
-      throw new BadRequestException('Aceite dos termos, politica de privacidade e LGPD e obrigatorio para ativar o acesso.');
+      throw new BadRequestException('Aceite dos termos, política de privacidade e LGPD é obrigatório para ativar o acesso.');
     }
 
     const tenantId = extrairTenantToken(dados.token);
@@ -172,10 +172,10 @@ export class ServicoConvitesPaciente {
         where: { id: convite!.pacienteId, tenantId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') },
         lock: { mode: 'pessimistic_write' }
       });
-      if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+      if (!paciente) throw new NotFoundException('Paciente não encontrado.');
       // CV-03 D8: sem conta nova para ficha em eliminação. Endpoint público: a resposta não revela o motivo.
-      if (!fichaAceitaEscrita(paciente.statusCicloVida)) throw new GoneException('Convite indisponivel.');
-      if (paciente.usuarioId) throw new ConflictException('Paciente ja possui acesso ativo.');
+      if (!fichaAceitaEscrita(paciente.statusCicloVida)) throw new GoneException('Convite indisponível.');
+      if (paciente.usuarioId) throw new ConflictException('Paciente já possui acesso ativo.');
 
       const email = this.criptografia.descriptografar(convite!.emailCriptografado);
       const usuario = await gerenciador.getRepository(UsuarioOrm).save(
@@ -241,8 +241,8 @@ export class ServicoConvitesPaciente {
   }
 
   private validarConvite(convite?: ConvitePacienteOrm | null): asserts convite is ConvitePacienteOrm {
-    if (!convite) throw new NotFoundException('Convite nao encontrado.');
-    if (convite.status !== 'pendente' || convite.revogadoEm) throw new GoneException('Convite indisponivel.');
+    if (!convite) throw new NotFoundException('Convite não encontrado.');
+    if (convite.status !== 'pendente' || convite.revogadoEm) throw new GoneException('Convite indisponível.');
     if (convite.expiraEm <= new Date()) throw new GoneException('Convite expirado.');
   }
 

@@ -43,7 +43,7 @@ export interface NutrientesPor100g {
 }
 
 const AVISO_ESTIMATIVA =
-  'Estimativa baseada em equacao populacional. Revise os dados e a aplicabilidade antes de definir ou publicar uma meta.';
+  'Estimativa baseada em equação populacional. Revise os dados e a aplicabilidade antes de definir ou publicar uma meta.';
 
 function arredondar4(valor: number): number {
   return Math.round((valor + 1e-10) * 10_000) / 10_000;
@@ -57,20 +57,20 @@ function validarEntrada(entrada: EntradaEstimativaEnergetica): void {
     throw new Error('Altura deve estar entre 30 e 250 cm.');
   }
   if (!Number.isInteger(entrada.idadeAnos) || entrada.idadeAnos < 18 || entrada.idadeAnos > 120) {
-    throw new Error('Calculo automatico disponivel somente para adultos entre 18 e 120 anos.');
+    throw new Error('Cálculo automático disponível somente para adultos entre 18 e 120 anos.');
   }
   if (!Number.isFinite(entrada.fatorAtividade) || entrada.fatorAtividade < 1.4 || entrada.fatorAtividade > 2.4) {
     throw new Error('Fator de atividade deve estar entre 1,40 e 2,40.');
   }
   const imc = entrada.pesoKg / (entrada.alturaCm / 100) ** 2;
   if (imc < 8 || imc > 100) {
-    throw new Error('Peso e altura resultam em IMC implausivel para calculo automatico.');
+    throw new Error('Peso e altura resultam em IMC implausível para cálculo automático.');
   }
 }
 
 function calcularMifflin(entrada: EntradaEstimativaEnergetica) {
   if (entrada.idadeAnos < 19 || entrada.idadeAnos > 78) {
-    throw new Error('Mifflin-St Jeor automatico e restrito a faixa estudada de 19 a 78 anos.');
+    throw new Error('Mifflin-St Jeor automático é restrito à faixa estudada de 19 a 78 anos.');
   }
   const constanteSexo = entrada.sexo === 'masculino' ? 5 : -161;
   return {
@@ -147,7 +147,7 @@ export function calcularMetasMacronutrientes(
   distribuicao: DistribuicaoMacrosBasisPoints
 ) {
   if (!Number.isFinite(metaEnergeticaKcal) || metaEnergeticaKcal <= 0 || metaEnergeticaKcal > 20_000) {
-    throw new Error('Meta energetica deve estar entre 1 e 20.000 kcal.');
+    throw new Error('Meta energética deve estar entre 1 e 20.000 kcal.');
   }
   const valores = [
     distribuicao.carboidratosBasisPoints,
@@ -158,7 +158,7 @@ export function calcularMetasMacronutrientes(
     throw new Error('Percentuais de macronutrientes devem ser inteiros em basis points.');
   }
   if (valores.reduce((soma, valor) => soma + valor, 0) !== 10_000) {
-    throw new Error('A distribuicao de macronutrientes deve totalizar 10.000 basis points.');
+    throw new Error('A distribuição de macronutrientes deve totalizar 10.000 basis points.');
   }
 
   return {
@@ -212,7 +212,7 @@ export function calcularEnergiaDasMetas(metas: {
 }): number {
   const energia = arredondar4(metas.carboidratosG * 4 + metas.proteinasG * 4 + metas.gordurasG * 9);
   if (energia <= 0 || energia > 20_000) {
-    throw new Error('Meta energetica resultante deve estar entre 1 e 20.000 kcal.');
+    throw new Error('Meta energética resultante deve estar entre 1 e 20.000 kcal.');
   }
   return energia;
 }
@@ -222,7 +222,7 @@ function validarPorcaoENutrientes(nutrientes: Partial<NutrientesPor100g>, quanti
     throw new Error('Quantidade deve estar entre 0 e 10.000 gramas.');
   }
   if (Object.values(nutrientes).some((valor) => valor !== undefined && (!Number.isFinite(valor) || valor < 0))) {
-    throw new Error('Nutrientes por 100 g devem ser numeros nao negativos quando informados.');
+    throw new Error('Nutrientes por 100 g devem ser números não negativos quando informados.');
   }
 }
 

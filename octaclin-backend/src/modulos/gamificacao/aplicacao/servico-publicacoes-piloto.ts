@@ -25,13 +25,13 @@ export class ServicoPublicacoesPiloto {
   }
   async post(a:AmbientePublicacao,id:string,retirado=false):Promise<PostPiloto> {
     const [row]=await a.c.m.query(`select *,criado_em::text as criado_texto from posts_comunidade where tenant_id=$1 and circulo_id=$2 and id=$3 and modelo_versao=317 for update`,[a.c.u.tenantId,a.r.id,id]);
-    if(!row || !this.autorValido(a,row) || (!retirado && row.status!=='publicado')) throw new NotFoundException('Publicacao nao encontrada no escopo.');
+    if(!row || !this.autorValido(a,row) || (!retirado && row.status!=='publicado')) throw new NotFoundException('Publicação não encontrada no escopo.');
     return row;
   }
   async comentario(a:AmbientePublicacao,postId:string,id:string,retirado=false):Promise<ComentarioPiloto> {
     await this.post(a,postId);
     const [row]=await a.c.m.query(`select *,criado_em::text as criado_texto from comentarios_comunidade where tenant_id=$1 and circulo_id=$2 and post_id=$3 and id=$4 for update`,[a.c.u.tenantId,a.r.id,postId,id]);
-    if(!row || !this.autorValido(a,row) || (!retirado && row.estado!=='publicado')) throw new NotFoundException('Comentario nao encontrado no escopo.');
+    if(!row || !this.autorValido(a,row) || (!retirado && row.estado!=='publicado')) throw new NotFoundException('Comentário não encontrado no escopo.');
     return row;
   }
   async publicar(u:UsuarioAutenticado,id:string,d:ComandoPiloto & {texto:string}) {
@@ -39,7 +39,7 @@ export class ServicoPublicacoesPiloto {
     return this.base.executar(u,'comunidade',async c=>{
       const a=await this.ambiente(c,id),m=a.perfis.get(c.paciente!.id)!;
       return this.base.comando(c,'conteudo.post.publicar',id,d,{texto,geracao:m.geracao},async()=>{
-        if(d.versaoEsperada!==0) throw new BadRequestException('Versao inicial invalida.');
+        if(d.versaoEsperada!==0) throw new BadRequestException('Versão inicial inválida.');
         const postId=randomUUID(),bytes=this.base.conteudo.cifrar(`${u.tenantId}:post:${postId}:1`,texto);
         await c.m.query(`insert into posts_comunidade(id,tenant_id,circulo_id,paciente_id,conteudo,status,modelo_versao,autor_usuario_id,geracao_membro,conteudo_criptografado)
           values($1,$2,$3,$4,'Conteudo privado','publicado',317,$5,$6,$7)`,[postId,u.tenantId,id,c.paciente!.id,u.usuarioId,m.geracao,bytes]);
@@ -53,7 +53,7 @@ export class ServicoPublicacoesPiloto {
     return this.base.executar(u,'comunidade',async c=>{
       const a=await this.ambiente(c,id);await this.post(a,postId);const m=a.perfis.get(c.paciente!.id)!;
       return this.base.comando(c,'conteudo.comentario.publicar',`${id}:${postId}`,d,{texto,geracao:m.geracao},async()=>{
-        if(d.versaoEsperada!==0) throw new BadRequestException('Versao inicial invalida.');
+        if(d.versaoEsperada!==0) throw new BadRequestException('Versão inicial inválida.');
         const commentId=randomUUID(),bytes=this.base.conteudo.cifrar(`${u.tenantId}:comentario:${commentId}:1`,texto);
         await c.m.query(`insert into comentarios_comunidade(id,tenant_id,circulo_id,post_id,paciente_id,autor_usuario_id,geracao_membro,conteudo_criptografado)
           values($1,$2,$3,$4,$5,$6,$7,$8)`,[commentId,u.tenantId,id,postId,c.paciente!.id,u.usuarioId,m.geracao,bytes]);
@@ -153,7 +153,7 @@ export class ServicoPublicacoesPiloto {
       const a=await this.ambiente(c,id),row=comentarioId ? await this.comentario(a,postId,comentarioId,true) : await this.post(a,postId,true);
       if(c.paciente && (row.paciente_id!==c.paciente.id || row.autor_usuario_id!==u.usuarioId)) throw new ForbiddenException('Somente o autor pode retirar.');
       return this.base.comando(c,'conteudo.retirar',`${id}:${row.id}`,d,{},async()=>{
-        if(('estado' in row ? row.estado : row.status)!=='publicado') throw new ConflictException('Publicacao ja retirada. Confira novamente.');
+        if(('estado' in row ? row.estado : row.status)!=='publicado') throw new ConflictException('Publicação já retirada. Confira novamente.');
         const versao='versao' in row ? row.versao : row.versao_piloto;
         this.base.versao(versao,d.versaoEsperada);await this.ocultarAlvo(c,id,postId,comentarioId);
         return {id:row.id,estado:'retirado',versao:versao+1};

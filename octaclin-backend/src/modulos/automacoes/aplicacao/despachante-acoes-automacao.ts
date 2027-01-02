@@ -37,7 +37,7 @@ export abstract class FalhaDefinitivaAcaoAutomacao extends Error {
 
 export class AcaoAutomacaoNaoDisponivel extends FalhaDefinitivaAcaoAutomacao {
   constructor(readonly tipo: TipoAcaoAutomacao) {
-    super('acao_nao_disponivel', 'Acao de automacao ainda nao habilitada.');
+    super('acao_nao_disponivel', 'Ação de automação ainda não habilitada.');
     this.name = 'AcaoAutomacaoNaoDisponivel';
   }
 }
@@ -47,8 +47,8 @@ export class DestinoAcaoAutomacaoInvalido extends FalhaDefinitivaAcaoAutomacao {
     super(
       codigo,
       codigo === 'paciente_obrigatorio'
-        ? 'A acao exige um paciente.'
-        : 'O destino da acao nao esta mais disponivel.'
+        ? 'A ação exige um paciente.'
+        : 'O destino da ação não está mais disponível.'
     );
     this.name = 'DestinoAcaoAutomacaoInvalido';
   }

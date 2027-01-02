@@ -32,7 +32,7 @@ export function lerSnapshotEdicaoGrupos(valor: unknown, equivalenciasParaParcial
   const envelope = objetoGrupo(valor, ['schemaSnapshotEdicao', 'documento', 'catalogosGrupos']);
   const documento = validarDocumentoEdicaoPlano(envelope.documento);
   const contextos = envelope.catalogosGrupos;
-  if (!contextos || typeof contextos !== 'object' || Array.isArray(contextos) || Object.keys(contextos).length > 10000) throw new Error('Snapshot de catalogo invalido.');
+  if (!contextos || typeof contextos !== 'object' || Array.isArray(contextos) || Object.keys(contextos).length > 10000) throw new Error('Snapshot de catálogo inválido.');
   const catalogos: ContextosCatalogoGrupo = Object.create(null);
   for (const [chave, valor] of Object.entries(contextos)) {
     const c = objetoGrupo(valor, ['itemChave', 'origemGrupo', 'snapshot']);
@@ -42,13 +42,13 @@ export function lerSnapshotEdicaoGrupos(valor: unknown, equivalenciasParaParcial
     const alternativa = pai?.substituicoes?.find(a => a.chaveCliente === chave);
     if (!snapshot || snapshot.origem !== 'catalogo' || !UUID_GRUPO.test(snapshot.alimentoComposicaoId ?? '') ||
       !snapshot.fonte || typeof snapshot.descricao !== 'string' || !alternativa?.origemGrupo ||
-      alternativa.alimentoComposicaoId !== snapshot.alimentoComposicaoId || !mesmaOrigemGrupo(origemGrupo, alternativa.origemGrupo)) throw new Error('Snapshot de catalogo invalido.');
+      alternativa.alimentoComposicaoId !== snapshot.alimentoComposicaoId || !mesmaOrigemGrupo(origemGrupo, alternativa.origemGrupo)) throw new Error('Snapshot de catálogo inválido.');
     const n = snapshot.nutrientesPor100g;
     const nutrientesInvalidos=!n||Object.values(n).some(v=>v!==undefined&&(typeof v!=='number'||!Number.isFinite(v)||v<0));
     const nutrientesEssenciaisAusentes=!n||[n.energiaKcal,n.proteinasG,n.carboidratosG,n.gordurasG].some(v=>v===undefined);
     const contextoFood05=equivalenciasParaParcial?.[chave];
     const parcialAutorizado=Boolean(contextoFood05&&contextoFood05.estado!=='desvinculada_manualmente'&&contextoFood05.alternativa.identidade===`catalogo:${snapshot.alimentoComposicaoId!.toLowerCase()}`&&contextoFood05.alternativa.nutrientes[contextoFood05.nutriente]!==undefined);
-    if (nutrientesInvalidos||(nutrientesEssenciaisAusentes&&!parcialAutorizado)) throw new Error('Composicao de catalogo invalida.');
+    if (nutrientesInvalidos||(nutrientesEssenciaisAusentes&&!parcialAutorizado)) throw new Error('Composição de catálogo inválida.');
     catalogos[chave] = { itemChave: c.itemChave as string, origemGrupo, snapshot };
   }
   return { documento, catalogos };

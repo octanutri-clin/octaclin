@@ -80,10 +80,10 @@ export function variaveisDoTipo(tipo: TipoDocumentoClinico): string[] {
  */
 export const MODELOS_PADRAO: Record<TipoDocumentoClinico, ModeloDocumento> = {
   declaracao_comparecimento: {
-    titulo: 'Declaracao de comparecimento',
+    titulo: 'Declaração de comparecimento',
     corpo: [
       'Declaro para os devidos fins que {{pacienteNome}} compareceu a atendimento nesta',
-      'clinica no dia {{dataConsulta}}, no periodo das {{horaInicio}} as {{horaFim}}',
+      'clínica no dia {{dataConsulta}}, no período das {{horaInicio}} às {{horaFim}}',
       '({{duracaoMinutos}} minutos), na modalidade {{modalidade}}.',
       '',
       '{{cidadeEmissao}}, {{dataEmissao}}.',
@@ -93,12 +93,12 @@ export const MODELOS_PADRAO: Record<TipoDocumentoClinico, ModeloDocumento> = {
     ].join('\n')
   },
   relatorio_alta: {
-    titulo: 'Relatorio de alta',
+    titulo: 'Relatório de alta',
     corpo: [
       'Paciente: {{pacienteNome}}',
-      'Periodo de acompanhamento: {{periodoInicio}} a {{periodoFim}}',
+      'Período de acompanhamento: {{periodoInicio}} a {{periodoFim}}',
       'Consultas realizadas: {{totalConsultas}}',
-      'Metas do plano concluidas: {{metasConcluidas}} de {{metasTotais}}',
+      'Metas do plano concluídas: {{metasConcluidas}} de {{metasTotais}}',
       '',
       '{{conteudo}}',
       '',
@@ -111,8 +111,8 @@ export const MODELOS_PADRAO: Record<TipoDocumentoClinico, ModeloDocumento> = {
   recibo_consulta: {
     titulo: 'Recibo',
     corpo: [
-      'Recebi de {{pacienteNome}} a importancia de {{valor}}, referente a atendimento',
-      'realizado em {{dataConsulta}}, das {{horaInicio}} as {{horaFim}}, na modalidade',
+      'Recebi de {{pacienteNome}} a importância de {{valor}}, referente a atendimento',
+      'realizado em {{dataConsulta}}, das {{horaInicio}} às {{horaFim}}, na modalidade',
       '{{modalidade}}.',
       '',
       'Forma de pagamento: {{formaPagamento}}',

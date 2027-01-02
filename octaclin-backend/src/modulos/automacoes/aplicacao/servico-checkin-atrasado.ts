@@ -65,9 +65,9 @@ export class ServicoCheckinAtrasado {
       const regra = await gerenciador.getRepository(RegraAutomacaoOrm).findOne({
         where: { id: regraId, tenantId, ...(profissionalIdDoUsuario ? { profissionalId: profissionalIdDoUsuario } : {}) }
       });
-      if (!regra) throw new NotFoundException('Regra de automacao nao encontrada.');
+      if (!regra) throw new NotFoundException('Regra de automação não encontrada.');
       if (!ehGatilhoCheckinAtrasado(regra.gatilho)) {
-        throw new BadRequestException('Esta regra nao usa o gatilho de checkin atrasado.');
+        throw new BadRequestException('Esta regra não usa o gatilho de checkin atrasado.');
       }
 
       const configuracao = normalizarConfiguracaoCheckinAtrasado(regra.gatilho);

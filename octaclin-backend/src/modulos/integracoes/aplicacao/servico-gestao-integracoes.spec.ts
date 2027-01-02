@@ -44,7 +44,7 @@ describe('ServicoGestaoIntegracoes', () => {
     const servico = new ServicoGestaoIntegracoes(executor as never, {} as never, auditoria as never, {} as never);
 
     await expect(servico.reprocessarEntrega('tenant-1', 'usuario-1', 'entrega-confirmada'))
-      .rejects.toThrow('Entrega de webhook com falha nao encontrada.');
+      .rejects.toThrow('Entrega de webhook com falha não encontrada.');
     expect(repositorio.findOne).toHaveBeenCalledWith({
       where: { id: 'entrega-confirmada', tenantId: 'tenant-1', status: 'falhou' },
       select: { assinaturaId: true }
@@ -118,7 +118,7 @@ describe('ServicoGestaoIntegracoes', () => {
     const servico = new ServicoGestaoIntegracoes(executor as never, {} as never, { registrar: jest.fn() } as never, concessao as never);
 
     await expect(servico.reprocessarEntrega('tenant-1', 'profissional-1', 'entrega-1', { usuarioId: 'profissional-1' }))
-      .rejects.toThrow('Entrega de webhook com falha nao encontrada.');
+      .rejects.toThrow('Entrega de webhook com falha não encontrada.');
     expect(repositorioEntregas.update).not.toHaveBeenCalled();
   });
 
@@ -202,7 +202,7 @@ describe('ServicoGestaoIntegracoes', () => {
 
       const pedido = servico.reprocessarEntrega('tenant-1', 'profissional-1', 'entrega-1', { usuarioId: 'profissional-1' });
       await expect(pedido).rejects.toBeInstanceOf(NotFoundException);
-      await expect(pedido).rejects.toThrow('Entrega de webhook com falha nao encontrada.');
+      await expect(pedido).rejects.toThrow('Entrega de webhook com falha não encontrada.');
       expect(repositorioEntregas.findOne).toHaveBeenCalledTimes(1);
       expect(repositorioEntregas.update).not.toHaveBeenCalled();
     });

@@ -515,7 +515,7 @@ function EditorCadastroPaciente({ pacienteId, nomeCompleto: nomeInicial, dataNas
         {sucesso ? <p role="status" className="mb-4 rounded-md border border-sucesso-borda bg-sucesso-suave px-3 py-2 text-sm text-sucesso-forte">{sucesso}</p> : null}
         {!carregando && bases ? (
           <ContextoCadastro.Provider value={{ prefixo: prefixoCampos, erros: errosCampos, aoEditar: editarCampo }}>
-          <div ref={painelRef} style={{ overflowWrap: 'anywhere' }} className="grid min-w-0 grid-cols-1 max-h-[65vh] gap-6 overflow-y-auto pr-1">
+          <div ref={painelRef} data-aviso-proprio={temPendencias || salvando !== null ? '' : undefined} style={{ overflowWrap: 'anywhere' }} className="grid min-w-0 grid-cols-1 max-h-[65vh] gap-6 overflow-y-auto pr-1">
             {qualidade ? <section className="grid min-w-0 grid-cols-1 gap-4 rounded-md border border-linha bg-superficie-hover p-4" aria-labelledby="qualidade-cadastro-titulo">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>

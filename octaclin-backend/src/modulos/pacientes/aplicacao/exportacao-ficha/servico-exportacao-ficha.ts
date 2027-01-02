@@ -53,8 +53,8 @@ export class ServicoExportacaoFicha {
   /** Autoriza, lê a ficha numa foto só do banco e devolve o ZIP em fluxo. `sinal` avisa que quem pediu saiu ou que o prazo acabou. */
   async exportar(usuario: UsuarioAutenticado, pacienteId: string, origem: OrigemPedido, sinal?: AbortSignal): Promise<AsyncGenerator<Uint8Array>> {
     // As fotos clínicas são restritas a estes papéis; a exportação leva todas.
-    if (usuario.papel !== 'Professional' && usuario.papel !== 'SuperAdmin') throw new ForbiddenException('Exportacao restrita a equipe clinica.');
-    if (this.emAndamento >= SIMULTANEAS) throw new ServiceUnavailableException('Ja ha uma exportacao em andamento. Tente em alguns minutos.');
+    if (usuario.papel !== 'Professional' && usuario.papel !== 'SuperAdmin') throw new ForbiddenException('Exportação restrita à equipe clínica.');
+    if (this.emAndamento >= SIMULTANEAS) throw new ServiceUnavailableException('Já há uma exportação em andamento. Tente em alguns minutos.');
     this.emAndamento += 1;
     try {
       const geradoEm = new Date();
@@ -68,7 +68,7 @@ export class ServicoExportacaoFicha {
           where: { id: pacienteId, tenantId: usuario.tenantId, statusCicloVida: Not('DELETED'), ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) },
           select: { id: true }
         });
-        if (!existe) throw new NotFoundException('Paciente nao encontrado.');
+        if (!existe) throw new NotFoundException('Paciente não encontrado.');
         // Decisão do proprietário (2026-12-24): o administrador leva as restrições na exportação, inclusive de ficha arquivada.
         // O profissional segue a regra da tela.
         const comRestricoes = usuario.papel === 'SuperAdmin' || await autorizarRestricaoClinica(gerenciador, this.concessoes, usuario, pacienteId, 'leitura')
@@ -87,7 +87,7 @@ export class ServicoExportacaoFicha {
         return lida;
       }, 'REPEATABLE READ', sinal ? AbortSignal.any([sinal, prazo]) : prazo);
       if (ficha.anexos.length + ARQUIVOS_FIXOS > MAXIMO_ENTRADAS_ZIP || ficha.anexos.reduce((soma, a) => soma + a.tamanho, 0) > LIMITE_ANEXOS_BYTES) {
-        throw new PayloadTooLargeException('Os anexos desta ficha passam do limite de uma exportacao.');
+        throw new PayloadTooLargeException('Os anexos desta ficha passam do limite de uma exportação.');
       }
       const zip = this.gerar(usuario, pacienteId, origem, ficha, timezone, geradoEm, sinal);
       // Gerador que nunca começou não executa o `finally`: sem este passo, quem desiste antes do primeiro byte prende a vaga.
@@ -96,11 +96,11 @@ export class ServicoExportacaoFicha {
     } catch (erro) {
       this.emAndamento -= 1;
       if (erro instanceof HttpException) throw erro;
-      if (sinal?.aborted) throw new ServiceUnavailableException('A exportacao foi interrompida.');
+      if (sinal?.aborted) throw new ServiceUnavailableException('A exportação foi interrompida.');
       // A mensagem de um erro do banco pode levar parâmetro: no log, só a classe e o código.
       const { name, code } = erro as { name?: string; code?: string };
       this.logger.error(`Exportacao da ficha falhou: ${name ?? 'Error'} ${code ?? ''}`.trim());
-      throw new ServiceUnavailableException('Nao foi possivel gerar a exportacao.');
+      throw new ServiceUnavailableException('Não foi possível gerar a exportação.');
     }
   }
 

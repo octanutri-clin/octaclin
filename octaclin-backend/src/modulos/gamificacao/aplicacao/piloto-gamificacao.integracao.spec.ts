@@ -76,7 +76,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     const d={chave:randomUUID(),versaoEsperada:0,titulo:'Concorrencia sintetica',icone:'award'};
     const [a,b]=await Promise.all([conquistas.conceder(prof,pacienteId,d),conquistas.conceder(prof,pacienteId,d)]);
     expect(a).toEqual(b);
-    await expect(conquistas.conceder(prof,pacienteId,{...d,titulo:'Divergente'})).rejects.toThrow('Chave ja usada');
+    await expect(conquistas.conceder(prof,pacienteId,{...d,titulo:'Divergente'})).rejects.toThrow('Chave já usada');
   });
   it('snapshot e autor nao podem ser sobrescritos pela role runtime', async () => {
     const g=await criar();
@@ -91,13 +91,13 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     expect(privacidade.itens.every(row=>!('titulo' in row) && !('descricao' in row))).toBe(true);
     const revoked=await conquistas.consentir(patient,g.id,{chave:randomUUID(),versaoEsperada:1,aceitar:false,geracao:shared.geracao,termoVersao:TERMO_CONQUISTAS});
     expect(revoked.aceito).toBe(false);
-    await expect(conquistas.listarPortal(patient,{})).rejects.toThrow('Piloto indisponivel');
+    await expect(conquistas.listarPortal(patient,{})).rejects.toThrow('Piloto indisponível');
     await config.atualizar(prof.tenantId,gestor,{conquistas:true,comunidade:true,versaoEsperada:2});
     expect((await conquistas.listarPortal(patient,{})).itens.find(row => row.id===g.id)).not.toHaveProperty('titulo');
   });
   it('convite, aceite, publicacao imediata, comentario e reacao usam somente o escopo aceito', async () => {
     const r=await circulos.criar(prof,{chave:randomUUID(),versaoEsperada:0,nome:'Circulo sintetico',objetivo:'Convivencia sintetica'});
-    await expect(publicacoes.publicar(patient,r.id,{chave:randomUUID(),versaoEsperada:0,texto:'Sem convite'})).rejects.toThrow('Participacao indisponivel');
+    await expect(publicacoes.publicar(patient,r.id,{chave:randomUUID(),versaoEsperada:0,texto:'Sem convite'})).rejects.toThrow('Participação indisponível');
     const convite=await circulos.convidar(prof,r.id,pacienteId,{chave:randomUUID(),versaoEsperada:0});
     const preview=(await circulos.listar(patient,{})).itens.find(item=>item.id===r.id);
     expect(preview).toMatchObject({destinatarios:{clinica:'Clinica sintetica',profissional:'Profissional sintetico'}});
@@ -114,14 +114,14 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     const [row]=await executor.executar(patient.tenantId,m=>m.query('select conteudo,status,conteudo_criptografado from posts_comunidade where tenant_id=$1 and id=$2',[patient.tenantId,p.id]));
     expect(row.status).toBe('publicado');expect(row.conteudo).toBe('Conteudo privado');expect(row.conteudo_criptografado.toString()).not.toContain('Publicacao sintetica');
     await circulos.sair(patient,r.id,{chave:randomUUID(),versaoEsperada:2});
-    await expect(publicacoes.curtir(patient,r.id,p.id,undefined,{chave:randomUUID(),versaoEsperada:1,curti:true})).rejects.toThrow('Participacao indisponivel');
+    await expect(publicacoes.curtir(patient,r.id,p.id,undefined,{chave:randomUUID(),versaoEsperada:1,curti:true})).rejects.toThrow('Participação indisponível');
     const [hidden]=await executor.executar(patient.tenantId,m=>m.query('select status,eliminar_em from posts_comunidade where tenant_id=$1 and id=$2',[patient.tenantId,p.id]));
     expect(hidden.status).toBe('oculto');expect(hidden.eliminar_em).toBeInstanceOf(Date);
     expect((await publicacoes.feed(prof,r.id,{})).itens).toEqual([]);
     const novo=await circulos.convidar(prof,r.id,pacienteId,{chave:randomUUID(),versaoEsperada:3});
     await circulos.aceitar(patient,r.id,{chave:randomUUID(),versaoEsperada:novo.versao,geracao:novo.geracao,termoVersao:TERMO_COMUNIDADE,nomeExibicao:'Novo aceite sintetico'});
     expect((await publicacoes.feed(patient,r.id,{})).itens).toEqual([]);
-    await expect(publicacoes.comentarios(patient,r.id,p.id,{})).rejects.toThrow('Publicacao nao encontrada');
+    await expect(publicacoes.comentarios(patient,r.id,p.id,{})).rejects.toThrow('Publicação não encontrada');
   });
 
   it('denuncia e privada; decisao de retirada oculta conteudo e replay nao o republica', async () => {
@@ -193,13 +193,13 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     const [pr]=await owner!.query('insert into profissionais(tenant_id,usuario_id,nome_criptografado) values($1,$2,$3) returning id',[prof.tenantId,u.id,Buffer.from('sintetica')]);
     await owner!.query('update pacientes set profissional_responsavel_id=$2 where id=$1',[pacienteId,pr.id]);
     try {
-      await expect(conquistas.listarProfissional(prof,pacienteId,{})).rejects.toThrow('Paciente nao encontrado');
+      await expect(conquistas.listarProfissional(prof,pacienteId,{})).rejects.toThrow('Paciente não encontrado');
       expect((await conquistas.listarPortal(patient,{})).itens.some(g=>g.id===grant.id)).toBe(false);
     } finally { await owner!.query('update pacientes set profissional_responsavel_id=$2 where id=$1',[pacienteId,profId]); }
   });
   it('usuario revogado no banco nao consegue usar identidade antiga',async()=>{
     await owner!.query('update usuarios set ativo=false where id=$1',[prof.usuarioId]);
-    try { await expect(conquistas.listarProfissional(prof,pacienteId,{})).rejects.toThrow('Acesso nao autorizado'); }
+    try { await expect(conquistas.listarProfissional(prof,pacienteId,{})).rejects.toThrow('Acesso não autorizado'); }
     finally { await owner!.query('update usuarios set ativo=true where id=$1',[prof.usuarioId]); }
   });
   it('modelo do snapshot nao pode ser rebaixado para contornar o trigger',async()=>{
@@ -212,7 +212,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     const [user]=await owner!.query(`insert into usuarios(tenant_id,email_hash,email_criptografado,senha_hash,role) values($1,$2,$3,'sintetica','Patient') returning id`,[prof.tenantId,randomUUID(),Buffer.from('sintetica')]);
     const [pac]=await owner!.query("insert into pacientes(tenant_id,usuario_id,profissional_responsavel_id,nome_criptografado,data_nascimento) values($1,$2,$3,$4,'1991-01-01') returning id",[prof.tenantId,user.id,profId,Buffer.from('sintetica')]);
     const outra:UsuarioAutenticado={...patient,usuarioId:user.id};
-    await expect(publicacoes.feed(outra,r.id,{})).rejects.toThrow('Participacao indisponivel');
+    await expect(publicacoes.feed(outra,r.id,{})).rejects.toThrow('Participação indisponível');
     for(const [ator,pid,nome] of [[patient,pacienteId,'Pessoa A sintetica'],[outra,pac.id,'Pessoa B sintetica']] as const) {
       const inv=await circulos.convidar(prof,r.id,pid,{chave:randomUUID(),versaoEsperada:0});
       await circulos.aceitar(ator,r.id,{chave:randomUUID(),versaoEsperada:inv.versao,geracao:inv.geracao,termoVersao:TERMO_COMUNIDADE,nomeExibicao:nome});
@@ -239,7 +239,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     const first=await publicacoes.feed(patient,r.id,{});expect(first.itens).toHaveLength(20);expect(first.temMais).toBe(true);
     const next=await publicacoes.feed(patient,r.id,{cursor:first.proximoCursor});expect(next.itens.length).toBeGreaterThan(0);
     expect(next.itens.some(row=>first.itens.some(before=>before.id===row.id))).toBe(false);
-    await expect(publicacoes.feed(prof,r.id,{cursor:first.proximoCursor})).rejects.toThrow('Conteudo indisponivel');
+    await expect(publicacoes.feed(prof,r.id,{cursor:first.proximoCursor})).rejects.toThrow('Conteúdo indisponível');
   });
   it('excecao legal preserva somente evidencia ate o prazo e nunca projeta texto ao gestor',async()=>{
     const [row]=await owner!.query('select id,versao from denuncias_comunidade where tenant_id=$1 limit 1',[prof.tenantId]);
@@ -247,7 +247,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     const service=new ServicoExcecaoRetencaoPiloto(config,publicacoes.base);
     const list=await service.listar(gestor) as {itens:Array<Record<string,unknown>>;temMais:boolean};
     expect(list.itens).toContainEqual(expect.objectContaining({id:row.id,versao:Number(row.versao),holdAte:null}));
-    expect(JSON.stringify(list)).not.toContain('evidencia');
+    expect(JSON.stringify(list)).not.toContain('evidência');
     const result=await service.registrar(prof.tenantId,gestor,row.id,{chave:randomUUID(),versaoEsperada:row.versao,holdAte:new Date(Date.now()+86400000).toISOString(),justificativa:'Necessidade legal sintetica explicitamente confirmada',confirmacaoLegal:true});
     expect(result).not.toHaveProperty('evidencia');
     await owner!.query("update denuncias_comunidade set eliminar_em=now()-interval '1 second' where id=$1",[row.id]);
@@ -263,7 +263,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     await circulos.revogar(prof,r.id,pacienteId,{chave:randomUUID(),versaoEsperada:member.versao});
     expect((await circulos.obterConvite(prof,r.id,pacienteId)).estado).toBe('revogado');
     expect((await circulos.listar(patient,{})).itens.some(row=>row.id===r.id)).toBe(false);
-    await expect(publicacoes.feed(patient,r.id,{})).rejects.toThrow('Participacao indisponivel');
+    await expect(publicacoes.feed(patient,r.id,{})).rejects.toThrow('Participação indisponível');
   });
 
   it('role runtime nao reescreve uma revisao nem apaga antes do prazo',async()=>{
@@ -279,7 +279,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       const circles=await circulos.listarParticipacoes(patient,{});
       expect(circles.itens.length).toBeGreaterThan(0);expect(circles.itens.every(r=>!('nome' in r) && !('objetivo' in r))).toBe(true);
       const consents=await conquistas.listarConsentimentos(patient,{});expect(consents.itens.every(r=>!('titulo' in r))).toBe(true);
-      await expect(publicacoes.feed(patient,circles.itens[0].id,{})).rejects.toThrow('Piloto indisponivel');
+      await expect(publicacoes.feed(patient,circles.itens[0].id,{})).rejects.toThrow('Piloto indisponível');
     } finally { await config.atualizar(prof.tenantId,gestor,{conquistas:true,comunidade:true,versaoEsperada:4}); }
   });
 
@@ -291,7 +291,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
     const command={chave:randomUUID(),versaoEsperada:1};
     expect(await publicacoes.retirar(prof,r.id,post.id,undefined,command)).toMatchObject({versao:2,estado:'retirado'});
     expect(await publicacoes.retirar(prof,r.id,post.id,undefined,command)).toMatchObject({versao:2,estado:'retirado'});
-    await expect(publicacoes.retirar(prof,r.id,post.id,undefined,{chave:randomUUID(),versaoEsperada:2})).rejects.toThrow('Publicacao ja retirada');
+    await expect(publicacoes.retirar(prof,r.id,post.id,undefined,{chave:randomUUID(),versaoEsperada:2})).rejects.toThrow('Publicação já retirada');
     const [stored]=await owner!.query('select versao_piloto from posts_comunidade where id=$1',[post.id]);expect(stored.versao_piloto).toBe(2);
   });
 
@@ -304,7 +304,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       circulos.sair(patient,r.id,{chave:randomUUID(),versaoEsperada:accepted.versao})
     ]);
     expect(saida.status).toBe('fulfilled');expect((await publicacoes.feed(prof,r.id,{})).itens).toEqual([]);
-    await expect(publicacoes.publicar(patient,r.id,{chave:randomUUID(),versaoEsperada:0,texto:'Texto apos saida'})).rejects.toThrow('Participacao indisponivel');
+    await expect(publicacoes.publicar(patient,r.id,{chave:randomUUID(),versaoEsperada:0,texto:'Texto apos saida'})).rejects.toThrow('Participação indisponível');
   });
 
   it('transferencia e retorno antes do cron nao restauram consentimento nem conteudo', async () => {

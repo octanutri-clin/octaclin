@@ -212,11 +212,11 @@ export class ServicoPacientes {
           statusCicloVida: Not('DELETED')
         }
       });
-      if (!visivel) throw new NotFoundException('Paciente nao encontrado.');
+      if (!visivel) throw new NotFoundException('Paciente não encontrado.');
       return this.mapearResposta(visivel);
     }
     // CV-02a (R4-684-04): papel sem carteira profissional também não recebe ficha DELETED pelo replay.
-    if (paciente.statusCicloVida === 'DELETED') throw new NotFoundException('Paciente nao encontrado.');
+    if (paciente.statusCicloVida === 'DELETED') throw new NotFoundException('Paciente não encontrado.');
     return this.mapearResposta(paciente);
   }
 
@@ -233,7 +233,7 @@ export class ServicoPacientes {
     limite = 25,
     filtros: ListarPacientesDto & Partial<BuscarPacientesProtegidosDto> = new ListarPacientesDto()
   ): Promise<{ itens: PacienteRespostaDto[]; total: number }> {
-    if (tenantId !== usuario.tenantId) throw new ForbiddenException('Tenant invalido.');
+    if (tenantId !== usuario.tenantId) throw new ForbiddenException('Tenant inválido.');
     const paginaNormalizada = Math.max(1, pagina);
     const limiteNormalizado = Math.min(100, Math.max(1, limite));
 
@@ -399,7 +399,7 @@ export class ServicoPacientes {
 
       if (dados.profissionalResponsavelId) {
         if (usuario.papel === 'Professional') {
-          throw new ForbiddenException('Profissional nao pode reatribuir o paciente para outro profissional.');
+          throw new ForbiddenException('Profissional não pode reatribuir o paciente para outro profissional.');
         }
         await this.garantirProfissionalResponsavelExiste(gerenciador, tenantId, dados.profissionalResponsavelId);
         paciente.profissionalResponsavelId = dados.profissionalResponsavelId;
@@ -441,11 +441,11 @@ export class ServicoPacientes {
         statusCicloVida: Not('DELETED'),
         ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
       };
-      await this.exigirEscritaNaFichaLocalizada(gerenciador, escopo, 'Paciente nao encontrado.');
+      await this.exigirEscritaNaFichaLocalizada(gerenciador, escopo, 'Paciente não encontrado.');
       const resultado = await gerenciador.getRepository(PacienteOrm).update(escopo, { arquivadoEm: new Date() });
 
       if (!resultado.affected) {
-        throw new NotFoundException('Paciente nao encontrado.');
+        throw new NotFoundException('Paciente não encontrado.');
       }
       // FOOD06 P2d-3a: arquivar encerra as representações no portal; restaurar não as revive.
       await revogarVinculosDoPaciente(gerenciador, tenantId, pacienteId, usuario.usuarioId, 'arquivamento');
@@ -467,9 +467,9 @@ export class ServicoPacientes {
         statusCicloVida: Not('DELETED'),
         ...(profissionalResponsavelId ? { profissionalResponsavelId } : {})
       };
-      await this.exigirEscritaNaFichaLocalizada(gerenciador, escopo, 'Paciente arquivado nao encontrado.');
+      await this.exigirEscritaNaFichaLocalizada(gerenciador, escopo, 'Paciente arquivado não encontrado.');
       const resultado = await gerenciador.getRepository(PacienteOrm).update(escopo, { arquivadoEm: null });
-      if (!resultado.affected) throw new NotFoundException('Paciente arquivado nao encontrado.');
+      if (!resultado.affected) throw new NotFoundException('Paciente arquivado não encontrado.');
     });
   }
 
@@ -495,7 +495,7 @@ export class ServicoPacientes {
       const where = { id: pacienteId, tenantId, ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) };
       // O portal trava conta → ficha. Trave apenas a conta Patient e confirme o vínculo sob lock na ficha.
       const vinculoInicial = await repositorio.findOne({ where, select: { id: true, usuarioId: true } });
-      if (!vinculoInicial) throw new NotFoundException('Paciente nao encontrado.');
+      if (!vinculoInicial) throw new NotFoundException('Paciente não encontrado.');
       const conta = vinculoInicial.usuarioId
         ? await gerenciador.getRepository(UsuarioOrm).findOne({
           where: { id: vinculoInicial.usuarioId, tenantId, role: 'Patient' },
@@ -507,12 +507,12 @@ export class ServicoPacientes {
       // (`FOR KEY SHARE`). A limpeza espera as mensagens com envio em andamento, e um envio que falha insere uma
       // notificação desta ficha: com `FOR UPDATE`, um esperaria o outro.
       const paciente = await repositorio.findOne({ where, lock: { mode: 'for_no_key_update' } });
-      if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+      if (!paciente) throw new NotFoundException('Paciente não encontrado.');
       if ((paciente.usuarioId ?? null) !== (vinculoInicial.usuarioId ?? null)) {
-        throw new ConflictException('O vinculo da conta mudou. Solicite a eliminacao novamente.');
+        throw new ConflictException('O vínculo da conta mudou. Solicite a eliminação novamente.');
       }
       if (paciente.statusCicloVida === 'DELETED') {
-        throw new ConflictException('Os dados deste paciente ja foram eliminados.');
+        throw new ConflictException('Os dados deste paciente já foram eliminados.');
       }
       await invalidarContextoPiloto317(gerenciador, tenantId, { pacienteId });
 
@@ -579,7 +579,7 @@ export class ServicoPacientes {
          where tenant_id = $1 and id = $2 and status_ciclo_vida = 'DELETED'`,
         [tenantId, pacienteId]
       );
-      if (limpas !== 1) throw new InternalServerErrorException('Nao foi possivel concluir a eliminacao.');
+      if (limpas !== 1) throw new InternalServerErrorException('Não foi possível concluir a eliminação.');
       let contaEliminadaId: string | undefined;
       if (conta) {
         // Decisão do proprietário (2026-12-17): no DELETED a conta do portal é desativada e perde e-mail e senha,
@@ -633,8 +633,8 @@ export class ServicoPacientes {
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
         where: { id: pacienteId, tenantId, ...(profissionalResponsavelId ? { profissionalResponsavelId } : {}) }
       });
-      if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
-      if (!paciente.usuarioId) throw new BadRequestException('Paciente nao possui conta de acesso.');
+      if (!paciente) throw new NotFoundException('Paciente não encontrado.');
+      if (!paciente.usuarioId) throw new BadRequestException('Paciente não possui conta de acesso.');
 
       await invalidarContextoPiloto317(gerenciador, tenantId, { pacienteId });
       const agora = new Date();
@@ -896,7 +896,7 @@ export class ServicoPacientes {
       const tarefa = await repositorio.findOne({ where: { id: tarefaId, tenantId, pacienteId } });
 
       if (!tarefa) {
-        throw new NotFoundException('Tarefa de acompanhamento nao encontrada.');
+        throw new NotFoundException('Tarefa de acompanhamento não encontrada.');
       }
 
       if (dados.status) {
@@ -986,10 +986,10 @@ export class ServicoPacientes {
     const expiraEm = new Date(dados.expiraEm);
     const agora = new Date();
     if (Number.isNaN(expiraEm.getTime()) || expiraEm <= agora) {
-      throw new BadRequestException('A expiracao do override deve ser uma data futura.');
+      throw new BadRequestException('A expiração do override deve ser uma data futura.');
     }
     if (expiraEm.getTime() - agora.getTime() > LIMITE_DIAS_OVERRIDE_PRIORIDADE * 24 * 60 * 60 * 1000) {
-      throw new BadRequestException(`A expiracao do override nao pode passar de ${LIMITE_DIAS_OVERRIDE_PRIORIDADE} dias.`);
+      throw new BadRequestException(`A expiração do override não pode passar de ${LIMITE_DIAS_OVERRIDE_PRIORIDADE} dias.`);
     }
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -1045,7 +1045,7 @@ export class ServicoPacientes {
       const repositorio = gerenciador.getRepository(PrioridadeAcompanhamentoPacienteOrm);
       const atual = await repositorio.findOne({ where: { tenantId, pacienteId }, lock: { mode: 'pessimistic_write' } });
       if (!atual || !atual.overrideFaixa) {
-        throw new NotFoundException('Nao ha override ativo para este paciente.');
+        throw new NotFoundException('Não há override ativo para este paciente.');
       }
 
       await this.registrarEventoPrioridade(gerenciador, tenantId, pacienteId, 'override_removido', atual, usuario.usuarioId);
@@ -1340,8 +1340,8 @@ export class ServicoPacientes {
       const proximaConduta: ProntuarioPacienteRespostaDto['resumo']['proximaConduta'] = falhaComunicacao
         ? {
             tipo: 'falha_comunicacao',
-            titulo: 'Revisar falha de comunicacao',
-            descricao: 'Uma mensagem para este paciente nao foi entregue.',
+            titulo: 'Revisar falha de comunicação',
+            descricao: 'Uma mensagem para este paciente não foi entregue.',
             destino: 'mensagens',
             referenciaId: falhaComunicacao.id,
             dataReferencia: falhaComunicacao.criadoEm
@@ -1358,7 +1358,7 @@ export class ServicoPacientes {
           : formulariosPendentes[0]
             ? {
                 tipo: 'formulario_pendente',
-                titulo: 'Acompanhar formulario pendente',
+                titulo: 'Acompanhar formulário pendente',
                 descricao: `${formulariosPendentes.length} envio(s) aguardando resposta do paciente.`,
                 destino: 'formularios',
                 referenciaId: formulariosPendentes[0].id,
@@ -1367,7 +1367,7 @@ export class ServicoPacientes {
             : proximaConsulta
               ? {
                   tipo: 'consulta_agendada',
-                  titulo: 'Preparar proxima consulta',
+                  titulo: 'Preparar próxima consulta',
                   descricao: proximaConsulta.titulo,
                   destino: 'agenda',
                   referenciaId: proximaConsulta.id,
@@ -1441,7 +1441,7 @@ export class ServicoPacientes {
       || !usuario.permissoes.includes('pacientes.ler')
       || !usuario.permissoes.includes('questionarios.ler')
     ) {
-      throw new ForbiddenException('Permissao insuficiente para leitura longitudinal.');
+      throw new ForbiddenException('Permissão insuficiente para leitura longitudinal.');
     }
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -1709,7 +1709,7 @@ export class ServicoPacientes {
           CROSS JOIN contexto
           WHERE envio.tenant_id = $1 AND envio.paciente_id = $2
           UNION ALL
-          SELECT resposta.id::text, 'resposta_formulario'::text, 'Resposta de formulario',
+          SELECT resposta.id::text, 'resposta_formulario'::text, 'Resposta de formulário',
             COALESCE(resposta.finalizado_em, resposta.criado_em),
             CASE WHEN resposta.finalizado_em IS NULL THEN 'em_andamento' ELSE 'finalizado' END,
             resposta.envio_questionario_id, 'Formularios',
@@ -1777,7 +1777,7 @@ export class ServicoPacientes {
             AND versao.publicada_em IS NOT NULL AND $9::boolean
           UNION ALL
           SELECT avaliacao.id::text, 'avaliacao_antropometrica'::text,
-            'Avaliacao antropometrica', avaliacao.avaliada_em::timestamptz,
+            'Avaliação antropométrica', avaliacao.avaliada_em::timestamptz,
             CASE WHEN avaliacao.excluida_em IS NULL THEN 'registrada' ELSE 'excluida' END,
             avaliacao.id, 'Antropometria',
             COALESCE(profissional.id, contexto.profissional_responsavel_id), avaliacao.autor_usuario_id,
@@ -1807,7 +1807,7 @@ export class ServicoPacientes {
           CROSS JOIN contexto
           WHERE documento.tenant_id = $1 AND documento.paciente_id = $2
           UNION ALL
-          SELECT arquivo.id::text, 'anexo_confirmado'::text, 'Anexo clinico confirmado',
+          SELECT arquivo.id::text, 'anexo_confirmado'::text, 'Anexo clínico confirmado',
             arquivo.confirmado_em, 'confirmado', arquivo.id, 'Anexos',
             contexto.profissional_responsavel_id, NULL::uuid,
             jsonb_build_object('categoria', arquivo.categoria, 'tipoMidia', arquivo.tipo, 'mimeType', arquivo.mime_type),
@@ -1831,7 +1831,7 @@ export class ServicoPacientes {
           CROSS JOIN contexto
           WHERE coleta.tenant_id = $1 AND coleta.paciente_id = $2
           UNION ALL
-          SELECT fotografia.id::text, 'evolucao_fotografica'::text, 'Serie fotografica clinica',
+          SELECT fotografia.id::text, 'evolucao_fotografica'::text, 'Série fotográfica clínica',
             fotografia.capturada_em::timestamptz,
             CASE WHEN fotografia.excluida_em IS NULL THEN 'registrada' ELSE 'excluida' END,
             fotografia.id, 'Evolucao fotografica',
@@ -1908,7 +1908,7 @@ export class ServicoPacientes {
   private async garantirLimitePermitido(tenantId: string, recurso: 'pacientes') {
     const limite = await this.portalCliente.checarLimite(tenantId, recurso);
     if (!limite.permitido) {
-      throw new ForbiddenException(limite.mensagem ?? 'Limite do plano atingido para esta acao.');
+      throw new ForbiddenException(limite.mensagem ?? 'Limite do plano atingido para esta ação.');
     }
   }
 
@@ -1932,10 +1932,10 @@ export class ServicoPacientes {
       const idadeParaAutorizacao = idadeNaData(paciente.dataNascimento, dados.avaliadaEm ?? dataCivil(new Date()));
       if (dados.pediatrico || (idadeParaAutorizacao !== undefined && idadeParaAutorizacao < 20)) {
         if (usuario.papel !== 'Professional' || !usuario.permissoes.includes('pacientes.gerenciar') || usuario.tenantId !== tenantId || usuario.usuarioId !== autorUsuarioId) {
-          throw new ForbiddenException('Escrita pediatrica exige profissional autorizado.');
+          throw new ForbiddenException('Escrita pediátrica exige profissional autorizado.');
         }
       }
-      if ((dados.condicaoGestacional || dados.gestacao || dados.pediatrico) && !dados.chaveCriacao) throw new BadRequestException('Chave de confirmacao obrigatoria.');
+      if ((dados.condicaoGestacional || dados.gestacao || dados.pediatrico) && !dados.chaveCriacao) throw new BadRequestException('Chave de confirmação obrigatória.');
       const repositorio = gerenciador.getRepository(AvaliacaoAntropometricaOrm);
       const fingerprint = fingerprintGestacional({ pacienteId,dados });
       if (dados.chaveCriacao) {
@@ -1950,7 +1950,7 @@ export class ServicoPacientes {
       const consultaId = await resolverConsultaOpcional(gerenciador, tenantId, pacienteId, dados.consultaId);
 
       const avaliadaEm = dados.avaliadaEm ?? dataCivil(new Date());
-      if (!dataGestacionalValida(avaliadaEm) || avaliadaEm > dataCivil(new Date())) throw new BadRequestException('Data da avaliacao invalida ou futura.');
+      if (!dataGestacionalValida(avaliadaEm) || avaliadaEm > dataCivil(new Date())) throw new BadRequestException('Data da avaliação inválida ou futura.');
       const protocolo = dados.protocolo ?? 'nenhum';
       const idadeAnos = idadeNaData(dados.pediatrico?.nascimento ?? paciente.dataNascimento, avaliadaEm);
       const perfil = await gerenciador.getRepository(PerfilCadastroPacienteOrm).findOne({
@@ -1958,31 +1958,31 @@ export class ServicoPacientes {
       });
       let identificacao: { condicaoBiologica?: string } | undefined;
       try { identificacao = perfil?.identificacaoCriptografada ? JSON.parse(this.criptografia.descriptografar(perfil.identificacaoCriptografada)) as { condicaoBiologica?: string } : undefined; }
-      catch { throw new ConflictException('Perfil indisponivel. Confira o cadastro antes de registrar.'); }
+      catch { throw new ConflictException('Perfil indisponível. Confira o cadastro antes de registrar.'); }
       const perfilGestante = identificacao?.condicaoBiologica === 'gestante';
       const condicao = dados.condicaoGestacional ?? (perfilGestante ? 'gestante' : identificacao?.condicaoBiologica && identificacao.condicaoBiologica !== 'nao_informada' ? 'nao_gestante' : 'nao_informada');
-      if (dados.condicaoGestacional && identificacao?.condicaoBiologica && identificacao.condicaoBiologica !== 'nao_informada' && (dados.condicaoGestacional === 'gestante') !== perfilGestante && dados.confirmarDivergenciaPerfil !== true) throw new ConflictException('Confirme a divergencia com a condicao do cadastro.');
-      if (dados.gestacao && condicao !== 'gestante') throw new BadRequestException('Contexto gestacional exige condicao gestante.');
+      if (dados.condicaoGestacional && identificacao?.condicaoBiologica && identificacao.condicaoBiologica !== 'nao_informada' && (dados.condicaoGestacional === 'gestante') !== perfilGestante && dados.confirmarDivergenciaPerfil !== true) throw new ConflictException('Confirme a divergência com a condição do cadastro.');
+      if (dados.gestacao && condicao !== 'gestante') throw new BadRequestException('Contexto gestacional exige condição gestante.');
       const contexto = dados.gestacao;
       if (contexto?.dias !== undefined && contexto.semanas === undefined) throw new BadRequestException('Dias exigem semanas gestacionais.');
-      if (contexto?.dataFonteIdadeGestacional && (!dataGestacionalValida(contexto.dataFonteIdadeGestacional) || contexto.dataFonteIdadeGestacional > avaliadaEm)) throw new BadRequestException('Data da fonte gestacional invalida.');
-      if (!!contexto?.gestacaoId !== !!contexto?.referenciaNumero) throw new BadRequestException('Gestacao e referencia devem ser informadas juntas.');
+      if (contexto?.dataFonteIdadeGestacional && (!dataGestacionalValida(contexto.dataFonteIdadeGestacional) || contexto.dataFonteIdadeGestacional > avaliadaEm)) throw new BadRequestException('Data da fonte gestacional inválida.');
+      if (!!contexto?.gestacaoId !== !!contexto?.referenciaNumero) throw new BadRequestException('Gestação e referência devem ser informadas juntas.');
       let referencia: ReferenciaGestacional | undefined;
       if (contexto?.gestacaoId) {
         const episodio = await this.gestacoes.episodio(gerenciador,tenantId,pacienteId,contexto.gestacaoId,true);
-        if (episodio.status !== 'ativa') throw new ConflictException('Gestacao encerrada. Reabra antes de registrar.');
+        if (episodio.status !== 'ativa') throw new ConflictException('Gestação encerrada. Reabra antes de registrar.');
         const atual = await this.gestacoes.referenciaAtual(gerenciador,episodio);
-        if (atual.numero !== contexto.referenciaNumero) throw new ConflictException('Referencia mudou. Atualize e confira novamente.');
+        if (atual.numero !== contexto.referenciaNumero) throw new ConflictException('Referência mudou. Atualize e confira novamente.');
         referencia = atual.referencia;
-        if (referencia.dataPeso && referencia.dataPeso > avaliadaEm) throw new BadRequestException('Peso de referencia posterior a avaliacao.');
+        if (referencia.dataPeso && referencia.dataPeso > avaliadaEm) throw new BadRequestException('Peso de referência posterior à avaliação.');
       }
-      if (dados.pediatrico && idadeAnos !== undefined && idadeAnos >= 20) throw new BadRequestException('Contexto pediatrico exige idade inferior a 20 anos.');
+      if (dados.pediatrico && idadeAnos !== undefined && idadeAnos >= 20) throw new BadRequestException('Contexto pediátrico exige idade inferior a 20 anos.');
       if (dados.pediatrico?.nascimento && paciente.dataNascimento && dados.pediatrico.nascimento !== paciente.dataNascimento) throw new ConflictException('Nascimento diverge do cadastro. Confira antes de registrar.');
-      if (dados.pediatrico && (dados.metricasCompartilhadasPortal?.length ?? 0) > 0) throw new BadRequestException('Acompanhamento pediatrico disponivel somente no console.');
+      if (dados.pediatrico && (dados.metricasCompartilhadasPortal?.length ?? 0) > 0) throw new BadRequestException('Acompanhamento pediátrico disponível somente no console.');
       let pediatrico;
       if (dados.pediatrico) {
         try { pediatrico = registrarContextoPediatrico(dados.pediatrico, avaliadaEm, { pesoKg: dados.pesoKg, alturaCm: dados.alturaCm }); }
-        catch { throw new BadRequestException('Contexto ou medidas pediatricas invalidos.'); }
+        catch { throw new BadRequestException('Contexto ou medidas pediátricas inválidos.'); }
       }
       const medidas: MedidasAntropometricas = {
         pesoKg: dados.pesoKg,
@@ -2034,12 +2034,12 @@ export class ServicoPacientes {
     return this.executorTenant.executar(tenantId, async m => {
       await this.garantirPacienteExiste(m, tenantId, pacienteId, usuario);
       const limite = pagina.limite ?? 50;
-      if (!Number.isInteger(limite) || limite < 1 || limite > 100) throw new BadRequestException('Limite invalido.');
+      if (!Number.isInteger(limite) || limite < 1 || limite > 100) throw new BadRequestException('Limite inválido.');
       const repo = m.getRepository(AvaliacaoAntropometricaOrm);
       const qb = repo.createQueryBuilder('a').where('a.tenant_id = :tenantId and a.paciente_id = :pacienteId and a.excluida_em is null', { tenantId, pacienteId });
       if (pagina.cursor) {
         const ancora = await repo.findOne({ where: { id: pagina.cursor, tenantId, pacienteId } });
-        if (!ancora) throw new BadRequestException('Cursor invalido.');
+        if (!ancora) throw new BadRequestException('Cursor inválido.');
         qb.andWhere(`(a.avaliada_em,a.criado_em,a.id) < (select c.avaliada_em,c.criado_em,c.id from avaliacoes_antropometricas c where c.tenant_id = :tenantId and c.paciente_id = :pacienteId and c.id = :cursor)`, { cursor: pagina.cursor });
       }
       const linhas = await qb.orderBy('a.avaliada_em','DESC').addOrderBy('a.criado_em','DESC').addOrderBy('a.id','DESC').take(limite + 1).getMany();
@@ -2082,7 +2082,7 @@ export class ServicoPacientes {
         const anteriorSelecionada = avaliacoes.find((item) => item.id === filtros.avaliacaoAnteriorId);
         const atualSelecionada = avaliacoes.find((item) => item.id === filtros.avaliacaoAtualId);
         if (!anteriorSelecionada || !atualSelecionada) {
-          throw new NotFoundException('Avaliacao antropometrica nao encontrada.');
+          throw new NotFoundException('Avaliação antropométrica não encontrada.');
         }
         deltaSelecionado = compararAvaliacoes(
           { ...anteriorSelecionada.resultado, pesoKg: anteriorSelecionada.medidas.pesoKg },
@@ -2107,7 +2107,7 @@ export class ServicoPacientes {
       const avaliacao = await repositorio.findOne({
         where: { id: avaliacaoId, tenantId, pacienteId, excluidaEm: IsNull() }
       });
-      if (!avaliacao) throw new NotFoundException('Avaliacao antropometrica nao encontrada.');
+      if (!avaliacao) throw new NotFoundException('Avaliação antropométrica não encontrada.');
 
       avaliacao.excluidaEm = new Date();
       await repositorio.save(avaliacao);
@@ -2128,9 +2128,9 @@ export class ServicoPacientes {
       const avaliacao = await repositorio.findOne({
         where: { id: avaliacaoId, tenantId, pacienteId, excluidaEm: IsNull() }
       });
-      if (!avaliacao) throw new NotFoundException('Avaliacao antropometrica nao encontrada.');
+      if (!avaliacao) throw new NotFoundException('Avaliação antropométrica não encontrada.');
       const resultadoSalvo = this.lerJsonCriptografado<{ pediatrico?: unknown } | null>(avaliacao.resultadoCriptografado, null);
-      if (dados.metricasCompartilhadasPortal.length && (!resultadoSalvo || resultadoSalvo.pediatrico !== undefined)) throw new BadRequestException('Avaliacao pediatrica ou indisponivel nao pode ser compartilhada neste fluxo.');
+      if (dados.metricasCompartilhadasPortal.length && (!resultadoSalvo || resultadoSalvo.pediatrico !== undefined)) throw new BadRequestException('Avaliação pediátrica ou indisponível não pode ser compartilhada neste fluxo.');
       avaliacao.metricasCompartilhadasPortal = dados.metricasCompartilhadasPortal;
       return this.mapearAvaliacaoAntropometrica(await repositorio.save(avaliacao));
     });
@@ -2230,7 +2230,7 @@ export class ServicoPacientes {
     });
 
     if (!profissional) {
-      throw new NotFoundException('Profissional responsavel nao encontrado.');
+      throw new NotFoundException('Profissional responsável não encontrado.');
     }
   }
 
@@ -2279,7 +2279,7 @@ export class ServicoPacientes {
       try {
         return this.criptografia.descriptografar(evolucao.tituloCriptografado);
       } catch {
-        return 'Titulo ilegivel.';
+        return 'Título ilegível.';
       }
     }
     return evolucao.titulo ?? '';
@@ -2291,7 +2291,7 @@ export class ServicoPacientes {
       try {
         return this.criptografia.descriptografar(tarefa.tituloCriptografado);
       } catch {
-        return 'Titulo ilegivel.';
+        return 'Título ilegível.';
       }
     }
     return tarefa.titulo ?? '';
@@ -2328,7 +2328,7 @@ export class ServicoPacientes {
       }
       return { data: new Date(decodificado.data).toISOString(), id: decodificado.id };
     } catch {
-      throw new BadRequestException('Cursor da timeline invalido.');
+      throw new BadRequestException('Cursor da timeline inválido.');
     }
   }
 
@@ -2377,7 +2377,7 @@ export class ServicoPacientes {
           const tituloQuestionario = envio ? contexto.questionariosPorId.get(envio.questionarioId)?.titulo : undefined;
           return {
             ...evento,
-            titulo: `Resposta de ${tituloQuestionario ?? 'formulario'}`,
+            titulo: `Resposta de ${tituloQuestionario ?? 'formulário'}`,
             descricao: resposta.scoreFinal ? `Score final ${resposta.scoreFinal}` : undefined
           };
         }
@@ -2403,7 +2403,7 @@ export class ServicoPacientes {
 
   private tituloCheckinRapido(tipo: LogDiarioRapidoOrm['tipo']): string {
     const titulos: Record<LogDiarioRapidoOrm['tipo'], string> = {
-      refeicao: 'Registro de refeicao',
+      refeicao: 'Registro de refeição',
       humor: 'Registro de humor',
       agua: 'Registro de agua',
       atividade: 'Registro de atividade'
@@ -2415,7 +2415,7 @@ export class ServicoPacientes {
     const valor = this.lerValorDiario(diario);
     const detalhes = [
       typeof valor.humor === 'string' ? `Humor: ${valor.humor}` : undefined,
-      typeof valor.adesaoPlano === 'number' ? `Adesao ao plano: ${valor.adesaoPlano}%` : undefined,
+      typeof valor.adesaoPlano === 'number' ? `Adesão ao plano: ${valor.adesaoPlano}%` : undefined,
       typeof valor.sintomas === 'string' && valor.sintomas.trim() ? `Sintomas: ${valor.sintomas.trim()}` : undefined,
       typeof valor.observacoes === 'string' && valor.observacoes.trim() ? valor.observacoes.trim() : undefined
     ].filter((detalhe): detalhe is string => Boolean(detalhe));
@@ -2433,7 +2433,7 @@ export class ServicoPacientes {
       try {
         return this.criptografia.descriptografar(linha.tituloCriptografado);
       } catch {
-        return 'Titulo ilegivel.';
+        return 'Título ilegível.';
       }
     }
     return linha.titulo ?? '';

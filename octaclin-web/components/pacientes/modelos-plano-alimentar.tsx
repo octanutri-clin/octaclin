@@ -7,6 +7,7 @@ import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { Etiqueta } from '@/components/ui/etiqueta';
 import { AlertaOperacional } from '@/components/ui/feedback';
 import { ModalConfirmacao } from '@/components/ui/modal';
+import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import {
   arquivarModeloPlanoAlimentar,
@@ -35,6 +36,8 @@ const ROTULO_ORIGEM: Record<OrigemModeloApi, string> = {
 };
 
 export interface ModelosPlanoAlimentarProps {
+  /** Há algo digitado aqui que ainda não foi salvo. */
+  aoAlterarRascunho?: (pendente: boolean) => void;
   /** Refeicoes do rascunho atual, para salvar como modelo. */
   refeicoesAtuais: () => RefeicaoPlanoAlimentarEntrada[];
   /** Substitui as refeicoes do rascunho pelas do modelo escolhido. */
@@ -42,7 +45,7 @@ export interface ModelosPlanoAlimentarProps {
   desabilitado?: boolean;
 }
 
-export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado = false }: ModelosPlanoAlimentarProps) {
+export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, aoAlterarRascunho, desabilitado = false }: ModelosPlanoAlimentarProps) {
   const id = useId();
   const [modelos, setModelos] = useState<ModeloPlanoAlimentarResumoApi[]>([]);
   const [totalModelos, setTotalModelos] = useState(0);
@@ -58,6 +61,8 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
   const [aviso, setAviso] = useState<string | null>(null);
   const [confirmarArquivo, setConfirmarArquivo] = useState(false);
   const [edicao, setEdicao] = useState<{ id: string; versaoEsperada: number; nome: string; refeicoes: RefeicaoPlanoAlimentarEntrada[] } | null>(null);
+  const [edicaoAberta, setEdicaoAberta] = useState('');
+  useInformarRascunho(Boolean(nome.trim()) || (edicao !== null && JSON.stringify(edicao) !== edicaoAberta), aoAlterarRascunho);
   const [confirmarEdicao, setConfirmarEdicao] = useState(false);
   const [versoes, setVersoes] = useState<VersaoModeloPlanoAlimentarResumoApi[]>([]);
   const [paginaVersoes, setPaginaVersoes] = useState(1);
@@ -111,7 +116,9 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
     try {
       const modelo = await obterModeloPlanoAlimentar(selecionado);
       // Esta cópia nasce do modelo carregado. Nunca lê nem altera o rascunho do paciente.
-      setEdicao({ id: modelo.id, versaoEsperada: modelo.versaoAtual, nome: modelo.nome, refeicoes: modelo.refeicoes });
+      const aberta = { id: modelo.id, versaoEsperada: modelo.versaoAtual, nome: modelo.nome, refeicoes: modelo.refeicoes };
+      setEdicaoAberta(JSON.stringify(aberta));
+      setEdicao(aberta);
     } catch (falha) {
       setErro(mensagemFalhaInterface(falha, 'Não foi possível abrir o modelo para edição.'));
     } finally {

@@ -13,6 +13,6 @@ export function resolverProximaExecucao(
     try {
       return CronExpressionParser.parse(regraCron, { currentDate: base, tz: timezone }).next().toDate();
     } catch {
-      throw new BadRequestException('Regra cron invalida.');
+      throw new BadRequestException('Regra cron inválida.');
     }
   }

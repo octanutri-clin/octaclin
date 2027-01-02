@@ -76,7 +76,7 @@ export class ServicoCondutasTerapeuticas {
         where: { tenantId, condutaTerapeuticaId: conduta.id, publicadaEm: IsNull(), descartadaEm: IsNull() },
         order: { numero: 'DESC' }, lock: { mode: 'pessimistic_write' }
       });
-      if (!versao) throw new NotFoundException('Rascunho da conduta nao encontrado. Crie uma nova versao antes de editar.');
+      if (!versao) throw new NotFoundException('Rascunho da conduta não encontrado. Crie uma nova versão antes de editar.');
       versao.tituloCriptografado = this.criptografia.criptografar(dados.titulo.trim());
       versao.conteudoCriptografado = this.criptografia.criptografar(dados.conteudo.trim());
       versao.validadeInicio = dados.validadeInicio?.slice(0, 10);
@@ -95,7 +95,7 @@ export class ServicoCondutasTerapeuticas {
         where: { tenantId, condutaTerapeuticaId: conduta.id, publicadaEm: IsNull(), descartadaEm: IsNull() },
         order: { numero: 'DESC' }, lock: { mode: 'pessimistic_write' }
       });
-      if (!rascunho) throw new NotFoundException('Nenhum rascunho disponivel para publicacao.');
+      if (!rascunho) throw new NotFoundException('Nenhum rascunho disponível para publicação.');
       const publicada = await repositorio.findOne({
         where: { tenantId, condutaTerapeuticaId: conduta.id, publicadaEm: Not(IsNull()), descartadaEm: IsNull() },
         order: { numero: 'DESC' }, lock: { mode: 'pessimistic_write' }
@@ -116,8 +116,8 @@ export class ServicoCondutasTerapeuticas {
       const consultaResolvida = await resolverConsultaOpcional(gerenciador, tenantId, conduta.pacienteId, consultaId);
       const repositorio = gerenciador.getRepository(CondutaTerapeuticaVersaoOrm);
       const atual = await repositorio.findOne({ where: { tenantId, condutaTerapeuticaId: conduta.id, descartadaEm: IsNull() }, order: { numero: 'DESC' }, lock: { mode: 'pessimistic_write' } });
-      if (!atual) throw new NotFoundException('Versao da conduta nao encontrada.');
-      if (!atual.publicadaEm) throw new BadRequestException('Edite o rascunho atual antes de criar outra versao.');
+      if (!atual) throw new NotFoundException('Versão da conduta não encontrada.');
+      if (!atual.publicadaEm) throw new BadRequestException('Edite o rascunho atual antes de criar outra versão.');
       const nova = await repositorio.save(repositorio.create({
         tenantId, condutaTerapeuticaId: conduta.id, numero: atual.numero + 1,
         tituloCriptografado: atual.tituloCriptografado, conteudoCriptografado: atual.conteudoCriptografado,
@@ -154,7 +154,7 @@ export class ServicoCondutasTerapeuticas {
     const conduta = await gerenciador.getRepository(CondutaTerapeuticaOrm).findOne({
       where: { id: condutaId, tenantId, pacienteId, arquivadaEm: IsNull() }, ...(bloquear ? { lock: { mode: 'pessimistic_write' as const } } : {})
     });
-    if (!conduta) throw new NotFoundException('Conduta terapeutica nao encontrada.');
+    if (!conduta) throw new NotFoundException('Conduta terapêutica não encontrada.');
     return conduta;
   }
 
@@ -168,7 +168,7 @@ export class ServicoCondutasTerapeuticas {
   }
 
   private garantirPapelProfissional(usuario: UsuarioAutenticado) {
-    if (usuario.papel !== 'Professional' && usuario.papel !== 'SuperAdmin') throw new ForbiddenException('Somente profissionais autorizados podem registrar condutas terapeuticas.');
+    if (usuario.papel !== 'Professional' && usuario.papel !== 'SuperAdmin') throw new ForbiddenException('Somente profissionais autorizados podem registrar condutas terapêuticas.');
   }
 
   private mapear(conduta: CondutaTerapeuticaOrm, versoes: CondutaTerapeuticaVersaoOrm[]): CondutaTerapeuticaResposta {

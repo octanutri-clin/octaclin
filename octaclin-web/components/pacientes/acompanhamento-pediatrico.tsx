@@ -5,10 +5,11 @@ import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { AlertaOperacional } from '@/components/ui/feedback';
 import { GraficoEvolucao } from '@/components/ui/grafico-evolucao';
+import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { listarPediatria, ContextoPediatricoApi, PaginaPediatricaApi } from '@/lib/antropometria-pediatrica-api';
 
 const rotulos = { imc_idade: 'IMC para idade', estatura_idade: 'Comprimento/estatura para idade', peso_idade: 'Peso para idade', peso_estatura: 'Peso para comprimento/estatura' };
-export function AcompanhamentoPediatrico({ pacienteId, podeGerenciar, dataNascimento }: { pacienteId: string; podeGerenciar: boolean; dataNascimento?: string }) {
+export function AcompanhamentoPediatrico({ pacienteId, podeGerenciar, dataNascimento, aoAlterarRascunho }: { pacienteId: string; podeGerenciar: boolean; dataNascimento?: string; aoAlterarRascunho?: (pendente: boolean) => void }) {
   const prefixo = useId();
   const [pagina, setPagina] = useState<PaginaPediatricaApi>();
   const [itens, setItens] = useState<PaginaPediatricaApi['itens']>([]);
@@ -21,6 +22,8 @@ export function AcompanhamentoPediatrico({ pacienteId, podeGerenciar, dataNascim
   const controlador = useRef<AbortController | null>(null);
   const pedido = useRef<unknown>(null);
   const vivo = useRef(true);
+  const [digitado, setDigitado] = useState(false);
+  useInformarRascunho(digitado, aoAlterarRascunho);
   const carregar = useCallback(async (cursor?: string) => {
     controlador.current?.abort();
     const atual = new AbortController(); controlador.current = atual;
@@ -64,7 +67,7 @@ export function AcompanhamentoPediatrico({ pacienteId, podeGerenciar, dataNascim
         throw new Error('registro_nao_confirmado');
       }
       if (!vivo.current) return;
-      pedido.current = null; setPendente(false); setMensagem('Avaliação registrada. Medidas preservadas; protocolos aguardam validação.');
+      pedido.current = null; setPendente(false); setDigitado(false); setMensagem('Avaliação registrada. Medidas preservadas; protocolos aguardam validação.');
       await carregar();
     } catch { if (vivo.current) setErro('Registro não confirmado. Reenvie o mesmo pedido para consultar ou concluir sem duplicar.'); }
     finally { if (vivo.current) setOcupado(false); }
@@ -94,7 +97,7 @@ export function AcompanhamentoPediatrico({ pacienteId, podeGerenciar, dataNascim
       {falhaCarga && <AlertaOperacional mensagem="Não foi possível carregar o acompanhamento pediátrico." tentando={ocupado} aoTentarNovamente={() => { setOcupado(true); setErro(''); void carregar(); }}/>}
       {erro && <p role="alert">{erro}</p>}{mensagem && <p role="status">{mensagem}</p>}
       {podeGerenciar && <details><summary className="cursor-pointer py-2 focus-visible:outline">Registrar avaliação pediátrica</summary>
-        <form onSubmit={salvar} onChange={e => { if (e.target.getAttribute('name') !== 'confirmacao') { const c = e.currentTarget.elements.namedItem('confirmacao') as HTMLInputElement | null; if (c) c.checked = false; } }} className="space-y-3"><fieldset disabled={ocupado || pendente} className="grid gap-3 sm:grid-cols-2">
+        <form onSubmit={salvar} onChange={e => { setDigitado(true); if (e.target.getAttribute('name') !== 'confirmacao') { const c = e.currentTarget.elements.namedItem('confirmacao') as HTMLInputElement | null; if (c) c.checked = false; } }} className="space-y-3"><fieldset disabled={ocupado || pendente} className="grid gap-3 sm:grid-cols-2">
           {campo('avaliadaEm','Data da avaliação','date')}{campo('nascimento','Nascimento conferido','date',dataNascimento)}
           {campo('pesoKg','Peso original (kg)','number',undefined,'0.001')}{campo('alturaCm','Comprimento/estatura original (cm)','number',undefined,'0.1')}
           {selecao('sexoCurva','Referência por sexo',[['nao_informado','Não informada'],['masculino','Masculina'],['feminino','Feminina']])}

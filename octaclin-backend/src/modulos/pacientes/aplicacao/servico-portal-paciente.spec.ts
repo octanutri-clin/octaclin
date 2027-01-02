@@ -2634,12 +2634,12 @@ describe('ServicoPortalPaciente', () => {
     });
     it.each([...ESCRITAS, ...LEITURAS_E_DIREITOS])('%s: DELETED dá a mesma negação de usuário sem ficha', async (_nome, chamar) => {
       const f = montar('DELETED');
-      await expect(chamar(f)).rejects.toMatchObject({ status: 403, message: 'Usuario nao possui paciente vinculado.' });
+      await expect(chamar(f)).rejects.toMatchObject({ status: 403, message: 'Usuário não possui paciente vinculado.' });
       expect(gravacoes(f)).toBe(0);
     });
     it('formulário respondido de ficha DELETED: a ficha é negada antes de procurar a resposta', async () => {
       const f = montar('DELETED');
-      await expect(f.servico.obterFormularioRespondido(T, U, 'r-1')).rejects.toMatchObject({ message: 'Usuario nao possui paciente vinculado.' });
+      await expect(f.servico.obterFormularioRespondido(T, U, 'r-1')).rejects.toMatchObject({ message: 'Usuário não possui paciente vinculado.' });
       expect(f.repositorios.respostaCheckin.findOne).not.toHaveBeenCalled();
     });
     it.each(ESCRITAS)('%s: ficha ACTIVE, ARCHIVED ou RETENTION_HELD segue gravando', async (_nome, chamar) => {

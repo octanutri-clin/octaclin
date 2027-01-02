@@ -3,7 +3,9 @@ import type { ReactNode } from 'react';
 import localFont from 'next/font/local';
 import { headers } from 'next/headers';
 import './globals.css';
+import { AvisoManutencao } from '@/components/app/aviso-manutencao';
 import { PwaRuntime } from '@/components/pwa/pwa-runtime';
+import { lerAvisoManutencao } from '@/lib/aviso-manutencao';
 
 const plexSans = localFont({
   src: [
@@ -39,9 +41,13 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // CSP com nonce depende de renderizacao por requisicao para que o Next aplique
   // o mesmo nonce aos scripts e estilos internos antes de enviar o HTML.
   await headers();
+  const aviso = lerAvisoManutencao(process.env.OCTACLIN_AVISO_MANUTENCAO);
   return (
     <html lang="pt-BR" className={`${plexSans.variable} ${plexMono.variable}`}>
-      <body><PwaRuntime>{children}</PwaRuntime></body>
+      <body>
+        {aviso ? <AvisoManutencao aviso={aviso} /> : null}
+        <PwaRuntime>{children}</PwaRuntime>
+      </body>
     </html>
   );
 }

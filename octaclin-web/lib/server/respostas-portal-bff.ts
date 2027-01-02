@@ -36,19 +36,23 @@ export const MENSAGEM_RESULTADO_INCERTO_PORTAL =
 export const TRADUCOES_ERRO_PORTAL: Readonly<Record<string, string>> = Object.freeze({
   ...Object.fromEntries(MENSAGENS_BACKEND_FICHA_EM_EXCLUSAO.map((texto) => [texto, MENSAGEM_FICHA_EM_EXCLUSAO])),
   'Informe ao menos um dado para atualizar.': 'Altere ao menos um dado antes de salvar.',
-  'Aceite dos termos, politica de privacidade e LGPD e obrigatorio para registrar consentimento.':
+  'Aceite dos termos, política de privacidade e LGPD é obrigatório para registrar consentimento.':
     'Para registrar o consentimento, marque o aceite dos termos e da política de privacidade.',
-  'Este item do plano nao pode ser concluido pelo portal.': 'Este item não pode ser marcado como concluído pelo portal.',
-  'Esta tarefa ja foi concluida.': 'Esta tarefa já foi concluída.',
-  'Tarefa cancelada nao pode ser concluida.': 'Esta tarefa foi cancelada e não pode ser concluída.',
+  'Este item do plano não pode ser concluído pelo portal.': 'Este item não pode ser marcado como concluído pelo portal.',
+  'Esta tarefa já foi concluída.': 'Esta tarefa já foi concluída.',
+  'Tarefa cancelada não pode ser concluída.': 'Esta tarefa foi cancelada e não pode ser concluída.',
   'Esta conversa foi encerrada.': 'Esta conversa foi encerrada. Atualize a página para ver a situação atual.',
   'Informe uma mensagem.': 'Escreva uma mensagem antes de enviar.',
   'Consulta encerrada nao pode ser cancelada.': 'Esta consulta já foi encerrada e não pode ser desmarcada.',
-  'Confirmacao obrigatoria.': 'Confirme a opção antes de continuar.',
+  'Confirmação obrigatória.': 'Confirme a opção antes de continuar.',
   'Confira o termo de consentimento.': 'Confira o termo de consentimento antes de continuar.',
-  'Gestacao mudou. Atualize e confira novamente.': 'As informações da gestação mudaram. Atualize a página e confira de novo.',
-  'Reabra a gestacao antes de registrar.': 'Não é possível registrar neste acompanhamento no momento. Se precisar, fale com quem faz seu acompanhamento.'
+  'Gestação mudou. Atualize e confira novamente.': 'As informações da gestação mudaram. Atualize a página e confira de novo.',
+  'Reabra a gestação antes de registrar.': 'Não é possível registrar neste acompanhamento no momento. Se precisar, fale com quem faz seu acompanhamento.'
 });
+
+/** Ignora acentos: durante um deploy, o backend pode ainda responder com o texto antigo. */
+const semAcentos = (texto: string) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const TRADUCOES_SEM_ACENTOS = new Map(Object.entries(TRADUCOES_ERRO_PORTAL).map(([texto, propria]) => [semAcentos(texto), propria]));
 
 const STATUS_COM_TRADUCAO = new Set([400, 409, 422]);
 const LIMITE_LEITURA_ERRO = 8 * 1024;
@@ -85,9 +89,8 @@ async function lerMensagemBackend(resposta: Response): Promise<string | undefine
 
 /** Mensagem própria do erro: tradução de negócio (400/409/422) ou texto fixo do status. */
 export function mensagemErroPortal(status: number, mensagemBackend?: string): string {
-  if (mensagemBackend !== undefined && STATUS_COM_TRADUCAO.has(status) && Object.hasOwn(TRADUCOES_ERRO_PORTAL, mensagemBackend)) {
-    return TRADUCOES_ERRO_PORTAL[mensagemBackend];
-  }
+  const traducao = mensagemBackend !== undefined && STATUS_COM_TRADUCAO.has(status) ? TRADUCOES_SEM_ACENTOS.get(semAcentos(mensagemBackend)) : undefined;
+  if (traducao) return traducao;
   return MENSAGENS_ERRO_PORTAL[status] ?? MENSAGENS_ERRO_PORTAL.padrao;
 }
 

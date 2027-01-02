@@ -257,7 +257,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       await expect(controlador.dispararMensagem(usuario, requisicao, dados))
         .resolves.toMatchObject({ id: primeira.id, pacienteId, status: 'pendente' });
       await expect(controlador.dispararMensagem(usuario, requisicao, { ...dados, pacienteId: outraFicha.toUpperCase() }))
-        .rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+        .rejects.toMatchObject({ status: 404, message: 'Paciente não encontrado.' });
       expect(auditoria.registrar).toHaveBeenCalledTimes(2);
       expect(auditoria.registrar).toHaveBeenLastCalledWith(expect.objectContaining({ recursoId: primeira.id }));
       const outbox = await owner.query("select tipo from outbox_eventos where payload->>'mensagemId' = $1", [primeira.id]);
@@ -316,10 +316,10 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
         .resolves.toMatchObject({ id: idAtiva, pacienteId: ativa });
       expect(fila.add).toHaveBeenCalledTimes(1);
       await expect(comunicacoes.concluirDisparoManual(tenantId, idAtiva, pendente, titular))
-        .rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+        .rejects.toMatchObject({ status: 404, message: 'Paciente não encontrado.' });
       await owner.query('update pacientes set profissional_responsavel_id = $1 where id = $2', [outroProfissional, ativa]);
       await expect(comunicacoes.concluirDisparoManual(tenantId, idAtiva, ativa, titular))
-        .rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+        .rejects.toMatchObject({ status: 404, message: 'Paciente não encontrado.' });
       expect(fila.add).toHaveBeenCalledTimes(1);
     } finally {
       redis.mockRestore();

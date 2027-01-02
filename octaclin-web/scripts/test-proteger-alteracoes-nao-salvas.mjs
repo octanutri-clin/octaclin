@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { registrarProtecaoAntesUnload } from '../lib/proteger-alteracoes-nao-salvas.mjs';
+import { destinoQueDescarta, haAlteracoesNaoSalvas, registrarProtecaoAntesUnload, registrarProtecaoNavegacao } from '../lib/proteger-alteracoes-nao-salvas.mjs';
 
 function criarAlvo() {
   const listeners = new Set();
@@ -78,4 +78,42 @@ test('editores protegidos reutilizam a primitive em vez de listeners divergentes
     assert.match(conteudo, /useProtecaoAlteracoesNaoSalvas\(/, arquivo);
     assert.doesNotMatch(conteudo, /addEventListener\(['"]beforeunload['"]/, arquivo);
   }
+});
+
+test('a proteção de navegação conta cada formulário e cada um só se retira uma vez', () => {
+  assert.equal(haAlteracoesNaoSalvas(), false);
+  registrarProtecaoNavegacao(false)();
+  const a = registrarProtecaoNavegacao(true);
+  const b = registrarProtecaoNavegacao(true);
+  a();
+  a();
+  assert.equal(haAlteracoesNaoSalvas(), true);
+  b();
+  assert.equal(haAlteracoesNaoSalvas(), false);
+});
+
+test('só o clique comum num link interno para outra página pede confirmação', () => {
+  const local = new URL('https://clinica.test/pacientes/1?aba=exames');
+  const clique = (href, { link = {}, ...evento } = {}) => destinoQueDescarta({
+    defaultPrevented: false, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false,
+    target: { closest: () => ({ href, target: '', hasAttribute: () => false, closest: () => null, ...link }) },
+    ...evento
+  }, local);
+
+  assert.equal(clique('https://clinica.test/agenda?dia=1#novo'), '/agenda?dia=1#novo');
+  assert.equal(clique('https://clinica.test/agenda', { link: { target: '_self' } }), '/agenda');
+  for (const sem of [
+    clique('https://clinica.test/pacientes/1?aba=resumo'),
+    clique('https://outro.test/agenda'),
+    clique('https://clinica.test/agenda', { ctrlKey: true }),
+    clique('https://clinica.test/agenda', { metaKey: true }),
+    clique('https://clinica.test/agenda', { shiftKey: true }),
+    clique('https://clinica.test/agenda', { altKey: true }),
+    clique('https://clinica.test/agenda', { button: 1 }),
+    clique('https://clinica.test/agenda', { defaultPrevented: true }),
+    clique('https://clinica.test/agenda', { link: { target: '_blank' } }),
+    clique('https://clinica.test/agenda', { link: { hasAttribute: () => true } }),
+    clique('https://clinica.test/agenda', { target: { closest: () => null } }),
+    clique('https://clinica.test/agenda', { link: { closest: (seletor) => (seletor === '[data-aviso-proprio]' ? {} : null) } })
+  ]) assert.equal(sem, null);
 });

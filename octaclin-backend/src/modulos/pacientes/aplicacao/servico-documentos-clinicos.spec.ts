@@ -194,7 +194,7 @@ describe('ServicoDocumentosClinicos - emissao', () => {
         tipo: 'declaracao_comparecimento',
         consultaId: 'consulta-1'
       })
-    ).rejects.toThrow(/consulta concluida/);
+    ).rejects.toThrow(/consulta concluída/);
   });
 
   it('recusa declaracao sem consulta informada', async () => {
@@ -261,7 +261,7 @@ describe('ServicoDocumentosClinicos - emissao', () => {
 
     const [gravado] = (repositorioDocumentos.create as jest.Mock).mock.calls[0];
     expect(Buffer.isBuffer(gravado.corpoCriptografado)).toBe(true);
-    expect(gravado.titulo).toBe('Declaracao de comparecimento');
+    expect(gravado.titulo).toBe('Declaração de comparecimento');
     expect(criptografia.criptografar).toHaveBeenCalledWith(expect.stringContaining('Ana Souza'));
   });
 });
@@ -275,7 +275,7 @@ describe('ServicoDocumentosClinicos - envio por email', () => {
       tenantId: 'tenant-1',
       pacienteId: 'paciente-1',
       tipo: 'declaracao_comparecimento',
-      titulo: 'Declaracao de comparecimento',
+      titulo: 'Declaração de comparecimento',
       corpoCriptografado: Buffer.from('Declaro que Ana Souza compareceu.', 'utf8'),
       cabecalhoCriptografado: Buffer.from('{}', 'utf8'),
       emitidoEm: new Date('2026-08-05T12:00:00.000Z'),
@@ -293,7 +293,7 @@ describe('ServicoDocumentosClinicos - envio por email', () => {
 
     await expect(
       servico.enviarPorEmail('tenant-1', 'paciente-1', 'documento-1', usuario)
-    ).rejects.toThrow(/nao e enviado por e-mail/);
+    ).rejects.toThrow(/não é enviado por e-mail/);
   });
 
   it('recusa enviar documento cancelado', async () => {
@@ -391,7 +391,7 @@ describe('ServicoDocumentosClinicos - cancelamento', () => {
       tenantId: 'tenant-1',
       pacienteId: 'paciente-1',
       tipo: 'declaracao_comparecimento' as const,
-      titulo: 'Declaracao de comparecimento',
+      titulo: 'Declaração de comparecimento',
       corpoCriptografado: Buffer.from('corpo', 'utf8'),
       cabecalhoCriptografado: Buffer.from('{}', 'utf8'),
       emitidoEm: new Date('2026-08-05T12:00:00.000Z')
@@ -420,7 +420,7 @@ describe('ServicoDocumentosClinicos - cancelamento', () => {
       tenantId: 'tenant-1',
       pacienteId: 'paciente-1',
       tipo: 'declaracao_comparecimento' as const,
-      titulo: 'Declaracao de comparecimento',
+      titulo: 'Declaração de comparecimento',
       corpoCriptografado: Buffer.from('corpo', 'utf8'),
       cabecalhoCriptografado: Buffer.from('{}', 'utf8'),
       emitidoEm: new Date('2026-08-05T12:00:00.000Z')
@@ -447,7 +447,7 @@ describe('ServicoDocumentosClinicos - cancelamento', () => {
       tenantId: 'tenant-1',
       pacienteId: 'paciente-1',
       tipo: 'declaracao_comparecimento' as const,
-      titulo: 'Declaracao de comparecimento',
+      titulo: 'Declaração de comparecimento',
       corpoCriptografado: Buffer.from('corpo', 'utf8'),
       cabecalhoCriptografado: Buffer.from('{}', 'utf8'),
       emitidoEm: new Date('2026-08-05T12:00:00.000Z'),
@@ -472,7 +472,7 @@ describe('ServicoDocumentosClinicos - cancelamento', () => {
       tenantId: 'tenant-1',
       pacienteId: 'paciente-1',
       tipo: 'declaracao_comparecimento' as const,
-      titulo: 'Declaracao de comparecimento',
+      titulo: 'Declaração de comparecimento',
       corpoCriptografado: Buffer.from('corpo', 'utf8'),
       cabecalhoCriptografado: Buffer.from('{}', 'utf8'),
       emitidoEm: new Date('2026-08-05T12:00:00.000Z'),
@@ -484,7 +484,7 @@ describe('ServicoDocumentosClinicos - cancelamento', () => {
     });
 
     const resposta = await servico.obter('tenant-1', 'paciente-1', 'documento-1', usuario);
-    expect(resposta.motivoCancelamento).toBe('Motivo de cancelamento ilegivel.');
+    expect(resposta.motivoCancelamento).toBe('Motivo de cancelamento ilegível.');
   });
 });
 
@@ -503,7 +503,7 @@ describe('ServicoDocumentosClinicos - registro ilegivel', () => {
             tenantId: 'tenant-1',
             pacienteId: 'paciente-1',
             tipo: 'declaracao_comparecimento',
-            titulo: 'Declaracao de comparecimento',
+            titulo: 'Declaração de comparecimento',
             corpoCriptografado: Buffer.from('ruido', 'utf8'),
             cabecalhoCriptografado: Buffer.from('{}', 'utf8'),
             emitidoEm: new Date('2026-08-05T12:00:00.000Z')
@@ -513,8 +513,8 @@ describe('ServicoDocumentosClinicos - registro ilegivel', () => {
     });
 
     const [documento] = await servico.listar('tenant-1', 'paciente-1', usuario);
-    expect(documento.corpo).toContain('ilegivel');
-    expect(documento.titulo).toBe('Declaracao de comparecimento');
+    expect(documento.corpo).toContain('ilegível');
+    expect(documento.titulo).toBe('Declaração de comparecimento');
   });
 });
 
@@ -532,7 +532,7 @@ describe('ServicoDocumentosClinicos - identificacao obrigatoria', () => {
         tipo: 'declaracao_comparecimento',
         consultaId: 'consulta-1'
       })
-    ).rejects.toThrow(/Profissional responsavel nao identificado/);
+    ).rejects.toThrow(/Profissional responsável não identificado/);
   });
 
   /*
@@ -580,7 +580,7 @@ describe('ServicoDocumentosClinicos - autoria e escopo do relatorio de alta', ()
         tipo: 'relatorio_alta',
         conteudo: 'Alta escrita por outra pessoa.'
       })
-    ).rejects.toThrow(/proprio profissional responsavel/);
+    ).rejects.toThrow(/próprio profissional responsável/);
   });
 
   it('recusa relatorio de alta emitido por usuario sem profissional vinculado', async () => {
@@ -588,7 +588,7 @@ describe('ServicoDocumentosClinicos - autoria e escopo do relatorio de alta', ()
 
     await expect(
       servico.emitir('tenant-1', 'paciente-1', usuario, { tipo: 'relatorio_alta' })
-    ).rejects.toThrow(/proprio profissional responsavel/);
+    ).rejects.toThrow(/próprio profissional responsável/);
   });
 
   /*

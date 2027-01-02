@@ -79,7 +79,7 @@ export class ServicoAutomacoes {
       const regra = await gerenciador.getRepository(RegraAutomacaoOrm).findOne({
         where: { id: dados.regraId, tenantId, ativa: true, ...(profissionalId ? { profissionalId } : {}) }
       });
-      if (!regra) throw new NotFoundException('Regra de automacao nao encontrada ou inativa.');
+      if (!regra) throw new NotFoundException('Regra de automação não encontrada ou inativa.');
       await this.validarPacienteNoEscopo(gerenciador, tenantId, dados.pacienteId, usuario);
 
       return gerenciador.getRepository(ExecucaoRegraOrm).save(
@@ -108,7 +108,7 @@ export class ServicoAutomacoes {
       const regra = await gerenciador.getRepository(RegraAutomacaoOrm).findOne({
         where: { id: dados.regraId, tenantId, ...(profissionalId ? { profissionalId } : {}) }
       });
-      if (!regra) throw new NotFoundException('Regra de automacao nao encontrada.');
+      if (!regra) throw new NotFoundException('Regra de automação não encontrada.');
       await this.validarPacienteNoEscopo(gerenciador, tenantId, dados.pacienteId, usuario);
 
       const avaliacao = avaliarCondicoes(regra.condicoes, dados.contexto ?? {});
@@ -145,7 +145,7 @@ export class ServicoAutomacoes {
       const regra = await repositorioRegras.findOne({
         where: { id: regraId, tenantId, ...(profissionalId ? { profissionalId } : {}) }
       });
-      if (!regra) throw new NotFoundException('Regra de automacao nao encontrada.');
+      if (!regra) throw new NotFoundException('Regra de automação não encontrada.');
 
       if (ativa) {
         const simulacao = await gerenciador.getRepository(ExecucaoRegraOrm).findOne({
@@ -173,7 +173,7 @@ export class ServicoAutomacoes {
     const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
       where: { id: pacienteId, tenantId, ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {}) }
     });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    if (!paciente) throw new NotFoundException('Paciente não encontrado.');
   }
 
   private async validarProfissionalNoTenant(
@@ -185,7 +185,7 @@ export class ServicoAutomacoes {
       select: { id: true },
       where: { id: profissionalId, tenantId, arquivadoEm: IsNull() }
     });
-    if (!profissional) throw new NotFoundException('Profissional nao encontrado.');
+    if (!profissional) throw new NotFoundException('Profissional não encontrado.');
     return profissional.id;
   }
 

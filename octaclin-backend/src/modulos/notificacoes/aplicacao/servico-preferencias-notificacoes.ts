@@ -59,7 +59,7 @@ export class ServicoPreferenciasNotificacoes {
     try {
       timezone = validarTimezoneNotificacao(dados.timezone);
     } catch {
-      throw new BadRequestException('Fuso horario invalido.');
+      throw new BadRequestException('Fuso horário inválido.');
     }
     const temDigest = Object.values(dados.modos).some((modo) => modo === 'diario' || modo === 'semanal');
     if (dados.emailResumo && !temDigest) {
@@ -67,7 +67,7 @@ export class ServicoPreferenciasNotificacoes {
     }
     if (usuario.papel === 'Collaborator' &&
         (Object.values(dados.modos).some((modo) => modo !== MODO_ENTREGA_PADRAO) || dados.emailResumo)) {
-      throw new ForbiddenException('Este papel nao possui classes opcionais de notificacao.');
+      throw new ForbiddenException('Este papel não possui classes opcionais de notificação.');
     }
 
     return this.executorTenant.executar(usuario.tenantId, async (gerenciador) => {

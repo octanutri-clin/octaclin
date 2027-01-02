@@ -615,6 +615,7 @@ export function PainelAgenda() {
     const local = String(dados.get('local') ?? '').trim();
     const modalidade = String(dados.get('modalidade') ?? 'presencial') === 'online' ? 'online' : 'presencial';
     const linkTeleconsulta = String(dados.get('linkTeleconsulta') ?? '').trim();
+    const jaTinhaComecado = new Date(consulta.inicioEm) <= new Date();
 
     if (!inicioLocal) {
       setFalha(classificarFalhaInterface('Informe a nova data e hora da consulta.', 'Não foi possível remarcar a consulta.'));
@@ -634,7 +635,7 @@ export function PainelAgenda() {
         observacoes: consulta.observacoes || undefined
       });
       atualizarConsulta(atualizada);
-      setSucesso('Consulta remarcada e horário atualizado na agenda interna. Integrações processadas conforme configuração.');
+      setSucesso(`Consulta remarcada e horário atualizado na agenda interna. Integrações processadas conforme configuração.${jaTinhaComecado ? ' O OctaClin não avisou o paciente do horário novo.' : ''}`);
     } catch (erroAtual) {
       setFalha(classificarFalhaInterface(erroAtual, 'Não foi possível remarcar a consulta.'));
     } finally {
@@ -1048,13 +1049,18 @@ export function PainelAgenda() {
                     />
                   </label>
                 </div>
+                {new Date(consultaSelecionada.inicioEm) <= new Date() ? (
+                  <p id="aviso-remarcar-passada" className="rounded-md border border-alerta-borda bg-alerta-suave px-3 py-2 text-sm text-alerta-forte">
+                    Esta consulta já começou. Se remarcar, o OctaClin não avisa o paciente do horário novo: avise-o você.
+                  </p>
+                ) : null}
                 <div className="flex flex-wrap justify-between gap-2">
                   <div className="flex flex-wrap gap-2" role="group" aria-label="Registrar desfecho da consulta">
                     <Botao type="button" disabled={processandoConsultaId === consultaSelecionada.id} onClick={() => solicitarDesfecho(consultaSelecionada, 'concluida')}><CheckCircle2 size={16} />Concluída</Botao>
                     <Botao type="button" disabled={processandoConsultaId === consultaSelecionada.id} onClick={() => solicitarDesfecho(consultaSelecionada, 'falta')}><UserX size={16} />Falta</Botao>
                     <Botao type="button" variante="perigo" disabled={processandoConsultaId === consultaSelecionada.id} onClick={() => solicitarDesfecho(consultaSelecionada, 'cancelada')}><XCircle size={16} />Cancelar</Botao>
                   </div>
-                  <Botao ref={botaoRemarcarRef} type="submit" variante="primario" disabled={processandoConsultaId === consultaSelecionada.id}><RefreshCcw size={16} />Remarcar</Botao>
+                  <Botao ref={botaoRemarcarRef} type="submit" variante="primario" aria-describedby={new Date(consultaSelecionada.inicioEm) <= new Date() ? 'aviso-remarcar-passada' : undefined} disabled={processandoConsultaId === consultaSelecionada.id}><RefreshCcw size={16} />Remarcar</Botao>
                 </div>
               </form>
             ) : null}

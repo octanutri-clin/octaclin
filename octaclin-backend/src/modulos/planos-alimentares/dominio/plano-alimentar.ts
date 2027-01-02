@@ -50,26 +50,26 @@ function arredondar4(valor: number): number {
 }
 
 function validarTexto(valor: string, rotulo: string, maximo: number): void {
-  if (!valor.trim()) throw new Error(`${rotulo} e obrigatorio.`);
+  if (!valor.trim()) throw new Error(`${rotulo} é obrigatório.`);
   if (valor.trim().length > maximo) throw new Error(`${rotulo} excede ${maximo} caracteres.`);
 }
 
 function validarNutrientes(nutrientes: NutrientesPorcaoPlano): void {
   for (const [campo, valor] of Object.entries(nutrientes)) {
     if (valor !== undefined && (!Number.isFinite(valor) || valor < 0)) {
-      throw new Error(`Nutriente ${campo} precisa ser um numero nao negativo.`);
+      throw new Error(`Nutriente ${campo} precisa ser um número não negativo.`);
     }
   }
 }
 
 function validarItem(item: SubstituicaoPlanoAlimentar, rotulo: string): void {
-  validarTexto(item.descricao, `${rotulo}: descricao`, 240);
+  validarTexto(item.descricao, `${rotulo}: descrição`, 240);
   validarTexto(item.unidade, `${rotulo}: unidade`, 40);
   if (!Number.isFinite(item.quantidade) || item.quantidade <= 0 || item.quantidade > 10_000) {
-    throw new Error(`${rotulo}: quantidade invalida.`);
+    throw new Error(`${rotulo}: quantidade inválida.`);
   }
   if (!Number.isFinite(item.porcaoGramas) || item.porcaoGramas <= 0 || item.porcaoGramas > 10_000) {
-    throw new Error(`${rotulo}: porcao em gramas invalida.`);
+    throw new Error(`${rotulo}: porção em gramas inválida.`);
   }
   validarNutrientes(item.nutrientes);
 }
@@ -77,37 +77,37 @@ function validarItem(item: SubstituicaoPlanoAlimentar, rotulo: string): void {
 function validarLimiteVisivel(item: ItemPlanoAlimentar, indiceItem: number): void {
   const limite = item.substituicoesVisiveisInicialmente;
   if (limite === undefined || limite === null) return;
-  const rotulo = `Item ${indiceItem + 1}: substituicoes visiveis inicialmente`;
+  const rotulo = `Item ${indiceItem + 1}: substituições visíveis inicialmente`;
   if (!Number.isInteger(limite) || limite < 1 || limite > 20) {
     throw new Error(`${rotulo} precisa ser um inteiro entre 1 e 20.`);
   }
   if (!item.substituicoes.length) {
     // Limite sobre lista vazia nao descreve nada e so sobrevive ate alguem
     // tentar interpreta-lo na tela do paciente.
-    throw new Error(`${rotulo} exige ao menos uma substituicao.`);
+    throw new Error(`${rotulo} exige ao menos uma substituição.`);
   }
 }
 
 export function validarEstruturaPlano(estrutura: EstruturaPlanoAlimentar): void {
-  if (!estrutura.refeicoes.length) throw new Error('Plano alimentar precisa de ao menos uma refeicao.');
-  if (estrutura.refeicoes.length > 50) throw new Error('Plano alimentar excede o limite de 50 refeicoes.');
+  if (!estrutura.refeicoes.length) throw new Error('Plano alimentar precisa de ao menos uma refeição.');
+  if (estrutura.refeicoes.length > 50) throw new Error('Plano alimentar excede o limite de 50 refeições.');
 
   estrutura.refeicoes.forEach((refeicao, indiceRefeicao) => {
-    validarTexto(refeicao.nome, `Refeicao ${indiceRefeicao + 1}: nome`, 180);
+    validarTexto(refeicao.nome, `Refeição ${indiceRefeicao + 1}: nome`, 180);
     if (refeicao.orientacoes && refeicao.orientacoes.length > 2_000) {
-      throw new Error(`Refeicao ${indiceRefeicao + 1}: orientacoes excedem 2.000 caracteres.`);
+      throw new Error(`Refeição ${indiceRefeicao + 1}: orientações excedem 2.000 caracteres.`);
     }
-    if (!refeicao.itens.length) throw new Error(`Refeicao ${indiceRefeicao + 1} precisa de ao menos um item.`);
-    if (refeicao.itens.length > 100) throw new Error(`Refeicao ${indiceRefeicao + 1} excede 100 itens.`);
+    if (!refeicao.itens.length) throw new Error(`Refeição ${indiceRefeicao + 1} precisa de ao menos um item.`);
+    if (refeicao.itens.length > 100) throw new Error(`Refeição ${indiceRefeicao + 1} excede 100 itens.`);
 
     refeicao.itens.forEach((item, indiceItem) => {
-      validarItem(item, `Refeicao ${indiceRefeicao + 1}, item ${indiceItem + 1}`);
+      validarItem(item, `Refeição ${indiceRefeicao + 1}, item ${indiceItem + 1}`);
       validarLimiteVisivel(item, indiceItem);
       if (item.substituicoes.length > 20) {
-        throw new Error(`Item ${indiceItem + 1} excede 20 substituicoes.`);
+        throw new Error(`Item ${indiceItem + 1} excede 20 substituições.`);
       }
       item.substituicoes.forEach((substituicao, indice) =>
-        validarItem(substituicao, `Item ${indiceItem + 1}, substituicao ${indice + 1}`)
+        validarItem(substituicao, `Item ${indiceItem + 1}, substituição ${indice + 1}`)
       );
     });
   });

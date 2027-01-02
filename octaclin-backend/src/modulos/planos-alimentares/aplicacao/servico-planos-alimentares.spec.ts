@@ -867,7 +867,7 @@ describe('ServicoPlanosAlimentares', () => {
       fonte.versao='v2';fonte.situacao='inativa';alimento.micronutrientes.metadadosOrigem.nutrientsOriginal[0].amount=999;
       expect((await consultar()).refeicoes).toEqual(r.refeicoes);
       await servico.criarNovaVersao(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional());
-      await expect(servico.atualizarRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),dados)).rejects.toThrow('Fonte do alimento nao esta ativa');
+      await expect(servico.atualizarRascunho(TENANT_ID,PACIENTE_ID,PLANO_ID,usuarioProfissional(),dados)).rejects.toThrow('Fonte do alimento não está ativa');
       expect((await consultar()).refeicoes).toEqual(r.refeicoes);
     });
     it('projeta somente seleção mínima e calcula sem gravar nem enriquecer legado', async () => {
@@ -1481,7 +1481,7 @@ describe('ServicoPlanosAlimentares', () => {
 
     await expect(
       servico.revisar(TENANT_ID, PACIENTE_ID, PLANO_ID, usuarioProfissional())
-    ).rejects.toThrow('justificativa clinica');
+    ).rejects.toThrow('justificativa clínica');
   });
 
   it('bloqueia calculo automatico quando ha condicao especial', async () => {
@@ -1571,7 +1571,7 @@ describe('ServicoPlanosAlimentares', () => {
 
       await expect(
         servico.atualizarRascunho(TENANT_ID, PACIENTE_ID, PLANO_ID, usuarioProfissional(), dados)
-      ).rejects.toThrow('condicao especial');
+      ).rejects.toThrow('condição especial');
       expect(executor.executar).not.toHaveBeenCalled();
     });
 
@@ -1870,7 +1870,7 @@ describe('ServicoPlanosAlimentares', () => {
         usuarioProfissional(),
         dadosRascunho(ALIMENTO_ID)
       )
-    ).rejects.toThrow('indisponivel para calculo');
+    ).rejects.toThrow('indisponível para cálculo');
   });
 
   it('marca alimento incompleto como indisponivel na busca sem depender de unaccent', async () => {
@@ -1949,7 +1949,7 @@ describe('ServicoPlanosAlimentares', () => {
         usuarioProfissional(),
         dadosRascunho(ALIMENTO_ID)
       )
-    ).rejects.toThrow('nao esta ativa');
+    ).rejects.toThrow('não está ativa');
   });
 
   it('pagina a listagem de planos e devolve total, pagina e tamanho sem carregar estrutura', async () => {
@@ -2361,13 +2361,13 @@ describe('ServicoPlanosAlimentares', () => {
     expect(resultado.escolhas.itens).toEqual([
       expect.objectContaining({
         id: '10000000-0000-4000-8000-000000000078',
-        refeicaoNome: 'Refeicao indisponivel',
-        itemDescricao: 'Item indisponivel'
+        refeicaoNome: 'Refeição indisponível',
+        itemDescricao: 'Item indisponível'
       }),
       expect.objectContaining({ versaoId: VERSAO_ID, substituicaoDescricao: 'Tapioca' })
     ]);
     expect(resultado.escolhas.itens[0]).not.toHaveProperty('substituicaoDescricao');
-    expect(JSON.stringify(resultado.escolhas.itens)).not.toContain('outra versao');
+    expect(JSON.stringify(resultado.escolhas.itens)).not.toContain('outra versão');
   });
 
   it('nao consulta fatos quando a versao nao foi publicada ou o paciente saiu da carteira', async () => {

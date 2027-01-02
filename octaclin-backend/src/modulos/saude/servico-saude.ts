@@ -67,11 +67,11 @@ function valorDefinido(nome: string): boolean {
  * SQL, valor de parametro e as vezes host ou credencial". Por isso nem o log
  * estruturado abaixo recebe `erro.message` -- so o nome da classe.
  */
-const MENSAGEM_BANCO_INDISPONIVEL = 'Banco indisponivel.';
-const MENSAGEM_MIGRACOES_INDISPONIVEL = 'Nao foi possivel verificar as migrations.';
+const MENSAGEM_BANCO_INDISPONIVEL = 'Banco indisponível.';
+const MENSAGEM_MIGRACOES_INDISPONIVEL = 'Não foi possível verificar as migrations.';
 const MENSAGEM_TEMPO_ESGOTADO = 'Tempo esgotado.';
-const MENSAGEM_REDIS_INDISPONIVEL = 'Redis indisponivel.';
-const MENSAGEM_ANTIMALWARE_INDISPONIVEL = 'Scanner antimalware indisponivel; uploads sao rejeitados enquanto durar.';
+const MENSAGEM_REDIS_INDISPONIVEL = 'Redis indisponível.';
+const MENSAGEM_ANTIMALWARE_INDISPONIVEL = 'Scanner antimalware indisponível; uploads são rejeitados enquanto durar.';
 
 /**
  * Erro proprio do timeout, para que o payload publico consiga distinguir "o

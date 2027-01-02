@@ -145,7 +145,7 @@ export class ServicoNotificacoes {
       if (!usuarioAtual?.ativo || usuarioAtual.role !== usuario.papel ||
           !['SuperAdmin', 'Professional', 'Collaborator'].includes(usuarioAtual.role) ||
           !usuario.permissoes.includes('console.acessar')) {
-        throw new ForbiddenException('Usuario sem acesso a notificacoes.');
+        throw new ForbiddenException('Usuário sem acesso a notificações.');
       }
       const preferencias = await gerenciador.getRepository(PreferenciaNotificacaoUsuarioOrm).findOne({
         where: { tenantId: usuario.tenantId, usuarioId: usuario.usuarioId }

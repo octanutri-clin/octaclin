@@ -130,15 +130,15 @@ describe('calcularPrioridadeAcompanhamento', () => {
 
   it('rejeita datas invalidas e percentual fora do contrato', () => {
     expect(() => calcularPrioridadeAcompanhamento({ agora: new Date('invalida') }))
-      .toThrow('Data agora invalida.');
+      .toThrow('Data agora inválida.');
     expect(() => calcularPrioridadeAcompanhamento({
       agora: AGORA,
       ultimoRegistroHabitos: { registradoEm: AGORA, adesaoPercentual: 101 }
-    })).toThrow('Adesao percentual invalida.');
+    })).toThrow('Adesão percentual inválida.');
     expect(() => calcularPrioridadeAcompanhamento({
       agora: AGORA,
       faltas: [{ consultaId: ' ', ocorreuEm: AGORA }]
-    })).toThrow('Falta invalida.');
+    })).toThrow('Falta inválida.');
   });
 });
 

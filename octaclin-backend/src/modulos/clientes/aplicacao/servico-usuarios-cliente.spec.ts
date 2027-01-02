@@ -221,7 +221,7 @@ describe('ServicoUsuariosCliente', () => {
 
     await expect(
       servico.atualizarPapel('tenant-1', 'cliente-1', 'cliente-1', { role: 'Collaborator' })
-    ).rejects.toThrow('O gestor logado nao pode alterar o proprio acesso.');
+    ).rejects.toThrow('O gestor logado não pode alterar o próprio acesso.');
     expect(repositorioUsuarios.save).not.toHaveBeenCalled();
   });
 
@@ -451,7 +451,7 @@ describe('ServicoUsuariosCliente', () => {
         uso: 3,
         limite: 3,
         restante: 0,
-        mensagem: 'Limite de usuarios administrativos atingido para o Profissional.'
+        mensagem: 'Limite de usuários administrativos atingido para o Profissional.'
       }))
     };
     const { servico, repositorioUsuarios, repositorioTokens } = criarServico([], [], limites);
@@ -461,7 +461,7 @@ describe('ServicoUsuariosCliente', () => {
         email: 'novo@octaclin.local',
         role: 'Collaborator'
       })
-    ).rejects.toThrow('Limite de usuarios administrativos atingido para o Profissional.');
+    ).rejects.toThrow('Limite de usuários administrativos atingido para o Profissional.');
 
     expect(limites.checarLimite).toHaveBeenCalledWith('tenant-1', 'usuariosAdministrativos');
     expect(repositorioUsuarios.save).not.toHaveBeenCalled();
@@ -472,7 +472,7 @@ describe('ServicoUsuariosCliente', () => {
     const { servico, repositorioUsuarios } = criarServico([]);
 
     await expect(servico.desativar('tenant-1', 'cliente-1', 'cliente-1')).rejects.toThrow(
-      'O gestor logado nao pode desativar o proprio acesso.'
+      'O gestor logado não pode desativar o próprio acesso.'
     );
     expect(repositorioUsuarios.update).not.toHaveBeenCalled();
   });

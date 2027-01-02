@@ -128,6 +128,12 @@ export const formularioUsuarioInicial = {
   especialidade: ''
 };
 
+/** Compara só os campos do formulário: o que veio do servidor traz também datas e situação. Sem leitura, nada foi alterado. */
+export function formularioDiferente<F extends object>(formulario: F, salvo: F | null): boolean {
+  return salvo !== null && (Object.keys(formulario) as Array<keyof F>)
+    .some((campo) => JSON.stringify(formulario[campo]) !== JSON.stringify(salvo[campo]));
+}
+
 export const formularioConfiguracoesInicial: AtualizarConfiguracoesClienteEntrada = {
   nome: '',
   timezone: 'America/Sao_Paulo',

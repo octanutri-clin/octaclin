@@ -20,6 +20,7 @@ import {
   Zap,
   type LucideIcon
 } from 'lucide-react';
+import { pedirSaida } from '@/components/app/guarda-saida';
 import { Botao } from '@/components/ui/botao';
 import { Campo } from '@/components/ui/campo';
 import { Modal } from '@/components/ui/modal';
@@ -124,6 +125,7 @@ export function PaletaComandos({ sessao }: { sessao: SessaoPublica }) {
       window.dispatchEvent(new HashChangeEvent('hashchange'));
       return;
     }
+    if (destino.pathname !== window.location.pathname && pedirSaida(href)) return;
     router.push(href as Route);
   }, [fechar, router]);
 

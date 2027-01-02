@@ -43,6 +43,7 @@ test.describe('CV-03 - exportar a ficha completa', () => {
     // Um diálogo por vez: dois abertos disputariam o foco do teclado.
     await expect(page.locator('[role$="dialog"]')).toHaveCount(1);
     await expect(dialogo(page)).toContainText('Ana Sintética');
+    await expect(dialogo(page)).toContainText('entregue apenas o ficha.pdf');
     await dialogo(page).getByLabel('Confirme sua senha').fill('senha-sintetica');
     const download = page.waitForEvent('download');
     await dialogo(page).getByRole('button', { name: 'Exportar ficha' }).click();

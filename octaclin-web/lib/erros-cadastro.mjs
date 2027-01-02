@@ -42,8 +42,12 @@ campo('operacao', 'responsavel.contato', 'Contato do responsável', { texto: tru
 campo('fiscal', 'nomePagador', 'Nome do pagador', { texto: true, max: 180 });
 campo('fiscal', 'cpf', 'CPF do paciente', { regex: '/^\\d{11}$/', aviso: 'Informe os 11 dígitos do CPF.' });
 campo('fiscal', 'emailRecibo', 'E-mail para recibo', { email: true, max: 180 });
-regras.set('operacao\0Data de proxima revisao invalida.', { campo: 'operacao.proximaRevisaoEm', mensagem: 'Informe uma data válida.' });
-regras.set('identificacao\0A condicao biologica so pode ser registrada para sexo feminino.', { campo: 'identificacao.sexo', mensagem: 'Confira a condição biológica e o sexo informados.' });
+// A versão anterior do backend manda estes dois textos sem acento; as duas formas valem durante um deploy.
+const semAcentos = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+for (const [secao, texto, regra] of [
+  ['operacao', 'Data de próxima revisão inválida.', { campo: 'operacao.proximaRevisaoEm', mensagem: 'Informe uma data válida.' }],
+  ['identificacao', 'A condição biológica só pode ser registrada para sexo feminino.', { campo: 'identificacao.sexo', mensagem: 'Confira a condição biológica e o sexo informados.' }]
+]) for (const forma of [texto, semAcentos(texto)]) regras.set(`${secao}\0${forma}`, Object.freeze(regra));
 export const CAMPOS_CADASTRO = Object.freeze(campos);
 
 export function projetarFalhaCadastro(status, corpo, secao) {

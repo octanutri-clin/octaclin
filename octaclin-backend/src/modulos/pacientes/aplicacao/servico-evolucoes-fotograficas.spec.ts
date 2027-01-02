@@ -81,10 +81,10 @@ describe('ServicoEvolucoesFotograficas', () => {
   it('nao apaga os registros da serie quando a exclusao fisica do objeto nao pode ser confirmada', async () => {
     const { servico, armazenamento, repositorioEvolucoes, repositorioVinculos, repositorioArquivos } = criarServico();
     (repositorioEvolucoes.findOne as jest.Mock).mockResolvedValue({ id: 'evolucao-1' });
-    (armazenamento.excluirObjetoVerificado as jest.Mock).mockRejectedValue(new Error('Exclusao fisica do objeto nao pode ser confirmada.'));
+    (armazenamento.excluirObjetoVerificado as jest.Mock).mockRejectedValue(new Error('Exclusão fisica do objeto não pode ser confirmada.'));
 
     await expect(servico.excluir('tenant-1', 'paciente-1', 'evolucao-1', usuario)).rejects.toThrow(
-      'Exclusao fisica do objeto nao pode ser confirmada.'
+      'Exclusão fisica do objeto não pode ser confirmada.'
     );
 
     expect(repositorioVinculos.delete).not.toHaveBeenCalled();
