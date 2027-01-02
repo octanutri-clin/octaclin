@@ -17,6 +17,8 @@
 | NUX-B-01 | P2 | APROVAR (aplicado) | `octaclin-web/tests/visual/falhas-e-listas.spec.mjs` |
 | NUX-B-02 | P3 | BACKLOG | Conta da clínica volta à primeira aba ao recarregar |
 | PUX-01 | P2 | APROVAR (aplicado) | `octaclin-web/tests/visual/falhas-e-listas.spec.mjs` |
+| PUX-03 e PUX-B-01 | P1 | APROVAR (aplicado) | `octaclin-web/components/portal/portal-paciente.tsx`; `octaclin-web/tests/visual/portal-avisos.spec.mjs` |
+| PUX-04 | P2 | APROVAR (aplicado) | `octaclin-web/components/portal/receitas-compartilhadas-portal.tsx`; `octaclin-web/tests/visual/portal-avisos.spec.mjs` |
 
 Sem P0 e sem P1 aberto.
 
@@ -24,9 +26,9 @@ Sem P0 e sem P1 aberto.
 
 | Item | Valor |
 | --- | --- |
-| Brief | `brief.md`, sha256 `82fc9a48dc193a42da5c912f48914ffb54025f33ebce0aed2a5bcff4a01897ee` |
+| Brief | `brief.md`, sha256 `165881dc3bfc9435bf03e280695cc6801e56307e70617ea111b139dd2d25b475` |
 | Papel | `.codex/agents/octaclin-nutricionista-ux.toml`, sha256 `6259b40a98e2c49053cbc6adbc0c59d0312b14e191b228ab73de2f2eac53af6d` |
 | Saída | `nutricionista.md`, sha256 `68f2422c5557d9ffbbd79fe0df2c587de7c4d164a58ace1351b4ad463f941c49` |
 | Papel | `.codex/agents/octaclin-paciente-ux.toml`, sha256 `a40b1ded5e47739a2710caa5ec9a9a7871b57be7efc11deefaae0515028ff7d7` |
-| Saída | `paciente.md`, sha256 `d31a5b387f9138123d19a487d4e37b890287f0177eff8694fff039839bb5bb87` |
+| Saída | `paciente.md`, sha256 `35a5f43f5fc97fb4aa024dcf1259a90b2864612df3dd68235abb1d59c2dffb0d` |
 | Execução | 2027-01-02, agente principal, uma passagem por papel (B e C com a tela executada) |

@@ -143,6 +143,8 @@ test.describe('FOOD06 P3 — portal de restrições (escrita)', () => {
     await formulario.getByRole('button', { name: 'Enviar pedido' }).click();
     await expect(formulario.getByRole('alert')).toHaveText('Não foi possível enviar. O que você escreveu continua abaixo. Se quiser guardar, copie antes de atualizar a página, porque ao atualizar o texto some, e envie para quem faz seu acompanhamento. Depois, atualize a página para ver a situação atual.');
     await expect(formulario.getByRole('textbox', { name: 'O que está errado e como deveria ficar?' })).toHaveValue('Não tenho intolerância.');
+    await expect(formulario.getByRole('button', { name: 'Copiar o que escrevi' })).toBeVisible();
+    await expect(formulario.getByRole('button', { name: 'Atualizar a página' })).toBeVisible();
     await expect(regiao).not.toContainText('CANARIO');
   });
 

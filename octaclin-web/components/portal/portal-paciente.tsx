@@ -59,6 +59,7 @@ import { ReceitasCompartilhadasPortal } from '@/components/portal/receitas-compa
 import { LinkRestricoesPortal, RestricoesPortal } from '@/components/portal/restricoes-portal';
 import { StatusPwaPortal } from '@/components/pwa/status-pwa-portal';
 import { assinarOperacoesSincronizadas } from '@/lib/pwa-private-queue';
+import { CopiarTexto } from '@/components/portal/copiar-texto';
 import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 interface FormularioPerfilPaciente {
@@ -129,6 +130,11 @@ function descreverErro(erro: unknown, padrao: string): ErroTela {
 /** Falha ao abrir ou baixar: nada foi enviado, então não há o que conferir. */
 function descreverErroLeitura(erro: unknown, padrao: string): ErroTela {
   return { mensagem: mensagemErro(erro, padrao), sessaoEncerrada: ehSessaoEncerrada(erro) };
+}
+
+/** Sem resposta, ou com erro do servidor no meio do caminho, a mensagem pode ter sido gravada. */
+function envioSemResposta(erro: unknown): boolean {
+  return erro instanceof TypeError || (typeof erro === 'object' && erro !== null && 'status' in erro && Number(erro.status) >= 500);
 }
 
 function formatarQuantidade(valor: number) {
@@ -476,6 +482,10 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
   const [tarefaParaConcluir, setTarefaParaConcluir] = useState<string | null>(null);
   const [marcandoMaterialId, setMarcandoMaterialId] = useState<string | null>(null);
   const [conversaPortal, setConversaPortal] = useState<ConversaPortalPacienteApi | null>(null);
+  const [conversaLida, setConversaLida] = useState(false);
+  /** Envio que falhou. `incerto`: sem resposta do servidor, a mensagem pode ter chegado. */
+  const [envioFalhou, setEnvioFalhou] = useState<{ incerto: boolean } | null>(null);
+  const [conferindoEnvio, setConferindoEnvio] = useState(false);
   const [textoConversa, setTextoConversa] = useState('');
   const [carregandoConversa, setCarregandoConversa] = useState(false);
   const [enviandoConversa, setEnviandoConversa] = useState(false);
@@ -497,7 +507,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       if (ativa) setCarregandoConversa(true);
     }, 0);
     void obterConversaPortalPaciente().then((conversa) => {
-      if (ativa) setConversaPortal(conversa);
+      if (ativa) { setConversaPortal(conversa); setConversaLida(true); }
     }).catch((erroAtual) => {
       if (ativa) setErro({ ...descreverErroLeitura(erroAtual, 'Falha ao carregar a conversa.'), semFoco: true });
     }).finally(() => {
@@ -514,14 +524,46 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
     if (!textoConversa.trim()) return;
     setEnviandoConversa(true);
     setErro(null);
+    setEnvioFalhou(null);
     try {
       setConversaPortal(await enviarMensagemPortalPaciente(textoConversa));
+      setConversaLida(true);
       setTextoConversa('');
       setSucesso('Mensagem enviada à equipe da clínica.');
     } catch (erroAtual) {
       setErro(descreverErro(erroAtual, 'Falha ao enviar a mensagem.'));
+      if (!ehSessaoEncerrada(erroAtual)) setEnvioFalhou({ incerto: envioSemResposta(erroAtual) });
     } finally {
       setEnviandoConversa(false);
+    }
+  }
+
+  /** Relê a conversa depois de um envio sem resposta, para ninguém mandar a mesma mensagem duas vezes. */
+  async function conferirEnvio() {
+    setConferindoEnvio(true);
+    setErro(null);
+    try {
+      const texto = textoConversa.trim();
+      const jaEstavam = new Set(conversaPortal?.mensagens.map((mensagem) => mensagem.id));
+      const conversa = await obterConversaPortalPaciente();
+      const chegou = conversaLida && conversa?.mensagens.some((mensagem) => mensagem.autor === 'paciente' && mensagem.texto.trim() === texto && !jaEstavam.has(mensagem.id));
+      setConversaPortal(conversa);
+      setConversaLida(true);
+      if (chegou) {
+        setTextoConversa('');
+        setEnvioFalhou(null);
+        setSucesso('Sua mensagem chegou à clínica. Não precisa enviar de novo.');
+      } else if (conversaLida) {
+        setEnvioFalhou({ incerto: false });
+        setErro({ mensagem: 'Sua mensagem não chegou. O texto continua abaixo: envie de novo.', sessaoEncerrada: false });
+      } else {
+        setEnvioFalhou({ incerto: false });
+        setErro({ mensagem: 'Conversa atualizada. Veja se sua mensagem já aparece antes de enviar de novo.', sessaoEncerrada: false });
+      }
+    } catch (erroAtual) {
+      setErro(descreverErroLeitura(erroAtual, 'Ainda não conseguimos atualizar a conversa.'));
+    } finally {
+      setConferindoEnvio(false);
     }
   }
 
@@ -1639,8 +1681,18 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                       <p role="status" className="text-sm text-alerta-forte">
                         {textoConversa.length >= LIMITE_MENSAGEM ? 'Você chegou ao limite. Se colou um texto maior, o final ficou de fora.' : ''}
                       </p>
+                      {envioFalhou && textoConversa.trim() ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {envioFalhou.incerto ? (
+                            <Botao type="button" variante="secundario" carregando={conferindoEnvio} onClick={() => void conferirEnvio()}>
+                              <RefreshCcw size={16} aria-hidden="true" />Ver se a mensagem chegou
+                            </Botao>
+                          ) : null}
+                          <CopiarTexto texto={textoConversa} rotulo="Copiar mensagem" />
+                        </div>
+                      ) : null}
                       <div className="flex justify-end">
-                        <Botao type="submit" disabled={enviandoConversa || !textoConversa.trim()}>
+                        <Botao type="submit" disabled={enviandoConversa || conferindoEnvio || !textoConversa.trim()}>
                           <Send className="mr-2 h-4 w-4" />{enviandoConversa ? 'Enviando' : 'Enviar mensagem'}
                         </Botao>
                       </div>
