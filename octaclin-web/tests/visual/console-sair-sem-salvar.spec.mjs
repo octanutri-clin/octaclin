@@ -109,6 +109,7 @@ test.describe('Sair pelo menu com dados não salvos', () => {
     await page.goto('/agenda');
     // Navegação interna de verdade: o roteador do Next cuida do Voltar.
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 30_000 });
+    await page.waitForLoadState('networkidle');
     await page.evaluate(() => window.next.router.push('/pacientes'));
     await expect(page).toHaveURL(/\/pacientes$/, { timeout: 30_000 });
     await expect(page.getByRole('heading', { level: 1, name: /Pacientes/ })).toBeVisible({ timeout: 30_000 });
