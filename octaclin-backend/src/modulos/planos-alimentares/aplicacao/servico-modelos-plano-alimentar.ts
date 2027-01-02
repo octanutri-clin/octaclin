@@ -57,7 +57,7 @@ export class ServicoModelosPlanoAlimentar {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalId = await this.resolverProfissional(gerenciador, tenantId, usuario);
       if (dados.origem === 'pessoal' && !profissionalId) {
-        throw new ForbiddenException('Modelo pessoal exige um profissional vinculado ao usuario.');
+        throw new ForbiddenException('Modelo pessoal exige um profissional vinculado ao usuário.');
       }
       const repositorio = gerenciador.getRepository(ModeloPlanoAlimentarOrm);
       const modelo = repositorio.create({
@@ -180,7 +180,7 @@ export class ServicoModelosPlanoAlimentar {
       const modelo = await this.obterNoEscopo(gerenciador, tenantId, modeloId, usuario);
       const versaoAtual = modelo.versaoAtual ?? 1;
       if (dados.versaoEsperada !== versaoAtual) {
-        throw new ConflictException('O modelo foi alterado. Recarregue o historico antes de salvar.');
+        throw new ConflictException('O modelo foi alterado. Recarregue o histórico antes de salvar.');
       }
 
       try {
@@ -256,7 +256,7 @@ export class ServicoModelosPlanoAlimentar {
       const snapshot = revisao ?? ((numero === 1 && (modelo.versaoAtual ?? 1) === 1)
         ? modelo
         : undefined);
-      if (!snapshot) throw new NotFoundException('Versao do modelo nao encontrada.');
+      if (!snapshot) throw new NotFoundException('Versão do modelo não encontrada.');
       let refeicoes: RefeicaoModeloPlanoAlimentar[];
       try {
         refeicoes = this.validarRefeicoesModelo(JSON.parse(this.criptografia.descriptografar(snapshot.conteudoCriptografado)), true);
@@ -288,12 +288,12 @@ export class ServicoModelosPlanoAlimentar {
       const modelo = await this.obterNoEscopo(gerenciador, tenantId, modeloId, usuario);
       const versaoAtual = modelo.versaoAtual ?? 1;
       if (versaoEsperada !== versaoAtual) {
-        throw new ConflictException('O modelo foi alterado. Recarregue o historico antes de restaurar.');
+        throw new ConflictException('O modelo foi alterado. Recarregue o histórico antes de restaurar.');
       }
       const revisoes = gerenciador.getRepository(RevisaoModeloPlanoAlimentarOrm);
       const origem = await revisoes.findOne({ where: { tenantId, modeloId, numero } });
       const snapshot = origem ?? ((numero === 1 && versaoAtual === 1) ? modelo : undefined);
-      if (!snapshot) throw new NotFoundException('Versao do modelo nao encontrada.');
+      if (!snapshot) throw new NotFoundException('Versão do modelo não encontrada.');
       try {
         this.validarRefeicoesModelo(JSON.parse(this.criptografia.descriptografar(snapshot.conteudoCriptografado)), true);
       } catch {
@@ -399,12 +399,12 @@ export class ServicoModelosPlanoAlimentar {
     const modelo = await gerenciador.getRepository(ModeloPlanoAlimentarOrm).findOne({
       where: { id: modeloId, tenantId, arquivadoEm: IsNull() }
     });
-    if (!modelo) throw new NotFoundException('Modelo de plano alimentar nao encontrado.');
+    if (!modelo) throw new NotFoundException('Modelo de plano alimentar não encontrado.');
     const profissionalId = await this.resolverProfissional(gerenciador, tenantId, usuario);
     if (!podeAcessarModelo(modelo, { papel: usuario.papel, profissionalId })) {
       // 404 e nao 403: responder "sem permissao" confirmaria que o modelo do
       // colega existe com aquele id.
-      throw new NotFoundException('Modelo de plano alimentar nao encontrado.');
+      throw new NotFoundException('Modelo de plano alimentar não encontrado.');
     }
     return modelo;
   }
@@ -514,7 +514,7 @@ export class ServicoModelosPlanoAlimentar {
 
   private garantirPermissao(usuario: UsuarioAutenticado, permissao: PermissaoOctaClin): void {
     if (!usuario.permissoes.includes(permissao)) {
-      throw new ForbiddenException('Permissao insuficiente para operar planos alimentares.');
+      throw new ForbiddenException('Permissão insuficiente para operar planos alimentares.');
     }
   }
 }

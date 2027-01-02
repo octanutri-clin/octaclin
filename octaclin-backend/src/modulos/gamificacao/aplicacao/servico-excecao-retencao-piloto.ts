@@ -12,14 +12,14 @@ export class ServicoExcecaoRetencaoPiloto {
   constructor(private readonly config:ServicoConfiguracaoPiloto,private readonly base:ContextoGamificacaoPiloto) {}
   async listar(u:UsuarioAutenticado,cursor?:string) {
     exigirGestorPiloto(u);
-    if(u.papel!=='Client') throw new ForbiddenException('Excecao legal exclusiva do gestor da propria clinica.');
+    if(u.papel!=='Client') throw new ForbiddenException('Exceção legal exclusiva do gestor da própria clínica.');
     let depois:{eliminarEm:string;id:string}|undefined;
     if(cursor) {
       try {
         const valor=this.base.conteudo.abrirCursor<Record<string,unknown>>(`retencao:${u.tenantId}`,cursor);
         if(Object.keys(valor).sort().join(',')!=='eliminarEm,id'||typeof valor.eliminarEm!=='string'||!Number.isFinite(Date.parse(valor.eliminarEm))||typeof valor.id!=='string'||!UUID.test(valor.id)) throw new Error();
         depois={eliminarEm:valor.eliminarEm,id:valor.id};
-      } catch { throw new BadRequestException('Cursor de retencao invalido.'); }
+      } catch { throw new BadRequestException('Cursor de retenção inválido.'); }
     }
     return this.config.executarAdministrativo(u.tenantId,u,async m=>{
       const rows:LinhaRetencaoPiloto[]=await m.query(`select id,versao,eliminar_em::text as "eliminarEm",hold_ate::text as "holdAte"
@@ -35,14 +35,14 @@ export class ServicoExcecaoRetencaoPiloto {
   }
   async registrar(tenantId:string,u:UsuarioAutenticado,denunciaId:string,d:ExcecaoRetencao) {
     exigirGestorPiloto(u);
-    if(u.papel!=='Client' || tenantId!==u.tenantId) throw new ForbiddenException('Excecao legal exclusiva do gestor da propria clinica.');
+    if(u.papel!=='Client' || tenantId!==u.tenantId) throw new ForbiddenException('Exceção legal exclusiva do gestor da própria clínica.');
     const prazo=new Date(d.holdAte),agora=Date.now();
-    if(d.confirmacaoLegal!==true || !Number.isFinite(prazo.getTime()) || prazo.getTime()<=agora || prazo.getTime()>agora+90*86400000 || !d.justificativa?.trim() || d.justificativa.length>1000) throw new BadRequestException('Informe necessidade legal confirmada, justificativa e prazo de revisao de ate 90 dias.');
+    if(d.confirmacaoLegal!==true || !Number.isFinite(prazo.getTime()) || prazo.getTime()<=agora || prazo.getTime()>agora+90*86400000 || !d.justificativa?.trim() || d.justificativa.length>1000) throw new BadRequestException('Informe necessidade legal confirmada, justificativa e prazo de revisão de até 90 dias.');
     return this.config.executarAdministrativo(tenantId,u,async m=>{
       await m.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[`gamificacao317:${tenantId}`]);
       const [row]=await m.query('select versao,eliminar_em from denuncias_comunidade where tenant_id=$1 and id=$2 and evidencia_criptografada is not null and (eliminar_em>now() or hold_ate>now()) for update',[tenantId,denunciaId]);
-      if(!row) throw new NotFoundException('Registro de retencao nao encontrado.');
-      if(prazo.getTime()<=new Date(row.eliminar_em).getTime()) throw new BadRequestException('A excecao deve superar o prazo ordinario.');
+      if(!row) throw new NotFoundException('Registro de retenção não encontrado.');
+      if(prazo.getTime()<=new Date(row.eliminar_em).getTime()) throw new BadRequestException('A exceção deve superar o prazo ordinário.');
       const contexto={m,u:{...u,tenantId}};
       return this.base.comando(contexto,'retencao.excecao',denunciaId,d,{holdAte:d.holdAte,justificativa:d.justificativa,confirmacaoLegal:true},async()=>{
         this.base.versao(row.versao,d.versaoEsperada);

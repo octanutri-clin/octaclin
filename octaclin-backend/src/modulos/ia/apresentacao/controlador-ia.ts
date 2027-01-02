@@ -172,13 +172,13 @@ export class ControladorIa {
         maxTentativas: limiteTenant,
         janelaMs,
         bloqueioMs: janelaMs,
-        mensagemBloqueio: 'O limite temporario de IA da clinica foi atingido. Tente novamente em alguns minutos.'
+        mensagemBloqueio: 'O limite temporário de IA da clínica foi atingido. Tente novamente em alguns minutos.'
       }),
       this.protecaoAbuso.consumirTentativa(`ia:${operacao}:${usuario.tenantId}:${usuario.usuarioId}`, {
         maxTentativas,
         janelaMs,
         bloqueioMs: janelaMs,
-        mensagemBloqueio: 'Muitas solicitacoes de IA em pouco tempo. Tente novamente em alguns minutos.'
+        mensagemBloqueio: 'Muitas solicitações de IA em pouco tempo. Tente novamente em alguns minutos.'
       })
     ]).then(() => undefined);
   }

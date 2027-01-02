@@ -381,7 +381,7 @@ describe('ServicoImportacaoPacientes', () => {
 
     it('nao perde o paciente quando o convite falha: importacao segue e o aviso fica na linha', async () => {
       const { servico, convites, salvos } = montarServico();
-      convites.criarConvite.mockRejectedValueOnce(new Error('Paciente ja possui acesso ativo.'));
+      convites.criarConvite.mockRejectedValueOnce(new Error('Paciente já possui acesso ativo.'));
 
       const relatorio = await servico.importar('tenant-1', usuarioColaborador, {
         conteudo: 'nome,contato\nMaria Souza,maria@octaclin.test\nJoao Lima,joao@octaclin.test',
@@ -392,7 +392,7 @@ describe('ServicoImportacaoPacientes', () => {
       expect(salvos).toHaveLength(2);
       expect(relatorio.criados).toBe(2);
       expect(relatorio.convitesCriados).toBe(1);
-      expect(relatorio.linhas[0].avisos.join(' ')).toContain('Paciente ja possui acesso ativo.');
+      expect(relatorio.linhas[0].avisos.join(' ')).toContain('Paciente já possui acesso ativo.');
     });
 
     it('nao cria convite na previa', async () => {

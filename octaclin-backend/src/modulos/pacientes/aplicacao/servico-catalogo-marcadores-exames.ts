@@ -23,7 +23,7 @@ export class ServicoCatalogoMarcadoresExames {
   async criar(tenantId: string, usuario: UsuarioAutenticado, dados: CriarCatalogoMarcadorExameDto) {
     this.garantirAcesso(tenantId, usuario, 'pacientes.gerenciar');
     const nome = dados.nome.trim();
-    if (nome.length < 2) throw new BadRequestException('Nome do marcador invalido.');
+    if (nome.length < 2) throw new BadRequestException('Nome do marcador inválido.');
     const unidade = dados.unidade?.trim() || undefined;
     const limiteInferior = dados.limiteInferior?.replace(',', '.');
     const limiteSuperior = dados.limiteSuperior?.replace(',', '.');
@@ -32,10 +32,10 @@ export class ServicoCatalogoMarcadoresExames {
     if ((limiteInferior !== undefined && inferior === undefined)
       || (limiteSuperior !== undefined && superior === undefined)
       || (inferior !== undefined && superior !== undefined && inferior > superior)) {
-      throw new BadRequestException('Faixa de referencia numerica invalida.');
+      throw new BadRequestException('Faixa de referência numérica inválida.');
     }
     if ((limiteInferior !== undefined || limiteSuperior !== undefined) && !unidade) {
-      throw new BadRequestException('Informe a unidade para a faixa de referencia.');
+      throw new BadRequestException('Informe a unidade para a faixa de referência.');
     }
     const definicao: Definicao = { nome, unidade, limiteInferior, limiteSuperior };
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -87,7 +87,7 @@ export class ServicoCatalogoMarcadoresExames {
     const item = await gerenciador.getRepository(CatalogoMarcadorExameOrm).findOne({
       where: { id: itemId, tenantId, arquivadoEm: IsNull() }
     });
-    if (!item) throw new NotFoundException('Marcador do catalogo nao encontrado.');
+    if (!item) throw new NotFoundException('Marcador do catálogo não encontrado.');
     return item;
   }
 
@@ -97,7 +97,7 @@ export class ServicoCatalogoMarcadoresExames {
       : ['SuperAdmin', 'Professional'];
     if (tenantId !== usuario.tenantId || !papeisPermitidos.includes(usuario.papel)
       || !usuario.permissoes.includes(permissao)) {
-      throw new ForbiddenException('Acesso ao catalogo de marcadores nao permitido.');
+      throw new ForbiddenException('Acesso ao catálogo de marcadores não permitido.');
     }
   }
 }

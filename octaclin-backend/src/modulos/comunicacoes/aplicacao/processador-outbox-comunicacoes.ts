@@ -169,7 +169,7 @@ export class ProcessadorOutboxComunicacoes {
           typeof planoId !== 'string' ||
           typeof versaoId !== 'string'
         ) {
-          throw new Error('Payload invalido no evento de plano publicado.');
+          throw new Error('Payload inválido no evento de plano publicado.');
         }
         await this.servicoComunicacoes.processarAvisoPlanoPublicado(tenantId, {
           pacienteId,
@@ -179,7 +179,7 @@ export class ProcessadorOutboxComunicacoes {
       } else if (evento.tipo === 'material.nao_visualizado.lembrete') {
         const { envioId, chaveIdempotencia } = evento.payload;
         if (typeof envioId !== 'string' || typeof chaveIdempotencia !== 'string') {
-          throw new Error('Payload invalido no evento de lembrete de material.');
+          throw new Error('Payload inválido no evento de lembrete de material.');
         }
         await this.servicoComunicacoes.processarLembreteMaterialNaoVisualizado(tenantId, {
           envioId,
@@ -188,12 +188,12 @@ export class ProcessadorOutboxComunicacoes {
       } else if (evento.tipo === 'acompanhamento.lembrete') {
         const { tipo, recursoId, chaveIdempotencia } = evento.payload;
         if ((tipo !== 'plano' && tipo !== 'tarefa') || typeof recursoId !== 'string' || typeof chaveIdempotencia !== 'string') {
-          throw new Error('Payload invalido no evento de acompanhamento.');
+          throw new Error('Payload inválido no evento de acompanhamento.');
         }
         await this.servicoComunicacoes.processarLembreteAcompanhamento(tenantId, { tipo, recursoId, chaveIdempotencia });
       } else {
         const mensagemId = evento.payload.mensagemId;
-        if (typeof mensagemId !== 'string') throw new Error('Payload invalido no evento de comunicacao.');
+        if (typeof mensagemId !== 'string') throw new Error('Payload inválido no evento de comunicação.');
         if (this.deveProcessarDiretamente()) {
           await this.processadorNotificacoes.processarMensagem(tenantId, mensagemId);
         } else {

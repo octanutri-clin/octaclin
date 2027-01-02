@@ -117,18 +117,18 @@ export function validarGatilhoAutomacao(valor: unknown): GatilhoAutomacao {
     throw new ContratoGatilhoAutomacaoInvalido('O gatilho precisa ser um objeto.');
   }
   if (!TIPOS_GATILHO_AUTOMACAO.includes(valor.tipo as TipoGatilhoAutomacao)) {
-    throw new ContratoGatilhoAutomacaoInvalido('O gatilho possui tipo nao suportado.');
+    throw new ContratoGatilhoAutomacaoInvalido('O gatilho possui tipo não suportado.');
   }
 
   if (valor.tipo === GATILHO_INATIVIDADE) {
     const permitidas = ['tipo', 'diasSemConsulta', 'statusAdesao', 'intervaloMinimoDias', 'limitePorExecucao'];
     if (!possuiApenasAsChavesPermitidas(valor, permitidas)) {
-      throw new ContratoGatilhoAutomacaoInvalido('O gatilho de inatividade contem campos fora do contrato atual.');
+      throw new ContratoGatilhoAutomacaoInvalido('O gatilho de inatividade contém campos fora do contrato atual.');
     }
     const resultado: GatilhoInatividadeAutomacao = { tipo: GATILHO_INATIVIDADE };
     if ('diasSemConsulta' in valor) {
       if (!ehNumeroFinito(valor.diasSemConsulta)) {
-        throw new ContratoGatilhoAutomacaoInvalido('diasSemConsulta precisa ser um numero.');
+        throw new ContratoGatilhoAutomacaoInvalido('diasSemConsulta precisa ser um número.');
       }
       resultado.diasSemConsulta = valor.diasSemConsulta;
     }
@@ -140,13 +140,13 @@ export function validarGatilhoAutomacao(valor: unknown): GatilhoAutomacao {
     }
     if ('intervaloMinimoDias' in valor) {
       if (!ehNumeroFinito(valor.intervaloMinimoDias)) {
-        throw new ContratoGatilhoAutomacaoInvalido('intervaloMinimoDias precisa ser um numero.');
+        throw new ContratoGatilhoAutomacaoInvalido('intervaloMinimoDias precisa ser um número.');
       }
       resultado.intervaloMinimoDias = valor.intervaloMinimoDias;
     }
     if ('limitePorExecucao' in valor) {
       if (!ehNumeroFinito(valor.limitePorExecucao)) {
-        throw new ContratoGatilhoAutomacaoInvalido('limitePorExecucao precisa ser um numero.');
+        throw new ContratoGatilhoAutomacaoInvalido('limitePorExecucao precisa ser um número.');
       }
       resultado.limitePorExecucao = valor.limitePorExecucao;
     }
@@ -156,7 +156,7 @@ export function validarGatilhoAutomacao(valor: unknown): GatilhoAutomacao {
   if (valor.tipo === GATILHO_CHECKIN_ATRASADO) {
     const permitidas = ['tipo', 'diasSemCheckin', 'intervaloMinimoDias', 'limitePorExecucao'];
     if (!possuiApenasAsChavesPermitidas(valor, permitidas)) {
-      throw new ContratoGatilhoAutomacaoInvalido('O gatilho de checkin atrasado contem campos fora do contrato atual.');
+      throw new ContratoGatilhoAutomacaoInvalido('O gatilho de checkin atrasado contém campos fora do contrato atual.');
     }
     return {
       tipo: GATILHO_CHECKIN_ATRASADO,
@@ -187,7 +187,7 @@ export function validarGatilhoAutomacao(valor: unknown): GatilhoAutomacao {
   if (valor.tipo === GATILHO_CHECKIN_ADESAO_BAIXA) {
     const permitidas = ['tipo', 'limiarAdesao'];
     if (!possuiApenasAsChavesPermitidas(valor, permitidas)) {
-      throw new ContratoGatilhoAutomacaoInvalido('O gatilho de adesao baixa contem campos fora do contrato atual.');
+      throw new ContratoGatilhoAutomacaoInvalido('O gatilho de adesão baixa contém campos fora do contrato atual.');
     }
     return {
       tipo: GATILHO_CHECKIN_ADESAO_BAIXA,
@@ -202,7 +202,7 @@ export function validarGatilhoAutomacao(valor: unknown): GatilhoAutomacao {
   }
 
   if (!possuiApenasAsChavesPermitidas(valor, ['tipo']) || Object.keys(valor).length !== 1) {
-    throw new ContratoGatilhoAutomacaoInvalido('O gatilho contem campos fora do contrato atual.');
+    throw new ContratoGatilhoAutomacaoInvalido('O gatilho contém campos fora do contrato atual.');
   }
   return {
     tipo: valor.tipo as Exclude<

@@ -79,7 +79,7 @@ function criarServico(dados: DadosCenario = {}) {
     find: jest.fn(async () => dados.execucoes ?? []),
     create: jest.fn((entrada: Record<string, unknown>) => ({ id: `execucao-${execucoesSalvas.length + 1}`, ...entrada })),
     save: jest.fn(async (entrada: Record<string, unknown>) => {
-      if (dados.falharRegistro && entrada.pacienteId) throw new Error('Banco indisponivel ao registrar execucao.');
+      if (dados.falharRegistro && entrada.pacienteId) throw new Error('Banco indisponível ao registrar execucao.');
       execucoesSalvas.push(entrada);
       return entrada;
     })
@@ -130,7 +130,7 @@ function criarServico(dados: DadosCenario = {}) {
       return { id: 'mensagem-1' };
     }),
     publicarEventoNotificacao: jest.fn(async () => {
-      if (dados.falharPublicacao) throw new Error('Redis indisponivel.');
+      if (dados.falharPublicacao) throw new Error('Redis indisponível.');
       return undefined;
     })
   };
@@ -192,7 +192,7 @@ describe('ServicoRecallInatividade.simular', () => {
     const { servico } = criarServico({ regras: [{ ...regraPadrao, gatilho: { tipo: 'checkin.atrasado' } }] });
 
     await expect(servico.simular('tenant-1', 'regra-1', USUARIO, AGORA)).rejects.toThrow(
-      'Esta regra nao usa o gatilho de inatividade.'
+      'Esta regra não usa o gatilho de inatividade.'
     );
   });
 

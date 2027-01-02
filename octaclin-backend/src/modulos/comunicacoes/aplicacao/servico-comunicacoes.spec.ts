@@ -204,7 +204,7 @@ describe('ServicoComunicacoes', () => {
       pacienteId: 'paciente-1', canalId: 'canal-1', templateId: 'template-1',
       chaveIdempotencia: 'agenda-followup:consulta-1:1:2',
       payload: { evento: 'agenda.consulta.lembrete' }
-    })).rejects.toThrow('Calendario configuravel ja assumiu');
+    })).rejects.toThrow('Calendário configurável já assumiu');
     expect(gerenciador.query).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), ['followup-padrao:tenant-1']);
     expect(repositorios.mensagem.save).not.toHaveBeenCalled();
   });
@@ -1545,7 +1545,7 @@ describe('ServicoComunicacoes - conteudo fora do payload em claro', () => {
       templateId: 'template-1',
       payload: {
         destino: 'ana@example.com',
-        assunto: 'Declaracao de comparecimento',
+        assunto: 'Declaração de comparecimento',
         texto: 'Declaro que Ana Souza compareceu em 15/07/2026.',
         nomePaciente: 'Ana Souza',
         consultaId: 'consulta-1'
@@ -1678,7 +1678,7 @@ describe('ServicoComunicacoes - envio de documento clinico respeita o ciclo de v
   it('DELETED: 404 de ficha inexistente sem gravar', async () => {
     const { servico, repositorios } = criarServico(contexto('DELETED'));
     await expect(servico.dispararMensagemDocumentoClinico('tenant-1', dadosEnvio, usuarioColaborador))
-      .rejects.toThrow('Paciente nao encontrado.');
+      .rejects.toThrow('Paciente não encontrado.');
     expect(repositorios.mensagem.save).not.toHaveBeenCalled();
     expect(repositorios.outbox.save).not.toHaveBeenCalled();
   });
@@ -1710,7 +1710,7 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
 
   it.each([
     ['DELETION_PENDING', 'Ficha em processo de eliminação: novas alterações estão bloqueadas.'],
-    ['DELETED', 'Paciente nao encontrado.'],
+    ['DELETED', 'Paciente não encontrado.'],
     [undefined, 'Ficha em processo de eliminação: novas alterações estão bloqueadas.']
   ])('disparo manual: %s bloqueia sem gravar mensagem nem outbox', async (status, erro) => {
     const { servico, repositorios } = criarServico(contexto(status));
@@ -1976,7 +1976,7 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
       fila.getJob.mockResolvedValue({ getState: async () => 'active' });
       repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(null);
 
-      await expect(concluir(servico)).rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+      await expect(concluir(servico)).rejects.toMatchObject({ status: 404, message: 'Paciente não encontrado.' });
       expect(repositorios.paciente.findOne).not.toHaveBeenCalled();
       expect(repositorios.mensagem.consulta.setLock).not.toHaveBeenCalled();
       expect(fila.add).not.toHaveBeenCalled();
@@ -2031,7 +2031,7 @@ describe('ServicoComunicacoes - CV-02b lote 3: comunicacoes manuais da equipe re
       repositorios.mensagem.consulta.lerEntidade.mockResolvedValueOnce(mensagem).mockResolvedValueOnce(mensagem)
         .mockResolvedValueOnce(null);
 
-      await expect(concluir(servico)).rejects.toMatchObject({ status: 404, message: 'Paciente nao encontrado.' });
+      await expect(concluir(servico)).rejects.toMatchObject({ status: 404, message: 'Paciente não encontrado.' });
       expect(fila.add).toHaveBeenCalledTimes(1);
     });
 
@@ -2121,7 +2121,7 @@ describe('ServicoComunicacoes - aviso da agenda trava a ficha até o commit (R4-
 
   it('canal inexistente continua sendo erro, não ficha indisponível', async () => {
     const { servico } = criarServico({ ...contexto('ACTIVE'), canal: null });
-    await expect(servico.dispararAvisoAgenda('tenant-1', aviso)).rejects.toThrow('Canal de notificacao nao encontrado ou inativo.');
+    await expect(servico.dispararAvisoAgenda('tenant-1', aviso)).rejects.toThrow('Canal de notificação não encontrado ou inativo.');
   });
 });
 

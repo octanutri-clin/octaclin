@@ -18,16 +18,16 @@ describe('validarCriteriosFiltroSalvo', () => {
 
   it('rejeita chave desconhecida em vez de ignorar', () => {
     expect(() => validarCriteriosFiltroSalvo({ busca: 'Maria' }))
-      .toThrow('Criterio nao suportado em filtro salvo: busca.');
+      .toThrow('Critério não suportado em filtro salvo: busca.');
   });
 
   it('rejeita texto livre disfarcado de criterio conhecido', () => {
     expect(() => validarCriteriosFiltroSalvo({ risco: 'Maria' }))
-      .toThrow('Criterio invalido em filtro salvo: risco.');
+      .toThrow('Critério inválido em filtro salvo: risco.');
   });
 
   it('rejeita entrada que nao e objeto', () => {
-    expect(() => validarCriteriosFiltroSalvo(null)).toThrow('Criterios de filtro salvo invalidos.');
-    expect(() => validarCriteriosFiltroSalvo([])).toThrow('Criterios de filtro salvo invalidos.');
+    expect(() => validarCriteriosFiltroSalvo(null)).toThrow('Critérios de filtro salvo inválidos.');
+    expect(() => validarCriteriosFiltroSalvo([])).toThrow('Critérios de filtro salvo inválidos.');
   });
 });

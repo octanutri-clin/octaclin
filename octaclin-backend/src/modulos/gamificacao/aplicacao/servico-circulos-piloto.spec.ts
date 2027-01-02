@@ -9,8 +9,8 @@ describe('fronteira de circulos privados317',()=>{
   const base={executar:async()=>{throw new Error('Persistencia nao deve ser acessada');}} as unknown as ContextoGamificacaoPiloto;
   const servico=new ServicoCirculosPiloto(base);
   it('Patient nao cria circulo nem convida terceiros',async()=>{
-    await expect(servico.criar(paciente,{chave:'00000000-0000-0000-0000-000000000000',versaoEsperada:0,nome:'Sintetico',objetivo:'Sintetico'})).rejects.toThrow('Acao exclusiva');
-    await expect(servico.convidar(paciente,'circulo','outra-pessoa',{chave:'00000000-0000-0000-0000-000000000000',versaoEsperada:0})).rejects.toThrow('Acao exclusiva');
+    await expect(servico.criar(paciente,{chave:'00000000-0000-0000-0000-000000000000',versaoEsperada:0,nome:'Sintetico',objetivo:'Sintetico'})).rejects.toThrow('Ação exclusiva');
+    await expect(servico.convidar(paciente,'circulo','outra-pessoa',{chave:'00000000-0000-0000-0000-000000000000',versaoEsperada:0})).rejects.toThrow('Ação exclusiva');
   });
   it('profissional nao aceita convite em nome do paciente',async()=>{
     await expect(servico.aceitar({...paciente,papel:'Professional'},'circulo',{chave:'00000000-0000-0000-0000-000000000000',versaoEsperada:1,geracao:1,termoVersao:'317-comunidade-v1',nomeExibicao:'Sintetico'})).rejects.toThrow('Acesso exclusivo');

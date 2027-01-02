@@ -434,7 +434,7 @@ export class ServicoPortalPaciente {
         where: { tenantId, usuarioId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') },
         lock: { mode: 'pessimistic_read' }
       });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      if (!paciente) throw new ForbiddenException('Usuário não possui paciente vinculado.');
 
       const planoAlimentar = await this.obterPlanoAlimentarPublicado(gerenciador, tenantId, paciente.id);
 
@@ -690,46 +690,46 @@ export class ServicoPortalPaciente {
         where: { tenantId, usuarioId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') },
         lock: { mode: 'pessimistic_read' }
       });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      if (!paciente) throw new ForbiddenException('Usuário não possui paciente vinculado.');
       // FOOD06 ciclo de vida B: DELETION_PENDING mantém a leitura do portal e nega novo registro clínico.
       exigirFichaAceitaEscritaClinica(paciente.statusCicloVida);
 
       const item = await gerenciador.getRepository(PlanoAlimentarItemOrm).findOne({
         where: { tenantId, id: itemId }
       });
-      if (!item) throw new NotFoundException('Item de plano alimentar nao encontrado.');
+      if (!item) throw new NotFoundException('Item de plano alimentar não encontrado.');
       const refeicao = await gerenciador.getRepository(PlanoAlimentarRefeicaoOrm).findOne({
         where: { tenantId, id: item.refeicaoId }
       });
-      if (!refeicao) throw new NotFoundException('Item de plano alimentar nao encontrado.');
+      if (!refeicao) throw new NotFoundException('Item de plano alimentar não encontrado.');
       const versao = await gerenciador.getRepository(PlanoAlimentarVersaoOrm).findOne({
         where: { tenantId, id: refeicao.versaoId }
       });
-      if (!versao) throw new NotFoundException('Item de plano alimentar nao encontrado.');
+      if (!versao) throw new NotFoundException('Item de plano alimentar não encontrado.');
       // O vinculo com o paciente autenticado fecha aqui: sem este filtro, um
       // paciente poderia escrever na trilha de um item de outro paciente do
       // mesmo tenant.
       const plano = await gerenciador.getRepository(PlanoAlimentarOrm).findOne({
         where: { tenantId, id: versao.planoId, pacienteId: paciente.id, arquivadoEm: IsNull() }
       });
-      if (!plano || plano.ativoParaPaciente !== true) throw new NotFoundException('Item de plano alimentar nao encontrado.');
+      if (!plano || plano.ativoParaPaciente !== true) throw new NotFoundException('Item de plano alimentar não encontrado.');
       if (plano.versaoPublicadaAtualId !== versao.id) {
-        throw new BadRequestException('A troca so pode ser registrada na versao publicada atual do plano.');
+        throw new BadRequestException('A troca só pode ser registrada na versão publicada atual do plano.');
       }
 
-      if (!versao.publicadaEm || versao.descartadaEm) throw new NotFoundException('Item de plano alimentar nao encontrado.');
+      if (!versao.publicadaEm || versao.descartadaEm) throw new NotFoundException('Item de plano alimentar não encontrado.');
       const estados = await lerEstadosRefeicoes(gerenciador,tenantId,plano.id,versao.id);
       if (!estados.some(e => e.refeicao_id === refeicao.id && e.ativa === true)) {
-        throw new NotFoundException('Item de plano alimentar nao encontrado.');
+        throw new NotFoundException('Item de plano alimentar não encontrado.');
       }
 
       if (dados.substituicaoId) {
         const substituicao = await gerenciador.getRepository(PlanoAlimentarSubstituicaoOrm).findOne({
           where: { tenantId, id: dados.substituicaoId, itemId: item.id }
         });
-        if (!substituicao) throw new NotFoundException('Substituicao nao encontrada para este item.');
+        if (!substituicao) throw new NotFoundException('Substituição não encontrada para este item.');
         if (substituicao.liberadaParaPaciente !== true) {
-          throw new ForbiddenException('Esta alternativa nao foi liberada para escolha do paciente.');
+          throw new ForbiddenException('Esta alternativa não foi liberada para escolha do paciente.');
         }
       }
 
@@ -764,7 +764,7 @@ export class ServicoPortalPaciente {
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
         where: {tenantId,usuarioId,arquivadoEm:IsNull(),statusCicloVida:Not('DELETED')}, lock: {mode:'pessimistic_read'}
       });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      if (!paciente) throw new ForbiddenException('Usuário não possui paciente vinculado.');
       // O lock do paciente serializa todas as mudanças de entrega e transferência.
       // Lista mínima; conteúdo clínico somente no detalhe autorizado, não em cursor.
       const escopo = `from planos_alimentares p join plano_alimentar_versoes v
@@ -785,7 +785,7 @@ export class ServicoPortalPaciente {
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({
         where: {tenantId,usuarioId,arquivadoEm:IsNull(),statusCicloVida:Not('DELETED')}, lock: {mode:'pessimistic_read'}
       });
-      if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+      if (!paciente) throw new ForbiddenException('Usuário não possui paciente vinculado.');
       const plano = await this.obterPlanoAlimentarPublicado(gerenciador,tenantId,paciente.id,planoId);
       if (!plano) throw new NotFoundException('Plano alimentar não encontrado.');
       return plano;
@@ -993,7 +993,7 @@ export class ServicoPortalPaciente {
       const repositorioPacientes = gerenciador.getRepository(PacienteOrm);
       const paciente = await this.travarFichaDoUsuario(gerenciador, tenantId, usuarioId, 'pessimistic_write');
       if (dados.pacienteIdEsperado && dados.pacienteIdEsperado !== paciente.id) {
-        throw new ForbiddenException('A operacao offline pertence a outra sessao de paciente.');
+        throw new ForbiddenException('A operação offline pertence a outra sessão de paciente.');
       }
 
       const repositorioSincronizacoes = gerenciador.getRepository(SincronizacaoMobileOrm);
@@ -1130,7 +1130,7 @@ export class ServicoPortalPaciente {
     dados: RegistrarConsentimentoLgpdPortalDto
   ): Promise<ConsentimentoLgpdPortalPaciente> {
     if (!dados.aceiteTermosUso || !dados.aceitePoliticaPrivacidade || !dados.aceiteLgpd) {
-      throw new BadRequestException('Aceite dos termos, politica de privacidade e LGPD e obrigatorio para registrar consentimento.');
+      throw new BadRequestException('Aceite dos termos, política de privacidade e LGPD é obrigatório para registrar consentimento.');
     }
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -1206,8 +1206,8 @@ export class ServicoPortalPaciente {
       origem: 'portal_paciente',
       categorias: ['perfil', 'consultas', 'formularios', 'comunicacoes', 'acompanhamento', 'lgpd'],
       observacoes: [
-        'Exportacao gerada a partir dos dados vinculados ao usuario autenticado.',
-        'Dados de outros pacientes e outros tenants sao excluidos do pacote.'
+        'Exportação gerada a partir dos dados vinculados ao usuário autenticado.',
+        'Dados de outros pacientes e outros tenants são excluídos do pacote.'
       ]
     };
     const formulariosRespondidos = await Promise.all(
@@ -1328,16 +1328,16 @@ export class ServicoPortalPaciente {
       const tarefa = await repositorio.findOne({
         where: { id: tarefaId, tenantId, pacienteId: paciente.id }
       });
-      if (!tarefa) throw new ForbiddenException('Tarefa indisponivel para este paciente.');
+      if (!tarefa) throw new ForbiddenException('Tarefa indisponível para este paciente.');
 
       if (!CATEGORIAS_TAREFA_CONCLUIVEIS_PELO_PACIENTE.includes(tarefa.categoria)) {
-        throw new BadRequestException('Este item do plano nao pode ser concluido pelo portal.');
+        throw new BadRequestException('Este item do plano não pode ser concluído pelo portal.');
       }
       if (tarefa.status === 'concluida') {
-        throw new ConflictException('Esta tarefa ja foi concluida.');
+        throw new ConflictException('Esta tarefa já foi concluída.');
       }
       if (tarefa.status === 'cancelada') {
-        throw new BadRequestException('Tarefa cancelada nao pode ser concluida.');
+        throw new BadRequestException('Tarefa cancelada não pode ser concluída.');
       }
 
       tarefa.status = 'concluida';
@@ -1369,7 +1369,7 @@ export class ServicoPortalPaciente {
       const envio = await repositorio.findOne({
         where: { id: envioId, tenantId, pacienteId: paciente.id }
       });
-      if (!envio) throw new NotFoundException('Material nao encontrado para este paciente.');
+      if (!envio) throw new NotFoundException('Material não encontrado para este paciente.');
 
       if (!envio.visualizadoEm) {
         exigirFichaAceitaEscrita(paciente.statusCicloVida);
@@ -1393,12 +1393,12 @@ export class ServicoPortalPaciente {
       const resposta = await gerenciador.getRepository(RespostaCheckinOrm).findOne({
         where: { id: respostaId, tenantId, pacienteId: paciente.id }
       });
-      if (!resposta) throw new ForbiddenException('Formulario respondido indisponivel para este paciente.');
+      if (!resposta) throw new ForbiddenException('Formulário respondido indisponível para este paciente.');
 
       const envio = await gerenciador.getRepository(EnvioQuestionarioOrm).findOne({
         where: { id: resposta.envioQuestionarioId, tenantId, pacienteId: paciente.id, status: 'respondido' }
       });
-      if (!envio) throw new ForbiddenException('Formulario respondido indisponivel para este paciente.');
+      if (!envio) throw new ForbiddenException('Formulário respondido indisponível para este paciente.');
 
       const questionario = await gerenciador.getRepository(QuestionarioOrm).findOne({
         where: { id: envio.questionarioId, tenantId }
@@ -1521,7 +1521,7 @@ export class ServicoPortalPaciente {
       try {
         return this.criptografia.descriptografar(tarefa.tituloCriptografado);
       } catch {
-        return 'Titulo ilegivel.';
+        return 'Título ilegível.';
       }
     }
     return tarefa.titulo ?? '';
@@ -1587,7 +1587,7 @@ export class ServicoPortalPaciente {
       where: { tenantId, usuarioId, arquivadoEm: IsNull(), statusCicloVida: Not('DELETED') },
       lock: { mode: modo }
     });
-    if (!paciente) throw new ForbiddenException('Usuario nao possui paciente vinculado.');
+    if (!paciente) throw new ForbiddenException('Usuário não possui paciente vinculado.');
     return paciente;
   }
 

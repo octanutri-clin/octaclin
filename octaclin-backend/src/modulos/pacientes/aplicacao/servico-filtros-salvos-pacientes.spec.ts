@@ -43,7 +43,7 @@ describe('ServicoFiltrosSalvosPacientes.criar', () => {
     const { servico } = montar();
     await expect(servico.criar(TENANT_ID, profissional(), {
       nome: 'Maria', origem: 'pessoal', criterios: { busca: 'Maria' } as never
-    })).rejects.toThrow('Criterio nao suportado em filtro salvo: busca.');
+    })).rejects.toThrow('Critério não suportado em filtro salvo: busca.');
   });
 
   it('exige pacientes.gerenciar para filtro de clinica', async () => {

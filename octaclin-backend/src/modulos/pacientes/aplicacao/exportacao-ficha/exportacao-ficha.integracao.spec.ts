@@ -210,7 +210,7 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
       await mensagem(p, payload);
       const [linha] = await saidas(p);
       expect(JSON.stringify(linha)).not.toMatch(/sala\.exemplo|segura\?chave/);
-      expect(linha.conteudo).toMatchObject({ assunto: 'Lembrete de consulta - OctaClin', texto: expect.stringMatching(/agendada para 10\/01\/2026[^]*Entre por este link no horario: \[link da sala\]/) });
+      expect(linha.conteudo).toMatchObject({ assunto: 'Lembrete de consulta - OctaClin', texto: expect.stringMatching(/agendada para 10\/01\/2026[^]*Entre por este link no horário: \[link da sala\]/) });
     });
 
     it('aviso antigo com link que não dá para separar sai só com data, categoria e situação (R4-759-05)', async () => {
@@ -382,9 +382,9 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
         const preso = comEle.exportar(como(a), p, {}, pedido.signal);
         preso.catch(() => undefined);
         await new Promise((r) => setTimeout(r, 200));
-        await expect(comEle.exportar(como(a), p, {})).rejects.toThrow('Ja ha uma exportacao em andamento');
+        await expect(comEle.exportar(como(a), p, {})).rejects.toThrow('Já há uma exportação em andamento');
         pedido.abort();
-        await expect(depressa(preso)).rejects.toMatchObject({ status: 503, message: 'A exportacao foi interrompida.' });
+        await expect(depressa(preso)).rejects.toMatchObject({ status: 503, message: 'A exportação foi interrompida.' });
         fio.parado = false;
         await depressa(servir(comEle, p));
       });
@@ -410,7 +410,7 @@ suite('CV-03 decisão 3: exportação completa da ficha em PostgreSQL descartáv
         const original = AbortSignal.timeout.bind(AbortSignal), prazos: number[] = [];
         const espiao = jest.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => { prazos.push(ms); return original(200); });
         fio.parado = true;
-        await expect(depressa(comEle.exportar(como(a), p, {}))).rejects.toMatchObject({ status: 503, message: 'Nao foi possivel gerar a exportacao.' });
+        await expect(depressa(comEle.exportar(como(a), p, {}))).rejects.toMatchObject({ status: 503, message: 'Não foi possível gerar a exportação.' });
         espiao.mockRestore();
         expect(prazos).toEqual([120_000]);
         fio.parado = false;

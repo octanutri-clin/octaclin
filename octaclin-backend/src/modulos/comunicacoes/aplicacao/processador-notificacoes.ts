@@ -148,7 +148,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
         where: { id: mensagemId, tenantId },
         lock: { mode: 'pessimistic_write' }
       });
-      if (!mensagem) throw new NotFoundException('Mensagem de notificacao nao encontrada.');
+      if (!mensagem) throw new NotFoundException('Mensagem de notificação não encontrada.');
       if (reserva) {
         // Entre as duas transações, a eliminação da ficha ou a rodada das reservas vencidas pode ter encerrado a mensagem.
         if (mensagem.status !== 'processando' || mensagem.tentativaExternaEm?.getTime() !== reserva.em.getTime()) return undefined;
@@ -166,7 +166,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
           tenantId
         });
         if (canal.tipo === 'whatsapp' && !template.aprovado) {
-          throw new Error('Template WhatsApp nao aprovado para envio.');
+          throw new Error('Template WhatsApp não aprovado para envio.');
         }
         const payload = lerPayloadMensagem(mensagem, this.criptografia);
         // CV-02a (R4-684-12): a mensagem e o evento da outbox são gravados juntos, então uma mensagem
@@ -440,7 +440,7 @@ export class ProcessadorNotificacoes extends WorkerHost {
     // A aprovação fica fora da revisão (por desenho). Revogada, vale a mesma regra da checagem inicial: falha
     // operacional, sem chamar o provedor e sem marcar tentativa externa.
     if (canal.tipo === 'whatsapp' && !templateAtual.aprovado) {
-      throw new Error('Template WhatsApp nao aprovado para envio.');
+      throw new Error('Template WhatsApp não aprovado para envio.');
     }
     if (mensagem.pacienteId && !(await this.fichaAceitaEnvio(gerenciador, tenantId, mensagem.pacienteId))) {
       return { tipo: 'ficha_indisponivel' };
@@ -695,6 +695,6 @@ export class ProcessadorNotificacoes extends WorkerHost {
     // qualquer canal com tipo nao reconhecido caia aqui e a mensagem virava
     // "enviada" sem sair do banco. Falhar explicitamente evita que a central
     // de falhas minta sobre uma entrega que nao aconteceu.
-    throw new Error(`Canal de notificacao "${tipo}" nao possui envio real configurado.`);
+    throw new Error(`Canal de notificação "${tipo}" não possui envio real configurado.`);
   }
 }

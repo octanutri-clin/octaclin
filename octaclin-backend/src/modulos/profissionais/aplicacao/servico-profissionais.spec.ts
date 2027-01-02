@@ -235,7 +235,7 @@ describe('ServicoProfissionais', () => {
       });
 
       await expect(servico.obterPorId('tenant-1', 'profissional-outro-2', usuarioProfissional)).rejects.toThrow(
-        'Profissional nao encontrado.'
+        'Profissional não encontrado.'
       );
     });
   });

@@ -379,7 +379,7 @@ describe('ServicoArmazenamentoObjetos - operacoes reais contra S3 (fake em memor
       versionado.gravar('confirmados/x/1');
       enviar.mockImplementation((async (cmd: { constructor: { name: string } }) =>
         cmd.constructor.name === 'DeleteObjectCommand' ? {} : versionado.send(cmd as never)) as never);
-      await expect(new ServicoArmazenamentoObjetos().excluirTodasAsVersoes('bucket-teste', 'confirmados/x/1')).rejects.toThrow('nao pode ser confirmada');
+      await expect(new ServicoArmazenamentoObjetos().excluirTodasAsVersoes('bucket-teste', 'confirmados/x/1')).rejects.toThrow('não pode ser confirmada');
     });
   });
 

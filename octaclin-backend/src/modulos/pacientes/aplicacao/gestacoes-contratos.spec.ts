@@ -26,15 +26,15 @@ describe('Contratos e autorizacao da Fase 313', () => {
     const executar = jest.fn();
     const s = new ServicoGestacoesPaciente({ executar } as unknown as ExecutorTenant,{} as CriptografiaDadosSensiveis);
     const u: UsuarioAutenticado = { tenantId: 'tenant',usuarioId: 'usuario',papel,permissoes: [],emailHash: 'sintetico' };
-    await expect(s.listar('tenant','paciente',u)).rejects.toThrow('Acesso nao autorizado');
-    await expect(s.criar('tenant','paciente',u,{} as CriarGestacaoDto)).rejects.toThrow('Acesso nao autorizado');
+    await expect(s.listar('tenant','paciente',u)).rejects.toThrow('Acesso não autorizado');
+    await expect(s.criar('tenant','paciente',u,{} as CriarGestacaoDto)).rejects.toThrow('Acesso não autorizado');
     expect(executar).not.toHaveBeenCalled();
   });
   it('nega tenant diferente mesmo com permissao', async () => {
     const executar = jest.fn();
     const s = new ServicoGestacoesPaciente({ executar } as unknown as ExecutorTenant,{} as CriptografiaDadosSensiveis);
     const u: UsuarioAutenticado = { tenantId: 'tenant-a',usuarioId: 'usuario',papel: 'Professional',permissoes: ['pacientes.ler'],emailHash: 'sintetico' };
-    await expect(s.listar('tenant-b','paciente',u)).rejects.toThrow('Acesso nao autorizado');
+    await expect(s.listar('tenant-b','paciente',u)).rejects.toThrow('Acesso não autorizado');
     expect(executar).not.toHaveBeenCalled();
   });
   it.each([{ semanas: 22.5 },{ dias: 7 },{ origemIdadeGestacional: 'estimada' },{ gestacaoId: 'outro-paciente' }])('rejeita contexto invalido: %j', async entrada => {

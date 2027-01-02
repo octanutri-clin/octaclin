@@ -8,13 +8,13 @@ const COMPRIMENTO_MAXIMO_TIMEZONE = 80;
 export function validarTimezoneNotificacao(timezone: string): string {
   const normalizado = timezone.trim();
   if (!normalizado || normalizado.length > COMPRIMENTO_MAXIMO_TIMEZONE) {
-    throw new RangeError('Fuso horario invalido.');
+    throw new RangeError('Fuso horário inválido.');
   }
 
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: normalizado }).format(new Date(0));
   } catch {
-    throw new RangeError('Fuso horario invalido.');
+    throw new RangeError('Fuso horário inválido.');
   }
   return normalizado;
 }
@@ -28,7 +28,7 @@ export function proximoResumoNotificacao(
   if (modo !== 'diario' && modo !== 'semanal') {
     throw new RangeError('Somente preferencias de digest possuem vencimento.');
   }
-  if (!Number.isFinite(eventoEm.getTime())) throw new RangeError('Instante do evento invalido.');
+  if (!Number.isFinite(eventoEm.getTime())) throw new RangeError('Instante do evento inválido.');
 
   const timezoneValidado = validarTimezoneNotificacao(timezone);
   const expressao = modo === 'diario' ? EXPRESSAO_RESUMO_DIARIO : EXPRESSAO_RESUMO_SEMANAL;

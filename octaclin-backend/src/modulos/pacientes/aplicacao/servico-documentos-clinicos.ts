@@ -208,19 +208,19 @@ export class ServicoDocumentosClinicos {
     dados: EmitirDocumentoClinicoDto
   ): Promise<DocumentoClinicoRespostaDto> {
     if (dados.confirmacao !== true || !dados.hashPrevia || !dados.chaveEmissao) {
-      throw new BadRequestException('Confirme a previa atual para emitir o encaminhamento.');
+      throw new BadRequestException('Confirme a prévia atual para emitir o encaminhamento.');
     }
     if (!/^[a-f0-9]{64}$/i.test(dados.hashPrevia) ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(dados.chaveEmissao)) {
-      throw new BadRequestException('Chave ou previa do encaminhamento invalida.');
+      throw new BadRequestException('Chave ou prévia do encaminhamento inválida.');
     }
     const hashPreviaConfirmada = dados.hashPrevia.toLowerCase();
     if (dados.consultaId || dados.conteudo !== undefined || !dados.encaminhamento) {
-      throw new BadRequestException('Dados de encaminhamento invalidos.');
+      throw new BadRequestException('Dados de encaminhamento inválidos.');
     }
     this.garantirEntradaEncaminhamento(dados.encaminhamento);
     if (usuario.papel !== 'Professional') {
-      throw new ForbiddenException('Somente o profissional responsavel pode emitir encaminhamento.');
+      throw new ForbiddenException('Somente o profissional responsável pode emitir encaminhamento.');
     }
 
     const fingerprint = this.hashEstavel({
@@ -238,7 +238,7 @@ export class ServicoDocumentosClinicos {
           " and paciente.status_ciclo_vida <> 'DELETED'", { pacienteId, tenantId })
         .getOne();
       if (!paciente || paciente.profissionalResponsavelId !== await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario)) {
-        throw new NotFoundException('Paciente nao encontrado.');
+        throw new NotFoundException('Paciente não encontrado.');
       }
 
       const profissional = await gerenciador.getRepository(ProfissionalOrm).createQueryBuilder('profissional')
@@ -257,7 +257,7 @@ export class ServicoDocumentosClinicos {
       if (existente) {
         const existenteFingerprint = this.fingerprintDoCabecalho(existente);
         if (existente.pacienteId !== pacienteId || existenteFingerprint !== fingerprint) {
-          throw new ConflictException('A chave de emissao ja foi usada em outro pedido.');
+          throw new ConflictException('A chave de emissão já foi usada em outro pedido.');
         }
         return this.mapear(existente);
       }
@@ -274,7 +274,7 @@ export class ServicoDocumentosClinicos {
         autorUsuarioId: usuario.usuarioId, perfil, configuracoes, modelos
       });
       if (preparado.hashPrevia !== hashPreviaConfirmada) {
-        throw new ConflictException('Os dados mudaram desde a previa. Confira o encaminhamento novamente.');
+        throw new ConflictException('Os dados mudaram desde a prévia. Confira o encaminhamento novamente.');
       }
 
       const cabecalhoPersistido = {
@@ -321,7 +321,7 @@ export class ServicoDocumentosClinicos {
     };
     const nomePaciente = this.criptografia.descriptografar(args.paciente.nomeCriptografado).trim();
     if (!nomePaciente || !cabecalho.profissionalNome || !cabecalho.profissionalRegistro) {
-      throw new BadRequestException('Paciente ou profissional sem identificacao/registro cadastrado.');
+      throw new BadRequestException('Paciente ou profissional sem identificação/registro cadastrado.');
     }
     const entrada = this.normalizarEncaminhamento(args.dados);
     const opcionais = (valor: string) => valor || 'Não informado';
@@ -339,7 +339,7 @@ export class ServicoDocumentosClinicos {
     const salvo = args.modelos.modelos.find((item) => item.tipo === 'encaminhamento');
     const modelo = resolverModeloDocumento('encaminhamento', salvo && { titulo: salvo.titulo, corpo: salvo.corpo });
     const erros = validarModelo('encaminhamento', modelo);
-    if (erros.length) throw new BadRequestException('Modelo de encaminhamento invalido.');
+    if (erros.length) throw new BadRequestException('Modelo de encaminhamento inválido.');
     const renderizado = renderizarDocumento(modelo, variaveis);
     if (renderizado.corpo.length > TAMANHO_MAXIMO_CORPO_RENDERIZADO_ENCAMINHAMENTO) {
       throw new BadRequestException('O encaminhamento ultrapassa o tamanho permitido.');
@@ -373,7 +373,7 @@ export class ServicoDocumentosClinicos {
       !normalizados.motivoEncaminhamento || normalizados.motivoEncaminhamento.length > 2000 ||
       normalizados.destinatarioNome.length > 180 || normalizados.instituicaoDestino.length > 180 ||
       normalizados.contextoClinico.length > 4000) {
-      throw new BadRequestException('Revise os campos obrigatorios e seus limites.');
+      throw new BadRequestException('Revise os campos obrigatórios e seus limites.');
     }
   }
 
@@ -395,7 +395,7 @@ export class ServicoDocumentosClinicos {
   ): asserts profissional is ProfissionalOrm {
     if (usuario.papel !== 'Professional' || !profissional || profissional.usuarioId !== usuario.usuarioId ||
       profissional.tenantId !== usuario.tenantId || paciente.profissionalResponsavelId !== profissional.id) {
-      throw new ForbiddenException('Somente o profissional responsavel atual pode emitir encaminhamento.');
+      throw new ForbiddenException('Somente o profissional responsável atual pode emitir encaminhamento.');
     }
   }
 
@@ -460,7 +460,7 @@ export class ServicoDocumentosClinicos {
       await this.garantirPacienteNoEscopo(gerenciador, tenantId, pacienteId, usuario, 'escrita');
       const repositorio = gerenciador.getRepository(DocumentoEmitidoOrm);
       const documento = await this.buscarDocumento(gerenciador, tenantId, pacienteId, documentoId);
-      if (documento.canceladoEm) throw new ConflictException('Documento ja cancelado.');
+      if (documento.canceladoEm) throw new ConflictException('Documento já cancelado.');
 
       const motivo = dados.motivo?.trim() || undefined;
       documento.canceladoEm = new Date();
@@ -478,10 +478,10 @@ export class ServicoDocumentosClinicos {
     const contexto = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const paciente = await this.garantirPacienteNoEscopo(gerenciador, tenantId, pacienteId, usuario, 'escrita');
       const documento = await this.buscarDocumento(gerenciador, tenantId, pacienteId, documentoId);
-      if (documento.canceladoEm) throw new BadRequestException('Documento cancelado nao pode ser enviado.');
+      if (documento.canceladoEm) throw new BadRequestException('Documento cancelado não pode ser enviado.');
       if (!TIPOS_ENVIAVEIS_POR_EMAIL.includes(documento.tipo)) {
         throw new BadRequestException(
-          'Este documento nao e enviado por e-mail. Imprima e entregue ao paciente.'
+          'Este documento não é enviado por e-mail. Imprima e entregue ao paciente.'
         );
       }
 
@@ -504,7 +504,7 @@ export class ServicoDocumentosClinicos {
     try {
       corpo = this.criptografia.descriptografar(contexto.documento.corpoCriptografado);
     } catch {
-      throw new BadRequestException('Conteudo do documento nao pode ser recuperado. Emita outro antes de enviar.');
+      throw new BadRequestException('Conteúdo do documento não pode ser recuperado. Emita outro antes de enviar.');
     }
 
     const mensagem = await this.comunicacoes.dispararMensagemDocumentoClinico(tenantId, {
@@ -551,17 +551,17 @@ export class ServicoDocumentosClinicos {
     const consulta = await gerenciador.getRepository(AgendaConsultaOrm).findOne({
       where: { id: dados.consultaId, tenantId, pacienteId: paciente.id }
     });
-    if (!consulta) throw new NotFoundException('Consulta nao encontrada para este paciente.');
+    if (!consulta) throw new NotFoundException('Consulta não encontrada para este paciente.');
 
     if (dados.tipo === 'recibo_consulta') {
       // Recibo declara dinheiro que entrou. Emitir antes do pagamento e declarar
       // recebimento que nao aconteceu — e o paciente fica com a prova disso.
       if (consulta.statusPagamento !== 'pago') {
-        throw new BadRequestException('Recibo so pode ser emitido a partir de consulta com pagamento registrado.');
+        throw new BadRequestException('Recibo só pode ser emitido a partir de consulta com pagamento registrado.');
       }
       if (consulta.pacoteId) {
         throw new BadRequestException(
-          'Consulta de pacote nao gera recibo proprio: o valor foi pago no pacote de sessoes.'
+          'Consulta de pacote não gera recibo próprio: o valor foi pago no pacote de sessões.'
         );
       }
       return consulta;
@@ -570,7 +570,7 @@ export class ServicoDocumentosClinicos {
     // Criterio de aceite da fase 208: so consulta concluida gera declaracao.
     if (consulta.status !== 'concluida') {
       throw new BadRequestException(
-        'Declaracao de comparecimento so pode ser emitida a partir de consulta concluida.'
+        'Declaração de comparecimento só pode ser emitida a partir de consulta concluída.'
       );
     }
 
@@ -603,14 +603,14 @@ export class ServicoDocumentosClinicos {
   private garantirDocumentoIdentificavel(variaveisVazias: string[]): void {
     const obrigatorias: Record<string, string> = {
       pacienteNome: 'Paciente sem nome cadastrado',
-      profissionalNome: 'Profissional responsavel nao identificado',
+      profissionalNome: 'Profissional responsável não identificado',
       profissionalRegistro: 'Profissional sem registro no conselho cadastrado'
     };
     const faltando = Object.keys(obrigatorias).filter((campo) => variaveisVazias.includes(campo));
     if (!faltando.length) return;
 
     throw new BadRequestException(
-      `${faltando.map((campo) => obrigatorias[campo]).join('; ')}. Documento nao pode ser emitido.`
+      `${faltando.map((campo) => obrigatorias[campo]).join('; ')}. Documento não pode ser emitido.`
     );
   }
 
@@ -638,7 +638,7 @@ export class ServicoDocumentosClinicos {
 
     if (!profissionalDoUsuario || profissionalDoUsuario.id !== profissional?.id) {
       throw new ForbiddenException(
-        'Relatorio de alta so pode ser emitido pelo proprio profissional responsavel pelo acompanhamento.'
+        'Relatório de alta só pode ser emitido pelo próprio profissional responsável pelo acompanhamento.'
       );
     }
   }
@@ -716,7 +716,7 @@ export class ServicoDocumentosClinicos {
     const documento = await gerenciador.getRepository(DocumentoEmitidoOrm).findOne({
       where: { id: documentoId, tenantId, pacienteId }
     });
-    if (!documento) throw new NotFoundException('Documento nao encontrado.');
+    if (!documento) throw new NotFoundException('Documento não encontrado.');
     return documento;
   }
 
@@ -740,7 +740,7 @@ export class ServicoDocumentosClinicos {
     } catch (erro) {
       if ((erro as { code?: string }).code === '23505') {
         throw new ConflictException(
-          'Ja existe declaracao de comparecimento valida para esta consulta. Cancele a anterior antes de emitir outra.'
+          'Já existe declaração de comparecimento válida para esta consulta. Cancele a anterior antes de emitir outra.'
         );
       }
       throw erro;
@@ -787,7 +787,7 @@ export class ServicoDocumentosClinicos {
     try {
       return this.criptografia.descriptografar(documento.corpoCriptografado);
     } catch {
-      return 'Conteudo ilegivel: o documento nao pode ser recuperado. Emita outro.';
+      return 'Conteúdo ilegível: o documento não pode ser recuperado. Emita outro.';
     }
   }
 
@@ -825,7 +825,7 @@ export class ServicoDocumentosClinicos {
       try {
         return this.criptografia.descriptografar(documento.motivoCancelamentoCriptografado);
       } catch {
-        return 'Motivo de cancelamento ilegivel.';
+        return 'Motivo de cancelamento ilegível.';
       }
     }
     return documento.motivoCancelamento;

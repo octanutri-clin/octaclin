@@ -92,7 +92,7 @@ export class ServicoProfissionais {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       if (profissionalIdDoUsuario && profissionalIdDoUsuario !== profissionalId) {
-        throw new NotFoundException('Profissional nao encontrado.');
+        throw new NotFoundException('Profissional não encontrado.');
       }
 
       const profissional = await gerenciador.getRepository(ProfissionalOrm).findOne({
@@ -100,7 +100,7 @@ export class ServicoProfissionais {
       });
 
       if (!profissional) {
-        throw new NotFoundException('Profissional nao encontrado.');
+        throw new NotFoundException('Profissional não encontrado.');
       }
 
       return this.mapearResposta(profissional);
@@ -115,7 +115,7 @@ export class ServicoProfissionais {
       });
 
       if (!profissional) {
-        throw new NotFoundException('Profissional nao encontrado.');
+        throw new NotFoundException('Profissional não encontrado.');
       }
 
       if (dados.nome) profissional.nomeCriptografado = this.criptografia.criptografar(dados.nome);
@@ -131,7 +131,7 @@ export class ServicoProfissionais {
       await bloquearContextoPiloto317(gerenciador, tenantId);
       const repositorio = gerenciador.getRepository(ProfissionalOrm);
       const profissional = await repositorio.findOne({ where: { id: profissionalId, tenantId, arquivadoEm: IsNull() } });
-      if (!profissional) throw new NotFoundException('Profissional nao encontrado.');
+      if (!profissional) throw new NotFoundException('Profissional não encontrado.');
 
       await invalidarContextoPiloto317(gerenciador, tenantId, { profissionalId });
       // FOOD06 P2d-2: a conta é travada ANTES do perfil, na mesma ordem global da autorização delegada
@@ -146,7 +146,7 @@ export class ServicoProfissionais {
       );
 
       if (!resultado.affected) {
-        throw new NotFoundException('Profissional nao encontrado.');
+        throw new NotFoundException('Profissional não encontrado.');
       }
       // Restaurar reativa a conta; a delegação da carteira não pode voltar junto. O ator é usuário do mesmo tenant
       // (o controlador usa o tenant do JWT), então a revogação e a auditoria registram quem arquivou.
@@ -164,13 +164,13 @@ export class ServicoProfissionais {
       const profissional = await repositorio.findOne({
         where: { id: profissionalId, tenantId, arquivadoEm: Not(IsNull()) }
       });
-      if (!profissional) throw new NotFoundException('Profissional arquivado nao encontrado.');
+      if (!profissional) throw new NotFoundException('Profissional arquivado não encontrado.');
 
       const resultado = await repositorio.update(
         { id: profissionalId, tenantId, arquivadoEm: Not(IsNull()) },
         { arquivadoEm: null }
       );
-      if (!resultado.affected) throw new NotFoundException('Profissional arquivado nao encontrado.');
+      if (!resultado.affected) throw new NotFoundException('Profissional arquivado não encontrado.');
       await gerenciador.getRepository(UsuarioOrm).update(
         { id: profissional.usuarioId, tenantId },
         { ativo: true }

@@ -464,7 +464,7 @@ export class ServicoOperacoes {
       const repositorio = gerenciador.getRepository(OutboxEventoOrm);
       // R4-754-02: sob trava, a purga pula esta linha; se ela apagou antes, a releitura não acha nada e responde 404.
       const evento = await repositorio.findOne({ where: { id: eventoId, tenantId, status: 'falhou' }, lock: { mode: 'pessimistic_write' } });
-      if (!evento) throw new NotFoundException('Evento de outbox falho nao encontrado.');
+      if (!evento) throw new NotFoundException('Evento de outbox falho não encontrado.');
 
       // R4-742-09: na conferência de cópia, `pendente` autoriza publicar a chave. O reprocesso só antecipa a conferência.
       if (TIPOS_COPIA_ANEXO.includes(evento.tipo)) Object.assign(evento, { status: 'processando', reivindicadoEm: null });
@@ -640,10 +640,10 @@ export class ServicoOperacoes {
           and tipo in ('solicitacao_lgpd_retificacao', 'solicitacao_lgpd_exclusao')
         order by aceito_em asc, id asc limit 1 for update
       `, [tenantId, protocolo]);
-      if (!original) throw new NotFoundException('Solicitacao LGPD nao encontrada.');
+      if (!original) throw new NotFoundException('Solicitação LGPD não encontrada.');
       const eventos = await this.carregarEventosSolicitacoesLgpd(gerenciador, tenantId);
       const solicitacao = this.consolidarSolicitacoesLgpd(eventos).find((item) => item.protocolo === protocolo);
-      if (!solicitacao) throw new NotFoundException('Solicitacao LGPD nao encontrada.');
+      if (!solicitacao) throw new NotFoundException('Solicitação LGPD não encontrada.');
 
       const agora = new Date(Math.max(Date.now(), solicitacao.atualizadoEm.getTime() + 1));
       const repositorio = gerenciador.getRepository(ConsentimentoLgpdOrm);
@@ -858,7 +858,7 @@ export class ServicoOperacoes {
     if (origem === 'mensagem') return this.reprocessarMensagemFalha(tenantId, referenciaId);
     if (origem === 'outbox') return this.mapearFalhaOutbox(await this.reabrirEventoOutbox(tenantId, referenciaId));
     if (origem === 'google_calendar') return this.reprocessarGoogleCalendar(tenantId, referenciaId);
-    throw new NotFoundException('Falha de comunicacao nao encontrada.');
+    throw new NotFoundException('Falha de comunicação não encontrada.');
   }
 
   private criarWhereAuditoria(tenantId: string, filtros: FiltrosAuditoriaOperacional): FindOptionsWhere<UserActionLogOrm> {
@@ -1017,11 +1017,11 @@ export class ServicoOperacoes {
         id: `${origem}.${nome}.${sufixoId}`,
         severidade,
         origem,
-        titulo: `${nomeVisivel} ${check.status === 'falha' ? 'indisponivel' : 'degradado'}`,
+        titulo: `${nomeVisivel} ${check.status === 'falha' ? 'indisponível' : 'degradado'}`,
         mensagem:
           check.status === 'falha'
-            ? 'Dependencia critica falhou no healthcheck detalhado.'
-            : 'Dependencia operacional esta degradada ou incompleta.',
+            ? 'Dependência crítica falhou no healthcheck detalhado.'
+            : 'Dependência operacional está degradada ou incompleta.',
         acaoSugerida: `Validar /health/detalhado e seguir o runbook de ${nomeVisivel}.`,
         referencia: nome
       }
@@ -1038,7 +1038,7 @@ export class ServicoOperacoes {
         severidade: 'informativo',
         origem: 'deploy',
         titulo: 'Deploy sem metadados de release',
-        mensagem: 'Ambiente de producao nao expoe metadados de release para diagnostico.',
+        mensagem: 'Ambiente de produção não expõe metadados de release para diagnóstico.',
         acaoSugerida: 'Configurar metadados do provedor de deploy ou registrar commit ativo no ambiente.',
         metrica: 'deploy_metadados',
         valor: 0
@@ -1107,7 +1107,7 @@ export class ServicoOperacoes {
         mensagem:
           'Houve acesso sem registro correspondente na trilha. A contagem e do processo desta replica, acumulada desde o boot.',
         acaoSugerida:
-          'Seguir o runbook de resposta da trilha: conferir banco e conexao, estimar a janela sem registro e preservar a evidencia antes de reiniciar o processo.',
+          'Seguir o runbook de resposta da trilha: conferir banco e conexão, estimar a janela sem registro e preservar a evidência antes de reiniciar o processo.',
         metrica: 'auditoria_falha_gravacao_total',
         valor: total,
         referencia: this.descreverContagem(total, uptimeSegundos, porHora, {
@@ -1144,9 +1144,9 @@ export class ServicoOperacoes {
         id: 'servico.autorizacao.negativas_volume',
         severidade: critico ? 'critico' : 'atencao',
         origem: 'servico',
-        titulo: 'Volume de negativa de autorizacao acima do esperado',
+        titulo: 'Volume de negativa de autorização acima do esperado',
         mensagem:
-          'O numero de negativas de autorizacao observadas passou do limiar. A contagem e do processo desta replica, acumulada desde o boot.',
+          'O número de negativas de autorização observadas passou do limiar. A contagem é do processo desta réplica, acumulada desde o boot.',
         acaoSugerida:
           'Abrir a trilha em /operacoes/auditoria, filtrar por auth.autorizacao.negada e separar erro de papel concedido de sondagem de recurso.',
         metrica: 'autorizacao_negada_total',
@@ -1182,7 +1182,7 @@ export class ServicoOperacoes {
         origem: 'fila',
         titulo: 'Outbox com eventos processando por tempo excessivo',
         mensagem: 'Existem eventos em processamento acima da janela operacional esperada.',
-        acaoSugerida: 'Conferir logs do worker e reprocessar eventos travados quando aplicavel.',
+        acaoSugerida: 'Conferir logs do worker e reprocessar eventos travados quando aplicável.',
         metrica: 'outbox_processando_atrasado',
         valor: processandoAtrasados
       });
@@ -1234,9 +1234,9 @@ export class ServicoOperacoes {
         id: 'integracao.comunicacoes.falhas',
         severidade: 'atencao',
         origem: 'integracao',
-        titulo: 'Falhas de comunicacao aguardam tratamento',
-        mensagem: 'Existem falhas reprocessaveis ou pendentes na central de comunicacoes.',
-        acaoSugerida: 'Abrir /operacoes/comunicacoes/falhas, filtrar por canal e reprocessar os itens corrigiveis.',
+        titulo: 'Falhas de comunicação aguardam tratamento',
+        mensagem: 'Existem falhas reprocessáveis ou pendentes na central de comunicações.',
+        acaoSugerida: 'Abrir /operacoes/comunicacoes/falhas, filtrar por canal e reprocessar os itens corrigíveis.',
         metrica: 'falhas_comunicacao_total',
         valor: resumo.total,
         referencia: `email:${resumo.email};whatsapp:${resumo.whatsapp};calendar:${resumo.googleCalendar};outbox:${resumo.outbox}`
@@ -1296,7 +1296,7 @@ export class ServicoOperacoes {
   private async reprocessarMensagemDaFichaLida(tenantId: string, mensagemId: string): Promise<FalhaComunicacaoOperacional | undefined> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(MensagemNotificacaoOrm);
-      const naoEncontrada = () => new NotFoundException('Mensagem falha nao encontrada.');
+      const naoEncontrada = () => new NotFoundException('Mensagem falha não encontrada.');
       // CV-04 fatia 4a: mensagem de ficha só volta à fila se a ficha aceita escrita (DELETED ou ausente, 404;
       // DELETION_PENDING, 409). A ficha é travada antes da mensagem, a ordem da eliminação, até o commit.
       const previa = await repositorio.findOne({ select: { id: true, pacienteId: true }, where: { id: mensagemId, tenantId, status: 'falhou' } });
@@ -1337,7 +1337,7 @@ export class ServicoOperacoes {
    * removido sem aviso aos convidados.
    */
   private async reprocessarGoogleCalendar(tenantId: string, consultaId: string): Promise<FalhaComunicacaoOperacional> {
-    const mensagemNaoEncontrada = 'Falha de Google Calendar nao encontrada.';
+    const mensagemNaoEncontrada = 'Falha de Google Calendar não encontrada.';
     const { consulta, seqEscrita } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const encontrada = await travarConsultaComFicha(gerenciador, tenantId, consultaId, {
         finalidade: 'escrita',
@@ -1581,8 +1581,8 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 3650,
         acao: 'arquivar_exportar',
-        baseLegal: 'Obrigacao legal e exercicio regular de direitos',
-        descricao: 'Logs sensiveis ficam preservados por 10 anos antes de arquivo controlado.'
+        baseLegal: 'Obrigação legal e exercício regular de direitos',
+        descricao: 'Logs sensíveis ficam preservados por 10 anos antes de arquivo controlado.'
       },
       {
         id: 'outbox_processado',
@@ -1591,8 +1591,8 @@ export class ServicoOperacoes {
         campoData: 'processadoEm',
         diasRetencao: DIAS_RETENCAO_OUTBOX_PROCESSADO,
         acao: 'excluir',
-        baseLegal: 'Minimizacao operacional',
-        descricao: 'Eventos ja processados sao apagados todo dia, 30 dias depois do processamento. Pendentes ficam.'
+        baseLegal: 'Minimização operacional',
+        descricao: 'Eventos já processados são apagados todo dia, 30 dias depois do processamento. Pendentes ficam.'
       },
       {
         id: 'outbox_falho',
@@ -1601,18 +1601,18 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: DIAS_RETENCAO_OUTBOX_FALHO,
         acao: 'excluir',
-        baseLegal: 'Minimizacao operacional',
-        descricao: 'Eventos que falharam sao apagados todo dia, 90 dias depois de criados. Registro de auditoria e conferencia de copia de anexo que falharam ficam.'
+        baseLegal: 'Minimização operacional',
+        descricao: 'Eventos que falharam são apagados todo dia, 90 dias depois de criados. Registro de auditoria e conferência de cópia de anexo que falharam ficam.'
       },
       {
         id: 'sincronizacao_mobile',
-        rotulo: 'Sincronizacao mobile',
+        rotulo: 'Sincronização mobile',
         entidade: 'sincronizacoes_mobile',
         campoData: 'criadoEm',
         diasRetencao: 365,
         acao: 'anonimizar',
-        baseLegal: 'Seguranca e minimizacao',
-        descricao: 'Registros tecnicos de sincronizacao podem manter metricas sem dados identificaveis.'
+        baseLegal: 'Segurança e minimização',
+        descricao: 'Registros técnicos de sincronização podem manter métricas sem dados identificáveis.'
       },
       {
         id: 'mensagens_notificacao_administrativas',
@@ -1621,20 +1621,20 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 365,
         acao: 'anonimizar',
-        baseLegal: 'Execucao do servico e minimizacao',
+        baseLegal: 'Execução do serviço e minimização',
         descricao:
-          'Mensagem sem conteudo clinico (categoria administrativo): retencao padrao de 12 meses apos o fim da finalidade (Fase 261).'
+          'Mensagem sem conteúdo clínico (categoria administrativa): retenção padrão de 12 meses após o fim da finalidade (Fase 261).'
       },
       {
         id: 'mensagens_notificacao_clinicas',
-        rotulo: 'Mensagens com conteudo clinico',
+        rotulo: 'Mensagens com conteúdo clínico',
         entidade: 'mensagens_notificacao',
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
+        baseLegal: 'Guarda de prontuário (Resolução CFN 594/2017 e Lei 13.787/2018)',
         descricao:
-          'Mensagem marcada categoria clinico herda os 20 anos de guarda do prontuario (Fase 261); nenhum remetente atual usa essa categoria.'
+          'Mensagem da categoria clínica herda os 20 anos de guarda do prontuário (Fase 261); nenhum remetente atual usa essa categoria.'
       },
       {
         id: 'mensagens_portal_paciente',
@@ -1643,7 +1643,7 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
+        baseLegal: 'Guarda de prontuário (Resolução CFN 594/2017 e Lei 13.787/2018)',
         descricao: 'Mensagens do portal vinculadas à assistência seguem a retenção clínica de 20 anos (Fase 295).'
       },
       {
@@ -1653,29 +1653,29 @@ export class ServicoOperacoes {
         campoData: 'aceitoEm',
         diasRetencao: 3650,
         acao: 'preservar',
-        baseLegal: 'Comprovacao de consentimento e obrigacao legal',
-        descricao: 'Registros de consentimento sao preservados para prova historica de conformidade.'
+        baseLegal: 'Comprovação de consentimento e obrigação legal',
+        descricao: 'Registros de consentimento são preservados para prova histórica de conformidade.'
       },
       {
         id: 'arquivos_midia_clinicos',
-        rotulo: 'Arquivos clinicos',
+        rotulo: 'Arquivos clínicos',
         entidade: 'arquivos_midia',
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
+        baseLegal: 'Guarda de prontuário (Resolução CFN 594/2017 e Lei 13.787/2018)',
         descricao:
-          'Exame, laudo, foto clinica, documento de avaliacao e outro anexo vinculado a assistencia herdam os 20 anos de guarda do prontuario (Fase 261).'
+          'Exame, laudo, foto clínica, documento de avaliação e outro anexo vinculado à assistência herdam os 20 anos de guarda do prontuário (Fase 261).'
       },
       {
         id: 'arquivos_midia_temporarios',
-        rotulo: 'Arquivos temporarios e exportacoes',
+        rotulo: 'Arquivos temporários e exportações',
         entidade: 'arquivos_midia',
         campoData: 'criadoEm',
         diasRetencao: 7,
         acao: 'excluir',
-        baseLegal: 'Minimizacao operacional',
-        descricao: 'Artefato temporario ou de exportacao/download tem no maximo 7 dias de retencao (Fase 261).'
+        baseLegal: 'Minimização operacional',
+        descricao: 'Artefato temporário ou de exportação/download tem no máximo 7 dias de retenção (Fase 261).'
       },
       {
         id: 'arquivos_midia_administrativos',
@@ -1684,8 +1684,8 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 90,
         acao: 'excluir',
-        baseLegal: 'Minimizacao operacional',
-        descricao: 'Anexo puramente administrativo/de suporte tem 90 dias apos o encerramento, salvo necessidade legal especifica (Fase 261).'
+        baseLegal: 'Minimização operacional',
+        descricao: 'Anexo puramente administrativo/de suporte tem 90 dias após o encerramento, salvo necessidade legal específica (Fase 261).'
       },
       {
         id: 'registros_analises_factuais',
@@ -1694,7 +1694,7 @@ export class ServicoOperacoes {
         campoData: 'criadoEm',
         diasRetencao: 7300,
         acao: 'preservar',
-        baseLegal: 'Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)',
+        baseLegal: 'Guarda de prontuário (Resolução CFN 594/2017 e Lei 13.787/2018)',
         descricao:
           'Registro cifrado e append-only da análise factual (FOOD06) herda os 20 anos de guarda do prontuário; eliminação exige procedimento fora de banda (migration 1082).'
       }
@@ -1887,7 +1887,7 @@ export class ServicoOperacoes {
 
   private montarDetalheSolicitacaoLgpd(eventos: ConsentimentoLgpdOrm[], protocolo: string): DetalheSolicitacaoLgpdOperacional {
     const solicitacao = this.consolidarSolicitacoesLgpd(eventos).find((item) => item.protocolo === protocolo);
-    if (!solicitacao) throw new NotFoundException('Solicitacao LGPD nao encontrada.');
+    if (!solicitacao) throw new NotFoundException('Solicitação LGPD não encontrada.');
 
     const historico = [...eventos]
       .filter((evento) => this.metadadoTexto(evento.metadados, 'protocolo') === protocolo)
@@ -1906,16 +1906,16 @@ export class ServicoOperacoes {
 
   private montarRespostaSolicitacaoLgpd(detalhe: DetalheSolicitacaoLgpdOperacional): RespostaSolicitacaoLgpdOperacional {
     const mensagemStatus = this.mensagemRespostaPorStatus(detalhe.status);
-    const assuntoEmail = `Atualizacao da solicitacao LGPD ${detalhe.protocolo}`;
+    const assuntoEmail = `Atualização da solicitação LGPD ${detalhe.protocolo}`;
     const corpoEmail = [
-      `Ola,`,
+      `Olá,`,
       '',
       `${mensagemStatus(detalhe.protocolo)}`,
       '',
-      `Tipo da solicitacao: ${detalhe.tipo === 'retificacao' ? 'retificacao de dados' : 'exclusao de dados'}.`,
+      `Tipo da solicitação: ${detalhe.tipo === 'retificacao' ? 'retificação de dados' : 'exclusão de dados'}.`,
       `Protocolo: ${detalhe.protocolo}.`,
       '',
-      'Qualquer duvida, responda esta mensagem para falarmos sobre o atendimento.',
+      'Qualquer dúvida, responda esta mensagem para falarmos sobre o atendimento.',
       '',
       'Equipe OctaClin'
     ].join('\n');
@@ -1934,10 +1934,10 @@ export class ServicoOperacoes {
 
   private mensagemRespostaPorStatus(status: StatusSolicitacaoLgpd): (protocolo: string) => string {
     const mensagens: Record<StatusSolicitacaoLgpd, (protocolo: string) => string> = {
-      recebida: (protocolo) => `Recebemos seu pedido LGPD ${protocolo} e ele ja esta registrado para atendimento.`,
-      em_tratamento: (protocolo) => `Seu pedido LGPD ${protocolo} esta em tratamento.`,
-      concluida: (protocolo) => `Seu pedido LGPD ${protocolo} foi concluido.`,
-      indeferida: (protocolo) => `Seu pedido LGPD ${protocolo} foi analisado e nao pode ser atendido integralmente neste momento.`
+      recebida: (protocolo) => `Recebemos seu pedido LGPD ${protocolo} e ele já está registrado para atendimento.`,
+      em_tratamento: (protocolo) => `Seu pedido LGPD ${protocolo} está em tratamento.`,
+      concluida: (protocolo) => `Seu pedido LGPD ${protocolo} foi concluído.`,
+      indeferida: (protocolo) => `Seu pedido LGPD ${protocolo} foi analisado e não pode ser atendido integralmente neste momento.`
     };
     return mensagens[status];
   }

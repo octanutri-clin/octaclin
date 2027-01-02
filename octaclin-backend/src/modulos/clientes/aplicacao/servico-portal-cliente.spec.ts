@@ -413,7 +413,7 @@ describe('ServicoPortalCliente', () => {
         restante: 100,
         statusAssinatura: 'suspensa',
         motivo: 'assinatura_bloqueada',
-        mensagem: 'Assinatura suspensa. Novas acoes estao bloqueadas, mas os dados existentes continuam disponiveis.'
+        mensagem: 'Assinatura suspensa. Novas ações estão bloqueadas, mas os dados existentes continuam disponíveis.'
       })
     );
   });
@@ -447,7 +447,7 @@ describe('ServicoPortalCliente', () => {
     const solicitacao = await servico.solicitarAjusteAssinatura('tenant-1', 'cliente-1', {
       acao: 'upgrade',
       planoDesejado: 'clinica',
-      observacao: ' Preciso liberar mais usuarios administrativos. '
+      observacao: ' Preciso liberar mais usuários administrativos. '
     });
 
     expect(repositorioConfiguracoes.save).toHaveBeenCalledWith(
@@ -461,7 +461,7 @@ describe('ServicoPortalCliente', () => {
           planoAtual: 'Profissional',
           planoDesejado: 'clinica',
           solicitadoPorUsuarioId: 'cliente-1',
-          observacao: 'Preciso liberar mais usuarios administrativos.',
+          observacao: 'Preciso liberar mais usuários administrativos.',
           solicitadoEm: expect.any(String)
         })
       })
@@ -474,7 +474,7 @@ describe('ServicoPortalCliente', () => {
         planoAtualId: 'profissional',
         planoAtual: 'Profissional',
         planoDesejado: 'clinica',
-        observacao: 'Preciso liberar mais usuarios administrativos.',
+        observacao: 'Preciso liberar mais usuários administrativos.',
         solicitadoEm: expect.any(String)
       })
     );

@@ -39,7 +39,7 @@ export class ServicoModelosEvolucaoClinica {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalId = await this.resolverProfissional(gerenciador, tenantId, usuario);
       if (dados.origem === 'pessoal' && !profissionalId) {
-        throw new ForbiddenException('Modelo pessoal exige um profissional vinculado ao usuario.');
+        throw new ForbiddenException('Modelo pessoal exige um profissional vinculado ao usuário.');
       }
       const repositorio = gerenciador.getRepository(ModeloEvolucaoClinicaOrm);
       const modelo = repositorio.create({
@@ -179,12 +179,12 @@ export class ServicoModelosEvolucaoClinica {
     const modelo = await gerenciador.getRepository(ModeloEvolucaoClinicaOrm).findOne({
       where: { id: modeloId, tenantId, arquivadoEm: IsNull() }
     });
-    if (!modelo) throw new NotFoundException('Modelo de evolucao clinica nao encontrado.');
+    if (!modelo) throw new NotFoundException('Modelo de evolução clínica não encontrado.');
     const profissionalId = await this.resolverProfissional(gerenciador, tenantId, usuario);
     if (!podeAcessarModeloEvolucao(modelo, { papel: usuario.papel, profissionalId })) {
       // 404 e nao 403: responder "sem permissao" confirmaria que o modelo do
       // colega existe com aquele id.
-      throw new NotFoundException('Modelo de evolucao clinica nao encontrado.');
+      throw new NotFoundException('Modelo de evolução clínica não encontrado.');
     }
     return modelo;
   }
@@ -229,13 +229,13 @@ export class ServicoModelosEvolucaoClinica {
 
   private garantirPapelProfissional(usuario: UsuarioAutenticado): void {
     if (usuario.papel !== 'SuperAdmin' && usuario.papel !== 'Professional') {
-      throw new ForbiddenException('Papel sem acesso aos modelos de evolucao clinica.');
+      throw new ForbiddenException('Papel sem acesso aos modelos de evolução clínica.');
     }
   }
 
   private garantirPermissao(usuario: UsuarioAutenticado, permissao: PermissaoOctaClin): void {
     if (!usuario.permissoes.includes(permissao)) {
-      throw new ForbiddenException('Permissao insuficiente para operar modelos de evolucao clinica.');
+      throw new ForbiddenException('Permissão insuficiente para operar modelos de evolução clínica.');
     }
   }
 }

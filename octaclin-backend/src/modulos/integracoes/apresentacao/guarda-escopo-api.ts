@@ -15,7 +15,7 @@ export class GuardaEscopoApi implements CanActivate {
     if (!exigidos?.length) return true;
     const requisicao = contexto.switchToHttp().getRequest<{ integracaoAutenticada?: ContextoApiPublica }>();
     if (!exigidos.every((escopo) => requisicao.integracaoAutenticada?.escopos.includes(escopo))) {
-      throw new ForbiddenException('Chave de API sem escopo para esta operacao.');
+      throw new ForbiddenException('Chave de API sem escopo para esta operação.');
     }
     return true;
   }

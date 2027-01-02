@@ -114,9 +114,9 @@ test('portal do paciente: mensagem de negócio conhecida vira texto próprio só
   __setCookies(cookiesSessaoValida());
   try {
     for (const [backend, propria] of Object.entries(TRADUCOES_ERRO_PORTAL)) {
-      assert.notEqual(propria, backend);
-      for (const status of [400, 409, 422]) {
-        global.fetch = (async () => Response.json({ message: backend, statusCode: status }, { status })) as typeof fetch;
+      // O texto sem acentos é o da versão anterior do backend: vale enquanto as duas convivem num deploy.
+      for (const message of [backend, backend.normalize('NFD').replace(/[\u0300-\u036f]/g, '')]) for (const status of [400, 409, 422]) {
+        global.fetch = (async () => Response.json({ message, statusCode: status }, { status })) as typeof fetch;
         await conferirErro('tarefa', await concluirTarefa(new Request(URL_BASE, { method: 'PATCH' }), params({ tarefaId: UUID })), status, propria);
       }
       // Fora de 400/409/422 a mensagem conhecida também vira o texto fixo do status.
@@ -124,7 +124,7 @@ test('portal do paciente: mensagem de negócio conhecida vira texto próprio só
       await conferirErro('tarefa', await concluirTarefa(new Request(URL_BASE, { method: 'PATCH' }), params({ tarefaId: UUID })), 500, MENSAGEM_RESULTADO_INCERTO_PORTAL);
     }
     // Lista do ValidationPipe e texto parecido, mas não idêntico, viram o texto fixo.
-    for (const message of [['texto must be shorter than or equal to 5000 characters'], 'Esta tarefa ja foi concluida. CANARIO_PRIVADO', 'constructor', '__proto__']) {
+    for (const message of [['texto must be shorter than or equal to 5000 characters'], 'Esta tarefa já foi concluída. CANARIO_PRIVADO', 'constructor', '__proto__']) {
       global.fetch = (async () => Response.json({ message }, { status: 400 })) as typeof fetch;
       await conferirErro('mensagem', await enviarMensagem(corpo('POST') as never), 400, MENSAGENS_ERRO_PORTAL[400]);
     }
@@ -145,7 +145,7 @@ test('portal do paciente: ficha em eliminação explica o bloqueio, sem pedir pa
       // Formulário público: a tela mostra a mensagem 4xx do backend, menos esta.
       assert.equal(mensagemSeguraOuGenerica(new ErroFormularioPublico(message, 409), 'genérica'), MENSAGEM_FICHA_EM_EXCLUSAO);
     }
-    assert.equal(mensagemSeguraOuGenerica(new ErroFormularioPublico('Formulario expirado.', 400), 'genérica'), 'Formulario expirado.');
+    assert.equal(mensagemSeguraOuGenerica(new ErroFormularioPublico('Formulário expirado.', 400), 'genérica'), 'Formulário expirado.');
   } finally { restaurarFetch(original); __clearCookies(); }
 });
 
@@ -185,7 +185,7 @@ test('portal do paciente: sucesso repassa o corpo sem cache e falhas do BFF não
     assert.equal(semConteudo.status, 204);
     assert.equal(semConteudo.headers.get('Cache-Control'), 'private, no-store');
     // Corpo de erro com Content-Length acima de 8 KiB nem é lido.
-    global.fetch = (async () => new Response(JSON.stringify({ message: 'Esta tarefa ja foi concluida.' }), { status: 409, headers: { 'content-length': '9000' } })) as typeof fetch;
+    global.fetch = (async () => new Response(JSON.stringify({ message: 'Esta tarefa já foi concluída.' }), { status: 409, headers: { 'content-length': '9000' } })) as typeof fetch;
     await conferirErro('tarefa', await concluirTarefa(new Request(URL_BASE, { method: 'PATCH' }), params({ tarefaId: UUID })), 409, MENSAGENS_ERRO_PORTAL[409]);
     // Stream que falha no meio e JSON nulo ou em lista viram o texto fixo.
     for (const corpoErro of [

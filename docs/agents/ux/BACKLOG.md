@@ -383,3 +383,10 @@ Fecha: filtro e ordem por percentual (NUX-10 da T4a), atalho para o nascimento (
 celular (NUX-B-01) e "Limitações" em linguagem comum (PUX-17). Aplicados NUX-01 (P1), NUX-02, NUX-03, NUX-B-01, PUX-01 e PUX-02. Simulações
 sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/PLANO-DRI-CENARIOS-ABC-2027-01-01/consolidado.md).
+
+## Acentos nas mensagens do servidor, revisões A, B e C, 2027-01-01
+
+Só ortografia. Sem P0/P1; aplicados NUX-01, PUX-01 e PUX-02. BACKLOG: modelos prontos de questionário (NUX-B-01); termo de consentimento
+gestacional, que exige nova versão e decisão do proprietário (PUX-B-01); agenda, login e segurança, em PR própria. Simulações sequenciais pelo
+agente principal, não independentes.
+[A, B e C](reports/ACENTOS-MENSAGENS-ABC-2027-01-01/consolidado.md).

@@ -38,12 +38,12 @@ export function resolverTransicaoCicloVidaTenant(
   };
   const destino = destinoPorAcao[dados.acao];
   if (atual === destino) return atual;
-  if (atual === 'encerrado') throw new ConflictException('Tenant encerrado nao pode mudar de estado.');
+  if (atual === 'encerrado') throw new ConflictException('Tenant encerrado não pode mudar de estado.');
   if (dados.acao === 'encerrar' && !dados.exportacaoConfirmada) {
-    throw new BadRequestException('Confirme a exportacao antes de encerrar o tenant.');
+    throw new BadRequestException('Confirme a exportação antes de encerrar o tenant.');
   }
   if (dados.acao === 'encerrar' && !dados.protocoloExportacao?.trim()) {
-    throw new BadRequestException('Informe o protocolo da exportacao antes de encerrar o tenant.');
+    throw new BadRequestException('Informe o protocolo da exportação antes de encerrar o tenant.');
   }
 
   const permitidas: Record<AtualizarCicloVidaTenantDto['acao'], StatusCicloVidaTenant[]> = {
@@ -56,7 +56,7 @@ export function resolverTransicaoCicloVidaTenant(
     encerrar: ['encerramento_pendente']
   };
   if (!permitidas[dados.acao].includes(atual)) {
-    throw new ConflictException(`Transicao ${dados.acao} indisponivel a partir de ${atual}.`);
+    throw new ConflictException(`Transição ${dados.acao} indisponível a partir de ${atual}.`);
   }
   return destino;
 }
@@ -134,7 +134,7 @@ export class ServicoCicloVidaTenant {
         });
         if (existente) {
           if (existente.slug !== normalizados.slug) {
-            throw new ConflictException('A referencia de provisionamento ja pertence a outro tenant.');
+            throw new ConflictException('A referência de provisionamento já pertence a outro tenant.');
           }
           return this.carregarContextoExistente(gerenciador, existente, normalizados.email);
         }
@@ -142,7 +142,7 @@ export class ServicoCicloVidaTenant {
         const existentePorSlug = await repositorioTenants.findOne({ where: { slug: normalizados.slug } });
         if (existentePorSlug) {
           if (existentePorSlug.provisionamentoReferencia !== normalizados.referencia) {
-            throw new ConflictException('Ja existe tenant com este slug.');
+            throw new ConflictException('Já existe tenant com este slug.');
           }
           return this.carregarContextoExistente(gerenciador, existentePorSlug, normalizados.email);
         }
@@ -265,11 +265,11 @@ export class ServicoCicloVidaTenant {
     dados: AtualizarCicloVidaTenantDto
   ): Promise<TenantOperacionalResumo> {
     const tenant = await this.fonteDados.getRepository(TenantOrm).findOne({ where: { id: tenantId } });
-    if (!tenant) throw new NotFoundException('Tenant nao encontrado.');
+    if (!tenant) throw new NotFoundException('Tenant não encontrado.');
 
     await this.fonteDados.transaction(async (gerenciador) => {
       const atual = await gerenciador.getRepository(TenantOrm).findOne({ where: { id: tenantId } });
-      if (!atual) throw new NotFoundException('Tenant nao encontrado.');
+      if (!atual) throw new NotFoundException('Tenant não encontrado.');
       await this.aplicarContextoTenant(gerenciador, tenantId);
 
       const destino = resolverTransicaoCicloVidaTenant(atual.cicloVidaStatus, dados);
@@ -331,13 +331,13 @@ export class ServicoCicloVidaTenant {
     const usuario = await gerenciador.getRepository(UsuarioOrm).findOne({
       where: { tenantId: tenant.id, emailHash, role: 'Client' }
     });
-    if (!usuario) throw new ConflictException('A referencia existente possui outro proprietario.');
+    if (!usuario) throw new ConflictException('A referência existente possui outro proprietário.');
     const tokens = await gerenciador.getRepository(TokenRedefinicaoSenhaOrm).find({
       where: { tenantId: tenant.id, usuarioId: usuario.id },
       order: { criadoEm: 'DESC' },
       take: 1
     });
-    if (!tokens[0]) throw new ConflictException('O provisionamento existente nao possui convite rastreavel.');
+    if (!tokens[0]) throw new ConflictException('O provisionamento existente não possui convite rastreável.');
     return { tenant, usuario, token: tokens[0], emailProprietario: email, reutilizado: true };
   }
 
@@ -346,7 +346,7 @@ export class ServicoCicloVidaTenant {
       const tenant = await gerenciador.getRepository(TenantOrm).findOne({
         where: { provisionamentoReferencia: referencia }
       });
-      if (!tenant || tenant.slug !== slug) throw new ConflictException('Ja existe tenant com este slug ou referencia.');
+      if (!tenant || tenant.slug !== slug) throw new ConflictException('Já existe tenant com este slug ou referência.');
       return this.carregarContextoExistente(gerenciador, tenant, email);
     });
   }
@@ -383,13 +383,13 @@ export class ServicoCicloVidaTenant {
   private async enviarConviteProprietario(destino: string, tenantNome: string, token: string) {
     const linkPrimeiroAcesso = this.montarLinkPrimeiroAcesso(token);
     const texto = [
-      `Voce foi convidado para administrar ${tenantNome} no OctaClin.`,
+      `Você foi convidado para administrar ${tenantNome} no OctaClin.`,
       '',
-      'Crie sua propria senha pelo link abaixo. A equipe OctaClin nao conhece sua senha.',
+      'Crie sua própria senha pelo link abaixo. A equipe OctaClin não conhece sua senha.',
       '',
       linkPrimeiroAcesso,
       '',
-      'Se voce nao reconhece este convite, ignore este email.'
+      'Se você não reconhece este convite, ignore este email.'
     ].join('\n');
     await this.email.enviar({
       canal: { id: 'onboarding-tenant', tenantId: 'sistema', tipo: 'email', nome: 'Onboarding tenant', ativo: true, configuracao: {} },

@@ -825,8 +825,8 @@ export class ServicoPlanosAlimentares {
           versaoId: escolha.versaoId,
           versaoNumero: versao.numero,
           itemId: escolha.itemId,
-          refeicaoNome: refeicao ? this.criptografia.descriptografar(refeicao.nomeCriptografado) : 'Refeicao indisponivel',
-          itemDescricao: item ? this.criptografia.descriptografar(item.descricaoCriptografada) : 'Item indisponivel',
+          refeicaoNome: refeicao ? this.criptografia.descriptografar(refeicao.nomeCriptografado) : 'Refeição indisponível',
+          itemDescricao: item ? this.criptografia.descriptografar(item.descricaoCriptografada) : 'Item indisponível',
           ...(escolha.substituicaoId ? { substituicaoId: escolha.substituicaoId } : {}),
           ...(substituicao ? { substituicaoDescricao: this.criptografia.descriptografar(substituicao.descricaoCriptografada) } : {}),
           retornouAoPrincipal: !escolha.substituicaoId,
@@ -852,7 +852,7 @@ export class ServicoPlanosAlimentares {
       const versao = await gerenciador.getRepository(PlanoAlimentarVersaoOrm).findOne({
         where: { tenantId, planoId, numero }
       });
-      if (!versao) throw new NotFoundException('Versao do plano alimentar nao encontrada.');
+      if (!versao) throw new NotFoundException('Versão do plano alimentar não encontrada.');
       return this.montarVersao(gerenciador, versao, true, usuario);
     });
   }
@@ -879,9 +879,9 @@ export class ServicoPlanosAlimentares {
       await this.obterPlanoNoEscopo(gerenciador, tenantId, pacienteId, planoId, usuario);
       const repositorioVersoes = gerenciador.getRepository(PlanoAlimentarVersaoOrm);
       const versao = await repositorioVersoes.findOne({ where: { tenantId, planoId, numero } });
-      if (!versao) throw new NotFoundException('Versao do plano alimentar nao encontrada.');
+      if (!versao) throw new NotFoundException('Versão do plano alimentar não encontrada.');
       if (!versao.publicadaEm) {
-        throw new BadRequestException('Acompanhamento disponivel somente para versao publicada.');
+        throw new BadRequestException('Acompanhamento disponível somente para versão publicada.');
       }
 
       const proximaVersaoPublicada = await repositorioVersoes.findOne({
@@ -986,10 +986,10 @@ export class ServicoPlanosAlimentares {
               itemId: escolha.itemId,
               refeicaoNome: refeicao
                 ? this.criptografia.descriptografar(refeicao.nomeCriptografado)
-                : 'Refeicao indisponivel',
+                : 'Refeição indisponível',
               itemDescricao: item
                 ? this.criptografia.descriptografar(item.descricaoCriptografada)
-                : 'Item indisponivel',
+                : 'Item indisponível',
               ...(escolha.substituicaoId ? { substituicaoId: escolha.substituicaoId } : {}),
               ...(substituicao ? {
                 substituicaoDescricao: this.criptografia.descriptografar(substituicao.descricaoCriptografada)
@@ -1503,20 +1503,20 @@ export class ServicoPlanosAlimentares {
     // O que mudou e existir uma saida -- a meta manual -- em vez de recusa seca.
     if (dados.possuiCondicaoEspecial && !metaManual) {
       throw new BadRequestException(
-        'Condicao especial informada: o calculo automatico nao e seguro. Informe a meta manualmente.'
+        'Condição especial informada: o cálculo automático não é seguro. Informe a meta manualmente.'
       );
     }
     if (metaManual && !dados.possuiCondicaoEspecial) {
       throw new BadRequestException(
-        'A meta manual existe para paciente com condicao especial declarada; nao e atalho para pular a formula.'
+        'A meta manual existe para paciente com condição especial declarada; não é atalho para pular a fórmula.'
       );
     }
     if (metaManual) {
       if (!dados.justificativaCondicaoEspecial?.trim()) {
-        throw new BadRequestException('Descreva a justificativa clinica da condicao especial.');
+        throw new BadRequestException('Descreva a justificativa clínica da condição especial.');
       }
     } else if (!dados.aplicabilidadeFormulaConfirmada) {
-      throw new BadRequestException('Confirme explicitamente a aplicabilidade da formula antes de calcular o plano.');
+      throw new BadRequestException('Confirme explicitamente a aplicabilidade da fórmula antes de calcular o plano.');
     }
 
   }
@@ -1575,7 +1575,7 @@ export class ServicoPlanosAlimentares {
         metasMacronutrientes = calcularMetasMacronutrientes(metaEnergeticaKcal, dados.distribuicaoMacros);
       }
     } catch (erro) {
-      throw new BadRequestException(erro instanceof Error ? erro.message : 'Dados invalidos para o calculo nutricional.');
+      throw new BadRequestException(erro instanceof Error ? erro.message : 'Dados inválidos para o cálculo nutricional.');
     }
 
     const estrutura = await this.resolverEstrutura(gerenciador, dados, composicoesCustom, provenienciasGrupo, composicoesCatalogoGrupo, materiaisEquivalencia);
@@ -1584,7 +1584,7 @@ export class ServicoPlanosAlimentares {
       validarEstruturaPlano(estrutura);
       totais = calcularTotaisPlano(estrutura);
     } catch (erro) {
-      throw new BadRequestException(erro instanceof Error ? erro.message : 'Estrutura do plano alimentar invalida.');
+      throw new BadRequestException(erro instanceof Error ? erro.message : 'Estrutura do plano alimentar inválida.');
     }
 
     const alertasDivergenciaClinica = this.avaliarDivergenciasNutricionais(
@@ -1654,14 +1654,14 @@ export class ServicoPlanosAlimentares {
         where: { tenantId, planoId: plano.id, publicadaEm: IsNull(), descartadaEm: IsNull() },
         lock: { mode: 'pessimistic_write' }
       });
-      if (!rascunho) throw new NotFoundException('Rascunho do plano alimentar nao encontrado.');
+      if (!rascunho) throw new NotFoundException('Rascunho do plano alimentar não encontrado.');
       this.conferirRevisaoEdicao(rascunho, dados);
       this.garantirApresentacaoDisponivel(rascunho);
       this.garantirRascunhoCompleto(rascunho);
       await this.garantirEquivalenciasRevisadasAtuais(gerenciador,rascunho,usuario);
       const conteudo = await this.montarVersao(gerenciador, rascunho);
       if (!conteudo.refeicoes.length || conteudo.refeicoes.some((refeicao) => !refeicao.itens.length)) {
-        throw new BadRequestException('Preencha todas as refeicoes antes da revisao.');
+        throw new BadRequestException('Preencha todas as refeições antes da revisão.');
       }
       rascunho.revisadaEm = new Date();
       rascunho.revisadaPorUsuarioId = usuario.usuarioId;
@@ -1758,12 +1758,12 @@ export class ServicoPlanosAlimentares {
         },
         lock: { mode: 'pessimistic_write' }
       });
-      if (!plano) throw new NotFoundException('Plano alimentar nao encontrado.');
+      if (!plano) throw new NotFoundException('Plano alimentar não encontrado.');
       const rascunho = await gerenciador.getRepository(PlanoAlimentarVersaoOrm).findOne({
         where: { tenantId, planoId: plano.id, publicadaEm: IsNull(), descartadaEm: IsNull() },
         lock: { mode: 'pessimistic_write' }
       });
-      if (!rascunho) throw new NotFoundException('Rascunho do plano alimentar nao encontrado.');
+      if (!rascunho) throw new NotFoundException('Rascunho do plano alimentar não encontrado.');
       this.conferirRevisaoEdicao(rascunho, dados);
       if (!rascunho.revisadaEm || !rascunho.revisadaPorUsuarioId) {
         throw new ConflictException('Revise o plano alimentar antes de publica-lo.');
@@ -1773,7 +1773,7 @@ export class ServicoPlanosAlimentares {
       await this.garantirEquivalenciasRevisadasAtuais(gerenciador,rascunho,usuario);
       const conteudo = await this.montarVersao(gerenciador, rascunho);
       if (!conteudo.refeicoes.length || conteudo.refeicoes.some((refeicao) => !refeicao.itens.length)) {
-        throw new BadRequestException('Plano alimentar precisa de refeicoes preenchidas para publicacao.');
+        throw new BadRequestException('Plano alimentar precisa de refeições preenchidas para publicação.');
       }
       // FOOD06 P4-2a: com a flag ligada, a publicação exige a conferência humana da lista ATUAL de restrições, lida nesta
       // transação depois da prova de carteira e dos locks do plano e do rascunho. Recusa (409) não altera nada.
@@ -1848,14 +1848,14 @@ export class ServicoPlanosAlimentares {
       const rascunhoExistente = await repositorioVersao.findOne({
         where: { tenantId, planoId, publicadaEm: IsNull(), descartadaEm: IsNull() }
       });
-      if (rascunhoExistente) throw new ConflictException('Ja existe um rascunho ativo para este plano alimentar.');
+      if (rascunhoExistente) throw new ConflictException('Já existe um rascunho ativo para este plano alimentar.');
       if (!plano.versaoPublicadaAtualId) {
-        throw new ConflictException('Publique a primeira versao antes de criar uma nova versao.');
+        throw new ConflictException('Publique a primeira versão antes de criar uma nova versão.');
       }
       const publicada = await repositorioVersao.findOne({
         where: { id: plano.versaoPublicadaAtualId, tenantId, planoId, descartadaEm: IsNull() }
       });
-      if (!publicada?.publicadaEm) throw new ConflictException('Versao publicada atual nao encontrada.');
+      if (!publicada?.publicadaEm) throw new ConflictException('Versão publicada atual não encontrada.');
       this.garantirApresentacaoDisponivel(publicada);
       // FOOD05 conserva as chaves editoriais que vinculam os snapshots; filhos
       // físicos continuam recebendo novos IDs. Sem isso, um PATCH legado apagaria
@@ -2049,9 +2049,9 @@ export class ServicoPlanosAlimentares {
       },
       ...(bloquear ? { lock: { mode: bloquear === 'pessimistic_read' ? 'pessimistic_read' as const : 'pessimistic_write' as const } } : {})
     });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    if (!paciente) throw new NotFoundException('Paciente não encontrado.');
     if (!paciente.profissionalResponsavelId) {
-      throw new BadRequestException('Paciente precisa ter profissional responsavel para receber um plano alimentar.');
+      throw new BadRequestException('Paciente precisa ter profissional responsável para receber um plano alimentar.');
     }
     // FOOD06 ciclo de vida B: lock de escrita (`true`) marca escrita clínica no plano; DELETION_PENDING mantém a leitura e
     // nega a escrita (allowlist, falha fechado). Leituras e a origem de cópia usam `pessimistic_read` ou nenhum lock.
@@ -2072,7 +2072,7 @@ export class ServicoPlanosAlimentares {
       where: { id: planoId, tenantId, pacienteId, arquivadoEm: IsNull() },
       ...(bloquear ? { lock: { mode: bloquear === 'pessimistic_read' ? 'pessimistic_read' as const : 'pessimistic_write' as const } } : {})
     });
-    if (!plano) throw new NotFoundException('Plano alimentar nao encontrado.');
+    if (!plano) throw new NotFoundException('Plano alimentar não encontrado.');
     return plano;
   }
 
@@ -2081,15 +2081,15 @@ export class ServicoPlanosAlimentares {
       where: { tenantId, planoId, publicadaEm: IsNull(), descartadaEm: IsNull() },
       ...(bloquear ? { lock: { mode: bloquear === 'pessimistic_read' ? 'pessimistic_read' as const : 'pessimistic_write' as const } } : {})
     });
-    if (!rascunho) throw new NotFoundException('Rascunho do plano alimentar nao encontrado.');
+    if (!rascunho) throw new NotFoundException('Rascunho do plano alimentar não encontrado.');
     return rascunho;
   }
 
   private validarAvaliacaoAntropometrica(avaliacao?: AvaliacaoAntropometricaOrm | null) {
-    if (!avaliacao) throw new BadRequestException('Avaliacao antropometrica valida nao encontrada.');
+    if (!avaliacao) throw new BadRequestException('Avaliação antropométrica válida não encontrada.');
     const hoje = new Date().toISOString().slice(0, 10);
     if (avaliacao.avaliadaEm > hoje) {
-      throw new BadRequestException('A avaliacao antropometrica nao pode ter data futura.');
+      throw new BadRequestException('A avaliação antropométrica não pode ter data futura.');
     }
     const medidas = this.lerJsonCriptografado<MedidasAntropometricasPlano>(avaliacao.medidasCriptografadas);
     if (
@@ -2098,7 +2098,7 @@ export class ServicoPlanosAlimentares {
       !avaliacao.sexo ||
       !Number.isInteger(avaliacao.idadeAnos)
     ) {
-      throw new BadRequestException('A avaliacao precisa conter peso, altura, sexo e idade para o calculo nutricional.');
+      throw new BadRequestException('A avaliação precisa conter peso, altura, sexo e idade para o cálculo nutricional.');
     }
     return {
       pesoKg: medidas.pesoKg!,
@@ -2182,7 +2182,7 @@ export class ServicoPlanosAlimentares {
       const alimento = await gerenciador.getRepository(AlimentoComposicaoOrm).findOne({
         where: { id: entrada.alimentoComposicaoId }
       });
-      if (!alimento) throw new BadRequestException('Alimento do catalogo nao encontrado.');
+      if (!alimento) throw new BadRequestException('Alimento do catálogo não encontrado.');
       if (entrada.micronutrientesPor100g !== undefined) throw new BadRequestException('Micronutrientes de catálogo não aceitam alteração manual.');
       const nutrienteParcial=equivalencia?.contexto.nutriente??nutrientForFood05;
       nutrientesPor100g = nutrienteParcial
@@ -2191,7 +2191,7 @@ export class ServicoPlanosAlimentares {
       const fonte = await gerenciador.getRepository(FonteComposicaoAlimentoOrm).findOne({
         where: { id: alimento.fonteId, situacao: 'ativa' }
       });
-      if (!fonte) throw new BadRequestException('Fonte do alimento nao esta ativa para uso clinico.');
+      if (!fonte) throw new BadRequestException('Fonte do alimento não está ativa para uso clínico.');
       descricao = alimento.nome;
       micros = extrairMicronutrientesFonte(fonte.codigo, fonte.esquemaVersao ?? '', alimento.micronutrientes);
       baseMicros = Number(alimento.baseGramas);
@@ -2215,7 +2215,7 @@ export class ServicoPlanosAlimentares {
       };
     } else {
       if (!entrada.descricao?.trim() || !entrada.nutrientesPor100g) {
-        throw new BadRequestException('Item manual exige descricao e todos os nutrientes por 100 g.');
+        throw new BadRequestException('Item manual exige descrição e todos os nutrientes por 100 g.');
       }
       descricao = entrada.descricao.trim();
       const nutrienteParcial=equivalencia?.contexto.nutriente??nutrientForFood05;
@@ -2243,7 +2243,7 @@ export class ServicoPlanosAlimentares {
       if (Object.keys(micros).length) micronutrientes = criarSnapshotMicronutrientes(micros, baseMicros, entrada.porcaoGramas);
     } catch (erro) {
       if (erro instanceof LimitePrecisaoNutricionalError) throw new UnprocessableEntityException('Limite técnico de precisão nutricional excedido.');
-      throw new BadRequestException(erro instanceof Error ? erro.message : 'Porcao do alimento invalida.');
+      throw new BadRequestException(erro instanceof Error ? erro.message : 'Porção do alimento inválida.');
     }
     return {
       dominio: {
@@ -2267,7 +2267,7 @@ export class ServicoPlanosAlimentares {
     ];
     const opcionais = [nutrientes.fibrasG, nutrientes.sodioMg].filter((valor) => valor !== undefined);
     if ([...essenciais, ...opcionais].some((valor) => !Number.isFinite(valor) || valor! < 0)) {
-      throw new BadRequestException('Item manual exige energia e macronutrientes nao negativos por 100 g.');
+      throw new BadRequestException('Item manual exige energia e macronutrientes não negativos por 100 g.');
     }
     return { ...nutrientes };
   }
@@ -2291,7 +2291,7 @@ export class ServicoPlanosAlimentares {
 
   private obterNutrientesCatalogoParaEquivalencia(alimento:AlimentoComposicaoOrm,nutriente:ContextoEquivalencia['nutriente']):NutrientesPor100gPlano {
     const base=Number(alimento.baseGramas);
-    if(!Number.isFinite(base)||base<=0)throw new BadRequestException('Alimento do catalogo possui base nutricional invalida.');
+    if(!Number.isFinite(base)||base<=0)throw new BadRequestException('Alimento do catálogo possui base nutricional inválida.');
     const colunas={energiaKcal:'energiaKcal',proteinasG:'proteinasG',carboidratosG:'carboidratosG',gordurasG:'lipidiosG'} as const;
     const valores:Partial<NutrientesPor100gPlano>={};
     for(const [campo,coluna] of Object.entries(colunas) as Array<[keyof typeof colunas,typeof colunas[keyof typeof colunas]]>){
@@ -2313,13 +2313,13 @@ export class ServicoPlanosAlimentares {
   private obterNutrientesCatalogo(alimento: AlimentoComposicaoOrm, obrigatorio: boolean) {
     if (!this.composicaoEssencialCatalogoCompleta(alimento)) {
       if (obrigatorio) {
-        throw new BadRequestException('Alimento indisponivel para calculo porque energia ou macronutrientes estao ausentes.');
+        throw new BadRequestException('Alimento indisponível para cálculo porque energia ou macronutrientes estão ausentes.');
       }
       return undefined;
     }
     const baseGramas = Number(alimento.baseGramas);
     if (!Number.isFinite(baseGramas) || baseGramas <= 0) {
-      if (obrigatorio) throw new BadRequestException('Alimento do catalogo possui base nutricional invalida.');
+      if (obrigatorio) throw new BadRequestException('Alimento do catálogo possui base nutricional inválida.');
       return undefined;
     }
     const normalizar = (valor?: string) => normalizarNutrienteCatalogoPor100g(Number(valor), baseGramas);
@@ -2615,7 +2615,7 @@ export class ServicoPlanosAlimentares {
       !rascunho.calculoSnapshotCriptografado ||
       !rascunho.totaisSnapshotCriptografado
     ) {
-      throw new BadRequestException('Complete o calculo e o conteudo do rascunho antes de continuar.');
+      throw new BadRequestException('Complete o cálculo e o conteúdo do rascunho antes de continuar.');
     }
     const calculo = this.lerJsonCriptografado<{
       origemMeta?: OrigemMetaPlano;
@@ -2630,7 +2630,7 @@ export class ServicoPlanosAlimentares {
     // A trava continua valendo para o caminho automatico; o manual e a saida.
     if (calculo.possuiCondicaoEspecial !== metaManual) {
       throw new BadRequestException(
-        'Plano com condicao especial exige meta manual; meta manual exige condicao especial declarada.'
+        'Plano com condição especial exige meta manual; meta manual exige condição especial declarada.'
       );
     }
     if (metaManual) {
@@ -2639,17 +2639,17 @@ export class ServicoPlanosAlimentares {
           ? calculo.justificativaCondicaoEspecial.trim()
           : '';
       if (!justificativa) {
-        throw new BadRequestException('A condicao especial precisa de justificativa clinica registrada.');
+        throw new BadRequestException('A condição especial precisa de justificativa clínica registrada.');
       }
       if (!calculo.metodoMacrosManual) {
         throw new BadRequestException('Registre como os macronutrientes manuais foram definidos.');
       }
     } else {
       if (!rascunho.formulaCodigo || !rascunho.formulaVersao) {
-        throw new BadRequestException('Complete o calculo e o conteudo do rascunho antes de continuar.');
+        throw new BadRequestException('Complete o cálculo e o conteúdo do rascunho antes de continuar.');
       }
       if (calculo.aplicabilidadeFormulaConfirmada !== true) {
-        throw new BadRequestException('A aplicabilidade da formula precisa estar explicitamente confirmada.');
+        throw new BadRequestException('A aplicabilidade da fórmula precisa estar explicitamente confirmada.');
       }
     }
     const alertas = Array.isArray(calculo.alertasDivergenciaClinica)
@@ -2661,7 +2661,7 @@ export class ServicoPlanosAlimentares {
         : '';
     if (alertas.length && justificativa.length < 10) {
       throw new BadRequestException(
-        'Existem divergencias relevantes entre metas e refeicoes. Informe uma justificativa clinica para revisar ou publicar.'
+        'Existem divergências relevantes entre metas e refeições. Informe uma justificativa clínica para revisar ou publicar.'
       );
     }
   }
@@ -2674,12 +2674,12 @@ export class ServicoPlanosAlimentares {
     const alertas: string[] = [];
     const comparar = (rotulo: string, meta: number, total: number) => {
       if (meta <= 0 || total <= 0) {
-        alertas.push(`${rotulo}: meta ou total das refeicoes esta zerado.`);
+        alertas.push(`${rotulo}: meta ou total das refeições está zerado.`);
         return;
       }
       const divergencia = Math.abs(total - meta) / meta;
       if (divergencia > LIMIAR_DIVERGENCIA_NUTRICIONAL) {
-        alertas.push(`${rotulo}: total das refeicoes diverge mais de 30% da meta.`);
+        alertas.push(`${rotulo}: total das refeições diverge mais de 30% da meta.`);
       }
     };
 
@@ -2727,7 +2727,7 @@ export class ServicoPlanosAlimentares {
 
   private garantirPermissao(usuario: UsuarioAutenticado, permissao: PermissaoOctaClin): void {
     if (!usuario.permissoes.includes(permissao)) {
-      throw new ForbiddenException('Permissao insuficiente para operar planos alimentares.');
+      throw new ForbiddenException('Permissão insuficiente para operar planos alimentares.');
     }
   }
 
@@ -2791,7 +2791,7 @@ export class ServicoPlanosAlimentares {
     const planoOperacional = await gerenciador.getRepository(PlanoAlimentarOrm).findOne({
       where:{tenantId:versao.tenantId,id:versao.planoId}
     });
-    if (!planoOperacional) throw new NotFoundException('Plano alimentar nao encontrado.');
+    if (!planoOperacional) throw new NotFoundException('Plano alimentar não encontrado.');
     // Resultado publicado/descartado usa exclusivamente sua materialização imutável.
     const edicao = versao.publicadaEm || versao.descartadaEm ? { edicaoEstado: 'legado' as const } : this.lerEdicao(versao);
     const calculoAtual = edicao.edicaoEstado !== 'pendente' && edicao.edicaoEstado !== 'indisponivel';

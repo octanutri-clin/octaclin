@@ -32,7 +32,7 @@ function criarServico(
     payload: { mensagemId: 'mensagem-1' },
     status: 'falhou',
     tentativas: 3,
-    erro: 'Redis indisponivel',
+    erro: 'Redis indisponível',
     criadoEm: new Date('2026-01-01T00:00:00.000Z'),
     processadoEm: new Date()
   };
@@ -110,7 +110,7 @@ function criarServico(
         planoAtualId: 'profissional',
         planoAtual: 'Profissional',
         planoDesejado: 'clinica',
-        observacao: 'Mais usuarios administrativos.',
+        observacao: 'Mais usuários administrativos.',
         solicitadoPorUsuarioId: 'cliente-1',
         solicitadoEm: '2026-07-22T10:00:00.000Z'
       },
@@ -466,7 +466,7 @@ describe('ServicoOperacoes', () => {
         checks: {
           backend: { status: 'ok' },
           banco: { status: 'falha', mensagem: 'database unavailable password=secret' },
-          redis: { status: 'degradado', mensagem: 'Redis indisponivel.' },
+          redis: { status: 'degradado', mensagem: 'Redis indisponível.' },
           email: { status: 'ok' },
           whatsapp: { status: 'degradado', mensagem: 'Token Meta expirado.' },
           googleCalendar: { status: 'ok' }
@@ -483,7 +483,7 @@ describe('ServicoOperacoes', () => {
             id: 'servico.banco.falha',
             origem: 'servico',
             severidade: 'critico',
-            titulo: 'Banco indisponivel',
+            titulo: 'Banco indisponível',
             acaoSugerida: expect.stringContaining('/health/detalhado')
           }),
           expect.objectContaining({
@@ -746,7 +746,7 @@ describe('ServicoOperacoes', () => {
           origem: 'outbox',
           canal: 'outbox',
           referenciaId: 'evento-1',
-          erro: 'Redis indisponivel'
+          erro: 'Redis indisponível'
         })
       ],
       total: 4,
@@ -828,7 +828,7 @@ describe('ServicoOperacoes', () => {
       eliminada.paciente.statusCicloVida = 'DELETED';
       await expect(
         eliminada.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
-      ).rejects.toThrow(new NotFoundException('Falha de Google Calendar nao encontrada.'));
+      ).rejects.toThrow(new NotFoundException('Falha de Google Calendar não encontrada.'));
       semEfeitosGoogle(eliminada);
     });
 
@@ -865,7 +865,7 @@ describe('ServicoOperacoes', () => {
       });
       await expect(
         montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
-      ).rejects.toThrow(new NotFoundException('Falha de Google Calendar nao encontrada.'));
+      ).rejects.toThrow(new NotFoundException('Falha de Google Calendar não encontrada.'));
       expect(montado.repositorios.consultas.save).not.toHaveBeenCalled();
       expect(montado.googleCalendar.cancelarEvento).toHaveBeenCalledWith(
         expect.objectContaining({ calendarId: 'primary', eventId: 'google-event-1', notificarConvidados: false })
@@ -880,7 +880,7 @@ describe('ServicoOperacoes', () => {
       }) as never;
       await expect(
         montado.servico.reprocessarFalhaComunicacao('tenant-1', 'google_calendar:consulta-google-1')
-      ).rejects.toThrow(new NotFoundException('Falha de Google Calendar nao encontrada.'));
+      ).rejects.toThrow(new NotFoundException('Falha de Google Calendar não encontrada.'));
       semEfeitosGoogle(montado);
     });
   });
@@ -1324,9 +1324,9 @@ describe('ServicoOperacoes', () => {
         protocolo: 'LGPD-123',
         pacienteId: 'paciente-1',
         status: 'em_tratamento',
-        assuntoEmail: 'Atualizacao da solicitacao LGPD LGPD-123',
-        corpoEmail: expect.stringContaining('Seu pedido LGPD LGPD-123 esta em tratamento.'),
-        textoWhatsapp: expect.stringContaining('Seu pedido LGPD LGPD-123 esta em tratamento.'),
+        assuntoEmail: 'Atualização da solicitação LGPD LGPD-123',
+        corpoEmail: expect.stringContaining('Seu pedido LGPD LGPD-123 está em tratamento.'),
+        textoWhatsapp: expect.stringContaining('Seu pedido LGPD LGPD-123 está em tratamento.'),
         canaisSugeridos: ['email', 'whatsapp']
       })
     );
@@ -1339,7 +1339,7 @@ describe('ServicoOperacoes', () => {
           protocolo: 'LGPD-123',
           status: 'em_tratamento',
           responsavelId: 'usuario-admin-1',
-          assuntoEmail: 'Atualizacao da solicitacao LGPD LGPD-123'
+          assuntoEmail: 'Atualização da solicitação LGPD LGPD-123'
         })
       })
     );
@@ -1350,7 +1350,7 @@ describe('ServicoOperacoes', () => {
     const { politicas } = await servico.obterRetencaoDados('tenant-1');
     const clinicas = politicas.filter((politica) => politica.diasRetencao === 7300);
     expect(clinicas).toHaveLength(4);
-    for (const politica of clinicas) expect(politica.baseLegal).toBe('Guarda de prontuario (Resolucao CFN 594/2017 e Lei 13.787/2018)');
+    for (const politica of clinicas) expect(politica.baseLegal).toBe('Guarda de prontuário (Resolução CFN 594/2017 e Lei 13.787/2018)');
     expect(JSON.stringify(politicas)).not.toContain('CFM');
   });
 
@@ -1469,7 +1469,7 @@ describe('ServicoOperacoes', () => {
           planoAtualId: 'profissional',
           planoAtual: 'Profissional',
           planoDesejado: 'clinica',
-          observacao: 'Mais usuarios administrativos.',
+          observacao: 'Mais usuários administrativos.',
           solicitadoPorUsuarioId: 'cliente-1',
           solicitadoEm: '2026-07-22T10:00:00.000Z'
         }

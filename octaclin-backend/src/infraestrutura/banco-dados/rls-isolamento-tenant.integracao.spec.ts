@@ -4487,7 +4487,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     ]);
     expect(transferencia[0].status).toBe('fulfilled');
     if (transferencia[1].status === 'rejected') expect(transferencia[1].reason.getStatus()).toBe(404);
-    await expect(servico.criar(tenantA,pacienteIdTenantA,u,pedido)).rejects.toThrow('Paciente nao encontrado');
+    await expect(servico.criar(tenantA,pacienteIdTenantA,u,pedido)).rejects.toThrow('Paciente não encontrado');
     await cliente.query('update pacientes set profissional_responsavel_id = $1 where id = $2',[profissionalIdTenantA,pacienteIdTenantA]);
     await comoTenant(tenantB);
     expect((await cliente.query('select id from gestacoes_pacientes where id = $1',[g.id])).rows).toHaveLength(0);
@@ -4555,13 +4555,13 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect((await cliente.query("select 1 from tombstones_exclusao_lgpd where tabela='pacientes' and registro_id=$1",[id])).rows).toHaveLength(1);
     // A limpeza fica restrita a esta ficha e a este tenant.
     expect(await ler(vizinho)).toEqual(vizinhoAntes);
-    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA,id,u)).rejects.toThrow('ja foram eliminados');
+    await expect(servico.solicitarEliminacaoDadosLgpd(tenantA,id,u)).rejects.toThrow('já foram eliminados');
     // R4-680-01: ator valido do tenant B (usuario e profissional do proprio B). A recusa precisa ser de escopo da ficha.
     const uB: UsuarioAutenticado = { ...u,tenantId: tenantB,usuarioId: usuarioIdTenantB };
     expect(profissionalIdTenantB).toBeTruthy();
     const recusaB = servico.solicitarEliminacaoDadosLgpd(tenantB,vizinho,uB);
     await expect(recusaB).rejects.toBeInstanceOf(NotFoundException);
-    await expect(recusaB).rejects.toThrow('Paciente nao encontrado');
+    await expect(recusaB).rejects.toThrow('Paciente não encontrado');
     // A barreira e do banco, nao so do filtro da aplicacao: sob a role runtime no contexto de B, o id de A nao existe.
     await comoTenant(tenantB);
     expect((await cliente.query('select id from pacientes where id = any($1::uuid[])',[[id,vizinho]])).rows).toHaveLength(0);
@@ -4736,8 +4736,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect(criadas[0].id).toBe(criadas[1].id);
     expect(criadas[0].resultado.pediatrico?.idade?.dias).toBe(31);
     // CL10: revalida papel e permissão inclusive antes do replay salvo.
-    for (const papel of ['Collaborator','SuperAdmin'] as const) await expect(servico.registrarAvaliacaoAntropometrica(tenantA,id,usuarioIdTenantA,pedido,{ ...u,papel })).rejects.toThrow('Escrita pediatrica');
-    await expect(servico.registrarAvaliacaoAntropometrica(tenantA,id,usuarioIdTenantA,pedido,{ ...u,permissoes: ['pacientes.ler'] })).rejects.toThrow('Escrita pediatrica');
+    for (const papel of ['Collaborator','SuperAdmin'] as const) await expect(servico.registrarAvaliacaoAntropometrica(tenantA,id,usuarioIdTenantA,pedido,{ ...u,papel })).rejects.toThrow('Escrita pediátrica');
+    await expect(servico.registrarAvaliacaoAntropometrica(tenantA,id,usuarioIdTenantA,pedido,{ ...u,permissoes: ['pacientes.ler'] })).rejects.toThrow('Escrita pediátrica');
     expect((await servico.listarAcompanhamentoPediatrico(tenantA,id,{ ...u,papel: 'Collaborator' })).itens).toHaveLength(1);
     await expect(servico.registrarAvaliacaoAntropometrica(tenantA,id,usuarioIdTenantA,{ ...pedido,pesoKg: 0.9 },u)).rejects.toThrow('Chave usada');
     expect((await servico.listarAcompanhamentoPediatrico(tenantA,id,u)).itens).toHaveLength(1);
@@ -4768,8 +4768,8 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(cliente.query('delete from avaliacoes_antropometricas where id=$1',[criadas[0].id])).rejects.toMatchObject({ code: 'P0001' });
     const outro = await prepararDadosRepresentativos(tenantA,'transferencia-314');
     await cliente.query('update pacientes set profissional_responsavel_id=$1 where id=$2',[outro.profissionalId,id]);
-    await expect(servico.registrarAvaliacaoAntropometrica(tenantA,id,usuarioIdTenantA,pedido,u)).rejects.toThrow('Paciente nao encontrado');
-    await expect(servico.listarAcompanhamentoPediatrico(tenantA,id,u)).rejects.toThrow('Paciente nao encontrado');
+    await expect(servico.registrarAvaliacaoAntropometrica(tenantA,id,usuarioIdTenantA,pedido,u)).rejects.toThrow('Paciente não encontrado');
+    await expect(servico.listarAcompanhamentoPediatrico(tenantA,id,u)).rejects.toThrow('Paciente não encontrado');
     await cliente.query('update pacientes set profissional_responsavel_id=$1 where id=$2',[profissionalIdTenantA,id]);
     if (fonteDadosAdministrativa) {
       const runner = fonteDadosAdministrativa.createQueryRunner(); await runner.connect(); await runner.startTransaction();
@@ -4828,7 +4828,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     try {
       expect(bloqueada).toBe(true);
       expect(resultados[0].status).toBe('fulfilled');expect(resultados[1].status).toBe('fulfilled');
-      await expect(new ServicoPlanosAlimentares(executorTenant,cripto).obterApresentacaoPaciente(tenantA,pacienteIdPa05,planoId,1,usuario)).rejects.toThrow('Paciente nao encontrado');
+      await expect(new ServicoPlanosAlimentares(executorTenant,cripto).obterApresentacaoPaciente(tenantA,pacienteIdPa05,planoId,1,usuario)).rejects.toThrow('Paciente não encontrado');
     } finally {await cliente.query('update pacientes set profissional_responsavel_id=$1 where id=$2',[profissionalIdPa05,pacienteIdPa05]);}
   },60000);
 
@@ -5259,7 +5259,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const outro=await prepararDadosRepresentativos(tenantA,`food04-transfer-${randomUUID()}`);
     await comoTenant(tenantA);await cliente!.query('update pacientes set profissional_responsavel_id=$1 where tenant_id=$2 and id=$3',[outro.profissionalId,tenantA,c.pacienteId]);
     const atual={...c.usuario,usuarioId:outro.usuarioId};
-    await expect(c.servico.obterRascunho(tenantA,c.pacienteId,c.planoId,c.usuario)).rejects.toThrow('Paciente nao encontrado');
+    await expect(c.servico.obterRascunho(tenantA,c.pacienteId,c.planoId,c.usuario)).rejects.toThrow('Paciente não encontrado');
     const transferido=await c.servico.salvarEdicaoRascunho(tenantA,c.pacienteId,c.planoId,atual,{rascunhoIdEsperado:c.versaoId,rascunhoRevisaoEsperada:2,documento:salvo.documentoEdicao!});
     expect(transferido.edicaoEstado).toBe('materializada');
     const replay=JSON.parse(JSON.stringify(transferido.documentoEdicao));
@@ -5396,7 +5396,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await c.biblioteca.atualizar(tenantA, c.usuario, c.alimento.id, { revisaoEsperada: 2, ativo: false } as any);
     const outro = await prepararCenarioPa06('food02-transferido');
     await comoTenant(tenantA); await cliente!.query('update pacientes set profissional_responsavel_id=$1 where tenant_id=$2 and id=$3', [outro.profissionalId, tenantA, c.pacienteId]);
-    await expect(salvar(r.documentoEdicao, 1)).rejects.toThrow('Paciente nao encontrado');
+    await expect(salvar(r.documentoEdicao, 1)).rejects.toThrow('Paciente não encontrado');
     const preservado = await salvar(r.documentoEdicao, 1, outro.usuario);
     expect(preservado.refeicoes[0].itens[0].composicaoSnapshot.nutrientesPorcao.energiaKcal).toBe(187.5);
     const novaIntencao = JSON.parse(JSON.stringify(preservado.documentoEdicao)); novaIntencao.refeicoes[0].itens[0].alimentoPersonalizado.aplicacaoId = randomUUID();
@@ -5462,7 +5462,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await c.biblioteca.atualizar(tenantA,c.alimentoId,c.medida.id,c.usuario,{revisaoEsperada:1,ativa:false});
     const outro=await prepararCenarioPa06('food01-transferencia');
     await comoTenant(tenantA);await cliente!.query('update pacientes set profissional_responsavel_id=$1 where id=$2',[outro.profissionalId,c.pacienteId]);
-    await expect(salvar(salvo.documentoEdicao!,1)).rejects.toThrow('Paciente nao encontrado');
+    await expect(salvar(salvo.documentoEdicao!,1)).rejects.toThrow('Paciente não encontrado');
     const apos=await salvar({...salvo.documentoEdicao,observacoes:'Mudança sintética'},1,outro.usuario);
     expect(apos.documentoEdicao!.refeicoes[0].itens[0].porcaoGramas).toBe(62.5);
     const nova=JSON.parse(JSON.stringify(apos.documentoEdicao));nova.refeicoes[0].itens[0].medidaCaseira.aplicacaoId=randomUUID();
@@ -5606,7 +5606,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const c=await prepararReceitaPreviaFood06('arquivada');
     await c.biblioteca.arquivar(tenantA,c.receita.id,c.usuario);
     const antes=await estadoPreviaFood06(c);
-    await expect(c.servico.confirmarPreviaMicronutrientes(tenantA,c.pacienteId,c.planoId,c.usuario,c.confirmacao)).rejects.toThrow('nao encontrada');
+    await expect(c.servico.confirmarPreviaMicronutrientes(tenantA,c.pacienteId,c.planoId,c.usuario,c.confirmacao)).rejects.toThrow('não encontrada');
     expect(await estadoPreviaFood06(c)).toEqual(antes);
   });
 
@@ -5781,7 +5781,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const d=await prepararCenarioCompostoFood06('arquivada');
     await d.biblioteca.arquivar(tenantA,d.receita.id,d.usuario);
     const antesArquivo=await estadoPreviaFood06(d);
-    await expect(d.servico.aplicarCenarioRascunho(tenantA,d.pacienteId,d.planoId,d.usuario,d.aplicacao)).rejects.toThrow('nao encontrada');
+    await expect(d.servico.aplicarCenarioRascunho(tenantA,d.pacienteId,d.planoId,d.usuario,d.aplicacao)).rejects.toThrow('não encontrada');
     expect(await estadoPreviaFood06(d)).toEqual(antesArquivo);
     const f=await prepararCenarioCompostoFood06('rollback'),antesFalha=await estadoPreviaFood06(f);
     const executorFalha={executar:<R>(tenantId:string,op:(g:EntityManager)=>Promise<R>)=>executorTenant!.executar(tenantId,g=>op(new Proxy(g,{get(alvo,chave){
@@ -6226,7 +6226,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     const estranho=await prepararCenarioPa06('pa06b-outro-paciente');
     await publicarCenarioPa06(estranho);
     await expect(portal.obterPlanoAlimentar(tenantA,usuarioPortal,estranho.planoId)).rejects.toThrow('Plano alimentar');
-    await expect(portal.listarPlanosAlimentares(tenantB,usuarioPortal)).rejects.toThrow('Usuario nao possui');
+    await expect(portal.listarPlanosAlimentares(tenantB,usuarioPortal)).rejects.toThrow('Usuário não possui');
   },60000);
 
   it('Ciclo de vida A: ficha DELETED (não arquivada, mesmo responsável) fica fora de planos, factual, equivalências e portal; RETENTION_HELD segue acessível', async () => {
@@ -6276,17 +6276,17 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       };
     };
     const antes=await retrato();
-    await expect(c.servico.listar(tenantA,c.pacienteId,c.usuario)).rejects.toThrow('Paciente nao encontrado');
-    await expect(c.servico.obter(tenantA,c.pacienteId,c.planoId,c.usuario)).rejects.toThrow('Paciente nao encontrado');
-    await expect(c.servico.obterApresentacaoPaciente(tenantA,c.pacienteId,c.planoId,1,c.usuario)).rejects.toThrow('Paciente nao encontrado');
-    await expect(c.servico.criar(tenantA,c.pacienteId,c.usuario,{titulo:'Plano sintético recusado'})).rejects.toThrow('Paciente nao encontrado');
+    await expect(c.servico.listar(tenantA,c.pacienteId,c.usuario)).rejects.toThrow('Paciente não encontrado');
+    await expect(c.servico.obter(tenantA,c.pacienteId,c.planoId,c.usuario)).rejects.toThrow('Paciente não encontrado');
+    await expect(c.servico.obterApresentacaoPaciente(tenantA,c.pacienteId,c.planoId,1,c.usuario)).rejects.toThrow('Paciente não encontrado');
+    await expect(c.servico.criar(tenantA,c.pacienteId,c.usuario,{titulo:'Plano sintético recusado'})).rejects.toThrow('Paciente não encontrado');
     await expect(factual.listar(tenantA,c.pacienteId,c.usuario)).rejects.toThrow('Paciente indisponível');
     await expect(factual.historico(tenantA,c.pacienteId,c.usuario)).rejects.toThrow('Paciente indisponível');
     await expect(equivalencias.prever(tenantA,c.pacienteId,c.planoId,c.usuario,pedido)).rejects.toThrow('Paciente não encontrado');
-    await expect(portal.listarPlanosAlimentares(tenantA,usuarioPortal,{pagina:1,limite:10})).rejects.toThrow('Usuario nao possui');
-    await expect(portal.obterPlanoAlimentar(tenantA,usuarioPortal,c.planoId)).rejects.toThrow('Usuario nao possui');
-    await expect(portal.registrarEscolhaSubstituicao(tenantA,usuarioPortal,itemId,{})).rejects.toThrow('Usuario nao possui');
-    await expect(portal.obterResumoPortal(tenantA,usuarioPortal)).rejects.toThrow('Usuario nao possui');
+    await expect(portal.listarPlanosAlimentares(tenantA,usuarioPortal,{pagina:1,limite:10})).rejects.toThrow('Usuário não possui');
+    await expect(portal.obterPlanoAlimentar(tenantA,usuarioPortal,c.planoId)).rejects.toThrow('Usuário não possui');
+    await expect(portal.registrarEscolhaSubstituicao(tenantA,usuarioPortal,itemId,{})).rejects.toThrow('Usuário não possui');
+    await expect(portal.obterResumoPortal(tenantA,usuarioPortal)).rejects.toThrow('Usuário não possui');
     expect(await retrato()).toEqual(antes);
   },120000);
 
@@ -6575,7 +6575,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     await expect(s.condutas.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
     await expect(s.fotos.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
     await expect(s.consentimentos.listar(tenantA,c.pacienteId,u)).rejects.toMatchObject({status:404});
-    await expect(s.consentimentos.revogar(tenantA,c.pacienteId,consentimentoAposEliminacao.id,u)).rejects.toThrow('Paciente nao encontrado.');
+    await expect(s.consentimentos.revogar(tenantA,c.pacienteId,consentimentoAposEliminacao.id,u)).rejects.toThrow('Paciente não encontrado.');
     await comoTenant(tenantA);
     expect((await cliente!.query('select revogado_em from consentimentos_evolucao_fotografica where tenant_id=$1 and id=$2',[tenantA,consentimentoAposEliminacao.id])).rows)
       .toEqual([{revogado_em:null}]);
@@ -6799,7 +6799,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
     expect(preview).not.toHaveProperty('apresentacaoRevisao');
     const outro = await prepararDadosRepresentativos(tenantA,'pa05-transferencia');
     await cliente.query('update pacientes set profissional_responsavel_id=$1 where id=$2',[outro.profissionalId,pacienteIdPa05]);
-    try { await expect(servico.obterApresentacaoPaciente(tenantA,pacienteIdPa05,planoId,1,usuario)).rejects.toThrow('Paciente nao encontrado'); }
+    try { await expect(servico.obterApresentacaoPaciente(tenantA,pacienteIdPa05,planoId,1,usuario)).rejects.toThrow('Paciente não encontrado'); }
     finally { await cliente.query('update pacientes set profissional_responsavel_id=$1 where id=$2',[profissionalIdPa05,pacienteIdPa05]); }
   },60000);
 
@@ -6916,7 +6916,7 @@ descrever('RLS e isolamento multi-tenant integral em Postgres real', () => {
       expect(JSON.stringify(resultado)).not.toContain('notaPrivada');
       const servicoNormal = new ServicoPlanosAlimentares(executorTenant, criptografia);
       // Com o vínculo alterado, uma leitura nova do profissional anterior é negada.
-      await expect(servicoNormal.listar(tenantA, pacienteIdTenantA, profissional)).rejects.toThrow('Paciente nao encontrado');
+      await expect(servicoNormal.listar(tenantA, pacienteIdTenantA, profissional)).rejects.toThrow('Paciente não encontrado');
     } finally {
       await comoTenant(tenantA);
       await cliente.query('update pacientes set profissional_responsavel_id = $1 where id = $2', [profissionalIdTenantA, pacienteIdTenantA]);

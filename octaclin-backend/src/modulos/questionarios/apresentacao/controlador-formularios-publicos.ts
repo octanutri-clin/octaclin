@@ -54,7 +54,7 @@ export class ControladorFormulariosPublicos {
     const contexto = await this.servicoQuestionarios.obterContextoFormularioPaciente(token);
     const pergunta = contexto.perguntas.find((item) => item.id === dados.perguntaId && item.tipo === 'upload_midia');
     if (!pergunta || !this.mimePermitido(dados.mimeType, pergunta.configuracao.tiposAceitos)) {
-      throw new BadRequestException('Arquivo nao permitido para esta pergunta.');
+      throw new BadRequestException('Arquivo não permitido para esta pergunta.');
     }
     const tipo = this.tipoMidia(dados.mimeType);
     const upload = await this.servicoMobile.solicitarUploadMidiaFormularioPublico(
@@ -134,8 +134,8 @@ export class ControladorFormulariosPublicos {
       bloqueioMs: 15 * 60 * 1000,
       mensagemBloqueio:
         acao === 'consulta'
-          ? 'Muitas consultas de formularios. Tente novamente em alguns minutos.'
-          : 'Muitas atualizacoes deste formulario. Tente novamente em alguns minutos.'
+          ? 'Muitas consultas de formulários. Tente novamente em alguns minutos.'
+          : 'Muitas atualizações deste formulário. Tente novamente em alguns minutos.'
     };
     await this.protecaoAbuso.consumirTentativa(`formulario_publico:${acao}:${ipNormalizado}`, politica);
     await this.protecaoAbuso.consumirTentativa(
@@ -170,7 +170,7 @@ export class ControladorFormulariosPublicos {
   private tipoMidia(mimeType: string): TipoMidiaMobile {
     if (mimeType.startsWith('image/')) return 'imagem';
     if (mimeType === 'application/pdf') return 'documento';
-    throw new BadRequestException('Tipo de arquivo nao permitido.');
+    throw new BadRequestException('Tipo de arquivo não permitido.');
   }
 
   private obterUserAgent(requisicao: Request): string | undefined {

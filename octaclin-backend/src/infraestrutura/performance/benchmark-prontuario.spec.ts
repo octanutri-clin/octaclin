@@ -62,7 +62,7 @@ function linhasCanonicasSinteticas(quantidadePorFonte: number) {
         origem: 'Formularios', metadados: { envioQuestionarioId: `envio-${indice}` }
       },
       {
-        id: `resposta-${indice}`, tipo: 'resposta_formulario', titulo: 'Resposta de formulario',
+        id: `resposta-${indice}`, tipo: 'resposta_formulario', titulo: 'Resposta de formulário',
         data: instante(indice).toISOString(), status: 'finalizado', origemId: `envio-${indice}`,
         origem: 'Formularios', metadados: {}
       },

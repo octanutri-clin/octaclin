@@ -438,7 +438,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
   it('usuário de outra clínica não elimina nem limpa a ficha', async () => {
     const alvo = await semear(clinicaA);
     const antes = await retrato(alvo.id);
-    await expect(eliminar(clinicaB, alvo.id)).rejects.toThrow('Paciente nao encontrado');
+    await expect(eliminar(clinicaB, alvo.id)).rejects.toThrow('Paciente não encontrado');
     expect(await retrato(alvo.id)).toEqual(antes);
   });
 
@@ -642,7 +642,7 @@ const executar = process.env.RLS_TESTCONTAINERS === 'true';
       reprocessarMensagemFalha: (t: string, id: string) => Promise<unknown>;
       carregarFalhasComunicacao: (m: unknown, t: string, f: unknown) => Promise<Array<{ referenciaId: string }>>;
     };
-    await expect(central.reprocessarMensagemFalha(clinicaA.tenantId, id)).rejects.toThrow('Mensagem falha nao encontrada.');
+    await expect(central.reprocessarMensagemFalha(clinicaA.tenantId, id)).rejects.toThrow('Mensagem falha não encontrada.');
     expect(retomarEventoNotificacao).not.toHaveBeenCalled();
     expect(await um('select to_jsonb(m) as linha from mensagens_notificacao m where id=$1', [id])).toEqual(antes);
     const falhas = await executor.executar(clinicaA.tenantId, (m) => central.carregarFalhasComunicacao(m, clinicaA.tenantId, {}));

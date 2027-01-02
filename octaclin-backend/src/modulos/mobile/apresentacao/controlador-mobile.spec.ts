@@ -41,7 +41,7 @@ describe('ControladorMobile', () => {
     const requisicao = { ip: '203.0.113.9', headers: {} } as never;
 
     it('registra evento de rejeicao e propaga o erro quando a confirmacao falha (malware/dimensao/tamper)', async () => {
-      const erroRejeicao = new Error('Conteudo rejeitado pela inspecao antimalware.');
+      const erroRejeicao = new Error('Conteúdo rejeitado pela inspeção antimalware.');
       const servicoMobile = { confirmarUploadMidia: jest.fn().mockRejectedValue(erroRejeicao) };
       const servicoAuditoria = { registrar: jest.fn().mockResolvedValue(undefined) };
       const protecaoAbuso = { consumirTentativa: jest.fn().mockResolvedValue(undefined) };

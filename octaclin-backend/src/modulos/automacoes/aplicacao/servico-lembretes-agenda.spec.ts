@@ -122,7 +122,7 @@ describe('ServicoLembretesAgenda', () => {
         payload: expect.objectContaining({
           destino: 'ana@example.com',
           evento: 'agenda.consulta.lembrete',
-          texto: expect.stringContaining('lembrar que sua consulta esta agendada para 23/07/2026 as 09:00')
+          texto: expect.stringContaining('lembrar que sua consulta está agendada para 23/07/2026 às 09:00')
         })
       })
     );
