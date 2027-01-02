@@ -414,7 +414,7 @@ agente principal, não independentes.
 | Aniversariantes, gráficos mensais, colunas ordenáveis, ajuda, novidades, explicação das telas, busca de regras e impressão de respostas | [A, B e C](reports/GESTAO-AJUDA-ABC-2027-01-02/consolidado.md) |
 | Arrastar consulta, feriados nacionais, nome do paciente à vista, próxima ficha, letra maior e tela escura no portal; calculadoras desligadas | [A, B e C](reports/VISUAL-E-AGENDA-ABC-2027-01-02/consolidado.md) |
 | Queda de internet em português no primeiro acesso, na confirmação de senha, no MFA e nas sessões | [A, B e C](reports/ERROS-DE-ACESSO-ABC-2027-01-02/consolidado.md) |
-| MFA da conta: falha depois de confirmar a senha não aparece na tela, porque a janela já fechou | P2, defeito que já existia; sem aprovação |
+| MFA da conta: falha depois de confirmar a senha aparece na tela | [A, B e C](reports/MFA-ERRO-VISIVEL-ABC-2027-01-02/consolidado.md) |
 | Conferir fórmulas e volumes das calculadoras e ligar `OCTACLIN_WEB_CALCULADORAS_RAPIDAS` | P2, depende de nutricionista |
 | Ordenar a lista inteira de pacientes, e não só a página aberta | P3, precisa de mudança no servidor; sem aprovação |
 | Alimentos usados há pouco valerem entre planos e pacientes | P3, precisa guardar dado novo no servidor; sem aprovação |

@@ -40,20 +40,22 @@ export function MfaConta() {
     const atual = acao;
     setAcao(undefined);
     setErro(undefined);
-    if (atual === 'configurar') {
-      setConfiguracao(await iniciarConfiguracaoMfa());
-      return;
-    }
-    if (atual === 'codigos') {
-      const resultado = await regenerarCodigosMfa();
-      setCodigos(resultado.codigosRecuperacao);
-      setSucesso('Novos códigos gerados. Os anteriores não funcionam mais.');
-      return;
-    }
-    if (atual === 'remover') {
-      await removerMfa();
-      router.replace('/login');
-      router.refresh();
+    setSucesso(undefined);
+    try {
+      if (atual === 'configurar') {
+        setConfiguracao(await iniciarConfiguracaoMfa());
+      } else if (atual === 'codigos') {
+        const resultado = await regenerarCodigosMfa();
+        setCodigos(resultado.codigosRecuperacao);
+        setSucesso('Novos códigos gerados. Os anteriores não funcionam mais.');
+      } else if (atual === 'remover') {
+        await removerMfa();
+        router.replace('/login');
+        router.refresh();
+      }
+    } catch (falha) {
+      // A janela da senha já fechou: o erro tem de aparecer na própria tela.
+      setErro(mensagemErroAcao(falha, 'Não foi possível concluir a ação.'));
     }
   }
 

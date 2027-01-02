@@ -158,6 +158,33 @@ test('conta: sem internet ao confirmar o código, a mensagem fica em português'
   await expect(page.locator('body')).not.toContainText(/failed to fetch/i);
 });
 
+for (const { botao, rota, recusa } of [
+  { botao: 'Trocar aplicativo', rota: '**/api/auth/mfa/configuracao', recusa: 'Não foi possível concluir a ação.' },
+  { botao: 'Gerar novos códigos', rota: '**/api/auth/mfa/codigos-recuperacao', recusa: 'Não foi possível concluir a ação.' },
+  { botao: 'Remover MFA', rota: '**/api/auth/mfa', recusa: 'Não foi possível remover a autenticação multifator.' }
+]) {
+  test(`conta: "${botao}" que falha depois da senha mostra o erro na tela`, async ({ page }) => {
+    await conta(page);
+    const alerta = page.getByRole('alert').filter({ hasText: /\S/ });
+    const falhar = async (acao) => {
+      await page.route(rota, route => (rota.endsWith('/mfa') && route.request().method() === 'GET' ? route.fallback() : acao(route)));
+      await page.getByRole('button', { name: botao }).click();
+      await confirmarIdentidade(page);
+    };
+    await falhar(route => route.abort());
+    await expect(alerta).toHaveText(/A conexão falhou e não sabemos se a ação foi concluída\. Confira antes de repetir\./);
+    await falhar(route => route.fulfill({ status: 500, json: { mensagem: 'Internal Server Error' } }));
+    await expect(alerta).toHaveText(new RegExp(recusa.replaceAll('.', '\\.')));
+
+    // O erro é da tela: a janela reaberta começa limpa, sem a senha anterior.
+    await page.getByRole('button', { name: botao }).click();
+    const modal = page.locator('[role$="dialog"]');
+    await expect(modal.getByLabel('Confirme sua senha')).toHaveValue('');
+    await expect(modal).not.toContainText(/conexão falhou|Não foi possível/);
+    await expect(page).toHaveURL(/\/conta\/sessoes$/);
+  });
+}
+
 test('conta: regenerar códigos invalida cópia antiga sem bloquear a nova', async ({ page }) => {
   await clipboard(page);
   await conta(page, 'codigos');
