@@ -28,6 +28,12 @@ que impede que um binario adulterado ou uma versao arbitraria do package manager
 entre num build sensivel. `corepack enable` sozinho nao e suficiente: os
 Dockerfiles usam `corepack prepare pnpm@<versao> --activate`.
 
+O Node 26 nao traz mais o Corepack. Nos Dockerfiles ele entra no estagio
+`ferramentas`, em versao exata e conferido por SHA-512 antes de instalar; o
+runtime nao o recebe. Para trocar a versao, mude a URL e o hash juntos:
+`npm view corepack@<versao> dist.integrity` traz o SHA-512 em base64. No
+computador, com Node 26, instale uma vez: `npm install --global corepack@0.37.0`.
+
 ### Como atualizar o pnpm
 
 1. Escolher a versao exata e justificar (menor atualizacao segura que cumpra o objetivo).
@@ -512,7 +518,8 @@ migracao: e um estado incoerente que nenhum check mostrava.
 Foi o que os PRs #180 e #181 propunham -- imagem base para `node:26-alpine` com
 o CI em 22 --, e por isso foram fechados. `pnpm test:versao-node` passa a
 comparar os quatro; a partir dele, uma migracao de runtime move tudo junto ou nao
-passa.
+passa. Em 2027-01-01 os quatro foram juntos do 22 para o 26, e a excecao
+declarada de `@types/node` deixou de existir.
 
 **`0.x` conta como major, e o Dependabot nao sabe disso.** Pela especificacao do
 semver, projeto abaixo de `1.0.0` pode quebrar em qualquer minor -- e frameworks

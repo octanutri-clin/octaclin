@@ -1,8 +1,8 @@
 # PR 50 — Containers e runtime.
 #
 # Base fixada por digest imutavel (indice OCI multi-arch linux/amd64+arm64),
-# resolvido em 2026-11-08 no Docker Hub oficial
-# (library/node:22.23.4-alpine3.24). A tag humana permanece para legibilidade;
+# resolvido em 2027-01-01 no Docker Hub oficial
+# (library/node:26.15.1-alpine3.24). A tag humana permanece para legibilidade;
 # o digest e a ancora real. Atualizacao do
 # digest segue o processo em docs/governance/RELATORIO_SEGURANCA_PR50_2026-09-01.md.
 #
@@ -16,27 +16,33 @@
 # correcao (3.5.9-r1 em diante). Versao minima, sem pin exato: falha o build sem a correcao.
 # SQ-2026-261 (2026-12-11): busybox, busybox-binsh e ssl_client 1.37.0-r31 na base; o Alpine v3.24/main
 # publica 1.37.0-r32 (CVE-2026-140044). Mesma regra: versao minima, falha o build sem a correcao.
-FROM node:22.24.0-alpine3.24@sha256:c61d3350ca158f233d0089b94230c2225bbad04cf25d7c7b9f7dd1a113ff8a75 AS base
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS base
 RUN apk add --no-cache --upgrade zlib=1.4-r0 'libssl3>=3.5.9-r1' 'libcrypto3>=3.5.9-r1' 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
 
-FROM base AS deps
+# O Node 26 nao traz mais o Corepack. Ele entra aqui, em versao exata e conferido por SHA-512, so nos estagios de build:
+# o runtime sai da `base`. E ele que confere o hash do pnpm declarado em `packageManager`.
+FROM base AS ferramentas
+RUN wget -qO /tmp/corepack.tgz https://registry.npmjs.org/corepack/-/corepack-0.37.0.tgz \
+  && echo "514c0655b4f1ef3deda2b51d2625ee957ca16d4e53d4a0a95da984e6897408ea0ed7bf9bae97f6ea3cb97a166f1b42e8e2d8f6291235fdcee8424858196ad38b  /tmp/corepack.tgz" | sha512sum -c - \
+  && npm install --global --ignore-scripts --no-audit --no-fund /tmp/corepack.tgz \
+  && rm /tmp/corepack.tgz \
+  && corepack enable && corepack prepare pnpm@11.29.1 --activate
+
+FROM ferramentas AS deps
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.29.1 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
-FROM base AS build
+FROM ferramentas AS build
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.29.1 --activate
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN pnpm build
 
 # Dependencias de producao resolvidas no modo congelado. O runtime so recebe
 # artefatos: sem corepack, sem pnpm, sem instalacao no estagio final.
-FROM base AS deps-prod
+FROM ferramentas AS deps-prod
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.29.1 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --prod --frozen-lockfile
 
