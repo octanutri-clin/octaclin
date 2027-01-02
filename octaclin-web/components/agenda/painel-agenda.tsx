@@ -19,6 +19,7 @@ import {
   Video,
   XCircle
 } from 'lucide-react';
+import { ErroCampo, useErroCampo } from '@/components/ui/erro-campo';
 import { Botao, classesBotao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo } from '@/components/ui/cartao';
 import { AreaTexto, Campo, Rotulo, Selecao } from '@/components/ui/campo';
@@ -297,6 +298,7 @@ export function PainelAgenda() {
   const [motivosRecusa, setMotivosRecusa] = useState<Record<string, string>>({});
   const [pacientesPorSolicitacao, setPacientesPorSolicitacao] = useState<Record<string, string>>({});
   const [falha, setFalha] = useState<FalhaInterface | null>(null);
+  const erroCampo = useErroCampo();
   const [sucesso, setSucesso] = useState<string | null>(null);
   const [statusGoogleAgenda, setStatusGoogleAgenda] = useState<ConexaoGoogleAgendaStatus | null>(null);
   const [sincronizandoGoogle, setSincronizandoGoogle] = useState(false);
@@ -504,15 +506,15 @@ export function PainelAgenda() {
     setSucesso(null);
 
     if (!formulario.pacienteId) {
-      setFalha(classificarFalhaInterface('Selecione um paciente antes de agendar.', 'Não foi possível agendar a consulta.'));
+      erroCampo.apontar('paciente', 'Selecione um paciente antes de agendar.');
       return;
     }
     if (!formulario.inicioEm) {
-      setFalha(classificarFalhaInterface('Informe data e hora da consulta.', 'Não foi possível agendar a consulta.'));
+      erroCampo.apontar('inicio', 'Informe data e hora da consulta.');
       return;
     }
     if (repetirConsulta && criterioTerminoRecorrencia === 'data' && !terminaEmRecorrencia) {
-      setFalha(classificarFalhaInterface('Informe a data final da recorrência.', 'Não foi possível agendar a consulta.'));
+      erroCampo.apontar('termino', 'Informe a data final da recorrência.');
       return;
     }
 
@@ -579,7 +581,7 @@ export function PainelAgenda() {
     evento.preventDefault();
     if (!consultaParaDuplicar) return;
     if (!novoInicioDuplicar) {
-      setFalha(classificarFalhaInterface('Informe a nova data e hora da consulta.', 'Não foi possível duplicar a consulta.'));
+      erroCampo.apontar('duplicar', 'Informe a nova data e hora da consulta.');
       return;
     }
     setFalha(null);
@@ -618,7 +620,7 @@ export function PainelAgenda() {
     const jaTinhaComecado = new Date(consulta.inicioEm) <= new Date();
 
     if (!inicioLocal) {
-      setFalha(classificarFalhaInterface('Informe a nova data e hora da consulta.', 'Não foi possível remarcar a consulta.'));
+      erroCampo.apontar('remarcar', 'Informe a nova data e hora da consulta.');
       return;
     }
 
@@ -750,7 +752,7 @@ export function PainelAgenda() {
   async function aprovarSolicitacao(solicitacao: SolicitacaoAgendaPublicaApi) {
     const pacienteId = pacientesPorSolicitacao[solicitacao.id];
     if (!pacienteId) {
-      setFalha(classificarFalhaInterface('Selecione um paciente antes de aprovar a solicitação.', 'Não foi possível aprovar a solicitação.'));
+      erroCampo.apontar(`aprovar-${solicitacao.id}`, 'Selecione um paciente antes de aprovar a solicitação.');
       return;
     }
 
@@ -1024,9 +1026,9 @@ export function PainelAgenda() {
             ) : null}
 
             {consultaAtiva(consultaSelecionada) ? (
-              <form onSubmit={(evento) => remarcar(evento, consultaSelecionada)} className="grid gap-3 border-t border-linha pt-4">
+              <form onSubmit={(evento) => remarcar(evento, consultaSelecionada)} onChange={erroCampo.limpar} className="grid gap-3 border-t border-linha pt-4">
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px_minmax(140px,1fr)]">
-                  <label className="grid gap-1"><Rotulo>Nova data e hora</Rotulo><Campo aria-label="Nova data e hora" name="inicioEm" type="datetime-local" defaultValue={valorDatetimeLocal(new Date(consultaSelecionada.inicioEm))} /></label>
+                  <div className="grid content-start gap-1"><label className="grid gap-1"><Rotulo>Nova data e hora</Rotulo><Campo {...erroCampo.props('remarcar')} aria-label="Nova data e hora" name="inicioEm" type="datetime-local" defaultValue={valorDatetimeLocal(new Date(consultaSelecionada.inicioEm))} /></label><ErroCampo de={erroCampo} campo="remarcar" /></div>
                   <label className="grid gap-1"><Rotulo>Nova duração</Rotulo><Campo aria-label="Nova duração" name="duracaoMinutos" type="number" min={15} max={480} step={5} defaultValue={duracaoConsultaMinutos(consultaSelecionada)} /></label>
                   <label className="grid gap-1"><Rotulo>Novo local</Rotulo><Campo aria-label="Novo local" name="local" defaultValue={consultaSelecionada.local ?? ''} /></label>
                 </div>
@@ -1079,7 +1081,7 @@ export function PainelAgenda() {
         }
       >
         {consultaParaDuplicar ? (
-          <form onSubmit={duplicarConsulta} className="grid gap-3">
+          <form onSubmit={duplicarConsulta} onChange={erroCampo.limpar} className="grid gap-3">
             <label className="grid gap-1">
               <Rotulo>Nova data e hora</Rotulo>
               <Campo
@@ -1087,8 +1089,10 @@ export function PainelAgenda() {
                 type="datetime-local"
                 value={novoInicioDuplicar}
                 onChange={(evento) => setNovoInicioDuplicar(evento.target.value)}
+                {...erroCampo.props('duplicar')}
               />
             </label>
+            <ErroCampo de={erroCampo} campo="duplicar" />
             <div className="flex justify-end gap-2">
               <Botao type="button" onClick={() => setConsultaParaDuplicarId(null)} disabled={duplicando}>
                 Cancelar
@@ -1180,11 +1184,11 @@ export function PainelAgenda() {
           titulo="Nova consulta"
           descricao="Cria a consulta e bloqueia o horário na agenda interna. Google e avisos são opcionais."
         >
-          <form onSubmit={salvar}>
+          <form onSubmit={salvar} onChange={erroCampo.limpar}>
               <div className="grid gap-3">
                 <label className="grid gap-1">
                   <Rotulo>Paciente</Rotulo>
-                  <Selecao value={formulario.pacienteId} onChange={(evento) => selecionarPaciente(evento.target.value)}>
+                  <Selecao {...erroCampo.props('paciente')} value={formulario.pacienteId} onChange={(evento) => selecionarPaciente(evento.target.value)}>
                     {pacientesLista.map((paciente) => (
                       <option key={paciente.id} value={paciente.id}>
                         {paciente.nome}
@@ -1192,6 +1196,7 @@ export function PainelAgenda() {
                     ))}
                   </Selecao>
                 </label>
+                <ErroCampo de={erroCampo} campo="paciente" />
 
                 <label className="grid gap-1">
                   <Rotulo>Profissional</Rotulo>
@@ -1208,14 +1213,18 @@ export function PainelAgenda() {
                 </label>
 
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
+                  <div className="grid content-start gap-1">
                   <label className="grid gap-1">
                     <Rotulo>Data e hora</Rotulo>
                     <Campo
+                      {...erroCampo.props('inicio')}
                       type="datetime-local"
                       value={formulario.inicioEm}
                       onChange={(evento) => setFormulario((atual) => ({ ...atual, inicioEm: evento.target.value }))}
                     />
                   </label>
+                  <ErroCampo de={erroCampo} campo="inicio" />
+                  </div>
                   <label className="grid gap-1">
                     <Rotulo>Duração</Rotulo>
                     <Campo
@@ -1275,14 +1284,18 @@ export function PainelAgenda() {
                           />
                         </label>
                       ) : (
+                        <div className="grid content-start gap-1">
                         <label className="grid gap-1">
                           <Rotulo>Até uma data</Rotulo>
                           <Campo
+                            {...erroCampo.props('termino')}
                             type="date"
                             value={terminaEmRecorrencia}
                             onChange={(evento) => setTerminaEmRecorrencia(evento.target.value)}
                           />
                         </label>
+                        <ErroCampo de={erroCampo} campo="termino" />
+                        </div>
                       )}
                     </div>
                   ) : null}
@@ -1487,14 +1500,16 @@ export function PainelAgenda() {
                         <label className="grid gap-1">
                           <Rotulo>Paciente para aprovar</Rotulo>
                           <Selecao
+                            {...erroCampo.props(`aprovar-${solicitacao.id}`)}
                             aria-label="Paciente para aprovar"
                             value={pacientesPorSolicitacao[solicitacao.id] ?? ''}
-                            onChange={(evento) =>
+                            onChange={(evento) => {
+                              erroCampo.limpar();
                               setPacientesPorSolicitacao((atual) => ({
                                 ...atual,
                                 [solicitacao.id]: evento.target.value
-                              }))
-                            }
+                              }));
+                            }}
                           >
                             <option value="">Selecione um paciente</option>
                             {pacientesLista.map((paciente) => (
@@ -1504,6 +1519,7 @@ export function PainelAgenda() {
                             ))}
                           </Selecao>
                         </label>
+                        <ErroCampo de={erroCampo} campo={`aprovar-${solicitacao.id}`} />
 
                         <label className="grid gap-1">
                           <Rotulo>Motivo da recusa</Rotulo>

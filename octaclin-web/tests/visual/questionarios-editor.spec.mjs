@@ -42,6 +42,15 @@ async function mockarBff(page) {
 }
 
 test.describe('Editor de questionarios', () => {
+  test('categoria padrão antiga aparece com acento, sem mudar o nome gravado', async ({ page }) => {
+    await criarSessao(page);
+    await mockarBff(page);
+    await page.goto('/questionarios');
+    await page.getByRole('tab', { name: 'Editor', exact: true }).click();
+    await expect(page.getByText('Nutrição', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Nutricao', { exact: true })).toHaveCount(0);
+  });
+
   test('QPRO-07 tentar novamente relê versões sem fechar o painel e mantém foco', async ({ page }) => {
     await criarSessao(page);
     await mockarBff(page);

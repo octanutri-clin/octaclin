@@ -339,7 +339,7 @@ describe('ServicoQuestionarios', () => {
       expect.arrayContaining([
         expect.objectContaining({
           id: 'checkin-adesao-semanal',
-          titulo: 'Check-in semanal de adesao',
+          titulo: 'Check-in semanal de adesão',
           totalPerguntas: expect.any(Number)
         })
       ])
@@ -724,7 +724,7 @@ describe('ServicoQuestionarios', () => {
         id: 'questionario-1',
         tenantId: 'tenant-1',
         profissionalId: 'prof-1',
-        titulo: 'Check-in semanal de adesao',
+        titulo: 'Check-in semanal de adesão',
         status: 'rascunho',
         versao: 1
       })

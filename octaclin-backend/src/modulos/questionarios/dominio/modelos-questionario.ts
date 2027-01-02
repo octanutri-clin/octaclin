@@ -36,6 +36,8 @@ export interface ModeloQuestionarioResumo {
   secoes: string[];
 }
 
+// O nome é a chave da categoria em cada clínica: com acento, quem já usa "Nutricao" ganharia uma categoria repetida.
+// A tela mostra o nome acentuado (`rotuloCategoria`, na web).
 const categorias = {
   nutricao: { nome: 'Nutricao', iconeSvg: 'utensils', corHex: '#247BA0', ordem: 1 },
   sono: { nome: 'Sono', iconeSvg: 'moon', corHex: '#6A5ACD', ordem: 2 },
@@ -46,32 +48,32 @@ const categorias = {
 export const MODELOS_QUESTIONARIO: ModeloQuestionario[] = [
   {
     id: 'checkin-adesao-semanal',
-    titulo: 'Check-in semanal de adesao',
-    descricao: 'Acompanhamento rapido para monitorar adesao alimentar, treino, sono e percepcao geral.',
-    objetivo: 'Monitorar aderencia e sinais de ajuste do plano entre consultas.',
+    titulo: 'Check-in semanal de adesão',
+    descricao: 'Acompanhamento rápido para monitorar adesão alimentar, treino, sono e percepção geral.',
+    objetivo: 'Monitorar aderência e sinais de ajuste do plano entre consultas.',
     estimativaMinutos: 5,
     perguntas: [
       {
         categoria: categorias.nutricao,
         tipo: 'likert',
-        enunciado: 'O quanto voce conseguiu seguir o plano alimentar nesta semana?',
+        enunciado: 'O quanto você conseguiu seguir o plano alimentar nesta semana?',
         peso: 3,
         obrigatoria: true,
         configuracao: {
-          secao: 'Adesao alimentar',
+          secao: 'Adesão alimentar',
           escalaMin: 1,
           escalaMax: 5,
-          rotuloMin: 'Nao consegui seguir',
+          rotuloMin: 'Não consegui seguir',
           rotuloMax: 'Segui muito bem'
         }
       },
       {
         categoria: categorias.nutricao,
         tipo: 'multipla_escolha',
-        enunciado: 'Quais pontos mais dificultaram a adesao?',
+        enunciado: 'Quais pontos mais dificultaram a adesão?',
         peso: 2,
         obrigatoria: false,
-        configuracao: { secao: 'Adesao alimentar', multipla: true },
+        configuracao: { secao: 'Adesão alimentar', multipla: true },
         opcoes: [
           { rotulo: 'Fome', valor: 'fome' },
           { rotulo: 'Rotina corrida', valor: 'rotina_corrida' },
@@ -82,7 +84,7 @@ export const MODELOS_QUESTIONARIO: ModeloQuestionario[] = [
       {
         categoria: categorias.atividade,
         tipo: 'metrica',
-        enunciado: 'Quantos treinos voce realizou nesta semana?',
+        enunciado: 'Quantos treinos você realizou nesta semana?',
         peso: 2,
         obrigatoria: true,
         configuracao: { secao: 'Movimento', unidade: 'treinos', minimo: 0, maximo: 14, passo: 1 }
@@ -90,51 +92,51 @@ export const MODELOS_QUESTIONARIO: ModeloQuestionario[] = [
       {
         categoria: categorias.sono,
         tipo: 'linear',
-        enunciado: 'Como foi a qualidade media do seu sono?',
+        enunciado: 'Como foi a qualidade média do seu sono?',
         peso: 2,
         obrigatoria: true,
-        configuracao: { secao: 'Recuperacao', minimo: 0, maximo: 10, passo: 1, rotuloMin: 'Ruim', rotuloMax: 'Excelente' }
+        configuracao: { secao: 'Recuperação', minimo: 0, maximo: 10, passo: 1, rotuloMin: 'Ruim', rotuloMax: 'Excelente' }
       },
       {
         categoria: categorias.emocional,
         tipo: 'texto_longo',
-        enunciado: 'Tem algo importante que eu deveria saber antes do proximo acompanhamento?',
+        enunciado: 'Tem algo importante que eu deveria saber antes do próximo acompanhamento?',
         peso: 1,
         obrigatoria: false,
-        configuracao: { secao: 'Observacoes', limiteCaracteres: 800, placeholder: 'Conte em poucas palavras' }
+        configuracao: { secao: 'Observações', limiteCaracteres: 800, placeholder: 'Conte em poucas palavras' }
       }
     ]
   },
   {
     id: 'recordatorio-24h',
-    titulo: 'Recordatorio alimentar 24h',
-    descricao: 'Formulario para registrar consumo alimentar recente e contexto das refeicoes.',
+    titulo: 'Recordatório alimentar 24h',
+    descricao: 'Formulário para registrar consumo alimentar recente e contexto das refeições.',
     objetivo: 'Coletar base alimentar objetiva antes de ajustes no plano.',
     estimativaMinutos: 8,
     perguntas: [
       {
         categoria: categorias.nutricao,
         tipo: 'texto_longo',
-        enunciado: 'Descreva tudo que consumiu no cafe da manha.',
+        enunciado: 'Descreva tudo que consumiu no café da manhã.',
         peso: 2,
         obrigatoria: true,
-        configuracao: { secao: 'Refeicoes', limiteCaracteres: 1200, placeholder: 'Inclua alimentos, quantidades e horarios' }
+        configuracao: { secao: 'Refeições', limiteCaracteres: 1200, placeholder: 'Inclua alimentos, quantidades e horários' }
       },
       {
         categoria: categorias.nutricao,
         tipo: 'texto_longo',
-        enunciado: 'Descreva tudo que consumiu no almoco e jantar.',
+        enunciado: 'Descreva tudo que consumiu no almoço e jantar.',
         peso: 3,
         obrigatoria: true,
-        configuracao: { secao: 'Refeicoes', limiteCaracteres: 1600, placeholder: 'Inclua alimentos, quantidades e horarios' }
+        configuracao: { secao: 'Refeições', limiteCaracteres: 1600, placeholder: 'Inclua alimentos, quantidades e horários' }
       },
       {
         categoria: categorias.nutricao,
         tipo: 'upload_midia',
-        enunciado: 'Anexe fotos das refeicoes, se tiver.',
+        enunciado: 'Anexe fotos das refeições, se tiver.',
         peso: 1,
         obrigatoria: false,
-        configuracao: { secao: 'Evidencias', tiposAceitos: ['image/*'], maxArquivos: 5 }
+        configuracao: { secao: 'Evidências', tiposAceitos: ['image/*'], maxArquivos: 5 }
       },
       {
         categoria: categorias.emocional,
@@ -154,28 +156,28 @@ export const MODELOS_QUESTIONARIO: ModeloQuestionario[] = [
   {
     id: 'triagem-primeira-consulta',
     titulo: 'Triagem de primeira consulta',
-    descricao: 'Coleta inicial para entender rotina, objetivos, historico e prioridades do paciente.',
-    objetivo: 'Preparar a primeira consulta com dados clinicos e comportamentais essenciais.',
+    descricao: 'Coleta inicial para entender rotina, objetivos, histórico e prioridades do paciente.',
+    objetivo: 'Preparar a primeira consulta com dados clínicos e comportamentais essenciais.',
     estimativaMinutos: 10,
     perguntas: [
       {
         categoria: categorias.nutricao,
         tipo: 'texto_longo',
-        enunciado: 'Qual e seu principal objetivo com o acompanhamento?',
+        enunciado: 'Qual é seu principal objetivo com o acompanhamento?',
         peso: 3,
         obrigatoria: true,
-        configuracao: { secao: 'Objetivos', limiteCaracteres: 1000, placeholder: 'Ex.: emagrecimento, performance, saude intestinal' }
+        configuracao: { secao: 'Objetivos', limiteCaracteres: 1000, placeholder: 'Ex.: emagrecimento, performance, saúde intestinal' }
       },
       {
         categoria: categorias.nutricao,
         tipo: 'multipla_escolha',
-        enunciado: 'Voce possui alguma restricao alimentar?',
+        enunciado: 'Você possui alguma restrição alimentar?',
         peso: 2,
         obrigatoria: true,
-        configuracao: { secao: 'Historico alimentar', multipla: true },
+        configuracao: { secao: 'Histórico alimentar', multipla: true },
         opcoes: [
           { rotulo: 'Lactose', valor: 'lactose' },
-          { rotulo: 'Gluten', valor: 'gluten' },
+          { rotulo: 'Glúten', valor: 'gluten' },
           { rotulo: 'Vegetariano/vegano', valor: 'vegetariano_vegano' },
           { rotulo: 'Nenhuma', valor: 'nenhuma' }
         ]
@@ -183,15 +185,15 @@ export const MODELOS_QUESTIONARIO: ModeloQuestionario[] = [
       {
         categoria: categorias.atividade,
         tipo: 'sim_nao',
-        enunciado: 'Voce pratica atividade fisica atualmente?',
+        enunciado: 'Você pratica atividade física atualmente?',
         peso: 2,
         obrigatoria: true,
-        configuracao: { secao: 'Rotina', rotuloSim: 'Sim', rotuloNao: 'Nao' }
+        configuracao: { secao: 'Rotina', rotuloSim: 'Sim', rotuloNao: 'Não' }
       },
       {
         categoria: categorias.sono,
         tipo: 'metrica',
-        enunciado: 'Quantas horas voce costuma dormir por noite?',
+        enunciado: 'Quantas horas você costuma dormir por noite?',
         peso: 2,
         obrigatoria: true,
         configuracao: { secao: 'Rotina', unidade: 'horas', minimo: 0, maximo: 14, passo: 0.5 }
@@ -199,7 +201,7 @@ export const MODELOS_QUESTIONARIO: ModeloQuestionario[] = [
       {
         categoria: categorias.emocional,
         tipo: 'linear',
-        enunciado: 'Como voce avalia seu nivel de estresse atualmente?',
+        enunciado: 'Como você avalia seu nível de estresse atualmente?',
         peso: 2,
         obrigatoria: true,
         configuracao: { secao: 'Rotina', minimo: 0, maximo: 10, passo: 1, rotuloMin: 'Baixo', rotuloMax: 'Muito alto' }
@@ -216,6 +218,6 @@ export function resumirModeloQuestionario(modelo: ModeloQuestionario): ModeloQue
     objetivo: modelo.objetivo,
     estimativaMinutos: modelo.estimativaMinutos,
     totalPerguntas: modelo.perguntas.length,
-    secoes: Array.from(new Set(modelo.perguntas.map((pergunta) => String(pergunta.configuracao.secao ?? 'Sem secao'))))
+    secoes: Array.from(new Set(modelo.perguntas.map((pergunta) => String(pergunta.configuracao.secao ?? 'Sem seção'))))
   };
 }
