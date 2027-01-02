@@ -5,6 +5,7 @@ import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { Etiqueta } from '@/components/ui/etiqueta';
 import { ehSessaoEncerrada, EntrarNovamente } from '@/components/portal/entrar-novamente';
+import { ListaCompras } from '@/components/portal/lista-compras';
 import { TrocasLiberadasItem } from '@/components/portal/trocas-liberadas-item';
 import {
   listarPlanosAlimentaresPortalPaciente,
@@ -12,6 +13,7 @@ import {
   type PlanoAlimentarPacienteApi,
   type PlanoAlimentarPortalResumoApi
 } from '@/lib/portal-api';
+import { refeicaoDoMomento } from '@/lib/refeicao-do-momento';
 import { useEffect, useRef, useState } from 'react';
 
 interface PlanoAlimentarPacienteProps {
@@ -52,6 +54,13 @@ function ConteudoPlanoAlimentarPaciente({
   mostrarBotaoImprimir = true,
   aoAtualizarPlano
 }: PlanoAlimentarPacienteProps & { aoAtualizarPlano?: AtualizarPlanoAberto }) {
+  const paraPaciente = !rotuloPreview && !impressaoSomente;
+  const [agora, setAgora] = useState(() => new Date());
+  useEffect(() => {
+    if (!paraPaciente) return;
+    const relogio = window.setInterval(() => setAgora(new Date()), 60_000);
+    return () => window.clearInterval(relogio);
+  }, [paraPaciente]);
   if (!plano) {
     return (
       <Cartao className="print:hidden">
@@ -85,6 +94,8 @@ function ConteudoPlanoAlimentarPaciente({
     plano.macros?.gordurasG !== undefined ? { rotulo: 'Gorduras', valor: `${formatarNumero(plano.macros.gordurasG)} g` } : null
   ].filter((meta): meta is { rotulo: string; valor: string } => meta !== null);
 
+  const doMomento = paraPaciente && preferencias?.horario !== false ? refeicaoDoMomento(plano.refeicoes, agora) : undefined;
+
   const descreverPorcao = (quantidade: number, unidade: string, porcaoGramas: number) =>
     mostrarMedidasCaseiras ? descricaoPorcao(quantidade, unidade, porcaoGramas) : `${formatarNumero(porcaoGramas)} g`;
 
@@ -98,10 +109,13 @@ function ConteudoPlanoAlimentarPaciente({
             <CalendarDays className="h-3.5 w-3.5 print:hidden" />Publicado em {formatarData(plano.publicadoEm)}
           </p> : null}
         </div>
-        {mostrarBotaoImprimir ? <Botao type="button" variante="secundario" className="print:hidden" onClick={() => window.print()}>
-          <Printer className="h-4 w-4" />
-          Imprimir ou salvar PDF
-        </Botao> : null}
+        {mostrarBotaoImprimir ? <div className="flex flex-wrap gap-2 print:hidden">
+          {paraPaciente && plano.refeicoes.some((refeicao) => refeicao.itens.length) ? <ListaCompras plano={plano} /> : null}
+          <Botao type="button" variante="secundario" onClick={() => window.print()}>
+            <Printer className="h-4 w-4" />
+            Imprimir ou salvar PDF
+          </Botao>
+        </div> : null}
       </CartaoCabecalho>
       <CartaoConteudo className={`${compacto ? 'gap-3' : 'gap-5'} print:gap-4`}>
         {plano.objetivo ? (
@@ -136,10 +150,13 @@ function ConteudoPlanoAlimentarPaciente({
           <h3 id="refeicoes-plano-alimentar" className="text-sm font-semibold text-tinta">Refeições</h3>
           {plano.refeicoes.length ? (
             plano.refeicoes.map((refeicao) => (
-              <article key={refeicao.id} className={`border border-linha bg-superficie ${compacto ? 'p-2' : 'p-3'} print:break-inside-avoid`}>
+              <article key={refeicao.id} className={`border bg-superficie ${doMomento?.id === refeicao.id ? 'border-primaria ring-1 ring-primaria print:border-linha print:ring-0' : 'border-linha'} ${compacto ? 'p-2' : 'p-3'} print:break-inside-avoid`}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <h4 className="text-sm font-semibold text-tinta">{refeicao.nome}</h4>
-                  {preferencias?.horario !== false && refeicao.horarioLocal ? <Etiqueta>{refeicao.horarioLocal}</Etiqueta> : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {doMomento?.id === refeicao.id ? <span className="rounded-md bg-primaria px-2 py-1 text-xs font-semibold text-white print:hidden">{doMomento.momento === 'agora' ? 'Refeição de agora' : 'Próxima refeição'}</span> : null}
+                    {preferencias?.horario !== false && refeicao.horarioLocal ? <Etiqueta>{refeicao.horarioLocal}</Etiqueta> : null}
+                  </div>
                 </div>
                 {preferencias?.orientacoes !== false && refeicao.orientacoes ? <p className="mt-2 whitespace-pre-wrap break-words text-sm text-texto-suave">{refeicao.orientacoes}</p> : null}
                 <ul className="mt-3 grid gap-3" aria-label={`Itens de ${refeicao.nome}`}>
@@ -161,7 +178,7 @@ function ConteudoPlanoAlimentarPaciente({
               </article>
             ))
           ) : (
-            <p className="text-sm text-texto-suave">Nenhuma refeição foi incluida nesta versão do plano.</p>
+            <p className="text-sm text-texto-suave">Nenhuma refeição foi incluída nesta versão do plano.</p>
           )}
         </section>
       </CartaoConteudo>

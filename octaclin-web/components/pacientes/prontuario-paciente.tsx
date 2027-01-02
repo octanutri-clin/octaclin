@@ -43,7 +43,7 @@ import { SecaoPrioridadeAcompanhamento } from './prioridade-acompanhamento';
 import type { CenariosGuardados } from './plano-alimentar-profissional';
 import { parteSobDemanda } from '@/components/ui/parte-sob-demanda';
 import type { SelecaoCalculoLocal } from '@/lib/plano-alimentar-api';
-import { classeStatus, formatarDataHora, LinhaDoTempoProntuario as LinhaDoTempo } from './linha-do-tempo-prontuario';
+import { classeStatus, filtrarEventos, formatarDataHora, LinhaDoTempoProntuario as LinhaDoTempo } from './linha-do-tempo-prontuario';
 import {
   abasProntuario,
   areaPorAba,
@@ -292,6 +292,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   const [selecoesCalculo, setSelecoesCalculo] = useState<SelecaoCalculoLocal[]>([]);
   const [caminhoRestricoes, setCaminhoRestricoes] = useState<CaminhoRestricoes>(null);
   const [dados, setDados] = useState<ProntuarioPacienteApi | null>(null);
+  const [buscaHistorico, setBuscaHistorico] = useState('');
   const [paginaHistorico, setPaginaHistorico] = useState<PaginaLinhaDoTempoProntuarioApi | null>(null);
   const [materiais, setMateriais] = useState<MaterialEducativoApi[]>([]);
   const [materiaisPaciente, setMateriaisPaciente] = useState<EnvioMaterialPacienteApi[]>([]);
@@ -1135,6 +1136,8 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   }
 
   if (!dados) return <EstadoVazio titulo="Prontuário indisponível" descricao="Não foi possível carregar os dados do paciente." />;
+
+  const eventosEncontrados = filtrarEventos(paginaHistorico?.itens ?? [], buscaHistorico, profissionais);
 
   const idadePaciente = descreverIdade(dados.paciente.dataNascimento, dataCivilDeHoje());
 
@@ -2164,7 +2167,20 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           ) : (
             <>
               <BarraCarregamento visivel={carregandoHistorico && !paginaHistorico} rotulo="Carregando linha do tempo" />
-              <LinhaDoTempo eventos={paginaHistorico?.itens ?? []} aoAbrirEvento={abrirDetalheEvento} profissionais={profissionais} />
+              {paginaHistorico?.itens.length ? (
+                <div className="grid gap-1">
+                  <label className="grid gap-1 text-xs font-semibold text-texto-suave sm:max-w-md">
+                    Buscar nos eventos carregados
+                    <input type="search" className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta" value={buscaHistorico} onChange={(evento) => setBuscaHistorico(evento.target.value)} placeholder="Título, descrição, tipo ou pessoa" />
+                  </label>
+                  <p role="status" className="text-xs text-texto-suave">
+                    {buscaHistorico.trim() ? `${eventosEncontrados.length} de ${paginaHistorico.itens.length} eventos carregados.${paginaHistorico.proximoCursor ? ' Há eventos mais antigos ainda não carregados.' : ''}` : ''}
+                  </p>
+                </div>
+              ) : null}
+              {buscaHistorico.trim() && paginaHistorico?.itens.length && !eventosEncontrados.length
+                ? <EstadoVazio titulo="Nenhum evento encontrado" descricao="Tente outra palavra ou carregue eventos anteriores." />
+                : <LinhaDoTempo eventos={eventosEncontrados} aoAbrirEvento={abrirDetalheEvento} profissionais={profissionais} />}
               {paginaHistorico?.proximoCursor ? (
                 <div><Botao type="button" variante="secundario" disabled={carregandoHistorico} onClick={() => void carregarHistorico(paginaHistorico.proximoCursor)}>
                   {carregandoHistorico ? 'Carregando eventos' : 'Carregar eventos anteriores'}
