@@ -1,6 +1,6 @@
 'use client';
 
-import { type FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type DragEvent, type FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3, List, MapPin, RefreshCcw, X } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
@@ -18,11 +18,14 @@ import {
   removerBloqueioManualAgenda
 } from '@/lib/agenda-api';
 import { ProfissionalResumo } from '@/lib/cadastros-api';
+import { feriadoNacional } from '@/lib/feriados';
 import { cn } from '@/lib/utils';
 
 const ALTURA_HORA = 64;
 const HORA_INICIAL_PADRAO = 7;
 const HORA_FINAL_PADRAO = 20;
+/** Ao soltar uma consulta arrastada, o horário encaixa de 15 em 15 minutos. */
+const PASSO_ARRASTE_MINUTOS = 15;
 
 interface AgendaSemanalProps {
   consultas: ConsultaAgendaApi[];
@@ -36,6 +39,8 @@ interface AgendaSemanalProps {
   onAbrirConsulta: (consultaId: string) => void;
   duracaoMinutos: number;
   onAgendar: (inicio: Date, profissionalId: string) => void;
+  /** A consulta foi solta em outro horário. Ainda não muda nada: quem recebe pede a confirmação. */
+  onMoverConsulta: (consultaId: string, novoInicio: Date) => void;
 }
 
 function consultaAtiva(consulta: ConsultaAgendaApi) {
@@ -169,7 +174,8 @@ export function AgendaSemanal({
   sincronizandoGoogle,
   onAbrirConsulta,
   duracaoMinutos,
-  onAgendar
+  onAgendar,
+  onMoverConsulta
 }: AgendaSemanalProps) {
   const consultasAtivas = useMemo(() => consultas.filter(consultaAtiva), [consultas]);
   const [semanaInicio, setSemanaInicio] = useState(() => inicioDaSemana(new Date()));
@@ -248,6 +254,24 @@ export function AgendaSemanal({
         if (ehAtual()) setCarregandoFeed(false);
       });
   }, [consultas, periodo.fim, periodo.inicio, profissionalId, iniciarRequisicaoFeed, versaoFeed]);
+
+  const arrastando = useRef<{ item: ItemFeedAgendaApi; deslocamentoY: number } | null>(null);
+  const [alvoArraste, setAlvoArraste] = useState<Date | null>(null);
+
+  function horarioSobOPonteiro(evento: DragEvent<HTMLElement>, dia: Date) {
+    if (!arrastando.current) return null;
+    const { item, deslocamentoY } = arrastando.current;
+    const duracao = (new Date(item.fimEm).getTime() - new Date(item.inicioEm).getTime()) / 60_000;
+    const topo = evento.clientY - evento.currentTarget.getBoundingClientRect().top - deslocamentoY;
+    const minutos = Math.round(((topo / ALTURA_HORA) * 60) / PASSO_ARRASTE_MINUTOS) * PASSO_ARRASTE_MINUTOS + horaInicial * 60;
+    const limitado = Math.max(horaInicial * 60, Math.min(minutos, horaFinal * 60 - duracao));
+    return new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), 0, limitado);
+  }
+
+  function encerrarArraste() {
+    arrastando.current = null;
+    setAlvoArraste(null);
+  }
 
   const dias = periodo.dias;
   const semanaFim = dias[dias.length - 1];
@@ -502,6 +526,9 @@ export function AgendaSemanal({
           {itensDaSemana.length} {itensDaSemana.length === 1 ? 'horário ocupado' : 'horários ocupados'}
           {carregandoFeed ? ' (atualizando)' : ''}
         </p>
+        {(visao === 'dia' || visao === 'semana') && itensDaSemana.some((item) => item.tipo === 'consulta' && new Date(item.inicioEm) > hoje) ? (
+          <p className="hidden w-full text-xs text-texto-suave lg:block">Para remarcar, arraste a consulta para outro horário ou abra os detalhes dela.</p>
+        ) : null}
       </div>
 
       {diaDoResumo ? (
@@ -556,9 +583,11 @@ export function AgendaSemanal({
           {dias.map((dia) => {
             const itensDoDia = itensDaSemana.filter((item) => mesmoDia(new Date(item.inicioEm), dia));
             const foraDoMes = dia.getMonth() !== semanaInicio.getMonth();
+            const feriado = feriadoNacional(dia);
             return (
               <div key={dia.toISOString()} className={cn('min-h-28 border-b border-r border-linha p-2 last:border-r-0', foraDoMes && 'bg-superficie text-texto-suave')}>
                 <p className={cn('mb-2 text-xs font-semibold', mesmoDia(dia, hoje) && 'text-primaria-forte')}>{dia.getDate()}</p>
+                {feriado ? <p className="mb-1 break-words text-xs font-medium text-alerta-forte">{feriado}</p> : null}
                 <div className="grid gap-1">
                   {itensDoDia.slice(0, 3).map((item) => {
                     const nome = item.tipo === 'consulta' ? item.pacienteNome ?? item.titulo : item.rotulo;
@@ -590,6 +619,7 @@ export function AgendaSemanal({
               )}
             >
               {formatarDia(dia)}
+              {feriadoNacional(dia) ? <span className="mt-1 block text-xs font-medium normal-case text-alerta-forte">Feriado: {feriadoNacional(dia)}</span> : null}
             </div>
           ))}
 
@@ -612,7 +642,31 @@ export function AgendaSemanal({
                 key={`grade-${dia.toISOString()}`}
                 className={cn('relative border-r border-linha last:border-r-0', mesmoDia(dia, hoje) && 'bg-primaria-suave/20')}
                 style={{ height: alturaGrade }}
+                onDragOver={(evento) => {
+                  const horario = horarioSobOPonteiro(evento, dia);
+                  if (!horario) return;
+                  evento.preventDefault();
+                  evento.dataTransfer.dropEffect = 'move';
+                  setAlvoArraste((atual) => (atual?.getTime() === horario.getTime() ? atual : horario));
+                }}
+                onDrop={(evento) => {
+                  const horario = horarioSobOPonteiro(evento, dia);
+                  const item = arrastando.current?.item;
+                  if (!horario || !item) return;
+                  evento.preventDefault();
+                  encerrarArraste();
+                  if (horario.getTime() !== new Date(item.inicioEm).getTime()) onMoverConsulta(item.id, horario);
+                }}
               >
+                {alvoArraste && mesmoDia(alvoArraste, dia) ? (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-1 z-20 -translate-y-1/2 rounded bg-primaria px-1.5 text-xs font-semibold text-white"
+                    style={{ top: (alvoArraste.getHours() + alvoArraste.getMinutes() / 60 - horaInicial) * ALTURA_HORA }}
+                  >
+                    {formatarHora(alvoArraste)}
+                  </span>
+                ) : null}
                 {horas.map((hora, indice) => (
                   <span
                     key={hora}
@@ -631,9 +685,18 @@ export function AgendaSemanal({
                   const altura = Math.max(44, (fimDecimal - inicioDecimal) * ALTURA_HORA);
                   const nome = item.tipo === 'consulta' ? item.pacienteNome ?? item.titulo : item.rotulo;
                   const bloqueioManual = item.tipo === 'bloqueio_manual';
+                  const podeArrastar = item.tipo === 'consulta' && inicio > hoje;
                   return (
                     <div
                       key={item.id}
+                      draggable={podeArrastar}
+                      onDragStart={podeArrastar ? (evento) => {
+                        arrastando.current = { item, deslocamentoY: evento.clientY - evento.currentTarget.getBoundingClientRect().top };
+                        evento.dataTransfer.effectAllowed = 'move';
+                        // O Firefox só arrasta quando há algum conteúdo; nada do paciente vai junto.
+                        evento.dataTransfer.setData('text/plain', 'consulta');
+                      } : undefined}
+                      onDragEnd={podeArrastar ? encerrarArraste : undefined}
                       aria-label={`${bloqueioManual ? 'Horário reservado' : 'Horário ocupado'}: ${nome}, ${formatarHora(inicio)} a ${formatarHora(fim)}`}
                       className={cn(
                         'absolute inset-x-1 z-10 overflow-hidden rounded-md border border-linha border-l-[3px] bg-white px-2 py-1.5 text-xs shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaria',
@@ -641,7 +704,8 @@ export function AgendaSemanal({
                           ? classeConsulta(item)
                           : bloqueioManual
                             ? 'border-l-alerta text-alerta-forte'
-                            : 'border-l-neutro-400 text-texto-suave'
+                            : 'border-l-neutro-400 text-texto-suave',
+                        podeArrastar && 'cursor-grab active:cursor-grabbing'
                       )}
                       style={{ top: topo, height: altura }}
                     >

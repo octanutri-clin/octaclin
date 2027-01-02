@@ -8,6 +8,8 @@ export const NOVIDADES: GrupoNovidades[] = [
     itens: [
       { publico: 'clinica', texto: 'Agenda: resumo do dia, próximo horário livre, impressão da agenda e mensagem de confirmação pronta para copiar.' },
       { publico: 'clinica', texto: 'Prontuário: busca na linha do tempo, gráfico de cada exame e idade ao lado do nascimento.' },
+      { publico: 'clinica', texto: 'Agenda: arraste a consulta para remarcar, com confirmação antes, e veja os feriados nacionais no calendário.' },
+      { publico: 'clinica', texto: 'Prontuário: nome do paciente sempre à vista ao rolar, próxima ficha da lista sem voltar, última evolução como ponto de partida e resumo do atendimento no papel.' },
       { publico: 'clinica', texto: 'Plano alimentar: desfazer e refazer, índice das refeições, alimentos usados há pouco, lista de compras e cenário removido que pode voltar.' },
       { publico: 'clinica', texto: 'Hoje: aniversariantes da semana.' },
       { publico: 'clinica', texto: 'Recebimentos: gráficos de atendimentos, faltas e valores dos últimos seis meses.' },
@@ -18,6 +20,7 @@ export const NOVIDADES: GrupoNovidades[] = [
       { publico: 'paciente', texto: 'Receitas: modo cozinha com letra grande, passos para marcar e cronômetro.' },
       { publico: 'paciente', texto: 'Agenda: guarde a consulta no calendário do celular.' },
       { publico: 'paciente', texto: 'Plano impresso em versão resumida.' },
+      { publico: 'paciente', texto: 'Mais opções: letra maior e tela escura, se você preferir.' },
       { publico: 'paciente', texto: 'Uma explicação curta na primeira visita a cada tela, e o guia completo em Ajuda.' }
     ]
   },

@@ -22,6 +22,8 @@ export default defineConfig({
         command: `pnpm exec next dev --hostname ${servidorVisual.hostname} --port ${portaServidor}`,
         url: new URL('/login', servidorVisual.origin).href,
         timeout: 120_000,
+        // Desligada por padrão no produto; ligada aqui para a tela ter teste.
+        env: { OCTACLIN_WEB_CALCULADORAS_RAPIDAS: 'true' },
         reuseExistingServer: reutilizaServidorExistente || !process.env.CI
       }
     : undefined,

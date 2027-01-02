@@ -19,7 +19,10 @@ import {
   ShieldCheck,
   Stethoscope,
   UserRound,
-  Utensils
+  Utensils,
+  Calculator,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import { Botao, classesBotao } from '@/components/ui/botao';
 import { Abas } from '@/components/ui/abas';
@@ -87,6 +90,10 @@ import {
   type TipoEventoProntuarioPaciente
 } from '@/lib/prontuario-api';
 import { dataCivilDeHoje } from '@/lib/data-civil';
+import { BarraPaciente } from '@/components/pacientes/barra-paciente';
+import { CalculadorasRapidas } from '@/components/pacientes/calculadoras-rapidas';
+import { ResumoAtendimentoImpresso } from '@/components/pacientes/resumo-atendimento-impresso';
+import { posicaoNaFila } from '@/lib/fila-de-fichas';
 import { descreverIdade } from '@/lib/idade';
 import {
   type FormularioEvolucao,
@@ -150,11 +157,16 @@ function DeltaAntropometricoLista({ titulo, deltas }: { titulo: string; deltas: 
   );
 }
 
-export function ProntuarioPaciente({ pacienteId }: { pacienteId: string }) {
-  return <ProntuarioPacienteConteudo key={pacienteId} pacienteId={pacienteId} />;
+interface ProntuarioPacienteProps {
+  pacienteId: string;
+  calculadorasDisponiveis?: boolean;
 }
 
-function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
+export function ProntuarioPaciente({ pacienteId, calculadorasDisponiveis }: ProntuarioPacienteProps) {
+  return <ProntuarioPacienteConteudo key={pacienteId} pacienteId={pacienteId} calculadorasDisponiveis={calculadorasDisponiveis} />;
+}
+
+function ProntuarioPacienteConteudo({ pacienteId, calculadorasDisponiveis = false }: ProntuarioPacienteProps) {
   const [selecoesCalculo, setSelecoesCalculo] = useState<SelecaoCalculoLocal[]>([]);
   const [caminhoRestricoes, setCaminhoRestricoes] = useState<CaminhoRestricoes>(null);
   const [dados, setDados] = useState<ProntuarioPacienteApi | null>(null);
@@ -176,6 +188,10 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   const [carregandoEvolucoes, setCarregandoEvolucoes] = useState(false);
   const [evolucoesSolicitadas, setEvolucoesSolicitadas] = useState(false);
   const [evolucoesCarregadas, setEvolucoesCarregadas] = useState(false);
+  const cabecalhoRef = useRef<HTMLDivElement>(null);
+  const [usuarioSessao, setUsuarioSessao] = useState<string | undefined>();
+  const [evolucaoParaImprimir, setEvolucaoParaImprimir] = useState<EvolucaoClinicaApi | null>(null);
+  const [calculadorasAbertas, setCalculadorasAbertas] = useState(false);
   const [avaliacoesAntropometricas, setAvaliacoesAntropometricas] = useState<AvaliacaoAntropometricaApi[]>([]);
   const [carregandoTarefas, setCarregandoTarefas] = useState(false);
   const [tarefasSolicitadas, setTarefasSolicitadas] = useState(false);
@@ -688,6 +704,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
         const permissoesSessao = sessao?.permissoes ?? [];
         setPermissoes(permissoesSessao);
         setPapel(sessao?.papel ?? null);
+        setUsuarioSessao(sessao?.email);
       })
       .catch(() => {
         if (ativo) {
@@ -1006,9 +1023,21 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   const eventosEncontrados = filtrarEventos(paginaHistorico?.itens ?? [], buscaHistorico, profissionais);
 
   const idadePaciente = descreverIdade(dados.paciente.dataNascimento, dataCivilDeHoje());
+  const naFila = posicaoNaFila(usuarioSessao, pacienteId);
 
   return (
     <div className="grid grid-cols-1 gap-4">
+      {evolucaoParaImprimir ? (
+        <ResumoAtendimentoImpresso
+          evolucao={evolucaoParaImprimir}
+          avaliacao={evolucaoParaImprimir.consultaId ? avaliacoesAntropometricas.find((avaliacao) => avaliacao.consultaId === evolucaoParaImprimir.consultaId) : undefined}
+          paciente={{ nome: dados.paciente.nome, nascimento: formatarData(dados.paciente.dataNascimento), idade: idadePaciente }}
+          autor={profissionais.find((profissional) => profissional.usuarioId === evolucaoParaImprimir.autorUsuarioId)?.nome}
+          proximaConsulta={podeLerAgenda && proximaConsulta ? formatarDataHora(proximaConsulta.data) : undefined}
+          aoTerminar={() => setEvolucaoParaImprimir(null)}
+        />
+      ) : null}
+      {calculadorasDisponiveis ? <CalculadorasRapidas aberto={calculadorasAbertas} aoFechar={() => setCalculadorasAbertas(false)} /> : null}
       {falhaAcao || (falhaCarregamento && dados) ? (
         <AvisoRegiao>
           <Aviso
@@ -1021,7 +1050,8 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           />
         </AvisoRegiao>
       ) : null}
-      <div className="z-10 grid gap-4 rounded-md border border-linha bg-white p-4 shadow-sm lg:sticky lg:top-3">
+      <BarraPaciente cabecalhoRef={cabecalhoRef} nome={dados.paciente.nome} idade={idadePaciente} />
+      <div ref={cabecalhoRef} tabIndex={-1} className="grid gap-4 rounded-md border border-linha bg-white p-4 shadow-sm focus:outline-none">
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 items-start gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-primaria-suave text-primaria">
@@ -1066,6 +1096,23 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
             </Botao>
           </div>
         </div>
+        {naFila ? (
+          <nav aria-label="Fichas da lista" className="flex flex-wrap items-center gap-2 border-t border-linha pt-3">
+            <p className="mr-auto text-sm text-texto-suave">Ficha {naFila.posicao} de {naFila.total} da lista</p>
+            {naFila.anterior ? (
+              <Link href={`/pacientes/${naFila.anterior.id}` as Route} title={naFila.anterior.nome} className={classesBotao({ variante: 'fantasma', tamanho: 'sm' })}>
+                <ChevronLeft size={16} />
+                Ficha anterior
+              </Link>
+            ) : null}
+            {naFila.proxima ? (
+              <Link href={`/pacientes/${naFila.proxima.id}` as Route} title={naFila.proxima.nome} className={classesBotao({ variante: 'fantasma', tamanho: 'sm' })}>
+                Próxima ficha
+                <ChevronRight size={16} />
+              </Link>
+            ) : null}
+          </nav>
+        ) : null}
         {ehSuperAdmin ? (
           <div role="status" className="flex items-start gap-3 rounded-md border border-primaria/30 bg-primaria-suave px-3 py-2 text-sm text-tinta">
             <ShieldCheck size={18} className="mt-0.5 shrink-0 text-primaria" />
@@ -1143,6 +1190,12 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
             <Botao type="button" variante="secundario" onClick={() => setExportandoFicha(true)}>
               <Download size={16} />
               Exportar ficha
+            </Botao>
+          ) : null}
+          {calculadorasDisponiveis ? (
+            <Botao type="button" variante="secundario" onClick={() => setCalculadorasAbertas(true)}>
+              <Calculator size={16} />
+              Calculadoras
             </Botao>
           ) : null}
           {podeLerFinanceiro ? (
@@ -1430,11 +1483,12 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
         formularioEvolucao={formularioEvolucao}
         setFormularioEvolucao={setFormularioEvolucao}
         avaliacaoDaConsulta={avaliacaoDaConsulta}
+        evolucaoAnterior={evolucoesClinicas.length ? evolucoesClinicas.reduce((ultima, evolucao) => (evolucao.criadoEm > ultima.criadoEm ? evolucao : ultima)) : undefined}
         pacienteId={pacienteId}
         salvandoEvolucao={salvandoEvolucao}
       /> : null}
 
-      <section className="grid gap-3"><div className="rounded-md border border-linha bg-white p-4"><h2 className="text-base font-semibold text-tinta">Evoluções recentes</h2></div><LinhaDoTempo eventos={evolucoes} profissionais={profissionais} /></section>
+      <section className="grid gap-3"><div className="rounded-md border border-linha bg-white p-4"><h2 className="text-base font-semibold text-tinta">Evoluções recentes</h2></div><LinhaDoTempo eventos={evolucoes} profissionais={profissionais} aoImprimirEvento={(evento) => setEvolucaoParaImprimir(evolucoesClinicas.find((evolucao) => evolucao.id === evento.id) ?? null)} /></section>
       </> : null}
 
       {abaAtiva === 'acompanhamento' ? !tarefasCarregadas ? (

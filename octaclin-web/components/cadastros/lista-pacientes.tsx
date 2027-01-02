@@ -34,6 +34,7 @@ import {
   listarProfissionais,
   restaurarPaciente
 } from '@/lib/cadastros-api';
+import { guardarFilaDeFichas } from '@/lib/fila-de-fichas';
 import { copiarParaAreaDeTransferencia } from '@/lib/copiar';
 
 const ARQUIVADOS_POR_PAGINA = 100;
@@ -120,6 +121,7 @@ export function ListaPacientes() {
   const [apenasSemProximaConsulta, setApenasSemProximaConsulta] = useState(() => parametrosUrl.get('semRetorno') === '1');
   const [pagina, setPagina] = useState(() => Math.max(1, Number(parametrosUrl.get('pagina') ?? 1) || 1));
   const [modalImportacaoAberto, setModalImportacaoAberto] = useState(false);
+  const [usuarioSessao, setUsuarioSessao] = useState<string | undefined>();
   const [podeGerenciar, setPodeGerenciar] = useState(false);
   const [podeExportar, setPodeExportar] = useState(false);
   const [pacienteParaExportar, setPacienteParaExportar] = useState<PacienteResumo | null>(null);
@@ -153,6 +155,7 @@ export function ListaPacientes() {
     void obterSessao().then((sessao) => {
       const podeGerenciarPacientes = Boolean(sessao?.permissoes?.includes('pacientes.gerenciar'));
       setPodeGerenciar(podeGerenciarPacientes);
+      setUsuarioSessao(sessao?.email);
       setPodeExportar(podeExportarFicha(sessao?.papel, sessao?.permissoes ?? []));
       setPodeEnviarMaterial(podeGerenciarPacientes && Boolean(sessao?.permissoes?.includes('materiais.gerenciar')));
       setPodeEnviarFormulario(podeGerenciarPacientes && Boolean(sessao?.permissoes?.includes('questionarios.gerenciar')));
@@ -333,6 +336,8 @@ export function ListaPacientes() {
     ultimaConsulta: (paciente: PacienteResumo) => paciente.ultimaConsultaConcluidaEm
   }), [profissionais]);
   const { ordenados: pacientes, ordem, alternar: alternarOrdem } = useOrdenacao(dados?.itens ?? SEM_PACIENTES, valoresOrdenacao);
+
+  useEffect(() => { guardarFilaDeFichas(usuarioSessao, pacientes); }, [usuarioSessao, pacientes]);
 
   if (!dados && !falhaCarregamento) return <EsqueletoPagina rotulo="Carregando pacientes" />;
   if (!dados && falhaCarregamento?.tipo === 'permissao') return <EstadoPermissaoNegada />;

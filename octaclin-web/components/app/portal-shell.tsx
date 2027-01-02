@@ -209,7 +209,7 @@ export function PortalShell({
     });
 
     return (
-      <main className="min-h-screen overflow-x-hidden bg-fundo text-tinta">
+      <main className="min-h-screen overflow-x-hidden bg-fundo text-tinta supports-[overflow:clip]:overflow-x-clip">
         {avisoAcessoNegadoRegiao}
         <GuardaSaida />
         <a
@@ -219,7 +219,7 @@ export function PortalShell({
           Pular para o conteúdo
         </a>
         <div className="grid min-h-screen min-w-0 lg:grid-cols-[232px_minmax(0,1fr)]">
-          <aside className="sticky top-0 z-20 min-w-0 overflow-hidden bg-neutro-900 text-white lg:h-screen lg:overflow-visible">
+          <aside className="relative z-20 min-w-0 overflow-hidden bg-neutro-900 text-white lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto">
             {marca ? (
               <div className="flex items-center gap-2 px-3 py-2.5 lg:px-4 lg:py-4">
                 <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primaria text-white">
