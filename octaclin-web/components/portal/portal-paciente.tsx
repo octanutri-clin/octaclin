@@ -43,6 +43,7 @@ import {
 import { ehSessaoEncerrada, EntrarNovamente } from '@/components/portal/entrar-novamente';
 import { usePortalPaciente } from '@/components/portal/portal-contexto';
 import { AcompanhamentoGestacionalPortal } from '@/components/portal/acompanhamento-gestacional-portal';
+import { AparenciaPortal } from '@/components/portal/aparencia-portal';
 import { LinkRestricoesPortal } from '@/components/portal/link-restricoes-portal';
 import { parteSobDemanda } from '@/components/ui/parte-sob-demanda';
 import { StatusPwaPortal } from '@/components/pwa/status-pwa-portal';
@@ -550,9 +551,9 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
             <ExplicacaoTela secao={secao} />
             {secao === 'inicio' ? <AcompanhamentoGestacionalPortal/> : null}
             {secao === 'receitas' ? (
-              <section aria-label="Receitas compartilhadas" className="scroll-mt-4">
+              <div className="scroll-mt-4">
                 <ReceitasCompartilhadasPortal />
-              </section>
+              </div>
             ) : null}
             {secao === 'restricoes' ? (
               <section aria-label="Restrições alimentares" className="scroll-mt-4">
@@ -684,6 +685,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                 </CartaoConteudo>
               </Cartao>
             ) : null}
+            {secao === 'mais' ? <AparenciaPortal /> : null}
 
             <Cartao id="historico" className={secao === 'mais' ? 'scroll-mt-4' : 'hidden'}>
               <CartaoCabecalho>

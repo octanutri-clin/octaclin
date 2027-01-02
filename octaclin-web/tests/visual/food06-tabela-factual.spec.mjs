@@ -191,6 +191,8 @@ test('FOOD06 M10 histórico pagina registros parciais sem interpolar e mantém t
  const historico=page.getByRole('region',{name:'Histórico de micronutrientes planejados',exact:true});
  await expect(historico.getByRole('row')).toHaveCount(2);await expect(historico).toContainText('0 mg');await expect(historico).toContainText('Os pontos não são ligados');
  await expect(historico).toContainText('causa não é determinada');
+ // No celular a tabela rola dentro do cartão; antes ela alargava o cartão e o fim ficava cortado.
+ expect(await historico.evaluate(s=>s.getBoundingClientRect().right-(s.querySelector('table').parentElement.getBoundingClientRect().right))).toBeGreaterThanOrEqual(0);
  await historico.getByText('Ver dimensões',{exact:true}).first().click();
  await expect(historico).toContainText('Composição e fonte: Diferente (a causa não é determinada)');
  await expect(historico).toContainText('o contexto inclui data e confirmações registradas');

@@ -9,3 +9,11 @@
 export function restricoesClinicasHabilitadasNaWeb(ambiente: NodeJS.ProcessEnv = process.env): boolean {
   return ambiente.OCTACLIN_WEB_RESTRICOES_CLINICAS === "true";
 }
+
+/**
+ * `OCTACLIN_WEB_CALCULADORAS_RAPIDAS` mostra as calculadoras rápidas no prontuário (IMC, água, medidas, energia).
+ * Desligada por padrão: só liga depois que uma nutricionista conferir as fórmulas e as medidas.
+ */
+export function calculadorasRapidasHabilitadasNaWeb(ambiente: NodeJS.ProcessEnv = process.env): boolean {
+  return ambiente.OCTACLIN_WEB_CALCULADORAS_RAPIDAS === "true";
+}

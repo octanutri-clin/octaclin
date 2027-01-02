@@ -60,6 +60,8 @@ import {
   contatoEmail,
   contatoWhatsapp,
   rotuloStatusConsulta,
+  consultaAtiva,
+  descreverMudancaDeHorario,
   consultaNaoConfirmada
 } from './apoio-agenda';
 import { DetalhesConsulta } from './detalhes-consulta';
@@ -67,6 +69,9 @@ import { LinkPublicoAgenda } from './link-publico-agenda';
 import { NovaConsulta } from './nova-consulta';
 import { SolicitacoesPendentes } from './solicitacoes-pendentes';
 import { ConsultasAgendadas } from './consultas-agendadas';
+
+const SUCESSO_REMARCAR = 'Consulta remarcada e horário atualizado na agenda interna. Integrações processadas conforme configuração.';
+const FALHA_REMARCAR = 'Não foi possível remarcar a consulta.';
 
 export function PainelAgenda() {
   const parametros = useSearchParams();
@@ -107,6 +112,7 @@ export function PainelAgenda() {
   const [consultaSelecionadaId, setConsultaSelecionadaId] = useState<string | null>(null);
   const [desfechoPendente, setDesfechoPendente] = useState<{ consulta: ConsultaAgendaApi; status: DesfechoConsultaAgenda } | null>(null);
   const [reagendamentoPendente, setReagendamentoPendente] = useState<{ consultaId: string; pacienteNome?: string } | null>(null);
+  const [mudancaPendente, setMudancaPendente] = useState<{ consulta: ConsultaAgendaApi; novoInicio: Date } | null>(null);
   const [podeDecidirReagendamento, setPodeDecidirReagendamento] = useState(false);
   const [rotacionarLinkPendente, setRotacionarLinkPendente] = useState(false);
   const [tiposAtendimento, setTiposAtendimento] = useState<TipoAtendimentoApi[]>([]);
@@ -429,19 +435,57 @@ export function PainelAgenda() {
     setSucesso(null);
     setProcessandoConsultaId(consulta.id);
     try {
-      const atualizada = await remarcarConsultaAgenda(consulta.id, {
+      atualizarConsulta(await remarcarConsultaAgenda(consulta.id, {
         inicioEm: new Date(inicioLocal).toISOString(),
         duracaoMinutos,
         modalidade,
         linkTeleconsulta: modalidade === 'online' ? linkTeleconsulta || undefined : undefined,
         local: local || undefined,
         observacoes: consulta.observacoes || undefined
-      });
-      atualizarConsulta(atualizada);
-      setSucesso(`Consulta remarcada e horário atualizado na agenda interna. Integrações processadas conforme configuração.${jaTinhaComecado ? ' O OctaClin não avisou o paciente do horário novo.' : ''}`);
+      }));
+      setSucesso(`${SUCESSO_REMARCAR}${jaTinhaComecado ? ' O OctaClin não avisou o paciente do horário novo.' : ''}`);
     } catch (erroAtual) {
-      setFalha(classificarFalhaInterface(erroAtual, 'Não foi possível remarcar a consulta.'));
+      setFalha(classificarFalhaInterface(erroAtual, FALHA_REMARCAR));
     } finally {
+      setProcessandoConsultaId(null);
+    }
+  }
+
+  function pedirMudancaDeHorario(consultaId: string, novoInicio: Date) {
+    const consulta = consultas.find((item) => item.id === consultaId);
+    setSucesso(null);
+    // A grade pode estar mais velha que a lista: sem uma consulta ativa em mãos, não há o que remarcar.
+    if (!consulta || !consultaAtiva(consulta)) {
+      setFalha({ tipo: 'conflito', mensagem: 'Esta consulta mudou desde que a agenda foi aberta. Atualize a página e tente de novo.', recuperavel: false });
+      return;
+    }
+    if (novoInicio <= new Date()) {
+      setFalha({ tipo: 'conflito', mensagem: 'Esse horário já passou. Solte a consulta em um horário futuro.', recuperavel: false });
+      return;
+    }
+    setFalha(null);
+    setMudancaPendente({ consulta, novoInicio });
+  }
+
+  /** Muda só o horário; duração, modalidade, sala, local e observações seguem como estão. */
+  async function confirmarMudancaDeHorario() {
+    if (!mudancaPendente) return;
+    const { consulta, novoInicio } = mudancaPendente;
+    setProcessandoConsultaId(consulta.id);
+    try {
+      atualizarConsulta(await remarcarConsultaAgenda(consulta.id, {
+        inicioEm: novoInicio.toISOString(),
+        duracaoMinutos: duracaoConsultaMinutos(consulta),
+        modalidade: consulta.modalidade,
+        linkTeleconsulta: consulta.modalidade === 'online' ? consulta.linkTeleconsulta || undefined : undefined,
+        local: consulta.local || undefined,
+        observacoes: consulta.observacoes || undefined
+      }));
+      setSucesso(SUCESSO_REMARCAR);
+    } catch (erroAtual) {
+      setFalha(classificarFalhaInterface(erroAtual, FALHA_REMARCAR));
+    } finally {
+      setMudancaPendente(null);
       setProcessandoConsultaId(null);
     }
   }
@@ -664,6 +708,18 @@ export function PainelAgenda() {
           setFormulario((atual) => ({ ...atual, inicioEm: valorDatetimeLocal(inicio), profissionalId }));
           setModalCriarAberto(true);
         }}
+        onMoverConsulta={pedirMudancaDeHorario}
+      />
+      <ModalConfirmacao
+        aberto={Boolean(mudancaPendente)}
+        titulo="Remarcar esta consulta?"
+        mensagem={mudancaPendente ? descreverMudancaDeHorario(mudancaPendente.consulta, mudancaPendente.novoInicio) : ''}
+        rotuloConfirmar="Remarcar"
+        rotuloCancelar="Manter o horário"
+        varianteConfirmar="primario"
+        confirmando={Boolean(mudancaPendente) && processandoConsultaId === mudancaPendente?.consulta.id}
+        aoConfirmar={() => void confirmarMudancaDeHorario()}
+        aoCancelar={() => setMudancaPendente(null)}
       />
 
       {falha ? (

@@ -8,10 +8,12 @@ import {
   ImageIcon,
   MessageSquareText,
   Paperclip,
+  Printer,
   Ruler,
   Stethoscope,
   Utensils
 } from 'lucide-react';
+import { Botao } from '@/components/ui/botao';
 import { EstadoVazio } from '@/components/ui/feedback';
 import type { ProfissionalResumo } from '@/lib/cadastros-api';
 import type { EventoProntuarioPacienteApi } from '@/lib/prontuario-api';
@@ -99,10 +101,12 @@ export function filtrarEventos(eventos: EventoProntuarioPacienteApi[], busca: st
 export function LinhaDoTempoProntuario({
   eventos,
   aoAbrirEvento,
+  aoImprimirEvento,
   profissionais = []
 }: {
   eventos: EventoProntuarioPacienteApi[];
   aoAbrirEvento?: (evento: EventoProntuarioPacienteApi) => void;
+  aoImprimirEvento?: (evento: EventoProntuarioPacienteApi) => void;
   profissionais?: ProfissionalResumo[];
 }) {
   if (!eventos.length) {
@@ -144,6 +148,12 @@ export function LinhaDoTempoProntuario({
                   >
                     Abrir detalhe
                   </button>
+                ) : null}
+                {aoImprimirEvento ? (
+                  <Botao type="button" tamanho="sm" variante="fantasma" className="mt-2" aria-label={`Imprimir resumo de ${evento.titulo}`} onClick={() => aoImprimirEvento(evento)}>
+                    <Printer size={14} />
+                    Imprimir resumo
+                  </Botao>
                 ) : null}
               </div>
             </div>

@@ -1,4 +1,5 @@
 /** Textos, datas e situações das consultas na agenda, sem tela. */
+import { feriadoNacional } from '@/lib/feriados';
 import { LinkAgendamentoPublicoApi } from '@/lib/agendamento-publico-api';
 import { PacienteResumo, ProfissionalResumo } from '@/lib/cadastros-api';
 import {
@@ -207,4 +208,10 @@ export function consultaNaoConfirmada(consulta: ConsultaAgendaApi, agora: number
 export function descricaoLinkPublico(linkPublico: LinkAgendamentoPublicoApi | null) {
   if (!linkPublico) return 'Nenhum link ativo. Rotacione para gerar o primeiro endereço público.';
   return linkPublico.urlPublica ?? linkPublico.mensagemUrlPublica;
+}
+
+/** Texto da confirmação ao soltar a consulta em outro horário. */
+export function descreverMudancaDeHorario(consulta: ConsultaAgendaApi, novoInicio: Date) {
+  const feriado = feriadoNacional(novoInicio);
+  return `${consulta.pacienteNome ?? consulta.titulo}: de ${formatarDataHora(consulta.inicioEm)} para ${formatarDataHora(novoInicio.toISOString())}. Duração, local e modalidade continuam iguais.${feriado ? ` O novo dia é feriado nacional: ${feriado}.` : ''}`;
 }

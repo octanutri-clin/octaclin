@@ -4,14 +4,80 @@
 
 :root {
   color-scheme: light;
-  --superficie-base: #f7f8fa;
-  --linha-base: #d9dee8;
-  --texto-corpo: #1f2937;
+  --cor-fundo: 247 248 250;
+  --cor-superficie: 248 250 251;
+  --cor-tinta: 31 41 55;
+  --cor-texto-forte: 52 60 75;
+  --cor-texto-suave: 89 98 115;
+  --cor-texto-sutil: 138 148 163;
+  --cor-linha: 217 222 232;
+  --cor-primaria: 36 123 160;
+  --cor-primaria-forte: 29 102 132;
+  --cor-primaria-suave: 234 243 247;
+  --cor-superficie-hover: 238 243 246;
+  --cor-sucesso: 47 158 68;
+  --cor-sucesso-forte: 36 91 51;
+  --cor-sucesso-suave: 238 247 240;
+  --cor-sucesso-borda: 184 223 193;
+  --cor-alerta: 199 125 26;
+  --cor-alerta-forte: 122 90 0;
+  --cor-alerta-suave: 255 250 240;
+  --cor-alerta-borda: 230 214 168;
+  --cor-perigo: 192 57 43;
+  --cor-perigo-forte: 169 50 38;
+  --cor-perigo-suave: 255 244 241;
+  --cor-perigo-borda: 239 184 173;
+  --cor-cartao: 255 255 255;
+  --cor-letra-primaria: 36 123 160;
+  --cor-letra-primaria-forte: 29 102 132;
+  --cor-letra-sucesso: 47 158 68;
+  --cor-letra-sucesso-forte: 36 91 51;
+  --cor-letra-alerta: 199 125 26;
+  --cor-letra-alerta-forte: 122 90 0;
+  --cor-letra-perigo: 192 57 43;
+  --cor-letra-perigo-forte: 169 50 38;
+  --superficie-base: rgb(var(--cor-fundo));
+  --linha-base: rgb(var(--cor-linha));
+  --texto-corpo: rgb(var(--cor-tinta));
   --anel-foco: 36, 123, 160;
+  --trilho-rolagem: #eef1f4;
   background: var(--superficie-base);
   color: var(--texto-corpo);
-  scrollbar-color: #8a94a3 #eef1f4;
+  scrollbar-color: #8a94a3 var(--trilho-rolagem);
   scrollbar-width: thin;
+}
+
+/* Modo escuro do portal. Só na tela: o papel continua branco. */
+@media screen {
+  :root[data-tema='escuro'] {
+    color-scheme: dark;
+    --cor-fundo: 18 22 31;
+    --cor-superficie: 25 32 43;
+    --cor-tinta: 232 236 242;
+    --cor-texto-forte: 213 219 229;
+    --cor-texto-suave: 174 184 199;
+    --cor-texto-sutil: 135 147 165;
+    --cor-linha: 61 72 90;
+    --cor-primaria-suave: 23 54 74;
+    --cor-superficie-hover: 42 51 66;
+    --cor-sucesso-suave: 23 51 34;
+    --cor-sucesso-borda: 47 107 64;
+    --cor-alerta-suave: 56 46 20;
+    --cor-alerta-borda: 107 90 37;
+    --cor-perigo-suave: 67 32 28;
+    --cor-perigo-borda: 138 66 56;
+    --cor-cartao: 31 38 50;
+    --cor-letra-primaria: 111 190 221;
+    --cor-letra-primaria-forte: 140 205 230;
+    --cor-letra-sucesso: 108 203 126;
+    --cor-letra-sucesso-forte: 154 219 166;
+    --cor-letra-alerta: 233 169 78;
+    --cor-letra-alerta-forte: 240 207 133;
+    --cor-letra-perigo: 240 138 126;
+    --cor-letra-perigo-forte: 245 167 157;
+    --anel-foco: 111, 190, 221;
+    --trilho-rolagem: #19202b;
+  }
 }
 
 * {
@@ -65,7 +131,7 @@ textarea::placeholder {
 }
 
 * {
-  scrollbar-color: #8a94a3 #eef1f4;
+  scrollbar-color: #8a94a3 var(--trilho-rolagem);
   scrollbar-width: thin;
 }
 
@@ -75,12 +141,12 @@ textarea::placeholder {
 }
 
 *::-webkit-scrollbar-track {
-  background: #eef1f4;
+  background: var(--trilho-rolagem);
 }
 
 *::-webkit-scrollbar-thumb {
   min-height: 36px;
-  border: 3px solid #eef1f4;
+  border: 3px solid var(--trilho-rolagem);
   border-radius: 999px;
   background: #8a94a3;
 }

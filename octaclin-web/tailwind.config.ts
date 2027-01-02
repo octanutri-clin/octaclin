@@ -1,37 +1,40 @@
 import type { Config } from 'tailwindcss';
 
+/** Cor com nome: o valor fica em `app/globals.css`, para o modo escuro do portal trocar todas de uma vez. */
+const cor = (nome: string) => `rgb(var(--cor-${nome}) / <alpha-value>)`;
+
 const config: Config = {
   darkMode: ['class'],
   content: ['./app/**/*.{ts,tsx}', './components/**/*.{ts,tsx}', './lib/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        fundo: '#F7F8FA',
-        superficie: '#F8FAFB',
-        tinta: '#1F2937',
-        'texto-forte': '#343C4B',
-        'texto-suave': '#596273',
+        fundo: cor('fundo'),
+        superficie: cor('superficie'),
+        tinta: cor('tinta'),
+        'texto-forte': cor('texto-forte'),
+        'texto-suave': cor('texto-suave'),
         // 3.07:1 sobre branco e 2.74:1 sobre superficie-hover: passa o minimo de
         // 3:1 de componente grafico (WCAG 1.4.11), mas NAO o de 4.5:1 de texto
         // (1.4.3). Use apenas em icone/decoracao; para texto use `texto-suave`.
-        'texto-sutil': '#8A94A3',
-        linha: '#D9DEE8',
-        primaria: '#247BA0',
-        'primaria-forte': '#1D6684',
-        'primaria-suave': '#EAF3F7',
-        'superficie-hover': '#EEF3F6',
-        sucesso: '#2F9E44',
-        'sucesso-forte': '#245B33',
-        'sucesso-suave': '#EEF7F0',
-        'sucesso-borda': '#B8DFC1',
-        alerta: '#C77D1A',
-        'alerta-forte': '#7A5A00',
-        'alerta-suave': '#FFFAF0',
-        'alerta-borda': '#E6D6A8',
-        perigo: '#C0392B',
-        'perigo-forte': '#A93226',
-        'perigo-suave': '#FFF4F1',
-        'perigo-borda': '#EFB8AD',
+        'texto-sutil': cor('texto-sutil'),
+        linha: cor('linha'),
+        primaria: cor('primaria'),
+        'primaria-forte': cor('primaria-forte'),
+        'primaria-suave': cor('primaria-suave'),
+        'superficie-hover': cor('superficie-hover'),
+        sucesso: cor('sucesso'),
+        'sucesso-forte': cor('sucesso-forte'),
+        'sucesso-suave': cor('sucesso-suave'),
+        'sucesso-borda': cor('sucesso-borda'),
+        alerta: cor('alerta'),
+        'alerta-forte': cor('alerta-forte'),
+        'alerta-suave': cor('alerta-suave'),
+        'alerta-borda': cor('alerta-borda'),
+        perigo: cor('perigo'),
+        'perigo-forte': cor('perigo-forte'),
+        'perigo-suave': cor('perigo-suave'),
+        'perigo-borda': cor('perigo-borda'),
         neutro: {
           50: '#F7F8FA',
           100: '#EEF1F4',
@@ -46,6 +49,19 @@ const config: Config = {
           950: '#11151F'
         }
       },
+      // Letra colorida clareia no modo escuro; o fundo colorido com letra branca continua igual.
+      textColor: {
+        primaria: cor('letra-primaria'),
+        'primaria-forte': cor('letra-primaria-forte'),
+        sucesso: cor('letra-sucesso'),
+        'sucesso-forte': cor('letra-sucesso-forte'),
+        alerta: cor('letra-alerta'),
+        'alerta-forte': cor('letra-alerta-forte'),
+        perigo: cor('letra-perigo'),
+        'perigo-forte': cor('letra-perigo-forte')
+      },
+      // `bg-white` é a cor do cartão; `text-white` continua branco. `bg-tinta` leva letra branca por cima e não inverte.
+      backgroundColor: { white: cor('cartao'), tinta: '#1F2937' },
       borderRadius: {
         xl: '16px',
         lg: '12px',
@@ -65,7 +81,7 @@ const config: Config = {
         sm: '0 1px 2px 0 rgba(31, 41, 55, 0.06)',
         lg: '0 8px 24px -4px rgba(31, 41, 55, 0.16), 0 2px 8px -2px rgba(31, 41, 55, 0.08)',
         cartao:
-          'inset 0 0 0 1px rgba(217, 222, 232, 0.6), 0 1px 2px 0 rgba(31, 41, 55, 0.06), 0 1px 3px 1px rgba(31, 41, 55, 0.08)'
+          'inset 0 0 0 1px rgb(var(--cor-linha) / 0.6), 0 1px 2px 0 rgba(31, 41, 55, 0.06), 0 1px 3px 1px rgba(31, 41, 55, 0.08)'
       },
       spacing: {
         campo: '0.75rem',

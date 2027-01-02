@@ -118,7 +118,7 @@ export function PainelNutricional({
     <details
       open={aberto}
       onToggle={(evento) => setAberto((evento.currentTarget as HTMLDetailsElement).open)}
-      className="fixed inset-x-0 bottom-0 z-20 border-t border-linha bg-white shadow-cartao lg:sticky lg:top-4 lg:z-0 lg:rounded-md lg:border"
+      className="fixed inset-x-0 bottom-0 z-20 border-t border-linha bg-white shadow-cartao lg:sticky lg:top-16 lg:z-0 lg:rounded-md lg:border"
     >
       <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaria [&::-webkit-details-marker]:hidden">
         <span className="grid gap-0.5">
