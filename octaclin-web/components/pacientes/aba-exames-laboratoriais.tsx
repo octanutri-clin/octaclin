@@ -5,6 +5,8 @@ import { FlaskConical, Plus, Trash2 } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { AreaTexto, Campo, Rotulo } from '@/components/ui/campo';
 import { AlertaOperacional, AlertaSucesso, BarraCarregamento, EstadoVazio } from '@/components/ui/feedback';
+import { dataCivilDeHoje } from '@/lib/data-civil';
+import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import { SeletorConsultaRecente } from './seletor-consulta-recente';
 import {
@@ -34,7 +36,7 @@ function novoMarcador(): CriarMarcadorExameLaboratorialEntrada {
 
 function formularioInicial(): FormularioColeta {
   return {
-    coletadaEm: new Date().toISOString().slice(0, 10),
+    coletadaEm: dataCivilDeHoje(),
     recebidaEm: '',
     laboratorio: '',
     observacoes: '',
@@ -54,9 +56,11 @@ interface AbaExamesLaboratoriaisProps {
   pacienteId: string;
   podeGerenciar: boolean;
   podeGerenciarCatalogo?: boolean;
+  /** Há algo digitado aqui que ainda não foi salvo. */
+  aoAlterarRascunho?: (pendente: boolean) => void;
 }
 
-export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerenciarCatalogo = false }: AbaExamesLaboratoriaisProps) {
+export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerenciarCatalogo = false, aoAlterarRascunho }: AbaExamesLaboratoriaisProps) {
   const [coletas, setColetas] = useState<ColetaExameLaboratorialApi[]>([]);
   const [catalogo, setCatalogo] = useState<CatalogoMarcadorExameApi[]>([]);
   const [totalCatalogo, setTotalCatalogo] = useState(0);
@@ -69,9 +73,19 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
+  const [falhaCatalogo, setFalhaCatalogo] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
 
+  const naoSalvo = Boolean(
+    formulario.recebidaEm || formulario.laboratorio.trim() || formulario.observacoes.trim() || formulario.consultaId
+    || formulario.marcadores.some((marcador) => Object.values(marcador).some((valor) => typeof valor === 'string' && valor.trim()))
+    || Object.values(novoItemCatalogo).some((valor) => valor.trim())
+  );
+  useInformarRascunho(naoSalvo, aoAlterarRascunho);
+
   const carregarCatalogo = useCallback(async (pagina: number) => {
+    setFalhaCatalogo(null);
     try {
       const resposta = await listarCatalogoMarcadoresExames(pagina);
       setCatalogo((atual) => pagina === 1 ? resposta.itens : [...atual, ...resposta.itens]);
@@ -79,17 +93,17 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
       setPaginaCatalogo(pagina);
       setSerieSelecionadaId((atual) => atual || resposta.itens[0]?.id || '');
     } catch (erroAtual) {
-      setErro(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar o catálogo de marcadores.'));
+      setFalhaCatalogo(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar o catálogo de marcadores.'));
     }
   }, []);
 
   const carregar = useCallback(async () => {
     setCarregando(true);
-    setErro(null);
+    setFalhaCarga(null);
     try {
       setColetas(await listarExamesLaboratoriais(pacienteId));
     } catch (erroAtual) {
-      setErro(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar os exames laboratoriais.'));
+      setFalhaCarga(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar os exames laboratoriais.'));
     } finally {
       setCarregando(false);
     }
@@ -252,10 +266,12 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
             <p className="mt-1 text-sm text-texto-suave">Registre coletas e acompanhe os marcadores sem diagnóstico automático.</p>
           </div>
         </div>
-        <p className="text-sm text-texto-suave">{coletas.length} {coletas.length === 1 ? 'coleta registrada' : 'coletas registradas'}</p>
+        {falhaCarga ? null : <p className="text-sm text-texto-suave">{coletas.length} {coletas.length === 1 ? 'coleta registrada' : 'coletas registradas'}</p>}
       </div>
 
       {erro ? <AlertaOperacional mensagem={erro} /> : null}
+      {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} /> : null}
+      {falhaCatalogo ? <AlertaOperacional mensagem={falhaCatalogo} aoTentarNovamente={() => void carregarCatalogo(paginaCatalogo + 1)} /> : null}
       {sucesso ? <AlertaSucesso mensagem={sucesso} /> : null}
 
       {podeGerenciarCatalogo ? (
@@ -326,7 +342,7 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
         {pontosSerie.length ? <div className="overflow-x-auto"><table aria-label={`Série de ${nomeSerie}`} className="w-full min-w-[480px] text-left text-sm"><thead className="border-b border-linha text-xs uppercase text-texto-suave"><tr><th className="px-2 py-2">Coleta</th><th className="px-2 py-2">Resultado</th><th className="px-2 py-2">Faixa informada</th></tr></thead><tbody>{pontosSerie.map((ponto) => <tr key={ponto.id} className="border-b border-linha last:border-0"><td className="px-2 py-2">{formatarData(ponto.coletadaEm)}</td><td className="px-2 py-2">{ponto.valor}{ponto.unidade ? ` ${ponto.unidade}` : ''}</td><td className="px-2 py-2">{ponto.limiteInferior ?? '—'} a {ponto.limiteSuperior ?? '—'}{ponto.unidade ? ` ${ponto.unidade}` : ''}{ponto.situacaoFaixa === 'fora_da_faixa' ? ' · Fora da faixa informada' : ''}</td></tr>)}</tbody></table></div> : <p className="text-sm text-texto-suave">Ainda não há resultados vinculados a este marcador.</p>}
       </section> : null}
 
-      <div className="grid gap-3">
+      {falhaCarga && !coletas.length ? null : <div className="grid gap-3">
         <h3 className="text-sm font-semibold text-tinta">Série laboratorial</h3>
         {coletas.length ? coletas.map((coleta) => (
           <article key={coleta.id} className="grid gap-3 rounded-md border border-linha bg-white p-4">
@@ -335,7 +351,7 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
             {coleta.observacoes ? <p className="border-t border-linha pt-3 text-sm text-texto-suave">{coleta.observacoes}</p> : null}
           </article>
         )) : <EstadoVazio titulo="Nenhuma coleta registrada" descricao="Registre a primeira coleta para acompanhar a série laboratorial deste paciente." />}
-      </div>
+      </div>}
     </section>
   );
 }

@@ -5,7 +5,7 @@ import { Clock3, RefreshCcw, Send } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { AreaTexto } from '@/components/ui/campo';
-import { EstadoVazio } from '@/components/ui/feedback';
+import { AlertaOperacional, EstadoVazio } from '@/components/ui/feedback';
 import {
   encerrarConversaPortalPaciente,
   listarConversasPortalPaciente,
@@ -14,6 +14,7 @@ import {
   type ConversaPortalEquipeApi,
   type FiltroStatusConversaPortalEquipe
 } from '@/lib/comunicacoes-api';
+import { mensagemFalhaInterface } from '@/lib/erros-interface';
 
 function dataHora(valor?: string) {
   if (!valor) return 'Sem prazo';
@@ -32,6 +33,7 @@ export function CaixaRespostaPortalPaciente() {
   const [carregando, setCarregando] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
 
   const carregar = useCallback(async (paginaSolicitada = 0, acrescentar = false) => {
@@ -42,8 +44,9 @@ export function CaixaRespostaPortalPaciente() {
       setConversas((atuais) => acrescentar ? [...atuais, ...fila.itens] : fila.itens);
       setPagina(fila.pagina);
       setTemMais(fila.temMais);
+      setFalhaCarga(null);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Não foi possível carregar a fila do portal.');
+      setFalhaCarga(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar as respostas do portal.'));
     } finally {
       setCarregando(false);
     }
@@ -142,6 +145,7 @@ export function CaixaRespostaPortalPaciente() {
         </div>
       </CartaoCabecalho>
       <CartaoConteudo className="grid gap-4">
+        {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} tentando={carregando} /> : null}
         {erro ? <p role="alert" className="rounded-md border border-perigo-borda bg-perigo-suave p-3 text-sm text-perigo">{erro}</p> : null}
         {sucesso ? <p role="status" className="rounded-md border border-sucesso-borda bg-sucesso-suave p-3 text-sm text-sucesso-forte">{sucesso}</p> : null}
         {carregando && !conversas.length ? <p role="status" className="text-sm text-texto-suave">Carregando fila…</p> : null}
@@ -164,7 +168,7 @@ export function CaixaRespostaPortalPaciente() {
                 {carregando ? 'Carregando…' : 'Carregar mais respostas'}
               </Botao>
             ) : null}
-            {!listaVisivel.length && !carregando ? <EstadoVazio titulo={somenteAtrasadas ? 'Nenhuma resposta atrasada.' : 'Nenhuma resposta aguardando a clínica.'} /> : null}
+            {!listaVisivel.length && !carregando && !falhaCarga ? <EstadoVazio titulo={somenteAtrasadas ? 'Nenhuma resposta atrasada.' : 'Nenhuma resposta aguardando a clínica.'} /> : null}
           </div>
           <div className="grid content-start gap-3">
             {selecionada ? (

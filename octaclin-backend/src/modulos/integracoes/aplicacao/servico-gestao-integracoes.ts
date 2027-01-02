@@ -45,7 +45,7 @@ export class ServicoGestaoIntegracoes {
 
   async criarChave(tenantId: string, usuarioId: string, dados: CriarChaveApiDto, profissional?: AcessoProfissional) {
     const expiraEm = dados.expiraEm ? new Date(dados.expiraEm) : undefined;
-    if (expiraEm && expiraEm <= new Date()) throw new BadRequestException('A expiracao da chave deve estar no futuro.');
+    if (expiraEm && expiraEm <= new Date()) throw new BadRequestException('A expiração da chave deve estar no futuro.');
 
     const resultado = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       await this.validarEscoposNoGerenciador(gerenciador, tenantId, profissional, dados.escopos);
@@ -66,7 +66,7 @@ export class ServicoGestaoIntegracoes {
     const resultado = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(ApiChaveOrm);
       const atual = await repositorio.findOne({ where: { id: chaveId, tenantId, revogadaEm: IsNull() } });
-      if (!atual) throw new NotFoundException('Chave de API ativa nao encontrada.');
+      if (!atual) throw new NotFoundException('Chave de API ativa não encontrada.');
       this.exigirTitular(atual.profissionalUsuarioId, profissional);
       await this.validarEscoposNoGerenciador(gerenciador, tenantId, profissional, atual.escopos);
       atual.revogadaEm = new Date();
@@ -95,7 +95,7 @@ export class ServicoGestaoIntegracoes {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(ApiChaveOrm);
       const chave = await repositorio.findOne({ where: { id: chaveId, tenantId, revogadaEm: IsNull() }, lock: { mode: 'pessimistic_write' } });
-      if (!chave) throw new NotFoundException('Chave de API ativa nao encontrada.');
+      if (!chave) throw new NotFoundException('Chave de API ativa não encontrada.');
       this.exigirTitular(chave.profissionalUsuarioId, profissional);
       await this.validarEscoposNoGerenciador(gerenciador, tenantId, profissional, chave.escopos);
       chave.revogadaEm = new Date();
@@ -172,7 +172,7 @@ export class ServicoGestaoIntegracoes {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(WebhookAssinaturaOrm);
       const webhook = await repositorio.findOne({ where: { id: assinaturaId, tenantId }, lock: { mode: 'pessimistic_write' } });
-      if (!webhook) throw new NotFoundException('Webhook nao encontrado.');
+      if (!webhook) throw new NotFoundException('Webhook não encontrado.');
       this.exigirTitular(webhook.profissionalUsuarioId, profissional);
       await this.validarEventosNoGerenciador(gerenciador, tenantId, profissional, webhook.eventos);
       webhook.segredoCriptografado = this.criptografia.criptografar(segredo);
@@ -192,7 +192,7 @@ export class ServicoGestaoIntegracoes {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const repositorio = gerenciador.getRepository(WebhookAssinaturaOrm);
       const webhook = await repositorio.findOne({ where: { id: assinaturaId, tenantId, ativo: true }, lock: { mode: 'pessimistic_write' } });
-      if (!webhook) throw new NotFoundException('Webhook ativo nao encontrado.');
+      if (!webhook) throw new NotFoundException('Webhook ativo não encontrado.');
       this.exigirTitular(webhook.profissionalUsuarioId, profissional);
       await this.validarEventosNoGerenciador(gerenciador, tenantId, profissional, webhook.eventos);
       webhook.ativo = false;
@@ -244,7 +244,7 @@ export class ServicoGestaoIntegracoes {
 
   async reprocessarEntrega(tenantId: string, usuarioId: string, entregaId: string, profissional?: AcessoProfissional) {
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
-      const inexistente = () => new NotFoundException('Entrega de webhook com falha nao encontrada.');
+      const inexistente = () => new NotFoundException('Entrega de webhook com falha não encontrada.');
       const repositorio = gerenciador.getRepository(WebhookEntregaOrm);
       const falhou = { id: entregaId, tenantId, status: 'falhou' as const };
       const entrega = await repositorio.findOne({

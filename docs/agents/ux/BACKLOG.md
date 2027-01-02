@@ -351,3 +351,42 @@ NUX-01, NUX-02 e PUX-01. Simulações sequenciais pelo agente principal, não in
 Fecha NUX-B-02 da L5 (colunas do celular) e NUX-05 da revisão entre abas (diálogo mais curto). Sem P0/P1; aplicados NUX-01, NUX-02 e NUX-03.
 BACKLOG: menu de ações por cenário no celular (NUX-B-01). Paciente N/A. Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/FOOD06-CENARIOS-DUPLICAR-ABC-2027-01-01/consolidado.md).
+
+## Console — lixeira, convite no celular, consulta passada, entrega da ficha e horário LGPD, revisões A, B e C, 2027-01-01
+
+Fecha o convite pela lista no celular (NUX-B-01 dos diálogos), o lembrete ao remarcar consulta passada (NUX-03 do reenvio) e a orientação de
+entregar só o PDF (PUX-03 da exportação). Aplicados NUX-01 (P1), NUX-02 a NUX-04 e PUX-01 a PUX-03. BACKLOG: horário de Brasília na área de
+auditoria da clínica (NUX-B-03). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/CONSOLE-DIA-A-DIA-ABC-2027-01-01/consolidado.md).
+
+## Console e portal — expediente, data à noite e falha que parecia lista vazia, revisões A, B e C, 2027-01-01
+
+Aplicados NUX-01 (P1), NUX-02 (P1), NUX-03, NUX-B-01, PUX-01 (P1), PUX-02 e PUX-B-01. BACKLOG: botão "Tentar novamente" nas filas que já não
+parecem vazias (NUX-B-02). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/CONSOLE-DADOS-NAO-SE-PERDEM-ABC-2027-01-01/consolidado.md).
+
+## Console e portal — avisar antes de sair sem salvar, revisões A, B e C, 2027-01-01
+
+Sem P0. Aplicados NUX-01 (P1), NUX-02, NUX-03, NUX-B-01, NUX-B-03 (P1), PUX-01 (P1) e PUX-02. BACKLOG: botão Voltar do navegador e saída da conta ainda não
+avisam (NUX-B-02). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/CONSOLE-SAIR-SEM-SALVAR-ABC-2027-01-01/consolidado.md).
+
+## Aviso de manutenção com dia e hora, revisões A, B e C, 2027-01-01
+
+Fecha o NUX-02 da página de manutenção. Sem P0/P1; aplicados NUX-01, NUX-02, NUX-B-01 e PUX-01. BACKLOG: recolher a faixa quando o aviso durar
+vários dias (NUX-B-02). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/AVISO-MANUTENCAO-ABC-2027-01-01/consolidado.md).
+
+## Plano alimentar — referências DRI, cenários no celular e relatório, revisões A, B e C, 2027-01-01
+
+Fecha: filtro e ordem por percentual (NUX-10 da T4a), atalho para o nascimento (NUX-07 da T4a e NUX-05 do L5), ações do cenário agrupadas no
+celular (NUX-B-01) e "Limitações" em linguagem comum (PUX-17). Aplicados NUX-01 (P1), NUX-02, NUX-03, NUX-B-01, PUX-01 e PUX-02. Simulações
+sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/PLANO-DRI-CENARIOS-ABC-2027-01-01/consolidado.md).
+
+## Acentos nas mensagens do servidor, revisões A, B e C, 2027-01-01
+
+Só ortografia. Sem P0/P1; aplicados NUX-01, PUX-01 e PUX-02. BACKLOG: modelos prontos de questionário (NUX-B-01); termo de consentimento
+gestacional, que exige nova versão e decisão do proprietário (PUX-B-01); agenda, login e segurança, em PR própria. Simulações sequenciais pelo
+agente principal, não independentes.
+[A, B e C](reports/ACENTOS-MENSAGENS-ABC-2027-01-01/consolidado.md).

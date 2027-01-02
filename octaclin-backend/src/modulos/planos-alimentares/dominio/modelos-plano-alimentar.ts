@@ -50,7 +50,7 @@ export function contarEstruturaModelo(
   refeicoes: RefeicaoModeloPlanoAlimentar[]
 ): { totalRefeicoes: number; totalItens: number } {
   if (!refeicoes.length) {
-    throw new Error('Modelo precisa de ao menos uma refeicao.');
+    throw new Error('Modelo precisa de ao menos uma refeição.');
   }
   // Conta so os itens principais: substituicao e alternativa de um item, nao um
   // item a mais no plano, e contar as duas juntas inflaria o resumo da listagem.

@@ -22,7 +22,7 @@ export function avaliarCondicoes(
     if (operador === 'menor_que') ok = Number(recebido) < Number(esperado);
     if (operador === 'inclui') ok = Array.isArray(recebido) && recebido.includes(esperado);
 
-    if (!ok) motivos.push(`Condicao nao atendida: ${campo} ${operador} ${String(esperado)}`);
+    if (!ok) motivos.push(`Condição não atendida: ${campo} ${operador} ${String(esperado)}`);
   }
 
   return { executar: motivos.length === 0, motivos };

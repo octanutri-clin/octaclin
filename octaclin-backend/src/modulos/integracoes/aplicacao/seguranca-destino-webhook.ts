@@ -55,24 +55,24 @@ export async function validarDestinoWebhook(valor: string): Promise<DestinoWebho
   try {
     url = new URL(valor);
   } catch {
-    throw new BadRequestException('URL do webhook invalida.');
+    throw new BadRequestException('URL do webhook inválida.');
   }
   if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
-    throw new BadRequestException('Webhook deve usar HTTPS na porta 443 e nao pode conter credenciais.');
+    throw new BadRequestException('Webhook deve usar HTTPS na porta 443 e não pode conter credenciais.');
   }
 
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local')) {
-    throw new BadRequestException('Destino do webhook precisa usar um host publico.');
+    throw new BadRequestException('Destino do webhook precisa usar um host público.');
   }
   let resultados: LookupAddress[];
   try {
     resultados = await lookup(hostname, { all: true, verbatim: true });
   } catch {
-    throw new BadRequestException('Nao foi possivel resolver o host do webhook.');
+    throw new BadRequestException('Não foi possível resolver o host do webhook.');
   }
   if (!resultados.length || resultados.some((resultado) => !enderecoPublico(resultado.address))) {
-    throw new BadRequestException('Destino do webhook precisa resolver exclusivamente para enderecos publicos.');
+    throw new BadRequestException('Destino do webhook precisa resolver exclusivamente para endereços públicos.');
   }
   const escolhido = resultados[0];
   return { url, hostname, endereco: escolhido.address, familia: escolhido.family as 4 | 6 };

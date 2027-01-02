@@ -79,7 +79,7 @@ describe('catalogo TACO 4a edicao', () => {
 
     const adulterado = structuredClone(catalogo);
     adulterado.alimentos[0].energiaKcal = 999;
-    expect(() => validarIdentidadeCatalogoTaco(adulterado)).toThrow('hash dos alimentos normalizados nao confere');
+    expect(() => validarIdentidadeCatalogoTaco(adulterado)).toThrow('hash dos alimentos normalizados não confere');
   });
 
   it('preserva exemplos conhecidos da planilha oficial', () => {

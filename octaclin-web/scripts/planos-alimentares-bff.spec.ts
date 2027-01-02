@@ -1913,15 +1913,15 @@ test('L2 proxy de planos: erro do backend nunca chega ao navegador; só mensagem
   }
   assert.equal(projetarMensagemErroPlanos(503, '{}'), MENSAGENS_FIXAS_ERRO_PLANOS.padrao);
   // Moldes de validação do plano: só índices, limites e campos do código; só em 400.
-  for (const texto of ['Refeicao 2 precisa de ao menos um item.', 'Refeicao 1, item 3: quantidade invalida.', 'Item 4, substituicao 2: unidade e obrigatorio.',
-    'Refeicao 12: nome excede 180 caracteres.', 'Nutriente sodioMg precisa ser um numero nao negativo.', 'Plano alimentar precisa de ao menos uma refeicao.']) {
+  for (const texto of ['Refeição 2 precisa de ao menos um item.', 'Refeição 1, item 3: quantidade inválida.', 'Item 4, substituição 2: unidade é obrigatório.',
+    'Refeição 12: nome excede 180 caracteres.', 'Nutriente sodioMg precisa ser um número não negativo.', 'Plano alimentar precisa de ao menos uma refeição.']) {
     assert.equal(projetarMensagemErroPlanos(400, JSON.stringify({ message: texto })), texto, texto);
   }
-  for (const texto of ['Refeicao CANARIO precisa de ao menos um item.', 'Refeicao 2 precisa de ao menos um item. CANARIO_PRIVADO', 'Nutriente CANARIOPRIVADO precisa ser um numero nao negativo.',
-    'Refeicao 0 precisa de ao menos um item.', 'Refeicao 2, item 3: CANARIO e obrigatorio.']) {
+  for (const texto of ['Refeição CANARIO precisa de ao menos um item.', 'Refeição 2 precisa de ao menos um item. CANARIO_PRIVADO', 'Nutriente CANARIOPRIVADO precisa ser um número não negativo.',
+    'Refeição 0 precisa de ao menos um item.', 'Refeição 2, item 3: CANARIO é obrigatório.']) {
     assert.equal(projetarMensagemErroPlanos(400, JSON.stringify({ message: texto })), MENSAGENS_FIXAS_ERRO_PLANOS[400], texto);
   }
-  assert.equal(projetarMensagemErroPlanos(409, JSON.stringify({ message: 'Refeicao 2 precisa de ao menos um item.' })), MENSAGENS_FIXAS_ERRO_PLANOS[409]);
+  assert.equal(projetarMensagemErroPlanos(409, JSON.stringify({ message: 'Refeição 2 precisa de ao menos um item.' })), MENSAGENS_FIXAS_ERRO_PLANOS[409]);
   // Mensagens fixas do próprio BFF (sem conexão, cold start) continuam chegando à tela.
   const { MENSAGEM_BFF_COLD_START, MENSAGEM_BFF_SEM_CONEXAO } = await import('../lib/server/sessao-bff');
   assert.equal(projetarMensagemErroPlanos(503, JSON.stringify({ mensagem: MENSAGEM_BFF_COLD_START })), MENSAGEM_BFF_COLD_START);

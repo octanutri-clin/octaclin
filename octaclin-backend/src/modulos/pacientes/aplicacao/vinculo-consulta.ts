@@ -25,7 +25,7 @@ export async function resolverConsultaOpcional(
   const consulta = await gerenciador
     .getRepository(AgendaConsultaOrm)
     .findOne({ where: { id: consultaId, tenantId, pacienteId } });
-  if (!consulta) throw new NotFoundException('Consulta nao encontrada para este paciente.');
+  if (!consulta) throw new NotFoundException('Consulta não encontrada para este paciente.');
 
   return consulta.id;
 }

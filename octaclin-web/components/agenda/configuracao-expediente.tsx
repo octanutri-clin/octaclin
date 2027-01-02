@@ -5,7 +5,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo } from '@/components/ui/cartao';
 import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
-import { Aviso, EstadoVazio } from '@/components/ui/feedback';
+import { AlertaOperacional, Aviso, EstadoVazio } from '@/components/ui/feedback';
 import {
   arquivarTipoAtendimentoAgenda,
   criarTipoAtendimentoAgenda,
@@ -55,9 +55,14 @@ export function ConfiguracaoExpediente({ profissionais }: ConfiguracaoExpediente
   const [salvandoTipo, setSalvandoTipo] = useState(false);
   const [arquivandoTipoId, setArquivandoTipoId] = useState<string | null>(null);
   const [falhaTipos, setFalhaTipos] = useState<string | null>(null);
+  const [falhaCargaTipos, setFalhaCargaTipos] = useState<string | null>(null);
+  const [tentativaTipos, setTentativaTipos] = useState(0);
 
   const [faixas, setFaixas] = useState<FaixaEditavel[]>([]);
-  const [carregandoExpediente, setCarregandoExpediente] = useState(false);
+  /** Só há formulário depois de uma leitura que deu certo: salvar sem ela apagaria ou trocaria os horários. */
+  const [expedienteCarregado, setExpedienteCarregado] = useState(false);
+  const [falhaCargaExpediente, setFalhaCargaExpediente] = useState<string | null>(null);
+  const [tentativaExpediente, setTentativaExpediente] = useState(0);
   const [salvandoExpediente, setSalvandoExpediente] = useState(false);
   const [falhaExpediente, setFalhaExpediente] = useState<string | null>(null);
   const [sucessoExpediente, setSucessoExpediente] = useState(false);
@@ -85,12 +90,13 @@ export function ConfiguracaoExpediente({ profissionais }: ConfiguracaoExpediente
   useEffect(() => {
     let ativo = true;
     setCarregandoTipos(true);
+    setFalhaCargaTipos(null);
     listarTiposAtendimentoAgenda()
       .then((itens) => {
         if (ativo) setTipos(Array.isArray(itens) ? itens : []);
       })
       .catch((erro) => {
-        if (ativo) setFalhaTipos(classificarFalhaInterface(erro, 'Não foi possível carregar os tipos de atendimento.').mensagem);
+        if (ativo) setFalhaCargaTipos(classificarFalhaInterface(erro, 'Não foi possível carregar os tipos de atendimento.').mensagem);
       })
       .finally(() => {
         if (ativo) setCarregandoTipos(false);
@@ -98,7 +104,7 @@ export function ConfiguracaoExpediente({ profissionais }: ConfiguracaoExpediente
     return () => {
       ativo = false;
     };
-  }, []);
+  }, [tentativaTipos]);
 
   const exigeSelecaoProfissional = papel !== null && papel !== 'Professional';
   const profissionalPronto = papel === 'Professional' || (exigeSelecaoProfissional && Boolean(profissionalId));
@@ -106,22 +112,23 @@ export function ConfiguracaoExpediente({ profissionais }: ConfiguracaoExpediente
   useEffect(() => {
     if (!profissionalPronto) return;
     let ativo = true;
-    setCarregandoExpediente(true);
+    setExpedienteCarregado(false);
+    setFaixas([]);
+    setFalhaCargaExpediente(null);
     setFalhaExpediente(null);
     obterExpedienteAgenda(exigeSelecaoProfissional ? profissionalId : undefined)
       .then((itens) => {
-        if (ativo) setFaixas(Array.isArray(itens) ? itens.map(paraFaixaEditavel) : []);
+        if (!ativo) return;
+        setFaixas(Array.isArray(itens) ? itens.map(paraFaixaEditavel) : []);
+        setExpedienteCarregado(true);
       })
       .catch((erro) => {
-        if (ativo) setFalhaExpediente(classificarFalhaInterface(erro, 'Não foi possível carregar o expediente.').mensagem);
-      })
-      .finally(() => {
-        if (ativo) setCarregandoExpediente(false);
+        if (ativo) setFalhaCargaExpediente(classificarFalhaInterface(erro, 'Não foi possível carregar o expediente.').mensagem);
       });
     return () => {
       ativo = false;
     };
-  }, [profissionalPronto, exigeSelecaoProfissional, profissionalId]);
+  }, [profissionalPronto, exigeSelecaoProfissional, profissionalId, tentativaExpediente]);
 
   async function criarTipo(evento: FormEvent) {
     evento.preventDefault();
@@ -253,6 +260,8 @@ export function ConfiguracaoExpediente({ profissionais }: ConfiguracaoExpediente
                 </li>
               ))}
             </ul>
+          ) : falhaCargaTipos ? (
+            <AlertaOperacional mensagem={falhaCargaTipos} aoTentarNovamente={() => setTentativaTipos((atual) => atual + 1)} />
           ) : (
             <EstadoVazio
               titulo="Nenhum tipo de atendimento"
@@ -265,7 +274,7 @@ export function ConfiguracaoExpediente({ profissionais }: ConfiguracaoExpediente
         </section>
 
         <section className="grid gap-3 border-t border-linha pt-4">
-          <h3 className="text-sm font-semibold text-tinta">Expediente semanal</h3>
+          <h3 id="expediente-semanal-titulo" className="text-sm font-semibold text-tinta">Expediente semanal</h3>
           <p className="text-sm text-texto-suave">Sem faixas cadastradas, o agendamento público aceita qualquer horário livre, como hoje.</p>
 
           {exigeSelecaoProfissional ? (
@@ -278,7 +287,7 @@ export function ConfiguracaoExpediente({ profissionais }: ConfiguracaoExpediente
                   setProfissionalId(evento.target.value);
                   setSucessoExpediente(false);
                 }}
-                disabled={!profissionais.length}
+                disabled={!profissionais.length || salvandoExpediente}
               >
                 {!profissionais.length ? <option value="">Nenhum profissional cadastrado</option> : null}
                 {profissionais.map((profissional) => (
@@ -293,8 +302,13 @@ export function ConfiguracaoExpediente({ profissionais }: ConfiguracaoExpediente
           {falhaExpediente ? <Aviso variante="erro" mensagem={falhaExpediente} aoFechar={() => setFalhaExpediente(null)} /> : null}
           {sucessoExpediente ? <Aviso variante="sucesso" mensagem="Expediente salvo." aoFechar={() => setSucessoExpediente(false)} /> : null}
 
-          {carregandoExpediente ? (
-            <p className="text-sm text-texto-suave">Carregando expediente...</p>
+          {falhaCargaExpediente ? (
+            <AlertaOperacional
+              mensagem={falhaCargaExpediente}
+              aoTentarNovamente={() => setTentativaExpediente((atual) => atual + 1)}
+            />
+          ) : !expedienteCarregado ? (
+            papel === null || profissionalPronto ? <p className="text-sm text-texto-suave">Carregando expediente...</p> : null
           ) : (
             <form onSubmit={(evento) => void salvarExpediente(evento)} className="grid gap-3">
               {faixas.map((faixa, indice) => (

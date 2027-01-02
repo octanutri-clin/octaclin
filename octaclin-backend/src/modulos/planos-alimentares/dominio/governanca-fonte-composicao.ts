@@ -23,15 +23,15 @@ export function validarMetadadosAtivacaoFonte(
 ): MetadadosAtivacaoFonteComposicao {
   const textoObrigatorio = (valor: string, campo: string) => {
     const normalizado = valor.trim();
-    if (!normalizado) throw new Error(`Fonte de composicao sem ${campo}.`);
+    if (!normalizado) throw new Error(`Fonte de composição sem ${campo}.`);
     return normalizado;
   };
   const checksumArquivo = entrada.checksumArquivo.trim().toLowerCase();
   const hashConteudo = entrada.hashConteudo.trim().toLowerCase();
-  if (!SHA256.test(checksumArquivo)) throw new Error('Fonte de composicao com checksum de artefato invalido.');
-  if (!SHA256.test(hashConteudo)) throw new Error('Fonte de composicao com hash de conteudo invalido.');
+  if (!SHA256.test(checksumArquivo)) throw new Error('Fonte de composição com checksum de artefato inválido.');
+  if (!SHA256.test(hashConteudo)) throw new Error('Fonte de composição com hash de conteúdo inválido.');
   if (!entrada.esquemaNutrientes || !Object.keys(entrada.esquemaNutrientes).length) {
-    throw new Error('Fonte de composicao sem esquema de nutrientes conhecido.');
+    throw new Error('Fonte de composição sem esquema de nutrientes conhecido.');
   }
 
   return {

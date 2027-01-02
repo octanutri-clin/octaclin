@@ -194,7 +194,7 @@ export class ServicoPortalCliente {
     const tenant = await this.fonteDados.getRepository(TenantOrm).findOne({
       where: { id: tenantId, status: 'ativo' }
     });
-    if (!tenant) throw new NotFoundException('Conta cliente nao encontrada.');
+    if (!tenant) throw new NotFoundException('Conta cliente não encontrada.');
 
     const { metricas, assinatura } = await this.executorTenant.executar(tenantId, async (gerenciador) => {
       const [configuracao, metricasConta] = await Promise.all([
@@ -450,7 +450,7 @@ export class ServicoPortalCliente {
       return validarModelo(tipo, efetivo).map((erro) => `${tipo}:${erro}`);
     });
     if (erros.length) {
-      throw new BadRequestException(`Modelo de documento invalido. ${erros.join(', ')}`);
+      throw new BadRequestException(`Modelo de documento inválido. ${erros.join(', ')}`);
     }
 
     await this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -511,7 +511,7 @@ export class ServicoPortalCliente {
     const tenant = await this.fonteDados.getRepository(TenantOrm).findOne({
       where: { id: tenantId, status: 'ativo' }
     });
-    if (!tenant) throw new NotFoundException('Conta cliente nao encontrada.');
+    if (!tenant) throw new NotFoundException('Conta cliente não encontrada.');
     return tenant;
   }
 
@@ -548,7 +548,7 @@ export class ServicoPortalCliente {
 
     const linhas = (await gerenciador.query(SQL_METRICAS_CONTA_CLIENTE, [tenantId, inicioMes])) as LinhaMetricasContaCliente[];
     const linha = linhas[0];
-    if (!linha) throw new Error('Falha ao calcular metricas da conta cliente.');
+    if (!linha) throw new Error('Falha ao calcular métricas da conta cliente.');
 
     return {
       usuarios: {
@@ -569,7 +569,7 @@ export class ServicoPortalCliente {
 
   private numeroAgregado(valor: unknown): number {
     const numero = Number(valor);
-    if (!Number.isFinite(numero) || numero < 0) throw new Error('Metrica agregada invalida.');
+    if (!Number.isFinite(numero) || numero < 0) throw new Error('Métrica agregada inválida.');
     return numero;
   }
 
@@ -749,16 +749,16 @@ export class ServicoPortalCliente {
 
   private rotuloRecurso(recurso: RecursoLimitavelSaas): string {
     const rotulos: Record<RecursoLimitavelSaas, string> = {
-      usuariosAdministrativos: 'usuarios administrativos',
+      usuariosAdministrativos: 'usuários administrativos',
       pacientes: 'pacientes',
       mensagensMes: 'mensagens mensais',
-      formulariosAtivos: 'formularios ativos',
+      formulariosAtivos: 'formulários ativos',
       armazenamentoMb: 'armazenamento'
     };
     return rotulos[recurso];
   }
 
   private mensagemAssinaturaBloqueada(status: string): string {
-    return `Assinatura ${status}. Novas acoes estao bloqueadas, mas os dados existentes continuam disponiveis.`;
+    return `Assinatura ${status}. Novas ações estão bloqueadas, mas os dados existentes continuam disponíveis.`;
   }
 }

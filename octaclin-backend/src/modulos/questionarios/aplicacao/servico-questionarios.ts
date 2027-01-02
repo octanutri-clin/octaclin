@@ -240,7 +240,7 @@ export class ServicoQuestionarios {
     usuario: UsuarioAutenticado
   ): Promise<QuestionarioOrm> {
     const modelo = MODELOS_QUESTIONARIO.find((item) => item.id === modeloId);
-    if (!modelo) throw new NotFoundException('Modelo de questionario nao encontrado.');
+    if (!modelo) throw new NotFoundException('Modelo de questionário não encontrado.');
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalIdDoUsuario = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
@@ -277,7 +277,7 @@ export class ServicoQuestionarios {
 
       for (const [indice, perguntaModelo] of modelo.perguntas.entries()) {
         const categoria = categoriasPorNome.get(perguntaModelo.categoria.nome);
-        if (!categoria) throw new NotFoundException('Categoria do modelo nao encontrada.');
+        if (!categoria) throw new NotFoundException('Categoria do modelo não encontrada.');
 
         const pergunta = await gerenciador.getRepository(PerguntaOrm).save(
           gerenciador.getRepository(PerguntaOrm).create({
@@ -347,7 +347,7 @@ export class ServicoQuestionarios {
         repositorioQuestionarios.create({
           tenantId,
           profissionalId: profissionalIdDoUsuario ?? original.profissionalId,
-          titulo: dados.titulo?.trim() || `${original.titulo} (copia)`,
+          titulo: dados.titulo?.trim() || `${original.titulo} (cópia)`,
           descricao: original.descricao,
           status: 'rascunho',
           versao: 1
@@ -499,7 +499,7 @@ export class ServicoQuestionarios {
     usuario: UsuarioAutenticado
   ): Promise<PerguntaOrm> {
     if (!validarTipoPergunta(dados.tipo)) {
-      throw new BadRequestException('Tipo de pergunta nao suportado.');
+      throw new BadRequestException('Tipo de pergunta não suportado.');
     }
 
     this.validarOpcoes(dados.tipo, dados.opcoes);
@@ -599,18 +599,18 @@ export class ServicoQuestionarios {
       const referencia = await repositorioPerguntas.findOne({
         where: { id: perguntaId, tenantId, visivelBiblioteca: true }
       });
-      if (!referencia) throw new NotFoundException('Pergunta da biblioteca nao encontrada.');
+      if (!referencia) throw new NotFoundException('Pergunta da biblioteca não encontrada.');
       for (const id of [...new Set([questionarioId, referencia.questionarioId].map((id) => id.toLowerCase()))].sort()) {
         const pai = await gerenciador.getRepository(QuestionarioOrm).findOne({
           where: { id, tenantId }, lock: { mode: 'pessimistic_write' }
         });
-        if (!pai) throw new NotFoundException('Questionario nao encontrado.');
+        if (!pai) throw new NotFoundException('Questionário não encontrado.');
       }
       const questionario = await this.garantirQuestionarioDoProfissional(gerenciador, tenantId, questionarioId, usuario);
       const origem = await repositorioPerguntas.findOne({
         where: { id: perguntaId, tenantId, questionarioId: referencia.questionarioId, visivelBiblioteca: true }
       });
-      if (!origem) throw new NotFoundException('Pergunta da biblioteca nao encontrada.');
+      if (!origem) throw new NotFoundException('Pergunta da biblioteca não encontrada.');
 
       const totalPerguntas = await repositorioPerguntas.count({ where: { tenantId, questionarioId } });
       const copia = await repositorioPerguntas.save(
@@ -661,7 +661,7 @@ export class ServicoQuestionarios {
     usuario: UsuarioAutenticado
   ): Promise<PerguntaComOpcoes> {
     if (dados.tipo && !validarTipoPergunta(dados.tipo)) {
-      throw new BadRequestException('Tipo de pergunta nao suportado.');
+      throw new BadRequestException('Tipo de pergunta não suportado.');
     }
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
@@ -670,7 +670,7 @@ export class ServicoQuestionarios {
       const pergunta = await repositorioPerguntas.findOne({
         where: { id: perguntaId, tenantId, questionarioId }
       });
-      if (!pergunta) throw new NotFoundException('Pergunta nao encontrada.');
+      if (!pergunta) throw new NotFoundException('Pergunta não encontrada.');
 
       const tipoFinal = dados.tipo ?? pergunta.tipo;
       this.validarOpcoes(tipoFinal, dados.opcoes, dados.tipo !== undefined);
@@ -728,7 +728,7 @@ export class ServicoQuestionarios {
       const idsPersistidos = new Set(perguntasPersistidas.map((pergunta) => pergunta.id));
 
       if (ordemNormalizada.some((pergunta) => !idsPersistidos.has(pergunta.id))) {
-        throw new BadRequestException('Reordenacao contem pergunta inexistente no questionario.');
+        throw new BadRequestException('Reordenação contém pergunta inexistente no questionário.');
       }
 
       const mapaOrdem = new Map(ordemNormalizada.map((pergunta) => [pergunta.id, pergunta.ordem]));
@@ -833,7 +833,7 @@ export class ServicoQuestionarios {
   ): Promise<{ total: number }> {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const questionario = await this.garantirQuestionarioDoProfissional(gerenciador, tenantId, questionarioId, usuario, 'pessimistic_read');
-      if (questionario.status !== 'publicado') throw new BadRequestException('Questionario nao publicado.');
+      if (questionario.status !== 'publicado') throw new BadRequestException('Questionário não publicado.');
       const snapshotEstrutura = await this.capturarSnapshotEstruturaQuestionario(gerenciador, tenantId, questionario);
       for (const pacienteId of dados.pacienteIds) {
         await this.garantirPacienteAtivoDoProfissional(gerenciador, tenantId, pacienteId, usuario);
@@ -869,7 +869,7 @@ export class ServicoQuestionarios {
       });
 
       if (!envio) {
-        throw new NotFoundException('Envio nao encontrado.');
+        throw new NotFoundException('Envio não encontrado.');
       }
 
       if (profissionalId) {
@@ -881,7 +881,7 @@ export class ServicoQuestionarios {
           }
         });
         if (!paciente) {
-          throw new NotFoundException('Envio nao encontrado.');
+          throw new NotFoundException('Envio não encontrado.');
         }
       }
 
@@ -1293,7 +1293,7 @@ export class ServicoQuestionarios {
         where: { id: questionario.profissionalId, tenantId, usuarioId: usuario.usuarioId, arquivadoEm: IsNull() },
         select: { id: true }, lock: { mode: 'pessimistic_read' }
       });
-      if (!profissional) throw new NotFoundException('Questionario nao encontrado.');
+      if (!profissional) throw new NotFoundException('Questionário não encontrado.');
     }
     if (questionario.status !== 'rascunho') throw new ConflictException('A cópia está disponível somente em rascunhos.');
     const [legados] = await gerenciador.query(`SELECT EXISTS(SELECT 1 FROM envios_questionario
@@ -1307,7 +1307,7 @@ export class ServicoQuestionarios {
     const perguntas = await this.anexarOpcoesLote(gerenciador, lista);
     perguntas.forEach((pergunta) => pergunta.opcoes.sort((a, b) => a.ordem - b.ordem || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
     const origem = perguntas.find((pergunta) => pergunta.id === perguntaId.toLowerCase());
-    if (!origem) throw new NotFoundException('Pergunta nao encontrada.');
+    if (!origem) throw new NotFoundException('Pergunta não encontrada.');
     if (!validarTipoPergunta(origem.tipo)) throw new BadRequestException('Tipo de pergunta não suportado.');
     this.validarOpcoes(origem.tipo, origem.opcoes);
     return { questionario, perguntas, origem, sessaoExpiraEm: sessao.expiraEm };
@@ -1345,7 +1345,7 @@ export class ServicoQuestionarios {
     });
 
     if (!questionario) {
-      throw new NotFoundException('Questionario nao encontrado.');
+      throw new NotFoundException('Questionário não encontrado.');
     }
 
     return questionario;
@@ -1397,7 +1397,7 @@ export class ServicoQuestionarios {
       const questionario = await gerenciador.getRepository(QuestionarioOrm).findOne({
         where: { id: envio.questionarioId, tenantId }, lock: { mode: 'pessimistic_read' }
       });
-      if (!questionario) throw new NotFoundException('Questionario nao encontrado.');
+      if (!questionario) throw new NotFoundException('Questionário não encontrado.');
 
       const perguntas = await this.listarPerguntasComOpcoesPorQuestionario(gerenciador, tenantId, questionario.id);
 
@@ -1625,7 +1625,7 @@ export class ServicoQuestionarios {
 
   private validarOpcoes(tipo: TipoPergunta, opcoes?: { rotulo: string; valor: string }[], exigirQuandoMultipla = true) {
     if (tipo === 'multipla_escolha' && exigirQuandoMultipla && (!opcoes || opcoes.length < 2)) {
-      throw new BadRequestException('Perguntas de multipla escolha exigem pelo menos duas opcoes.');
+      throw new BadRequestException('Perguntas de múltipla escolha exigem pelo menos duas opções.');
     }
   }
 
@@ -1639,13 +1639,13 @@ export class ServicoQuestionarios {
 
   private validarTokenFormulario(token: string): { tenantId: string; envioId: string } {
     const [tenantId, envioId, assinatura] = token.split('.');
-    if (!tenantId || !envioId || !assinatura) throw new BadRequestException('Token do formulario invalido.');
+    if (!tenantId || !envioId || !assinatura) throw new BadRequestException('Token do formulário inválido.');
 
     const esperada = this.assinarTokenFormulario(tenantId, envioId);
     const assinaturaBuffer = Buffer.from(assinatura);
     const esperadaBuffer = Buffer.from(esperada);
     if (assinaturaBuffer.length !== esperadaBuffer.length || !timingSafeEqual(assinaturaBuffer, esperadaBuffer)) {
-      throw new BadRequestException('Token do formulario invalido.');
+      throw new BadRequestException('Token do formulário inválido.');
     }
 
     return { tenantId, envioId };
@@ -1669,14 +1669,14 @@ export class ServicoQuestionarios {
       select: { id: true, statusCicloVida: true },
       lock: { mode: modo }
     });
-    if (!paciente) throw new NotFoundException('Envio de questionario nao encontrado.');
+    if (!paciente) throw new NotFoundException('Envio de questionário não encontrado.');
     return paciente;
   }
 
   private validarEnvioFormulario(envio?: EnvioQuestionarioOrm | null): asserts envio is EnvioQuestionarioOrm {
-    if (!envio) throw new NotFoundException('Envio de questionario nao encontrado.');
-    if (envio.status === 'respondido') throw new GoneException('Formulario ja respondido.');
-    if (envio.status === 'expirado' || (envio.expiraEm && envio.expiraEm <= new Date())) throw new GoneException('Formulario expirado.');
+    if (!envio) throw new NotFoundException('Envio de questionário não encontrado.');
+    if (envio.status === 'respondido') throw new GoneException('Formulário já respondido.');
+    if (envio.status === 'expirado' || (envio.expiraEm && envio.expiraEm <= new Date())) throw new GoneException('Formulário expirado.');
   }
 
   private validarEstruturaRespostas(
@@ -1691,7 +1691,7 @@ export class ServicoQuestionarios {
       ids.add(resposta.perguntaId);
 
       const pergunta = perguntasPorId.get(resposta.perguntaId);
-      if (!pergunta) throw new BadRequestException('Resposta contem pergunta inexistente no formulario.');
+      if (!pergunta) throw new BadRequestException('Resposta contém pergunta inexistente no formulário.');
 
       const serializado = JSON.stringify(resposta.valor);
       if (Buffer.byteLength(serializado ?? 'null', 'utf8') > 16 * 1024) {
@@ -1706,19 +1706,19 @@ export class ServicoQuestionarios {
       };
 
       if (pergunta.tipo === 'sim_nao' && typeof valor !== 'boolean') {
-        throw new BadRequestException('Resposta possui tipo invalido para a pergunta.');
+        throw new BadRequestException('Resposta possui tipo inválido para a pergunta.');
       }
       if (['likert', 'linear', 'metrica'].includes(pergunta.tipo)) {
         const minimo = pergunta.tipo === 'likert' ? numeroConfig('escalaMin', 1) : numeroConfig('minimo', 0);
         const maximo = pergunta.tipo === 'likert' ? numeroConfig('escalaMax', 5) : numeroConfig('maximo', pergunta.tipo === 'linear' ? 10 : 100);
         if (typeof valor !== 'number' || !Number.isFinite(valor) || valor < minimo || valor > maximo) {
-          throw new BadRequestException('Resposta possui tipo invalido ou valor fora da faixa permitida.');
+          throw new BadRequestException('Resposta possui tipo inválido ou valor fora da faixa permitida.');
         }
       }
       if (pergunta.tipo === 'texto_longo') {
         const limite = Math.min(numeroConfig('limiteCaracteres', 1000), 16 * 1024);
         if (typeof valor !== 'string' || valor.length > limite) {
-          throw new BadRequestException('Resposta possui tipo invalido ou texto acima do limite permitido.');
+          throw new BadRequestException('Resposta possui tipo inválido ou texto acima do limite permitido.');
         }
       }
       if (pergunta.tipo === 'multipla_escolha') {
@@ -1726,13 +1726,13 @@ export class ServicoQuestionarios {
         const multipla = configuracao.multipla === true;
         const permitidos = new Set(pergunta.opcoes.map((opcao) => opcao.valor));
         if ((!multipla && Array.isArray(valor)) || valores.some((item) => typeof item !== 'string' || !permitidos.has(item))) {
-          throw new BadRequestException('Resposta possui opcao invalida para a pergunta.');
+          throw new BadRequestException('Resposta possui opção inválida para a pergunta.');
         }
       }
       if (pergunta.tipo === 'upload_midia') {
         const maxArquivos = numeroConfig('maxArquivos', 1);
         if (!Array.isArray(valor) || valor.length > maxArquivos || valor.some((item) => typeof item !== 'string')) {
-          throw new BadRequestException('Resposta possui tipo invalido para o envio de arquivos.');
+          throw new BadRequestException('Resposta possui tipo inválido para o envio de arquivos.');
         }
       }
     }
@@ -1746,12 +1746,12 @@ export class ServicoQuestionarios {
     const idsPerguntas = new Set(perguntas.map((pergunta) => pergunta.id));
 
     if (respostas.some((resposta) => !idsPerguntas.has(resposta.perguntaId))) {
-      throw new BadRequestException('Resposta contem pergunta inexistente no formulario.');
+      throw new BadRequestException('Resposta contém pergunta inexistente no formulário.');
     }
 
     const obrigatoriaSemResposta = perguntas.find((pergunta) => pergunta.obrigatoria && !this.valorPreenchido(respostasPorPergunta.get(pergunta.id)));
     if (obrigatoriaSemResposta) {
-      throw new BadRequestException(`Pergunta obrigatoria sem resposta: ${obrigatoriaSemResposta.enunciado}`);
+      throw new BadRequestException(`Pergunta obrigatória sem resposta: ${obrigatoriaSemResposta.enunciado}`);
     }
   }
 
@@ -1771,7 +1771,7 @@ export class ServicoQuestionarios {
     if (referencias.length === 0) return;
 
     const ids = referencias.map((referencia) => referencia.arquivoId);
-    if (new Set(ids).size !== ids.length) throw new BadRequestException('Anexo duplicado no formulario.');
+    if (new Set(ids).size !== ids.length) throw new BadRequestException('Anexo duplicado no formulário.');
     const arquivos = await gerenciador.getRepository(ArquivoMidiaOrm).find({
       where: { id: In(ids), tenantId, pacienteId: envio.pacienteId, status: 'confirmado' }
     });
@@ -1780,7 +1780,7 @@ export class ServicoQuestionarios {
       const vinculo = porId.get(arquivoId)?.metadados?.vinculo as Record<string, string> | undefined;
       return vinculo?.envioid !== envio.id || vinculo.perguntaid !== perguntaId;
     });
-    if (invalido) throw new BadRequestException('Anexo nao pertence a este formulario.');
+    if (invalido) throw new BadRequestException('Anexo não pertence a este formulário.');
   }
 
   private montarLinkFormulario(token: string) {
@@ -1804,7 +1804,7 @@ export class ServicoQuestionarios {
     const pai = await gerenciador.getRepository(QuestionarioOrm).findOne({
       where: { tenantId, id: questionarioId }, select: { id: true }, lock: { mode: 'pessimistic_read' }
     });
-    if (!pai) throw new NotFoundException('Questionario nao encontrado.');
+    if (!pai) throw new NotFoundException('Questionário não encontrado.');
     const perguntas = await gerenciador.getRepository(PerguntaOrm).find({
       where: { tenantId, questionarioId },
       order: { ordem: 'ASC' }
@@ -1881,7 +1881,7 @@ export class ServicoQuestionarios {
       ...(trava ? { lock: { mode: trava } } : {}),
       ...(somenteAutorizacao ? { select: { id: true, statusCicloVida: true } } : {})
     });
-    if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+    if (!paciente) throw new NotFoundException('Paciente não encontrado.');
     return paciente;
   }
 

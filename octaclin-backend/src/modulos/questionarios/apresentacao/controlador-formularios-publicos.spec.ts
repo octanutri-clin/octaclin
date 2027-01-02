@@ -102,7 +102,7 @@ describe('ControladorFormulariosPublicos', () => {
       }))
     } as unknown as ServicoQuestionarios;
     const protecaoAbuso = { consumirTentativa: jest.fn(async () => undefined) } as unknown as ServicoProtecaoAbuso;
-    const erroRejeicao = new Error('Imagem excede a quantidade maxima de pixels permitida.');
+    const erroRejeicao = new Error('Imagem excede a quantidade máxima de pixels permitida.');
     const mobile = {
       confirmarUploadMidiaFormularioPublico: jest.fn(async () => {
         throw erroRejeicao;

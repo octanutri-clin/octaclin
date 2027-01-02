@@ -4,11 +4,12 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { Botao } from '@/components/ui/botao';
 import { AreaTexto, Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
-import { BarraCarregamento } from '@/components/ui/feedback';
+import { AlertaOperacional, BarraCarregamento } from '@/components/ui/feedback';
 import { Modal } from '@/components/ui/modal';
 import { ModelosTextoClinico } from './modelos-texto-clinico';
 import { formatarValorBRL, listarConsultasAgenda } from '@/lib/agenda-api';
 import { useRequisicaoCancelavel } from '@/lib/hooks';
+import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import {
   DocumentoClinicoApi,
@@ -29,6 +30,8 @@ export interface ConsultaConcluidaOpcao {
 }
 
 interface AbaDocumentosProps {
+  /** Há algo digitado aqui que ainda não foi salvo. */
+  aoAlterarRascunho?: (pendente: boolean) => void;
   pacienteId: string;
   podeGerenciar: boolean;
   podeEmitirEncaminhamento: boolean;
@@ -65,11 +68,12 @@ function formatarInstante(valor: string) {
   return new Date(valor).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 }
 
-export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhamento, consultasConcluidas }: AbaDocumentosProps) {
+export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhamento, consultasConcluidas, aoAlterarRascunho }: AbaDocumentosProps) {
   const [documentos, setDocumentos] = useState<DocumentoClinicoApi[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
   const [tipo, setTipo] = useState<TipoDocumentoClinicoApi>('declaracao_comparecimento');
   const [consultaId, setConsultaId] = useState('');
@@ -89,6 +93,11 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
   const [gerandoPrevia, setGerandoPrevia] = useState(false);
   const requisicaoPrevia = useRef(0);
   const requisicaoEmissao = useRef(0);
+  const naoSalvo = Boolean(
+    conteudo.trim() || motivoCancelamento.trim()
+    || Object.values(encaminhamento).some((valor) => typeof valor === 'string' && valor.trim())
+  );
+  useInformarRascunho(naoSalvo, aoAlterarRascunho);
   const emissaoAtiva = useRef(false);
   const pacienteAtual = useRef(pacienteId);
   const iniciarRequisicao = useRequisicaoCancelavel();
@@ -96,13 +105,14 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
   const carregar = useCallback(async () => {
     const { signal, ehAtual } = iniciarRequisicao();
     setCarregando(true);
+    setFalhaCarga(null);
     try {
       const dados = await listarDocumentosClinicos(pacienteId, { signal });
       if (!ehAtual()) return;
       setDocumentos(dados);
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar os documentos.'));
+      setFalhaCarga(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar os documentos.'));
     } finally {
       if (ehAtual()) setCarregando(false);
     }
@@ -261,6 +271,7 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
     try {
       await cancelarDocumentoClinico(pacienteId, documento.id, motivoCancelamento.trim() || undefined);
       setDocumentoACancelar(null);
+      setMotivoCancelamento('');
       setSucesso('Documento cancelado. O registro continua no histórico.');
       if (documentoAbertoId === documento.id) setDocumentoAbertoId(null);
       await carregar();
@@ -292,6 +303,9 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
 
   return (
     <div className="grid gap-4">
+      {falhaCarga ? (
+        <AlertaOperacional className="nao-imprimir" mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} />
+      ) : null}
       {erro ? (
         <p role="alert" className="nao-imprimir rounded-md border border-perigo-borda bg-perigo-suave p-3 text-sm text-perigo-forte">
           {erro}
@@ -470,7 +484,9 @@ export function AbaDocumentos({ pacienteId, podeGerenciar, podeEmitirEncaminhame
           <BarraCarregamento visivel={carregando} rotulo="Carregando documentos" />
         </CartaoCabecalho>
         <CartaoConteudo>
-          {documentos.length === 0 && !carregando ? (
+          {documentos.length === 0 && falhaCarga ? (
+            <p className="text-sm text-texto-suave">A lista de documentos não foi carregada.</p>
+          ) : documentos.length === 0 && !carregando ? (
             <p className="text-sm text-texto-suave">Nenhum documento emitido para este paciente.</p>
           ) : (
             <ul className="grid gap-2">

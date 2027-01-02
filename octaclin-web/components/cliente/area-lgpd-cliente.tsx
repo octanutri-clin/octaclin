@@ -28,7 +28,7 @@ function rotuloTipo(tipo: TipoPedidoLgpdCliente) {
 function formatarDataHora(valor: string) {
   const data = new Date(valor);
   if (Number.isNaN(data.getTime())) return '-';
-  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' }).format(data) + ' UTC';
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(data) + ' (horário de Brasília)';
 }
 
 export function AreaLgpdCliente() {

@@ -6,6 +6,7 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ChevronDown, LogOut, Menu as MenuIcon, ShieldCheck, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { GuardaSaida } from '@/components/app/guarda-saida';
 import { Avatar } from '@/components/ui/avatar';
 import { Botao } from '@/components/ui/botao';
 import { Aviso, AvisoRegiao, Esqueleto } from '@/components/ui/feedback';
@@ -201,6 +202,7 @@ export function PortalShell({
     return (
       <main className="min-h-screen overflow-x-hidden bg-fundo text-tinta">
         {avisoAcessoNegadoRegiao}
+        <GuardaSaida />
         <a
           href="#conteudo-principal"
           className="fixed left-3 top-3 z-[60] -translate-y-20 rounded-md bg-tinta px-3 py-2 text-sm font-semibold text-white focus:translate-y-0"
@@ -275,6 +277,7 @@ export function PortalShell({
   return (
     <main className={cn('min-h-screen overflow-x-hidden bg-fundo text-tinta', navegacaoMobile.length ? 'pb-20 md:pb-0' : '')}>
       {avisoAcessoNegadoRegiao}
+      <GuardaSaida />
       <header className="border-b border-linha bg-white">
         <div
           className="mx-auto flex w-full flex-col gap-4 px-4 py-5 md:flex-row md:items-center md:justify-between lg:px-6"

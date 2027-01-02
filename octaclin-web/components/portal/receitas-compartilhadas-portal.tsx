@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpenCheck, Bell, ChevronDown, ChevronUp } from 'lucide-react';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { Botao } from '@/components/ui/botao';
-import { Aviso } from '@/components/ui/feedback';
-import { ehSessaoEncerrada, EntrarNovamente } from '@/components/portal/entrar-novamente';
+import { AlertaOperacional, Aviso } from '@/components/ui/feedback';
+import { mensagemFalhaInterface } from '@/lib/erros-interface';
+import { ehSessaoEncerrada, EntrarNovamente, SESSAO_ENCERRADA } from '@/components/portal/entrar-novamente';
 import { usePortalPaciente } from '@/components/portal/portal-contexto';
 import {
   atualizarConsentimentoReceitasPortal,
@@ -52,6 +53,7 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
   const [carregando, setCarregando] = useState(true);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [sessaoEncerrada, setSessaoEncerrada] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const geracaoContexto = useRef(0);
@@ -65,13 +67,17 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
     const geracao = ++geracaoContexto.current;
     setCarregando(true);
     setErro(null);
+    setFalhaCarga(null);
     try {
       const [lista, preferencias] = await Promise.all([listarReceitasCompartilhadasPortal(), obterConsentimentoReceitasPortal()]);
       if (geracao !== geracaoContexto.current) return;
       setReceitas(lista);
       setConsentimento(preferencias);
     } catch (falha) {
-      if (geracao === geracaoContexto.current) registrarFalha(falha, 'Não foi possível carregar as receitas.');
+      if (geracao !== geracaoContexto.current) return;
+      const encerrada = ehSessaoEncerrada(falha);
+      setSessaoEncerrada(encerrada);
+      setFalhaCarga(encerrada ? SESSAO_ENCERRADA : mensagemFalhaInterface(falha, 'Não foi possível carregar as receitas.'));
     } finally { if (geracao === geracaoContexto.current) setCarregando(false); }
   }, [registrarFalha]);
 
@@ -138,7 +144,8 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
         <CartaoConteudo className="grid gap-4">
           <p className="text-sm text-texto-suave">Receitas enviadas pela sua equipe ficam disponíveis apenas nesta área autenticada.</p>
           {erro ? <Aviso variante="erro" mensagem={erro} /> : null}
-          {erro && sessaoEncerrada ? <EntrarNovamente /> : null}
+          {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={sessaoEncerrada ? undefined : () => void carregar()} /> : null}
+          {(erro || falhaCarga) && sessaoEncerrada ? <EntrarNovamente /> : null}
           {aviso ? <Aviso variante="sucesso" mensagem={aviso} /> : null}
           {carregando || carregandoPortal ? <p role="status">Carregando receitas...</p> : receitas.length ? receitas.map((receita) => (
             <article key={receita.id} className="rounded-md border border-linha p-3">
@@ -158,12 +165,13 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
                 <ul className="grid gap-2">{detalhe.receita.conteudo.itens.map((item, indice) => <li key={`${indice}-${item.descricao ?? item.alimentoComposicaoId ?? 'item'}`} className="rounded bg-superficie p-3 text-sm"><span>{item.descricao ?? 'Alimento'}</span><span className="ml-2">{quantidadeIngrediente(item)}</span></li>)}</ul>
               </div> : null}
             </article>
-          )) : <p className="rounded-md border border-linha p-4 text-sm">Nenhuma receita foi compartilhada com você.</p>}
+          )) : falhaCarga ? null : <p className="rounded-md border border-linha p-4 text-sm">Nenhuma receita foi compartilhada com você.</p>}
         </CartaoConteudo>
       </Cartao>
       </section>
 
-      <Cartao>
+      {/* As três opções são salvas juntas: marcar uma sem ter lido as outras desligaria as que estavam ligadas. */}
+      {carregando || falhaCarga ? null : <Cartao>
         <CartaoCabecalho><CartaoTitulo icone={<Bell className="h-5 w-5" />}>Avisos sobre novas receitas</CartaoTitulo></CartaoCabecalho>
         <CartaoConteudo className="grid gap-3">
           <p className="text-sm text-texto-suave">Os avisos externos só informam que há uma receita no portal. O conteúdo sempre fica protegido aqui.</p>
@@ -176,7 +184,7 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
             Receber avisos push neste dispositivo
           </label>
         </CartaoConteudo>
-      </Cartao>
+      </Cartao>}
     </div>
   );
 }

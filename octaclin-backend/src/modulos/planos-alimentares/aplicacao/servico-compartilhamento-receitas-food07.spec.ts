@@ -383,7 +383,7 @@ describe('CV-02b lote 3 — compartilhamento de receitas respeita o ciclo de vid
     });
     it('DELETED: todas as rotas do portal dão a negação de usuário sem ficha', async () => {
       const f = await montar('DELETED');
-      const negado = { status: 403, message: 'Usuario nao possui paciente vinculado.' };
+      const negado = { status: 403, message: 'Usuário não possui paciente vinculado.' };
       await expect(f.service.atualizarConsentimento(T, paciente, { email: false, whatsapp: false, push: false })).rejects.toMatchObject(negado);
       await expect(f.service.obterConsentimento(T, paciente)).rejects.toMatchObject(negado);
       await expect(f.service.registrarSubscriptionPush(T, paciente, novaPush as never)).rejects.toMatchObject(negado);

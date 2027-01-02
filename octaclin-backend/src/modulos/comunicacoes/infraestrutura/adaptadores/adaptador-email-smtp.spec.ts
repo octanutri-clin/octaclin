@@ -195,7 +195,7 @@ describe('AdaptadorEmailSmtp', () => {
       template: { nome: 'Documento', conteudo: {} },
       payload: {
         destino: 'paciente@example.com',
-        assunto: 'Declaracao de comparecimento',
+        assunto: 'Declaração de comparecimento',
         texto: 'Declaro que {{destino}} Silva compareceu.'
       }
     } as never);

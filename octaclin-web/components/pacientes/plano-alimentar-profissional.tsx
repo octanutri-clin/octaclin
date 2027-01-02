@@ -39,7 +39,7 @@ import { consultarConferenciaPublicacao } from '@/lib/restricoes-prontuario-api'
 import { RefeicaoOrdenavel } from '@/components/pacientes/refeicao-ordenavel';
 import { AvisoEdicaoAbasPlano } from '@/components/pacientes/aviso-edicao-abas-plano';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
-import { useProtecaoAlteracoesNaoSalvas } from '@/lib/usar-protecao-alteracoes-nao-salvas';
+import { useInformarRascunho, useProtecaoAlteracoesNaoSalvas } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import {
   arquivarPlanoAlimentar,
   alterarAtivacaoPlanoAlimentar,
@@ -1655,6 +1655,8 @@ interface PlanoAlimentarProfissionalProps {
   pacienteId: string;
   podeGerenciar: boolean;
   aoAlterarRascunho?: (alterado: boolean) => void;
+  /** Modelo ou receita da biblioteca em edição: salvar o rascunho do plano não guarda esses dados. */
+  aoAlterarBiblioteca?: (pendente: boolean) => void;
   /**
    * NUX-01: cenários não aplicados guardados pelo prontuário enquanto a nutricionista navega entre abas do mesmo paciente.
    * Só em memória; ao remontar, voltam sem resultado calculado.
@@ -1683,7 +1685,7 @@ interface ProjecaoPacienteLocal {
   dados: ApresentacaoPacientePlanoApi;
 }
 
-export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAlterarRascunho, cenariosGuardados, aoGuardarCenarios, aoRegistrarSalvamentoRascunho, selecoesCalculo, aoMudarSelecoesCalculo, conferirRestricoes = false }: PlanoAlimentarProfissionalProps) {
+export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAlterarRascunho, aoAlterarBiblioteca, cenariosGuardados, aoGuardarCenarios, aoRegistrarSalvamentoRascunho, selecoesCalculo, aoMudarSelecoesCalculo, conferirRestricoes = false }: PlanoAlimentarProfissionalProps) {
   const [planos, setPlanos] = useState<PlanoAlimentarResumoApi[]>([]);
   const [paginaPlanos, setPaginaPlanos] = useState(1);
   const [totalPlanos, setTotalPlanos] = useState(0);
@@ -2141,10 +2143,10 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
     setPaginasAcompanhamento((atual) => ({ ...atual, [grupo]: pagina }));
   }
 
-  useEffect(() => {
-    aoAlterarRascunho?.(alterado);
-    return () => aoAlterarRascunho?.(false);
-  }, [alterado, aoAlterarRascunho]);
+  const [modeloNaoSalvo, setModeloNaoSalvo] = useState(false);
+  const [receitaNaoSalva, setReceitaNaoSalva] = useState(false);
+  useInformarRascunho(alterado, aoAlterarRascunho);
+  useInformarRascunho(modeloNaoSalvo || receitaNaoSalva, aoAlterarBiblioteca);
 
   useProtecaoAlteracoesNaoSalvas(alterado);
 
@@ -3050,6 +3052,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                   </details>
 
                   <ModelosPlanoAlimentar
+                    aoAlterarRascunho={setModeloNaoSalvo}
                     refeicoesAtuais={() => refeicoesParaModelo(formulario)}
                     aoAplicar={aplicarRefeicoesDeModelo}
                     desabilitado={!edicaoEntreAbas.podeEditar || Boolean(operacao)}
@@ -3078,6 +3081,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                   />
 
                   <BibliotecaReceitasNutricionais
+                    aoAlterarRascunho={setReceitaNaoSalva}
                     pacienteId={pacienteId}
                     renderizarImpactoReceita={plano.draft?.edicaoEstado==='materializada'?(receita,eventos)=><PreviaReceitaPlano
                       key={`${pacienteId}:${plano.id}:${plano.draft!.id}:${plano.draft!.rascunhoRevisao}:${contextoEdicao}:${receita.receitaId}:${receita.versao}:${receita.porcoes}:${edicaoEntreAbas.podeEditar}`}

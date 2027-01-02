@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { useProtecaoAlteracoesNaoSalvas } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { obterSessao } from '@/lib/auth-api';
 import { useRequisicaoCancelavel } from '@/lib/hooks';
 import {
@@ -32,6 +33,7 @@ import {
   assinaturaBloqueada,
   formatarQuantidade,
   formularioConfiguracoesInicial,
+  formularioDiferente,
   formularioPerfilEmpresaInicial,
   formularioUsuarioInicial,
   obterProximoPlano
@@ -560,6 +562,11 @@ export function usePortalCliente() {
   ];
   const etapasConcluidas = etapasAtivacao.filter((etapa) => etapa.concluida).length;
 
+  // A troca de área mantém os dois formulários em memória; sair da página, não.
+  useProtecaoAlteracoesNaoSalvas(
+    formularioDiferente(formularioPerfilEmpresa, perfilEmpresa) || formularioDiferente(formularioConfiguracoes, configuracoes)
+  );
+
   return {
     areaAtiva,
     setAreaAtiva,
@@ -619,6 +626,8 @@ export function usePortalCliente() {
     etapasAtivacao,
     etapasConcluidas,
     carregarUsuarios,
+    carregarConfiguracoes,
+    carregarPerfilEmpresa,
     convidarUsuario,
     ajustarPapelUsuario,
     reenviarConvite,

@@ -21,7 +21,7 @@ export class AdaptadorWhatsAppMeta implements AdaptadorNotificacao {
     const idioma = String(contexto.payload.idioma ?? contexto.template.conteudo.idioma ?? 'pt_BR');
 
     if (!token || !phoneNumberId || !destino) {
-      throw new FalhaSemEnvio('Configuracao WhatsApp incompleta.');
+      throw new FalhaSemEnvio('Configuração WhatsApp incompleta.');
     }
     validarSegmentosMeta(versao, phoneNumberId);
 

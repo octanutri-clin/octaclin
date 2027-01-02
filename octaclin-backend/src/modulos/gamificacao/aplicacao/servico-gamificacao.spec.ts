@@ -136,7 +136,7 @@ describe('ServicoGamificacao', () => {
   ])('deve bloquear comunidade desabilitada ao %s', async (_nome, executar) => {
     const { servico } = criarServico();
 
-    await expect(executar(servico)).rejects.toThrow('Comunidade de gamificacao desabilitada.');
+    await expect(executar(servico)).rejects.toThrow('Comunidade de gamificação desabilitada.');
   });
 
   it.each([
@@ -156,7 +156,7 @@ describe('ServicoGamificacao', () => {
   ])('deve bloquear metas e badges desabilitados ao %s', async (_nome, executar) => {
     const { servico } = criarServico();
 
-    await expect(executar(servico)).rejects.toThrow('Metas e badges de gamificacao desabilitados.');
+    await expect(executar(servico)).rejects.toThrow('Metas e badges de gamificação desabilitados.');
   });
 
   it('deve bloquear ranking independentemente de metas e badges', async () => {
@@ -165,7 +165,7 @@ describe('ServicoGamificacao', () => {
     });
 
     await expect(servico.ranking('tenant-1', 'desafio-1', usuarioColaborador)).rejects.toThrow(
-      'Ranking de gamificacao desabilitado.'
+      'Ranking de gamificação desabilitado.'
     );
   });
 
@@ -304,7 +304,7 @@ describe('ServicoGamificacao', () => {
 
       await expect(servico.atualizarProgresso('tenant-1', {
         desafioId: 'desafio-1', pacienteId: 'paciente-2', pontos: 5, progresso: {}
-      }, usuarioProfissional)).rejects.toThrow('Paciente nao encontrado no escopo da gamificacao.');
+      }, usuarioProfissional)).rejects.toThrow('Paciente não encontrado no escopo da gamificação.');
       expect(repositorios.participacao.save).not.toHaveBeenCalled();
     });
   });

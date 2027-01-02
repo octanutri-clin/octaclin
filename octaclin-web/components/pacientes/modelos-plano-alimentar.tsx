@@ -7,6 +7,7 @@ import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { Etiqueta } from '@/components/ui/etiqueta';
 import { AlertaOperacional } from '@/components/ui/feedback';
 import { ModalConfirmacao } from '@/components/ui/modal';
+import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import {
   arquivarModeloPlanoAlimentar,
@@ -35,6 +36,8 @@ const ROTULO_ORIGEM: Record<OrigemModeloApi, string> = {
 };
 
 export interface ModelosPlanoAlimentarProps {
+  /** Há algo digitado aqui que ainda não foi salvo. */
+  aoAlterarRascunho?: (pendente: boolean) => void;
   /** Refeicoes do rascunho atual, para salvar como modelo. */
   refeicoesAtuais: () => RefeicaoPlanoAlimentarEntrada[];
   /** Substitui as refeicoes do rascunho pelas do modelo escolhido. */
@@ -42,7 +45,7 @@ export interface ModelosPlanoAlimentarProps {
   desabilitado?: boolean;
 }
 
-export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado = false }: ModelosPlanoAlimentarProps) {
+export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, aoAlterarRascunho, desabilitado = false }: ModelosPlanoAlimentarProps) {
   const id = useId();
   const [modelos, setModelos] = useState<ModeloPlanoAlimentarResumoApi[]>([]);
   const [totalModelos, setTotalModelos] = useState(0);
@@ -54,9 +57,12 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
   const [origem, setOrigem] = useState<OrigemModeloApi>('pessoal');
   const [ocupado, setOcupado] = useState<'carregando' | 'aplicando' | 'salvando' | 'arquivando' | 'editando' | 'historico' | 'restaurando' | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [confirmarArquivo, setConfirmarArquivo] = useState(false);
   const [edicao, setEdicao] = useState<{ id: string; versaoEsperada: number; nome: string; refeicoes: RefeicaoPlanoAlimentarEntrada[] } | null>(null);
+  const [edicaoAberta, setEdicaoAberta] = useState('');
+  useInformarRascunho(Boolean(nome.trim()) || (edicao !== null && JSON.stringify(edicao) !== edicaoAberta), aoAlterarRascunho);
   const [confirmarEdicao, setConfirmarEdicao] = useState(false);
   const [versoes, setVersoes] = useState<VersaoModeloPlanoAlimentarResumoApi[]>([]);
   const [paginaVersoes, setPaginaVersoes] = useState(1);
@@ -72,7 +78,7 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
 
   const carregar = useCallback(async () => {
     setOcupado('carregando');
-    setErro(null);
+    setFalhaCarga(null);
     try {
       // Limite alto: o seletor ainda carrega tudo de uma vez, e esconder um
       // modelo do profissional seria pior que a consulta extra.
@@ -82,7 +88,7 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
       setPaginaModelos(1);
       setEstruturasIniciais(pagina.estruturasIniciais ?? []);
     } catch (falha) {
-      setErro(mensagemFalhaInterface(falha, 'Não foi possível carregar os modelos.'));
+      setFalhaCarga(mensagemFalhaInterface(falha, 'Não foi possível carregar os modelos.'));
     } finally {
       setOcupado(null);
     }
@@ -110,7 +116,9 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
     try {
       const modelo = await obterModeloPlanoAlimentar(selecionado);
       // Esta cópia nasce do modelo carregado. Nunca lê nem altera o rascunho do paciente.
-      setEdicao({ id: modelo.id, versaoEsperada: modelo.versaoAtual, nome: modelo.nome, refeicoes: modelo.refeicoes });
+      const aberta = { id: modelo.id, versaoEsperada: modelo.versaoAtual, nome: modelo.nome, refeicoes: modelo.refeicoes };
+      setEdicaoAberta(JSON.stringify(aberta));
+      setEdicao(aberta);
     } catch (falha) {
       setErro(mensagemFalhaInterface(falha, 'Não foi possível abrir o modelo para edição.'));
     } finally {
@@ -350,6 +358,7 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
         <h3 className="text-sm font-semibold text-tinta">Modelos</h3>
       </div>
 
+      {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} /> : null}
       {erro ? <AlertaOperacional mensagem={erro} /> : null}
       {aviso ? (
         <p role="status" className="rounded-md bg-superficie px-3 py-2 text-sm text-tinta">
@@ -391,7 +400,7 @@ export function ModelosPlanoAlimentar({ refeicoesAtuais, aoAplicar, desabilitado
             }}
             disabled={desabilitado || !modelos.length}
           >
-            <option value="">{modelos.length ? 'Escolha um modelo' : 'Nenhum modelo salvo'}</option>
+            <option value="">{modelos.length ? 'Escolha um modelo' : falhaCarga ? 'Lista não carregada' : 'Nenhum modelo salvo'}</option>
             {modelos.map((modelo) => (
               <option key={modelo.id} value={modelo.id}>
                 {modelo.nome} - {ROTULO_ORIGEM[modelo.origem]} - {modelo.totalRefeicoes} refeições

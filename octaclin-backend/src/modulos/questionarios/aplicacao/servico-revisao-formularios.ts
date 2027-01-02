@@ -55,13 +55,13 @@ export class ServicoRevisaoFormularios {
     return this.executorTenant.executar(tenantId, async (gerenciador) => {
       const profissionalId = await resolverProfissionalIdDoUsuario(gerenciador, tenantId, usuario);
       const envio = await gerenciador.getRepository(EnvioQuestionarioOrm).findOne({ where: { id: envioId, tenantId, status: 'respondido' } });
-      if (!envio) throw new NotFoundException('Resposta nao encontrada.');
+      if (!envio) throw new NotFoundException('Resposta não encontrada.');
       const paciente = await gerenciador.getRepository(PacienteOrm).findOne({ where: {
         id: envio.pacienteId, tenantId, ...(profissionalId ? { profissionalResponsavelId: profissionalId } : {})
       } });
-      if (!paciente || ['DELETED', 'DELETION_PENDING'].includes(paciente.statusCicloVida ?? 'ACTIVE')) throw new NotFoundException('Resposta nao encontrada.');
+      if (!paciente || ['DELETED', 'DELETION_PENDING'].includes(paciente.statusCicloVida ?? 'ACTIVE')) throw new NotFoundException('Resposta não encontrada.');
       const resposta = await gerenciador.getRepository(RespostaCheckinOrm).findOne({ where: { tenantId, envioQuestionarioId: envio.id, pacienteId: envio.pacienteId } });
-      if (!resposta?.finalizadoEm) throw new NotFoundException('Resposta nao encontrada.');
+      if (!resposta?.finalizadoEm) throw new NotFoundException('Resposta não encontrada.');
       const valores = await gerenciador.getRepository(RespostaValorOrm).find({ where: { tenantId, respostaCheckinId: resposta.id } });
       const perguntasHistoricas = envio.snapshotEstrutura?.perguntas;
       const perguntasAtuais = perguntasHistoricas ? [] : await gerenciador.getRepository(PerguntaOrm).find({ where: { tenantId, questionarioId: envio.questionarioId } });
@@ -102,7 +102,7 @@ export class ServicoRevisaoFormularios {
         dados.usuarioId !== usuario.usuarioId || dados.sessaoId !== (usuario.sessaoId ?? null) ||
         typeof dados.expiraEm !== 'number' || dados.expiraEm < Date.now()) throw new Error();
     } catch {
-      throw new BadRequestException('Abra a resposta novamente antes de concluir a revisao.');
+      throw new BadRequestException('Abra a resposta novamente antes de concluir a revisão.');
     }
   }
 

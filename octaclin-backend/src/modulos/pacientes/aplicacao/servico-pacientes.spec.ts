@@ -222,10 +222,10 @@ describe('ServicoPacientes', () => {
     const executar = jest.fn();
     const servico = new ServicoPacientes({ executar } as never, {} as never, limitesPermitidos as never);
     await expect(servico.obterLeituraLongitudinal('tenant-1', 'paciente-1', usuarioColaborador))
-      .rejects.toThrow('Permissao insuficiente');
+      .rejects.toThrow('Permissão insuficiente');
     await expect(servico.obterLeituraLongitudinal('tenant-forjado', 'paciente-1', {
       ...usuarioColaborador, permissoes: ['pacientes.ler', 'questionarios.ler']
-    })).rejects.toThrow('Permissao insuficiente');
+    })).rejects.toThrow('Permissão insuficiente');
     expect(executar).not.toHaveBeenCalled();
   });
 
@@ -246,7 +246,7 @@ describe('ServicoPacientes', () => {
     };
 
     await expect(servico.obterLeituraLongitudinal('tenant-1', 'paciente-alheio', usuario))
-      .rejects.toThrow('Paciente nao encontrado.');
+      .rejects.toThrow('Paciente não encontrado.');
     expect(pacienteFindOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       id: 'paciente-alheio', tenantId: 'tenant-1', profissionalResponsavelId: 'profissional-1'
     }) }));
@@ -273,7 +273,7 @@ describe('ServicoPacientes', () => {
       'tenant-1', {
         nome: 'Paciente', referenciaExterna: 'referencia-existente', profissionalResponsavelId: 'profissional-2'
       }, usuarioProfissional
-    )).rejects.toThrow('Paciente nao encontrado.');
+    )).rejects.toThrow('Paciente não encontrado.');
     expect(repositorioPacientes.save).not.toHaveBeenCalled();
   });
 
@@ -1043,7 +1043,7 @@ describe('ServicoPacientes', () => {
         status: 'registrado', origemId: 'diario-1', origem: 'Portal do paciente', metadados: { tipoDiario: 'humor' }
       },
       {
-        id: 'resposta-1', tipo: 'resposta_formulario', titulo: 'Resposta de formulario', data: '2026-07-21T15:00:00.000Z',
+        id: 'resposta-1', tipo: 'resposta_formulario', titulo: 'Resposta de formulário', data: '2026-07-21T15:00:00.000Z',
         status: 'finalizado', origemId: 'envio-1', origem: 'Formularios', metadados: { envioQuestionarioId: 'envio-1' }
       },
       {
@@ -1103,7 +1103,7 @@ describe('ServicoPacientes', () => {
       ],
       proximaConduta: {
         tipo: 'formulario_pendente',
-        titulo: 'Acompanhar formulario pendente',
+        titulo: 'Acompanhar formulário pendente',
         descricao: '1 envio(s) aguardando resposta do paciente.',
         destino: 'formularios',
         referenciaId: 'envio-1',
@@ -1136,7 +1136,7 @@ describe('ServicoPacientes', () => {
       expect.objectContaining({
         tipo: 'checkin_rapido',
         titulo: 'Registro de humor',
-        descricao: 'Humor: bem - Adesao ao plano: 85% - Sintomas: Sono leve'
+        descricao: 'Humor: bem - Adesão ao plano: 85% - Sintomas: Sono leve'
       })
     );
     expect(prontuario.linhaDoTempo[3]).toEqual(
@@ -2252,7 +2252,7 @@ describe('ServicoPacientes', () => {
     const resultado = await servico.listarEvolucoesClinicas('tenant-1', 'paciente-1', usuarioColaborador);
 
     expect(resultado[0].titulo).toBe('Consulta registrada antes da Fase B');
-    expect(resultado[1].titulo).toBe('Titulo ilegivel.');
+    expect(resultado[1].titulo).toBe('Título ilegível.');
   });
 
   it('le titulo de tarefa historica (so em claro) e marca ilegivel a decifrada com falha', async () => {
@@ -2307,7 +2307,7 @@ describe('ServicoPacientes', () => {
     const resultado = await servico.listarTarefasAcompanhamento('tenant-1', 'paciente-1', usuarioColaborador);
 
     expect(resultado[0].titulo).toBe('Meta registrada antes da Fase B');
-    expect(resultado[1].titulo).toBe('Titulo ilegivel.');
+    expect(resultado[1].titulo).toBe('Título ilegível.');
   });
 
   describe('escopo pacientes_responsaveis para Professional', () => {
@@ -3001,7 +3001,7 @@ describe('ServicoPacientes - avaliacao antropometrica', () => {
     const pagina = await servico.listarLinhaDoTempoPaginada('tenant-1', 'paciente-1', usuarioColaborador);
 
     expect(pagina.itens[0].titulo).toBe('Ajuste de conduta');
-    expect(pagina.itens[1].titulo).toBe('Titulo ilegivel.');
+    expect(pagina.itens[1].titulo).toBe('Título ilegível.');
   });
 });
 
@@ -3215,7 +3215,7 @@ describe('ServicoPacientes - timeline canonica do prontuario (Fase 264.2)', () =
       expect.objectContaining({
         tipo: 'checkin_rapido',
         titulo: 'Registro de humor',
-        descricao: 'Humor: bem - Adesao ao plano: 90%'
+        descricao: 'Humor: bem - Adesão ao plano: 90%'
       })
     );
   });

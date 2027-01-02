@@ -23,13 +23,13 @@
       "id": "web-suite-visual",
       "comando": "smoke:visual",
       "diretorio": "octaclin-web",
-      "descricao": "Suite Playwright completa (testDir tests/visual, sem testMatch/testIgnore) nos projects desktop-chromium e mobile-chromium.",
+      "descricao": "Suite Playwright completa (testDir tests/visual, sem testMatch/testIgnore) nos projects desktop-chromium e mobile-chromium, em partes paralelas que somam o conjunto inteiro.",
       "especificacao": "octaclin-web/tests/visual/console-regression.spec.mjs",
       "bloqueante": true,
       "ci": {
         "workflow": ".github/workflows/ci.yml",
         "job": "demo-smoke",
-        "run": "pnpm smoke:visual"
+        "run": "pnpm smoke:visual --shard=\"$PARTE/$TOTAL\""
       }
     },
     {

@@ -57,9 +57,9 @@ const JANELA_REGISTRO_HABITOS_MS = 30 * DIA_MS;
 export function calcularPrioridadeAcompanhamento(
   entrada: EntradaPrioridadeAcompanhamento
 ): ResultadoPrioridadeAcompanhamento {
-  validarData(entrada.agora, 'Data agora invalida.');
-  validarDataOpcional(entrada.ultimaConsultaConcluidaEm, 'Data da ultima consulta invalida.');
-  validarDataOpcional(entrada.proximaConsultaEm, 'Data da proxima consulta invalida.');
+  validarData(entrada.agora, 'Data agora inválida.');
+  validarDataOpcional(entrada.ultimaConsultaConcluidaEm, 'Data da última consulta inválida.');
+  validarDataOpcional(entrada.proximaConsultaEm, 'Data da próxima consulta inválida.');
 
   const agoraMs = entrada.agora.getTime();
   const fatores: FatorPrioridadeAcompanhamento[] = [];
@@ -96,8 +96,8 @@ function contarFaltasRecentes(
 ): number {
   const consultas = new Set<string>();
   for (const falta of faltas) {
-    if (!falta.consultaId.trim()) throw new Error('Falta invalida.');
-    validarData(falta.ocorreuEm, 'Data da falta invalida.');
+    if (!falta.consultaId.trim()) throw new Error('Falta inválida.');
+    validarData(falta.ocorreuEm, 'Data da falta inválida.');
     if (estaNaJanelaInclusiva(falta.ocorreuEm.getTime(), agoraMs, JANELA_FALTAS_MS)) {
       consultas.add(falta.consultaId);
     }
@@ -123,13 +123,13 @@ function temAdesaoDeclaradaBaixa(
   agoraMs: number
 ): boolean {
   if (!registro) return false;
-  validarData(registro.registradoEm, 'Data do registro de habitos invalida.');
+  validarData(registro.registradoEm, 'Data do registro de hábitos inválida.');
   if (
     !Number.isFinite(registro.adesaoPercentual) ||
     registro.adesaoPercentual < 0 ||
     registro.adesaoPercentual > 100
   ) {
-    throw new Error('Adesao percentual invalida.');
+    throw new Error('Adesão percentual inválida.');
   }
   return registro.adesaoPercentual < 50 &&
     estaNaJanelaInclusiva(registro.registradoEm.getTime(), agoraMs, JANELA_REGISTRO_HABITOS_MS);

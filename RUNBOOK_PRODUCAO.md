@@ -418,6 +418,9 @@ responde 503 a todo o resto (login, formularios, webhooks), e nenhuma rotina aut
 `/health/pronto` e `/health/detalhado`. Quem tem a chave entra pelo endereco do web em `/manutencao`, com a chave no campo de senha.
 A versao `a8d36eb7` nao conhece essa variavel. O plano em uso no Render nao oferece manutencao nem filtro por IP.
 
+Para avisar antes, com dia e hora na tela, existe `OCTACLIN_AVISO_MANUTENCAO` no web (`VARIAVEIS_AMBIENTE.md`). Ela so serve depois desta
+atualizacao: nem a `a8d36eb7` nem a versao fixada neste roteiro a conhecem.
+
 **Etapa A. No Render, antes de o banco voltar**
 
 1. **Anotar a situacao original, sem mudar nada.**

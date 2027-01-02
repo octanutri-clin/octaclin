@@ -10,12 +10,14 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { Botao } from '@/components/ui/botao';
 import { AreaTexto, Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
-import { BarraCarregamento } from '@/components/ui/feedback';
+import { AlertaOperacional, BarraCarregamento } from '@/components/ui/feedback';
 import { GraficoEvolucao, PontoEvolucao } from '@/components/ui/grafico-evolucao';
 import { METRICAS_ANTROPOMETRICAS } from './metricas-antropometricas';
 import { SeletorConsultaRecente } from './seletor-consulta-recente';
 import { ModelosTextoClinico } from './modelos-texto-clinico';
 import { useRequisicaoCancelavel } from '@/lib/hooks';
+import { dataCivilDeHoje } from '@/lib/data-civil';
+import { useInformarRascunho } from '@/lib/usar-protecao-alteracoes-nao-salvas';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import { obterPerfilCadastroPaciente } from '@/lib/perfil-cadastro-paciente-api';
 import {
@@ -154,7 +156,7 @@ const OPCOES_METRICAS_PORTAL: { id: MetricaPortal; rotulo: string }[] = [
 
 function formularioInicial(): FormularioAvaliacao {
   return {
-    avaliadaEm: new Date().toISOString().slice(0, 10),
+    avaliadaEm: dataCivilDeHoje(),
     protocolo: 'nenhum',
     sexo: '',
     pesoKg: '',
@@ -189,12 +191,14 @@ interface AbaAntropometriaProps {
   podeGerenciar: boolean;
   podeGerenciarPediatria?: boolean;
   dataNascimento?: string;
+  /** Há algo digitado aqui que ainda não foi salvo. */
+  aoAlterarRascunho?: (pendente: boolean) => void;
 }
 
 export function AbaAntropometria(props: AbaAntropometriaProps) {
   return <AbaAntropometriaConteudo key={props.pacienteId} {...props}/>;
 }
-function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPediatria = false, dataNascimento }: AbaAntropometriaProps) {
+function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPediatria = false, dataNascimento, aoAlterarRascunho }: AbaAntropometriaProps) {
   const [condicaoAvaliacao,setCondicaoAvaliacao] = useState<'gestante'|'nao_gestante'|''>('');
   const [confirmouCondicao,setConfirmouCondicao] = useState(false);
   const [confirmouDivergencia,setConfirmouDivergencia] = useState(false);
@@ -207,6 +211,7 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
   const [formulario, setFormulario] = useState<FormularioAvaliacao>(formularioInicial);
   const [condicaoBiologica, setCondicaoBiologica] = useState<string | null>(null);
@@ -217,17 +222,28 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
   const [comparando, setComparando] = useState(false);
   const [erroComparacao, setErroComparacao] = useState<string | null>(null);
   const iniciarRequisicao = useRequisicaoCancelavel();
+  const [pediatriaNaoSalva, setPediatriaNaoSalva] = useState(false);
+  const [gestacaoNaoSalva, setGestacaoNaoSalva] = useState(false);
+  // Data, sexo e protocolo sozinhos são só preparação: nenhuma medida se perde com eles.
+  const avaliacaoNaoSalva = Boolean(
+    formulario.pesoKg.trim() || formulario.alturaCm.trim() || formulario.cintura.trim() || formulario.quadril.trim()
+    || formulario.observacoes.trim() || formulario.consultaId || formulario.metricasCompartilhadasPortal.length
+    || Object.values(formulario.dobras).some((valor) => valor.trim())
+    || Object.values(contextoGestacao).some((valor) => valor !== undefined && valor !== '' && valor !== false)
+  );
+  useInformarRascunho(avaliacaoNaoSalva || pediatriaNaoSalva || gestacaoNaoSalva, aoAlterarRascunho);
 
   const carregar = useCallback(async () => {
     const { signal, ehAtual } = iniciarRequisicao();
     setCarregando(true);
+    setFalhaCarga(null);
     try {
       const dados = await listarAvaliacoesAntropometricas(pacienteId, { signal });
       if (!ehAtual()) return;
       setSerie(dados);
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar as avaliações.'));
+      setFalhaCarga(mensagemFalhaInterface(erroAtual, 'Não foi possível carregar as avaliações.'));
     } finally {
       if (ehAtual()) setCarregando(false);
     }
@@ -383,8 +399,9 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
 
   return (
     <div className="grid gap-4">
-      <AcompanhamentoPediatrico key={`pediatrico-${pacienteId}`} pacienteId={pacienteId} podeGerenciar={podeGerenciarPediatria} dataNascimento={dataNascimento}/>
-      <GestacoesPaciente key={pacienteId} pacienteId={pacienteId} podeGerenciar={podeGerenciar}/>
+      <AcompanhamentoPediatrico aoAlterarRascunho={setPediatriaNaoSalva} key={`pediatrico-${pacienteId}`} pacienteId={pacienteId} podeGerenciar={podeGerenciarPediatria} dataNascimento={dataNascimento}/>
+      <GestacoesPaciente aoAlterarRascunho={setGestacaoNaoSalva} key={pacienteId} pacienteId={pacienteId} podeGerenciar={podeGerenciar}/>
+      {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} /> : null}
       {erro ? (
         <p role="alert" className="rounded-md border border-perigo-borda bg-perigo-suave p-3 text-sm text-perigo-forte">
           {erro}
@@ -418,13 +435,13 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
           </div>
         </CartaoCabecalho>
         <CartaoConteudo>
-          <GraficoEvolucao
+          {falhaCarga && !serie ? <p className="text-sm text-texto-suave">As avaliações não foram carregadas.</p> : <GraficoEvolucao
             pontos={pontos}
             rotulo={metrica.rotulo}
             unidade={metrica.unidade}
             casas={metrica.casas}
             descricao="Uma métrica por vez: peso e percentual têm escalas diferentes e não dividem eixo."
-          />
+          />}
         </CartaoConteudo>
       </Cartao>
 
@@ -832,6 +849,8 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
                 </article>
               ))}
             </div>
+          ) : falhaCarga ? (
+            <p className="text-sm text-texto-suave">As avaliações não foram carregadas.</p>
           ) : (
             <p className="text-sm text-texto-suave">
               Nenhuma avaliação registrada. A primeira já mostra IMC e classificação; a segunda passa a mostrar

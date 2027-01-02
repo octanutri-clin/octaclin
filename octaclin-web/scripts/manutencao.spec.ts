@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { beforeEach, after } from 'node:test';
 import { NextRequest } from 'next/server';
+import { lerAvisoManutencao, textoAvisoManutencao } from '../lib/aviso-manutencao';
 import { middleware } from '../middleware';
 
 const CHAVE = 'chave-sintetica-de-manutencao-com-mais-de-32';
@@ -66,4 +67,23 @@ test('sem a variável, nada muda; com valor curto, nem a sonda responde', () => 
   assert.equal(pedir('/manutencao').status, 200);
   process.env.OCTACLIN_MANUTENCAO_CHAVE = 'curta';
   assert.throws(() => pedir('/health'), /32 caracteres/);
+});
+
+const AGORA = new Date('2027-01-08T12:00:00.000Z');
+
+test('aviso programado: lê o horário de Brasília e escreve dia e hora', () => {
+  const mesmoDia = lerAvisoManutencao(' 2027-01-10T22:00/2027-01-10T23:30 ', AGORA);
+  assert.deepEqual(mesmoDia, { inicio: '2027-01-11T01:00:00.000Z', fim: '2027-01-11T02:30:00.000Z' });
+  assert.match(textoAvisoManutencao(mesmoDia!), /^Manutenção programada: domingo, 10\/01, das 22:00 às 23:30 \(horário de Brasília\)\./);
+  const viraODia = lerAvisoManutencao('2027-01-10T23:00/2027-01-11T01:00', AGORA);
+  assert.match(textoAvisoManutencao(viraODia!), /das 23:00 de domingo, 10\/01 às 01:00 de segunda-feira, 11\/01/);
+});
+
+test('aviso programado: valor ausente, errado ou encerrado não mostra nada nem derruba a página', () => {
+  for (const valor of [undefined, '', 'amanhã', '2027-01-10T22:00', '2027-01-10T23:30/2027-01-10T22:00', '2027-01-10T22:00/2027-01-10T22:00', '2027-01-10T22:00/2027-01-12T22:00',
+    '2027-02-31T22:00/2027-02-31T23:00', '2027-01-10T25:00/2027-01-10T26:00', '2027-01-07T22:00/2027-01-07T23:00', '2027-01-10T22:00Z/2027-01-10T23:00Z']) {
+    assert.equal(lerAvisoManutencao(valor, AGORA), undefined, String(valor));
+  }
+  // Já começou, mas não terminou: continua na tela.
+  assert.ok(lerAvisoManutencao('2027-01-08T08:00/2027-01-08T10:00', AGORA));
 });

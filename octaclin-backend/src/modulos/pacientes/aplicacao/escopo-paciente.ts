@@ -32,7 +32,7 @@ export async function garantirEscopoPaciente(
     },
     ...lock
   });
-  if (!paciente) throw new NotFoundException('Paciente nao encontrado.');
+  if (!paciente) throw new NotFoundException('Paciente não encontrado.');
   if (finalidade === 'escrita') exigirFichaAceitaEscrita(paciente.statusCicloVida);
   return paciente;
 }

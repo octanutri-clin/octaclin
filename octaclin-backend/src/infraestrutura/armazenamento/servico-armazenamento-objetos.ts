@@ -18,9 +18,9 @@ const MIME_POR_TIPO: Record<TipoMidiaMobile, ReadonlySet<string>> = {
 };
 
 export function validarUploadSolicitado(tipo: TipoMidiaMobile, mimeType: string, tamanhoBytes: number): void {
-  if (!MIME_POR_TIPO[tipo].has(mimeType)) throw new BadRequestException('Tipo de arquivo nao permitido.');
+  if (!MIME_POR_TIPO[tipo].has(mimeType)) throw new BadRequestException('Tipo de arquivo não permitido.');
   if (!Number.isSafeInteger(tamanhoBytes) || tamanhoBytes < 1 || tamanhoBytes > LIMITE_ARQUIVO_BYTES) {
-    throw new BadRequestException('Arquivo deve ter no maximo 25 MB.');
+    throw new BadRequestException('Arquivo deve ter no máximo 25 MB.');
   }
 }
 
@@ -36,7 +36,7 @@ export function detectarMimeType(conteudo: Buffer): string {
   if (conteudo.subarray(4, 8).toString('ascii') === 'ftyp') {
     return conteudo.subarray(8, 12).toString('ascii').startsWith('M4A') ? 'audio/mp4' : 'video/mp4';
   }
-  throw new BadRequestException('Conteudo do arquivo nao permitido.');
+  throw new BadRequestException('Conteúdo do arquivo não permitido.');
 }
 
 @Injectable()
@@ -89,17 +89,17 @@ export class ServicoArmazenamentoObjetos {
     const { cliente } = this.obterConfiguracao();
     const cabecalho = await cliente.send(new HeadObjectCommand({ Bucket: bucket, Key: chaveObjeto }));
     const tamanhoBytes = cabecalho.ContentLength ?? 0;
-    if (tamanhoBytes < 1 || tamanhoBytes > LIMITE_ARQUIVO_BYTES) throw new BadRequestException('Tamanho real do arquivo nao permitido.');
+    if (tamanhoBytes < 1 || tamanhoBytes > LIMITE_ARQUIVO_BYTES) throw new BadRequestException('Tamanho real do arquivo não permitido.');
     for (const [chave, valor] of Object.entries(metadadosEsperados)) {
-      if (cabecalho.Metadata?.[chave.toLowerCase()] !== valor) throw new BadRequestException('Objeto nao pertence ao anexo solicitado.');
+      if (cabecalho.Metadata?.[chave.toLowerCase()] !== valor) throw new BadRequestException('Objeto não pertence ao anexo solicitado.');
     }
 
     const resposta = await cliente.send(new GetObjectCommand({ Bucket: bucket, Key: chaveObjeto }));
-    if (!resposta.Body) throw new BadRequestException('Objeto enviado sem conteudo.');
+    if (!resposta.Body) throw new BadRequestException('Objeto enviado sem conteúdo.');
     const conteudo = Buffer.from(await resposta.Body.transformToByteArray());
     if (conteudo.length !== tamanhoBytes) throw new BadRequestException('Objeto enviado esta incompleto.');
     const mimeType = detectarMimeType(conteudo);
-    if (!MIME_POR_TIPO[tipo].has(mimeType)) throw new BadRequestException('Conteudo nao corresponde ao tipo de anexo.');
+    if (!MIME_POR_TIPO[tipo].has(mimeType)) throw new BadRequestException('Conteúdo não corresponde ao tipo de anexo.');
     return { tamanhoBytes, mimeType, hashConteudo: createHash('sha256').update(conteudo).digest('hex'), conteudo };
   }
 
@@ -157,7 +157,7 @@ export class ServicoArmazenamentoObjetos {
     const { cliente } = this.obterConfiguracao();
     await cliente.send(new DeleteObjectCommand({ Bucket: bucket, Key: chaveObjeto }), { abortSignal: sinal });
     if (!(await this.objetoAusente(cliente, bucket, chaveObjeto, sinal))) {
-      throw new Error('Exclusao fisica do objeto nao pode ser confirmada.');
+      throw new Error('Exclusão fisica do objeto não pode ser confirmada.');
     }
   }
 
@@ -177,11 +177,11 @@ export class ServicoArmazenamentoObjetos {
       const versoes = [...Versions, ...DeleteMarkers].filter((versao) => versao.Key === chaveObjeto);
       if (!versoes.length) return;
       for (const { VersionId } of versoes) {
-        if (!VersionId) throw new Error('Versao do objeto sem identificador.');
+        if (!VersionId) throw new Error('Versão do objeto sem identificador.');
         await cliente.send(new DeleteObjectCommand({ Bucket: bucket, Key: chaveObjeto, VersionId }));
       }
     }
-    throw new Error('Exclusao das versoes do objeto nao pode ser confirmada.');
+    throw new Error('Exclusão das versões do objeto não pode ser confirmada.');
   }
 
   /**
@@ -223,7 +223,7 @@ export class ServicoArmazenamentoObjetos {
     const secretAccessKey = process.env.ARMAZENAMENTO_S3_SECRET_ACCESS_KEY;
     const bucket = process.env.ARMAZENAMENTO_BUCKET_MIDIA;
     if (!endpoint || !accessKeyId || !secretAccessKey || !bucket) {
-      throw new ServiceUnavailableException('Armazenamento de anexos nao configurado.');
+      throw new ServiceUnavailableException('Armazenamento de anexos não configurado.');
     }
     this.configuracao = {
       bucket,

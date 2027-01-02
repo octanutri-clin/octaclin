@@ -31,6 +31,8 @@ export function ModelosTextoClinico({ tipo, conteudoAtual, aoAplicar, desabilita
   const [origem, setOrigem] = useState<OrigemModeloEvolucaoApi>('pessoal');
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
+  const [tentativa, setTentativa] = useState(0);
   const [aviso, setAviso] = useState<string | null>(null);
   const [confirmarArquivo, setConfirmarArquivo] = useState(false);
 
@@ -42,10 +44,10 @@ export function ModelosTextoClinico({ tipo, conteudoAtual, aoAplicar, desabilita
   useEffect(() => {
     let ativo = true;
     void listarModelosTextoClinico(tipo)
-      .then((pagina) => { if (ativo) setModelos(pagina.itens); })
-      .catch((falha) => { if (ativo) setErro(mensagemFalhaInterface(falha, 'Não foi possível carregar os modelos.')); });
+      .then((pagina) => { if (ativo) { setModelos(pagina.itens); setFalhaCarga(null); } })
+      .catch((falha) => { if (ativo) setFalhaCarga(mensagemFalhaInterface(falha, 'Não foi possível carregar os modelos.')); });
     return () => { ativo = false; };
-  }, [tipo]);
+  }, [tentativa, tipo]);
 
   async function aplicar() {
     if (!selecionado) return;
@@ -102,12 +104,13 @@ export function ModelosTextoClinico({ tipo, conteudoAtual, aoAplicar, desabilita
 
   return <section className="grid gap-3 rounded-md border border-linha bg-superficie p-3" aria-label="Modelos de texto clínico">
     <h4 className="text-sm font-semibold text-tinta">Modelos de texto</h4>
+    {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => setTentativa((atual) => atual + 1)} /> : null}
     {erro ? <AlertaOperacional mensagem={erro} /> : null}
     {aviso ? <p role="status" className="text-sm text-tinta">{aviso}</p> : null}
     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
       <div className="grid gap-1"><Rotulo htmlFor={`${id}-selecionar`}>Aplicar modelo</Rotulo>
         <Selecao id={`${id}-selecionar`} value={selecionado} onChange={(evento) => setSelecionado(evento.target.value)} disabled={desabilitado || ocupado}>
-          <option value="">{modelos.length ? 'Escolha um modelo' : 'Nenhum modelo salvo'}</option>
+          <option value="">{modelos.length ? 'Escolha um modelo' : falhaCarga ? 'Lista não carregada' : 'Nenhum modelo salvo'}</option>
           {modelos.map((modelo) => <option key={modelo.id} value={modelo.id}>{modelo.nome} · {modelo.origem === 'pessoal' ? 'Pessoal' : 'Clínica'}</option>)}
         </Selecao>
       </div>

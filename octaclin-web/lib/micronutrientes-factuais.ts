@@ -78,9 +78,12 @@ export function formatarFontesCurtas(fontes: string[], limite: number): string {
 export interface AnaliseMicronutrientesFactual { ajuda?:AjudaDietetica|null; calculadoEm: string; linhas: LinhaMicronutrienteFactual[]; /** Só quando a comparação foi pedida (FOOD06 T4a). */ referencias?: ReferenciasFactuais }
 export interface FiltrosMicronutrientesFactuais {
   grupo: 'todos' | 'minerais' | 'vitaminas'; cobertura: 'todas' | EstadoCoberturaFactual;
-  ordem: 'nome' | 'quantidade' | 'cobertura';
+  /** As duas ordens por percentual só têm efeito com a comparação calculada. */
+  ordem: 'nome' | 'quantidade' | 'cobertura' | 'percentual_menor' | 'percentual_maior';
   /** Só tem efeito quando a resposta traz a origem por nutriente. */
   origem?: 'todas' | 'entrada_manual' | 'atencao';
+  /** `comparaveis`: só quem tem percentual da RDA ou AI. Sem a comparação calculada, não esconde ninguém. */
+  referencia?: 'todos' | 'comparaveis';
 }
 const ESTADOS: EstadoCoberturaFactual[] = ['COMPLETO','PARCIAL','DESCONHECIDO','INCOMPATIVEL','INDISPONIVEL'];
 export const CAUSAS_COBERTURA_FACTUAL: Readonly<Record<string,string>> = Object.freeze({
@@ -199,15 +202,21 @@ export function lerLinhaMicronutrienteFactual(valor: unknown, codigo: CodigoMicr
     return {...campo,grupo:minerais.has(campo.codigo)?'minerais':'vitaminas',estado,contagens,causas,...(valorConhecido!==undefined?{valor:valorConhecido as number}:{})};
 }
 
-export function filtrarMicronutrientesFactuais(linhas: LinhaMicronutrienteFactual[], filtros: FiltrosMicronutrientesFactuais): LinhaMicronutrienteFactual[] {
+export function filtrarMicronutrientesFactuais(linhas: LinhaMicronutrienteFactual[], filtros: FiltrosMicronutrientesFactuais, referencias?: ReferenciasFactuais): LinhaMicronutrienteFactual[] {
+  const percentual=(l:LinhaMicronutrienteFactual)=>{const r=referencias?.nutrientes[l.codigo]?.referencia;return r?.estado==='comparavel'?r.percentual:undefined;};
   const nome=(a:LinhaMicronutrienteFactual,b:LinhaMicronutrienteFactual)=>a.rotulo.localeCompare(b.rotulo,'pt-BR') || a.codigo.localeCompare(b.codigo);
   const origemAceita=(l:LinhaMicronutrienteFactual)=>{
     const f=filtros.origem??'todas';if(f==='todas')return true;
     const r=l.origem?resumirOrigemLinha(l.origem):undefined;if(!r)return false;
     return f==='entrada_manual'?r.excecoes.some(e=>!e.atencao):r.excecoes.some(e=>e.atencao);
   };
-  return linhas.filter(l=>(filtros.grupo==='todos'||l.grupo===filtros.grupo)&&(filtros.cobertura==='todas'||l.estado===filtros.cobertura)&&origemAceita(l)).sort((a,b)=>{
+  return linhas.filter(l=>(filtros.grupo==='todos'||l.grupo===filtros.grupo)&&(filtros.cobertura==='todas'||l.estado===filtros.cobertura)&&origemAceita(l)&&(!referencias||filtros.referencia!=='comparaveis'||percentual(l)!==undefined)).sort((a,b)=>{
     if(filtros.ordem==='quantidade') return Number(a.valor===undefined)-Number(b.valor===undefined) || a.unidade.localeCompare(b.unidade) || (a.valor??0)-(b.valor??0) || nome(a,b);
+    if(referencias&&(filtros.ordem==='percentual_menor'||filtros.ordem==='percentual_maior')) {
+      const [x,y]=[percentual(a),percentual(b)];
+      // Sem percentual não é 0%: vem por último nas duas ordens.
+      return Number(x===undefined)-Number(y===undefined) || (filtros.ordem==='percentual_menor'?1:-1)*((x??0)-(y??0)) || nome(a,b);
+    }
     if(filtros.ordem==='cobertura') return ESTADOS.indexOf(a.estado)-ESTADOS.indexOf(b.estado) || nome(a,b);
     return nome(a,b);
   });

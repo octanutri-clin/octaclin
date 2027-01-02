@@ -15,7 +15,7 @@ export class ServicoModeracaoPiloto {
     if(!v?.trim() || [...v].length>max) throw new BadRequestException('Confira a justificativa e seu limite.');return v.trim();
   }
   async denunciar(u:UsuarioAutenticado,id:string,postId:string,comentarioId:string|undefined,d:ComandoPiloto & {motivo:string}) {
-    if(u.papel!=='Patient') throw new ForbiddenException('Acao exclusiva do paciente.');
+    if(u.papel!=='Patient') throw new ForbiddenException('Ação exclusiva do paciente.');
     const motivo=this.texto(d.motivo,1000);
     return this.base.executar(u,'comunidade',async c=>{
       const a=await this.publicacoes.ambiente(c,id),alvo=comentarioId ? await this.publicacoes.comentario(a,postId,comentarioId) : await this.publicacoes.post(a,postId);
@@ -56,10 +56,10 @@ export class ServicoModeracaoPiloto {
     exigirAutorProfissional(u);const justificativa=this.texto(d.justificativa,1000);
     return this.base.executar(u,'comunidade',async c=>{
       await this.publicacoes.circulos.circulo(c,id,true);const {rows}=await this.linhas(c,id,denunciaId),row=rows[0];
-      if(!row) throw new NotFoundException('Denuncia nao encontrada no escopo.');
+      if(!row) throw new NotFoundException('Denúncia não encontrada no escopo.');
       return this.base.comando(c,'moderacao.decidir',`${id}:${denunciaId}`,d,{retirar:d.retirar,justificativa},async()=>{
         this.base.versao(row.versao,d.versaoEsperada);
-        if(row.estado!=='aberta') throw new ForbiddenException('Denuncia ja revisada.');
+        if(row.estado!=='aberta') throw new ForbiddenException('Denúncia já revisada.');
         if(d.retirar) await this.publicacoes.ocultarAlvo(c,id,row.post_id,row.comentario_id ?? undefined);
         await c.m.query(`update denuncias_comunidade set estado=$4,versao=versao+1,revisado_por_usuario_id=$5,decisao_criptografada=$6 where tenant_id=$1 and circulo_id=$2 and id=$3`,[u.tenantId,id,denunciaId,d.retirar ? 'retirada' : 'mantida',u.usuarioId,this.base.conteudo.cifrar(`${u.tenantId}:denuncia:${denunciaId}:decisao`,{justificativa,retirar:d.retirar})]);
         return {id:denunciaId,versao:row.versao+1,estado:d.retirar ? 'retirada' : 'mantida'};

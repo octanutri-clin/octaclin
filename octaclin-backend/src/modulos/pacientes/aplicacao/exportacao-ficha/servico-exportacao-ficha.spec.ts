@@ -94,7 +94,7 @@ describe('exportação da ficha', () => {
     const zip = await montar(Array.from({ length: cabe }, () => anexo(Buffer.from('x')))).servico.exportar(usuario, pacienteId, {});
     await zip.return(undefined);
     await expect(montar(Array.from({ length: cabe + 1 }, () => anexo(Buffer.from('x')))).servico.exportar(usuario, pacienteId, {}))
-      .rejects.toMatchObject({ status: 413, message: 'Os anexos desta ficha passam do limite de uma exportacao.' });
+      .rejects.toMatchObject({ status: 413, message: 'Os anexos desta ficha passam do limite de uma exportação.' });
 
     // No limite, a contagem ainda vai no registro comum do fim, sem ZIP64.
     let fim: Uint8Array = new Uint8Array(0);
@@ -285,7 +285,7 @@ describe('PDF', () => {
       for (let p = 0; p < tabela.length; p += 4) calculada = (calculada + tabela.readUInt32BE(p)) >>> 0;
       expect(calculada).toBe(soma);
     }
-    expect(() => abrirWoff(Buffer.from('qualquer coisa'))).toThrow('Fonte WOFF invalida.');
+    expect(() => abrirWoff(Buffer.from('qualquer coisa'))).toThrow('Fonte WOFF inválida.');
   });
 });
 

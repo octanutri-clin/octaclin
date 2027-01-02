@@ -36,7 +36,7 @@ export function lerDataRevisaoPerfilEstrita(criptografia: CriptografiaDadosSensi
     if (typeof data !== 'string' || !dataCivilRevisaoValida(data)) throw new Error();
     return data;
   } catch {
-    throw new Error('Bloco de operacao invalido para reconciliacao de revisao.');
+    throw new Error('Bloco de operação inválido para reconciliação de revisão.');
   }
 }
 
@@ -46,7 +46,7 @@ export function idTarefaRevisaoPerfil(tenantId: string, pacienteId: string, data
 
 /** Converte 23:59:59 do dia civil no fuso clinico para um instante UTC. */
 export function vencimentoRevisaoPerfil(data: string): Date {
-  if (!dataCivilRevisaoValida(data)) throw new BadRequestException('Data de proxima revisao invalida.');
+  if (!dataCivilRevisaoValida(data)) throw new BadRequestException('Data de próxima revisão inválida.');
   const [ano, mes, dia] = data.split('-').map(Number);
   const horarioUtc = Date.UTC(ano, mes - 1, dia, 23, 59, 59);
   const formatador = new Intl.DateTimeFormat('en-US', {
@@ -71,7 +71,7 @@ async function usuarioResponsavel(gerenciador: EntityManager, tenantId: string, 
   const usuario = profissional?.usuarioId ? await gerenciador.getRepository(UsuarioOrm).findOne({
     select: { id: true }, where: { id: profissional.usuarioId, tenantId, ativo: true }
   }) : null;
-  if (!usuario) throw new BadRequestException('Profissional responsavel ativo necessario para a revisao.');
+  if (!usuario) throw new BadRequestException('Profissional responsável ativo necessário para a revisão.');
   return usuario.id;
 }
 

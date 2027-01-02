@@ -83,7 +83,13 @@ interface AlertaOperacionalProps {
   className?: string;
 }
 
-export function AlertaOperacional({ mensagem, className }: AlertaOperacionalProps) {
+interface AlertaFalhaProps extends AlertaOperacionalProps {
+  /** Para falha ao carregar: mostra o botão "Tentar novamente" dentro do alerta. */
+  aoTentarNovamente?: () => void;
+  tentando?: boolean;
+}
+
+export function AlertaOperacional({ mensagem, className, aoTentarNovamente, tentando = false }: AlertaFalhaProps) {
   return (
     <div
       role="alert"
@@ -92,8 +98,16 @@ export function AlertaOperacional({ mensagem, className }: AlertaOperacionalProp
         className
       )}
     >
-      <AlertTriangle size={17} className="mt-0.5 shrink-0" />
-      <span className="min-w-0 break-words">{mensagem}</span>
+      <AlertTriangle size={17} className="mt-0.5 shrink-0" aria-hidden="true" />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3">
+        <span className="min-w-0 break-words">{mensagem}</span>
+        {aoTentarNovamente ? (
+          <Botao type="button" variante="secundario" onClick={aoTentarNovamente} carregando={tentando}>
+            <RefreshCcw size={16} aria-hidden="true" />
+            Tentar novamente
+          </Botao>
+        ) : null}
+      </div>
     </div>
   );
 }

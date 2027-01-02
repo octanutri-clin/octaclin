@@ -42,7 +42,7 @@ export class ServicoApiPublica {
     const inicio = new Date(inicioEm);
     const fim = new Date(fimEm);
     if (fim <= inicio || fim.getTime() - inicio.getTime() > 366 * 86_400_000) {
-      throw new BadRequestException('O periodo da agenda deve ser positivo e ter no maximo 366 dias.');
+      throw new BadRequestException('O período da agenda deve ser positivo e ter no máximo 366 dias.');
     }
     const itens = await this.agenda.listarFeed(contexto.tenantId, { inicioEm, fimEm }, this.usuarioIntegracao(contexto));
     const consultasDoProfissional = itens.filter((item) => item.tipo === 'consulta');

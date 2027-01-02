@@ -22,7 +22,7 @@ const LARGURA_MAXIMA_PX = 12000;
 const ALTURA_MAXIMA_PX = 12000;
 const TOTAL_PIXELS_MAXIMO = 100_000_000;
 
-const ERRO_ESTRUTURA_INVALIDA = 'Estrutura da imagem invalida ou nao reconhecida.';
+const ERRO_ESTRUTURA_INVALIDA = 'Estrutura da imagem inválida ou não reconhecida.';
 
 function lerUInt24LE(buffer: Buffer, offset: number): number {
   return buffer[offset] | (buffer[offset + 1] << 8) | (buffer[offset + 2] << 16);
@@ -116,7 +116,7 @@ export function extrairDimensoesImagem(conteudo: Buffer, mimeType: string): Dime
   if (mimeType === 'image/png') return extrairDimensoesPng(conteudo);
   if (mimeType === 'image/jpeg') return extrairDimensoesJpeg(conteudo);
   if (mimeType === 'image/webp') return extrairDimensoesWebp(conteudo);
-  throw new BadRequestException('Tipo de imagem sem validacao de dimensoes disponivel.');
+  throw new BadRequestException('Tipo de imagem sem validação de dimensões disponível.');
 }
 
 /**
@@ -128,13 +128,13 @@ export function extrairDimensoesImagem(conteudo: Buffer, mimeType: string): Dime
 export function validarDimensoesImagem(conteudo: Buffer, mimeType: string): DimensoesImagem {
   const dimensoes = extrairDimensoesImagem(conteudo, mimeType);
   if (dimensoes.largura < 1 || dimensoes.altura < 1) {
-    throw new BadRequestException('Imagem com dimensoes invalidas.');
+    throw new BadRequestException('Imagem com dimensões inválidas.');
   }
   if (dimensoes.largura > LARGURA_MAXIMA_PX || dimensoes.altura > ALTURA_MAXIMA_PX) {
-    throw new BadRequestException('Imagem excede a largura ou altura maxima permitida.');
+    throw new BadRequestException('Imagem excede a largura ou altura máxima permitida.');
   }
   if (dimensoes.largura * dimensoes.altura > TOTAL_PIXELS_MAXIMO) {
-    throw new BadRequestException('Imagem excede a quantidade maxima de pixels permitida.');
+    throw new BadRequestException('Imagem excede a quantidade máxima de pixels permitida.');
   }
   return dimensoes;
 }
@@ -228,5 +228,5 @@ export function removerMetadadosImagem(conteudo: Buffer, mimeType: string): Buff
   if (mimeType === 'image/jpeg') return removerMetadadosJpeg(conteudo);
   if (mimeType === 'image/png') return removerMetadadosPng(conteudo);
   if (mimeType === 'image/webp') return removerMetadadosWebp(conteudo);
-  throw new BadRequestException('Tipo de imagem sem sanitizacao de metadados disponivel.');
+  throw new BadRequestException('Tipo de imagem sem sanitização de metadados disponível.');
 }

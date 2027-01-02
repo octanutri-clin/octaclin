@@ -69,7 +69,7 @@ const POLITICA_WEBHOOK_WHATSAPP = {
   maxTentativas: 600,
   janelaMs: 60 * 1000,
   bloqueioMs: 5 * 60 * 1000,
-  mensagemBloqueio: 'Muitas notificacoes do webhook WhatsApp. Tente novamente em alguns minutos.'
+  mensagemBloqueio: 'Muitas notificações do webhook WhatsApp. Tente novamente em alguns minutos.'
 };
 
 /**
@@ -136,15 +136,15 @@ export class ControladorWebhookWhatsApp implements OnModuleDestroy {
   ) {
     const tokenEsperado = process.env.META_WHATSAPP_WEBHOOK_VERIFY_TOKEN;
     if (!tokenEsperado) {
-      throw new ServiceUnavailableException('Webhook WhatsApp nao configurado.');
+      throw new ServiceUnavailableException('Webhook WhatsApp não configurado.');
     }
 
     if (modo !== 'subscribe' || !token || !this.segredosIguais(token, tokenEsperado)) {
-      throw new ForbiddenException('Token de verificacao invalido.');
+      throw new ForbiddenException('Token de verificação inválido.');
     }
 
     if (!desafio || !/^\d{1,64}$/.test(desafio)) {
-      throw new BadRequestException('Challenge de verificacao invalido.');
+      throw new BadRequestException('Challenge de verificação inválido.');
     }
 
     return desafio;
@@ -165,13 +165,13 @@ export class ControladorWebhookWhatsApp implements OnModuleDestroy {
 
     const appSecret = process.env.META_WHATSAPP_APP_SECRET?.trim();
     if (!appSecret) {
-      throw new ServiceUnavailableException('Assinatura do webhook WhatsApp nao configurada.');
+      throw new ServiceUnavailableException('Assinatura do webhook WhatsApp não configurada.');
     }
     this.validarAssinatura(requisicao, assinatura, appSecret);
 
     const tokenEsperado = process.env.META_WHATSAPP_WEBHOOK_RECEIVE_TOKEN;
     if (tokenEsperado && (!tokenRecebimento || !this.segredosIguais(tokenRecebimento, tokenEsperado))) {
-      throw new ForbiddenException('Token de recebimento invalido.');
+      throw new ForbiddenException('Token de recebimento inválido.');
     }
 
     const eventos = this.extrairEventos(payload);
@@ -188,7 +188,7 @@ export class ControladorWebhookWhatsApp implements OnModuleDestroy {
     if (!reservado) {
       const estado = await this.protecaoAbuso.obterEstadoIdempotencia(chaveReplay);
       if (estado === 'concluido') return { recebido: true, duplicado: true };
-      throw new ServiceUnavailableException('Webhook WhatsApp ja esta em processamento.');
+      throw new ServiceUnavailableException('Webhook WhatsApp já está em processamento.');
     }
 
     let persistencia = {
@@ -243,7 +243,7 @@ export class ControladorWebhookWhatsApp implements OnModuleDestroy {
         statuses: eventos.statuses,
         messages: eventos.messages
       });
-      throw new ServiceUnavailableException('Falha temporaria ao processar webhook WhatsApp.');
+      throw new ServiceUnavailableException('Falha temporária ao processar webhook WhatsApp.');
     }
 
     return { recebido: true, eventos: this.omitirDetalhes(eventos), persistencia };
@@ -257,20 +257,20 @@ export class ControladorWebhookWhatsApp implements OnModuleDestroy {
     const rawBody = requisicao.rawBody;
     if (!rawBody) {
       this.registrarAssinaturaInvalida('corpo_bruto_ausente', requisicao);
-      throw new BadRequestException('Corpo bruto do webhook indisponivel.');
+      throw new BadRequestException('Corpo bruto do webhook indisponível.');
     }
 
     const correspondencia = /^sha256=([a-f0-9]{64})$/i.exec(assinatura ?? '');
     if (!correspondencia) {
       this.registrarAssinaturaInvalida(assinatura ? 'formato_invalido' : 'assinatura_ausente', requisicao);
-      throw new ForbiddenException('Assinatura do webhook WhatsApp invalida.');
+      throw new ForbiddenException('Assinatura do webhook WhatsApp inválida.');
     }
 
     const esperada = createHmac('sha256', appSecret).update(rawBody).digest();
     const recebida = Buffer.from(correspondencia[1], 'hex');
     if (recebida.length !== esperada.length || !timingSafeEqual(recebida, esperada)) {
       this.registrarAssinaturaInvalida('hmac_divergente', requisicao);
-      throw new ForbiddenException('Assinatura do webhook WhatsApp invalida.');
+      throw new ForbiddenException('Assinatura do webhook WhatsApp inválida.');
     }
   }
 
@@ -361,7 +361,7 @@ export class ControladorWebhookWhatsApp implements OnModuleDestroy {
     const agora = Math.floor(Date.now() / 1000);
     for (const timestamp of timestamps) {
       if (!timestamp || !/^\d{1,16}$/.test(timestamp)) {
-        throw new ForbiddenException('Timestamp do webhook WhatsApp invalido.');
+        throw new ForbiddenException('Timestamp do webhook WhatsApp inválido.');
       }
       const valor = Number(timestamp);
       if (valor < agora - ATRASO_MAXIMO_SEGUNDOS || valor > agora + ADIANTAMENTO_MAXIMO_SEGUNDOS) {

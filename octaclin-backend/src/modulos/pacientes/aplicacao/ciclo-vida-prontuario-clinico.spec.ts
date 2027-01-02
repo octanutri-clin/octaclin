@@ -159,7 +159,7 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
     const c = montar('DELETED');
     const erro = await executar(c).then(() => undefined, (e: unknown) => e);
     expect(erro).toBeInstanceOf(NotFoundException);
-    expect((erro as Error).message).toBe('Paciente nao encontrado.');
+    expect((erro as Error).message).toBe('Paciente não encontrado.');
     expect(c.gravacoes).toEqual([]);
   });
 
@@ -168,13 +168,13 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
   });
 
   it.each(leituras)('%s: DELETED recebe o 404 de ficha inexistente', async (_nome, executar) => {
-    await expect(executar(montar('DELETED'))).rejects.toThrow(new NotFoundException('Paciente nao encontrado.'));
+    await expect(executar(montar('DELETED'))).rejects.toThrow(new NotFoundException('Paciente não encontrado.'));
   });
 
   it('a prévia do encaminhamento é leitura: DELETED recebe 404', async () => {
     const c = montar('DELETED');
     await expect(c.documentos.preverEncaminhamento('t-1', 'p-1', profissionalUsuario, { encaminhamento } as never))
-      .rejects.toThrow(new NotFoundException('Paciente nao encontrado.'));
+      .rejects.toThrow(new NotFoundException('Paciente não encontrado.'));
   });
 
   it('escrita sem lock exclusivo trava a ficha em modo compartilhado (serializa com a eliminação)', async () => {
@@ -192,10 +192,10 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
   it('revogar consentimento é protetivo: continua em DELETION_PENDING; DELETED recebe 404', async () => {
     const pendente = montar('DELETION_PENDING');
     await expect(pendente.consentimentos.revogar('t-1', 'p-1', 'consentimento-1', superAdmin))
-      .rejects.toThrow('Consentimento ativo nao encontrado.'); // passou pela ficha; o consentimento falso não existe
+      .rejects.toThrow('Consentimento ativo não encontrado.'); // passou pela ficha; o consentimento falso não existe
     const eliminada = montar('DELETED');
     await expect(eliminada.consentimentos.revogar('t-1', 'p-1', 'consentimento-1', superAdmin))
-      .rejects.toThrow('Paciente nao encontrado.');
+      .rejects.toThrow('Paciente não encontrado.');
   });
 
   it('envio por e-mail: eliminação depois da primeira transação não carimba o documento como enviado', async () => {
@@ -280,7 +280,7 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
       const c = montar('ACTIVE');
       prepararSerie(c);
       c.repo(EvolucaoFotograficaOrm).save.mockImplementation(async (valor?: unknown) => { c.ficha.statusCicloVida = 'DELETED'; return valor as never; });
-      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).rejects.toThrow(new NotFoundException('Paciente nao encontrado.'));
+      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).rejects.toThrow(new NotFoundException('Paciente não encontrado.'));
       expect(c.armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
       expect(c.repo(EvolucaoFotograficaOrm).delete).not.toHaveBeenCalled();
     });
@@ -292,7 +292,7 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
         c.ficha.statusCicloVida = 'DELETED';
         return [{ id: 'arquivo-1', bucket: 'b', chaveObjeto: 'k' }] as never;
       });
-      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).rejects.toThrow('Paciente nao encontrado.');
+      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).rejects.toThrow('Paciente não encontrado.');
       expect(c.armazenamento.excluirObjetoVerificado).not.toHaveBeenCalled();
     });
 
@@ -304,7 +304,7 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
         { id: 'arquivo-1', bucket: 'b', chaveObjeto: 'k1' }, { id: 'arquivo-2', bucket: 'b', chaveObjeto: 'k2' }
       ] as never);
       c.armazenamento.excluirObjetoVerificado.mockImplementation(async () => { c.ficha.statusCicloVida = 'DELETED'; });
-      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).rejects.toThrow('Paciente nao encontrado.');
+      await expect(c.fotos.excluir('t-1', 'p-1', 'evolucao-1', superAdmin)).rejects.toThrow('Paciente não encontrado.');
       expect(c.armazenamento.excluirObjetoVerificado).toHaveBeenCalledTimes(1);
       expect(c.repo(EvolucaoFotograficaOrm).delete).not.toHaveBeenCalled();
     });
@@ -339,7 +339,7 @@ describe('CV-02b — prontuário clínico respeita o ciclo de vida da ficha', ()
     it('ficha eliminada (DELETED) durante a reserva: não grava compensação e devolve o erro original', async () => {
       const c = montar('ACTIVE');
       preparar(c);
-      const original = new NotFoundException('Paciente nao encontrado.');
+      const original = new NotFoundException('Paciente não encontrado.');
       c.mobile.solicitarUploadMidia.mockImplementation(async () => { c.ficha.statusCicloVida = 'DELETED'; throw original; });
       await expect(c.fotos.solicitarUpload('t-1', 'p-1', dadosUpload, superAdmin)).rejects.toBe(original);
       expect(c.repo(EvolucaoFotograficaOrm).save).toHaveBeenCalledTimes(1); // só a criação da série
