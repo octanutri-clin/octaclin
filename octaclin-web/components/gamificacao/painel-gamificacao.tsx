@@ -25,6 +25,7 @@ import {
   obterConfiguracaoGamificacao
 } from '@/lib/gamificacao-api';
 import { PacienteResumo, ProfissionalResumo, RespostaPaginada } from '@/lib/cadastros-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 interface FormularioCirculo {
   profissionalId: string;
@@ -137,7 +138,7 @@ export function PainelGamificacao() {
       setDesafio((atual) => ({ ...atual, profissionalId: atual.profissionalId || profissionalId, pacienteId: atual.pacienteId || pacienteId }));
       setBadge((atual) => ({ ...atual, pacienteId: atual.pacienteId || pacienteId }));
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar gamificação.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar gamificação.'));
     } finally {
       setCarregando(false);
     }
@@ -154,7 +155,7 @@ export function PainelGamificacao() {
       await carregar(atualizada);
       setSucesso('Configuração de gamificação atualizada.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao atualizar configuração.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao atualizar configuração.'));
     } finally {
       setSalvando(false);
     }
@@ -177,7 +178,7 @@ export function PainelGamificacao() {
       setPost((atual) => ({ ...atual, circuloId: criado.id, pacienteId: circulo.pacienteId }));
       setSucesso('Círculo criado e paciente adicionado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar círculo.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar círculo.'));
     } finally {
       setSalvando(false);
     }
@@ -196,7 +197,7 @@ export function PainelGamificacao() {
       });
       setSucesso(`Post criado com status ${criado.status}.`);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar post.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar post.'));
     } finally {
       setSalvando(false);
     }
@@ -226,7 +227,7 @@ export function PainelGamificacao() {
       setRanking([participacao]);
       setSucesso('Desafio criado e progresso atualizado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar desafio.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar desafio.'));
     } finally {
       setSalvando(false);
     }
@@ -239,7 +240,7 @@ export function PainelGamificacao() {
       setRanking(await carregarRankingDesafio(desafioId));
       setSucesso('Ranking atualizado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar ranking.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar ranking.'));
     }
   }
 
@@ -259,7 +260,7 @@ export function PainelGamificacao() {
       setBadges((atuais) => [criado, ...atuais]);
       setSucesso('Badge criado e concedido.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao conceder badge.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao conceder badge.'));
     } finally {
       setSalvando(false);
     }

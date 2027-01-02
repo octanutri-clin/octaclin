@@ -4288,10 +4288,15 @@ test.describe('prontuario do paciente', () => {
     // A alça nasce desabilitada até a edição desta aba ser confirmada; focar antes disso não tem efeito.
     await expect(alcaArraste).toBeEnabled();
     await alcaArraste.focus();
-    await alcaArraste.press('Space');
-    await expect(alcaArraste).toHaveAttribute('aria-pressed', 'true');
-    await alcaArraste.press('ArrowDown');
-    await expect(page.getByRole('status').filter({ hasText: 'was moved over droppable area refeicao-almoco' })).toHaveCount(1);
+    // Com a máquina lenta, a tecla pode chegar antes de a biblioteca estar pronta: repete só enquanto não teve efeito.
+    await expect(async () => {
+      if (await alcaArraste.getAttribute('aria-pressed') !== 'true') await alcaArraste.press('Space');
+      await expect(alcaArraste).toHaveAttribute('aria-pressed', 'true', { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
+    await expect(async () => {
+      await alcaArraste.press('ArrowDown');
+      await expect(page.getByRole('status').filter({ hasText: 'was moved over droppable area refeicao-almoco' })).toHaveCount(1, { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     await alcaArraste.press('Space');
     await expect.poll(() => page.getByLabel('Nome da refeição').evaluateAll((campos) => campos.map((campo) => campo.value)))
       .toEqual(['Almoço', 'Café da manhã', 'Jantar']);

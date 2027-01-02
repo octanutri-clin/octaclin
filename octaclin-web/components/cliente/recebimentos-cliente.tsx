@@ -5,9 +5,10 @@ import { BadgeDollarSign, Download, RefreshCcw } from 'lucide-react';
 import { Botao, classesBotao } from '@/components/ui/botao';
 import { Campo, Rotulo } from '@/components/ui/campo';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
-import { BarraCarregamento } from '@/components/ui/feedback';
+import { BarraCarregamento, AlertaOperacional } from '@/components/ui/feedback';
 import { FaixaAcoes } from '@/components/ui/faixa-acoes';
 import { ResumoRecebimentosApi, formatarValorBRL, obterRecebimentosAgenda } from '@/lib/agenda-api';
+import { mensagemErro } from '@/lib/erros-interface';
 
 /** Primeiro e ultimo dia do mes corrente, em `yyyy-MM-dd` para o campo `date`. */
 function mesCorrente() {
@@ -71,7 +72,7 @@ export function ResumoRecebimentos({ contexto = 'gestor', pacienteId }: ResumoRe
         })
       );
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar recebimentos.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar recebimentos.'));
     } finally {
       setCarregando(false);
     }
@@ -165,11 +166,7 @@ export function ResumoRecebimentos({ contexto = 'gestor', pacienteId }: ResumoRe
 
   return (
     <div className="grid gap-4">
-      {erro ? (
-        <p role="alert" className="rounded-md border border-perigo-borda bg-perigo-suave p-3 text-sm text-perigo-forte">
-          {erro}
-        </p>
-      ) : null}
+      {erro ? <AlertaOperacional mensagem={erro} aoTentarNovamente={() => void carregar(inicio, fim)} /> : null}
 
       <Cartao>
         <CartaoCabecalho className="flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">

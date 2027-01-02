@@ -8,6 +8,7 @@ import {
   obterKitInicialCliente
 } from '@/lib/onboarding-operacoes-api';
 import { KitInicialSeletor } from '@/components/kit-inicial/kit-inicial-seletor';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 export function KitInicialClinicaCliente({ podeGerenciar }: { podeGerenciar: boolean }) {
   const [estado, setEstado] = useState<EstadoKitInicialClinicaApi | null>(null);
@@ -24,7 +25,7 @@ export function KitInicialClinicaCliente({ podeGerenciar }: { podeGerenciar: boo
       setEstado(await obterKitInicialCliente(signal));
     } catch (erroAtual) {
       if (signal?.aborted) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Não foi possível carregar o kit inicial.');
+      setErro(mensagemErro(erroAtual, 'Não foi possível carregar o kit inicial.'));
     } finally {
       if (!signal?.aborted) setCarregando(false);
     }
@@ -54,7 +55,7 @@ export function KitInicialClinicaCliente({ podeGerenciar }: { podeGerenciar: boo
         : 'Kit inicial instalado. A equipe profissional pode revisar os materiais e completar as estruturas.');
       return true;
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Não foi possível instalar o kit.');
+      setErro(mensagemErroAcao(erroAtual, 'Não foi possível instalar o kit.'));
       return false;
     } finally {
       setSalvando(false);

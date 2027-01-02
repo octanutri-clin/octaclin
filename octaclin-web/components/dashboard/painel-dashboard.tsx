@@ -35,6 +35,7 @@ import { Metrica } from '@/components/ui/metrica';
 import { ModalConfirmacao } from '@/components/ui/modal';
 import { DecisaoReagendamentoAposFalta } from '@/components/agenda/decisao-reagendamento-apos-falta';
 import { GuiaConfiguracaoClinica } from './guia-configuracao-clinica';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 const periodos: { valor: PeriodoDashboardClinico; rotulo: string }[] = [
   { valor: 'hoje', rotulo: 'Hoje' },
@@ -166,7 +167,7 @@ export function PainelDashboard() {
       }
     } catch (erroAtual) {
       if (silencioso || controlador.signal.aborted || sequencia !== sequenciaRequisicao.current) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar o painel clínico.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar o painel clínico.'));
     } finally {
       if (!silencioso && sequencia === sequenciaRequisicao.current) setCarregando(false);
     }
@@ -212,7 +213,7 @@ export function PainelDashboard() {
       setSucesso(mensagem);
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao executar a ação.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao executar a ação.'));
     } finally {
       setProcessando(null);
     }

@@ -44,10 +44,14 @@ export function BibliotecaGruposSubstituicoes({ pacienteId, administracao = fals
   const [confirmarCompartilhamento, setConfirmarCompartilhamento] = useState(false);
   const controladorDetalhe = useRef<AbortController | null>(null);
   const sequenciaDetalhe = useRef(0);
+  const sequenciaLista = useRef(0);
   const idempotenciaRef = useRef<{ fingerprint: string; chave: string } | null>(null);
   const alvoEdicaoRef = useRef<{ id: string; revisao: number } | null>(null);
 
   const carregar = useCallback(async (signal?: AbortSignal) => {
+    // A releitura depois de salvar não é cancelada: se o filtro mudou no meio, só a última resposta vale.
+    const sequencia = ++sequenciaLista.current;
+    const antiga = () => signal?.aborted || sequencia !== sequenciaLista.current;
     setErro(null);
     setFalhaCarga(null);
     try {
@@ -55,11 +59,11 @@ export function BibliotecaGruposSubstituicoes({ pacienteId, administracao = fals
         pagina, limite: 25, busca: busca.trim().length >= 3 ? busca.trim() : undefined, categoria: categoria.trim() || undefined,
         escopo: escopo === 'todos' ? undefined : escopo, estado, favoritos: favoritos || undefined, etiqueta: etiqueta.trim() || undefined
       }, signal, administracao);
-      if (signal?.aborted) return;
+      if (antiga()) return;
       setGrupos(resposta.itens);
       setTotal(resposta.total);
     } catch (falha) {
-      if (signal?.aborted) return;
+      if (antiga()) return;
       // Os grupos na tela são de outro filtro ou página: não respondem ao que foi pedido agora.
       setGrupos([]);
       setTotal(0);

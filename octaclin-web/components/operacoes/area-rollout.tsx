@@ -9,6 +9,7 @@ import { AlertaOperacional, AlertaSucesso, EstadoVazio } from '@/components/ui/f
 import { atualizarFeatureFlagsOperacionais, carregarFeatureFlagsOperacionais } from '@/lib/operacoes-api';
 import { listarTenantsOnboarding, TenantOnboardingOperacional } from '@/lib/onboarding-operacoes-api';
 import { PainelOperacoesControlador } from './use-painel-operacoes';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 function statusClasse(status: string) {
   if (status === 'critico' || status === 'falha' || status === 'indisponivel') return 'text-perigo';
@@ -26,13 +27,15 @@ export function AreaRollout({ controlador }: { controlador: PainelOperacoesContr
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
+  const [falhaClinicas, setFalhaClinicas] = useState<string | null>(null);
+  const [tentativa, setTentativa] = useState(0);
 
   useEffect(() => {
     if (areaAtiva !== 'rollout') return;
     void listarTenantsOnboarding()
       .then((resultado) => setTenants(resultado.itens.filter((tenant) => tenant.cicloVidaStatus !== 'encerrado')))
-      .catch((erroAtual) => setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar clínicas.'));
-  }, [areaAtiva]);
+      .catch((erroAtual) => setFalhaClinicas(mensagemErro(erroAtual, 'Falha ao carregar clínicas.')));
+  }, [areaAtiva, tentativa]);
 
   useEffect(() => {
     if (!tenantId) {
@@ -46,7 +49,7 @@ export function AreaRollout({ controlador }: { controlador: PainelOperacoesContr
         setIaClinica(resultado.flags.find((flag) => flag.chave === 'ia.clinica')?.habilitada ?? false);
         setMobileSync(resultado.flags.find((flag) => flag.chave === 'mobile.sync')?.habilitada ?? false);
       })
-      .catch((erroAtual) => setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar funcionalidades.'));
+      .catch((erroAtual) => setErro(mensagemErro(erroAtual, 'Falha ao carregar funcionalidades.')));
   }, [tenantId]);
 
   async function salvar() {
@@ -62,7 +65,7 @@ export function AreaRollout({ controlador }: { controlador: PainelOperacoesContr
       setSucesso('Funcionalidades atualizadas para a clínica selecionada e registradas na auditoria.');
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao atualizar rollout.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao atualizar rollout.'));
     } finally {
       setSalvando(false);
     }
@@ -81,6 +84,7 @@ export function AreaRollout({ controlador }: { controlador: PainelOperacoesContr
 
   return (
     <section id="operacoes-rollout-painel" role="tabpanel" aria-labelledby="operacoes-rollout-aba" className="grid gap-4">
+      {falhaClinicas ? <AlertaOperacional mensagem={falhaClinicas} aoTentarNovamente={() => { setFalhaClinicas(null); setTentativa((atual) => atual + 1); }} /> : null}
       {erro ? <AlertaOperacional mensagem={erro} /> : null}
       {sucesso ? <AlertaSucesso mensagem={sucesso} /> : null}
       {rollout ? (

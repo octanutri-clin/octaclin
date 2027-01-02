@@ -3,6 +3,7 @@
 import { createContext, type Dispatch, type ReactNode, type SetStateAction, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ehSessaoEncerrada } from '@/components/portal/entrar-novamente';
 import { obterPortalPaciente, type PortalPacienteApi } from '@/lib/portal-api';
+import { mensagemErro } from '@/lib/erros-interface';
 
 interface ContextoPortalPaciente {
   portal: PortalPacienteApi | null;
@@ -30,7 +31,7 @@ export function PortalPacienteProvider({ children }: { children: ReactNode }) {
       setPortal(await obterPortalPaciente());
     } catch (erroAtual) {
       setSessaoEncerrada(ehSessaoEncerrada(erroAtual));
-      setErroCarregamento(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar portal.');
+      setErroCarregamento(mensagemErro(erroAtual, 'Falha ao carregar portal.'));
     } finally {
       setCarregando(false);
     }

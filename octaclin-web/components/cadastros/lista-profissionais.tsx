@@ -21,6 +21,7 @@ import {
   listarProfissionaisArquivados,
   restaurarProfissional
 } from '@/lib/cadastros-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 interface FormularioProfissional {
   email: string;
@@ -100,7 +101,7 @@ export function ListaProfissionais() {
     try {
       setDados(await listarProfissionais({ pagina, limite }));
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar profissionais.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar profissionais.'));
     } finally {
       setCarregando(false);
     }
@@ -125,7 +126,7 @@ export function ListaProfissionais() {
       await carregar();
       setSucesso(mensagem);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao salvar profissional.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao salvar profissional.'));
     } finally {
       setSalvando(false);
     }
@@ -158,7 +159,7 @@ export function ListaProfissionais() {
       setUltimoArquivado(profissional);
       setProfissionalParaArquivar(null);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao arquivar profissional.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao arquivar profissional.'));
     } finally {
       setArquivandoId(null);
     }
@@ -170,7 +171,7 @@ export function ListaProfissionais() {
     try {
       setArquivados((await listarProfissionaisArquivados({ limite: 100 })).itens);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar a lixeira de profissionais.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar a lixeira de profissionais.'));
     } finally {
       setCarregandoLixeira(false);
     }
@@ -186,7 +187,7 @@ export function ListaProfissionais() {
       await carregar();
       setSucesso(`${profissional.nome} foi restaurado e poderá entrar novamente.`);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao restaurar profissional.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao restaurar profissional.'));
     } finally {
       setRestaurandoId(null);
     }

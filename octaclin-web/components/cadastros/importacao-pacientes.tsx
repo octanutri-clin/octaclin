@@ -11,6 +11,7 @@ import {
   importarPacientes
 } from '@/lib/cadastros-api';
 import { enviarAnexosImportados, type ResultadoAnexosImportacao } from '@/lib/importacao-pacientes-anexos';
+import { mensagemErroAcao } from '@/lib/erros-interface';
 
 interface ImportacaoPacientesProps {
   aberto: boolean;
@@ -91,7 +92,7 @@ export function ImportacaoPacientes({ aberto, profissionais, aoFechar, aoConclui
       setRelatorio({ ...resultado });
       setImportado(!previa);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao processar o arquivo.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao processar o arquivo.'));
     } finally {
       setProcessando(false);
     }

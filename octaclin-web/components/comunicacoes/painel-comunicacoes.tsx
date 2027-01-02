@@ -28,6 +28,7 @@ import {
 } from '@/lib/comunicacoes-api';
 import { PacienteResumo, ProfissionalResumo, RespostaPaginada } from '@/lib/cadastros-api';
 import { CaixaRespostaPortalPaciente } from './caixa-resposta-portal-paciente';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 interface UltimoStatusMeta {
   status?: string;
@@ -535,7 +536,7 @@ export function PainelComunicacoes() {
       if (silencioso) setErro(null);
     } catch (erroAtual) {
       if (silencioso) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar comunicações.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar comunicações.'));
     } finally {
       if (!silencioso) setCarregando(false);
     }
@@ -559,7 +560,7 @@ export function PainelComunicacoes() {
       setFormularioMensagem((atual) => ({ ...atual, canalId: criado.id, templateId: '' }));
       setSucesso('Canal criado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar canal.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar canal.'));
     } finally {
       setSalvando(false);
     }
@@ -590,7 +591,7 @@ export function PainelComunicacoes() {
       setEditandoTemplateId(null);
       setSucesso(editandoTemplateId ? 'Template atualizado.' : 'Template criado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar template.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar template.'));
     } finally {
       setSalvando(false);
     }
@@ -606,7 +607,7 @@ export function PainelComunicacoes() {
       setTemplates(atualizados);
       setSucesso(`${resultado.quantidadeCriada} modelo(s) inicial(is) adicionado(s).`);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao adicionar modelos iniciais.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao adicionar modelos iniciais.'));
     } finally {
       setSalvando(false);
     }
@@ -666,7 +667,7 @@ export function PainelComunicacoes() {
       if (erroAtual instanceof ErroApiComunicacoes && erroAtual.status === 409) {
         setConfirmacaoOptOut(erroAtual.message);
       } else {
-        setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao disparar mensagem.');
+        setErro(mensagemErroAcao(erroAtual, 'Falha ao disparar mensagem.'));
       }
     } finally {
       setSalvando(false);
@@ -714,7 +715,7 @@ export function PainelComunicacoes() {
       setConversaSelecionadaId(pacienteAssociacaoId);
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao associar contato.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao associar contato.'));
     } finally {
       setSalvando(false);
     }
@@ -740,7 +741,7 @@ export function PainelComunicacoes() {
       setTextoNotaWhatsapp('');
       setSucesso(statusAtendimentoNota === 'resolvido' ? 'Conversa marcada como resolvida.' : 'Nota interna registrada.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao registrar nota interna.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao registrar nota interna.'));
     } finally {
       setSalvando(false);
     }

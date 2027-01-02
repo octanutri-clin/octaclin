@@ -46,7 +46,7 @@ export function AreaAuditoriaCliente() {
       <div className="rounded-lg border border-linha bg-white p-5">
         <h2 className="text-xl font-semibold text-texto-forte">Auditoria da clínica</h2>
         <p className="mt-2 text-sm text-texto-suave">Consulte as ações registradas na sua clínica, da mais recente para a mais antiga. Conteúdo clínico e detalhes internos ficam protegidos.</p>
-        <p id="auditoria-ajuda" className="mt-2 text-xs text-texto-suave">Datas e horários em UTC. Os filtros de usuário, ação e tipo de recurso usam correspondência exata. Usuários são identificados pelo código da conta; ações de sistema ou de usuários indisponíveis não exibem esse código.</p>
+        <p id="auditoria-ajuda" className="mt-2 text-xs text-texto-suave">Datas e horários de Brasília. Os filtros de usuário, ação e tipo de recurso usam correspondência exata. Usuários são identificados pelo código da conta; ações de sistema ou de usuários indisponíveis não exibem esse código.</p>
         <form onSubmit={filtrar} aria-describedby="auditoria-ajuda" className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label className="grid gap-1 text-sm">Data inicial<input type="date" name="inicio" className={campo} /></label>
           <label className="grid gap-1 text-sm">Data final<input type="date" name="fim" className={campo} /></label>
@@ -68,7 +68,7 @@ export function AreaAuditoriaCliente() {
         {!dados.itens.length ? <p role="status" className="text-sm text-texto-suave">Nenhum registro encontrado para os filtros selecionados.</p> : (
           <ul aria-label="Registros de auditoria" className="divide-y divide-linha">
             {dados.itens.map((item, indice) => <li key={`${item.criadoEm}-${indice}`} className="grid gap-2 py-4 first:pt-0 sm:grid-cols-2">
-              <div><time dateTime={item.criadoEm} className="text-sm font-semibold text-texto-forte">{new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC' }).format(new Date(item.criadoEm))} UTC</time>
+              <div><time dateTime={item.criadoEm} className="text-sm font-semibold text-texto-forte">{new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Sao_Paulo' }).format(new Date(item.criadoEm))}</time>
                 <p className="mt-1 break-all text-sm text-texto-forte">{item.acao}</p></div>
               <dl className="grid gap-1 text-xs text-texto-suave">
                 <div><dt className="inline font-medium">Usuário: </dt><dd className="inline break-all">{item.usuarioId ?? 'Sistema ou usuário indisponível'}</dd></div>

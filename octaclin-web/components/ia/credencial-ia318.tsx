@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
 import { requisitarIa318 } from "@/lib/rascunhos318-api";
+import { mensagemErroAcao } from "@/lib/erros-interface";
 export function CredencialIa318({ piloto = false }: { piloto?: boolean }) {
   const [estado, setEstado] = useState<{
       estado: string;
@@ -74,7 +75,7 @@ export function CredencialIa318({ piloto = false }: { piloto?: boolean }) {
       );
     } catch (e) {
       setMensagem(
-        e instanceof Error ? e.message : "Não foi possível concluir.",
+        mensagemErroAcao(e, "Não foi possível concluir."),
       );
     } finally {
       setBusy(false);

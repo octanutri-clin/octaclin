@@ -25,7 +25,7 @@ interface ErroComStatus {
   requestId?: unknown;
 }
 
-const PADRAO_TECNICO = /(?:internal server error|falha http|http\s*\d{3}|cannot\s+(?:get|post|put|patch|delete)|failed to fetch|networkerror|syntaxerror|typeerror|statuscode|stack trace|\/interno\/|<!doctype|<html)/i;
+const PADRAO_TECNICO = /(?:internal server error|falha http|http\s*\d{3}|cannot\s+(?:get|post|put|patch|delete)|failed to fetch|networkerror|syntaxerror|typeerror|load failed|network connection was lost|connection appears to be offline|statuscode|stack trace|\/interno\/|<!doctype|<html)/i;
 
 function statusDoErro(erro: unknown): number | undefined {
   if (!erro || typeof erro !== 'object') return undefined;
@@ -52,7 +52,16 @@ function mensagemDeObjeto(valor: unknown): string | undefined {
   return undefined;
 }
 
+const QUEDA_DE_CONEXAO = /failed to fetch|fetch failed|load failed|networkerror|network connection was lost|connection appears to be offline/i;
+
+/** O `fetch` que não chega ao servidor lança `TypeError` com o texto do navegador, em inglês. */
+function ehQuedaDeConexao(erro: unknown): boolean {
+  return erro instanceof TypeError && QUEDA_DE_CONEXAO.test(erro.message);
+}
+
 function mensagemDoErro(erro: unknown): string | undefined {
+  // Queda de conexão ou erro de programação: o texto é do navegador, nunca do servidor.
+  if (erro instanceof TypeError) return undefined;
   const original = erro instanceof Error ? erro.message : typeof erro === 'string' ? erro : undefined;
   if (!original?.trim()) return undefined;
   const texto = original.trim();
@@ -141,4 +150,21 @@ function classificarSemRequestId(erro: unknown, mensagemPadrao: string): FalhaIn
 
 export function mensagemFalhaInterface(erro: unknown, mensagemPadrao: string): string {
   return classificarFalhaInterface(erro, mensagemPadrao).mensagem;
+}
+
+function mensagemDoServidor(erro: unknown, mensagemPadrao: string): string {
+  const mensagem = erro instanceof Error ? mensagemDoErro(erro) : undefined;
+  return mensagem && !PADRAO_TECNICO.test(mensagem) ? mensagem : mensagemPadrao;
+}
+
+/** Falha ao carregar: a mensagem do servidor, ou a da tela quando a internet caiu. */
+export function mensagemErro(erro: unknown, mensagemPadrao: string): string {
+  if (ehQuedaDeConexao(erro)) return `${mensagemPadrao.split(/[.!?]/)[0].trim()}. Confira sua internet e tente novamente.`;
+  return mensagemDoServidor(erro, mensagemPadrao);
+}
+
+/** Falha ao salvar ou enviar: sem resposta, a ação pode ter sido concluída no servidor. */
+export function mensagemErroAcao(erro: unknown, mensagemPadrao: string): string {
+  if (ehQuedaDeConexao(erro)) return 'A conexão falhou e não sabemos se a ação foi concluída. Confira antes de repetir.';
+  return mensagemDoServidor(erro, mensagemPadrao);
 }

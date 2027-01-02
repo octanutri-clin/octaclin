@@ -235,6 +235,73 @@ test.describe('avisos do portal do paciente', () => {
     });
   });
 
+  for (const chegou of [true, false]) {
+    test(`envio sem resposta: conferir a conversa diz que a mensagem ${chegou ? 'chegou' : 'não chegou'}`, async ({ page }) => {
+      await preparar(page);
+      const TEXTO = 'Texto sintético igual ao de ontem.';
+      const mensagem = (id) => ({ id, autor: 'paciente', texto: TEXTO, criadoEm: '2026-12-01T12:00:00.000Z' });
+      let mensagens = [mensagem('antiga')];
+      await page.route(em('/api/portal/paciente/conversa'), (rota) => rota.fulfill(json(200, { id: 'c-1', status: 'aguardando_clinica', ultimaMensagemEm: '2026-12-01T12:00:00.000Z', atrasada: false, mensagens })));
+      await page.route(em('/api/portal/paciente/conversa/mensagens'), (rota) => { if (chegou) mensagens = [...mensagens, mensagem('nova')]; return rota.abort('internetdisconnected'); });
+      await page.goto('/portal/mensagens');
+      const conversa = page.getByRole('region', { name: 'Conversa segura com a clínica' });
+      await expect(conversa.getByText(TEXTO)).toHaveCount(1);
+      const campo = page.getByLabel('Nova mensagem');
+      await campo.fill(TEXTO);
+      await page.getByRole('button', { name: 'Enviar mensagem' }).click();
+      await expect(page.getByRole('alert').filter({ hasText: 'A conexão falhou e não sabemos se a ação foi concluída.' })).toBeVisible();
+      await expect(campo).toHaveValue(TEXTO);
+      await expect(page.getByRole('button', { name: 'Copiar mensagem' })).toBeVisible();
+      expect((await new AxeBuilder({ page }).include('main').analyze()).violations).toEqual([]);
+      await semRolagemLateral(page);
+      await page.getByRole('button', { name: 'Ver se a mensagem chegou' }).click();
+      if (chegou) {
+        await expect(page.getByText('Sua mensagem chegou à clínica. Não precisa enviar de novo.')).toBeVisible();
+        await expect(campo).toHaveValue('');
+      } else {
+        await expect(page.getByRole('alert').filter({ hasText: 'Sua mensagem não chegou.' })).toBeVisible();
+        await expect(campo).toHaveValue(TEXTO);
+        await expect(page.getByRole('button', { name: 'Enviar mensagem' })).toBeEnabled();
+      }
+      await expect(page.getByRole('button', { name: 'Ver se a mensagem chegou' })).toHaveCount(0);
+    });
+  }
+
+  test('copiar a mensagem que não foi enviada diz se deu certo', async ({ page }) => {
+    await preparar(page);
+    await page.addInitScript(() => {
+      window.copiados = []; window.negar = false;
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (texto) => { if (window.negar) throw new Error('negado'); window.copiados.push(texto); } } });
+    });
+    await page.route(em('/api/portal/paciente/conversa/mensagens'), (rota) => rota.fulfill(json(429, { mensagem: 'Muitas tentativas seguidas.' })));
+    await page.goto('/portal/mensagens');
+    await page.getByLabel('Nova mensagem').fill('Texto sintético.');
+    await page.getByRole('button', { name: 'Enviar mensagem' }).click();
+    const copiar = page.getByRole('button', { name: 'Copiar mensagem' });
+    await copiar.click();
+    await expect(page.getByText('Texto copiado.')).toBeVisible();
+    expect(await page.evaluate(() => window.copiados)).toEqual(['Texto sintético.']);
+    // O servidor recusou: a mensagem com certeza não chegou, e não há o que conferir.
+    await expect(page.getByRole('button', { name: 'Ver se a mensagem chegou' })).toHaveCount(0);
+    await page.evaluate(() => { window.negar = true; });
+    await copiar.click();
+    await expect(page.getByText('Não foi possível copiar. Selecione o texto e copie.')).toBeVisible();
+  });
+
+  test('receita retirada pela equipe sai da lista com uma mensagem clara', async ({ page }) => {
+    await preparar(page);
+    await page.route(em('/api/portal/paciente/preferencias/receitas'), (rota) => rota.fulfill(json(200, { email: false, whatsapp: false, push: false })));
+    await page.route(em('/api/portal/paciente/receitas'), (rota) => rota.fulfill(json(200, [
+      { id: 'r-1', nome: 'Receita retirada sintética', enviadoEm: '2026-12-01T12:00:00.000Z' }, { id: 'r-2', nome: 'Receita ativa sintética', enviadoEm: '2026-12-01T12:00:00.000Z' }])));
+    await page.route(em('/api/portal/paciente/receitas/r-1'), (rota) => rota.fulfill(json(404, { mensagem: 'Receita compartilhada não encontrada.' })));
+    await page.goto('/portal/receitas');
+    await page.getByRole('article').filter({ hasText: 'Receita retirada sintética' }).getByRole('button', { name: 'Abrir receita' }).click();
+    await expect(page.getByText(/Esta receita não está mais disponível\./)).toBeVisible();
+    await expect(page.getByText('Receita retirada sintética')).toHaveCount(0);
+    await expect(page.getByText('Receita ativa sintética')).toBeVisible();
+    await semRolagemLateral(page);
+  });
+
   test('a conversa mostra quantos caracteres foram usados e avisa no limite', async ({ page }) => {
     await preparar(page);
     await page.goto('/portal/mensagens');

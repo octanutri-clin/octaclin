@@ -34,6 +34,7 @@ import {
 import { PacienteResumo, ProfissionalResumo } from '@/lib/cadastros-api';
 import { PerguntaEditor } from './tipos';
 import { useProtecaoAlteracoesNaoSalvas } from '@/lib/usar-protecao-alteracoes-nao-salvas';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 function mapearPergunta(pergunta: PerguntaApi): PerguntaEditor {
   return {
@@ -342,7 +343,7 @@ export function useWorkspaceQuestionarios() {
     } catch (erroAtual) {
       if (sequencia !== sequenciaLeituraRespostas.current) return;
       setRespostasRecebidas([]);setLeituraClinica(null);
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar respostas do formulário.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar respostas do formulário.'));
     } finally {
       if (sequencia === sequenciaLeituraRespostas.current) setCarregandoRespostas(false);
     }
@@ -388,7 +389,7 @@ export function useWorkspaceQuestionarios() {
       setMatrizLongitudinal(matriz);
     } catch (erroAtual) {
       if (sequencia !== sequenciaLeituraMatriz.current) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar a matriz longitudinal.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar a matriz longitudinal.'));
     } finally {
       if (sequencia === sequenciaLeituraMatriz.current) setCarregandoMatriz(false);
     }
@@ -460,7 +461,7 @@ export function useWorkspaceQuestionarios() {
         setLeituraClinica(null);
       }
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar questionários.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar questionários.'));
     } finally {
       setCarregando(false);
     }
@@ -485,7 +486,7 @@ export function useWorkspaceQuestionarios() {
       setPaginaQuestionarios(pagina);
       await selecionarQuestionario(resposta.itens[0] ?? null, true);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar questionários.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar questionários.'));
     } finally {
       setCarregando(false);
     }
@@ -510,7 +511,7 @@ export function useWorkspaceQuestionarios() {
       await selecionarQuestionario(criado, true);
       setSucesso('Questionário criado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar questionário.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar questionário.'));
     } finally {
       setSalvando(false);
     }
@@ -531,7 +532,7 @@ export function useWorkspaceQuestionarios() {
       setAlteracoesQuestionarioPendentes(false);
       setSucesso('Questionário salvo.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao salvar questionário.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao salvar questionário.'));
     } finally {
       setSalvando(false);
     }
@@ -550,7 +551,7 @@ export function useWorkspaceQuestionarios() {
       await selecionarQuestionario(duplicado);
       setSucesso('Questionário duplicado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao duplicar questionário.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao duplicar questionário.'));
     } finally {
       setSalvando(false);
     }
@@ -574,7 +575,7 @@ export function useWorkspaceQuestionarios() {
       await selecionarQuestionario(criado);
       setSucesso(`Modelo aplicado: ${modelo.titulo}.`);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar questionário a partir do modelo.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar questionário a partir do modelo.'));
     } finally {
       setSalvando(false);
     }
@@ -606,7 +607,7 @@ export function useWorkspaceQuestionarios() {
       setSelecionadaId(mapeada.id);
       setSucesso('Pergunta criada.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar pergunta.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar pergunta.'));
     } finally {
       setSalvando(false);
     }
@@ -646,7 +647,7 @@ export function useWorkspaceQuestionarios() {
       setPerguntasPendentes(ids => ids.filter(id => id !== perguntaSelecionada.id));
       setSucesso('Pergunta salva.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao salvar pergunta.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao salvar pergunta.'));
     } finally {
       setSalvando(false);
     }
@@ -682,7 +683,7 @@ export function useWorkspaceQuestionarios() {
       });
       setSucesso('Retorno de avaliação recorrente criado para o paciente selecionado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar agendamento.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar agendamento.'));
     } finally {
       setSalvando(false);
     }
@@ -703,7 +704,7 @@ export function useWorkspaceQuestionarios() {
       setSucesso('Questionário arquivado.');
       setConfirmandoArquivarQuestionario(false);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao arquivar questionário.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao arquivar questionário.'));
     } finally {
       setSalvando(false);
     }
@@ -771,7 +772,7 @@ export function useWorkspaceQuestionarios() {
       setLinkFormulario(envio.linkFormulario);
       setSucesso('Link do formulário gerado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao gerar link do formulário.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao gerar link do formulário.'));
     } finally {
       setSalvando(false);
     }
@@ -790,7 +791,7 @@ export function useWorkspaceQuestionarios() {
       setSelecionadaId(mapeada.id);
       setSucesso('Pergunta incluida da biblioteca.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao incluir pergunta da biblioteca.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao incluir pergunta da biblioteca.'));
     } finally {
       setSalvando(false);
     }

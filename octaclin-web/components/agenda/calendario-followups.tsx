@@ -10,6 +10,7 @@ import {
 } from '@/lib/agenda-api';
 import { Botao } from '@/components/ui/botao';
 import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
+import { AlertaOperacional } from '@/components/ui/feedback';
 
 const UNIDADES: Array<{ valor: UnidadeFollowupAgenda; rotulo: string }> = [
   { valor: 'mes', rotulo: 'meses antes' }, { valor: 'quinzena', rotulo: 'quinzenas antes' },
@@ -39,6 +40,7 @@ export function CalendarioFollowups({ consultaId, inicioEm, timezone = 'America/
   const [frequencia, setFrequencia] = useState<'mensal' | 'quinzenal' | 'semanal' | 'diaria'>('diaria');
   const [quantidade, setQuantidade] = useState(3);
   const [primeira, setPrimeira] = useState(3);
+  const [tentativa, setTentativa] = useState(0);
 
   async function carregar() {
     const resultado = consultaId ? await obterFollowupsConsulta(consultaId) : await obterPadraoFollowupsAgenda();
@@ -60,7 +62,7 @@ export function CalendarioFollowups({ consultaId, inicioEm, timezone = 'America/
       })
       .catch(() => { if (ativo) setErro('Não foi possível carregar o calendário de lembretes.'); });
     return () => { ativo = false; };
-  }, [consultaId]);
+  }, [consultaId, tentativa]);
 
   function atualizar(indice: number, valores: Partial<EtapaFollowupAgenda>) {
     setDados((atual) => atual ? { ...atual, etapas: atual.etapas.map((etapa, posicao) => posicao === indice ? { ...etapa, ...valores } : etapa) } : atual);
@@ -115,7 +117,7 @@ export function CalendarioFollowups({ consultaId, inicioEm, timezone = 'America/
         <h3 className="font-semibold">{consultaId ? 'Follow-ups desta consulta' : 'Calendário padrão de follow-ups'}</h3>
         <p className="text-sm text-texto-suave">{consultaId ? `Origem: ${detalhe?.origem === 'personalizado' ? 'personalizado' : 'padrão da clínica'}.` : 'Defina quantos avisos serão programados antes de cada consulta.'} Cada etapa usa um canal autorizado pelo paciente. Limite: 30 envios por consulta.</p>
       </div>
-      {erro ? <p role="alert" className="text-sm text-red-700">{erro}</p> : null}
+      {erro ? <AlertaOperacional mensagem={erro} aoTentarNovamente={dados ? undefined : () => { setErro(null); setTentativa((atual) => atual + 1); }} /> : null}
       {sucesso ? <p role="status" className="text-sm text-green-700">{sucesso}</p> : null}
       {!dados ? <p className="text-sm">{erro ? 'Calendário indisponível.' : 'Carregando calendário…'}</p> : (
         <>

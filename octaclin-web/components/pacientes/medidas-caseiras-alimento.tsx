@@ -13,6 +13,7 @@ import type { MedidaCaseiraAplicadaApi, MedidaCaseiraReferenciaApi } from '@/lib
 import { calcularPesoMedidaCaseira } from '@/lib/medidas-caseiras-plano';
 import { useDialogos } from '@/components/ui/dialogos';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
+import { AlertaOperacional } from '@/components/ui/feedback';
 
 type Campo = 'nome' | 'quantidadeReferencia' | 'pesoReferenciaGramas';
 type Formulario = { nome: string; quantidadeReferencia: string; pesoReferenciaGramas: string; escopo: 'pessoal' | 'clinica' };
@@ -46,6 +47,7 @@ export function MedidasCaseirasAlimento({ alimentoId, quantidade, aplicada, refe
   const [carregando, setCarregando] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
+  const [falhaCarga, setFalhaCarga] = useState<{ mensagem: string; pagina: number } | null>(null);
   const [mensagem, setMensagem] = useState('');
   const [formulario, setFormulario] = useState<Formulario>(formularioVazio);
   const [editando, setEditando] = useState<MedidaCaseiraAlimentoApi | null>(null);
@@ -62,6 +64,7 @@ export function MedidasCaseirasAlimento({ alimentoId, quantidade, aplicada, refe
     const requisicao = ++sequencia.current;
     setCarregando(true);
     setErro('');
+    setFalhaCarga(null);
     try {
       const resultado = await listarMedidasCaseirasAlimento(alimentoId, proximaPagina, 25, undefined, origemBiblioteca);
       if (sequencia.current !== requisicao || !montado.current) return;
@@ -70,7 +73,7 @@ export function MedidasCaseirasAlimento({ alimentoId, quantidade, aplicada, refe
       setPagina(resultado.pagina);
     } catch (falha) {
       if (sequencia.current === requisicao && montado.current) {
-        setErro(mensagemFalhaInterface(falha, 'Não foi possível carregar as medidas deste alimento.'));
+        setFalhaCarga({ mensagem: mensagemFalhaInterface(falha, 'Não foi possível carregar as medidas deste alimento.'), pagina: proximaPagina });
       }
     } finally {
       if (sequencia.current === requisicao && montado.current) setCarregando(false);
@@ -197,9 +200,10 @@ export function MedidasCaseirasAlimento({ alimentoId, quantidade, aplicada, refe
       </div>
       {aberto ? <div className="grid gap-3">
         {carregando ? <p role="status" className="text-sm text-texto-suave">Carregando medidas…</p> : null}
+        {falhaCarga ? <AlertaOperacional mensagem={falhaCarga.mensagem} aoTentarNovamente={() => void carregar(falhaCarga.pagina)} /> : null}
         {erro ? <p role="alert" className="text-sm text-alerta-forte">{erro}</p> : null}
         {mensagem ? <p role="status" className="text-sm text-texto-suave">{mensagem}</p> : null}
-        {!carregando && !erro && itens.length === 0 ? <p className="text-sm text-texto-suave">Nenhuma medida ativa para este alimento.</p> : null}
+        {!carregando && !erro && !falhaCarga && itens.length === 0 ? <p className="text-sm text-texto-suave">Nenhuma medida ativa para este alimento.</p> : null}
         {itens.length ? <ul className="grid gap-2">{itens.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-linha bg-superficie p-2">
           <div><p className="font-medium text-tinta">{item.nome}</p><p className="text-xs text-texto-suave">{item.quantidadeReferencia} {item.nome} = {item.pesoReferenciaGramas} g · {item.escopo === 'pessoal' ? 'Pessoal' : 'Clínica'}</p></div>
           <div className="flex flex-wrap gap-2">

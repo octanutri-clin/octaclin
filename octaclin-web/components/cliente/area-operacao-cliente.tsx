@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { CalendarDays, RefreshCw } from 'lucide-react';
 import { obterPainelOperacaoCliente, PainelOperacaoClienteApi } from '@/lib/cliente-api';
+import { mensagemErro } from '@/lib/erros-interface';
 
 function percentual(valor: number | null): string {
   return valor === null ? 'Sem dados' : `${valor}%`;
@@ -38,7 +39,7 @@ export function AreaOperacaoCliente() {
         if (!controlador.signal.aborted) setPainel(dados);
       })
       .catch((falha) => {
-        if (!controlador.signal.aborted) setErro(falha instanceof Error ? falha.message : 'Não foi possível carregar os indicadores.');
+        if (!controlador.signal.aborted) setErro(mensagemErro(falha, 'Não foi possível carregar os indicadores.'));
       })
       .finally(() => {
         if (!controlador.signal.aborted) setCarregando(false);

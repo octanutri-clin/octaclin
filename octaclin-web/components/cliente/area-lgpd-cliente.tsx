@@ -13,6 +13,7 @@ import {
   StatusPedidoLgpdCliente,
   TipoPedidoLgpdCliente
 } from '@/lib/cliente-api';
+import { AlertaOperacional } from '@/components/ui/feedback';
 
 function rotuloStatus(status: StatusPedidoLgpdCliente) {
   if (status === 'em_tratamento') return 'Em tratamento';
@@ -45,7 +46,7 @@ export function AreaLgpdCliente() {
     const controlador = new AbortController();
     void listarPedidosLgpdCliente(filtros, controlador.signal)
       .then((resultado) => { if (!controlador.signal.aborted) { setDados(resultado); setErro(null); } })
-      .catch(() => { if (!controlador.signal.aborted) setErro('Não foi possível carregar os pedidos LGPD. Tente novamente.'); })
+      .catch(() => { if (!controlador.signal.aborted) setErro('Não foi possível carregar os pedidos LGPD.'); })
       .finally(() => { if (!controlador.signal.aborted) setCarregando(false); });
     return () => controlador.abort();
   }, [filtros, atualizacao]);
@@ -119,7 +120,7 @@ export function AreaLgpdCliente() {
           </label>
         </div>
       </div>
-      {erro ? <p role="alert" className="rounded-md border border-perigo-borda bg-white p-4 text-sm text-perigo">{erro}</p> : null}
+      {erro ? <AlertaOperacional mensagem={erro} aoTentarNovamente={dados || carregando ? undefined : () => { setErro(null); setCarregando(true); setAtualizacao((atual) => atual + 1); }} /> : null}
       {carregando ? <p role="status" className="text-sm text-texto-suave">Carregando pedidos…</p> : null}
       {dados ? <div className="rounded-lg border border-linha bg-white p-5">
         {!dados.itens.length ? <p role="status" className="text-sm text-texto-suave">Nenhum pedido encontrado.</p> : (

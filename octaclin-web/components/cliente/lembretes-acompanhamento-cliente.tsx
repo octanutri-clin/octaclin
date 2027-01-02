@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import { Botao } from '@/components/ui/botao';
+import { AlertaOperacional } from '@/components/ui/feedback';
 
 interface ConfiguracaoLembretes {
   plano: { ativo: boolean; intervaloDias: number; ativadoEm?: string };
@@ -14,6 +15,7 @@ export function LembretesAcompanhamentoCliente() {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
   const [sucesso, setSucesso] = useState('');
+  const [tentativa, setTentativa] = useState(0);
 
   useEffect(() => {
     let ativo = true;
@@ -24,7 +26,7 @@ export function LembretesAcompanhamentoCliente() {
       .catch(() => { if (ativo) setErro('Não foi possível carregar os lembretes.'); })
       .finally(() => { if (ativo) setCarregando(false); });
     return () => { ativo = false; };
-  }, []);
+  }, [tentativa]);
 
   async function salvar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -48,7 +50,7 @@ export function LembretesAcompanhamentoCliente() {
     <h2 className="text-base font-semibold">Lembretes de acompanhamento</h2>
     <p className="mt-1 text-sm text-texto-suave">Desligados por padrão. A ativação vale para novos planos publicados e novas tarefas. Avisos genéricos aparecem no portal e seguem por um canal externo apenas quando permitido pelo paciente.</p>
     {carregando ? <p role="status" className="mt-3">Carregando configuração…</p> : null}
-    {erro ? <p role="alert" className="mt-3 text-perigo">{erro}</p> : null}
+    {erro ? <AlertaOperacional className="mt-3" mensagem={erro} aoTentarNovamente={configuracao ? undefined : () => { setErro(''); setCarregando(true); setTentativa((atual) => atual + 1); }} /> : null}
     {sucesso ? <p role="status" className="mt-3 text-sucesso-forte">{sucesso}</p> : null}
     {configuracao ? <form onSubmit={(evento) => void salvar(evento)} className="mt-4 grid gap-4">
       <fieldset className="grid gap-2 rounded-md border border-linha p-3">
