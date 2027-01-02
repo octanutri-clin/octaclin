@@ -17,9 +17,20 @@ test('Node usa uma base compartilhada com zlib e OpenSSL corrigidos antes dos es
     // SQ-2026-261 (2026-12-11): busybox, busybox-binsh e ssl_client 1.37.0-r31 -> correcao 1.37.0-r32 (CVE-2026-140044).
     assert.match(conteudo, /^FROM node:[^\n]+ AS base\nRUN apk add --no-cache --upgrade zlib=1\.4-r0 'libssl3>=3\.5\.9-r1' 'libcrypto3>=3\.5\.9-r1' 'busybox>=1\.37\.0-r32' 'busybox-binsh>=1\.37\.0-r32' 'ssl_client>=1\.37\.0-r32'$/m);
     assert.equal((conteudo.match(/^FROM .+ AS base$/gm) ?? []).length, 1);
-    for (const estagio of ['deps', 'build', 'deps-prod', 'runtime']) {
-      assert.match(conteudo, new RegExp(`^FROM base AS ${estagio}$`, 'm'));
+    for (const [origem, estagio] of [['base', 'ferramentas'], ['ferramentas', 'deps'], ['ferramentas', 'build'], ['ferramentas', 'deps-prod'], ['base', 'runtime']]) {
+      assert.match(conteudo, new RegExp(`^FROM ${origem} AS ${estagio}$`, 'm'));
     }
+  }
+});
+
+// O Node 26 nao traz o Corepack. Ele vem do registro oficial, e sem versao exata e hash o build aceitaria qualquer conteudo.
+test('o Corepack entra em versao exata e conferido por SHA-512, so no estagio de ferramentas', () => {
+  for (const caminho of dockerfiles.slice(0, 2)) {
+    const conteudo = readFileSync(caminho, 'utf8').replace(/\r\n/g, '\n');
+    const estagios = conteudo.split(/^(?=FROM )/m).slice(1);
+    const ferramentas = estagios.find((estagio) => /^FROM base AS ferramentas$/m.test(estagio)) ?? '';
+    assert.match(ferramentas, /wget -qO \/tmp\/corepack\.tgz https:\/\/registry\.npmjs\.org\/corepack\/-\/corepack-\d+\.\d+\.\d+\.tgz \\\n {2}&& echo "[0-9a-f]{128} {2}\/tmp\/corepack\.tgz" \| sha512sum -c - \\\n {2}&& npm install --global --ignore-scripts /);
+    assert.equal(estagios.filter((estagio) => /corepack (?:enable|prepare)|\bnpm install/.test(estagio)).length, 1, caminho);
   }
 });
 

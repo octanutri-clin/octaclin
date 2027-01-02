@@ -57,7 +57,7 @@ updates:
           - "reflect-metadata"
     # NestJS 12 e ESM-only e o backend e CommonJS: @nestjs/jwt 12 quebrou o Jest
     # ("Must use import to load ES Module") nas PRs #463/#464, e @nestjs/config 12
-    # (#489) so carregava via require(esm) do Node 22. O major volta a ser proposto
+    # (#489) so carregava via require(esm) do Node. O major volta a ser proposto
     # quando o backend migrar para ESM; o comentario "@dependabot ignore" nao
     # fechou essas PRs, entao a decisao fica versionada aqui.
     ignore:
