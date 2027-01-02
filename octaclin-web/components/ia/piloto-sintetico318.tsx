@@ -6,6 +6,7 @@ import {
   ModeloIa318,
   requisitarIa318,
 } from "@/lib/rascunhos318-api";
+import { mensagemErro } from "@/lib/erros-interface";
 interface Saida {
   itens: { texto: string; refs: string[] }[];
   limitacoes: string[];
@@ -119,7 +120,7 @@ export function PilotoSintetico318() {
       await fn(c.signal);
     } catch (e) {
       if (g === geracao.current && !c.signal.aborted) {
-        setErro(e instanceof Error ? e.message : "Revisão indisponível.");
+        setErro(mensagemErro(e, "Revisão indisponível."));
         setPrevia(null);
         setSaida(null);
         setNotas("");

@@ -7,6 +7,7 @@ import {
   type PreviaIa318,
   type ConfigIa318,
 } from "@/lib/rascunhos318-api";
+import { mensagemErroAcao } from "@/lib/erros-interface";
 function ConteudoRascunhosIa318({
   pacienteId,
   aoConfirmar,
@@ -154,7 +155,7 @@ function ConteudoRascunhosIa318({
       }
     } catch (e) {
       if (epoch.current === n && !c.signal.aborted)
-        setMensagem(e instanceof Error ? e.message : "Não foi possível gerar.");
+        setMensagem(mensagemErroAcao(e, "Não foi possível gerar."));
     } finally {
       if (epoch.current === n) setBusy(false);
     }
@@ -189,9 +190,7 @@ function ConteudoRascunhosIa318({
     } catch (e) {
       if (epoch.current === n && !c.signal.aborted)
         setMensagem(
-          e instanceof Error
-            ? e.message
-            : "Confirmação não recebida. Confira o histórico antes de tentar novamente.",
+          mensagemErroAcao(e, "Confirmação não recebida. Confira o histórico antes de tentar novamente."),
         );
     } finally {
       if (epoch.current === n) setBusy(false);

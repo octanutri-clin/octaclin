@@ -16,6 +16,7 @@ import {
   type PreviaEquivalenciasApi
 } from '@/lib/equivalencias-plano-api';
 import type { AlternativaEdicao, DocumentoEdicaoPlano } from '@/lib/edicao-plano';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 const NUTRIENTES: { valor: NutrienteEquivalencia; rotulo: string; unidade: string }[] = [
   { valor: 'energiaKcal', rotulo: 'Energia', unidade: 'kcal' },
@@ -181,7 +182,7 @@ export function PainelEquivalenciaNutriente<T extends AlternativaEdicao>(props: 
       }
     }).catch((falha: unknown) => {
       if (generationRef.current === generation && !controller.signal.aborted) {
-        setErro(falha instanceof Error ? falha.message : 'Não foi possível calcular as equivalências.');
+        setErro(mensagemErro(falha, 'Não foi possível calcular as equivalências.'));
       }
     }).finally(() => {
       if (generationRef.current === generation) setCarregando(false);
@@ -211,7 +212,7 @@ export function PainelEquivalenciaNutriente<T extends AlternativaEdicao>(props: 
       const resultado = await salvarPreferenciasEquivalencia({ preferencias, revisaoEsperada: revisaoPreferencias });
       setPreferencias(resultado.preferencias); setRevisaoPreferencias(resultado.revisao);
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível salvar as preferências.');
+      setErro(mensagemErroAcao(falha, 'Não foi possível salvar as preferências.'));
     } finally { setSalvandoPreferencias(false); }
   }
 

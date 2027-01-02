@@ -18,6 +18,7 @@ import {
 } from '@/lib/ia-api';
 import { PacienteResumo, RespostaPaginada } from '@/lib/cadastros-api';
 import { ArquivoMidiaApi, listarArquivosMidia } from '@/lib/mobile-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 interface FormularioSentimento {
   pacienteId: string;
@@ -99,7 +100,7 @@ export function PainelIa() {
       setSentimento((atual) => ({ ...atual, pacienteId: atual.pacienteId || bootstrap.pacientes.itens[0]?.id || '' }));
       setAlimento((atual) => ({ ...atual, pacienteId: atual.pacienteId || bootstrap.pacientes.itens[0]?.id || '' }));
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar IA.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar IA.'));
     } finally {
       setCarregando(false);
     }
@@ -119,7 +120,7 @@ export function PainelIa() {
       setAnalises((atuais) => [resultado, ...atuais].slice(0, 6));
       setSucesso(`Sentimento analisado com frustração ${formatarScore(resultado.frustracaoScore)}.`);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao analisar sentimento.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao analisar sentimento.'));
     } finally {
       setProcessando(false);
     }
@@ -139,7 +140,7 @@ export function PainelIa() {
       setReconhecimentos((atuais) => [resultado, ...atuais].slice(0, 6));
       setSucesso(`Reconhecimento alimentar criado por ${resultado.provedor}.`);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao reconhecer alimento.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao reconhecer alimento.'));
     } finally {
       setProcessando(false);
     }
@@ -158,7 +159,7 @@ export function PainelIa() {
       setAnalises((atuais) => atuais.map((item) => (item.id === id ? atualizada : item)));
       setSucesso('Revisão humana registrada.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao registrar revisão.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao registrar revisão.'));
     } finally {
       setRevisandoId(null);
     }
@@ -177,7 +178,7 @@ export function PainelIa() {
       setReconhecimentos((atuais) => atuais.map((item) => (item.id === id ? atualizado : item)));
       setSucesso('Revisão humana registrada.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao registrar revisão.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao registrar revisão.'));
     } finally {
       setRevisandoId(null);
     }
@@ -209,7 +210,7 @@ export function PainelIa() {
       .catch((erroAtual) => {
         if (ativo) {
           setImagens([]);
-          setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar imagens clínicas.');
+          setErro(mensagemErro(erroAtual, 'Falha ao carregar imagens clínicas.'));
         }
       })
       .finally(() => {

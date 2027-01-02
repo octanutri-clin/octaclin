@@ -21,6 +21,7 @@ import {
   type MicronutrientesPor100gApi
 } from '@/lib/plano-alimentar-api';
 import { CAMPOS_MICRONUTRIENTES_PLANO } from '@/lib/micronutrientes-plano';
+import { AlertaOperacional } from '@/components/ui/feedback';
 
 type Formulario = FormularioAlimentoPersonalizadoApi;
 
@@ -83,6 +84,8 @@ export function AlimentosPersonalizados({ podeEditar, contextoSelecao, aoSelecio
   const [carregando, setCarregando] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
+  const [falhaCarga, setFalhaCarga] = useState('');
+  const [tentativa, setTentativa] = useState(0);
   const [mensagem, setMensagem] = useState('');
   const [formulario, setFormulario] = useState<Formulario>(formularioVazio);
   const [editando, setEditando] = useState<AlimentoPersonalizadoApi | null>(null);
@@ -112,7 +115,7 @@ export function AlimentosPersonalizados({ podeEditar, contextoSelecao, aoSelecio
     const controller = new AbortController();
     const requisicao = ++sequencia.current;
     const temporizador = window.setTimeout(async () => {
-      setCarregando(true); setErro('');
+      setCarregando(true); setErro(''); setFalhaCarga('');
       try {
         const consulta = { pagina, limite: 25, ...(escopo ? { escopo } : {}) };
         const resultado = busca.trim()
@@ -121,13 +124,13 @@ export function AlimentosPersonalizados({ podeEditar, contextoSelecao, aoSelecio
         if (!montado.current || controller.signal.aborted || requisicao !== sequencia.current) return;
         setItens(resultado.itens); setTotal(resultado.total);
       } catch (falha) {
-        if (!controller.signal.aborted && montado.current && requisicao === sequencia.current) setErro(mensagemFalhaInterface(falha, 'Não foi possível carregar os alimentos personalizados.'));
+        if (!controller.signal.aborted && montado.current && requisicao === sequencia.current) setFalhaCarga(mensagemFalhaInterface(falha, 'Não foi possível carregar os alimentos personalizados.'));
       } finally {
         if (!controller.signal.aborted && montado.current && requisicao === sequencia.current) setCarregando(false);
       }
     }, busca.trim() ? 300 : 0);
     return () => { window.clearTimeout(temporizador); controller.abort(); };
-  }, [aberto, busca, buscaCurta, escopo, pagina, versaoFormulario]);
+  }, [aberto, busca, buscaCurta, escopo, pagina, tentativa, versaoFormulario]);
 
   async function selecionar(alimento: AlimentoPersonalizadoApi) {
     if (!estadoSelecaoAtual.current.podeEditar || !alimento.ativo || carregando) return;
@@ -254,13 +257,14 @@ export function AlimentosPersonalizados({ podeEditar, contextoSelecao, aoSelecio
     {mensagem ? <p role="status" className="text-xs text-texto-suave">{mensagem}</p> : null}
     {buscaCurta ? <p role="alert" className="text-xs text-perigo">Use pelo menos 3 letras ou números para pesquisar alimentos personalizados.</p> : null}
     {erro && !buscaCurta ? <p role="alert" className="text-xs text-perigo">{erro}</p> : null}
+    {aberto && falhaCarga && !buscaCurta ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => { setFalhaCarga(''); setTentativa((atual) => atual + 1); }} /> : null}
     {aberto ? <div className="grid gap-3">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_12rem]">
         <div className="grid gap-1"><Rotulo htmlFor={`${id}-busca`}>Buscar alimentos personalizados</Rotulo><Campo id={`${id}-busca`} value={busca} maxLength={240} autoComplete="off" placeholder="Digite pelo menos 3 caracteres" onChange={e => { setBusca(e.target.value); setPagina(1); }} /></div>
         <div className="grid gap-1"><Rotulo htmlFor={`${id}-escopo`}>Disponibilidade</Rotulo><Selecao id={`${id}-escopo`} value={escopo} onChange={e => { setEscopo(e.target.value as typeof escopo); setPagina(1); }}><option value="">Pessoal e clínica</option><option value="pessoal">Pessoal</option><option value="clinica">Clínica</option></Selecao></div>
       </div>
       {carregando ? <p role="status" className="text-sm text-texto-suave">Carregando biblioteca…</p> : null}
-      {!carregando && !erro && !buscaCurta && itens.length === 0 ? <p className="text-sm text-texto-suave">{busca.trim() ? 'Nenhum alimento encontrado.' : 'Ainda não há alimentos nesta biblioteca.'}</p> : null}
+      {!carregando && !erro && !falhaCarga && !buscaCurta && itens.length === 0 ? <p className="text-sm text-texto-suave">{busca.trim() ? 'Nenhum alimento encontrado.' : 'Ainda não há alimentos nesta biblioteca.'}</p> : null}
       {!buscaCurta && itens.length ? <><p className="text-xs text-texto-suave" role="status">Mostrando {itens.length} de {total} alimentos. Selecione para aplicar uma revisão ao item atual.</p><ul className="grid max-h-72 gap-2 overflow-auto">{itens.map(alimento => <li key={alimento.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-linha p-2">
         <div className="min-w-0"><p className="break-words text-sm font-medium text-tinta">{alimento.nome}{alimento.preparacao ? `, ${alimento.preparacao}` : ''}</p><p className="text-xs text-texto-suave">{alimento.escopo === 'pessoal' ? 'Pessoal' : 'Clínica'} · revisão {alimento.revisao} · base {alimento.baseOrigem.pesoGramas} g · {alimento.disponivelParaCalculo ? 'composição calculável' : 'composição parcial'}</p></div>
         <div className="flex flex-wrap gap-2"><button type="button" aria-pressed={alimento.favorito === true} aria-label={`${alimento.favorito ? 'Remover' : 'Adicionar'} ${alimento.nome} ${alimento.favorito ? 'dos' : 'aos'} favoritos`} disabled={favoritosEmAtualizacao.has(alimento.id)} onClick={() => void alternarFavorito(alimento)} className="min-h-11 min-w-11 rounded px-3 text-primaria hover:bg-superficie-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaria"><Star aria-hidden="true" size={18} fill={alimento.favorito ? 'currentColor' : 'none'} /></button><Botao type="button" tamanho="sm" disabled={!podeEditar || carregando || salvando || criacaoIncerta} onClick={() => selecionar(alimento)}>Aplicar revisão</Botao>{podeEditar && alimento.podeEditar ? <><Botao type="button" tamanho="sm" disabled={salvando || criacaoIncerta} onClick={() => void iniciarEdicao(alimento)}>Editar</Botao><Botao type="button" tamanho="sm" variante="fantasma" disabled={salvando || criacaoIncerta} onClick={() => void desativar(alimento)}>Desativar</Botao></> : null}</div>

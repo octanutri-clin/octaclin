@@ -6,6 +6,7 @@ import {
   DetalheRevisaoFormularioApi, PaginaRevisoesFormularioApi,
   listarRevisoesFormulario, obterRevisaoFormulario, revisarEnvioQuestionario
 } from '@/lib/questionarios-api';
+import { AlertaOperacional } from '@/components/ui/feedback';
 
 function mostrarValor(valor: unknown): string {
   if (valor === null || valor === undefined) return 'Sem resposta';
@@ -32,22 +33,26 @@ export function FilaRevisaoFormularios({ envioInicial }: { envioInicial?: string
   const [carregando, setCarregando] = useState(Boolean(envioInicial));
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
+  const [falhaLista, setFalhaLista] = useState(false);
+  const [carregandoLista, setCarregandoLista] = useState(false);
 
   const carregarLista = useCallback(async () => {
+    setCarregandoLista(true);
     try {
-      const resposta = await listarRevisoesFormulario(pagina);
-      setLista(resposta);
-      setErro('');
+      setLista(await listarRevisoesFormulario(pagina));
+      setFalhaLista(false);
     } catch {
-      setErro('Não foi possível carregar a fila de revisão.');
+      setFalhaLista(true);
+    } finally {
+      setCarregandoLista(false);
     }
   }, [pagina]);
 
   useEffect(() => {
     let ativo = true;
     void listarRevisoesFormulario(pagina).then((resposta) => {
-      if (ativo) { setLista(resposta); setErro(''); }
-    }).catch(() => { if (ativo) setErro('Não foi possível carregar a fila de revisão.'); });
+      if (ativo) { setLista(resposta); setFalhaLista(false); }
+    }).catch(() => { if (ativo) setFalhaLista(true); });
     return () => { ativo = false; };
   }, [pagina]);
   useEffect(() => {
@@ -88,7 +93,8 @@ export function FilaRevisaoFormularios({ envioInicial }: { envioInicial?: string
   return <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
     <section aria-label="Formulários aguardando revisão" className="rounded-xl border border-linha p-4">
       <h2 className="text-lg font-semibold">Pendentes ({lista?.total ?? '…'})</h2>
-      {!lista && !erro ? <p role="status">Carregando fila…</p> : null}
+      {!lista && !falhaLista ? <p role="status">Carregando fila…</p> : null}
+      {falhaLista ? <AlertaOperacional className="my-3" mensagem="Não foi possível carregar a fila de revisão." tentando={carregandoLista} aoTentarNovamente={() => void carregarLista()} /> : null}
       {lista?.itens.length === 0 ? <p>Nenhuma resposta pendente nesta página.</p> : null}
       <ul className="mt-3 divide-y divide-linha">
         {lista?.itens.map((item) => <li key={item.id} className="py-3">

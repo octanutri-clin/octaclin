@@ -5,7 +5,7 @@ import { BookOpenCheck, Bell, ChevronDown, ChevronUp } from 'lucide-react';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { Botao } from '@/components/ui/botao';
 import { AlertaOperacional, Aviso } from '@/components/ui/feedback';
-import { mensagemFalhaInterface } from '@/lib/erros-interface';
+import { mensagemErro, mensagemErroAcao, mensagemFalhaInterface } from '@/lib/erros-interface';
 import { ehSessaoEncerrada, EntrarNovamente, SESSAO_ENCERRADA } from '@/components/portal/entrar-novamente';
 import { usePortalPaciente } from '@/components/portal/portal-contexto';
 import {
@@ -58,8 +58,8 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
   const [aviso, setAviso] = useState<string | null>(null);
   const geracaoContexto = useRef(0);
 
-  const registrarFalha = useCallback((falha: unknown, padrao: string) => {
-    setErro(falha instanceof Error ? falha.message : padrao);
+  const registrarFalha = useCallback((mensagem: string, falha: unknown) => {
+    setErro(mensagem);
     setSessaoEncerrada(ehSessaoEncerrada(falha));
   }, []);
 
@@ -96,7 +96,7 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
       if (geracao !== geracaoContexto.current) return;
       setSelecionada(id); setDetalhe(resultado);
       setReceitas((atuais) => atuais.map((item) => item.id === id ? { ...item, visualizadoEm: new Date().toISOString() } : item));
-    } catch (falha) { if (geracao === geracaoContexto.current) registrarFalha(falha, 'Não foi possível abrir esta receita.'); }
+    } catch (falha) { if (geracao === geracaoContexto.current) registrarFalha(mensagemErro(falha, 'Não foi possível abrir esta receita.'), falha); }
     finally { if (geracao === geracaoContexto.current) setOcupado(false); }
   }
 
@@ -132,7 +132,7 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
   async function alterar(canal: keyof ConsentimentoReceitaApi, ativo: boolean) {
     setOcupado(true); setErro(null); setAviso(null);
     try { await salvarConsentimento(canal, ativo); }
-    catch (falha) { registrarFalha(falha, 'Não foi possível atualizar sua preferência.'); }
+    catch (falha) { registrarFalha(mensagemErroAcao(falha, 'Não foi possível atualizar sua preferência.'), falha); }
     finally { setOcupado(false); }
   }
 

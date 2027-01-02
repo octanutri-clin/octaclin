@@ -38,6 +38,7 @@ import {
   formularioUsuarioInicial,
   obterProximoPlano
 } from './portal-cliente-dominio';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 export function usePortalCliente() {
   const [areaAtiva, setAreaAtiva] = useState<AreaPortalCliente>('ativacao');
@@ -125,7 +126,7 @@ export function usePortalCliente() {
         if (ativo) setResumo(dados);
       })
       .catch((erroAtual) => {
-        if (ativo) setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar conta.');
+        if (ativo) setErro(mensagemErro(erroAtual, 'Falha ao carregar conta.'));
       })
       .finally(() => {
         if (ativo) setCarregando(false);
@@ -146,7 +147,7 @@ export function usePortalCliente() {
       if (ehAtual()) setUsuarios(dados);
     } catch (erroAtual) {
       if (signal.aborted || !ehAtual()) return;
-      setErroUsuarios(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar usuários da conta.');
+      setErroUsuarios(mensagemErro(erroAtual, 'Falha ao carregar usuários da conta.'));
     } finally {
       if (ehAtual()) setCarregandoUsuarios(false);
     }
@@ -162,7 +163,7 @@ export function usePortalCliente() {
       if (ehAtual()) setConvites(dados);
     } catch (erroAtual) {
       if (signal.aborted || !ehAtual()) return;
-      setErroUsuarios(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar convites administrativos.');
+      setErroUsuarios(mensagemErro(erroAtual, 'Falha ao carregar convites administrativos.'));
     } finally {
       if (ehAtual()) setCarregandoConvites(false);
     }
@@ -178,7 +179,7 @@ export function usePortalCliente() {
       if (ehAtual()) setHistoricoConvites(dados);
     } catch (erroAtual) {
       if (signal.aborted || !ehAtual()) return;
-      setErroUsuarios(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar histórico de convites.');
+      setErroUsuarios(mensagemErro(erroAtual, 'Falha ao carregar histórico de convites.'));
     } finally {
       if (ehAtual()) setCarregandoHistoricoConvites(false);
     }
@@ -203,7 +204,7 @@ export function usePortalCliente() {
       });
     } catch (erroAtual) {
       if (signal.aborted || !ehAtual()) return;
-      setErroConfiguracoes(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar configurações da conta.');
+      setErroConfiguracoes(mensagemErro(erroAtual, 'Falha ao carregar configurações da conta.'));
     } finally {
       if (ehAtual()) setCarregandoConfiguracoes(false);
     }
@@ -232,7 +233,7 @@ export function usePortalCliente() {
       });
     } catch (erroAtual) {
       if (signal.aborted || !ehAtual()) return;
-      setErroPerfilEmpresa(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar perfil fiscal.');
+      setErroPerfilEmpresa(mensagemErro(erroAtual, 'Falha ao carregar perfil fiscal.'));
     } finally {
       if (ehAtual()) setCarregandoPerfilEmpresa(false);
     }
@@ -262,7 +263,7 @@ export function usePortalCliente() {
       await carregarHistoricoConvites();
       setSucessoUsuarios('Convite enviado por email.');
     } catch (erroAtual) {
-      setErroUsuarios(erroAtual instanceof Error ? erroAtual.message : 'Falha ao convidar usuário.');
+      setErroUsuarios(mensagemErroAcao(erroAtual, 'Falha ao convidar usuário.'));
     } finally {
       setSalvandoUsuario(false);
     }
@@ -281,7 +282,7 @@ export function usePortalCliente() {
       setSucessoUsuarios('Usuário desativado.');
       setConfirmacaoUsuario(null);
     } catch (erroAtual) {
-      setErroUsuarios(erroAtual instanceof Error ? erroAtual.message : 'Falha ao desativar usuário.');
+      setErroUsuarios(mensagemErroAcao(erroAtual, 'Falha ao desativar usuário.'));
     } finally {
       setDesativandoUsuarioId(null);
     }
@@ -302,7 +303,7 @@ export function usePortalCliente() {
       await carregarUsuarios();
       setSucessoUsuarios('Permissões do usuário atualizadas. O novo acesso vale no próximo login.');
     } catch (erroAtual) {
-      setErroUsuarios(erroAtual instanceof Error ? erroAtual.message : 'Falha ao atualizar permissões do usuário.');
+      setErroUsuarios(mensagemErroAcao(erroAtual, 'Falha ao atualizar permissões do usuário.'));
     } finally {
       setAjustandoUsuarioId(null);
     }
@@ -319,7 +320,7 @@ export function usePortalCliente() {
       await carregarHistoricoConvites();
       setSucessoUsuarios(`Convite reenviado para ${email}.`);
     } catch (erroAtual) {
-      setErroUsuarios(erroAtual instanceof Error ? erroAtual.message : 'Falha ao reenviar convite.');
+      setErroUsuarios(mensagemErroAcao(erroAtual, 'Falha ao reenviar convite.'));
     } finally {
       setAcaoConviteUsuarioId(null);
     }
@@ -338,7 +339,7 @@ export function usePortalCliente() {
       setSucessoUsuarios(`Convite revogado para ${email}.`);
       setConfirmacaoUsuario(null);
     } catch (erroAtual) {
-      setErroUsuarios(erroAtual instanceof Error ? erroAtual.message : 'Falha ao revogar convite.');
+      setErroUsuarios(mensagemErroAcao(erroAtual, 'Falha ao revogar convite.'));
     } finally {
       setAcaoConviteUsuarioId(null);
     }
@@ -366,7 +367,7 @@ export function usePortalCliente() {
       });
       setSucessoAssinatura(acao === 'upgrade' ? 'Solicitação de upgrade enviada.' : 'Solicitação de revisão enviada.');
     } catch (erroAtual) {
-      setErroAssinatura(erroAtual instanceof Error ? erroAtual.message : 'Falha ao registrar solicitação de assinatura.');
+      setErroAssinatura(mensagemErroAcao(erroAtual, 'Falha ao registrar solicitação de assinatura.'));
     } finally {
       setEnviandoAssinatura(null);
     }
@@ -401,7 +402,7 @@ export function usePortalCliente() {
       });
       setSucessoConfiguracoes('Configurações salvas.');
     } catch (erroAtual) {
-      setErroConfiguracoes(erroAtual instanceof Error ? erroAtual.message : 'Falha ao salvar configurações.');
+      setErroConfiguracoes(mensagemErroAcao(erroAtual, 'Falha ao salvar configurações.'));
     } finally {
       setSalvandoConfiguracoes(false);
     }
@@ -463,7 +464,7 @@ export function usePortalCliente() {
       });
       setSucessoPerfilEmpresa('Perfil fiscal salvo.');
     } catch (erroAtual) {
-      setErroPerfilEmpresa(erroAtual instanceof Error ? erroAtual.message : 'Falha ao salvar perfil fiscal.');
+      setErroPerfilEmpresa(mensagemErroAcao(erroAtual, 'Falha ao salvar perfil fiscal.'));
     } finally {
       setSalvandoPerfilEmpresa(false);
     }

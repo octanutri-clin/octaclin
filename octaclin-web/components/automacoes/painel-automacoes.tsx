@@ -20,6 +20,7 @@ import {
 } from '@/lib/automacoes-api';
 import { PacienteResumo, ProfissionalResumo, RespostaPaginada } from '@/lib/cadastros-api';
 import { CanalNotificacaoApi, TemplateMensagemApi } from '@/lib/comunicacoes-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 const GATILHO_INATIVIDADE = 'paciente.inativo';
 const GATILHO_CHECKIN_ATRASADO = 'checkin.atrasado';
@@ -381,7 +382,7 @@ export function PainelAutomacoes() {
         pacienteId: atual.pacienteId || bootstrap.pacientes.itens[0]?.id || ''
       }));
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar automações.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar automações.'));
     } finally {
       setCarregando(false);
     }
@@ -444,7 +445,7 @@ export function PainelAutomacoes() {
       setFormularioAvaliacao((atual) => ({ ...atual, regraId: criada.id }));
       setSucesso('Regra salva como rascunho. Simule antes de ativar.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar regra.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar regra.'));
     } finally {
       setSalvando(false);
     }
@@ -470,7 +471,7 @@ export function PainelAutomacoes() {
       setExecucoes((atuais) => [execucao, ...atuais].slice(0, 8));
       setSucesso(execucao.resultado.executar ? 'Simulação concluída: a regra seria executada.' : 'Simulação concluída: as condições não foram atendidas.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao simular regra.');
+      setErro(mensagemErro(erroAtual, 'Falha ao simular regra.'));
     } finally {
       setSalvando(false);
     }
@@ -490,7 +491,7 @@ export function PainelAutomacoes() {
           : 'Simulação concluída: nenhum paciente seria contatado agora.'
       );
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao simular recall.');
+      setErro(mensagemErro(erroAtual, 'Falha ao simular recall.'));
     } finally {
       setSalvando(false);
     }
@@ -510,7 +511,7 @@ export function PainelAutomacoes() {
           : 'Simulação concluída: nenhum paciente receberia lembrete agora.'
       );
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao simular checkin atrasado.');
+      setErro(mensagemErro(erroAtual, 'Falha ao simular checkin atrasado.'));
     } finally {
       setSalvando(false);
     }
@@ -525,7 +526,7 @@ export function PainelAutomacoes() {
       setRegras((atuais) => atuais.map((item) => (item.id === regra.id ? atualizada : item)));
       setSucesso(atualizada.ativa ? 'Regra ativada.' : 'Regra pausada.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao alterar a regra.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao alterar a regra.'));
     } finally {
       setSalvando(false);
     }

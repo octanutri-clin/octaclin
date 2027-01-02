@@ -14,7 +14,7 @@ import {
   type ConversaPortalEquipeApi,
   type FiltroStatusConversaPortalEquipe
 } from '@/lib/comunicacoes-api';
-import { mensagemFalhaInterface } from '@/lib/erros-interface';
+import { mensagemErro, mensagemErroAcao, mensagemFalhaInterface } from '@/lib/erros-interface';
 
 function dataHora(valor?: string) {
   if (!valor) return 'Sem prazo';
@@ -68,7 +68,7 @@ export function CaixaRespostaPortalPaciente() {
     try {
       setSelecionada(await obterConversaPortalEquipe(id));
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Não foi possível abrir a conversa.');
+      setErro(mensagemErro(erroAtual, 'Não foi possível abrir a conversa.'));
     }
   }
 
@@ -85,7 +85,7 @@ export function CaixaRespostaPortalPaciente() {
       setSucesso('Resposta enviada pelo portal seguro.');
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Não foi possível enviar a resposta.');
+      setErro(mensagemErroAcao(erroAtual, 'Não foi possível enviar a resposta.'));
     } finally {
       setSalvando(false);
     }
@@ -101,7 +101,7 @@ export function CaixaRespostaPortalPaciente() {
       setSucesso('Conversa encerrada.');
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Não foi possível encerrar a conversa.');
+      setErro(mensagemErroAcao(erroAtual, 'Não foi possível encerrar a conversa.'));
     } finally {
       setSalvando(false);
     }

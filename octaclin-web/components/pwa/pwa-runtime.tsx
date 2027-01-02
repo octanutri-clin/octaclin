@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { impedirTrocaPorRolagem } from '@/lib/roda-do-mouse-em-numeros';
 import { assinarMudancasFila, contarOperacoesPwa, processarOperacoesPwa } from '@/lib/pwa-private-queue';
 
 interface EventoInstalacaoPwa extends Event {
@@ -40,6 +41,8 @@ export function PwaRuntime({ children }: { children: ReactNode }) {
       setProcessando(false);
     }
   }, [atualizarPendentes]);
+
+  useEffect(() => impedirTrocaPorRolagem(), []);
 
   useEffect(() => {
     setOnline(navigator.onLine);

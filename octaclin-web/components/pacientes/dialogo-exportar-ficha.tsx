@@ -7,6 +7,7 @@ import { CampoSenha } from '@/components/auth/campo-senha';
 import { Botao } from '@/components/ui/botao';
 import { Rotulo } from '@/components/ui/campo';
 import { Modal } from '@/components/ui/modal';
+import { mensagemErroAcao } from '@/lib/erros-interface';
 
 const ERRO = 'Não foi possível exportar a ficha. Nada foi baixado. Tente novamente.';
 const INTERROMPIDO = 'O download foi interrompido e nada foi salvo. Tente novamente.';
@@ -89,7 +90,7 @@ export function DialogoExportarFicha({ paciente, aoFechar, aoConcluir }: Props) 
       if (controle.signal.aborted) return;
       emVoo.current = null;
       setPreparando(false);
-      setErro(falha instanceof TypeError ? 'A conexão falhou e nada foi baixado. Tente novamente.' : falha instanceof Error ? falha.message : ERRO);
+      setErro(falha instanceof TypeError ? 'A conexão falhou e nada foi baixado. Tente novamente.' : mensagemErroAcao(falha, ERRO));
     }
   }
 

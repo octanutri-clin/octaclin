@@ -9,6 +9,7 @@ import { useDialogos } from '@/components/ui/dialogos';
 import { solicitarGestacao, urlGestacoes, type DetalheGestacaoApi, type GestacaoApi, type PaginaGestacoesApi, type ReferenciaGestacaoApi } from '@/lib/gestacoes-paciente-api';
 import { FormularioReferenciaGestacao } from './formulario-gestacao';
 import { GraficoGestacional } from './grafico-gestacional';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 export function GestacoesPaciente({ pacienteId,podeGerenciar,aoAlterarRascunho }: { pacienteId: string; podeGerenciar: boolean; aoAlterarRascunho?: (pendente: boolean) => void }) {
   const [itens,setItens] = useState<GestacaoApi[]>([]),[cursor,setCursor] = useState<string|null>(null);
   const [id,setId] = useState(''),[detalhe,setDetalhe] = useState<DetalheGestacaoApi|null>(null);
@@ -31,7 +32,7 @@ export function GestacoesPaciente({ pacienteId,podeGerenciar,aoAlterarRascunho }
     try {
       const d = await solicitarGestacao<DetalheGestacaoApi>(`${base}/${encodeURIComponent(escolha)}${mais ? '?cursor='+encodeURIComponent(mais) : ''}`);
       if (montado.current && request === selecao.current) setDetalhe(anterior => mais && anterior ? { ...d,avaliacoes: [...anterior.avaliacoes,...d.avaliacoes],seriesReferencia: [...anterior.seriesReferencia,...d.seriesReferencia.filter(s => !anterior.seriesReferencia.some(a => a.numero === s.numero))] } : d);
-    } catch (e) {if (montado.current && request === selecao.current) {setDetalhe(null);setErro(e instanceof Error ? e.message : 'Não foi possível abrir a gestação.');}}
+    } catch (e) {if (montado.current && request === selecao.current) {setDetalhe(null);setErro(mensagemErro(e, 'Não foi possível abrir a gestação.'));}}
     finally {if (montado.current && request === selecao.current) setOcupado(false);}
   }
   async function executar(acao: 'criar'|'referencias'|'encerrar'|'reabrir'|'compartilhamento',referencia?: ReferenciaGestacaoApi) {
@@ -63,7 +64,7 @@ export function GestacoesPaciente({ pacienteId,podeGerenciar,aoAlterarRascunho }
         if (!montado.current) return;
       }
       await carregar();if (montado.current) await abrir(d.id);
-    } catch (e) {if (montado.current) setErro(e instanceof Error ? e.message : 'Não foi possível concluir. Atualize e confira antes de tentar novamente.');}
+    } catch (e) {if (montado.current) setErro(mensagemErroAcao(e, 'Não foi possível concluir. Atualize e confira antes de tentar novamente.'));}
     finally {if (montado.current) setOcupado(false);}
   }
   return <Cartao><CartaoCabecalho><CartaoTitulo>Acompanhamento gestacional</CartaoTitulo></CartaoCabecalho><CartaoConteudo className="grid gap-4">

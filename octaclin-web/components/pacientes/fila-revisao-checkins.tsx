@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { DetalheRevisaoCheckinApi, PaginaCheckinsPendentesApi, listarCheckinsPendentes, obterCheckinParaRevisao, revisarCheckin } from '@/lib/revisao-checkins-api';
+import { AlertaOperacional } from '@/components/ui/feedback';
 
 function dataHora(valor?: string) {
   if (!valor) return 'Data indisponível';
@@ -20,19 +21,23 @@ export function FilaRevisaoCheckins() {
   const [carregando, setCarregando] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
+  const [falhaLista, setFalhaLista] = useState(false);
+  const [carregandoLista, setCarregandoLista] = useState(false);
 
   const carregarLista = useCallback(async () => {
+    setCarregandoLista(true);
     try {
       setLista(await listarCheckinsPendentes(pagina));
-      setErro('');
-    } catch { setErro('Não foi possível carregar os registros pendentes.'); }
+      setFalhaLista(false);
+    } catch { setFalhaLista(true); }
+    finally { setCarregandoLista(false); }
   }, [pagina]);
 
   useEffect(() => {
     let ativo = true;
     void listarCheckinsPendentes(pagina).then((dados) => {
-      if (ativo) { setLista(dados); setErro(''); }
-    }).catch(() => { if (ativo) setErro('Não foi possível carregar os registros pendentes.'); });
+      if (ativo) { setLista(dados); setFalhaLista(false); }
+    }).catch(() => { if (ativo) setFalhaLista(true); });
     return () => { ativo = false; };
   }, [pagina]);
 
@@ -62,7 +67,8 @@ export function FilaRevisaoCheckins() {
   return <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
     <section aria-label="Registros de hábitos aguardando revisão" className="rounded-xl border border-linha p-4">
       <h2 className="text-lg font-semibold">Pendentes ({lista?.total ?? '…'})</h2>
-      {!lista && !erro ? <p role="status">Carregando fila…</p> : null}
+      {!lista && !falhaLista ? <p role="status">Carregando fila…</p> : null}
+      {falhaLista ? <AlertaOperacional className="my-3" mensagem="Não foi possível carregar os registros pendentes." tentando={carregandoLista} aoTentarNovamente={() => void carregarLista()} /> : null}
       {lista?.itens.length === 0 ? <p>Nenhum registro pendente nesta página.</p> : null}
       <ul className="mt-3 divide-y divide-linha">
         {lista?.itens.map((item) => <li key={item.id} className="py-3">

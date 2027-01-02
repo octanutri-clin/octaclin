@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
+import { mensagemErro } from '@/lib/erros-interface';
 
 export function ExportacaoRespostas({ questionarioId, respostaIds, carregando, filtros }: {
   questionarioId: string; respostaIds: string[]; carregando: boolean; filtros: {pacienteId?:string;inicio?:string;fim?:string};
@@ -31,7 +32,7 @@ export function ExportacaoRespostas({ questionarioId, respostaIds, carregando, f
         document.body.appendChild(link); link.click();
       } finally { link.remove(); URL.revokeObjectURL(url); }
     } catch (e) {
-      if (vivo.current) setErro(e instanceof Error?e.message:'Não foi possível exportar. Atualize as respostas e tente novamente.');
+      if (vivo.current) setErro(mensagemErro(e, 'Não foi possível exportar. Atualize as respostas e tente novamente.'));
     } finally {
       emVoo.current = false;
       if (vivo.current) setExportando(false);

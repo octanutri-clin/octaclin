@@ -34,6 +34,8 @@ import {
   obterPermissoesIntegracaoProfissionalApi,
   PermissoesIntegracaoProfissionalApi
 } from '@/lib/integracoes-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
+import { AlertaOperacional } from '@/components/ui/feedback';
 
 const escopos: Array<{ id: EscopoApi; rotulo: string }> = [
   { id: 'pacientes:ler', rotulo: 'Consultar pacientes' },
@@ -61,6 +63,7 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
   const [entregas, setEntregas] = useState<EntregaWebhookApi[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [processando, setProcessando] = useState<string | null>(null);
   const [segredo, setSegredo] = useState<{ titulo: string; valor: string } | null>(null);
   const [segredoCopiado, setSegredoCopiado] = useState(false);
@@ -75,7 +78,7 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
 
   const carregar = useCallback(async () => {
     setCarregando(true);
-    setErro(null);
+    setFalhaCarga(null);
     try {
       const acesso = profissional ? await obterPermissoesIntegracaoProfissionalApi() : null;
       if (acesso) {
@@ -94,7 +97,7 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
       setWebhooks(webhooksAtuais);
       setEntregas(entregasAtuais);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar integrações.');
+      setFalhaCarga(mensagemErro(erroAtual, 'Falha ao carregar integrações.'));
     } finally {
       setCarregando(false);
     }
@@ -128,7 +131,7 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
       setExpiraChaveEm('');
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar chave.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar chave.'));
     } finally {
       setProcessando(null);
     }
@@ -147,7 +150,7 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
       setUrlWebhook('');
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar webhook.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar webhook.'));
     } finally {
       setProcessando(null);
     }
@@ -163,7 +166,7 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
       setSegredo({ titulo: 'Nova chave de API', valor: criada.valor });
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao rotacionar chave.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao rotacionar chave.'));
     } finally {
       setProcessando(null);
     }
@@ -178,7 +181,7 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
       setSegredoCopiado(false);
       setSegredo({ titulo: 'Novo segredo HMAC', valor: criado.segredo });
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao rotacionar segredo.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao rotacionar segredo.'));
     } finally {
       setProcessando(null);
     }
@@ -198,7 +201,7 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
       setConfirmacao(null);
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao concluir ação.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao concluir ação.'));
     } finally {
       setProcessando(null);
     }
@@ -211,7 +214,7 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
       await reprocessar(entrega.id);
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao reprocessar entrega.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao reprocessar entrega.'));
     } finally {
       setProcessando(null);
     }
@@ -229,8 +232,9 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
 
   return (
     <div className="grid gap-4" aria-busy={carregando}>
+      {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} /> : null}
       {erro ? <p className="rounded-md border border-perigo-borda bg-perigo-suave p-3 text-sm text-perigo" role="alert">{erro}</p> : null}
-      {profissional && !carregando && !acessoProfissional?.escoposApi.length && !acessoProfissional?.eventosWebhook.length ? (
+      {profissional && !carregando && !falhaCarga && !acessoProfissional?.escoposApi.length && !acessoProfissional?.eventosWebhook.length ? (
         <Cartao><CartaoConteudo className="p-4 text-sm text-texto-suave">O gestor da clínica ainda não concedeu acesso às chaves da API do OctaClin ou aos eventos de webhook. Esse acesso é separado da chave OpenAI individual.</CartaoConteudo></Cartao>
       ) : null}
 
@@ -260,6 +264,7 @@ export function IntegracoesApiCliente({ modo = 'cliente' }: { modo?: 'cliente' |
       {eventosDisponiveis.length ? <Cartao>
         <CartaoCabecalho><RefreshCw className="h-4 w-4 text-texto-suave" /><div><h2 className="text-sm font-semibold">Entregas recentes</h2><p className="mt-1 text-sm text-texto-suave">Tentativas, falhas e reprocessamento manual.</p></div></CartaoCabecalho>
         <div className="divide-y divide-linha">{entregas.length ? entregas.slice(0, 30).map((entrega) => <div key={entrega.id} className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-sm font-medium text-texto-forte">{entrega.evento}</p><p className="mt-1 text-xs text-texto-suave">{entrega.status} · {entrega.tentativas} tentativa(s){entrega.ultimoStatusHttp ? ` · HTTP ${entrega.ultimoStatusHttp}` : ''}</p>{entrega.ultimoErro ? <p className="mt-1 text-xs text-perigo">{entrega.ultimoErro}</p> : null}</div>{entrega.status === 'falhou' ? <Botao type="button" variante="secundario" onClick={() => void reprocessar(entrega)} disabled={processando === entrega.id}><RefreshCw size={16} />Reprocessar</Botao> : null}</div>) : <p className="p-4 text-sm text-texto-suave">Nenhuma entrega registrada.</p>}</div>
+        {entregas.length > 30 ? <p className="border-t border-linha p-4 text-xs text-texto-suave">Mostrando as 30 entregas mais recentes de {entregas.length}.</p> : null}
       </Cartao> : null}
 
       <Modal aberto={Boolean(segredo)} aoFechar={() => { setSegredo(null); setSegredoCopiado(false); }} titulo={segredo?.titulo ?? 'Credencial criada'} descricao="Esta credencial será exibida somente agora. Armazene-a no cofre da integração.">

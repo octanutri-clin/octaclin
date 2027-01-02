@@ -59,6 +59,7 @@ import { ReceitasCompartilhadasPortal } from '@/components/portal/receitas-compa
 import { LinkRestricoesPortal, RestricoesPortal } from '@/components/portal/restricoes-portal';
 import { StatusPwaPortal } from '@/components/pwa/status-pwa-portal';
 import { assinarOperacoesSincronizadas } from '@/lib/pwa-private-queue';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 interface FormularioPerfilPaciente {
   nome: string;
@@ -111,6 +112,9 @@ const formularioCheckinInicial: FormularioCheckinRapido = {
 /** Mesmo limite do backend (`dtos-conversa-portal-paciente.ts`). */
 const LIMITE_MENSAGEM = 5000;
 
+/** O histórico abre curto; o botão mostra o restante que o servidor já mandou. */
+const NOTIFICACOES_INICIAIS = 6;
+
 interface ErroTela {
   mensagem: string;
   sessaoEncerrada: boolean;
@@ -119,7 +123,12 @@ interface ErroTela {
 }
 
 function descreverErro(erro: unknown, padrao: string): ErroTela {
-  return { mensagem: erro instanceof Error ? erro.message : padrao, sessaoEncerrada: ehSessaoEncerrada(erro) };
+  return { mensagem: mensagemErroAcao(erro, padrao), sessaoEncerrada: ehSessaoEncerrada(erro) };
+}
+
+/** Falha ao abrir ou baixar: nada foi enviado, então não há o que conferir. */
+function descreverErroLeitura(erro: unknown, padrao: string): ErroTela {
+  return { mensagem: mensagemErro(erro, padrao), sessaoEncerrada: ehSessaoEncerrada(erro) };
 }
 
 function formatarQuantidade(valor: number) {
@@ -443,6 +452,7 @@ type SecaoPortal = 'inicio' | 'agenda' | 'checkins' | 'plano' | 'receitas' | 'fo
 export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
   const { portal, setPortal, carregando, erroCarregamento, sessaoEncerrada, carregar } = usePortalPaciente();
   const iniciarRequisicaoDetalheFormulario = useRequisicaoCancelavel();
+  const [verTodasNotificacoes, setVerTodasNotificacoes] = useState(false);
   const [detalheFormulario, setDetalheFormulario] = useState<DetalheFormularioRespondidoApi | null>(null);
   const [formularioPerfil, setFormularioPerfil] = useState<FormularioPerfilPaciente>(formularioPerfilVazio);
   const [formularioCheckin, setFormularioCheckin] = useState<FormularioCheckinRapido>(formularioCheckinInicial);
@@ -489,7 +499,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
     void obterConversaPortalPaciente().then((conversa) => {
       if (ativa) setConversaPortal(conversa);
     }).catch((erroAtual) => {
-      if (ativa) setErro({ ...descreverErro(erroAtual, 'Falha ao carregar a conversa.'), semFoco: true });
+      if (ativa) setErro({ ...descreverErroLeitura(erroAtual, 'Falha ao carregar a conversa.'), semFoco: true });
     }).finally(() => {
       if (ativa) setCarregandoConversa(false);
     });
@@ -643,7 +653,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       setDetalheFormulario(detalhe);
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(descreverErro(erroAtual, 'Falha ao carregar formulário respondido.'));
+      setErro(descreverErroLeitura(erroAtual, 'Falha ao carregar formulário respondido.'));
     } finally {
       if (ehAtual()) setCarregandoDetalheId(null);
     }
@@ -739,7 +749,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
       const hashCurto = exportacao.integridade?.hash ? ` Código de conferência: ${exportacao.integridade.hash.slice(0, 12)}.` : '';
       setSucesso(`Exportação LGPD completa gerada para ${exportacao.titular.nome}.${hashCurto}`);
     } catch (erroAtual) {
-      setErro(descreverErro(erroAtual, 'Falha ao exportar dados LGPD.'));
+      setErro(descreverErroLeitura(erroAtual, 'Falha ao exportar dados LGPD.'));
     } finally {
       setExportandoLgpd(false);
     }
@@ -1218,7 +1228,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                     <p className="mt-1 text-xs text-texto-suave">Últimas notificações registradas para este paciente.</p>
                   </div>
                   {notificacoesPaciente.length ? (
-                    notificacoesPaciente.slice(0, 6).map((notificacao) => (
+                    notificacoesPaciente.slice(0, verTodasNotificacoes ? undefined : NOTIFICACOES_INICIAIS).map((notificacao) => (
                       <article key={notificacao.id} className="rounded-md border border-linha bg-superficie p-3">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -1261,6 +1271,11 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                   ) : (
                     <p className="rounded-md border border-linha bg-superficie p-3 text-sm text-texto-suave">Nenhuma notificação registrada.</p>
                   )}
+                  {notificacoesPaciente.length > NOTIFICACOES_INICIAIS ? (
+                    <Botao type="button" aria-expanded={verTodasNotificacoes} onClick={() => setVerTodasNotificacoes((atual) => !atual)}>
+                      {verTodasNotificacoes ? 'Mostrar menos notificações' : `Ver todas as ${notificacoesPaciente.length} notificações`}
+                    </Botao>
+                  ) : null}
                 </div>
               </CartaoConteudo>
             </Cartao>
