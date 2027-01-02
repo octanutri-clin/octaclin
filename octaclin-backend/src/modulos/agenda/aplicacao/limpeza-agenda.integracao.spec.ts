@@ -15,6 +15,7 @@ import { alocarSeqEscritaGoogle, ERRO_EVENTO_GOOGLE_INCERTO } from './escrita-go
 import { AgendaConsultaOrm } from '../infraestrutura/agenda-consulta.orm';
 import { limparAgendaDaFicha, PROVAS_DO_DIA, TABELAS_CLINICAS_DA_CONSULTA } from './limpar-agenda-ficha';
 import { ProcessadorLimpezaAgenda } from './processador-limpeza-agenda';
+import { EnviosGoogle } from './envios-google';
 import { ServicoAgenda } from './servico-agenda';
 import { ServicoAgendamentoPublico } from './servico-agendamento-publico';
 import { ServicoFinanceiroAgenda } from './servico-financeiro-agenda';
@@ -746,8 +747,8 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
       };
       const novaAgenda = () => new ServicoAgenda(
         executor, cripto,
-        Object.fromEntries(['criarEvento', 'cancelarEvento', 'cancelarEventoDaConsultaSemVinculo'].map((nome) => [nome, async () => ({ sincronizado: false, motivo: 'configuracao_ausente' })])) as never,
-        { listarCanais: async () => [], listarTemplates: async () => [] } as never, { obterConexaoAtiva: async () => undefined } as never, { reconciliarConsultaNaTransacao: async () => undefined } as never
+        { versaoDaAgendaCompartilhada: () => undefined } as never,
+        { listarCanais: async () => [], listarTemplates: async () => [] } as never, { lerConexaoAtiva: async () => undefined } as never, { reconciliarConsultaNaTransacao: async () => undefined } as never
       );
       const aprovar = (id: string, p: string, agenda = novaAgenda(), exec = executor) =>
         new ServicoAgendamentoPublico(exec, runtime, cripto, {} as never, agenda).aprovarSolicitacao(a.tenantId, id, { pacienteId: p }, gestor(a));
@@ -1227,21 +1228,22 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
         expect(await um('select google_event_id from agenda_consultas where id=$1', [id])).toEqual({ google_event_id: null });
       });
 
-      /** Grava o resultado da criação e chama `noInstante` logo antes de a gravação travar a primeira ou a segunda linha. */
-      const gravarResultado = (c: Clinica, id: string, trava: 1 | 2, noInstante: () => Promise<void>) => {
-        let travas = 0;
+      /** Envia a criação e chama `noInstante` logo antes de a gravação do resultado travar a primeira ou a segunda linha. */
+      const gravarResultado = async (c: Clinica, id: string, trava: 1 | 2, noInstante: () => Promise<void>) => {
+        let travas = 0, criado = false;
         const comPausa = Object.assign(Object.create(executor), { executar: (tenant: string, operacao: (g: EntityManager) => Promise<unknown>) =>
           executor.executar(tenant, (g) => operacao(new Proxy(g, { get: (alvo, nome) => nome !== 'getRepository' ? Reflect.get(alvo, nome) : (tabela: never) => {
             const repositorio = alvo.getRepository(tabela) as never as { findOne(o: { lock?: unknown }): Promise<unknown> };
             return Object.assign(Object.create(repositorio), { findOne: async (opcoes: { lock?: unknown }) => {
-              if (opcoes.lock && (travas += 1) === trava) await noInstante();
+              if (criado && opcoes.lock && (travas += 1) === trava) await noInstante();
               return repositorio.findOne(opcoes);
             } });
           } }))) });
-        const servico = new ServicoAgenda(comPausa, new CriptografiaDadosSensiveis(), {} as never, {} as never, {} as never, {} as never);
-        return (servico as never as { persistirResultadoIntegracoes(...v: unknown[]): Promise<{ gravado: boolean; consulta?: { id: string } }> }).persistirResultadoIntegracoes(
-          c.tenantId, id, { sincronizado: true, calendarId: 'cal', eventId: 'evt-criado' },
-          { tipo: 'agendamento', versao: 'versao', canais: { email: { status: 'pendente' }, whatsapp: { status: 'pendente' } } }, { seq: '1', tipo: 'evento', chave: 'conteudo', projetar: () => 'conteudo' });
+        await owner.query('insert into agenda_envios_google(tenant_id,consulta_id) values($1,$2)', [c.tenantId, id]);
+        return new EnviosGoogle(comPausa, {
+          versaoDaAgendaCompartilhada: () => Buffer.from('compartilhada'),
+          criarEvento: async () => { criado = true; return { sincronizado: true, calendarId: 'cal', eventId: 'evt-criado', criadoAgora: true }; }
+        } as never, { lerConexaoAtiva: async () => undefined } as never).enviarUm(c.tenantId, id);
       };
       const esperar = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 
@@ -1257,13 +1259,14 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
             // A eliminação termina ou fica esperando a trava que a gravação já tem.
             await Promise.race([eliminacao, esperar(600)]);
           });
-          const gravado = await gravacao;
+          const situacaoDoEnvio = await gravacao;
           await expect(eliminacao).resolves.toMatchObject({ status: 'DELETED' });
           // Antes da ficha travada, a eliminação passa na frente, nada é gravado e a consulta eliminada não volta; depois, o
           // vínculo entra. Sempre há tarefa.
-          expect({ gravado: gravado.gravado, id: gravado.consulta?.id }).toEqual(trava === 2 ? { gravado: true, id } : { gravado: false, id: undefined });
+          expect(situacaoDoEnvio).toBe(trava === 2 ? 'enviado' : 'sem_reserva');
+          expect(await um('select count(*)::int n from agenda_envios_google')).toEqual({ n: 0 });
           expect(await um('select google_event_id e, google_resumo_seq::int n from agenda_consultas where id=$1', [id]))
-            .toEqual(trava === 2 ? { e: 'evt-criado', n: 1 } : { e: null, n: 0 });
+            .toEqual(trava === 2 ? { e: 'evt-criado', n: 2 } : { e: null, n: 0 });
           expect(await tarefas(a)).toEqual([id]);
         });
 
@@ -1311,14 +1314,14 @@ suite('CV-03 P6: limpeza da agenda e registro financeiro em PostgreSQL descartá
   it('a lista de tabelas clínicas cobre toda chave que aponta para a consulta', async () => {
     const chaves = await owner.query(`select conrelid::regclass::text as tabela from pg_constraint
       where contype='f' and confrelid='agenda_consultas'::regclass and confdeltype <> 'c' order by 1`);
-    expect(chaves.map((l: { tabela: string }) => l.tabela)).toEqual([...TABELAS_CLINICAS_DA_CONSULTA, 'agenda_solicitacoes', 'agenda_remocoes_google'].sort());
+    expect(chaves.map((l: { tabela: string }) => l.tabela)).toEqual([...TABELAS_CLINICAS_DA_CONSULTA, 'agenda_solicitacoes', 'agenda_envios_google', 'agenda_remocoes_google'].sort());
   });
 
   it('R4-756-04 e 05: toda data ligada à ficha, a qualquer distância, é prova do dia ou tem motivo declarado para não ser', async () => {
     // Tabela sozinha vale para todas as datas dela; `tabela.coluna`, só para a data.
     const semProva: Record<string, string[]> = {
       'agenda, mensagens e cobrança: não provam atendimento': [
-        'agenda_consultas', 'agenda_recorrencias', 'agenda_remocoes_google', 'agenda_solicitacoes', 'ocorrencias_followup_agenda', 'politicas_followup_agenda', 'pacotes_sessao',
+        'agenda_consultas', 'agenda_envios_google', 'agenda_recorrencias', 'agenda_remocoes_google', 'agenda_solicitacoes', 'ocorrencias_followup_agenda', 'politicas_followup_agenda', 'pacotes_sessao',
         'conversas_portal_paciente', 'mensagens_portal_paciente', 'mensagens_notificacao', 'notificacoes', 'execucoes_regra'
       ],
       'escrito pelo paciente; a leitura pelo profissional conta onde existe': [

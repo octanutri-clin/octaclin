@@ -173,22 +173,32 @@ export class ProcessadorRemocoesGoogle {
 
     const vinculo = consulta.googleCalendarId && consulta.googleEventId
       ? { calendarId: consulta.googleCalendarId, eventId: consulta.googleEventId } : undefined;
-    // A agenda desta tentativa, identificada antes com a mesma credencial e o mesmo calendário que vão conferir e apagar.
-    const agenda = conhecidos && await this.google.identificarDestino({ consultaId, calendarId: vinculo?.calendarId, credenciais });
-    // Todos os envios foram para outra agenda: a de hoje não tem o que apagar nem o que provar.
-    if (agenda && !conhecidos.includes(agenda)) return { bloqueio: 'conexao_trocada' };
-    // Nenhum evento da consulta existe antes dela: a lista a partir da criação cobre todos.
+    // A agenda desta tentativa é identificada com a mesma credencial que confere e apaga: a do vínculo ou, se ela não serve ou falha, a
+    // configurada, que pode ter outra cópia (R4-798-16/21). Nenhum evento da consulta existe antes dela: a lista a partir da criação cobre todos.
     const conferido = await this.google.cancelarEventoDaConsultaSemVinculo({
-      consultaId, vinculo, credenciais, envioIncertoDesde: consulta.criadoEm.toISOString(), decidirAvisoNoEnvio: async () => 'silencioso'
+      consultaId, vinculo, agendas: conhecidos, credenciais, envioIncertoDesde: consulta.criadoEm.toISOString(), decidirAvisoNoEnvio: async () => 'silencioso',
+      aoVerAtivo: async (destino) => {
+        tarefa.vistoAtivo = await this.executorTenant.executar(tenantId, (g) => observarEventoGoogle(g, tenantId, consultaId, destino)) ?? tarefa.vistoAtivo;
+      }
     });
+    const agenda = conferido.agendaResolvida;
     if (!conferido.sincronizado) {
-      // R4-779-11: ele continua lá. Sem reler a agenda, vale a que foi identificada no começo, com a mesma credencial.
-      if (conferido.destinoComEvento !== undefined) return { falha: true, agendaComEvento: conferido.destinoComEvento ?? agenda ?? null };
+      // R4-779-11: visto ativo, ele continua lá. Todos os envios foram para outra agenda, ou esta conta não pode alterar a que alcança: a de
+      // hoje não tem o que apagar nem o que provar.
+      const { destinoComEvento } = conferido;
+      if (conferido.outraAgenda) return { bloqueio: 'conexao_trocada', agendaComEvento: destinoComEvento };
+      if (destinoComEvento !== undefined) return { falha: true, agendaComEvento: destinoComEvento };
       if (!conferido.conferidoNoGoogle) return FALHA;
       if (conferido.eventoNaoEncontrado && !esperouResposta && envioSemResposta(consulta)) return FALHA;
     }
     // Nesta agenda está resolvido. "Não achei" na lista completa dela, com os excluídos, só prova aqui: a ficha está eliminada,
     // nenhum envio novo sai, e o que estava em voo já teve tempo de chegar (R4-779-01).
+    // R4-798-16: se a mesma conta alcança outra agenda que falta, ou se não deu para saber, a próxima tentativa confere.
+    const faltam = conhecidos?.filter((conhecida) => conhecida !== agenda);
+    if (vinculo && faltam?.length) {
+      const alcancaOutra = await this.google.alcancaAlgumaAgenda({ consultaId, vinculo, agendas: faltam, credenciais }).catch(() => true);
+      if (alcancaOutra) return { agendaSemEvento: agenda, falha: true };
+    }
     return { agendaSemEvento: agenda, bloqueio: conhecidos ? 'conexao_trocada' : 'conta_desconhecida' };
   }
 

@@ -214,6 +214,28 @@ Este arquivo registra decisoes ja tomadas para evitar que outro agente reprojete
 - Decisao: a agenda interna e a fonte operacional, inclusive sem Google
   conectado. Google Calendar, email e WhatsApp sao efeitos externos
   observaveis e recuperaveis, nunca pre-condicao para persistir a consulta.
+- Envio ao Google (CV-04 fatia 4b): a consulta grava na propria transacao um
+  pedido em `agenda_envios_google`, no maximo um por consulta e sem conteudo.
+  A tentativa na hora e a rotina de cada minuto reservam o pedido, decidem pelo
+  estado atual sob as travas ficha -> consulta -> pedido, chamam o Google fora de
+  transacao e registram com a precedencia abaixo. Dono unico por estado: ficha
+  nao eliminada, esta fila; ficha `DELETED`, a fila de remocao
+  (`agenda_remocoes_google`). Excecao ate a fatia 4c: a Central operacional.
+  Antes de cada POST, PATCH e DELETE, uma ultima conferencia sob as mesmas travas
+  confirma conteudo, horario de inicio e reserva, renova a reserva e so entao
+  aloca o numero da escrita; o horario e conferido de novo depois do commit.
+  Criar e atualizar tambem exigem que a conexao ainda seja a lida no comeco;
+  apagar nao, porque so remove.
+  Numeros de precedencia nao dispensam criacao nem atualizacao: quem prova que o
+  evento esta em dia e a leitura dele no Google. O cancelamento termina quando
+  cada agenda possivel tem prova de exclusao ou ausencia. As ausencias somam no
+  pedido, e uma observacao mais nova do evento as invalida. Alem da agenda do
+  vinculo, vale a configurada na credencial, se ela recebeu envio. Nenhum DELETE
+  sai pelo vinculo sozinho: a agenda real e identificada, e so sai a versao do
+  evento com o marcador da consulta. A falha numa agenda nao impede conferir a
+  outra. Sem acesso ou sem permissao, fica bloqueado com motivo, para uma pessoa
+  resolver. Consulta que comeca sem o Google confirmar o ultimo pedido deixa de
+  constar como sincronizada.
 - Concorrencia: toda mutacao que ocupa ou libera horario adquire trava
   transacional por `tenantId` e `profissionalId`, cobrindo a corrida entre as
   tabelas de consulta e bloqueio manual.

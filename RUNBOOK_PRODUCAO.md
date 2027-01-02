@@ -363,7 +363,10 @@ versao nova. Executar exige a autorizacao do proprietario no dia, no formato de 
 
 **O commit em vigor.** E o commit aprovado para esta atualizacao, completo, com 40 caracteres. Backend, web e bloco do PowerShell usam sempre
 o mesmo. Se for preciso trocar, o novo passa a valer em todos os passos, **nos dois servicos**, e entra por `Republicar fechado`, no fim
-desta secao.
+desta secao. Ele tem de ser anterior a migration `1100`: com ela no codigo, o comando do passo 11 para sem alterar nada, porque a lista de
+pendentes deixa de ser a das seis. Este roteiro termina inteiro, com as provas dele e com o Auto-Deploy desligado, antes de qualquer passo da
+`1100`. Depois dela, a prova `estado` daqui recusa o banco, porque encontra uma migration que o commit em vigor nao conhece. A `1100` tem etapa
+propria: `Migration 1100: etapa propria`, em `Google Calendar`.
 
 **O registro da atualizacao.** Uma anotacao so, sem segredo, comecada no passo 1 e nunca sobrescrita ao retomar. Guarda:
 
@@ -579,8 +582,10 @@ novas ou alteradas. Nenhuma pode dar erro. Em outra janela, anonima, o endereco 
     - as rotinas que a versao antiga ja tinha, como os lembretes e a que apaga dados vencidos da comunidade, a cada 5 minutos.
 18. Esperar `Live` e mais 10 minutos. Conferir nos eventos o commit em vigor e, em `/health/detalhado`, o `papel` esperado (`all` se a variavel
     nao existia), `manutencao` `false`, e `banco`, `migracoes` e `redis` `ok`. Se algo faltar, `Parada`.
-19. Se o `Health Check Path` foi trocado no passo 2, ele pode voltar ao valor original agora. So depois disso religar o Auto-Deploy, se o
-    proprietario quiser, e liberar merges na `main`. Remover a copia de trabalho com `git worktree remove ../octaclin-producao`.
+19. Se o `Health Check Path` foi trocado no passo 2, ele pode voltar ao valor original agora. Remover a copia de trabalho com
+    `git worktree remove ../octaclin-producao`. Este roteiro acaba aqui, e **o Auto-Deploy continua desligado**: se a `main` ja tem a migration
+    `1100`, liga-lo publicaria um backend que precisa dela. Religar e o ultimo passo de `Migration 1100: etapa propria`, se o proprietario
+    quiser. Se a `main` ainda nao a tem, pode ser agora, e volta a ser desligado antes do merge dela.
 
 **Se precisar voltar atras**
 
@@ -1811,6 +1816,89 @@ comando `Sincronizar agora` como recuperacao. Enquanto nao houver worker
 dedicado, mantenha `OCTACLIN_PROCESSO=all`. A sincronizacao inicial limita a
 janela a 30 dias anteriores e 400 dias futuros; a renovacao semanal move esse
 horizonte. As incrementais usam somente o `syncToken` persistido.
+
+**Envio das consultas (CV-04 fatia 4b).** A consulta guarda o pedido de envio em `agenda_envios_google`, e
+`ProcessadorEnviosGoogle` repete o que falhou, a cada minuto, em `OCTACLIN_PROCESSO=all` ou `worker`. As esperas sao de 1, 5 e 30 minutos e
+2, 6 e 24 horas; depois, ou com o Google desconectado ou revogado, o pedido fica `bloqueado`.
+
+- **Antes do deploy:** a migration `1720000001100-EnviosGoogleAgenda` e pre-requisito do backend inteiro. Sem a tabela, marcar, remarcar e
+  cancelar consulta falham **tambem em quem nao usa o Google**, e a eliminacao de ficha falha. Ver `Migration 1100: etapa propria`, abaixo.
+- **Bloqueado por conexao (`google_desconectado`, `google_revogado`):** o profissional reconecta o Google na Agenda, e a rotina retoma. Nao
+  apagar nem editar a linha a mao.
+- **Bloqueado por conta trocada (`conexao_trocada`), consulta aberta:** o evento esta em outra conta do Google, ou numa agenda que a conta de hoje le mas nao pode alterar, e nao foi atualizado. O
+  profissional conecta essa conta e espera a rotina (ate dois minutos). Se o evento esta na agenda compartilhada da clinica, quem a alcanca e a
+  configuracao do servidor: desconectar a conta propria. Sem acesso a ela, ajustar o evento nela a mao; o pedido sai quando a consulta comecar.
+- **Bloqueado por conta trocada (`conexao_trocada`), consulta cancelada:** o evento pode estar em outra conta do Google usada antes, ou numa agenda que a conta de hoje nao pode alterar. O
+  profissional conecta essa conta, espera a rotina (ate dois minutos) e reconecta a conta de hoje. A rotina apaga o evento ou confere que ele nao
+  esta la, e guarda o resultado: cada conta so precisa ser conectada uma vez. Com mais de uma conta anterior, repetir com cada uma, ate o
+  pedido sair. Sem acesso a uma delas, apagar o evento nela a mao; o pedido continua bloqueado, sem chamar o Google.
+- **Bloqueado por conta nao identificada (`conta_desconhecida`):** a consulta foi cancelada, e o OctaClin nao sabe em quais contas o evento ja
+  esteve. A lista de agendas (`google_destinos`, da migration `1098`) esta incompleta: a consulta ou o vinculo com o evento e anterior a ela,
+  uma versao que nao a preenche escreveu depois, ou o Google nao identificou a agenda na criacao. Um evento posterior a `1098` tambem pode
+  cair aqui. Vale mesmo com o evento da conta de hoje ja apagado. O profissional confere a agenda das contas que usou e apaga o evento, se houver. O pedido continua bloqueado, sem chamar o Google.
+- **Bloqueado por falha (`falha_google_calendar`):** remarcar a consulta ou usar `Tentar integracoes novamente` recomeca as tentativas. Se um cancelamento
+  volta a bloquear, o evento pode estar sem o marcador do OctaClin (os criados de 20 a 25/07/2026): o profissional apaga o evento a mao.
+- **Consulta que comecou sem a ultima mudanca chegar ao Google:** o pedido sai da fila, nada mais e enviado, e a consulta deixa de constar como
+  sincronizada. Se o horario importa, o profissional ajusta o evento a mao. Cancelar a consulta ainda apaga o evento.
+- **Log:** falha em `Envios ao Google Agenda`, so com contadores, e do banco ou do codigo. Falha do Google nao vai ao log: fica no pedido
+  e na situacao mostrada na consulta.
+- **Rollback:** reverter o deploy e deixar a tabela. Os pedidos param, a versao anterior volta a chamar o Google na hora, e o botao de
+  reprocessar funciona. Ao publicar de novo, a rotina le o evento de cada pedido parado: se ele ja esta como a consulta, o pedido sai sem outro
+  aviso ao paciente; se algo difere, ate o titulo que a versao anterior usava na criacao, o evento e atualizado, com um aviso. A versao anterior nao
+  conhece a tabela: com a limpeza da agenda ligada, eliminar ou limpar uma ficha com pedido na fila e recusado pelo banco, sem perder nada, ate
+  a versao nova voltar. Desfazer a migration recusa com pedido na fila.
+
+#### Migration 1100: etapa propria
+
+Vale para staging e para producao, cada um com a sua autorizacao do proprietario no dia. Em producao, so depois de o roteiro
+`Producao parada antes da 1093: sequencia unica` ter terminado, e com o Auto-Deploy desligado ate o passo 5. No staging, os passos 1 a 3
+acontecem antes do merge, que publica sozinho.
+
+1. Conferir o alvo sem copiar a URL para lugar nenhum: projeto, branch e banco no painel do Neon, e `select current_database(), current_user`.
+   O usuario e a role owner, e nunca a do runtime.
+2. Com o mesmo commit que vai ser publicado, rodar `migration:show` nesse banco:
+   - a unica pendente e `EnviosGoogleAgenda1720000001100`: seguir para o passo 3;
+   - nenhuma pendente, e a `1100` ja consta como aplicada: nao aplicar nem reverter nada ainda. Ir para `1100 ja aplicada`, abaixo;
+   - qualquer outra pendente: parar sem aplicar nada.
+3. Guardar um ponto de restauracao (branch do Neon) e rodar `migration:run` com a role owner. Depois conferir, trocando `<role do runtime>`:
+
+   ```sql
+   select relrowsecurity, relforcerowsecurity from pg_class where oid = 'public.agenda_envios_google'::regclass;
+   select policyname from pg_policies where tablename = 'agenda_envios_google';
+   select p, has_table_privilege('<role do runtime>', 'public.agenda_envios_google', p)
+   from unnest(array['select', 'insert', 'update', 'delete']) p;
+   select column_name, data_type from information_schema.columns
+   where table_schema = 'public' and table_name = 'agenda_envios_google'
+     and column_name in ('sem_evento_em', 'sem_evento_visto', 'resumo_visto', 'escrita_seq_vista');
+   ```
+
+   O esperado e `t | t`, a policy `agenda_envios_google_tenant`, `t` nas quatro permissoes, e exatamente tres colunas: `sem_evento_em`
+   (`ARRAY`), `sem_evento_visto` (`bigint`) e `resumo_visto` (`bigint`). Se faltar algo, nao publicar: o backend que esta no ar nao usa a tabela e continua funcionando.
+4. Publicar o backend com o commit que tem a fila e conferir `/health/detalhado` e uma consulta sintetica marcada e cancelada.
+5. So entao religar o Auto-Deploy, se o proprietario quiser.
+
+**`1100` ja aplicada** (passo 2). Acontece quando o roteiro parou entre a migration e o deploy, ou se o banco recebeu uma das formas que a `1100`
+tinha durante a revisao, que nao foram publicadas em nenhum ambiente. `migration:run` nao as distingue. Quem distingue sao as colunas: rodar
+a ultima consulta do passo 3.
+
+- **`sem_evento_em` (`ARRAY`), `sem_evento_visto` e `resumo_visto` (`bigint`), sem `escrita_seq_vista`:** e a forma atual. Nao reverter. Repetir as outras
+  conferencias do passo 3 e continuar no passo 4. A tabela pode ter pedidos.
+- **`escrita_seq_vista` presente, ou uma das outras tres ausente:** e uma forma antiga. Com o deploy suspenso, conferir se ha pedidos e qual foi a
+  ultima migration aplicada:
+
+  ```sql
+  begin read only;
+  set local row_security = off;
+  select exists (select 1 from public.agenda_envios_google) as tem_pedido;
+  select name from public.migrations order by id desc limit 1;
+  rollback;
+  ```
+
+  `row_security = off` faz a consulta falhar, em vez de responder vazio, se a role nao enxergar todas as clinicas. Erro nao e tabela vazia.
+  - `tem_pedido` = `f` e a ultima migration e `EnviosGoogleAgenda1720000001100`: guardar um ponto de restauracao, `migration:revert` uma vez,
+    `migration:run` e o passo 3 inteiro, com a autorizacao do proprietario para o revert. `migration:revert` desfaz sempre a ultima aplicada.
+  - qualquer outro resultado, ou erro: nao reverter nem esvaziar a tabela. O deploy continua suspenso ate haver uma migration nova, incremental,
+    que acrescente o que falta e preserve os pedidos.
 
 ## Healthchecks recomendados
 

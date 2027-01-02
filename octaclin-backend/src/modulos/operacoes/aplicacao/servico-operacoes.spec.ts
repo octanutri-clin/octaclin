@@ -268,8 +268,9 @@ function criarServico(
       }
       if (typeof sql === 'string' && sql.includes('SET google_destinos')) {
         if (linha) linha.googleDestinos = [...((linha.googleDestinos as string[]) ?? []), parametros[2]];
-        return [];
+        return [[{ visto: '1' }], 1];
       }
+      if (sql === SQL_OBSERVAR_EVENTO_GOOGLE) return [[], 0];
       if (typeof sql === 'string' && sql.includes('SET google_calendar_id')) {
         // Campos explícitos em vez de Object.assign com os parâmetros do SQL (Semgrep insecure-object-assign).
         if (linha) {

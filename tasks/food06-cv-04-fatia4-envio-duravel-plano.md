@@ -1,7 +1,7 @@
 # FOOD06 CV-04 fatia 4: envio garantido dos avisos e do Google na agenda
 
-- Situação: **só planejamento** (2026-12-28). Nenhum código, migration ou configuração muda aqui. A implementação espera a
-  aprovação da #779. As cinco perguntas do fim foram respondidas pelo proprietário em 2026-12-28.
+- Situação em 2027-01-01: 4a na `main` (#788); **4b implementada, com a migration `1720000001100`**; 4c por fazer. As cinco perguntas
+  do fim foram respondidas pelo proprietário em 2026-12-28.
 - Risco da implementação: **R4** (PHI, eliminação da ficha, provedor externo, migration).
 - Depende de: #778, #779 e #780, nessa ordem. Base: `food06-cv-04-entregas-assincronas.md` e
   `food06-cv-04-fatia3-google-plano.md`.
@@ -64,9 +64,10 @@ fatia 3, a recomendação é uma tabela própria, `agenda_envios_google`, com:
 | --- | --- |
 | `tenant_id`, `consulta_id` | chave única: um pedido por consulta. FK composta com `on delete restrict` |
 | `pedido` | número que aumenta a cada mudança da consulta |
-| `escrita_seq_vista` | `google_escrita_seq` da consulta quando o pedido foi feito |
 | `estado` | `pendente` ou `bloqueado` |
 | `tentativas`, `proxima_tentativa_em`, `reserva`, `ultimo_erro` | iguais às da `agenda_remocoes_google`; `ultimo_erro` só aceita código |
+| `conexao_vista` | sha256 da credencial cifrada lida na última tentativa: uma credencial diferente reabre o pedido bloqueado |
+| `sem_evento_em`, `sem_evento_visto` | no cancelamento, agendas já conferidas sem o evento (hashes de `google_destinos`) e o número de observação em que isso valia |
 | `criado_em`, `atualizado_em` | relógio do banco |
 
 Sem nome, contato, horário ou título: o conteúdo é lido da consulta na hora do envio. RLS forçada e papel de runtime sem
@@ -121,7 +122,7 @@ Simulação sequencial do agente principal, **não independente**. A etapa A for
 - **Paciente.** Pode receber o convite do Google alguns minutos ou horas depois, se o Google estiver fora do ar. A decisão 2 limita
   isso. E-mail e WhatsApp do OctaClin não esperam o Google.
 
-## Migration (1099, a conferir na hora)
+## Migration (1100)
 
 - Aditiva: cria a tabela, o índice da fila e a RLS. `@aplicacao fora-de-banda`, aplicada **antes** do deploy, porque a consulta passa a
   gravar nela.
@@ -133,9 +134,8 @@ Simulação sequencial do agente principal, **não independente**. A etapa A for
 
 - A versão anterior ignora a tabela e volta ao comportamento de hoje. Pedidos na fila param; o painel os mostra como pendentes e o
   botão de reprocessar funciona.
-- Ao subir de novo, o pedido é antigo mas o conteúdo não: ele lê o estado atual. Se a versão anterior já sincronizou depois do pedido
-  (`google_escrita_seq` maior que `escrita_seq_vista` e último resultado certo), a linha sai sem chamar o Google, e o convidado
-  não recebe outro aviso.
+- Ao subir de novo, o pedido é antigo mas o conteúdo não: ele lê o estado atual. Se a versão anterior já sincronizou, o
+  evento lido no Google está igual, e a linha sai sem escrever nele: o convidado não recebe outro aviso.
 - Aviso já gravado segue o caminho da outbox, igual nas duas versões.
 
 ## Testes previstos (falhando antes)
@@ -152,16 +152,102 @@ Simulação sequencial do agente principal, **não independente**. A etapa A for
 - `DELETION_PENDING`: criação e atualização esperam, cancelamento sai sem avisar, e a volta para ativa retoma.
 - Adoção contra envio, nas duas ordens: um evento só.
 - Conexão revogada bloqueia; reconexão libera. Depois da última espera, bloqueia.
-- Volta de versão: pedido antigo já sincronizado sai sem chamada.
-- Série de 12 ocorrências com o Google fora do ar: resposta sem esperar o Google e 12 pedidos na fila.
+- Volta de versão: pedido antigo já sincronizado sai sem outra escrita no Google.
+- Série de 12 ocorrências com o Google fora do ar: resposta sem esperar o Google e 12 pedidos na fila (4c).
 - Isolamento entre clínicas com a role de runtime. Tabela, log e erro sem dado do paciente.
+
+## Como ficou na 4b
+
+Código: `envios-google.ts`, `processador-envios-google.ts` (a cada minuto, até 20 envios por clínica) e a migration 1100. Testes:
+`envios-google.integracao.spec.ts`.
+
+- **Reserva de 15 minutos.** Quem reservou e caiu devolve o pedido depois disso. Uma mudança durante o envio não toma a reserva: soma 1 ao
+  `pedido`, e quem está enviando repete ao terminar, até três vezes na requisição; o resto fica para a rotina. Dois envios da mesma
+  consulta nunca andam juntos.
+- **Última conferência antes de cada POST, PATCH e DELETE**, sob as travas ficha → consulta → pedido: o conteúdo ainda vale, a consulta não
+  começou (o cancelamento sai mesmo depois) e a reserva ainda é de quem envia. Ela recomeça os 15 minutos. A chamada desiste em 15
+  segundos, então outro envio só pode começar com a anterior encerrada e passada a janela de 10 minutos de um POST sem resposta.
+  O horário é conferido depois da última espera por trava e de novo depois do commit (R4-798-09). Se o envio desiste depois do commit, a
+  agenda que só ele preparou sai da lista, desde que ninguém mais a tenha preparado nem visto o evento nela (R4-798-14).
+- **Trocar ou desligar a conta do Google durante o envio (R4-798-12/17).** Criar e atualizar só saem se a conexão em uso ainda é a lida no
+  começo, mesmo que a anterior ainda funcione no Google; senão, a tentativa seguinte decide pela de agora. Apagar sai pela conta lida, porque só
+  remove. Se a troca acontece depois de o evento criado sair, ele fica vinculado e registrado na conta usada, a consulta passa a mostrar que o
+  evento pode estar em outra conta, e a tentativa seguinte confere: se é a mesma conta reconectada, volta a mostrar sincronizado; se é outra, o
+  pedido bloqueia com `conexao_trocada`. Se a consulta começa antes dessa conferência, o pedido sai e a dúvida continua na consulta (R4-798-18).
+  Remarcar com outra conta conectada bloqueia do mesmo modo, na hora.
+- **Nenhum cancelamento apaga direto pelo vínculo (R4-798-20).** Ele pode dizer só `primary`, que muda com a conta. A agenda real é identificada
+  antes; fora da lista das que receberam envio e ainda faltam, nada é lido nem apagado nela. Dentro, o evento é lido, e só sai a versão que tem
+  o marcador da consulta. Sem lista completa não há com que comparar: vale o vínculo, com a mesma leitura e o mesmo marcador.
+- **Lista completa sem nada a conferir não é lista desconhecida (R4-798-24).** Quando cada agenda já tem prova, porque saiu da lista (por exemplo
+  na sincronização) ou porque o próprio pedido a conferiu, o cancelamento termina sob as travas, sem chamar o Google e com qualquer conta
+  conectada, ou nenhuma. O pedido que estava bloqueado volta à fila para isso.
+- **Uma credencial, duas agendas possíveis (R4-798-16/21).** O vínculo guarda uma agenda só. No cancelamento, se a do vínculo já está resolvida,
+  fora do alcance da credencial ou falha, a tentativa segue para a agenda configurada, pela mesma regra. O evento visto ativo na que falhou é
+  registrado antes, e ela continua na lista. Resolvida uma agenda, a repetição procura outra ao alcance da mesma conta, e só depois bloqueia. A
+  fila de remoção da ficha eliminada usa a mesma função.
+- **Falta de permissão não é falha passageira (R4-798-21).** Um 403 com motivo `forbidden`, `requiredAccessLevel` ou `forbiddenForNonOrganizer`
+  pede outra conta (`conexao_trocada`), também na atualização. Limite de uso, 403 sem motivo legível e o resto continuam sendo repetidos, e
+  valem mais que a falta de permissão quando as duas agendas falham. A mesma regra vale quando a conta é recusada até para dizer qual é a agenda
+  configurada, nas duas filas e na atualização (R4-798-25). Agenda configurada que não existe (404) continua sendo repetida.
+- **O que o Google não confirmou até o início da consulta fica registrado (R4-798-22/26).** O sucesso guarda, em `google_resumo.conteudo`, a marca
+  (sha256 com a consulta) do conteúdo enviado. Depois do início nada é enviado: se o conteúdo de agora é outro, o "sincronizado" vira
+  "desatualizado", também quando a consulta foi remarcada para um horário que já passou. Se é o mesmo, era só um reenvio, e o sucesso fica.
+  Sucesso gravado por uma versão sem a marca: o primeiro pedido guarda a do conteúdo anterior à mudança. Se ela falta na hora de dispensar, quem
+  confirmou foi uma versão anterior, depois do último pedido. Sem evento, a consulta mostra "pendente" só se houve um pedido antes do início
+  (`resumo_visto` preenchido). Vínculo e agendas não mudam, e uma falha já mostrada fica. A marca não sai pela API nem na exportação da ficha.
+- **A dispensa nunca passa na frente de uma escrita em curso (R4-798-27).** O diagnóstico é gravado no número do resumo atual, mesmo que seja zero:
+  a primeira confirmação da Central que chegar depois o substitui. Número novo, só se nenhuma escrita existe.
+- **A dúvida de um envio antigo não cobre um resultado mais novo (R4-798-23).** Ela é gravada no número da própria escrita, e só se o resultado
+  mostrado ainda é dela. A agenda antiga continua na lista.
+- **Ordem das travas:** ficha, consulta e pedido, também quando a ficha foi eliminada por uma versão que conserva o pedido (R4-798-15).
+- **O número da escrita só existe a partir dessa conferência.** Envio abortado antes dela não deixa escrita sem resposta. Abortado depois de o
+  Google recusar a versão (412), o número é dado por respondido, e o resumo passa a dizer que o evento está desatualizado: o sucesso gravado
+  era do conteúdo anterior (R4-798-07).
+- **Nenhum pedido de criação ou atualização sai só por comparação de números.** O envio lê o evento. Sem chamar o Google, só sai o cancelamento
+  já confirmado, com a lista de agendas completa e vazia.
+- **Evento que já está como o PATCH o deixaria não é escrito de novo:** uma atualização aceita cuja resposta se perdeu termina sem outro aviso.
+  Vale também para a Central. Os fusos de início e fim também são comparados; ausentes na resposta, o PATCH sai (R4-798-10).
+- **Pedido renovado durante o envio** é dado por atendido se o que o Google confirmou é o estado de agora. Senão, repete.
+- **Cancelamento só termina com todas as agendas possíveis resolvidas.** A agenda da conexão de hoje é identificada antes. Se ela não está
+  na lista, nada é conferido nela, e o pedido bloqueia com `conexao_trocada`. "Não achei" vale só para a agenda conferida e fica guardado no
+  pedido, para somar com as outras (R4-798-08). Deixa de valer se depois o evento for visto ativo ou se uma criação mais antiga terminar sem
+  resposta. A lista da consulta não muda: a eliminação da ficha confere de novo, com a espera dela. Lista
+  que não conta a história inteira: tenta, e termina em `conta_desconhecida`, para conferência por uma pessoa.
+- **Um caminho só para criar, remarcar, cancelar e reprocessar** pela agenda. `compensarEventoGoogleCriado` deixou de existir na agenda.
+- **Pedido bloqueado volta sozinho** com uma credencial diferente da que falhou, própria ou compartilhada. Também sai, sem chamar o Google,
+  quando a consulta começa ou é cancelada sem nunca ter ido ao Google.
+- **Título do evento:** a criação usava `Consulta OctaClin - <nome>` e a atualização `Consulta - <nome>`. Agora é sempre o segundo, que já
+  era o que ficava depois de remarcar.
+- **Remarcar uma consulta marcada antes de conectar o Google** passa a criar o evento: é um pedido novo, com o horário certo.
+
+Limites conhecidos:
+
+- **Criação sem resposta seguida de troca de conta:** a tentativa seguinte cria na conta nova. Se a primeira tinha chegado, fica um evento em
+  cada conta até a consulta ser cancelada; o cancelamento confere as duas. Enquanto isso, só a cópia vinculada recebe remarcações, e o paciente
+  pode receber dois convites e lembretes com horários diferentes. Não recriar deixaria sem evento quem saiu da conta antiga. **Aceito pelo
+  proprietário em 2027-01-01.**
+- **Evento sem o marcador da consulta** (os do código de 20 a 25/07/2026) não é apagado pela fila: o pedido termina em `falha_google_calendar`, e a
+  exclusão é à mão. Apagar sem o marcador poderia remover o evento de outra pessoa.
+- **A tela não diz que o horário ficou diferente no Google depois de a consulta começar:** mostra a falha, e o ajuste do evento é à mão.
+- **Consulta com a lista de agendas incompleta** (vínculo ou consulta anterior à migration 1098, escrita de uma versão que não a preenche, ou
+  agenda que o Google não identificou), cancelada, termina em `conta_desconhecida` mesmo com a exclusão confirmada.
+- **Reprocessar uma consulta já cancelada e resolvida** abre um pedido novo e confere as agendas da lista de novo.
+- **Processo congelado entre a última conferência e a chamada** por mais de 15 minutos ainda poderia enviar depois de perder a reserva. Nenhuma
+  conferência no nosso lado fecha isso; no PATCH, o `If-Match` recusa se o evento já mudou.
+- **Os motivos `conexao_trocada` e `conta_desconhecida` ainda não têm texto na tela**, até a 4c.
+- **Mudança com o Google desconectado não entra na fila** (decisão 4). Se a consulta já tinha evento, ele fica com o estado antigo até
+  alguém reprocessar depois de reconectar, como antes. Se ela já tinha pedido na fila, o pedido vale pelo estado novo.
+- **A Central ainda chama o Google por conta própria**, com a precedência atual e o DELETE direto pelo vínculo, como já é na `main`, até a 4c. O pedido que ela tornou desnecessário lê
+  o evento e sai da fila sem escrever no Google.
+- **A série ainda espera o Google** em cada ocorrência, até a 4c.
+- **Os textos do painel não mudam:** um pedido com nova tentativa marcada ainda aparece como "Falha", até a 4c.
 
 ## Fatiamento
 
 | Fatia | Conteúdo | Migration | Revisão |
 | --- | --- | --- | --- |
 | **4a** | Avisos na transação da consulta e `reprocessarMensagemFalha` relendo a ficha | não | Codex (R4) |
-| **4b** | Tabela, gravação do pedido, rotina de envio, tentativa imediata, eliminação e fim da compensação | 1099 | Codex (R4) |
+| **4b** | Tabela, gravação do pedido, rotina de envio, tentativa imediata, eliminação e fim da compensação | 1100 | Codex (R4) |
 | **4c** | Central operacional pela fila, série sem espera e textos do painel | não | Codex (R4) |
 
 A 4a não depende da tabela nova e já fecha a perda de avisos. A 4b não pode ser dividida: gravar pedidos sem quem os envie, ou enviar sem
