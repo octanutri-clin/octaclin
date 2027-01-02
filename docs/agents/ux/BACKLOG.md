@@ -376,3 +376,10 @@ avisam (NUX-B-02). Simulações sequenciais pelo agente principal, não independ
 Fecha o NUX-02 da página de manutenção. Sem P0/P1; aplicados NUX-01, NUX-02, NUX-B-01 e PUX-01. BACKLOG: recolher a faixa quando o aviso durar
 vários dias (NUX-B-02). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/AVISO-MANUTENCAO-ABC-2027-01-01/consolidado.md).
+
+## Plano alimentar — referências DRI, cenários no celular e relatório, revisões A, B e C, 2027-01-01
+
+Fecha: filtro e ordem por percentual (NUX-10 da T4a), atalho para o nascimento (NUX-07 da T4a e NUX-05 do L5), ações do cenário agrupadas no
+celular (NUX-B-01) e "Limitações" em linguagem comum (PUX-17). Aplicados NUX-01 (P1), NUX-02, NUX-03, NUX-B-01, PUX-01 e PUX-02. Simulações
+sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/PLANO-DRI-CENARIOS-ABC-2027-01-01/consolidado.md).

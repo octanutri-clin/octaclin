@@ -193,6 +193,27 @@ test('FOOD06 T4a resposta atrasada da comparação não aparece depois de mudar 
   await expect(linhaCalcio(page)).not.toContainText('RDA');
 });
 
+test('NUX-10: filtra os comparáveis, ordena pelo percentual e volta ao normal ao limpar ou desativar', async ({ page }) => {
+  await preparar(page, (c, r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(analise(c)) }));
+  const tabela = regiao(page).getByRole('region', { name: /Tabela de micronutrientes/ });
+  const linhas = tabela.locator('tbody tr');
+  await expect(linhas).toHaveCount(22);
+  await expect(regiao(page).getByLabel('Comparação com a referência')).toHaveCount(0);
+  await responder(page);
+  await bloco(page).getByRole('button', { name: 'Aplicar comparação', exact: true }).click();
+  await expect(linhaCalcio(page)).toContainText('50% da RDA');
+  await regiao(page).getByLabel('Ordenar nutrientes').selectOption({ label: '% da referência, do menor ao maior' });
+  await expect(linhas.first()).toContainText('Cálcio');
+  await expect(regiao(page)).toContainText('Nutrientes sem % da RDA ou AI vêm por último. A ordem não indica adequação nutricional.');
+  await regiao(page).getByLabel('Comparação com a referência').selectOption({ label: 'Só os que têm % da RDA ou AI' });
+  await expect(linhas).toHaveCount(1);
+  await expect(regiao(page)).toContainText('1 de 22 nutrientes exibidos.');
+  expect((await new AxeBuilder({ page }).include('[aria-label="Micronutrientes da seleção"]').analyze()).violations).toEqual([]);
+  await bloco(page).getByRole('button', { name: /Desativar/ }).click();
+  await expect(linhas).toHaveCount(22);
+  await expect(regiao(page).getByLabel('Ordenar nutrientes')).toHaveValue('nome');
+});
+
 test('FOOD06 T4a contexto inelegível no servidor: aviso único e células sem repetir o motivo', async ({ page }) => {
   const corpos = await preparar(page, (c, r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(analise(c, { elegivel: false, motivos: ['nascimento_nao_informado'] })) }));
   await responder(page);
@@ -203,6 +224,15 @@ test('FOOD06 T4a contexto inelegível no servidor: aviso único e células sem r
   await expect(linhaCalcio(page)).toContainText('Não comparável');
   await expect(linhaCalcio(page)).not.toContainText('nascimento');
   expect(corpos.some(c => c.incluirReferencias === true)).toBe(true);
+  // NUX-07: o cadastro abre em outra aba, e a conferência de novo não perde as respostas.
+  const cadastro = regiao(page).getByRole('link', { name: 'Corrigir no cadastro (abre em outra aba)' });
+  await expect(cadastro).toHaveAttribute('href', /^\/pacientes\/[^/]+\/editar$/);
+  await expect(cadastro).toHaveAttribute('target', '_blank');
+  await expect(regiao(page).getByLabel('Comparação com a referência')).toHaveCount(0);
+  const antes = corpos.length;
+  await regiao(page).getByRole('button', { name: 'Já corrigi, conferir de novo' }).click();
+  await expect.poll(() => corpos.length).toBeGreaterThan(antes);
+  expect(corpos.at(-1).incluirReferencias).toBe(true);
 });
 
 test('FOOD06 T4a mudar a seleção desativa a comparação e só o dia completo é reconfirmado', async ({ page }) => {

@@ -48,6 +48,12 @@ async function adicionar(page,gramas){
  await modal.getByRole('button',{name:'Cancelar',exact:true}).click();await expect(modal).toHaveCount(0);
 }
 const painel=page=>page.getByRole('region',{name:'Comparar cenários',exact:true});
+/** NUX-B-01: no celular, nome, duplicar e remover ficam atrás de "Mais ações". No computador o botão não existe. */
+const maisAcoes=async p=>{
+ await expect(p.getByRole('button',{name:/^Aplicar Cenário/}).first()).toBeVisible();
+ const fechados=p.getByRole('button',{name:/^Mais ações do Cenário/,expanded:false});
+ while(await fechados.count())await fechados.first().click();
+};
 
 test('M12-2 compara cenários lado a lado sem gravar, com operação literal e micros recolhidos',async({page},testInfo)=>{
  const c=await preparar(page);
@@ -125,7 +131,7 @@ test('M12-2 limite de três cenários e remoção',async({page})=>{
  await expect(modal).toContainText('Limite de três cenários');
  await modal.getByRole('button',{name:'Cancelar',exact:true}).click();
  const p=painel(page);
- await p.getByRole('button',{name:'Remover Cenário 2',exact:true}).click();
+ await maisAcoes(p);await p.getByRole('button',{name:'Remover Cenário 2',exact:true}).click();
  await expect(p).not.toContainText('100 g → 120 g');
  await expect(p).toContainText('100 g → 130 g');
 });
@@ -348,7 +354,7 @@ test('NUX-B-04 com uma alteração restante o cenário volta ao caminho simples 
  await expect(p.getByRole('list',{name:'Cenários montados',exact:true})).toContainText('Cenário 1 · Almoço sintético: Alimento sintético 100 g → 150 g');
  await expect(p.getByRole('status').filter({hasText:'Alteração 1 removida do Cenário 1: Almoço sintético: + Receita sintética M04'})).toBeFocused();
  await expect(p.getByRole('button',{name:/^Remover alteração/})).toHaveCount(0);
- await expect(p.getByRole('button',{name:'Remover Cenário 1',exact:true})).toBeVisible();
+ await maisAcoes(p);await expect(p.getByRole('button',{name:'Remover Cenário 1',exact:true})).toBeVisible();
  await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
  await expect(p).not.toContainText('Receita sintética');
  await p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true}).click();
@@ -579,7 +585,7 @@ test('L3 fechar a página com cenários pede confirmação do navegador; sem cen
 test('L3 depois de remover o último cenário fechar a página não pede confirmação',async({page})=>{
  await preparar(page);
  await adicionar(page,150);
- await painel(page).getByRole('button',{name:'Remover Cenário 1',exact:true}).click();
+ await maisAcoes(painel(page));await painel(page).getByRole('button',{name:'Remover Cenário 1',exact:true}).click();
  await expect(page.locator('body')).not.toContainText('100 g → 150 g');
  const dialogos=[];
  page.on('dialog',d=>{dialogos.push(d.type());void d.dismiss();});
@@ -687,7 +693,7 @@ test('L5b desativar a comparação esconde os percentuais e o próximo cálculo 
 
 // NUX-04 da L3: dar nome, desfazer a remoção de uma alteração e contar os cenários na aba.
 const nomear=async(p,cenario,nome)=>{
- await p.getByRole('button',{name:`Dar nome ao ${cenario}`,exact:true}).click();
+ await maisAcoes(p);await p.getByRole('button',{name:`Dar nome ao ${cenario}`,exact:true}).click();
  const campo=p.getByLabel(`Nome do ${cenario}`,{exact:true});await expect(campo).toBeFocused();await campo.fill(nome);return campo;
 };
 test('CEN-C nome do cenário aparece na lista, na tabela e nos diálogos, e nunca é enviado',async({page},testInfo)=>{
@@ -738,7 +744,7 @@ test('CEN-C nome repetido é recusado; Esc cancela, vazio tira o nome e Enter n�
  await expect(campo).toBeFocused();await expect(campo).toHaveAttribute('aria-invalid','true');
  await campo.press('Escape');await expect(campo).toHaveCount(0);
  await expect(p.getByRole('button',{name:'Dar nome ao Cenário 2',exact:true})).toBeFocused();
- await p.getByRole('button',{name:'Renomear Cenário 1',exact:true}).click();
+ await maisAcoes(p);await p.getByRole('button',{name:'Renomear Cenário 1',exact:true}).click();
  const campo1=p.getByLabel('Nome do Cenário 1',{exact:true});await expect(campo1).toHaveValue('Jantar leve');
  await campo1.fill('   ');await campo1.press('Enter');
  await expect(p.getByRole('button',{name:'Dar nome ao Cenário 1',exact:true})).toBeFocused();
@@ -799,8 +805,8 @@ test('CEN-C a aba do plano mostra quantos cenários existem, também vista de ou
  await expect(aba).toHaveText('Plano alimentar · 2 cenários');
  await aba.click();
  const p=painel(page);
- await p.getByRole('button',{name:'Remover Cenário 1',exact:true}).click();
- await p.getByRole('button',{name:'Remover Cenário 2',exact:true}).click();
+ await maisAcoes(p);await p.getByRole('button',{name:'Remover Cenário 1',exact:true}).click();
+ await maisAcoes(p);await p.getByRole('button',{name:'Remover Cenário 2',exact:true}).click();
  await expect(aba).toHaveText('Plano alimentar');
 });
 
@@ -810,7 +816,7 @@ test('CEN-D duplicar cria outro cenário igual, que muda sem mexer no original, 
  const p=painel(page),montados=p.getByRole('list',{name:'Cenários montados',exact:true});
  await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
  await expect(p.getByText('Calculado com o rascunho salvo atual.',{exact:true})).toBeVisible();
- await p.getByRole('button',{name:'Duplicar Cenário 1',exact:true}).click();
+ await maisAcoes(p);await p.getByRole('button',{name:'Duplicar Cenário 1',exact:true}).click();
  const aviso=p.getByRole('status').filter({hasText:'Cenário 2 criado com as mesmas alterações do Cenário 1.'});
  await expect(aviso).toBeFocused();await expect(aviso).toContainText('use “Adicionar ao Cenário 2”');
  await expect(montados).toContainText('Cenário 2 · Combinação de 2 alterações');
@@ -823,9 +829,9 @@ test('CEN-D duplicar cria outro cenário igual, que muda sem mexer no original, 
  await expect(montados).not.toContainText('Cenário 2 · Combinação');
  await p.getByRole('button',{name:'Recalcular todos',exact:true}).click();
  await expect.poll(()=>cenarios.at(-1).alternativas.map(a=>a.operacoes.length)).toEqual([2,1]);
- await p.getByRole('button',{name:'Duplicar Cenário 2',exact:true}).click();
+ await maisAcoes(p);await p.getByRole('button',{name:'Duplicar Cenário 2',exact:true}).click();
  await expect(p.getByText('Limite de três cenários atingido. Para duplicar, remova um deles.',{exact:true})).toBeVisible();
- for(const n of [1,2,3])await expect(p.getByRole('button',{name:`Duplicar Cenário ${n}`,exact:true})).toBeDisabled();
+ await maisAcoes(p);for(const n of [1,2,3])await expect(p.getByRole('button',{name:`Duplicar Cenário ${n}`,exact:true})).toBeDisabled();
  expect(c.saves).toHaveLength(0);expect(c.confirmacoes).toHaveLength(0);
 });
 
@@ -847,4 +853,44 @@ test('CEN-D sair do paciente com rascunho alterado avisa que os cenários saem m
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await page.getByRole('link',{name:'Voltar',exact:true}).click();
  await expect(page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true})).toContainText('Ao sair, 2 cenários não aplicados serão descartados, mesmo que você salve. Para manter um cenário, aplique-o antes de sair.');
+});
+
+test('NUX-B-01 no celular só a ação principal e "Mais ações" aparecem; no computador, todas',async({page},testInfo)=>{
+ await preparar(page);await adicionar(page,150);
+ const p=painel(page),mais=p.getByRole('button',{name:'Mais ações do Cenário 1',exact:true}),remover=p.getByRole('button',{name:'Remover Cenário 1',exact:true});
+ await expect(p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true})).toBeVisible();
+ if(!testInfo.project.name.startsWith('mobile')){await expect(mais).toHaveCount(0);await expect(remover).toBeVisible();return;}
+ await expect(remover).toHaveCount(0);await expect(mais).toHaveAttribute('aria-expanded','false');
+ await p.screenshot({path:testInfo.outputPath('menu-fechado.png')});
+ await mais.press('Enter');
+ await expect(mais).toHaveAttribute('aria-expanded','true');await expect(mais).toBeFocused();
+ for(const nome of ['Dar nome ao Cenário 1','Duplicar Cenário 1','Remover Cenário 1'])await expect(p.getByRole('button',{name:nome,exact:true})).toBeVisible();
+ await p.screenshot({path:testInfo.outputPath('menu-aberto.png')});
+ expect((await new AxeBuilder({page}).include('[aria-label="Comparar cenários"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']).analyze()).violations).toEqual([]);
+ await mais.click();await expect(remover).toHaveCount(0);
+});
+
+test('NUX-05 sem nascimento, o atalho abre o cadastro em outra aba e os cenários continuam',async({page})=>{
+ const c=await preparar(page);
+ await page.route(u=>u.pathname.endsWith('/rascunho/cenarios'),async r=>{
+  const corpo=r.request().postDataJSON();c.cenarios.push(corpo);const resposta=respostaCenarios(corpo);
+  if(corpo.incluirReferencias){
+   const semContexto=n=>({codigo:n.codigo,referencia:{estado:'indisponivel',motivo:'contexto_nao_elegivel'},ul:{estado:'indisponivel',motivo:'contexto_nao_elegivel'}});
+   const refs=referenciasSinteticas(resposta,corpo.confirmacoes);
+   resposta.referencias={...refs,contextoElegivel:false,motivosContexto:['nascimento_nao_informado'],original:{nutrientes:refs.original.nutrientes.map(semContexto)},alternativas:refs.alternativas.map(a=>({...a,nutrientes:a.nutrientes.map(semContexto)}))};
+  }
+  return r.fulfill({status:200,json:resposta});
+ });
+ await adicionar(page,150);
+ const p=painel(page);
+ await responderReferencias(p,{dia:true});
+ await p.getByRole('button',{name:'Aplicar comparação',exact:true}).click();
+ await expect(p).toContainText('O nascimento do paciente não está cadastrado.');
+ const cadastro=p.getByRole('link',{name:'Corrigir no cadastro (abre em outra aba)',exact:true});
+ await expect(cadastro).toHaveAttribute('href',`/pacientes/${pacienteId}/editar`);await expect(cadastro).toHaveAttribute('target','_blank');
+ const antes=c.cenarios.length;
+ await p.getByRole('button',{name:'Já corrigi, conferir de novo',exact:true}).click();
+ await expect.poll(()=>c.cenarios.length).toBe(antes+1);
+ expect(c.cenarios.at(-1).incluirReferencias).toBe(true);
+ await expect(p.getByRole('list',{name:'Cenários montados',exact:true})).toContainText('100 g → 150 g');
 });

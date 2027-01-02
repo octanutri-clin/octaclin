@@ -82,12 +82,18 @@ export function ComparacaoReferencias(p: PropsComparacaoReferencias) {
 }
 
 /** Avisos e resumo acima da tabela, uma vez (nunca repetidos por nutriente). */
-export function AvisosReferencias({ referencias }: { referencias: ReferenciasFactuais }) {
+export function AvisosReferencias({ referencias, pacienteId, desabilitado, aoConferir }: { referencias: ReferenciasFactuais; pacienteId: string; desabilitado: boolean; aoConferir: () => void }) {
   const resumo = resumirComparacao(referencias);
+  const faltaNascimento = referencias.motivosContexto.some(m => m === 'nascimento_nao_informado' || m === 'nascimento_futuro');
   return <div className="grid gap-2 text-sm" data-referencias-avisos="true">
     {!referencias.contextoElegivel ? <div role="status" className="grid gap-1">
       <p className="font-medium">{AVISO_CONTEXTO_TITULO}</p>
       <ul className="list-disc pl-5">{referencias.motivosContexto.map(m => <li key={m}>{MOTIVO_CONTEXTO_TEXTO[m]}</li>)}</ul>
+      {/* Em outra aba do navegador: o que está aberto aqui, como os cenários, continua. */}
+      {faltaNascimento ? <div className="flex flex-wrap gap-x-4">
+        <a href={`/pacientes/${encodeURIComponent(pacienteId)}/editar`} target="_blank" rel="noopener" className={`${BOTAO} inline-flex items-center`}>Corrigir no cadastro (abre em outra aba)</a>
+        <button type="button" className={BOTAO} disabled={desabilitado} onClick={aoConferir}>Já corrigi, conferir de novo</button>
+      </div> : null}
     </div> : <p role="status">{textoResumoComparacao(resumo)}</p>}
     <details>
       <summary className="min-h-11 cursor-pointer py-2 text-primaria underline">{COMO_LER_TITULO}</summary>

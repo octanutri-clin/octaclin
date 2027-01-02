@@ -75,6 +75,8 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
  const campoNomeRef=useRef<HTMLInputElement>(null),botoesNomeRef=useRef(new Map<string,HTMLButtonElement>());
  const chaveNomeando=nomeando?.chave;
  useEffect(()=>{if(chaveNomeando)campoNomeRef.current?.focus();},[chaveNomeando]);
+ /** Só na tela estreita: as ações secundárias de um cenário ficam atrás de "Mais ações" (NUX-B-01). */
+ const [acoesAbertas,setAcoesAbertas]=useState<string[]>([]);
  const [ocupado,setOcupado]=useState<string|null>(null),[selecionada,setSelecionada]=useState<string|null>(null);
  const controle=useRef<AbortController|null>(null),geracao=useRef(0);
  const conferirRef=useRef(conferirBase);useLayoutEffect(()=>{conferirRef.current=conferirBase;});
@@ -223,9 +225,12 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
      <div className="flex flex-wrap gap-2">
       <Botao type="button" tamanho="sm" aria-describedby={`${id}-${c.chave}-estado`} onClick={()=>void aplicar(c)} disabled={!ok||Boolean(ocupado)}>Aplicar {c.rotulo} ao rascunho{c.alteracoes.length>1?` (${c.alteracoes.length} alterações)`:''}</Botao>
       {(r&&!ok)||c.conflito?<Botao type="button" tamanho="sm" variante="secundario" aria-label={`Recalcular este cenário: ${c.rotulo}`} onClick={()=>void calcular([c])} disabled={Boolean(ocupado)||Boolean(bloqueio)}>Recalcular este cenário</Botao>:null}
+      <Botao type="button" tamanho="sm" variante="secundario" className="sm:hidden" aria-expanded={acoesAbertas.includes(c.chave)} aria-controls={`${id}-${c.chave}-acoes`} aria-label={`Mais ações do ${c.rotulo}`} onClick={()=>setAcoesAbertas(v=>v.includes(c.chave)?v.filter(x=>x!==c.chave):[...v,c.chave])}>Mais ações</Botao>
+      <div id={`${id}-${c.chave}-acoes`} className={`${acoesAbertas.includes(c.chave)?'flex':'hidden'} w-full flex-wrap gap-2 sm:flex sm:w-auto`}>
       <Botao type="button" tamanho="sm" variante="secundario" ref={e=>{if(e)botoesNomeRef.current.set(c.chave,e);else botoesNomeRef.current.delete(c.chave);}} aria-label={c.nome?`Renomear ${c.rotulo}`:`Dar nome ao ${c.rotulo}`} aria-expanded={nomeando?.chave===c.chave} onClick={()=>nomeando?.chave===c.chave?fecharNome(c.chave):setNomeando({chave:c.chave,texto:c.nome??''})}>{c.nome?'Renomear':'Dar nome'}</Botao>
       <Botao type="button" tamanho="sm" variante="secundario" aria-label={`Duplicar ${c.rotulo}`} onClick={()=>duplicar(c)} disabled={cenarios.length>=LIMITE_CENARIOS_RASCUNHO||ocupado?.startsWith('aplicar:')}>Duplicar</Botao>
       <Botao type="button" tamanho="sm" variante="secundario" aria-label={`Remover ${c.rotulo}`} onClick={()=>remover(c)} disabled={ocupado?.startsWith('aplicar:')}>Remover cenário</Botao>
+      </div>
      </div>
     </li>;})}
   </ul>
@@ -235,7 +240,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
    {/* Na tela estreita as alterações saem do cabeçalho da coluna, que ficava com cinco linhas (NUX-B-02). */}
    <p className="text-xs text-texto-suave sm:hidden" data-alteracoes-exibidas="true">{cenarios.filter(c=>c.chave===exibida).map(c=>`${nomeCenario(c)}: ${c.alteracoes.map(a=>a.literal).join('; ')}`)}</p>
    <AjudaInterpretacaoMicronutrientes ajuda={ajuda}/>
-   {refsOriginal?<AvisosReferencias referencias={refsOriginal}/>:null}
+   {refsOriginal?<AvisosReferencias referencias={refsOriginal} pacienteId={pacienteId} desabilitado={Boolean(ocupado)||Boolean(bloqueio)} aoConferir={()=>{const alvo=cenarios.filter(c=>!c.conflito);if(alvo.length)void calcular(alvo);}}/>:null}
    {tabela(l=>MACROS.has(l.codigo),'Energia e macronutrientes dos cenários')}
    <details className="grid gap-2"><summary className="min-h-11 cursor-pointer py-2 font-medium">Micronutrientes ({linhasOriginal.filter(l=>!MACROS.has(l.codigo)).length})</summary>
     {tabela(l=>!MACROS.has(l.codigo),'Micronutrientes dos cenários')}
