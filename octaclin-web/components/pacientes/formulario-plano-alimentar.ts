@@ -530,6 +530,11 @@ export function podeVoltarAoFormulario(antes: FormularioPlano, depois: Formulari
     || item.substituicoes.every((alternativa) => !alternativa.equivalencia && !alternativa.origemGrupo));
 }
 
+/** Quais refeições, alimentos e trocas existem, e em que ordem. Serve para separar digitação de mudança de estrutura no histórico. */
+export function estruturaFormulario(formulario: FormularioPlano): string {
+  return formulario.refeicoes.map((r) => `${r.chaveCliente}[${r.itens.map((i) => `${i.chaveCliente}:${i.alimentoComposicaoId ?? i.alimentoPersonalizado?.id ?? ''}(${i.substituicoes.map((s) => s.chaveCliente).join()})`).join()}]`).join();
+}
+
 export function mensagemEstadoAutosave(estado: EstadoSalvamentoPlano): string {
   switch (estado) {
     case 'alterado': return 'Há alterações ainda não salvas.';

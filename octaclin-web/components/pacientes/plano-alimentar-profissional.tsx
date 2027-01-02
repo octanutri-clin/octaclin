@@ -9,21 +9,9 @@ import { type Dispatch, type SetStateAction, useCallback, useEffect, useLayoutEf
 import { flushSync } from 'react-dom';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, type DragEndEvent, useSensor, useSensors } from '@dnd-kit/core';
 import { arrayMove, sortableKeyboardCoordinates, SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import {
-  Archive,
-  ArrowDown,
-  ArrowUp,
-  CheckCircle2,
-  ClipboardCheck,
-  History,
-  Plus,
-  Printer,
-  RefreshCcw,
-  Save,
-  Search,
-  Trash2
-} from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, CheckCircle2, ClipboardCheck, History, ListOrdered, Plus, Printer, Redo2, RefreshCcw, Save, Search, Trash2, Undo2 } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
+import { ItemMenu, Menu } from '@/components/ui/menu';
 import { parteSobDemanda } from '@/components/ui/parte-sob-demanda';
 import { Cartao, CartaoCabecalho, CartaoSubtitulo, CartaoTitulo } from '@/components/ui/cartao';
 import { AreaTexto, Campo } from '@/components/ui/campo';
@@ -65,6 +53,7 @@ import {
 } from '@/lib/prontuario-api';
 import { PainelNutricional } from '@/components/pacientes/painel-nutricional';
 import { calcularSubtotalRefeicao } from '@/lib/nutricao-plano';
+import { desfazerPasso, historicoVazio, refazerPasso, registrarPasso, type Passos } from '@/lib/historico-edicao';
 import { useCoordenacaoAbasPlano } from '@/lib/usar-coordenacao-abas-plano';
 import { CoordenadorEdicaoPlano, type EstadoSalvamentoPlano, type PrecondicaoEdicaoPlano } from '@/lib/coordenador-edicao-plano';
 import {
@@ -88,6 +77,7 @@ import {
   type RefeicaoFormularioCopia
 } from '@/lib/copia-refeicoes-plano';
 import {
+  estruturaFormulario,
   LIMITE_PLANOS_LISTA,
   type AlternativaFormulario,
   type ItemFormulario,
@@ -114,6 +104,7 @@ import {
   estruturasDeRefeicoesCoincidem
 } from './formulario-plano-alimentar';
 import { EditorItem } from './editor-item-plano';
+import { AlimentosRecentesDoEditor } from './alimentos-recentes';
 import {
   ControleAtivacao,
   ResumoVersao,
@@ -224,6 +215,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   const [conferencia, setConferencia] = useState<{ reabertura: ReaberturaConferencia | null } | null>(null);
   // FOOD06 M12-2: cenários só em memória, presos ao paciente, plano e rascunho; nada vai para o navegador.
   const [cenariosEstado, setCenariosEstado] = useState<EstadoCenarios>(() => restaurarCenarios(cenariosGuardados, pacienteId));
+  const [cenarioRemovido, setCenarioRemovido] = useState<{ dono: string; cenario: CenarioDefinido; indice: number } | null>(null);
   const [referenciasCenarios, setReferenciasCenarios] = useState<EstadoReferenciasCenarios & { plano: string }>(() => ({ plano: '', ...referenciasCenariosIniciais() }));
   // Ao remontar, abre o plano em que os cenários foram montados; sem cenários guardados, o primeiro da lista.
   const planoInicialRef = useRef<string | undefined>(cenariosEstado.planoId || undefined);
@@ -265,6 +257,13 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
     };
   }, []);
   const formularioAtualRef = useRef(formulario);
+  // Desfazer e refazer: só na memória, e recomeçam a cada leitura do plano.
+  const historicoRef = useRef<Passos<FormularioPlano>>(historicoVazio());
+  const [passosHistorico, setPassosHistorico] = useState({ desfazer: 0, refazer: 0 });
+  const guardarHistorico = useCallback((historico: Passos<FormularioPlano>) => {
+    historicoRef.current = historico;
+    setPassosHistorico({ desfazer: historico.passado.length, refazer: historico.futuro.length });
+  }, []);
   useLayoutEffect(() => {
     formularioAtualRef.current = formulario;
   }, [formulario]);
@@ -359,6 +358,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
       ? formularioDoDocumento(draft.documentoEdicao, draft, avaliacaoPadrao)
       : draft ? formularioDaVersao(draft, avaliacaoPadrao) : formularioInicial(avaliacaoPadrao);
     formularioAtualRef.current = formularioAplicado;
+    guardarHistorico(historicoVazio());
     documentoInicialEdicaoRef.current = draft ? documentoDoFormulario(formularioAplicado) : null;
     setFormulario(formularioAplicado);
     setReconferiuApresentacao(detalhe?.draft?.apresentacaoEstado !== 'indisponivel');
@@ -538,6 +538,8 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
               }))
             };
             formularioAtualRef.current = reconciliado;
+            // Voltar a antes da conferência reenviaria a cópia da equivalência.
+            guardarHistorico(historicoVazio());
             setFormulario(reconciliado);
           }
           setPlano((atual) => {
@@ -662,12 +664,16 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
 
   useProtecaoAlteracoesNaoSalvas(alterado);
 
-  function atualizar(mutacao: (atual: FormularioPlano) => FormularioPlano) {
+  function atualizar(mutacao: (atual: FormularioPlano) => FormularioPlano, doHistorico?: Passos<FormularioPlano>) {
     if (!podeGerenciar || !permiteEscreverRascunho() || operacao === 'revisando' || operacao === 'publicando' || operacao === 'confirmando-previa') return;
     controladorProjecao.current?.abort();
     sequenciaProjecao.current += 1;
     setCarregandoProjecao(false);
-    const proximo = mutacao(formularioAtualRef.current);
+    const anterior = formularioAtualRef.current;
+    const proximo = mutacao(anterior);
+    if (doHistorico || proximo !== anterior) {
+      guardarHistorico(doHistorico ?? registrarPasso(historicoRef.current, anterior, estruturaFormulario(anterior) === estruturaFormulario(proximo), Date.now()));
+    }
     formularioAtualRef.current = proximo;
     setFormulario(proximo);
     const coordenador = coordenadorEdicaoRef.current;
@@ -683,6 +689,31 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
     }
     setSucesso(null);
     setProjecaoPaciente(null);
+  }
+
+  function andarNoHistorico(sentido: 'desfazer' | 'refazer') {
+    const atual = formularioAtualRef.current;
+    const passo = (sentido === 'desfazer' ? desfazerPasso : refazerPasso)(historicoRef.current, atual);
+    if (!passo) return;
+    // O servidor não aceita de volta uma troca com equivalência que já saiu do rascunho (mesma regra do desfazer do cenário).
+    if (!podeVoltarAoFormulario(passo.valor, atual)) {
+      guardarHistorico(historicoVazio());
+      setErro('Este passo mexe em uma troca com equivalência conferida e não pode ser recuperado por aqui. Aplique a troca de novo no alimento.');
+      return;
+    }
+    setErro(null);
+    atualizar(() => passo.valor, passo.passos);
+    setSucesso(sentido === 'desfazer' ? 'Última alteração desfeita.' : 'Alteração refeita.');
+  }
+
+  /** Abre a refeição escolhida no índice e leva a tela e o foco até ela. */
+  function irParaRefeicao(chave: string) {
+    setRefeicoesAbertas((atuais) => new Set(atuais).add(chave));
+    window.setTimeout(() => {
+      const alvo = refeicoesRef.current?.querySelector<HTMLElement>(`[data-refeicao-id="${CSS.escape(chave)}"]`);
+      alvo?.scrollIntoView({ block: 'start' });
+      alvo?.focus({ preventScroll: true });
+    }, 0);
   }
 
   const donoCenarios = plano?.draft ? `${pacienteId}:${plano.id}:${plano.draft.id}` : '';
@@ -716,7 +747,17 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
     return { ok: true, rotulo: novo.rotulo };
   }
   function removerCenario(chave: string) {
+    const indice = cenarios.findIndex((c) => c.chave === chave);
+    if (indice >= 0) setCenarioRemovido({ dono: donoCenarios, cenario: cenarios[indice], indice });
     setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.filter((c) => c.chave !== chave) }));
+  }
+  const removidoVisivel = cenarioRemovido && cenarioRemovido.dono === donoCenarios && !cenarios.some((c) => c.chave === cenarioRemovido.cenario.chave || c.rotulo === cenarioRemovido.cenario.rotulo) ? cenarioRemovido : null;
+  function desfazerRemocaoCenario() {
+    if (!removidoVisivel || cenarios.length >= LIMITE_CENARIOS_RASCUNHO) return;
+    const { cenario, indice } = removidoVisivel;
+    setCenariosEstado((atual) => ({ dono: donoCenarios, planoId: plano?.id ?? '', lista: atual.dono === donoCenarios ? [...atual.lista.slice(0, indice), cenario, ...atual.lista.slice(indice)] : [cenario] }));
+    setCenarioRemovido(null);
+    verCenarios();
   }
   /** Atalho dos diálogos. Espera o diálogo fechar, porque ele devolve o foco a quem o abriu. */
   function verCenarios() {
@@ -1456,6 +1497,11 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                     }}
                     aoInvalidar={(status) => invalidarBasePrevia(status, { rascunhoIdEsperado: plano.draft!.id, rascunhoRevisaoEsperada: plano.draft!.rascunhoRevisao ?? 0 })}
                   /> : null}
+                  {removidoVisivel ? <div className="flex flex-wrap items-center gap-2 rounded-md border border-linha bg-superficie p-3 text-sm text-tinta">
+                    <p role="status" className="min-w-0 break-words">{nomeCenario(removidoVisivel.cenario)} removido.</p>
+                    {cenarios.length < LIMITE_CENARIOS_RASCUNHO ? <Botao type="button" tamanho="sm" variante="secundario" onClick={desfazerRemocaoCenario} aria-label={`Desfazer a remoção do ${removidoVisivel.cenario.rotulo}`}>Desfazer</Botao> : null}
+                    <Botao type="button" tamanho="sm" variante="fantasma" onClick={() => setCenarioRemovido(null)}>Dispensar</Botao>
+                  </div> : null}
                   {plano.draft.apresentacaoEstado === 'indisponivel' ? (
                     <div role="alert" className="rounded-md border border-alerta-borda bg-alerta-suave p-4 text-sm text-alerta-forte">
                       A configuração de exibição salva não pode ser lida. Revise as opções abaixo e salve novamente para reconferir esta versão antes de revisar ou publicar.
@@ -1571,6 +1617,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                         <Botao type="button" onClick={adicionarRefeicao} disabled={!edicaoEntreAbas.podeEditar}><Plus size={16} /> Adicionar refeição</Botao>
                       </div>
                     </div>
+                    <AlimentosRecentesDoEditor>
                     <DndContext sensors={sensoresArraste} collisionDetection={closestCenter} onDragEnd={finalizarArrasteRefeicao}>
                       <SortableContext items={formulario.refeicoes.map((refeicao) => refeicao.chaveCliente)} strategy={verticalListSortingStrategy}>
                     {formulario.refeicoes.map((refeicao, indiceRefeicao) => (
@@ -1687,6 +1734,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                     ))}
                       </SortableContext>
                     </DndContext>
+                    </AlimentosRecentesDoEditor>
                   </div>
                     {resultadosVigentes && plano.ativoParaPaciente === true ? (
                       <PainelNutricional
@@ -1750,6 +1798,15 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                       escondido atras dela (WCAG 2.2 SC 2.4.11). */}
                   <div className="sticky bottom-20 z-30 flex flex-wrap justify-end gap-2 rounded-md border border-linha bg-white p-3 shadow-cartao lg:bottom-3 lg:z-10">
                     {copiaEmAndamento ? <p role="status" className="w-full text-sm text-texto-suave">Aguarde a cópia antes de salvar, revisar ou publicar.</p> : null}
+                    <div className="mr-auto flex flex-wrap gap-2">
+                      <Botao type="button" variante="fantasma" className="min-w-11" aria-label="Desfazer a última alteração" title="Desfazer" onClick={() => andarNoHistorico('desfazer')} disabled={!passosHistorico.desfazer || !edicaoEntreAbas.podeEditar || Boolean(operacao) || copiaEmAndamento}><Undo2 size={16} aria-hidden="true" /></Botao>
+                      <Botao type="button" variante="fantasma" className="min-w-11" aria-label="Refazer a alteração desfeita" title="Refazer" onClick={() => andarNoHistorico('refazer')} disabled={!passosHistorico.refazer || !edicaoEntreAbas.podeEditar || Boolean(operacao) || copiaEmAndamento}><Redo2 size={16} aria-hidden="true" /></Botao>
+                      {formulario.refeicoes.length > 1 ? <Menu alinhamento="inicio" className="bottom-full mb-2 mt-0 max-h-72 w-64 max-w-[75vw] overflow-y-auto" gatilho={<Botao type="button" variante="fantasma" className="min-w-11" title="Ir para uma refeição"><ListOrdered size={16} aria-hidden="true" /><span className="sr-only sm:not-sr-only">Refeições</span></Botao>}>
+                        {formulario.refeicoes.map((refeicao, indice) => <ItemMenu key={refeicao.chaveCliente} className="min-h-11" onClick={() => irParaRefeicao(refeicao.chaveCliente)}>
+                          <span className="min-w-0 break-words">{indice + 1}. {refeicao.nome.trim() || 'Sem nome'}{refeicao.horarioLocal ? ` · ${refeicao.horarioLocal}` : ''}</span>
+                        </ItemMenu>)}
+                      </Menu> : null}
+                    </div>
                     <Botao type="submit" variante="primario" carregando={operacao === 'salvando-edicao'} disabled={!edicaoEntreAbas.podeEditar || Boolean(operacao) || copiaEmAndamento || edicaoIndisponivel || ['conflito', 'incerto', 'acesso-negado'].includes(estadoAutosave)}><Save size={16} /> Salvar rascunho</Botao>
                     <Botao type="button" carregando={operacao === 'revisando'} disabled={!edicaoEntreAbas.podeEditar || alterado || estadoAutosave !== 'salvo' || Boolean(operacao) || copiaEmAndamento || !plano.draft.calculo} onClick={() => transicionarVersao('revisando')}><ClipboardCheck size={16} /> Revisar</Botao>
                     <Botao type="button" variante="primario" carregando={operacao === 'publicando'} disabled={!edicaoEntreAbas.podeEditar || alterado || estadoAutosave !== 'salvo' || Boolean(operacao) || copiaEmAndamento || !plano.draft.revisadaEm} onClick={() => transicionarVersao('publicando')}><CheckCircle2 size={16} /> Publicar</Botao>

@@ -5,6 +5,7 @@ import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { Etiqueta } from '@/components/ui/etiqueta';
 import { ehSessaoEncerrada, EntrarNovamente } from '@/components/portal/entrar-novamente';
+import { FolhaImpressao } from '@/components/ui/folha-impressao';
 import { ListaCompras } from '@/components/portal/lista-compras';
 import { TrocasLiberadasItem } from '@/components/portal/trocas-liberadas-item';
 import {
@@ -56,6 +57,7 @@ function ConteudoPlanoAlimentarPaciente({
 }: PlanoAlimentarPacienteProps & { aoAtualizarPlano?: AtualizarPlanoAberto }) {
   const paraPaciente = !rotuloPreview && !impressaoSomente;
   const [agora, setAgora] = useState(() => new Date());
+  const [imprimindoResumo, setImprimindoResumo] = useState(false);
   useEffect(() => {
     if (!paraPaciente) return;
     const relogio = window.setInterval(() => setAgora(new Date()), 60_000);
@@ -115,6 +117,10 @@ function ConteudoPlanoAlimentarPaciente({
             <Printer className="h-4 w-4" />
             Imprimir ou salvar PDF
           </Botao>
+          {paraPaciente && plano.refeicoes.length ? <Botao type="button" variante="secundario" onClick={() => setImprimindoResumo(true)}>
+            <Printer className="h-4 w-4" />
+            Imprimir resumido
+          </Botao> : null}
         </div> : null}
       </CartaoCabecalho>
       <CartaoConteudo className={`${compacto ? 'gap-3' : 'gap-5'} print:gap-4`}>
@@ -182,6 +188,22 @@ function ConteudoPlanoAlimentarPaciente({
           )}
         </section>
       </CartaoConteudo>
+      {imprimindoResumo ? <FolhaImpressao rotulo="Plano alimentar resumido" aoTerminar={() => setImprimindoResumo(false)}>
+        <h1 className="text-lg font-semibold">{plano.titulo}</h1>
+        {plano.publicadoEm ? <p className="text-xs">Publicado em {formatarData(plano.publicadoEm)}</p> : null}
+        <div className="mt-3 columns-2 gap-6 text-xs leading-snug">
+          {plano.refeicoes.map((refeicao) => <section key={refeicao.id} className="mb-3 break-inside-avoid">
+            <h2 className="border-b border-linha text-sm font-semibold">{refeicao.nome}{preferencias?.horario !== false && refeicao.horarioLocal ? ` · ${refeicao.horarioLocal}` : ''}</h2>
+            {refeicao.itens.length ? <ul className="mt-1">{refeicao.itens.map((item) => {
+              // Vale a troca que o paciente escolheu, como na lista de compras.
+              const troca = item.substituicoes.find((opcao) => opcao.id === item.escolhaAtualSubstituicaoId);
+              const exibido = troca ?? item;
+              return <li key={item.id} className="break-words">{exibido.descricao}: {descreverPorcao(exibido.quantidade, exibido.unidade, exibido.porcaoGramas)}{troca ? ' (troca escolhida)' : ''}</li>;
+            })}</ul> : <p className="mt-1">Sem alimentos.</p>}
+          </section>)}
+        </div>
+        <p className="mt-2 text-xs">Versão resumida. As orientações e as trocas liberadas estão no plano completo, no portal.</p>
+      </FolhaImpressao> : null}
     </Cartao>
   );
 }
