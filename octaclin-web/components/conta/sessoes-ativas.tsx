@@ -12,6 +12,7 @@ import {
   type SessaoAtivaPublica,
   type SessoesPaginadasPublicas
 } from '@/lib/auth-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoSubtitulo, CartaoTitulo } from '@/components/ui/cartao';
 import { Etiqueta } from '@/components/ui/etiqueta';
@@ -50,7 +51,7 @@ export function SessoesAtivas() {
       if (paginaValida !== pagina) setPagina(paginaValida);
     } catch (falha) {
       setDados(undefined);
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível carregar as sessões.');
+      setErro(mensagemErro(falha, 'Não foi possível carregar as sessões.'));
     }
   }, [pagina]);
 
@@ -67,7 +68,7 @@ export function SessoesAtivas() {
       .catch((falha: unknown) => {
         if (!ativo) return;
         setDados(undefined);
-        setErro(falha instanceof Error ? falha.message : 'Não foi possível carregar as sessões.');
+        setErro(mensagemErro(falha, 'Não foi possível carregar as sessões.'));
       });
     return () => {
       ativo = false;
@@ -82,7 +83,7 @@ export function SessoesAtivas() {
       setAviso(await acao());
       await carregar(paginaDepois);
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível concluir a ação.');
+      setErro(mensagemErroAcao(falha, 'Não foi possível concluir a ação.'));
     } finally {
       setProcessando(false);
     }
@@ -96,7 +97,7 @@ export function SessoesAtivas() {
       router.replace('/login');
       router.refresh();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível encerrar a sessão.');
+      setErro(mensagemErroAcao(falha, 'Não foi possível encerrar a sessão.'));
       setProcessando(false);
     }
   }
@@ -110,7 +111,7 @@ export function SessoesAtivas() {
       router.replace('/login');
       router.refresh();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível encerrar todas as sessões.');
+      setErro(mensagemErroAcao(falha, 'Não foi possível encerrar todas as sessões.'));
       setProcessando(false);
     }
   }

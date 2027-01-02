@@ -10,6 +10,7 @@ import { Rotulo } from '@/components/ui/campo';
 import { CampoSenha } from '@/components/auth/campo-senha';
 import { AuthShell } from '@/components/auth/auth-shell';
 import { EstadoFalhaToken } from '@/components/auth/estado-falha-token';
+import { ehQuedaDeConexao, mensagemErro } from '@/lib/erros-interface';
 import { classificarFalhaToken, type EstadoFalhaToken as TipoFalhaToken } from '@/lib/classificar-falha-token';
 import { ativarConvitePaciente, ConvitePacientePublicoApi, obterConvitePaciente } from '@/lib/convites-paciente-api';
 
@@ -90,7 +91,7 @@ export function PrimeiroAcessoForm({ tokenInicial }: PrimeiroAcessoFormProps) {
       .catch((erroAtual) => {
         const falha = classificarFalhaToken(erroAtual, 'Convite inválido ou expirado.');
         setFalhaConvite(falha.tipo);
-        setErro(falha.mensagem ?? null);
+        setErro(mensagemErro(erroAtual, ehQuedaDeConexao(erroAtual) ? 'Não conseguimos conferir o convite.' : conteudoFalha[falha.tipo].detalhe));
       })
       .finally(() => setCarregando(false));
   }, [token]);
@@ -132,7 +133,10 @@ export function PrimeiroAcessoForm({ tokenInicial }: PrimeiroAcessoFormProps) {
       setAtivado(true);
       router.replace((ativacao.destinoInicial || '/portal') as Route);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao ativar acesso.');
+      // O convite vale uma vez só: se a ativação chegou ao servidor, repetir mostraria "convite indisponível".
+      setErro(ehQuedaDeConexao(erroAtual)
+        ? 'A conexão falhou e não sabemos se o acesso foi ativado. Tente entrar com a senha que você criou. Se não conseguir, abra este link de novo.'
+        : mensagemErro(erroAtual, 'Não foi possível ativar o acesso. Tente novamente.'));
     } finally {
       setSalvando(false);
     }

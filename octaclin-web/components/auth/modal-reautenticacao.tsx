@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from 'react';
 import { reautenticar } from '@/lib/auth-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 import { Modal } from '@/components/ui/modal';
 import { Botao } from '@/components/ui/botao';
 import { CampoSenha } from '@/components/auth/campo-senha';
@@ -25,12 +26,15 @@ export function ModalReautenticacao({ aberto, titulo, descricao, rotuloConfirmar
     evento.preventDefault();
     setErro(undefined);
     setProcessando(true);
+    let identidadeConfirmada = false;
     try {
       await reautenticar(senha);
+      identidadeConfirmada = true;
       await aoConfirmar();
       setSenha('');
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível confirmar sua identidade.');
+      // Sem a identidade confirmada, a ação nem começou; depois dela, a falta de resposta deixa dúvida.
+      setErro(identidadeConfirmada ? mensagemErroAcao(falha, 'Não foi possível concluir a ação.') : mensagemErro(falha, 'Não foi possível confirmar sua identidade.'));
     } finally {
       setProcessando(false);
     }
