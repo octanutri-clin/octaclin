@@ -40,3 +40,74 @@ export function destinoQueDescarta(evento, local) {
   if (destino.origin !== local.origin || destino.pathname === local.pathname) return null;
   return `${destino.pathname}${destino.search}${destino.hash}`;
 }
+
+/** Quem pergunta hoje (a tela com o aviso montado) e a última posição conhecida no histórico. */
+let perguntarSaidaDoHistorico = null;
+let anotarPosicao = () => {};
+
+/** A tela que mostra o aviso se apresenta aqui; devolve como se retirar. Sem ninguém, o Voltar segue normalmente. */
+export function atenderSaidaDoHistorico(aoPedir) {
+  perguntarSaidaDoHistorico = aoPedir;
+  return () => {
+    if (perguntarSaidaDoHistorico === aoPedir) perguntarSaidaDoHistorico = null;
+  };
+}
+
+/** Para navegador sem a Navigation API: a tela avisa quando o endereço mudou por um link. */
+export function anotarPosicaoDoHistorico() {
+  anotarPosicao();
+}
+
+/**
+ * Botões Voltar e Avançar do navegador dentro do sistema. Quando o `popstate` chega, o endereço já mudou, mas a tela
+ * ainda não: o aviso impede o roteador de trocar a tela, devolve o endereço e pergunta. Sem entradas extras no histórico.
+ * Voltar para uma página carregada por inteiro continua com o aviso do próprio navegador (`beforeunload`).
+ *
+ * Precisa ser instalado antes do roteador do Next (`instrumentation-client.ts`): no `window`, os ouvintes rodam na ordem
+ * em que foram registrados, mesmo com `capture`, e o roteador troca a tela assim que recebe o evento.
+ */
+export function instalarGuardaHistorico(janela) {
+  const posicaoAtual = () => janela.navigation?.currentEntry?.index;
+  let caminho;
+  let posicao;
+  let devolvendo = false;
+  let liberado = false;
+
+  function anotar() {
+    caminho = janela.location.pathname;
+    posicao = posicaoAtual();
+  }
+
+  function aoVoltar(evento) {
+    if (devolvendo) {
+      devolvendo = false;
+      evento.stopImmediatePropagation();
+      return;
+    }
+    if (liberado || !perguntarSaidaDoHistorico || !haAlteracoesNaoSalvas() || janela.location.pathname === caminho) {
+      liberado = false;
+      anotar();
+      return;
+    }
+    const nova = posicaoAtual();
+    // Sem a posição no histórico (navegador antigo), supõe o botão Voltar, que é o caso comum.
+    const passos = posicao === undefined || nova === undefined ? -1 : nova - posicao;
+    evento.stopImmediatePropagation();
+    devolvendo = true;
+    janela.history.go(-passos);
+    perguntarSaidaDoHistorico(() => {
+      liberado = true;
+      janela.history.go(passos);
+    });
+  }
+
+  function aoMudarEntrada(evento) {
+    // `traverse` é tratado no popstate; links e mudanças por código só atualizam a posição conhecida.
+    if (evento.navigationType !== 'traverse') anotar();
+  }
+
+  anotar();
+  anotarPosicao = anotar;
+  janela.addEventListener('popstate', aoVoltar);
+  janela.navigation?.addEventListener?.('currententrychange', aoMudarEntrada);
+}

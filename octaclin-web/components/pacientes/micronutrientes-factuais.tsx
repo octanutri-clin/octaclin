@@ -11,7 +11,7 @@ import { ErroApiPlanoAlimentar, type SelecaoCalculoLocal, type CalcularCombinado
 import { CAUSAS_COBERTURA_FACTUAL, filtrarMicronutrientesFactuais, resumirOrigemTabela, type AnaliseMicronutrientesFactual, type EstadoCoberturaFactual, type FiltrosMicronutrientesFactuais } from '@/lib/micronutrientes-factuais';
 import { formatarNutrientePlano } from '@/lib/micronutrientes-plano';
 import { montarConfirmacoesReferencias, respostasPacienteIniciais, situacaoRespostas } from '@/lib/referencias-dieteticas-factuais';
-import { AvisosReferencias, CelulaReferencia, ComparacaoReferencias, DetalheReferencia } from './comparacao-referencias-factuais';
+import { AvisosReferencias, CelulaReferencia, ComparacaoReferencias, DetalheReferencia, NutrientesAcimaDoUl } from './comparacao-referencias-factuais';
 const ESTADOS: Record<EstadoCoberturaFactual,string> = {
   COMPLETO:'Dados completos', PARCIAL:'Dados parciais', DESCONHECIDO:'Composição desconhecida', INCOMPATIVEL:'Dados incompatíveis', INDISPONIVEL:'Cálculo indisponível'
 };
@@ -79,6 +79,7 @@ export function MicronutrientesFactuais({planosRegistro,aoInvalidarLeitura,nomes
         {dados?<>
           <p className="text-xs text-texto-suave">Análise factual em {new Date(dados.calculadoEm).toLocaleString('pt-BR')}. {dados.linhas[0]?.contagens.incluidos===0?'Nenhum alimento ativo incluído.':null}</p>
           {dados.referencias?<AvisosReferencias referencias={dados.referencias} pacienteId={pacienteId} desabilitado={atualizando} aoConferir={()=>setTentativa(v=>v+1)}/>:null}
+          {dados.referencias?<NutrientesAcimaDoUl conjuntos={[{referencias:dados.referencias}]}/>:null}
           <div className="grid gap-2 sm:grid-cols-3">
             <label className="grid gap-1 text-sm">Grupo de nutrientes<select value={filtros.grupo} onChange={e=>setFiltros(v=>({...v,grupo:e.target.value as FiltrosMicronutrientesFactuais['grupo']}))} className="min-h-11 min-w-0 rounded border border-linha bg-white px-2"><option value="todos">Vitaminas e minerais</option><option value="vitaminas">Vitaminas</option><option value="minerais">Minerais</option></select></label>
             <label className="grid gap-1 text-sm">Cobertura dos dados<select value={filtros.cobertura} onChange={e=>setFiltros(v=>({...v,cobertura:e.target.value as FiltrosMicronutrientesFactuais['cobertura']}))} className="min-h-11 min-w-0 rounded border border-linha bg-white px-2"><option value="todas">Todas as coberturas</option>{Object.entries(ESTADOS).map(([valor,rotulo])=><option key={valor} value={valor}>{rotulo}</option>)}</select></label>

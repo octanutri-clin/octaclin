@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { beforeEach, after } from 'node:test';
 import { NextRequest } from 'next/server';
-import { lerAvisoManutencao, textoAvisoManutencao } from '../lib/aviso-manutencao';
+import { lerAvisoManutencao, manutencaoProxima, resumoAvisoManutencao, textoAvisoManutencao } from '../lib/aviso-manutencao';
 import { middleware } from '../middleware';
 
 const CHAVE = 'chave-sintetica-de-manutencao-com-mais-de-32';
@@ -86,4 +86,12 @@ test('aviso programado: valor ausente, errado ou encerrado não mostra nada nem 
   }
   // Já começou, mas não terminou: continua na tela.
   assert.ok(lerAvisoManutencao('2027-01-08T08:00/2027-01-08T10:00', AGORA));
+});
+
+test('aviso programado: uma linha quando recolhido, e aberto a partir de uma hora antes', () => {
+  const aviso = lerAvisoManutencao('2027-01-10T22:00/2027-01-10T23:30', AGORA)!;
+  assert.equal(resumoAvisoManutencao(aviso), 'Manutenção: domingo, 10/01, às 22:00');
+  assert.equal(manutencaoProxima(aviso, new Date('2027-01-10T23:59:59.000Z')), false);
+  assert.equal(manutencaoProxima(aviso, new Date('2027-01-11T00:00:00.000Z')), true);
+  assert.equal(manutencaoProxima(aviso, new Date('2027-01-11T01:30:00.000Z')), true);
 });

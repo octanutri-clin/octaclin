@@ -13,18 +13,20 @@ import type {OperacaoCenario} from '@/lib/cenarios-rascunho';
 export type ResultadoAdicionarCenario={ok:true;rotulo:string}|{ok:false;motivo:string};
 interface Props {
  pacienteId:string;planoId:string;contexto:string;descricao:string;refeicaoNome:string;
- pedido:PedidoPreviaMicronutrientes;podeEditar:boolean;bloqueio?:string;
+ pedido:PedidoPreviaMicronutrientes;/** O item usa medida caseira: o texto do cenário mostra a medida, além dos gramas. */medidaCaseira?:boolean;podeEditar:boolean;bloqueio?:string;
  conferirBase:()=>boolean;
  aoConfirmar:(p:PedidoPreviaMicronutrientes,fingerprint:string,signal:AbortSignal)=>Promise<boolean>;
  aoInvalidar:(status:number)=>void;
  /** M12-2: entrada para a comparação de cenários; ausente, o botão não aparece. */
  aoAdicionarCenario?:(operacao:OperacaoCenario,literal:string,destino?:string)=>ResultadoAdicionarCenario;
  cenariosCheios?:boolean;
+ /** Leva ao painel "Comparar cenários" depois de fechar o diálogo. */
+ aoVerCenarios?:()=>void;
  /** M12-3: cenários com menos de quatro alterações, que podem receber esta alteração. */
  cenariosReceptores?:{chave:string;rotulo:string;titulo:string;resumo:string}[];
 }
 function numero(v:string){return /^\d+(?:[.,]\d{1,3})?$/.test(v.trim())?Number(v.trim().replace(',','.')):NaN;}
-export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios,cenariosReceptores}:Props){
+export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,refeicaoNome,pedido,medidaCaseira,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios,cenariosReceptores,aoVerCenarios}:Props){
  const id=useId();
  const [aberto,setAberto]=useState(false),[tipo,setTipo]=useState<'definir_porcao_manual'|'substituir_catalogo'>('definir_porcao_manual');
  const [gramas,setGramas]=useState(String(pedido.operacao.porcaoGramas).replace('.',',')),[quantidade,setQuantidade]=useState(String(pedido.operacao.quantidade).replace('.',',')),[unidade,setUnidade]=useState(pedido.operacao.unidade);
@@ -51,9 +53,12 @@ export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,
   setErro(null);setCenarioAdicionado(null);
   const p=montarPedido();if(!p)return;
   const f=(v:number)=>new Intl.NumberFormat('pt-BR',{maximumFractionDigits:3}).format(v);
+  // NUX-07: "2 colheres de sopa (30 g)" quando há medida; em gramas puros, o peso basta.
+  const porcao=(o:{quantidade:number;unidade:string;porcaoGramas:number},medida:boolean)=>medida&&!/^g(ramas?)?$/i.test(o.unidade.trim())?`${f(o.quantidade)} ${o.unidade.trim()} (${f(o.porcaoGramas)} g)`:`${f(o.porcaoGramas)} g`;
+  const mudouUnidade=p.operacao.unidade!==pedido.operacao.unidade;
   const literal=p.operacao.tipo==='substituir_catalogo'
-   ?`${refeicaoNome}: ${descricao} → ${alimento!.nome}${alimento!.preparacao?` · ${alimento!.preparacao}`:''} ${f(p.operacao.porcaoGramas)} g`
-   :`${refeicaoNome}: ${descricao} ${f(pedido.operacao.porcaoGramas)} g → ${f(p.operacao.porcaoGramas)} g`;
+   ?`${refeicaoNome}: ${descricao} → ${alimento!.nome}${alimento!.preparacao?` · ${alimento!.preparacao}`:''} ${porcao(p.operacao,mudouUnidade)}`
+   :`${refeicaoNome}: ${descricao} ${porcao(pedido.operacao,Boolean(medidaCaseira))} → ${porcao(p.operacao,Boolean(medidaCaseira)||mudouUnidade)}`;
   const r=aoAdicionarCenario(p.operacao,literal,destino);
   if(r.ok)setCenarioAdicionado(destino?`Alteração adicionada ao ${r.rotulo}. Recalcule no painel “Comparar cenários” do editor.`:`${r.rotulo} adicionado. Compare no painel “Comparar cenários” do editor.`);else setErro(r.motivo);
  }
@@ -111,7 +116,7 @@ export function PreviaAlteracaoAlimentar({pacienteId,planoId,contexto,descricao,
      {aoAdicionarCenario&&cenariosCheios?<p id={`${id}-limite`} className="text-xs text-texto-suave">{cenariosReceptores?.length?'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a um cenário existente.':'Limite de três cenários atingido. Remova um cenário no painel “Comparar cenários” para adicionar outro.'}</p>:null}
     </fieldset>
     {erro?<p role="alert" className="text-sm">{erro}</p>:null}
-    {cenarioAdicionado?<p role="status" className="text-sm">{cenarioAdicionado}</p>:null}
+    {cenarioAdicionado?<div className="flex flex-wrap items-center gap-2"><p role="status" className="text-sm">{cenarioAdicionado}</p>{aoVerCenarios?<Botao type="button" tamanho="sm" variante="secundario" onClick={()=>{fechar();aoVerCenarios();}}>Ver comparação</Botao>:null}</div>:null}
     {previa&&!bloqueio?<>
      <p className="text-sm">Proposta: {quantidade} {unidade} · {gramas} g{alimento&&tipo==='substituir_catalogo'?` de ${alimento.nome}`:''}. Apenas refeições e plano ativos entram nos totais.</p>
      <ComparacaoPreviaAlimentar dados={previa.dados}/>

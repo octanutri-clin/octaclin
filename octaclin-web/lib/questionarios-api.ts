@@ -256,6 +256,11 @@ export interface BootstrapQuestionarios {
   modelos: ModeloQuestionarioApi[];
 }
 
+/** Categorias padrão antigas foram gravadas sem acento, e o nome é a chave delas: só a exibição muda. */
+export function rotuloCategoria(nome: string): string {
+  return nome === 'Nutricao' ? 'Nutrição' : nome === 'Atividade fisica' ? 'Atividade física' : nome;
+}
+
 const categoriasPadrao = [
   { nome: 'Nutricao', iconeSvg: 'utensils', corHex: '#247BA0', ordem: 1 },
   { nome: 'Sono', iconeSvg: 'moon', corHex: '#6A5ACD', ordem: 2 },

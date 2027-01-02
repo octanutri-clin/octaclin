@@ -9,7 +9,7 @@ import { Check, Plus, Save, Settings2, Trash2 } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoTitulo } from '@/components/ui/cartao';
 import { AreaTexto, Campo, Rotulo, Selecao } from '@/components/ui/campo';
-import { TipoPergunta } from '@/lib/questionarios-api';
+import { rotuloCategoria, type TipoPergunta } from '@/lib/questionarios-api';
 import { PerguntaOrdenavel } from './pergunta-ordenavel';
 import { PreviaResponsivaQuestionario } from './previa-responsiva-questionario';
 import {
@@ -63,7 +63,7 @@ export function AreaEditor({ workspace }: { workspace: WorkspaceQuestionarios })
                     pergunta={pergunta}
                     selecionada={pergunta.id === selecionadaId}
                     pendente={workspace.perguntasPendentes.includes(pergunta.id)}
-                    categoriaNome={categoria?.nome ?? 'Categoria'}
+                    categoriaNome={(categoria && rotuloCategoria(categoria.nome)) ?? 'Categoria'}
                     categoriaCor={categoria?.corHex ?? '#247BA0'}
                     aoSelecionar={setSelecionadaId}
                   />
@@ -125,7 +125,7 @@ export function AreaEditor({ workspace }: { workspace: WorkspaceQuestionarios })
               >
                 {categorias.map((categoria) => (
                   <option key={categoria.id} value={categoria.id}>
-                    {categoria.nome}
+                    {rotuloCategoria(categoria.nome)}
                   </option>
                 ))}
               </Selecao>

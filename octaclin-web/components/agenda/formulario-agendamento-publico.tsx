@@ -7,6 +7,7 @@ import {
   carregarAgendaPublica,
   criarSolicitacaoAgendaPublica
 } from '@/lib/agendamento-publico-api';
+import { ErroCampo, useErroCampo } from '@/components/ui/erro-campo';
 import { Botao } from '@/components/ui/botao';
 import { mensagemFalhaInterface } from '@/lib/erros-interface';
 import { AreaTexto, Campo, Rotulo } from '@/components/ui/campo';
@@ -53,6 +54,7 @@ export function FormularioAgendamentoPublico({ token }: Props) {
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const erroCampo = useErroCampo();
   const [sucesso, setSucesso] = useState(false);
   const [revisando, setRevisando] = useState(false);
   const alertaErroModalRef = useRef<HTMLDivElement>(null);
@@ -81,7 +83,8 @@ export function FormularioAgendamentoPublico({ token }: Props) {
     if (!agenda) return;
 
     if (!horarioSelecionado) {
-      setErro('Selecione um horário antes de enviar a solicitação.');
+      setErro(null);
+      erroCampo.apontar('horario', 'Selecione um horário antes de enviar a solicitação.');
       return;
     }
 
@@ -206,23 +209,27 @@ export function FormularioAgendamentoPublico({ token }: Props) {
               <CalendarDays size={20} className="text-primaria" />
             </CartaoCabecalho>
             <CartaoConteudo className="grid gap-4">
+              <ErroCampo de={erroCampo} campo="horario" />
               {agenda.dias.length ? (
-                agenda.dias.map((dia) => (
+                agenda.dias.map((dia, indiceDia) => (
                   <section key={dia.data} className="grid gap-3">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold text-tinta">{dia.rotulo}</h3>
                       <span className="text-xs text-texto-suave">{dia.horarios.length} opções</span>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-3">
-                      {dia.horarios.map((horario) => (
+                      {dia.horarios.map((horario, indiceHorario) => (
                         <Botao
+                          // O foco vai ao primeiro horário, com o motivo lido junto.
+                          id={indiceDia === 0 && indiceHorario === 0 ? erroCampo.props('horario').id : undefined}
+                          aria-describedby={indiceDia === 0 && indiceHorario === 0 ? erroCampo.props('horario')['aria-describedby'] : undefined}
                           key={horario.inicioEm}
                           type="button"
                           variante={horarioSelecionado === horario.inicioEm ? 'primario' : 'secundario'}
                           className="h-10 w-full"
                           aria-pressed={horarioSelecionado === horario.inicioEm}
                           aria-label={`Selecionar ${horario.rotulo} em ${dia.rotulo}`}
-                          onClick={() => setHorarioSelecionado(horario.inicioEm)}
+                          onClick={() => { erroCampo.limpar(); setHorarioSelecionado(horario.inicioEm); }}
                         >
                           {horario.rotulo}
                         </Botao>

@@ -11,6 +11,7 @@ import { Abas } from '@/components/ui/abas';
 import { Cartao } from '@/components/ui/cartao';
 import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { formatarDataResposta, formatarValorResposta } from './usar-workspace-questionarios';
+import { rotuloCategoria } from '@/lib/questionarios-api';
 import type { WorkspaceQuestionarios } from './usar-workspace-questionarios';
 
 function TextoComRealce({ texto, busca }: { texto: string; busca: string }) {
@@ -400,7 +401,7 @@ export function AreaRespostas({ workspace }: { workspace: WorkspaceQuestionarios
               <Rotulo htmlFor="matriz-categoria">Categoria</Rotulo>
               <Selecao id="matriz-categoria" value={categoriaFiltroMatriz} onChange={(event) => setCategoriaFiltroMatriz(event.target.value)}>
                 <option value="">Todas as categorias</option>
-                {categorias.map((categoria) => <option key={categoria.id} value={categoria.id}>{categoria.nome}</option>)}
+                {categorias.map((categoria) => <option key={categoria.id} value={categoria.id}>{rotuloCategoria(categoria.nome)}</option>)}
               </Selecao>
             </label>
             <label className="space-y-1.5">

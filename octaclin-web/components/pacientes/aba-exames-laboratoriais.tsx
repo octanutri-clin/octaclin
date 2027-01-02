@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { FlaskConical, Plus, Trash2 } from 'lucide-react';
+import { ErroCampo, useErroCampo } from '@/components/ui/erro-campo';
 import { Botao } from '@/components/ui/botao';
 import { AreaTexto, Campo, Rotulo } from '@/components/ui/campo';
 import { AlertaOperacional, AlertaSucesso, BarraCarregamento, EstadoVazio } from '@/components/ui/feedback';
@@ -66,6 +67,7 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
   const [totalCatalogo, setTotalCatalogo] = useState(0);
   const [paginaCatalogo, setPaginaCatalogo] = useState(0);
   const [serieSelecionadaId, setSerieSelecionadaId] = useState('');
+  const erroCampo = useErroCampo();
   const [novoItemCatalogo, setNovoItemCatalogo] = useState({ nome: '', unidade: '', limiteInferior: '', limiteSuperior: '' });
   const [criandoCatalogo, setCriandoCatalogo] = useState(false);
   const [confirmarArquivoId, setConfirmarArquivoId] = useState<string | null>(null);
@@ -184,6 +186,7 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
   }
 
   function removerMarcador(indice: number) {
+    erroCampo.limpar();
     setFormulario((atual) => ({
       ...atual,
       marcadores: atual.marcadores.length === 1 ? atual.marcadores : atual.marcadores.filter((_, itemIndice) => itemIndice !== indice)
@@ -207,12 +210,20 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
       }))
       .filter((marcador) => marcador.nome || marcador.valor);
 
-    if (!marcadores.length || marcadores.some((marcador) => !marcador.nome || !marcador.valor)) {
-      setErro('Informe nome e valor em cada marcador adicionado.');
+    // Pela posição na tela: a lista enviada já saiu sem as linhas vazias.
+    const linhas = formulario.marcadores;
+    const vazio = (texto?: string | null) => !texto?.trim();
+    const incompleta = marcadores.length
+      ? linhas.findIndex((linha) => vazio(linha.nome) !== vazio(linha.valor))
+      : 0;
+    if (incompleta >= 0) {
+      const campo = vazio(linhas[incompleta]?.nome) ? 'nome' : 'valor';
+      erroCampo.apontar(`${campo}-${incompleta}`, campo === 'nome' ? 'Informe o nome do marcador.' : 'Informe o valor do marcador.');
       return;
     }
-    if (marcadores.some((marcador) => (marcador.limiteInferior || marcador.limiteSuperior) && !marcador.unidade)) {
-      setErro('Informe a unidade para comparar o resultado com a faixa.');
+    const semUnidade = linhas.findIndex((linha) => !vazio(linha.nome) && (!vazio(linha.limiteInferior) || !vazio(linha.limiteSuperior)) && vazio(linha.unidade));
+    if (semUnidade >= 0) {
+      erroCampo.apontar(`unidade-${semUnidade}`, 'Informe a unidade para comparar o resultado com a faixa.');
       return;
     }
 
@@ -299,7 +310,7 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
       ) : null}
 
       {podeGerenciar ? (
-        <form onSubmit={salvar} className="grid gap-4 rounded-md border border-linha bg-white p-4">
+        <form onSubmit={salvar} onChange={erroCampo.limpar} className="grid gap-4 rounded-md border border-linha bg-white p-4">
           <div>
             <h3 className="text-sm font-semibold text-tinta">Nova coleta</h3>
             <p className="mt-1 text-sm text-texto-suave">Os resultados ficam restritos ao prontuário e não recebem interpretação pelo sistema.</p>
@@ -315,9 +326,9 @@ export function AbaExamesLaboratoriais({ pacienteId, podeGerenciar, podeGerencia
             {formulario.marcadores.map((marcador, indice) => (
               <div key={indice} className="grid gap-3 rounded-md border border-linha p-3 md:grid-cols-2 xl:grid-cols-4 xl:items-end">
                 <div className="grid gap-1"><Rotulo htmlFor={`marcador-catalogo-${indice}`}>Marcador do catálogo</Rotulo><select id={`marcador-catalogo-${indice}`} className="h-10 rounded-md border border-linha bg-white px-3 text-sm text-tinta" value={marcador.catalogoMarcadorId ?? ''} onChange={(evento) => selecionarCatalogo(indice, evento.target.value)}><option value="">Nome livre</option>{catalogo.map((item) => <option key={item.id} value={item.id}>{item.nome}{item.unidade ? ` (${item.unidade})` : ''}</option>)}</select></div>
-                <div className="grid gap-1"><Rotulo htmlFor={`marcador-nome-${indice}`}>Marcador</Rotulo><Campo id={`marcador-nome-${indice}`} value={marcador.nome} maxLength={120} readOnly={!!marcador.catalogoMarcadorId} onChange={(evento) => atualizarMarcador(indice, 'nome', evento.target.value)} required /></div>
-                <div className="grid gap-1"><Rotulo htmlFor={`marcador-valor-${indice}`}>Valor</Rotulo><Campo id={`marcador-valor-${indice}`} value={marcador.valor} maxLength={80} onChange={(evento) => atualizarMarcador(indice, 'valor', evento.target.value)} required /></div>
-                <div className="grid gap-1"><Rotulo htmlFor={`marcador-unidade-${indice}`}>Unidade</Rotulo><Campo id={`marcador-unidade-${indice}`} value={marcador.unidade ?? ''} maxLength={40} onChange={(evento) => atualizarMarcador(indice, 'unidade', evento.target.value)} /></div>
+                <div className="grid gap-1"><Rotulo htmlFor={erroCampo.props(`nome-${indice}`).id}>Marcador</Rotulo><Campo {...erroCampo.props(`nome-${indice}`)} value={marcador.nome} maxLength={120} readOnly={!!marcador.catalogoMarcadorId} onChange={(evento) => atualizarMarcador(indice, 'nome', evento.target.value)} required /><ErroCampo de={erroCampo} campo={`nome-${indice}`} /></div>
+                <div className="grid gap-1"><Rotulo htmlFor={erroCampo.props(`valor-${indice}`).id}>Valor</Rotulo><Campo {...erroCampo.props(`valor-${indice}`)} value={marcador.valor} maxLength={80} onChange={(evento) => atualizarMarcador(indice, 'valor', evento.target.value)} required /><ErroCampo de={erroCampo} campo={`valor-${indice}`} /></div>
+                <div className="grid gap-1"><Rotulo htmlFor={erroCampo.props(`unidade-${indice}`).id}>Unidade</Rotulo><Campo {...erroCampo.props(`unidade-${indice}`)} value={marcador.unidade ?? ''} maxLength={40} onChange={(evento) => atualizarMarcador(indice, 'unidade', evento.target.value)} /><ErroCampo de={erroCampo} campo={`unidade-${indice}`} /></div>
                 <div className="grid gap-1"><Rotulo htmlFor={`marcador-inferior-${indice}`}>Limite inferior</Rotulo><Campo id={`marcador-inferior-${indice}`} inputMode="decimal" value={marcador.limiteInferior ?? ''} onChange={(evento) => atualizarMarcador(indice, 'limiteInferior', evento.target.value)} /></div>
                 <div className="grid gap-1"><Rotulo htmlFor={`marcador-superior-${indice}`}>Limite superior</Rotulo><Campo id={`marcador-superior-${indice}`} inputMode="decimal" value={marcador.limiteSuperior ?? ''} onChange={(evento) => atualizarMarcador(indice, 'limiteSuperior', evento.target.value)} /></div>
                 <div className="grid gap-1"><Rotulo htmlFor={`marcador-referencia-${indice}`}>Referência</Rotulo><Campo id={`marcador-referencia-${indice}`} value={marcador.referencia ?? ''} maxLength={160} onChange={(evento) => atualizarMarcador(indice, 'referencia', evento.target.value)} /></div>

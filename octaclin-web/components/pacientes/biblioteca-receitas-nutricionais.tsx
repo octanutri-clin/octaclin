@@ -46,7 +46,7 @@ interface BibliotecaReceitasNutricionaisProps {
   /** Há algo digitado aqui que ainda não foi salvo. */
   aoAlterarRascunho?: (pendente: boolean) => void;
   desabilitado?: boolean;
-  renderizarImpactoReceita?: (receita:{receitaId:string;versao:number;porcoes:number;refeicaoChave:string;receitaNome:string;refeicaoNome:string},eventos:{aoAtivar:(ativo:boolean)=>void;aoConfirmando:(confirmando:boolean)=>void;aoConcluir:()=>void})=>ReactNode;
+  renderizarImpactoReceita?: (receita:{receitaId:string;versao:number;porcoes:number;refeicaoChave:string;receitaNome:string;refeicaoNome:string;gramas?:number},eventos:{aoAtivar:(ativo:boolean)=>void;aoConfirmando:(confirmando:boolean)=>void;aoConcluir:()=>void})=>ReactNode;
 }
 
 const RECEITA_EM_BRANCO = JSON.stringify(['', '', '', '', '', '', '']);
@@ -75,6 +75,12 @@ interface ConfiguracaoEnvioReceita {
  * Biblioteca que nunca grava diretamente no plano. Aplicar so atualiza o
  * formulario local; o salvamento do rascunho e quem revalida e calcula.
  */
+/** Soma dos ingredientes já ajustados às porções pedidas. Sem algum peso, não há total a mostrar. */
+function pesoIngredientes(itens: { porcaoGramas: number }[]): number | undefined {
+  const pesos = itens.map((item) => Number(item.porcaoGramas));
+  return pesos.length && pesos.every((peso) => Number.isFinite(peso) && peso > 0) ? pesos.reduce((soma, peso) => soma + peso, 0) : undefined;
+}
+
 export function BibliotecaReceitasNutricionais({
   ...props
 }: BibliotecaReceitasNutricionaisProps) {
@@ -804,7 +810,7 @@ function BibliotecaReceitasNutricionaisInterna({
           {previaAplicacao.dados.avisos.length ? <ul className="grid gap-1 text-sm text-aviso-forte" aria-label="Avisos do cálculo">
             {previaAplicacao.dados.avisos.map((aviso, indice) => <li key={`${aviso.codigo}-${indice}`}>A quantidade de um ingrediente exigiu arredondamento. Confira antes de inserir.</li>)}
           </ul> : null}
-          {renderizarImpactoReceita?.({receitaId:previaAplicacao.receitaId,versao:previaAplicacao.versao,porcoes:previaAplicacao.quantidade,refeicaoChave:previaAplicacao.refeicaoDestino,receitaNome:receitaAtual?.nome??'Receita selecionada',refeicaoNome:refeicoesAtuais.find(r=>r.chave===previaAplicacao.refeicaoDestino)?.nome??'Refeição selecionada'},{aoAtivar:setImpactoAtivo,aoConfirmando:setImpactoConfirmando,aoConcluir:()=>{setImpactoAtivo(false);setImpactoConfirmando(false);setPreviaAplicacao(null);}})}
+          {renderizarImpactoReceita?.({receitaId:previaAplicacao.receitaId,versao:previaAplicacao.versao,porcoes:previaAplicacao.quantidade,refeicaoChave:previaAplicacao.refeicaoDestino,receitaNome:receitaAtual?.nome??'Receita selecionada',refeicaoNome:refeicoesAtuais.find(r=>r.chave===previaAplicacao.refeicaoDestino)?.nome??'Refeição selecionada',gramas:pesoIngredientes(previaAplicacao.dados.itens)},{aoAtivar:setImpactoAtivo,aoConfirmando:setImpactoConfirmando,aoConcluir:()=>{setImpactoAtivo(false);setImpactoConfirmando(false);setPreviaAplicacao(null);}})}
           <div className="flex flex-wrap justify-end gap-2 border-t border-linha pt-3">
             <Botao type="button" variante="secundario" onClick={cancelarPreviaAplicacao} disabled={ocupado !== null || impactoConfirmando}>Cancelar</Botao>
             <Botao type="button" onClick={() => void confirmarAplicacao()} carregando={ocupado === 'aplicando'} disabled={desabilitado || ocupado !== null || impactoAtivo || impactoConfirmando}>Confirmar e inserir</Botao>

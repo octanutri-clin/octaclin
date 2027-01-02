@@ -11,3 +11,6 @@ export declare function destinoQueDescarta(
   evento: MouseEvent,
   local: Pick<Location, 'href' | 'origin' | 'pathname'>
 ): string | null;
+export declare function atenderSaidaDoHistorico(aoPedir: (seguir: () => void) => void): () => void;
+export declare function anotarPosicaoDoHistorico(): void;
+export declare function instalarGuardaHistorico(janela: Window): void;
