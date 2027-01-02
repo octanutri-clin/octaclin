@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import type { Route } from 'next';
 import { LinkRepresentantesProntuario, useAreaRestricoesDisponivel } from '@/components/equipe/link-representantes-prontuario';
-import { AbaRestricoes } from '@/components/pacientes/aba-restricoes';
 import { RestricoesNoPlano } from '@/components/pacientes/restricoes-no-plano';
 import { useRouter } from 'next/navigation';
 import { FormEvent, type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,21 +30,18 @@ import {
 import { Botao, classesBotao } from '@/components/ui/botao';
 import { Abas } from '@/components/ui/abas';
 import { RascunhosIa318 } from './rascunhos-ia318';
-import { AbaAntropometria } from './aba-antropometria';
 import { ResumoAntropometrico } from './resumo-antropometrico';
 import { ResumoExamesForaFaixa } from './resumo-exames-fora-faixa';
 import { LeituraLongitudinal } from './leitura-longitudinal';
 import { formatarMetricaAntropometrica } from './metricas-antropometricas';
 import { ModelosEvolucaoClinica } from './modelos-evolucao-clinica';
 import { SeletorConsultaRecente } from './seletor-consulta-recente';
-import { AbaExamesLaboratoriais } from './aba-exames-laboratoriais';
-import { AbaEvolucaoFotografica } from './aba-evolucao-fotografica';
-import { AbaCondutasTerapeuticas } from './aba-condutas-terapeuticas';
-import { AbaDocumentos, ConsultaConcluidaOpcao } from './aba-documentos';
+import type { ConsultaConcluidaOpcao } from './aba-documentos';
 import { DialogoExportarFicha, podeExportarFicha } from './dialogo-exportar-ficha';
 import { PerfilCadastroPaciente } from './perfil-cadastro-paciente';
 import { SecaoPrioridadeAcompanhamento } from './prioridade-acompanhamento';
-import { PlanoAlimentarProfissional, type CenariosGuardados } from './plano-alimentar-profissional';
+import type { CenariosGuardados } from './plano-alimentar-profissional';
+import { parteSobDemanda } from '@/components/ui/parte-sob-demanda';
 import type { SelecaoCalculoLocal } from '@/lib/plano-alimentar-api';
 import { classeStatus, formatarDataHora, LinhaDoTempoProntuario as LinhaDoTempo } from './linha-do-tempo-prontuario';
 import {
@@ -104,6 +100,19 @@ import {
   type TipoEventoProntuarioPaciente,
   type TipoEvolucaoClinicaApi
 } from '@/lib/prontuario-api';
+
+/** As abas pesadas são arquivos separados: o resumo abre sem esperar o editor do plano. */
+const AbaRestricoes = parteSobDemanda('as restrições', () => import('./aba-restricoes').then((parte) => parte.AbaRestricoes));
+const AbaAntropometria = parteSobDemanda('a antropometria', () => import('./aba-antropometria').then((parte) => parte.AbaAntropometria));
+const AbaExamesLaboratoriais = parteSobDemanda('os exames', () => import('./aba-exames-laboratoriais').then((parte) => parte.AbaExamesLaboratoriais));
+const AbaEvolucaoFotografica = parteSobDemanda('a evolução fotográfica', () => import('./aba-evolucao-fotografica').then((parte) => parte.AbaEvolucaoFotografica));
+const AbaCondutasTerapeuticas = parteSobDemanda('as condutas', () => import('./aba-condutas-terapeuticas').then((parte) => parte.AbaCondutasTerapeuticas));
+const AbaDocumentos = parteSobDemanda('os documentos', () => import('./aba-documentos').then((parte) => parte.AbaDocumentos));
+const PlanoAlimentarProfissional = parteSobDemanda('o plano alimentar', () => import('./plano-alimentar-profissional').then((parte) => parte.PlanoAlimentarProfissional));
+const ABAS_SOB_DEMANDA = [PlanoAlimentarProfissional, AbaDocumentos, AbaCondutasTerapeuticas, AbaEvolucaoFotografica, AbaExamesLaboratoriais, AbaAntropometria, AbaRestricoes];
+
+/** Ida e volta entre o plano alimentar e a aba "Restrições"; `null` quando a pessoa chegou por outro caminho. */
+type CaminhoRestricoes = 'titulo' | 'paraConferir' | 'volta' | null;
 
 interface FormularioEvolucao {
   titulo: string;
@@ -279,6 +288,7 @@ export function ProntuarioPaciente({ pacienteId }: { pacienteId: string }) {
 
 function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   const [selecoesCalculo, setSelecoesCalculo] = useState<SelecaoCalculoLocal[]>([]);
+  const [caminhoRestricoes, setCaminhoRestricoes] = useState<CaminhoRestricoes>(null);
   const [dados, setDados] = useState<ProntuarioPacienteApi | null>(null);
   const [paginaHistorico, setPaginaHistorico] = useState<PaginaLinhaDoTempoProntuarioApi | null>(null);
   const [materiais, setMateriais] = useState<MaterialEducativoApi[]>([]);
@@ -695,6 +705,15 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
     }
   }
 
+  const prontuarioCarregado = Boolean(dados);
+  useEffect(() => {
+    // Quem pediu economia de dados no navegador baixa só a aba que abrir.
+    const conexao = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (!prontuarioCarregado || conexao?.saveData) return;
+    const espera = setTimeout(() => ABAS_SOB_DEMANDA.forEach((aba) => aba.adiantar()), 1500);
+    return () => clearTimeout(espera);
+  }, [prontuarioCarregado]);
+
   useEffect(() => {
     void carregar();
   }, [carregar]);
@@ -900,7 +919,8 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
     window.history.replaceState(window.history.state, '', url);
   }
 
-  function solicitarTrocaAba(id: AbaProntuario) {
+  function solicitarTrocaAba(id: AbaProntuario, caminho: CaminhoRestricoes = null) {
+    setCaminhoRestricoes(caminho);
     if (!alteracoesPerdidasNaTrocaDeAba) {
       aplicarAba(id);
       return true;
@@ -1115,7 +1135,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   if (!dados) return <EstadoVazio titulo="Prontuário indisponível" descricao="Não foi possível carregar os dados do paciente." />;
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       {falhaAcao || (falhaCarregamento && dados) ? (
         <AvisoRegiao>
           <Aviso
@@ -1330,7 +1350,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
                   {dados.resumo.proximaConduta?.descricao ?? 'Nenhuma ação prioritaria foi identificada nos registros atuais.'}
                 </p>
                 {dados.resumo.proximaConduta?.dataReferencia ? (
-                  <p className="mt-2 text-xs text-texto-suave">Referencia: {formatarDataHora(dados.resumo.proximaConduta.dataReferencia)}</p>
+                  <p className="mt-2 text-xs text-texto-suave">Referência: {formatarDataHora(dados.resumo.proximaConduta.dataReferencia)}</p>
                 ) : null}
               </div>
               {dados.resumo.proximaConduta ? (
@@ -1647,7 +1667,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
               }
             >
               <option value="baixa">Baixa</option>
-              <option value="media">Media</option>
+              <option value="media">Média</option>
               <option value="alta">Alta</option>
             </select>
           </label>
@@ -1712,7 +1732,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
 
       {/* FOOD06 P4-1 (NUX-C6): restrições só de leitura acima do editor, com a área de restrições ligada. */}
       {abaAtiva === 'plano_alimentar' && areaRestricoesDisponivel && permissoes.includes('pacientes.ler') ? (
-        <RestricoesNoPlano key={`restricoes-no-plano-${pacienteId}`} pacienteId={pacienteId} aoAbrirRestricoes={() => solicitarTrocaAba('restricoes')} />
+        <RestricoesNoPlano key={`restricoes-no-plano-${pacienteId}`} pacienteId={pacienteId} focarAoAbrir={caminhoRestricoes === 'volta'} aoAbrirRestricoes={(paraConferir) => solicitarTrocaAba('restricoes', paraConferir ? 'paraConferir' : 'titulo')} />
       ) : null}
       {abaAtiva === 'plano_alimentar' ? (
         <PlanoAlimentarProfissional
@@ -1730,7 +1750,9 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       ) : null}
 
       {abaAtiva === 'restricoes' && areaRestricoesDisponivel ? (
-        <AbaRestricoes key={pacienteId} pacienteId={pacienteId} papel={papel ?? undefined} podeGerenciar={permissoes.includes('pacientes.gerenciar')} />
+        <AbaRestricoes key={pacienteId} pacienteId={pacienteId} papel={papel ?? undefined} podeGerenciar={permissoes.includes('pacientes.gerenciar')}
+          focoInicial={caminhoRestricoes && caminhoRestricoes !== 'volta' ? caminhoRestricoes : undefined}
+          aoVoltarAoPlano={caminhoRestricoes && caminhoRestricoes !== 'volta' ? () => solicitarTrocaAba('plano_alimentar', 'volta') : undefined} />
       ) : null}
       {abaAtiva === 'condutas_terapeuticas' ? <AbaCondutasTerapeuticas aoAlterarRascunho={setFormularioDaAbaNaoSalvo} pacienteId={pacienteId} podeGerenciar={permissoes.includes('pacientes.gerenciar')} /> : null}
 
@@ -1946,8 +1968,8 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           />
         ) : <EsqueletoPagina rotulo="Carregando anexos do paciente" />
       ) : (
-        <section className="grid gap-4 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
-          <form onSubmit={enviarAnexo} className="grid h-fit gap-4 rounded-md border border-linha bg-white p-4">
+        <section className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
+          <form onSubmit={enviarAnexo} className="grid h-fit grid-cols-1 gap-4 rounded-md border border-linha bg-white p-4">
             <div className="flex items-start gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primaria-suave text-primaria">
                 <UploadCloud size={18} />
@@ -1957,7 +1979,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
                 <p className="mt-1 text-sm text-texto-suave">PDF ou imagem de até 25 MB.</p>
               </div>
             </div>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
+            <label className="grid grid-cols-1 gap-1 text-xs font-semibold text-texto-suave">
               Categoria do novo anexo
               <select
                 className="h-11 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
@@ -1969,7 +1991,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
                 <option value="foto">Foto</option>
               </select>
             </label>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
+            <label className="grid grid-cols-1 gap-1 text-xs font-semibold text-texto-suave">
               Vincular a consulta
               <select
                 className="h-11 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
@@ -1985,10 +2007,10 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
               </select>
               <span className="font-normal text-texto-suave">Opcional. O anexo continua privado e será associado somente a esta consulta.</span>
             </label>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
+            <label className="grid grid-cols-1 gap-1 text-xs font-semibold text-texto-suave">
               Arquivo
               <input
-                className="min-h-11 rounded-md border border-linha bg-white px-3 py-2 text-sm font-normal text-tinta file:mr-3 file:rounded-md file:border-0 file:bg-primaria-suave file:px-3 file:py-2 file:font-medium file:text-primaria"
+                className="min-h-11 w-full min-w-0 rounded-md border border-linha bg-white px-3 py-2 text-sm font-normal text-tinta file:mr-3 file:rounded-md file:border-0 file:bg-primaria-suave file:px-3 file:py-2 file:font-medium file:text-primaria"
                 type="file"
                 accept="application/pdf,image/jpeg,image/png,image/webp"
                 onChange={(evento) => setArquivoAnexo(evento.target.files?.[0] ?? null)}

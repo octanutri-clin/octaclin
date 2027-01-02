@@ -54,7 +54,7 @@ const DOBRAS_POR_PROTOCOLO: Record<ProtocoloComposicao, Record<SexoBiologico, st
 
 const ROTULO_DOBRA: Record<string, string> = {
   peitoral: 'Peitoral',
-  axilarMedia: 'Axilar media',
+  axilarMedia: 'Axilar média',
   triceps: 'Triceps',
   subescapular: 'Subescapular',
   abdominal: 'Abdominal',

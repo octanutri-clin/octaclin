@@ -1396,7 +1396,7 @@ function ControleAtivacao({ rotulo, ativo, desabilitado, aoAlternar }: { rotulo:
       className="inline-flex min-h-11 items-center gap-2 rounded-md px-2 text-sm text-tinta focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaria disabled:cursor-not-allowed disabled:opacity-50"
     >
       <span aria-hidden="true" className={`relative h-6 w-11 rounded-full transition-colors ${ativo ? 'bg-primaria' : 'bg-texto-suave'}`}>
-        <span className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-transform ${ativo ? 'translate-x-6' : 'translate-x-1'}`} />
+        <span className={`absolute left-0 top-1 h-4 w-4 rounded-full bg-white transition-transform ${ativo ? 'translate-x-6' : 'translate-x-1'}`} />
       </span>
       <span>{ativo ? 'Visível' : 'Oculto'}</span>
     </button>

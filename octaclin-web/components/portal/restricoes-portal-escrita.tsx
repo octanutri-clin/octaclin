@@ -215,7 +215,7 @@ export function FormularioPedido({ pacienteId, restricaoId, alimento, ctx, noLim
       setAberto(false);
       setTexto('');
       setTentouEnviar(false);
-      aoEnviar(T.pedirSucesso);
+      aoEnviar(T.pedirSucesso(ctx));
     } catch (erro) {
       setFalha(tipoDe(erro));
     } finally {
@@ -266,8 +266,9 @@ export function FormularioPedido({ pacienteId, restricaoId, alimento, ctx, noLim
   );
 }
 
-export function BotaoCancelarPedido({ pacienteId, solicitacaoId, aoCancelar }: {
+export function BotaoCancelarPedido({ pacienteId, ctx, solicitacaoId, aoCancelar }: {
   pacienteId: string;
+  ctx: ContextoPessoaPortal;
   solicitacaoId: string;
   aoCancelar: (mensagem: string) => void;
 }) {
@@ -281,7 +282,7 @@ export function BotaoCancelarPedido({ pacienteId, solicitacaoId, aoCancelar }: {
     try {
       await cancelarPedidoRestricaoPortal(pacienteId, solicitacaoId);
       setAberto(false);
-      aoCancelar(T.cancelarSucesso);
+      aoCancelar(T.cancelarSucesso(ctx));
     } catch (erro) {
       setAberto(false);
       const tipo = tipoDe(erro);
@@ -301,7 +302,7 @@ export function BotaoCancelarPedido({ pacienteId, solicitacaoId, aoCancelar }: {
       {falha === 'sessao' ? <EntrarNovamente className="mt-2" /> : null}
       <ModalConfirmacao
         aberto={aberto}
-        titulo={T.cancelarTitulo}
+        titulo={T.cancelarTitulo(ctx)}
         mensagem={T.cancelarMensagem}
         rotuloCancelar={T.cancelarNao}
         rotuloConfirmar={T.cancelarSim}

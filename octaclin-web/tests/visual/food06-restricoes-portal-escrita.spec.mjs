@@ -208,5 +208,16 @@ test.describe('FOOD06 P3 — portal de restrições (escrita)', () => {
     await expect(regiao.getByRole('status').filter({ hasText: 'Enviamos a informação sobre Helena Sintética.' })).toBeVisible();
     // "Evito por escolha" não é clínico: a confirmação não repete o aviso de urgência.
     await expect(regiao.getByRole('status').filter({ hasText: 'Enviamos a informação sobre Helena Sintética.' })).not.toContainText('192');
+
+    // Quem acompanha mais de uma pessoa vê o nome também ao enviar e ao cancelar um pedido.
+    await regiao.getByRole('button', { name: 'Pedir correção ou remoção de Amendoim' }).click();
+    const pedido = regiao.getByRole('form', { name: 'Pedir correção ou remoção de Amendoim' });
+    await pedido.getByRole('radio', { name: 'Corrigir esta informação' }).check();
+    await pedido.getByRole('textbox', { name: 'O que está errado e como deveria ficar?' }).fill('Texto sintético.');
+    await pedido.getByRole('button', { name: 'Enviar pedido' }).click();
+    await expect(regiao.getByRole('status').filter({ hasText: 'Pedido sobre Helena Sintética enviado.' })).toBeVisible();
+    await regiao.getByRole('button', { name: 'Cancelar pedido' }).first().click();
+    await page.getByRole('alertdialog', { name: 'Cancelar este pedido sobre Helena Sintética?' }).getByRole('button', { name: 'Sim, cancelar pedido' }).click();
+    await expect(regiao.getByRole('status').filter({ hasText: 'Pedido sobre Helena Sintética cancelado.' })).toBeVisible();
   });
 });

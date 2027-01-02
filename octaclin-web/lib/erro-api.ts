@@ -10,13 +10,14 @@
  * UUID aleatorio, sem relacao com sessao, tenant ou conteudo clinico.
  */
 export class ErroApi extends Error {
-  constructor(
-    public readonly status: number,
-    mensagem: string,
-    public readonly requestId?: string
-  ) {
+  readonly status: number;
+  readonly requestId?: string;
+
+  constructor(status: number, mensagem: string, requestId?: string) {
     super(mensagem);
     this.name = 'ErroApi';
+    this.status = status;
+    this.requestId = requestId;
   }
 }
 
