@@ -387,6 +387,43 @@ test.describe('agendamento publico', () => {
   });
 });
 
+test('agenda só diz que copiou o link quando o navegador copiou', async ({ page }) => {
+  await prepararAgendaInterna(page);
+  await page.addInitScript(() => {
+    window.copiados = [];
+    window.negar = true;
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (texto) => { if (window.negar) throw new Error('negado'); window.copiados.push(texto); } } });
+  });
+  await page.goto('/agenda');
+  await page.getByRole('button', { name: 'Rotacionar link' }).click();
+  await page.getByRole('button', { name: 'Confirmar rotação' }).click();
+  await expect(page.getByText('https://octaclin.local/agendar/token-rotacionado')).toBeVisible();
+  const copiar = page.getByRole('button', { name: 'Copiar link', exact: true }).last();
+  await copiar.click();
+  await expect(page.getByText('Não foi possível copiar. Selecione o endereço atual na tela e copie.')).toBeVisible();
+  await expect(page.getByText('Link público copiado.')).toHaveCount(0);
+  await page.evaluate(() => { window.negar = false; });
+  await copiar.click();
+  await expect(page.getByText('Link público copiado.')).toBeVisible();
+  await expect(page.getByText(/Não foi possível copiar/)).toHaveCount(0);
+  expect(await page.evaluate(() => window.copiados)).toEqual(['https://octaclin.local/agendar/token-rotacionado']);
+});
+
+test('agenda lembra a visão escolhida neste aparelho, sem guardar mais nada', async ({ page }) => {
+  await prepararAgendaInterna(page);
+  await page.goto('/agenda');
+  const visoes = page.getByLabel('Visualização da agenda');
+  await visoes.getByRole('button', { name: 'Lista', exact: true }).click();
+  await expect(visoes.getByRole('button', { name: 'Lista', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await expect(visoes.getByRole('button', { name: 'Lista', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => Object.entries(localStorage).filter(([chave]) => chave.includes('agenda')))).toEqual([['octaclin:agenda:visao', 'lista']]);
+  // Valor que não é visão da agenda volta ao padrão da tela.
+  await page.evaluate(() => localStorage.setItem('octaclin:agenda:visao', 'outra'));
+  await page.reload();
+  await expect(visoes.getByRole('button', { pressed: true })).toHaveText(/dia|semana/i);
+});
+
 test('sem horário escolhido, a revisão leva de volta aos horários e diz o motivo ali', async ({ page }) => {
   await prepararPaginaPublica(page);
   await page.goto('/agendar/token-publico');

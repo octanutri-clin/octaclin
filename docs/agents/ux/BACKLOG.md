@@ -408,6 +408,7 @@ agente principal, não independentes.
 | Prontuário carrega cada aba quando ela é aberta | [A, B e C](reports/PRONTUARIO-SOB-DEMANDA-ABC-2027-01-02/consolidado.md) |
 | Restrições: lista completa no editor, atalho para conferir, volta ao plano e nome da pessoa no portal (área desligada) | [A, B e C](reports/FOOD06-RESTRICOES-IDA-E-VOLTA-ABC-2027-01-02/consolidado.md) |
 | Guias rápidos da clínica e do paciente, e textos corrigidos no caminho | [A, B e C](reports/GUIAS-E-TEXTOS-ABC-2027-01-02/consolidado.md) |
+| Cópia que só diz "copiado" quando copiou, idade na ficha, agenda e conta que lembram onde a pessoa estava, atalhos | [A, B e C](reports/CONSOLE-GANHOS-RAPIDOS-ABC-2027-01-02/consolidado.md) |
 
 ### FOOD07: as linhas "PENDENTE" do topo já foram entregues
 
@@ -418,7 +419,6 @@ de cada cópia enviada e a frase "já estão nas quantidades para" no portal. O 
 
 | Assunto | O que falta |
 | --- | --- |
-| Conta da clínica volta à primeira aba ao recarregar | P3, sem aprovação |
 | Texto em inglês do navegador quando a internet cai no primeiro acesso, na confirmação de identidade, no segundo fator e nas sessões ativas | Decisão do proprietário: são telas de login e segurança |
 | Lembrar a clínica, ao remarcar, que o paciente não recebe aviso | Aprovado, depois da fila do Google |
 | Aviso no sino quando um aviso de consulta parar | Aprovado, depois da fila do Google |

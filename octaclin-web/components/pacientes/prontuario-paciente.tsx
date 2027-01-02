@@ -100,6 +100,8 @@ import {
   type TipoEventoProntuarioPaciente,
   type TipoEvolucaoClinicaApi
 } from '@/lib/prontuario-api';
+import { dataCivilDeHoje } from '@/lib/data-civil';
+import { descreverIdade } from '@/lib/idade';
 
 /** As abas pesadas são arquivos separados: o resumo abre sem esperar o editor do plano. */
 const AbaRestricoes = parteSobDemanda('as restrições', () => import('./aba-restricoes').then((parte) => parte.AbaRestricoes));
@@ -1134,6 +1136,8 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
 
   if (!dados) return <EstadoVazio titulo="Prontuário indisponível" descricao="Não foi possível carregar os dados do paciente." />;
 
+  const idadePaciente = descreverIdade(dados.paciente.dataNascimento, dataCivilDeHoje());
+
   return (
     <div className="grid grid-cols-1 gap-4">
       {falhaAcao || (falhaCarregamento && dados) ? (
@@ -1168,6 +1172,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
               </p>
               <p className="mt-1 text-sm text-texto-suave">
                 Contato {dados.paciente.contato ?? '-'} - Nascimento {formatarData(dados.paciente.dataNascimento)}
+                {idadePaciente ? ` (${idadePaciente})` : ''}
               </p>
             </div>
           </div>

@@ -116,3 +116,40 @@ test('sequencia global executa apenas comando permitido', async ({ page }) => {
   await page.keyboard.press('a');
   await expect(page).toHaveURL(/\/agenda$/);
 });
+
+test('a lista de atalhos abre com "?" e pelo botão, e só mostra o que a pessoa pode usar', async ({ page }) => {
+  await preparar(page);
+  await page.goto('/pacientes');
+  await expect(page.getByRole('button', { name: /Buscar no OctaClin/ })).toBeVisible();
+
+  await page.keyboard.press('?');
+  const atalhos = page.getByRole('dialog', { name: 'Atalhos do teclado' });
+  const lista = atalhos.getByRole('list', { name: 'Atalhos disponíveis para você' });
+  await expect(lista.getByRole('listitem').filter({ hasText: 'Ir para Agenda' })).toHaveText(/G.*depois.*A/);
+  await expect(lista.getByRole('listitem').filter({ hasText: 'Novo agendamento' })).toHaveCount(1);
+  await expect(lista.getByText('Ir para Operações')).toHaveCount(0);
+  await expect(lista.getByText('Novo paciente')).toHaveCount(0);
+  const sobra = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(sobra).toBeLessThanOrEqual(1);
+
+  await atalhos.getByRole('button', { name: 'Voltar à busca' }).click();
+  const busca = page.getByRole('dialog', { name: 'Buscar no OctaClin' });
+  const campo = busca.getByRole('combobox');
+  await expect(campo).toBeFocused();
+  // Dentro do campo, "?" é texto.
+  await page.keyboard.press('?');
+  await expect(campo).toHaveValue('?');
+  const verAtalhos = busca.getByRole('button', { name: 'Ver atalhos do teclado' });
+  if (page.viewportSize().width < 640) {
+    // No celular não há teclado para usar.
+    await expect(verAtalhos).toBeHidden();
+    return;
+  }
+  await verAtalhos.click();
+  await expect(atalhos).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(atalhos).toBeHidden();
+  // Reabrir começa pela busca.
+  await page.keyboard.press('Control+K');
+  await expect(busca).toBeVisible();
+});

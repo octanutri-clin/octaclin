@@ -30,6 +30,7 @@ import {
 } from '@/lib/cliente-api';
 import {
   AreaPortalCliente,
+  areaDoEndereco,
   assinaturaBloqueada,
   formatarQuantidade,
   formularioConfiguracoesInicial,
@@ -41,7 +42,7 @@ import {
 import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 export function usePortalCliente() {
-  const [areaAtiva, setAreaAtiva] = useState<AreaPortalCliente>('ativacao');
+  const [areaAtiva, definirAreaAtiva] = useState<AreaPortalCliente>('ativacao');
   const [resumo, setResumo] = useState<ResumoPortalClienteApi | null>(null);
   const [usuarios, setUsuarios] = useState<RespostaUsuariosClienteApi | null>(null);
   const [convites, setConvites] = useState<RespostaConvitesUsuarioClienteApi | null>(null);
@@ -92,7 +93,14 @@ export function usePortalCliente() {
 
     void obterSessao()
       .then((sessao) => {
-        if (ativo) setPermissoes(sessao?.permissoes ?? []);
+        if (!ativo) return;
+        const permitidas = sessao?.permissoes ?? [];
+        setPermissoes(permitidas);
+        const area = areaDoEndereco(new URL(window.location.href).searchParams.get('area'), {
+          grupos: permitidas.includes('grupos_substituicoes.administrar'),
+          financeiro: permitidas.includes('agenda.financeiro.ler')
+        });
+        if (area) definirAreaAtiva(area);
       })
       .catch(() => {
         if (ativo) setPermissoes([]);
@@ -105,6 +113,14 @@ export function usePortalCliente() {
       ativo = false;
     };
   }, []);
+
+  /** A área fica no endereço: recarregar a página volta para ela. */
+  function setAreaAtiva(area: AreaPortalCliente) {
+    definirAreaAtiva(area);
+    const url = new URL(window.location.href);
+    url.searchParams.set('area', area);
+    window.history.replaceState(window.history.state, '', url);
+  }
 
   const possuiPermissao = (permissao: string) => permissoes.includes(permissao);
   const podeLerUsuarios = possuiPermissao('cliente.usuarios.ler');

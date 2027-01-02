@@ -123,6 +123,38 @@ function telaPequenaAtual() {
   return window.matchMedia('(max-width: 639px)').matches;
 }
 
+const VISOES = ['dia', 'semana', 'mes', 'lista'] as const;
+type VisaoAgenda = (typeof VISOES)[number];
+/** Só a preferência de exibição, neste aparelho. Nenhum dado da agenda é guardado. */
+const CHAVE_VISAO = 'octaclin:agenda:visao';
+/** Vale para esta página aberta quando o navegador não deixa guardar. */
+let visaoNaMemoria: VisaoAgenda | null = null;
+const ouvintesDaVisao = new Set<() => void>();
+
+function assinarVisaoSalva(aoMudar: () => void) {
+  ouvintesDaVisao.add(aoMudar);
+  return () => { ouvintesDaVisao.delete(aoMudar); };
+}
+
+function lerVisaoSalva(): VisaoAgenda | null {
+  try {
+    const salva = window.localStorage.getItem(CHAVE_VISAO);
+    return VISOES.find((visao) => visao === salva) ?? visaoNaMemoria;
+  } catch {
+    return visaoNaMemoria;
+  }
+}
+
+function setVisao(visao: VisaoAgenda) {
+  visaoNaMemoria = visao;
+  try {
+    window.localStorage.setItem(CHAVE_VISAO, visao);
+  } catch {
+    // Navegador sem armazenamento: a escolha vale só nesta página.
+  }
+  ouvintesDaVisao.forEach((avisar) => avisar());
+}
+
 export function AgendaSemanal({
   consultas,
   profissionais,
@@ -137,7 +169,7 @@ export function AgendaSemanal({
   const consultasAtivas = useMemo(() => consultas.filter(consultaAtiva), [consultas]);
   const [semanaInicio, setSemanaInicio] = useState(() => inicioDaSemana(new Date()));
   const [semanaInicializada, setSemanaInicializada] = useState(false);
-  const [visaoEscolhida, setVisao] = useState<'dia' | 'semana' | 'mes' | 'lista' | null>(null);
+  const visaoEscolhida = useSyncExternalStore(assinarVisaoSalva, lerVisaoSalva, () => null);
   const telaPequena = useSyncExternalStore(assinarTelaPequena, telaPequenaAtual, () => false);
   const visao = visaoEscolhida ?? (telaPequena ? 'dia' : 'semana');
   const [profissionalId, setProfissionalId] = useState('');
@@ -326,7 +358,7 @@ export function AgendaSemanal({
           ) : null}
 
           <div className="flex min-h-11 max-w-full items-center overflow-x-auto rounded-md border border-linha bg-white p-0.5" role="group" aria-label="Visualização da agenda">
-            {(['dia', 'semana', 'mes', 'lista'] as const).map((opcao) => (
+            {VISOES.map((opcao) => (
               <button
                 key={opcao}
                 type="button"
@@ -412,8 +444,8 @@ export function AgendaSemanal({
             onChange={(evento) => setBloqueio((atual) => ({ ...atual, tipo: evento.target.value as typeof atual.tipo }))}
           >
             <option value="intervalo">Intervalo</option>
-            <option value="reuniao">Reuniao</option>
-            <option value="ferias">Ferias</option>
+            <option value="reuniao">Reunião</option>
+            <option value="ferias">Férias</option>
           </Selecao>
         </label>
         <label className="grid gap-1">
@@ -489,7 +521,7 @@ export function AgendaSemanal({
         </div>
       ) : visao === 'mes' ? (
         <div className="grid grid-cols-7 border-t border-linha">
-          {['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab', 'Dom'].map((dia) => (
+          {['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((dia) => (
             <div key={dia} className="border-b border-r border-linha bg-superficie px-2 py-2 text-center text-xs font-semibold text-texto-suave last:border-r-0">
               {dia}
             </div>

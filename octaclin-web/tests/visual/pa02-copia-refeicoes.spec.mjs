@@ -386,6 +386,20 @@ test.describe('PA03 - subtotal e refeições recolhidas no editor', () => {
     await expect(page.getByRole('status').filter({ hasText: 'Cálculos e subtotais indisponíveis' })).toBeVisible();
   });
 
+  test('os atalhos do editor levam direto às receitas e às refeições', async ({ page }) => {
+    await preparar(page, { manterRefeicoesRecolhidas: true });
+    const atalhos = page.getByRole('navigation', { name: 'Ir para uma parte do editor' });
+    await atalhos.getByRole('button', { name: 'Receitas' }).click();
+    const receitas = page.getByRole('heading', { name: 'Receitas e refeições prontas' });
+    await expect(receitas).toBeInViewport();
+    await page.keyboard.press('Tab');
+    // O teclado continua a partir da seção, e não do topo da página.
+    expect(await page.evaluate(() => document.activeElement.closest('div[tabindex="-1"]')?.textContent.includes('Receitas e refeições prontas'))).toBe(true);
+    await atalhos.getByRole('button', { name: 'Refeições' }).click();
+    await expect(page.getByRole('heading', { name: 'Refeições e alimentos' })).toBeInViewport();
+    await conferirSemOverflow(page);
+  });
+
   test('nome longo sem espaços cabe no cabeçalho recolhido', async ({ page }) => {
     await preparar(page, { manterRefeicoesRecolhidas: true });
     const refeicao = page.getByTestId('refeicao-editor').first();

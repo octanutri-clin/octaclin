@@ -9,6 +9,7 @@ import {
   CalendarPlus,
   ClipboardList,
   HeartPulse,
+  Keyboard,
   LayoutDashboard,
   Loader2,
   Search,
@@ -85,6 +86,38 @@ function opcaoPaciente(paciente: PacienteResumo): OpcaoPaleta {
   };
 }
 
+function Teclas({ teclas, juntas = false }: { teclas: readonly string[]; juntas?: boolean }) {
+  return (
+    <span className="flex shrink-0 flex-wrap items-center justify-end gap-1 text-xs text-texto-suave">
+      {teclas.map((tecla, indice) => (
+        <Fragment key={tecla + indice}>
+          {indice ? <span>{juntas ? '+' : 'depois'}</span> : null}
+          <kbd className="inline-flex min-h-7 min-w-7 items-center justify-center rounded-md border border-linha bg-superficie px-2 font-sans font-semibold text-texto-forte">{tecla}</kbd>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+function ListaAtalhos({ comandos, aoVoltar }: { comandos: readonly ComandoPaleta[]; aoVoltar: () => void }) {
+  return (
+    <div className="grid gap-3">
+      <p className="text-sm text-texto-suave">Valem fora dos campos de texto. Nos de duas teclas, aperte uma e depois a outra.</p>
+      <ul className="max-h-[58vh] divide-y divide-linha overflow-y-auto" aria-label="Atalhos disponíveis para você" tabIndex={0}>
+        <li className="flex items-center justify-between gap-3 py-2 text-sm"><span>Abrir ou fechar a busca</span><Teclas teclas={['Ctrl', 'K']} juntas /></li>
+        <li className="flex items-center justify-between gap-3 py-2 text-sm"><span>Ver esta lista</span><Teclas teclas={['?']} /></li>
+        {comandos.filter((comando) => comando.atalho).map((comando) => (
+          <li key={comando.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+            <span className="min-w-0">{comando.grupo === 'Navegação' ? `Ir para ${comando.rotulo}` : comando.rotulo}</span>
+            <Teclas teclas={comando.atalho!.split(' ')} />
+          </li>
+        ))}
+      </ul>
+      <div><Botao type="button" variante="secundario" onClick={aoVoltar}>Voltar à busca</Botao></div>
+    </div>
+  );
+}
+
 export function PaletaComandos({ sessao }: { sessao: SessaoPublica }) {
   const router = useRouter();
   const [aberta, setAberta] = useState(false);
@@ -94,6 +127,7 @@ export function PaletaComandos({ sessao }: { sessao: SessaoPublica }) {
   const [erroBusca, setErroBusca] = useState(false);
   const [indiceAtivo, setIndiceAtivo] = useState(0);
   const campoBuscaRef = useRef<HTMLInputElement>(null);
+  const [verAtalhos, setVerAtalhos] = useState(false);
   const sequenciaRef = useRef<string[]>([]);
   const temporizadorSequenciaRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -115,6 +149,7 @@ export function PaletaComandos({ sessao }: { sessao: SessaoPublica }) {
     setBusca('');
     setPacientes([]);
     setErroBusca(false);
+    setVerAtalhos(false);
   }, []);
 
   const executar = useCallback((href: string) => {
@@ -134,10 +169,10 @@ export function PaletaComandos({ sessao }: { sessao: SessaoPublica }) {
   }, [busca, pacientes]);
 
   useEffect(() => {
-    if (!aberta) return;
+    if (!aberta || verAtalhos) return;
     const quadro = requestAnimationFrame(() => campoBuscaRef.current?.focus());
     return () => cancelAnimationFrame(quadro);
-  }, [aberta]);
+  }, [aberta, verAtalhos]);
 
   useEffect(() => {
     const termo = busca.trim();
@@ -188,6 +223,15 @@ export function PaletaComandos({ sessao }: { sessao: SessaoPublica }) {
       }
       if (aberta || evento.repeat || evento.ctrlKey || evento.metaKey || evento.altKey || alvoEditavel(evento.target)) return;
 
+      // Com outra janela aberta, "?" não abre uma por cima.
+      if (evento.key === '?' && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+        evento.preventDefault();
+        limparSequencia();
+        setVerAtalhos(true);
+        setAberta(true);
+        return;
+      }
+
       const tecla = evento.key.toLowerCase();
       if (!sequenciaRef.current.length) {
         if (tecla !== 'g' && tecla !== 'n') return;
@@ -232,8 +276,8 @@ export function PaletaComandos({ sessao }: { sessao: SessaoPublica }) {
         <Search size={16} aria-hidden="true" />
         <span className="hidden xl:inline">Buscar</span>
       </Botao>
-      <Modal aberto={aberta} aoFechar={fechar} titulo="Buscar no OctaClin" className="max-w-2xl">
-        <div className="grid gap-3">
+      <Modal aberto={aberta} aoFechar={fechar} titulo={verAtalhos ? 'Atalhos do teclado' : 'Buscar no OctaClin'} className="max-w-2xl">
+        {verAtalhos ? <ListaAtalhos comandos={comandos} aoVoltar={() => setVerAtalhos(false)} /> : <div className="grid gap-3">
           <div className="relative">
             <Search aria-hidden="true" size={17} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-texto-suave" />
             <Campo
@@ -298,7 +342,12 @@ export function PaletaComandos({ sessao }: { sessao: SessaoPublica }) {
           <p className="sr-only" aria-live="polite">
             {buscandoPacientes ? 'Buscando pacientes.' : erroBusca ? 'Não foi possível buscar pacientes.' : `${opcoes.length} resultados.`}
           </p>
-        </div>
+          <div className="hidden border-t border-linha pt-2 sm:block">
+            <Botao type="button" variante="fantasma" tamanho="sm" onClick={() => setVerAtalhos(true)}>
+              <Keyboard size={16} aria-hidden="true" /> Ver atalhos do teclado
+            </Botao>
+          </div>
+        </div>}
       </Modal>
     </>
   );

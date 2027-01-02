@@ -34,6 +34,7 @@ import {
   urlExportacaoSolicitacaoLgpd
 } from '@/lib/operacoes-api';
 import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
+import { copiarParaAreaDeTransferencia } from '@/lib/copiar';
 
 export type AreaOperacoes = 'onboarding' | 'saude' | 'rollout' | 'incidentes' | 'comunicacoes' | 'lgpd' | 'auditoria' | 'filas' | 'grupos';
 
@@ -540,12 +541,9 @@ export function usePainelOperacoes() {
       `WhatsApp: ${resposta.textoWhatsapp}`
     ].join('\n');
 
-    try {
-      await navigator.clipboard?.writeText(texto);
-      setSucesso(`Resposta LGPD copiada para ${resposta.protocolo}.`);
-    } catch {
-      setSucesso(`Resposta LGPD copiada para ${resposta.protocolo}.`);
-    }
+    const copiada = await copiarParaAreaDeTransferencia(texto);
+    setSucesso(copiada ? `Resposta LGPD copiada para ${resposta.protocolo}.` : null);
+    setErro(copiada ? null : 'Não foi possível copiar. Selecione o texto da resposta na tela e copie.');
   }
 
   async function programarRetencaoLgpd() {
