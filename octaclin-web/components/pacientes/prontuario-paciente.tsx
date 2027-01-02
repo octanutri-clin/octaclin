@@ -13,17 +13,11 @@ import {
   CheckSquare,
   ClipboardList,
   Download,
-  FileText,
-  LinkIcon,
   MessageSquareText,
   Paperclip,
   RefreshCcw,
-  Save,
-  Send,
   ShieldCheck,
   Stethoscope,
-  Trash2,
-  UploadCloud,
   UserRound,
   Utensils
 } from 'lucide-react';
@@ -33,9 +27,7 @@ import { RascunhosIa318 } from './rascunhos-ia318';
 import { ResumoAntropometrico } from './resumo-antropometrico';
 import { ResumoExamesForaFaixa } from './resumo-exames-fora-faixa';
 import { LeituraLongitudinal } from './leitura-longitudinal';
-import { formatarMetricaAntropometrica } from './metricas-antropometricas';
 import { ModelosEvolucaoClinica } from './modelos-evolucao-clinica';
-import { SeletorConsultaRecente } from './seletor-consulta-recente';
 import type { ConsultaConcluidaOpcao } from './aba-documentos';
 import { DialogoExportarFicha, podeExportarFicha } from './dialogo-exportar-ficha';
 import { PerfilCadastroPaciente } from './perfil-cadastro-paciente';
@@ -43,7 +35,7 @@ import { SecaoPrioridadeAcompanhamento } from './prioridade-acompanhamento';
 import type { CenariosGuardados } from './plano-alimentar-profissional';
 import { parteSobDemanda } from '@/components/ui/parte-sob-demanda';
 import type { SelecaoCalculoLocal } from '@/lib/plano-alimentar-api';
-import { classeStatus, filtrarEventos, formatarDataHora, LinhaDoTempoProntuario as LinhaDoTempo } from './linha-do-tempo-prontuario';
+import { filtrarEventos, formatarDataHora, LinhaDoTempoProntuario as LinhaDoTempo } from './linha-do-tempo-prontuario';
 import {
   abasProntuario,
   areaPorAba,
@@ -51,7 +43,7 @@ import {
   type AbaProntuario,
   type AreaProntuario
 } from './estrutura-prontuario';
-import { Aviso, AvisoRegiao, BarraCarregamento, EsqueletoPagina, EstadoFalha, EstadoPermissaoNegada, EstadoVazio } from '@/components/ui/feedback';
+import { Aviso, AvisoRegiao, EsqueletoPagina, EstadoFalha, EstadoPermissaoNegada, EstadoVazio } from '@/components/ui/feedback';
 import { ModalConfirmacao } from '@/components/ui/modal';
 import { FaixaAcoes } from '@/components/ui/faixa-acoes';
 import { obterSessao } from '@/lib/auth-api';
@@ -64,8 +56,7 @@ import {
   listarMateriais,
   listarMateriaisPaciente,
   type EnvioMaterialPacienteApi,
-  type MaterialEducativoApi,
-  type TipoMaterialEducativoApi
+  type MaterialEducativoApi
 } from '@/lib/materiais-api';
 import {
   confirmarUploadMidia,
@@ -74,8 +65,7 @@ import {
   obterAcessoArquivoMidia,
   solicitarUploadMidia,
   type ArquivoMidiaApi,
-  type CategoriaAnexoClinico,
-  type TipoMidiaMobile
+  type CategoriaAnexoClinico
 } from '@/lib/mobile-api';
 import {
   criarEvolucaoClinica,
@@ -88,20 +78,41 @@ import {
   obterPrioridadeAcompanhamento,
   obterProntuarioPaciente,
   type AvaliacaoAntropometricaApi,
-  type CategoriaTarefaAcompanhamentoApi,
   type EventoProntuarioPacienteApi,
   type EvolucaoClinicaApi,
-  type FaixaPrioridadeAcompanhamentoApi,
   type PaginaLinhaDoTempoProntuarioApi,
   type PrioridadeAcompanhamentoApi,
-  type PrioridadeTarefaAcompanhamentoApi,
   type ProntuarioPacienteApi,
   type TarefaAcompanhamentoApi,
-  type TipoEventoProntuarioPaciente,
-  type TipoEvolucaoClinicaApi
+  type TipoEventoProntuarioPaciente
 } from '@/lib/prontuario-api';
 import { dataCivilDeHoje } from '@/lib/data-civil';
 import { descreverIdade } from '@/lib/idade';
+import {
+  type FormularioEvolucao,
+  type FormularioTarefa,
+  type FormularioMaterial,
+  type FormularioEnvioMaterial,
+  type FiltrosHistorico,
+  formularioEvolucaoInicial,
+  formularioTarefaInicial,
+  formularioMaterialInicial,
+  formularioEnvioMaterialInicial,
+  formatarData,
+  ROTULO_DELTA_ANTROPOMETRICO,
+  ROTULO_TIPO_CONDUTA,
+  formatarDelta,
+  rotuloFaixaPrioridadeAcompanhamento,
+  mapearEvolucaoParaEvento,
+  mapearTarefaParaEvento,
+  tipoMidiaDoArquivo,
+  contagemCenariosNaoAplicados
+} from './apoio-prontuario';
+import { FormularioNovaEvolucao } from './formulario-nova-evolucao';
+import { FormularioNovaTarefa } from './formulario-nova-tarefa';
+import { BibliotecaMateriais } from './biblioteca-materiais';
+import { AnexosProntuario } from './anexos-prontuario';
+import { HistoricoProntuario } from './historico-prontuario';
 
 /** As abas pesadas são arquivos separados: o resumo abre sem esperar o editor do plano. */
 const AbaRestricoes = parteSobDemanda('as restrições', () => import('./aba-restricoes').then((parte) => parte.AbaRestricoes));
@@ -115,102 +126,6 @@ const ABAS_SOB_DEMANDA = [PlanoAlimentarProfissional, AbaDocumentos, AbaCondutas
 
 /** Ida e volta entre o plano alimentar e a aba "Restrições"; `null` quando a pessoa chegou por outro caminho. */
 type CaminhoRestricoes = 'titulo' | 'paraConferir' | 'volta' | null;
-
-interface FormularioEvolucao {
-  titulo: string;
-  tipo: TipoEvolucaoClinicaApi;
-  conteudo: string;
-  /** PB-24 (Fase 275): consulta de origem, opcional. */
-  consultaId: string;
-}
-
-interface FormularioTarefa {
-  titulo: string;
-  categoria: CategoriaTarefaAcompanhamentoApi;
-  prioridade: PrioridadeTarefaAcompanhamentoApi;
-  vencimentoEm: string;
-  descricao: string;
-  exibirNoProgresso: boolean;
-}
-
-interface FormularioMaterial {
-  titulo: string;
-  tipo: TipoMaterialEducativoApi;
-  categoria: string;
-  url: string;
-  resumo: string;
-  conteudo: string;
-}
-
-interface FormularioEnvioMaterial {
-  materialId: string;
-  observacao: string;
-}
-
-interface FiltrosHistorico {
-  tipo?: TipoEventoProntuarioPaciente;
-  inicio?: string;
-  fim?: string;
-  responsavelId?: string;
-}
-
-const formularioEvolucaoInicial: FormularioEvolucao = {
-  titulo: '',
-  tipo: 'observacao',
-  conteudo: '',
-  consultaId: ''
-};
-
-const formularioTarefaInicial: FormularioTarefa = {
-  titulo: '',
-  categoria: 'tarefa',
-  prioridade: 'media',
-  vencimentoEm: '',
-  descricao: '',
-  exibirNoProgresso: false
-};
-
-const formularioMaterialInicial: FormularioMaterial = {
-  titulo: '',
-  tipo: 'link',
-  categoria: '',
-  url: '',
-  resumo: '',
-  conteudo: ''
-};
-
-const formularioEnvioMaterialInicial: FormularioEnvioMaterial = {
-  materialId: '',
-  observacao: ''
-};
-
-function formatarData(valor?: string) {
-  if (!valor) return '-';
-  const data = new Date(valor);
-  if (Number.isNaN(data.getTime())) return valor;
-  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeZone: 'UTC' }).format(data);
-}
-
-const ROTULO_DELTA_ANTROPOMETRICO: Record<string, { rotulo: string; unidade: string }> = {
-  pesoKg: { rotulo: 'Peso', unidade: 'kg' },
-  imc: { rotulo: 'IMC', unidade: '' },
-  rcq: { rotulo: 'RCQ', unidade: '' },
-  percentualGordura: { rotulo: 'Gordura corporal', unidade: '%' },
-  massaGordaKg: { rotulo: 'Massa gorda', unidade: 'kg' },
-  massaMagraKg: { rotulo: 'Massa magra', unidade: 'kg' }
-};
-
-const ROTULO_TIPO_CONDUTA: Record<string, string> = {
-  meta: 'Meta',
-  orientacao: 'Orientação',
-  suplemento: 'Suplemento',
-  produto: 'Produto',
-  formula_manipulada: 'Fórmula manipulada'
-};
-
-function formatarDelta(valor: number, casas = 1) {
-  return valor.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
-}
 
 function DeltaAntropometricoLista({ titulo, deltas }: { titulo: string; deltas: ProntuarioPacienteApi['resumo']['leituraClinica']['deltaUltimaAvaliacao'] }) {
   return (
@@ -234,55 +149,6 @@ function DeltaAntropometricoLista({ titulo, deltas }: { titulo: string; deltas: 
     </div>
   );
 }
-
-/** Fase 265: "Risco" era o rotulo ambiguo; o valor efetivo pode vir de override humano. */
-function rotuloFaixaPrioridadeAcompanhamento(faixa: FaixaPrioridadeAcompanhamentoApi) {
-  return { baixa: 'Baixa', media: 'Média', alta: 'Alta' }[faixa];
-}
-
-function mapearEvolucaoParaEvento(evolucao: EvolucaoClinicaApi): EventoProntuarioPacienteApi {
-  return {
-    id: evolucao.id,
-    tipo: 'evolucao_clinica',
-    titulo: evolucao.titulo,
-    descricao: evolucao.conteudo,
-    data: evolucao.criadoEm,
-    status: evolucao.tipo,
-    origemId: evolucao.id,
-    autorUsuarioId: evolucao.autorUsuarioId,
-    metadados: { visibilidade: evolucao.visibilidade }
-  };
-}
-
-function mapearTarefaParaEvento(tarefa: TarefaAcompanhamentoApi): EventoProntuarioPacienteApi {
-  return {
-    id: tarefa.id,
-    tipo: 'tarefa_acompanhamento',
-    titulo: tarefa.titulo,
-    descricao: tarefa.descricao,
-    data: tarefa.vencimentoEm ?? tarefa.criadoEm,
-    status: tarefa.status,
-    origemId: tarefa.id,
-    responsavelId: tarefa.profissionalId,
-    metadados: { categoria: tarefa.categoria, prioridade: tarefa.prioridade, concluidoEm: tarefa.concluidoEm }
-  };
-}
-
-function formatarTamanho(bytes: string) {
-  const valor = Number(bytes);
-  if (!Number.isFinite(valor)) return '-';
-  if (valor < 1024 * 1024) return `${Math.max(1, Math.round(valor / 1024))} KB`;
-  return `${(valor / (1024 * 1024)).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
-}
-
-function tipoMidiaDoArquivo(arquivo: File): TipoMidiaMobile {
-  if (arquivo.type.startsWith('image/')) return 'imagem';
-  if (arquivo.type === 'application/pdf') return 'documento';
-  throw new Error('Selecione uma imagem JPEG, PNG, WebP ou um PDF.');
-}
-
-const contagemCenariosNaoAplicados = (quantidade: number) =>
-  quantidade === 1 ? '1 cenário não aplicado' : `${quantidade} cenários não aplicados`;
 
 export function ProntuarioPaciente({ pacienteId }: { pacienteId: string }) {
   return <ProntuarioPacienteConteudo key={pacienteId} pacienteId={pacienteId} />;
@@ -1559,66 +1425,14 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
         desabilitado={salvandoEvolucao}
       /> : null}
 
-      {podeGerenciarPaciente ? <form onSubmit={registrarEvolucao} className="grid gap-3 rounded-md border border-linha bg-white p-4">
-        <div>
-          <h2 className="text-base font-semibold text-tinta">Nova evolução clínica</h2>
-          <p className="mt-1 text-sm text-texto-suave">Registro privado do profissional, salvo no histórico do paciente.</p>
-        </div>
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px]">
-          <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-            Título da evolução
-            <input
-              className="h-10 rounded-md border border-linha px-3 text-sm font-normal text-tinta"
-              value={formularioEvolucao.titulo}
-              onChange={(evento) => setFormularioEvolucao((atual) => ({ ...atual, titulo: evento.target.value }))}
-              required
-              maxLength={180}
-            />
-          </label>
-          <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-            Tipo da evolução
-            <select
-              className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
-              value={formularioEvolucao.tipo}
-              onChange={(evento) => setFormularioEvolucao((atual) => ({ ...atual, tipo: evento.target.value as TipoEvolucaoClinicaApi }))}
-            >
-              <option value="observacao">Observação</option>
-              <option value="consulta">Consulta</option>
-              <option value="retorno">Retorno</option>
-              <option value="ajuste_plano">Ajuste de plano</option>
-            </select>
-          </label>
-        </div>
-        <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-          Conteúdo da evolução
-          <textarea
-            className="min-h-[112px] rounded-md border border-linha px-3 py-2 text-sm font-normal text-tinta"
-            value={formularioEvolucao.conteudo}
-            onChange={(evento) => setFormularioEvolucao((atual) => ({ ...atual, conteudo: evento.target.value }))}
-            required
-            minLength={3}
-            maxLength={6000}
-          />
-        </label>
-        {avaliacaoDaConsulta ? <div className="rounded-md border border-linha bg-superficie p-3 text-sm text-tinta">
-          <p className="font-semibold">Medidas registradas nesta consulta</p>
-          <p>Peso: {avaliacaoDaConsulta.medidas.pesoKg === undefined ? '-' : `${formatarMetricaAntropometrica(avaliacaoDaConsulta.medidas.pesoKg, 1)} kg`}
-            {' · '}IMC: {avaliacaoDaConsulta.resultado.imc === undefined ? '-' : formatarMetricaAntropometrica(avaliacaoDaConsulta.resultado.imc, 2)}</p>
-          <p className="text-xs text-texto-suave">Dados calculados na avaliação, somente leitura.</p>
-        </div> : null}
-        <SeletorConsultaRecente
-          pacienteId={pacienteId}
-          value={formularioEvolucao.consultaId}
-          onChange={(consultaId) => setFormularioEvolucao((atual) => ({ ...atual, consultaId }))}
-          disabled={salvandoEvolucao}
-        />
-        <div className="flex justify-end">
-          <Botao type="submit" variante="primario" disabled={salvandoEvolucao}>
-            <Save size={16} />
-            {salvandoEvolucao ? 'Registrando' : 'Registrar evolução'}
-          </Botao>
-        </div>
-      </form> : null}
+      {podeGerenciarPaciente ? <FormularioNovaEvolucao
+        registrarEvolucao={registrarEvolucao}
+        formularioEvolucao={formularioEvolucao}
+        setFormularioEvolucao={setFormularioEvolucao}
+        avaliacaoDaConsulta={avaliacaoDaConsulta}
+        pacienteId={pacienteId}
+        salvandoEvolucao={salvandoEvolucao}
+      /> : null}
 
       <section className="grid gap-3"><div className="rounded-md border border-linha bg-white p-4"><h2 className="text-base font-semibold text-tinta">Evoluções recentes</h2></div><LinhaDoTempo eventos={evolucoes} profissionais={profissionais} /></section>
       </> : null}
@@ -1634,84 +1448,12 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           />
         ) : <EsqueletoPagina rotulo="Carregando tarefas de acompanhamento" />
       ) : <>
-      {podeGerenciarPaciente ? <form onSubmit={registrarTarefa} className="grid gap-3 rounded-md border border-linha bg-white p-4">
-        <div>
-          <h2 className="text-base font-semibold text-tinta">Plano de acompanhamento</h2>
-          <p className="mt-1 text-sm text-texto-suave">Prescreva metas, tarefas e check-ins para o paciente cumprir entre consultas.</p>
-        </div>
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_180px_180px_210px]">
-          <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-            Título da tarefa
-            <input
-              className="h-10 rounded-md border border-linha px-3 text-sm font-normal text-tinta"
-              value={formularioTarefa.titulo}
-              onChange={(evento) => setFormularioTarefa((atual) => ({ ...atual, titulo: evento.target.value }))}
-              required
-              maxLength={180}
-            />
-          </label>
-          <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-            Categoria da tarefa
-            <select
-              className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
-              value={formularioTarefa.categoria}
-              onChange={(evento) =>
-                setFormularioTarefa((atual) => ({ ...atual, categoria: evento.target.value as CategoriaTarefaAcompanhamentoApi }))
-              }
-            >
-              <option value="tarefa">Tarefa</option>
-              <option value="meta">Meta</option>
-              <option value="checkin">Check-in</option>
-              <option value="orientacao">Orientação</option>
-            </select>
-          </label>
-          <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-            Prioridade da tarefa
-            <select
-              className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
-              value={formularioTarefa.prioridade}
-              onChange={(evento) =>
-                setFormularioTarefa((atual) => ({ ...atual, prioridade: evento.target.value as PrioridadeTarefaAcompanhamentoApi }))
-              }
-            >
-              <option value="baixa">Baixa</option>
-              <option value="media">Média</option>
-              <option value="alta">Alta</option>
-            </select>
-          </label>
-          <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-            Vencimento da tarefa
-            <input
-              className="h-10 rounded-md border border-linha px-3 text-sm font-normal text-tinta"
-              type="datetime-local"
-              value={formularioTarefa.vencimentoEm}
-              onChange={(evento) => setFormularioTarefa((atual) => ({ ...atual, vencimentoEm: evento.target.value }))}
-            />
-          </label>
-        </div>
-        <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-          Descrição da tarefa
-          <textarea
-            className="min-h-[96px] rounded-md border border-linha px-3 py-2 text-sm font-normal text-tinta"
-            value={formularioTarefa.descricao}
-            onChange={(evento) => setFormularioTarefa((atual) => ({ ...atual, descricao: evento.target.value }))}
-            maxLength={2000}
-          />
-        </label>
-        {formularioTarefa.categoria === 'meta' ? (
-          <label className="flex items-start gap-2 text-sm text-texto-suave">
-            <input type="checkbox" checked={formularioTarefa.exibirNoProgresso}
-              onChange={(evento) => setFormularioTarefa((atual) => ({ ...atual, exibirNoProgresso: evento.target.checked }))} />
-            Destacar esta meta no progresso do paciente
-          </label>
-        ) : null}
-        <div className="flex justify-end">
-          <Botao type="submit" variante="primario" disabled={salvandoTarefa}>
-            <CheckSquare size={16} />
-            {salvandoTarefa ? 'Prescrevendo' : 'Prescrever tarefa'}
-          </Botao>
-        </div>
-      </form> : null}
+      {podeGerenciarPaciente ? <FormularioNovaTarefa
+        registrarTarefa={registrarTarefa}
+        formularioTarefa={formularioTarefa}
+        setFormularioTarefa={setFormularioTarefa}
+        salvandoTarefa={salvandoTarefa}
+      /> : null}
 
       <section className="grid gap-3">
         <div className="rounded-md border border-linha bg-white p-4"><h2 className="text-base font-semibold text-tinta">Plano em acompanhamento</h2></div>
@@ -1774,179 +1516,22 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
             tentando={carregandoMateriais}
           />
         ) : <EsqueletoPagina rotulo="Carregando materiais do paciente" />
-      ) : <section className="grid gap-3 rounded-md border border-linha bg-white p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-tinta">Biblioteca de materiais</h2>
-            <p className="mt-1 text-sm text-texto-suave">Salve links, PDFs por URL e orientações reutilizáveis para enviar ao paciente.</p>
-          </div>
-          <div className="flex items-center gap-2 text-sm text-texto-suave">
-            <FileText size={16} className="text-primaria" />
-            {materiais.length} materiais
-          </div>
-        </div>
-
-        {podeCriarMaterial ? <form onSubmit={registrarMaterial} className="grid gap-3">
-          <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-            Copiar material da biblioteca
-            <select
-              className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
-              value={materialBaseId}
-              onChange={(evento) => {
-                const material = materiais.find((item) => item.id === evento.target.value);
-                setMaterialBaseId(evento.target.value);
-                if (!material) {
-                  setFormularioMaterial(formularioMaterialInicial);
-                } else setFormularioMaterial({
-                  titulo: material.titulo,
-                  tipo: material.tipo,
-                  categoria: material.categoria ?? '',
-                  url: material.url ?? '',
-                  resumo: material.resumo ?? '',
-                  conteudo: material.conteudo ?? ''
-                });
-              }}
-              disabled={!materiais.length || salvandoMaterial}
-            >
-              <option value="">Começar um material novo</option>
-              {materiais.map((material) => <option key={material.id} value={material.id}>{material.titulo}</option>)}
-            </select>
-            <span className="font-normal normal-case">Ao salvar, será criado outro material. O original e os envios anteriores não mudam.</span>
-          </label>
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_160px_180px]">
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-              Título do material
-              <input
-                className="h-10 rounded-md border border-linha px-3 text-sm font-normal text-tinta"
-                value={formularioMaterial.titulo}
-                onChange={(evento) => setFormularioMaterial((atual) => ({ ...atual, titulo: evento.target.value }))}
-                required
-                maxLength={180}
-              />
-            </label>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-              Tipo do material
-              <select
-                className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
-                value={formularioMaterial.tipo}
-                onChange={(evento) => setFormularioMaterial((atual) => ({
-                  ...atual,
-                  tipo: evento.target.value as TipoMaterialEducativoApi,
-                  url: evento.target.value === 'orientacao' ? '' : atual.url,
-                  conteudo: evento.target.value === 'orientacao' ? atual.conteudo : ''
-                }))}
-              >
-                <option value="link">Link</option>
-                <option value="pdf_url">PDF por URL</option>
-                <option value="orientacao">Orientação</option>
-              </select>
-            </label>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-              Categoria do material
-              <input
-                className="h-10 rounded-md border border-linha px-3 text-sm font-normal text-tinta"
-                value={formularioMaterial.categoria}
-                onChange={(evento) => setFormularioMaterial((atual) => ({ ...atual, categoria: evento.target.value }))}
-                maxLength={80}
-              />
-            </label>
-          </div>
-          {formularioMaterial.tipo !== 'orientacao' ? <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-            URL do material
-            <input
-              className="h-10 rounded-md border border-linha px-3 text-sm font-normal text-tinta"
-              value={formularioMaterial.url}
-              onChange={(evento) => setFormularioMaterial((atual) => ({ ...atual, url: evento.target.value }))}
-              maxLength={1000}
-            />
-          </label> : <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-            Conteúdo da orientação
-            <textarea
-              className="min-h-[120px] rounded-md border border-linha px-3 py-2 text-sm font-normal text-tinta"
-              value={formularioMaterial.conteudo}
-              onChange={(evento) => setFormularioMaterial((atual) => ({ ...atual, conteudo: evento.target.value }))}
-              maxLength={6000}
-              required
-            />
-          </label>}
-          <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-            Resumo do material
-            <textarea
-              className="min-h-[78px] rounded-md border border-linha px-3 py-2 text-sm font-normal text-tinta"
-              value={formularioMaterial.resumo}
-              onChange={(evento) => setFormularioMaterial((atual) => ({ ...atual, resumo: evento.target.value }))}
-              maxLength={500}
-            />
-          </label>
-          <div className="flex justify-end">
-            <Botao type="submit" variante="primario" disabled={salvandoMaterial}>
-              <Save size={16} />
-              {salvandoMaterial ? 'Salvando' : 'Salvar material'}
-            </Botao>
-          </div>
-        </form> : null}
-
-        {podeEnviarMaterial ? <form onSubmit={enviarMaterial} className="grid gap-3 border-t border-linha pt-3">
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-              Material para enviar
-              <select
-                className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
-                value={formularioEnvioMaterial.materialId}
-                onChange={(evento) => setFormularioEnvioMaterial((atual) => ({ ...atual, materialId: evento.target.value }))}
-                disabled={!materiais.length}
-                required
-              >
-                {materiais.length ? null : <option value="">Nenhum material salvo</option>}
-                {materiais.map((material) => (
-                  <option key={material.id} value={material.id}>
-                    {material.titulo}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-              Observação do envio
-              <input
-                className="h-10 rounded-md border border-linha px-3 text-sm font-normal text-tinta"
-                value={formularioEnvioMaterial.observacao}
-                onChange={(evento) => setFormularioEnvioMaterial((atual) => ({ ...atual, observacao: evento.target.value }))}
-                maxLength={1000}
-              />
-            </label>
-          </div>
-          <div className="flex justify-end">
-            <Botao type="submit" variante="primario" disabled={enviandoMaterial || !materiais.length}>
-              <Send size={16} />
-              {enviandoMaterial ? 'Enviando' : 'Enviar material'}
-            </Botao>
-          </div>
-        </form> : null}
-
-        <div className="grid gap-2 border-t border-linha pt-3">
-          <h3 className="text-sm font-semibold text-tinta">Materiais enviados</h3>
-          {materiaisPaciente.length ? (
-            materiaisPaciente.map((material) => (
-              <article key={material.id} className="grid gap-1 rounded-md border border-linha p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="break-words text-sm font-semibold text-tinta">{material.titulo}</p>
-                  <span className={`rounded-md px-2 py-1 text-xs font-semibold ${classeStatus(material.status)}`}>{material.status}</span>
-                </div>
-                {material.resumo ? <p className="break-words text-sm text-texto-suave">{material.resumo}</p> : null}
-                {material.observacao ? <p className="break-words text-sm text-texto-suave">{material.observacao}</p> : null}
-                {material.url ? (
-                  <a className="inline-flex items-center gap-1 break-all text-sm font-medium text-primaria hover:underline" href={material.url}>
-                    <LinkIcon size={14} />
-                    {material.url}
-                  </a>
-                ) : null}
-              </article>
-            ))
-          ) : (
-            <p className="text-sm text-texto-suave">Nenhum material enviado ao paciente.</p>
-          )}
-        </div>
-      </section> : null}
+      ) : <BibliotecaMateriais
+        materiais={materiais}
+        podeCriarMaterial={podeCriarMaterial}
+        registrarMaterial={registrarMaterial}
+        materialBaseId={materialBaseId}
+        setMaterialBaseId={setMaterialBaseId}
+        setFormularioMaterial={setFormularioMaterial}
+        salvandoMaterial={salvandoMaterial}
+        formularioMaterial={formularioMaterial}
+        podeEnviarMaterial={podeEnviarMaterial}
+        enviarMaterial={enviarMaterial}
+        formularioEnvioMaterial={formularioEnvioMaterial}
+        setFormularioEnvioMaterial={setFormularioEnvioMaterial}
+        enviandoMaterial={enviandoMaterial}
+        materiaisPaciente={materiaisPaciente}
+      /> : null}
 
       {abaAtiva === 'antropometria' ? <AbaAntropometria aoAlterarRascunho={setFormularioDaAbaNaoSalvo} podeGerenciarPediatria={papel === 'Professional' && permissoes.includes('pacientes.gerenciar')} pacienteId={pacienteId} dataNascimento={dados.paciente.dataNascimento} podeGerenciar={permissoes.includes('pacientes.gerenciar')} /> : null}
 
@@ -1976,114 +1561,23 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           />
         ) : <EsqueletoPagina rotulo="Carregando anexos do paciente" />
       ) : (
-        <section className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
-          <form onSubmit={enviarAnexo} className="grid h-fit grid-cols-1 gap-4 rounded-md border border-linha bg-white p-4">
-            <div className="flex items-start gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primaria-suave text-primaria">
-                <UploadCloud size={18} />
-              </div>
-              <div>
-                <h2 className="text-base font-semibold text-tinta">Adicionar anexo clínico</h2>
-                <p className="mt-1 text-sm text-texto-suave">PDF ou imagem de até 25 MB.</p>
-              </div>
-            </div>
-            <label className="grid grid-cols-1 gap-1 text-xs font-semibold text-texto-suave">
-              Categoria do novo anexo
-              <select
-                className="h-11 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
-                value={categoriaAnexo}
-                onChange={(evento) => setCategoriaAnexo(evento.target.value as CategoriaAnexoClinico)}
-              >
-                <option value="exame">Exame</option>
-                <option value="documento">Documento</option>
-                <option value="foto">Foto</option>
-              </select>
-            </label>
-            <label className="grid grid-cols-1 gap-1 text-xs font-semibold text-texto-suave">
-              Vincular a consulta
-              <select
-                className="h-11 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
-                value={consultaVinculadaId}
-                onChange={(evento) => setConsultaVinculadaId(evento.target.value)}
-              >
-                <option value="">Sem vínculo clínico</option>
-                {dados.linhaDoTempo.filter((evento) => evento.tipo === 'consulta').map((consulta) => (
-                  <option key={consulta.id} value={consulta.id}>
-                    {consulta.titulo} - {formatarDataHora(consulta.data)}
-                  </option>
-                ))}
-              </select>
-              <span className="font-normal text-texto-suave">Opcional. O anexo continua privado e será associado somente a esta consulta.</span>
-            </label>
-            <label className="grid grid-cols-1 gap-1 text-xs font-semibold text-texto-suave">
-              Arquivo
-              <input
-                className="min-h-11 w-full min-w-0 rounded-md border border-linha bg-white px-3 py-2 text-sm font-normal text-tinta file:mr-3 file:rounded-md file:border-0 file:bg-primaria-suave file:px-3 file:py-2 file:font-medium file:text-primaria"
-                type="file"
-                accept="application/pdf,image/jpeg,image/png,image/webp"
-                onChange={(evento) => setArquivoAnexo(evento.target.files?.[0] ?? null)}
-                required
-              />
-            </label>
-            <Botao type="submit" variante="primario" disabled={enviandoAnexo || !arquivoAnexo}>
-              <UploadCloud size={16} />
-              {enviandoAnexo ? 'Enviando' : 'Enviar anexo'}
-            </Botao>
-          </form>
-
-          <div className="grid content-start gap-3">
-            <div className="rounded-md border border-linha bg-white p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-semibold text-tinta">Anexos do paciente</h2>
-                  <p className="mt-1 text-sm text-texto-suave">Arquivos confirmados e armazenados de forma privada.</p>
-                </div>
-                <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-                  Filtrar anexos por categoria
-                  <select className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta" value={filtroCategoriaAnexo} onChange={(evento) => setFiltroCategoriaAnexo(evento.target.value as CategoriaAnexoClinico | 'todas')}>
-                    <option value="todas">Todas ({anexos.length})</option>
-                    <option value="exame">Exames ({anexos.filter((anexo) => anexo.categoria === 'exame').length})</option>
-                    <option value="documento">Documentos ({anexos.filter((anexo) => anexo.categoria === 'documento').length})</option>
-                    <option value="foto">Fotos ({anexos.filter((anexo) => anexo.categoria === 'foto').length})</option>
-                    <option value="diario">Diários ({anexos.filter((anexo) => anexo.categoria === 'diario').length})</option>
-                  </select>
-                </label>
-              </div>
-            </div>
-            {anexosFiltrados.length ? anexosFiltrados.map((anexo) => (
-              <article key={anexo.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-linha bg-white p-4">
-                <div className="flex min-w-0 items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-superficie-hover text-primaria">
-                    <Paperclip size={18} />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="break-words text-sm font-semibold text-tinta">{anexo.nomeArquivo ?? `Anexo ${anexo.id.slice(0, 8)}`}</h3>
-                    <p className="mt-1 text-xs text-texto-suave">
-                      {anexo.categoria} - {formatarTamanho(anexo.tamanhoBytes)} - {formatarDataHora(anexo.confirmadoEm ?? anexo.criadoEm)}
-                    </p>
-                    {anexo.vinculoClinico?.tipo === 'consulta' ? (
-                      <p className="mt-1 text-xs font-medium text-primaria">Vinculado a uma consulta</p>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="flex gap-2">
-                  <Botao type="button" variante="secundario" onClick={() => void abrirAnexo(anexo)}>
-                    <Download size={16} />
-                    Abrir
-                  </Botao>
-                  <Botao type="button" variante="fantasma" onClick={() => setAnexoParaExcluir(anexo)} aria-label={`Excluir ${anexo.nomeArquivo ?? 'anexo'}`}>
-                    <Trash2 size={16} />
-                  </Botao>
-                </div>
-              </article>
-            )) : (
-              <EstadoVazio
-                titulo={anexos.length ? 'Nenhum anexo nesta categoria' : 'Nenhum anexo clínico'}
-                descricao={anexos.length ? 'Altere o filtro para consultar os demais arquivos confirmados.' : 'Exames, documentos e fotos confirmados aparecerão aqui.'}
-              />
-            )}
-          </div>
-        </section>
+        <AnexosProntuario
+          enviarAnexo={enviarAnexo}
+          categoriaAnexo={categoriaAnexo}
+          setCategoriaAnexo={setCategoriaAnexo}
+          consultaVinculadaId={consultaVinculadaId}
+          setConsultaVinculadaId={setConsultaVinculadaId}
+          dados={dados}
+          setArquivoAnexo={setArquivoAnexo}
+          enviandoAnexo={enviandoAnexo}
+          arquivoAnexo={arquivoAnexo}
+          filtroCategoriaAnexo={filtroCategoriaAnexo}
+          setFiltroCategoriaAnexo={setFiltroCategoriaAnexo}
+          anexos={anexos}
+          anexosFiltrados={anexosFiltrados}
+          abrirAnexo={abrirAnexo}
+          setAnexoParaExcluir={setAnexoParaExcluir}
+        />
       ) : null}
 
       {abaAtiva === 'financeiro' ? (
@@ -2107,108 +1601,28 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
 
       {abaAtiva === 'mensagens' ? <section className="grid gap-3"><div className="rounded-md border border-linha bg-white p-4"><h2 className="text-base font-semibold text-tinta">Mensagens do paciente</h2><p className="mt-1 text-sm text-texto-suave">Histórico de comunicações registradas.</p></div><LinhaDoTempo eventos={mensagens} profissionais={profissionais} /></section> : null}
 
-      {abaAtiva === 'historico' ? <section className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_280px]">
-        <article className="grid gap-3">
-          <div className="rounded-md border border-linha bg-white p-4">
-            <h2 className="text-base font-semibold text-tinta">Linha do tempo clínica</h2>
-            <p className="mt-1 text-sm text-texto-suave">Consultas, formulários, registros de hábitos, respostas e mensagens em ordem cronológica.</p>
-          </div>
-          <form onSubmit={aplicarFiltrosHistorico} className="grid gap-3 rounded-md border border-linha bg-white p-4 sm:grid-cols-2 xl:grid-cols-5">
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-              Tipo de evento
-              <select className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta" value={tipoHistorico} onChange={(evento) => setTipoHistorico(evento.target.value as TipoEventoProntuarioPaciente | 'todos')}>
-                <option value="todos">Todos os eventos</option>
-                <option value="consulta">Consultas</option>
-                <option value="formulario">Formulários enviados</option>
-                <option value="resposta_formulario">Respostas de formulários</option>
-                <option value="checkin_rapido">Registros de hábitos</option>
-                <option value="mensagem">Mensagens</option>
-                <option value="evolucao_clinica">Evoluções clínicas</option>
-                <option value="tarefa_acompanhamento">Tarefas de acompanhamento</option>
-                {permissoes.includes('planos_alimentares.ler') ? <option value="plano_alimentar_publicado">Planos alimentares publicados</option> : null}
-                <option value="avaliacao_antropometrica">Avaliações antropométricas</option>
-                <option value="documento_emitido">Documentos emitidos</option>
-                <option value="anexo_confirmado">Anexos confirmados</option>
-                <option value="exame_laboratorial">Exames laboratoriais</option>
-                <option value="evolucao_fotografica">Evoluções fotográficas</option>
-                {permissoes.includes('agenda.financeiro.ler') ? <option value="evento_financeiro">Eventos financeiros</option> : null}
-              </select>
-            </label>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-              A partir de
-              <input className="h-10 rounded-md border border-linha px-3 text-sm font-normal text-tinta" type="date" value={inicioHistorico} onChange={(evento) => setInicioHistorico(evento.target.value)} />
-            </label>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-              Até
-              <input className="h-10 rounded-md border border-linha px-3 text-sm font-normal text-tinta" type="date" value={fimHistorico} onChange={(evento) => setFimHistorico(evento.target.value)} />
-            </label>
-            {profissionais.length ? (
-              <label className="grid gap-1 text-xs font-semibold text-texto-suave">
-                Responsável
-                <select className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta" value={responsavelHistorico} onChange={(evento) => setResponsavelHistorico(evento.target.value)}>
-                  <option value="">Todos os responsáveis</option>
-                  {profissionais.map((profissional) => <option key={profissional.id} value={profissional.id}>{profissional.nome}</option>)}
-                </select>
-              </label>
-            ) : null}
-            <div className="flex items-end gap-2">
-              <Botao type="submit" variante="primario" disabled={carregandoHistorico}>Filtrar</Botao>
-              <Botao type="button" variante="secundario" disabled={carregandoHistorico || (tipoHistorico === 'todos' && !inicioHistorico && !fimHistorico && !responsavelHistorico)} onClick={limparFiltrosHistorico}>Limpar</Botao>
-            </div>
-          </form>
-          {falhaHistorico ? (
-            <EstadoFalha
-              titulo="Não foi possível carregar a linha do tempo"
-              descricao={falhaHistorico.mensagem}
-              codigoReferencia={falhaHistorico.requestId}
-              aoTentarNovamente={falhaHistorico.recuperavel ? () => void carregarHistorico() : undefined}
-              tentando={carregandoHistorico}
-            />
-          ) : (
-            <>
-              <BarraCarregamento visivel={carregandoHistorico && !paginaHistorico} rotulo="Carregando linha do tempo" />
-              {paginaHistorico?.itens.length ? (
-                <div className="grid gap-1">
-                  <label className="grid gap-1 text-xs font-semibold text-texto-suave sm:max-w-md">
-                    Buscar nos eventos carregados
-                    <input type="search" className="h-10 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta" value={buscaHistorico} onChange={(evento) => setBuscaHistorico(evento.target.value)} placeholder="Título, descrição, tipo ou pessoa" />
-                  </label>
-                  <p role="status" className="text-xs text-texto-suave">
-                    {buscaHistorico.trim() ? `${eventosEncontrados.length} de ${paginaHistorico.itens.length} eventos carregados.${paginaHistorico.proximoCursor ? ' Há eventos mais antigos ainda não carregados.' : ''}` : ''}
-                  </p>
-                </div>
-              ) : null}
-              {buscaHistorico.trim() && paginaHistorico?.itens.length && !eventosEncontrados.length
-                ? <EstadoVazio titulo="Nenhum evento encontrado" descricao="Tente outra palavra ou carregue eventos anteriores." />
-                : <LinhaDoTempo eventos={eventosEncontrados} aoAbrirEvento={abrirDetalheEvento} profissionais={profissionais} />}
-              {paginaHistorico?.proximoCursor ? (
-                <div><Botao type="button" variante="secundario" disabled={carregandoHistorico} onClick={() => void carregarHistorico(paginaHistorico.proximoCursor)}>
-                  {carregandoHistorico ? 'Carregando eventos' : 'Carregar eventos anteriores'}
-                </Botao></div>
-              ) : null}
-            </>
-          )}
-        </article>
-
-        <aside className="grid h-fit gap-3 rounded-md border border-linha bg-white p-4">
-          <div className="flex items-start gap-2">
-            <Stethoscope size={18} className="mt-0.5 shrink-0 text-primaria" />
-            <div>
-              <h2 className="text-base font-semibold text-tinta">Atalhos do prontuário</h2>
-              <p className="mt-1 text-sm text-texto-suave">Abra os módulos conectados para agir sobre o acompanhamento.</p>
-            </div>
-          </div>
-          <Link className="text-sm font-medium text-primaria hover:underline" href="/agenda">
-            Abrir agenda
-          </Link>
-          <Link className="text-sm font-medium text-primaria hover:underline" href="/questionarios">
-            Abrir formulários
-          </Link>
-          <Link className="text-sm font-medium text-primaria hover:underline" href="/comunicacoes">
-            Abrir comunicações
-          </Link>
-        </aside>
-      </section> : null}
+      {abaAtiva === 'historico' ? <HistoricoProntuario
+        aplicarFiltrosHistorico={aplicarFiltrosHistorico}
+        tipoHistorico={tipoHistorico}
+        setTipoHistorico={setTipoHistorico}
+        permissoes={permissoes}
+        inicioHistorico={inicioHistorico}
+        setInicioHistorico={setInicioHistorico}
+        fimHistorico={fimHistorico}
+        setFimHistorico={setFimHistorico}
+        profissionais={profissionais}
+        responsavelHistorico={responsavelHistorico}
+        setResponsavelHistorico={setResponsavelHistorico}
+        carregandoHistorico={carregandoHistorico}
+        limparFiltrosHistorico={limparFiltrosHistorico}
+        falhaHistorico={falhaHistorico}
+        carregarHistorico={carregarHistorico}
+        paginaHistorico={paginaHistorico}
+        buscaHistorico={buscaHistorico}
+        setBuscaHistorico={setBuscaHistorico}
+        eventosEncontrados={eventosEncontrados}
+        abrirDetalheEvento={abrirDetalheEvento}
+      /> : null}
       </div>
       <DialogoExportarFicha
         paciente={exportandoFicha ? { id: pacienteId, nome: dados.paciente.nome } : null}
