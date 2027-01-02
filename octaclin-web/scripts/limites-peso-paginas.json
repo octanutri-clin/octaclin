@@ -1,0 +1,17 @@
+{
+  "padrao": 215,
+  "maiorArquivo": 115,
+  "paginas": {
+    "/cliente/gamificacao-piloto": 222,
+    "/pacientes/[id]": 255,
+    "/pacientes/[id]/editar": 260,
+    "/pacientes/[id]/representantes": 258,
+    "/questionarios": 231,
+    "/questionarios/revisoes": 234,
+    "/portal": 205,
+    "/portal/agenda": 205,
+    "/portal/checkins": 205,
+    "/portal/mensagens": 205,
+    "/portal/plano": 205
+  }
+}

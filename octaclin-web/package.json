@@ -69,6 +69,7 @@
     "test:fase313": "playwright test tests/visual/console-regression.spec.mjs tests/visual/fase-313-gestacoes.spec.mjs --grep \"Fase 313\" --reporter=list",
     "test:fase309": "playwright test tests/visual/fase-309-notificacoes.spec.mjs --reporter=list",
     "test:css-security": "node --test scripts/test-css-security.mjs",
+    "test:peso-paginas": "node --test scripts/validar-peso-paginas.spec.mjs && node scripts/validar-peso-paginas.mjs",
     "test:fase318:bff": "node scripts/test-fase-318-bff.mjs",
     "test:restricoes:bff": "node scripts/test-restricoes-bff.mjs",
     "test:restricoes:portal": "playwright test tests/visual/food06-restricoes-portal.spec.mjs --reporter=list",

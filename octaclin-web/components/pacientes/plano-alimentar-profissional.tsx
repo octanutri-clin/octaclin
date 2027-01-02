@@ -2,7 +2,6 @@
 import { RegistroAnaliseFactual } from './registro-analise-factual';
 import { fonteRegistroRascunho } from '@/lib/registro-analise-factual';
 
-import { PreviaReceitaPlano } from './previa-receita-plano';
 import { PreviaAlteracaoAlimentar, type ResultadoAdicionarCenario } from './previa-alteracao-alimentar';
 import { ComparacaoCenariosRascunho, ID_PAINEL_CENARIOS, referenciasCenariosIniciais, type CenarioDefinido, type EstadoReferenciasCenarios } from './comparacao-cenarios-rascunho';
 import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, cenariosParaGuardar, motivoRecusaOperacaoCenario, nomeCenario, novoCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
@@ -29,6 +28,7 @@ import {
   Utensils
 } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
+import { parteSobDemanda } from '@/components/ui/parte-sob-demanda';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoSubtitulo, CartaoTitulo } from '@/components/ui/cartao';
 import { AreaTexto, Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { AlertaOperacional, BarraCarregamento, EstadoVazio } from '@/components/ui/feedback';
@@ -87,15 +87,10 @@ import { CoordenadorEdicaoPlano, type EstadoSalvamentoPlano, type PrecondicaoEdi
 import { LIMITE_BYTES_DOCUMENTO_EDICAO, campoNumeroEdicao as valorNumericoEdicao, percentualParaBasisPointsEdicao, interpretarNumeroEdicao, micronutrientesNumericosEdicao, nutrientesNumericosEdicao, serializarAlimentoPersonalizadoEdicao, validarMicronutrientesEdicao, type DocumentoEdicaoPlano, type MicronutrientesEdicao, type NutrientesEdicao } from '@/lib/edicao-plano';
 import { CAMPOS_MICRONUTRIENTES_PLANO } from '@/lib/micronutrientes-plano';
 import { aplicarAckAtivacao, localizarAtivacaoRefeicao, mesclarProjecaoAtivacao } from '@/lib/ativacao-plano';
-import { DuplicarPlanoDeOutroPaciente } from '@/components/pacientes/duplicar-plano-de-outro-paciente';
-import { ModelosPlanoAlimentar } from '@/components/pacientes/modelos-plano-alimentar';
-import { BibliotecaReceitasNutricionais } from '@/components/pacientes/biblioteca-receitas-nutricionais';
-import { CopiarRefeicaoDePlano } from '@/components/pacientes/copiar-refeicao-de-plano';
 import { PreferenciasApresentacaoPlano } from '@/components/pacientes/preferencias-apresentacao-plano';
 import { CalculoCombinadoPlanos } from '@/components/pacientes/calculo-combinado-planos';
 import { MedidasCaseirasAlimento } from '@/components/pacientes/medidas-caseiras-alimento';
 import { AlimentosPersonalizados } from '@/components/pacientes/alimentos-personalizados';
-import { BibliotecaGruposSubstituicoes } from '@/components/pacientes/biblioteca-grupos-substituicoes';
 import { AplicarGrupoSubstituicoes } from '@/components/pacientes/aplicar-grupo-substituicoes';
 import { PainelEquivalenciaNutriente } from '@/components/pacientes/painel-equivalencia-nutriente';
 import type { IntencaoEquivalenciaEdicao } from '@/lib/equivalencias-plano-api';
@@ -118,6 +113,14 @@ const nutrientesVazios: NutrientesPor100gApi = {
   gordurasG: 0
 };
 const LIMITE_PLANOS_LISTA = 25;
+
+// Ferramentas que ficam abaixo do editor: o plano abre sem esperar por elas.
+const ModelosPlanoAlimentar = parteSobDemanda('os modelos', () => import('./modelos-plano-alimentar').then((parte) => parte.ModelosPlanoAlimentar), { compacta: true });
+const BibliotecaReceitasNutricionais = parteSobDemanda('as receitas', () => import('./biblioteca-receitas-nutricionais').then((parte) => parte.BibliotecaReceitasNutricionais), { compacta: true });
+const CopiarRefeicaoDePlano = parteSobDemanda('a cópia de refeições', () => import('./copiar-refeicao-de-plano').then((parte) => parte.CopiarRefeicaoDePlano), { compacta: true });
+const DuplicarPlanoDeOutroPaciente = parteSobDemanda('a cópia de outro paciente', () => import('./duplicar-plano-de-outro-paciente').then((parte) => parte.DuplicarPlanoDeOutroPaciente), { compacta: true });
+const BibliotecaGruposSubstituicoes = parteSobDemanda('os grupos de substituições', () => import('./biblioteca-grupos-substituicoes').then((parte) => parte.BibliotecaGruposSubstituicoes), { compacta: true });
+const PreviaReceitaPlano = parteSobDemanda('a simulação da receita', () => import('./previa-receita-plano').then((parte) => parte.PreviaReceitaPlano), { compacta: true });
 
 type NumeroFormulario = number | string;
 

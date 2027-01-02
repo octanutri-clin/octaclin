@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Botao, classesBotao } from '@/components/ui/botao';
+import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { Esqueleto, EstadoFalha, EstadoVazio } from '@/components/ui/feedback';
 import {
@@ -317,18 +317,6 @@ function PedidosPessoa({ itensResumo, envioDisponivel, pedidos, falha, ctx, paci
       )}
     </section>
   );
-}
-
-/** Entrada em "Mais": só aparece quando a área está habilitada nesta instalação da web. */
-export function LinkRestricoesPortal() {
-  const [habilitada, setHabilitada] = useState(false);
-  useEffect(() => {
-    const controle = new AbortController();
-    restricoesDisponiveisNoPortal(controle.signal).then(setHabilitada, () => setHabilitada(false));
-    return () => controle.abort();
-  }, []);
-  if (!habilitada) return null;
-  return <Link href="/portal/restricoes" className={classesBotao({ className: 'justify-between' })}>{T.titulo}</Link>;
 }
 
 /** P3-5c (PUX-01): como a restrição pedida está hoje no resumo já carregado; ausente, diz que saiu da lista. */

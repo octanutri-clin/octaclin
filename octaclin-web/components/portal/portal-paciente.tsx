@@ -54,15 +54,24 @@ import {
 } from '@/lib/portal-api';
 import { ehSessaoEncerrada, EntrarNovamente } from '@/components/portal/entrar-novamente';
 import { usePortalPaciente } from '@/components/portal/portal-contexto';
-import { PlanoAlimentarPaciente } from '@/components/portal/plano-alimentar-paciente';
 import { AcompanhamentoGestacionalPortal } from '@/components/portal/acompanhamento-gestacional-portal';
-import { ReceitasCompartilhadasPortal } from '@/components/portal/receitas-compartilhadas-portal';
-import { LinkRestricoesPortal, RestricoesPortal } from '@/components/portal/restricoes-portal';
+import { LinkRestricoesPortal } from '@/components/portal/link-restricoes-portal';
+import { parteSobDemanda } from '@/components/ui/parte-sob-demanda';
 import { StatusPwaPortal } from '@/components/pwa/status-pwa-portal';
 import { assinarOperacoesSincronizadas } from '@/lib/pwa-private-queue';
 import { montarEventoCalendario } from '@/lib/evento-calendario';
 import { CopiarTexto } from '@/components/portal/copiar-texto';
 import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
+
+// Cada uma só baixa na própria tela: quem abre o portal para ver a consulta não espera pelo resto.
+const PlanoAlimentarPaciente = parteSobDemanda('o plano', () => import('@/components/portal/plano-alimentar-paciente').then((parte) => parte.PlanoAlimentarPaciente), { compacta: true });
+const ReceitasCompartilhadasPortal = parteSobDemanda('as receitas', () => import('@/components/portal/receitas-compartilhadas-portal').then((parte) => parte.ReceitasCompartilhadasPortal), { compacta: true });
+const RestricoesPortal = parteSobDemanda('as restrições', () => import('@/components/portal/restricoes-portal').then((parte) => parte.RestricoesPortal), { compacta: true });
+const PARTE_DA_SECAO: Partial<Record<SecaoPortal, { adiantar: () => void }>> = {
+  plano: PlanoAlimentarPaciente,
+  receitas: ReceitasCompartilhadasPortal,
+  restricoes: RestricoesPortal
+};
 
 interface FormularioPerfilPaciente {
   nome: string;
@@ -501,6 +510,9 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
   const [textoConversa, setTextoConversa] = useState('');
   const [carregandoConversa, setCarregandoConversa] = useState(false);
   const [enviandoConversa, setEnviandoConversa] = useState(false);
+
+  // O código da tela baixa junto com os dados, não depois deles.
+  useEffect(() => PARTE_DA_SECAO[secao]?.adiantar(), [secao]);
 
   // O aviso fica no topo da tela: com a sessão encerrada numa ação da pessoa, o foco vai até ele para o botão "Entrar" não passar despercebido.
   useEffect(() => { if (erro?.sessaoEncerrada && !erro.semFoco) caixaErroRef.current?.focus(); }, [erro]);
@@ -1132,7 +1144,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
             </section>
 
             <section id="plano" className={secao === 'plano' ? 'scroll-mt-4 grid gap-4' : 'hidden'}>
-                  <PlanoAlimentarPaciente key={`${portal.paciente.id}:${secao}`} plano={portal.planoAlimentar} usarLista habilitado={secao === 'plano'} />
+              {secao === 'plano' ? <PlanoAlimentarPaciente key={portal.paciente.id} plano={portal.planoAlimentar} usarLista habilitado /> : null}
 
               <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] print:hidden">
               <Cartao>
