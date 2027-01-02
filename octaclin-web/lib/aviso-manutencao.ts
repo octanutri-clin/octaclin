@@ -23,9 +23,20 @@ export function lerAvisoManutencao(valor: string | undefined, agora = new Date()
   return { inicio: inicio.toISOString(), fim: fim.toISOString() };
 }
 
+const dia = (iso: string) => new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: FUSO }).format(new Date(iso));
+const hora = (iso: string) => new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: FUSO }).format(new Date(iso));
+
+/** Última hora antes do início, ou já em andamento: o aviso não fica recolhido. */
+export function manutencaoProxima({ inicio }: AvisoManutencaoProgramada, agora = new Date()): boolean {
+  return new Date(inicio).getTime() - agora.getTime() <= 60 * 60 * 1000;
+}
+
+/** Uma linha, para a faixa recolhida. */
+export function resumoAvisoManutencao({ inicio }: AvisoManutencaoProgramada): string {
+  return `Manutenção: ${dia(inicio)}, às ${hora(inicio)}`;
+}
+
 export function textoAvisoManutencao({ inicio, fim }: AvisoManutencaoProgramada): string {
-  const dia = (iso: string) => new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: FUSO }).format(new Date(iso));
-  const hora = (iso: string) => new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: FUSO }).format(new Date(iso));
   const quando = dia(inicio) === dia(fim)
     ? `${dia(inicio)}, das ${hora(inicio)} às ${hora(fim)}`
     : `das ${hora(inicio)} de ${dia(inicio)} às ${hora(fim)} de ${dia(fim)}`;
