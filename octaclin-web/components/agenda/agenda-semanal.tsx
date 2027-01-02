@@ -255,24 +255,6 @@ export function AgendaSemanal({
       });
   }, [consultas, periodo.fim, periodo.inicio, profissionalId, iniciarRequisicaoFeed, versaoFeed]);
 
-  const arrastando = useRef<{ item: ItemFeedAgendaApi; deslocamentoY: number } | null>(null);
-  const [alvoArraste, setAlvoArraste] = useState<Date | null>(null);
-
-  function horarioSobOPonteiro(evento: DragEvent<HTMLElement>, dia: Date) {
-    if (!arrastando.current) return null;
-    const { item, deslocamentoY } = arrastando.current;
-    const duracao = (new Date(item.fimEm).getTime() - new Date(item.inicioEm).getTime()) / 60_000;
-    const topo = evento.clientY - evento.currentTarget.getBoundingClientRect().top - deslocamentoY;
-    const minutos = Math.round(((topo / ALTURA_HORA) * 60) / PASSO_ARRASTE_MINUTOS) * PASSO_ARRASTE_MINUTOS + horaInicial * 60;
-    const limitado = Math.max(horaInicial * 60, Math.min(minutos, horaFinal * 60 - duracao));
-    return new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), 0, limitado);
-  }
-
-  function encerrarArraste() {
-    arrastando.current = null;
-    setAlvoArraste(null);
-  }
-
   const dias = periodo.dias;
   const semanaFim = dias[dias.length - 1];
   const itensDoProfissional = useMemo(
@@ -313,6 +295,25 @@ export function AgendaSemanal({
     [horaFinal, horaInicial]
   );
   const alturaGrade = horas.length * ALTURA_HORA;
+
+  const arrastando = useRef<{ item: ItemFeedAgendaApi; deslocamentoY: number } | null>(null);
+  const [alvoArraste, setAlvoArraste] = useState<Date | null>(null);
+
+  function horarioSobOPonteiro(evento: DragEvent<HTMLElement>, dia: Date) {
+    if (!arrastando.current) return null;
+    const { item, deslocamentoY } = arrastando.current;
+    const duracao = (new Date(item.fimEm).getTime() - new Date(item.inicioEm).getTime()) / 60_000;
+    const topo = evento.clientY - evento.currentTarget.getBoundingClientRect().top - deslocamentoY;
+    const minutos = Math.round(((topo / ALTURA_HORA) * 60) / PASSO_ARRASTE_MINUTOS) * PASSO_ARRASTE_MINUTOS + horaInicial * 60;
+    const limitado = Math.max(horaInicial * 60, Math.min(minutos, horaFinal * 60 - duracao));
+    return new Date(dia.getFullYear(), dia.getMonth(), dia.getDate(), 0, limitado);
+  }
+
+  function encerrarArraste() {
+    arrastando.current = null;
+    setAlvoArraste(null);
+  }
+
   const hoje = new Date();
   const inicioDeHoje = useMemo(() => new Date(new Date().setHours(0, 0, 0, 0)), []);
   const diaDoResumo = visao === 'dia' ? periodo.inicio : periodo.inicio <= inicioDeHoje && inicioDeHoje < periodo.fim ? inicioDeHoje : null;

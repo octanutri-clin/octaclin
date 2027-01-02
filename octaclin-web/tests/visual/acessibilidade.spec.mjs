@@ -71,6 +71,11 @@ async function contarElementosFocalizaveis(page) {
     return Array.from(document.querySelectorAll(seletor)).filter((elemento) => {
       const detalhesFechado = elemento.closest('details:not([open])');
       if (detalhesFechado && elemento !== detalhesFechado.querySelector(':scope > summary')) return false;
+      // Um grupo de radio e uma parada so de Tab: a opcao marcada ou, sem nenhuma, a primeira.
+      if (elemento instanceof HTMLInputElement && elemento.type === 'radio' && elemento.name) {
+        const grupo = Array.from(document.querySelectorAll('input[type="radio"]:not([disabled])')).filter((radio) => radio.name === elemento.name && radio.form === elemento.form);
+        if (elemento !== (grupo.find((radio) => radio.checked) ?? grupo[0])) return false;
+      }
       const retangulo = elemento.getBoundingClientRect();
       return retangulo.width > 0 && retangulo.height > 0;
     }).length;
@@ -3242,6 +3247,8 @@ test.describe('gate de acessibilidade - ia assistida (PR 25)', () => {
       });
     });
     await page.goto('/ia');
+    // Escrever antes de a tela carregar juntaria o texto novo ao texto padrao do campo.
+    await expect(page.getByRole('button', { name: 'Reconhecer' })).toBeEnabled();
 
     await page.getByLabel('Observação').fill('Prato sintetico com arroz.');
     await page.getByRole('button', { name: 'Reconhecer' }).click();
