@@ -69,6 +69,7 @@ import {
   ROTULOS_STATUS_PAGAMENTO,
   StatusPagamentoConsulta
 } from '@/lib/agenda-api';
+import { copiarParaAreaDeTransferencia } from '@/lib/copiar';
 
 const FORMAS_PAGAMENTO = Object.keys(ROTULOS_FORMA_PAGAMENTO).filter(
   // Pacote nao e escolha manual: vem de consulta vinculada a pacote de sessoes.
@@ -711,23 +712,15 @@ export function PainelAgenda() {
 
   async function copiarLinkPublico() {
     if (!linkPublico?.urlPublica) return;
-    try {
-      await navigator.clipboard?.writeText(linkPublico.urlPublica);
-      setFalha(null);
-      setSucesso('Link público copiado.');
-    } catch {
-      setFalha(classificarFalhaInterface('Não foi possível copiar o link público.', 'Não foi possível copiar o link público.'));
-    }
+    const copiado = await copiarParaAreaDeTransferencia(linkPublico.urlPublica);
+    setSucesso(copiado ? 'Link público copiado.' : null);
+    setFalha(copiado ? null : { tipo: 'indisponivel', mensagem: 'Não foi possível copiar. Selecione o endereço atual na tela e copie.', recuperavel: false });
   }
 
   async function copiarLinkTeleconsulta(link: string) {
-    try {
-      await navigator.clipboard?.writeText(link);
-      setFalha(null);
-      setSucesso('Link da sala copiado.');
-    } catch {
-      setFalha(classificarFalhaInterface('Não foi possível copiar o link da sala.', 'Não foi possível copiar o link da sala.'));
-    }
+    const copiado = await copiarParaAreaDeTransferencia(link);
+    setSucesso(copiado ? 'Link da sala copiado.' : null);
+    setFalha(copiado ? null : { tipo: 'indisponivel', mensagem: `Não foi possível copiar. Selecione o endereço da sala e copie: ${link}`, recuperavel: false });
   }
 
   function rotacionarLink() {
@@ -1134,7 +1127,7 @@ export function PainelAgenda() {
                 <p>{linkPublico.duracaoMinutos} minutos por solicitação pública.</p>
                 <p>Atualizado em {formatarDataHora(linkPublico.atualizadoEm)}.</p>
                 {linkPublico.requerRotacaoConfirmada ? (
-                  <p>A URL atual só volta a ficar copiavel após nova rotação confirmada.</p>
+                  <p>A URL atual só volta a ficar copiável após nova rotação confirmada.</p>
                 ) : null}
               </div>
             ) : null}

@@ -1739,6 +1739,8 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   const [contextoEdicao, setContextoEdicao] = useState(0);
   const contextoEdicaoAtualRef = useRef(contextoEdicao);
   const [refeicoesAbertas, setRefeicoesAbertas] = useState<Set<string>>(() => new Set());
+  const refeicoesRef = useRef<HTMLDivElement>(null);
+  const receitasRef = useRef<HTMLDivElement>(null);
   const [alterado, setAlterado] = useState(false);
   const [copiaEmAndamento, setCopiaEmAndamento] = useState(false);
   const [podeDesfazerGrupo, setPodeDesfazerGrupo] = useState(false);
@@ -2689,6 +2691,11 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
     atualizar((atual) => ({ ...atual, refeicoes: atual.refeicoes.map((item, posicao) => posicao === indice ? refeicao : item) }));
   }
 
+  function irPara(parte: { current: HTMLDivElement | null }) {
+    parte.current?.scrollIntoView({ block: 'start' });
+    parte.current?.focus({ preventScroll: true });
+  }
+
   function alternarRefeicao(chave: string) {
     setRefeicoesAbertas((atuais) => {
       const proximas = new Set(atuais);
@@ -2955,6 +2962,11 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                   compondoRef.current = false;
                   coordenadorEdicaoRef.current?.configurar({ suspenso: copiaEmAndamento });
                 }} className="grid gap-4 pb-16 lg:pb-0">
+                  <nav aria-label="Ir para uma parte do editor" className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm text-texto-suave">Ir para:</span>
+                    <Botao type="button" tamanho="sm" variante="secundario" onClick={() => irPara(refeicoesRef)}>Refeições</Botao>
+                    <Botao type="button" tamanho="sm" variante="secundario" onClick={() => irPara(receitasRef)}>Receitas</Botao>
+                  </nav>
                   {(() => {const fonte=fonteRegistroRascunho(plano);return <RegistroAnaliseFactual key={`registro-factual:${pacienteId}:${plano.id}:${plano.draft!.id}`} pacienteId={pacienteId} planos={fonte?[fonte]:[]} contexto={JSON.stringify([contextoEdicao,fonte,alterado,estadoAutosave,edicaoEntreAbas.podeEditar])} permitido={!!fonte&&edicaoEntreAbas.podeEditar&&!alterado&&estadoAutosave==='salvo'&&!operacao&&!copiaEmAndamento} aoSalvar={()=>setSucesso('Análise do rascunho salva para comparação no histórico de micronutrientes.')} aoInvalidar={status=>invalidarBasePrevia(status,{rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0})}/>;})()}
                   {plano.draft?.edicaoEstado === 'materializada' && cenarios.length ? <ComparacaoCenariosRascunho
                     key={`cenarios:${donoCenarios}`}
@@ -3120,6 +3132,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                     desabilitado={!edicaoEntreAbas.podeEditar || Boolean(operacao)}
                   />
 
+                  <div ref={receitasRef} tabIndex={-1} className="scroll-mt-20 focus:outline-none">
                   <BibliotecaReceitasNutricionais
                     aoAlterarRascunho={setReceitaNaoSalva}
                     pacienteId={pacienteId}
@@ -3152,6 +3165,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                     }}
                     desabilitado={!edicaoEntreAbas.podeEditar || Boolean(operacao)}
                   />
+                  </div>
 
                   <PreferenciasApresentacaoPlano
                     profissional={formulario.preferenciasApresentacao.profissional}
@@ -3168,9 +3182,9 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                   />
 
                   <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-                  <div className="grid gap-4">
+                  <div ref={refeicoesRef} tabIndex={-1} className="grid scroll-mt-20 gap-4 focus:outline-none">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div><h3 className="text-base font-semibold text-tinta">Refeições e alimentos</h3><p className="text-sm text-texto-suave">A composição selecionada e congelada quando a versão e publicada.</p></div>
+                      <div><h3 className="text-base font-semibold text-tinta">Refeições e alimentos</h3><p className="text-sm text-texto-suave">A composição selecionada é congelada quando a versão é publicada.</p></div>
                       <div className="flex flex-wrap gap-2">
                         <Botao type="button" variante="fantasma" onClick={() => definirTodasRefeicoesAbertas(!todasRefeicoesAbertas)}>
                           {todasRefeicoesAbertas ? 'Recolher todas' : 'Expandir todas'}

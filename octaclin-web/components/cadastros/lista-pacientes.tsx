@@ -33,6 +33,7 @@ import {
   listarProfissionais,
   restaurarPaciente
 } from '@/lib/cadastros-api';
+import { copiarParaAreaDeTransferencia } from '@/lib/copiar';
 
 const ARQUIVADOS_POR_PAGINA = 100;
 
@@ -311,12 +312,9 @@ export function ListaPacientes() {
     try {
       const convite = await criarConvitePaciente(paciente.id, email);
       setLinkConvite(convite.linkAtivacao);
-      try {
-        await navigator.clipboard?.writeText(convite.linkAtivacao);
-        setSucesso('Convite criado e link copiado para a área de transferência.');
-      } catch {
-        setSucesso('Convite criado. Use o link exibido abaixo.');
-      }
+      setSucesso(await copiarParaAreaDeTransferencia(convite.linkAtivacao)
+        ? 'Convite criado e link copiado para a área de transferência.'
+        : 'Convite criado. Use o link exibido abaixo.');
     } catch (erroAtual) {
       setFalhaAcao(classificarFalhaInterface(erroAtual, 'Não foi possível criar o convite.'));
     } finally {

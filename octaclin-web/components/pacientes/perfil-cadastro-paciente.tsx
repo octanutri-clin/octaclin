@@ -22,6 +22,7 @@ import {
   obterQualidadeEAcessoPaciente,
   salvarSecaoCadastroPaciente
 } from '@/lib/perfil-cadastro-paciente-api';
+import { copiarParaAreaDeTransferencia } from '@/lib/copiar';
 
 interface Props {
   pacienteId: string;
@@ -302,6 +303,12 @@ function EditorCadastroPaciente({ pacienteId, nomeCompleto: nomeInicial, dataNas
     }
   }
 
+  async function copiarLinkConvite(link: string) {
+    const copiado = await copiarParaAreaDeTransferencia(link);
+    setSucesso(copiado ? 'Link do convite copiado.' : null);
+    setErro(copiado ? null : 'Não foi possível copiar. Selecione o link exibido abaixo e copie.');
+  }
+
   async function criarConvitePortal() {
     if (gravandoRef.current || salvando !== null) return;
     const email = perfil.contato?.email?.trim();
@@ -318,12 +325,9 @@ function EditorCadastroPaciente({ pacienteId, nomeCompleto: nomeInicial, dataNas
     try {
       const convite = await criarConvitePaciente(pacienteId, email);
       setLinkConvite(convite.linkAtivacao);
-      try {
-        await navigator.clipboard.writeText(convite.linkAtivacao);
-        setSucesso('Convite criado e link copiado. A emissão anterior, se existia, foi revogada.');
-      } catch {
-        setSucesso('Convite criado. Copie o link temporário exibido abaixo.');
-      }
+      setSucesso(await copiarParaAreaDeTransferencia(convite.linkAtivacao)
+        ? 'Convite criado e link copiado. A emissão anterior, se existia, foi revogada.'
+        : 'Convite criado. Copie o link temporário exibido abaixo.');
       setQualidade(await obterQualidadeEAcessoPaciente(pacienteId));
     } catch (erroAtual) {
       setErro(mensagemErro(erroAtual));
@@ -631,7 +635,7 @@ function EditorCadastroPaciente({ pacienteId, nomeCompleto: nomeInicial, dataNas
                 </ul>
               </div> : null}
               <div className="flex flex-wrap justify-end gap-2">
-                {linkConvite ? <Botao type="button" variante="secundario" onClick={() => void navigator.clipboard.writeText(linkConvite)}><Link2 size={16} /> Copiar link</Botao> : null}
+                {linkConvite ? <Botao type="button" variante="secundario" onClick={() => void copiarLinkConvite(linkConvite)}><Link2 size={16} /> Copiar link</Botao> : null}
                 {qualidade?.acessoPortal.status === 'convite_pendente' ? <Botao type="button" variante="perigo" onClick={() => setConfirmarRevogacao(true)} disabled={Boolean(salvando)}><UserRoundX size={16} /> Revogar convite</Botao> : null}
                 {qualidade?.acessoPortal.status !== 'acesso_ativo' && qualidade?.acessoPortal.status !== 'acesso_desativado' ? <Botao type="button" variante="secundario" onClick={() => void criarConvitePortal()} disabled={salvando !== null}>
                   <KeyRound size={16} /> {salvando === 'portal' ? 'Criando convite' : qualidade?.acessoPortal.status === 'nao_convidado' ? 'Criar convite seguro' : 'Reenviar convite'}

@@ -629,6 +629,23 @@ test.describe('portal do cliente', () => {
     await expect(painel.getByText('tenant-1')).toHaveCount(0);
   });
 
+  test('recarregar volta para a mesma área, e o endereço não abre o que a pessoa não pode ver', async ({ page }) => {
+    await prepararSessaoCliente(page);
+    await page.goto('/cliente');
+    const areas = page.getByRole('tablist', { name: 'Áreas da conta' });
+    await areas.getByRole('tab', { name: 'Equipe' }).click();
+    await expect(page).toHaveURL(/\?area=equipe$/);
+    await page.reload();
+    await expect(areas.getByRole('tab', { name: 'Equipe' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#gestao-usuarios').getByRole('heading', { name: 'Gerenciar usuários' })).toBeVisible();
+
+    for (const area of ['financeiro', 'grupos', 'inexistente']) {
+      await page.goto(`/cliente?area=${area}`);
+      await expect(page.getByRole('heading', { name: 'Ativação da clínica' })).toBeVisible();
+      await expect(areas.getByRole('tab', { name: 'Ativação' })).toHaveAttribute('aria-selected', 'true');
+    }
+  });
+
   test('divide a conta por tarefas e nao expoe identificadores internos', async ({ page }) => {
     await prepararSessaoCliente(page);
     await page.goto('/cliente');

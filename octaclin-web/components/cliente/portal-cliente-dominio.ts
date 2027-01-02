@@ -6,21 +6,19 @@ import {
   RecursoLimitavelSaasApi
 } from '@/lib/cliente-api';
 
-export type AreaPortalCliente =
-  | 'ativacao'
-  | 'operacao'
-  | 'grupos'
-  | 'auditoria'
-  | 'lgpd'
-  | 'assinatura'
-  | 'consumo'
-  | 'financeiro'
-  | 'equipe'
-  | 'preferencias'
-  | 'marca'
-  | 'documentos'
-  | 'integracoes'
-  | 'fiscal';
+const AREAS_PORTAL_CLIENTE = [
+  'ativacao', 'operacao', 'grupos', 'auditoria', 'lgpd', 'assinatura', 'consumo', 'financeiro',
+  'equipe', 'preferencias', 'marca', 'documentos', 'integracoes', 'fiscal'
+] as const;
+
+export type AreaPortalCliente = (typeof AREAS_PORTAL_CLIENTE)[number];
+
+/** Área pedida no endereço. Nome desconhecido, ou área que a pessoa não pode ver, não abre nada. */
+export function areaDoEndereco(area: string | null, acesso: { grupos: boolean; financeiro: boolean }): AreaPortalCliente | undefined {
+  if (area === 'grupos' && !acesso.grupos) return undefined;
+  if (area === 'financeiro' && !acesso.financeiro) return undefined;
+  return AREAS_PORTAL_CLIENTE.find((conhecida) => conhecida === area);
+}
 
 export function formatarQuantidade(valor: number, singular: string, plural: string) {
   return `${valor} ${valor === 1 ? singular : plural}`;

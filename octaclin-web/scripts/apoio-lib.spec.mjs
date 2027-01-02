@@ -5,6 +5,8 @@ import { lerAjudaDietetica } from '../lib/ajuda-dietetica.ts';
 import { classificarFalhaToken } from '../lib/classificar-falha-token.ts';
 import { dataCivilDeHoje } from '../lib/data-civil.ts';
 import { ErroApi, lancarErroApi } from '../lib/erro-api.ts';
+import { copiarParaAreaDeTransferencia } from '../lib/copiar.ts';
+import { descreverIdade } from '../lib/idade.ts';
 import { linhaAlternativasIngrediente, nomeIngredienteReceita } from '../lib/ingredientes-receita-previa.ts';
 import { fonteGestacional, motivoGestacional } from '../lib/linguagem-gestacional.ts';
 import { novasPreferenciasApresentacaoPlano } from '../lib/preferencias-apresentacao-plano.ts';
@@ -90,4 +92,31 @@ test('ajuda dietética: conteúdo inválido fica indisponível, sem aproveitar p
     (a) => { a.comparacoesHabilitadas = true; }
   ]) { const valor = ajuda(); estragar(valor); assert.equal(lerAjudaDietetica(valor), null); }
   assert.equal(lerAjudaDietetica(null), null);
+});
+
+test('idade vira em anos no aniversário, e em meses antes dos dois anos', () => {
+  assert.equal(descreverIdade('1990-06-15', '2027-06-14'), '36 anos');
+  assert.equal(descreverIdade('1990-06-15', '2027-06-15'), '37 anos');
+  assert.equal(descreverIdade('1990-06-15T00:00:00.000Z', '2027-06-15'), '37 anos');
+  assert.equal(descreverIdade('2026-12-01', '2027-01-02'), '1 mês');
+  assert.equal(descreverIdade('2026-12-20', '2027-01-02'), 'menos de 1 mês');
+  assert.equal(descreverIdade('2025-01-03', '2027-01-02'), '23 meses');
+  assert.equal(descreverIdade('2025-01-02', '2027-01-02'), '2 anos');
+  // Ausente, inválida ou no futuro: melhor não mostrar do que mostrar errado.
+  for (const data of [undefined, '', 'sem data', '1990-02-31', '1990-13-01', '2027-02-01']) assert.equal(descreverIdade(data, '2027-01-02'), undefined, String(data));
+});
+
+test('copiar só diz que copiou quando o navegador copiou', async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => Object.defineProperty(globalThis, 'navigator', original));
+  const copiados = [];
+  const com = (clipboard) => Object.defineProperty(globalThis, 'navigator', { value: { clipboard }, configurable: true });
+  com({ writeText: async (texto) => { copiados.push(texto); } });
+  assert.equal(await copiarParaAreaDeTransferencia('texto sintético'), true);
+  assert.deepEqual(copiados, ['texto sintético']);
+  com({ writeText: async () => { throw new Error('negado'); } });
+  assert.equal(await copiarParaAreaDeTransferencia('texto sintético'), false);
+  // Fora de HTTPS o navegador nem oferece a área de transferência.
+  com(undefined);
+  assert.equal(await copiarParaAreaDeTransferencia('texto sintético'), false);
 });

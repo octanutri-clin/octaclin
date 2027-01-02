@@ -3012,6 +3012,7 @@ test.describe('prontuario do paciente', () => {
     await expect(page.getByText('Versão 2')).toBeVisible();
     await expect(page.getByText('Como você relata sua disposição?')).toBeVisible();
     await expect(page.getByText('Boa', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Nascimento \d{2}\/\d{2}\/\d{4} \(\d+ anos\)/)).toBeVisible();
     await expect(page.getByText('68.2 kg')).toBeVisible();
     await expect(page.getByText('165 cm')).toBeVisible();
     await expect(page.getByText('IMC registrado')).toBeVisible();
@@ -5386,6 +5387,12 @@ test.describe('operacoes LGPD', () => {
     await expect(page.getByRole('heading', { name: 'Resposta ao paciente' })).toBeVisible();
     await expect(page.getByText('Atualização da solicitação LGPD LGPD-123')).toBeVisible();
     await expect(page.getByText('Seu pedido LGPD LGPD-123 está em tratamento. Protocolo: LGPD-123.')).toBeVisible();
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => { throw new Error('negado'); } } }));
+    await page.getByRole('button', { name: 'Copiar resposta LGPD-123' }).click();
+    // Sem permissão de cópia, a tela não pode dizer que copiou.
+    await expect(page.getByText('Não foi possível copiar. Selecione o texto da resposta na tela e copie.')).toBeVisible();
+    await expect(page.getByText('Resposta LGPD copiada para LGPD-123.')).toHaveCount(0);
+    await page.evaluate(() => { navigator.clipboard.writeText = async () => undefined; });
     await page.getByRole('button', { name: 'Copiar resposta LGPD-123' }).click();
     await expect(page.getByText('Resposta LGPD copiada para LGPD-123.')).toBeVisible();
     await page.getByRole('tab', { name: 'Auditoria' }).click();
