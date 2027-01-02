@@ -69,7 +69,7 @@ for (const base of ['/api/profissional/integracoes', '/api/cliente/integracoes']
 }
 const TELAS = [
   ...['/login', '/esqueci-senha', '/recuperar-senha?token=sintetico', '/primeiro-acesso?token=sintetico', '/offline'].map((rota) => ({ rota, papel: null })),
-  ...['/dashboard', '/agenda', '/pacientes', '/pacientes/novo', `/pacientes/${pacienteId}/editar`, `/pacientes/${pacienteId}/representantes`, '/checkins/revisoes', '/questionarios', '/questionarios/revisoes', '/comunicacoes', '/automacoes', '/ia', '/gamificacao', '/gamificacao/piloto', '/profissionais', '/integracoes', '/operacoes', ...AREAS_OPERACOES.map((area) => `/operacoes?area=${area}`), '/conta/delegacao', '/conta/sessoes'].map((rota) => ({ rota, papel: 'SuperAdmin' })),
+  ...['/dashboard', '/agenda', '/pacientes', '/pacientes/novo', `/pacientes/${pacienteId}/editar`, `/pacientes/${pacienteId}/representantes`, '/checkins/revisoes', '/questionarios', '/questionarios/revisoes', '/comunicacoes', '/automacoes', '/ia', '/gamificacao', '/gamificacao/piloto', '/profissionais', '/integracoes', '/operacoes', ...AREAS_OPERACOES.map((area) => `/operacoes?area=${area}`), '/conta/ajuda', '/conta/novidades', '/conta/delegacao', '/conta/sessoes'].map((rota) => ({ rota, papel: 'SuperAdmin' })),
   ...ABAS_PRONTUARIO.map((aba) => ({ rota: `/pacientes/${pacienteId}?aba=${aba}`, papel: 'Professional' })),
   ...['/cliente', '/cliente/gamificacao-piloto'].map((rota) => ({ rota, papel: 'Client' })),
   ...['/portal', '/portal/agenda', '/portal/checkins', '/portal/formularios', '/portal/gamificacao', '/portal/mais', '/portal/mensagens', '/portal/perfil', '/portal/plano', '/portal/privacidade', '/portal/receitas', '/portal/restricoes'].map((rota) => ({ rota, papel: 'Patient' }))

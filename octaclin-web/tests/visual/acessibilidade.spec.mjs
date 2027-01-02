@@ -2616,8 +2616,8 @@ test.describe('gate de acessibilidade - automacoes (PR 24)', () => {
     await expect(page.getByText('Retomar contato após check-in atrasado').first()).toBeVisible();
     await expect(page.getByText('Alertar risco alto').first()).toBeVisible();
     await expect(page.getByText('Recall de pacientes inativos').first()).toBeVisible();
-    await expect(page.getByText('Ativa').first()).toBeVisible();
-    await expect(page.getByText('Inativa').first()).toBeVisible();
+    await expect(page.getByText('Ativa', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Inativa', { exact: true }).first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Simular recall de Recall de pacientes inativos' })).toBeVisible();
 
     await expect(page.getByText('Regra: regra-conv-ativa')).toBeVisible();

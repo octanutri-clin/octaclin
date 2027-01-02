@@ -414,6 +414,7 @@ agente principal, não independentes.
 | Aniversariantes, gráficos mensais, colunas ordenáveis, ajuda, novidades, explicação das telas, busca de regras e impressão de respostas | [A, B e C](reports/GESTAO-AJUDA-ABC-2027-01-02/consolidado.md) |
 | Ordenar a lista inteira de pacientes, e não só a página aberta | P3, precisa de mudança no servidor; sem aprovação |
 | Alimentos usados há pouco valerem entre planos e pacientes | P3, precisa guardar dado novo no servidor; sem aprovação |
+| Partes do portal e do editor carregadas só quando abertas, com limite de peso no CI | [A, B e C](reports/VELOCIDADE-ABC-2027-01-02/consolidado.md) |
 | Respostas prontas criadas pela própria clínica | P3, precisa guardar dado novo no servidor; sem aprovação |
 
 ### FOOD07: as linhas "PENDENTE" do topo já foram entregues
