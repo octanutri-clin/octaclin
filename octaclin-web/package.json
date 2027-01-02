@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test:apis-dinamicas": "node scripts/test-async-dynamic-apis.mjs",
     "test:base-visual": "node scripts/test-base-visual-navegacao.mjs",
-    "test:proteger-alteracoes-nao-salvas": "node --test scripts/test-proteger-alteracoes-nao-salvas.mjs scripts/erros-cadastro.spec.mjs scripts/erros-interface.spec.mjs",
+    "test:proteger-alteracoes-nao-salvas": "node --test scripts/test-proteger-alteracoes-nao-salvas.mjs scripts/erros-cadastro.spec.mjs scripts/erros-interface.spec.mjs scripts/apoio-lib.spec.mjs",
     "test:correlacao:bff": "node scripts/test-correlacao-bff.mjs",
     "test:manutencao": "node scripts/test-manutencao.mjs",
     "test:origem-backend:bff": "node scripts/test-origem-backend-bff.mjs",

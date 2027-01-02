@@ -1115,7 +1115,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   if (!dados) return <EstadoVazio titulo="Prontuário indisponível" descricao="Não foi possível carregar os dados do paciente." />;
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       {falhaAcao || (falhaCarregamento && dados) ? (
         <AvisoRegiao>
           <Aviso
@@ -1946,8 +1946,8 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
           />
         ) : <EsqueletoPagina rotulo="Carregando anexos do paciente" />
       ) : (
-        <section className="grid gap-4 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
-          <form onSubmit={enviarAnexo} className="grid h-fit gap-4 rounded-md border border-linha bg-white p-4">
+        <section className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
+          <form onSubmit={enviarAnexo} className="grid h-fit grid-cols-1 gap-4 rounded-md border border-linha bg-white p-4">
             <div className="flex items-start gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primaria-suave text-primaria">
                 <UploadCloud size={18} />
@@ -1957,7 +1957,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
                 <p className="mt-1 text-sm text-texto-suave">PDF ou imagem de até 25 MB.</p>
               </div>
             </div>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
+            <label className="grid grid-cols-1 gap-1 text-xs font-semibold text-texto-suave">
               Categoria do novo anexo
               <select
                 className="h-11 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
@@ -1969,7 +1969,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
                 <option value="foto">Foto</option>
               </select>
             </label>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
+            <label className="grid grid-cols-1 gap-1 text-xs font-semibold text-texto-suave">
               Vincular a consulta
               <select
                 className="h-11 rounded-md border border-linha bg-white px-3 text-sm font-normal text-tinta"
@@ -1985,10 +1985,10 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
               </select>
               <span className="font-normal text-texto-suave">Opcional. O anexo continua privado e será associado somente a esta consulta.</span>
             </label>
-            <label className="grid gap-1 text-xs font-semibold text-texto-suave">
+            <label className="grid grid-cols-1 gap-1 text-xs font-semibold text-texto-suave">
               Arquivo
               <input
-                className="min-h-11 rounded-md border border-linha bg-white px-3 py-2 text-sm font-normal text-tinta file:mr-3 file:rounded-md file:border-0 file:bg-primaria-suave file:px-3 file:py-2 file:font-medium file:text-primaria"
+                className="min-h-11 w-full min-w-0 rounded-md border border-linha bg-white px-3 py-2 text-sm font-normal text-tinta file:mr-3 file:rounded-md file:border-0 file:bg-primaria-suave file:px-3 file:py-2 file:font-medium file:text-primaria"
                 type="file"
                 accept="application/pdf,image/jpeg,image/png,image/webp"
                 onChange={(evento) => setArquivoAnexo(evento.target.files?.[0] ?? null)}
