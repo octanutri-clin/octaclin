@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, ClipboardList, RefreshCcw, TrendingUp } from 'lucide-react';
+import { ChevronDown, ChevronRight, ClipboardList, Printer, RefreshCcw, TrendingUp } from 'lucide-react';
 import { ComparacaoRetornos } from './comparacao-retornos';
 import { CompletudeHistorica } from './completude-historica';
 import { ExportacaoRespostas } from './exportacao-respostas';
@@ -9,6 +9,7 @@ import { DistribuicaoRespostas } from './distribuicao-respostas';
 import { Botao } from '@/components/ui/botao';
 import { Abas } from '@/components/ui/abas';
 import { Cartao } from '@/components/ui/cartao';
+import { FolhaImpressao } from '@/components/ui/folha-impressao';
 import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { formatarDataResposta, formatarValorResposta } from './usar-workspace-questionarios';
 import { rotuloCategoria } from '@/lib/questionarios-api';
@@ -45,12 +46,13 @@ function TextoComRealce({ texto, busca }: { texto: string; busca: string }) {
 }
 
 function ListaRespostas({
-  respostasVisiveis, pacientesPorId, carregandoRespostas, buscaRespostas, timezone, comparacao
-}: Pick<WorkspaceQuestionarios, 'respostasVisiveis' | 'pacientesPorId' | 'carregandoRespostas' | 'buscaRespostas'> & {timezone?:string; comparacao:WorkspaceQuestionarios['comparacaoRetornos']}) {
+  respostasVisiveis, pacientesPorId, carregandoRespostas, buscaRespostas, timezone, comparacao, tituloFormulario
+}: Pick<WorkspaceQuestionarios, 'respostasVisiveis' | 'pacientesPorId' | 'carregandoRespostas' | 'buscaRespostas'> & {timezone?:string; tituloFormulario?: string; comparacao:WorkspaceQuestionarios['comparacaoRetornos']}) {
   const idLista = useId();
   const [recolhidas, setRecolhidas] = useState<Set<string>>(() => new Set());
 
   const [leituraId, setLeituraId] = useState<string | null>(null);
+  const [imprimindo, setImprimindo] = useState(false);
   const grupoRef = useRef<HTMLDivElement>(null);
   const tituloLeituraRef = useRef<HTMLHeadingElement>(null);
   const gatilhosRef = useRef(new Map<string, HTMLButtonElement>());
@@ -112,6 +114,7 @@ function ListaRespostas({
                 <Botao type="button" disabled={carregandoRespostas || indiceLeitura === 0} onClick={() => setLeituraId(respostasVisiveis[indiceLeitura - 1].respostaId)}>Anterior</Botao>
                 <Botao type="button" disabled={carregandoRespostas || indiceLeitura === respostasVisiveis.length - 1} onClick={() => setLeituraId(respostasVisiveis[indiceLeitura + 1].respostaId)}>Próximo</Botao>
                 <Botao type="button" onClick={() => { devolverFocoRef.current = true; setLeituraId(null); }}>Voltar à lista</Botao>
+                <Botao type="button" disabled={carregandoRespostas || imprimindo} onClick={() => setImprimindo(true)}><Printer size={16} aria-hidden="true" />Imprimir respostas</Botao>
               </div>
             </div>
           ) : (
@@ -121,6 +124,22 @@ function ListaRespostas({
             <Botao type="button" tamanho="sm" disabled={carregandoRespostas} onClick={() => organizarExibidas(true)}>Recolher tudo</Botao>
           </div>
           )}
+          {imprimindo && respostaLeitura ? (
+            <FolhaImpressao rotulo="Respostas do formulário para impressão" aoTerminar={() => setImprimindo(false)}>
+              <h1 className="text-lg font-semibold">{tituloFormulario ?? 'Respostas do formulário'}</h1>
+              <p className="text-sm">{pacientesPorId.get(respostaLeitura.pacienteId)?.nome ?? 'Paciente não identificado'}</p>
+              <p className="text-sm">Finalizado em {formatarDataResposta(respostaLeitura.finalizadoEm, timezone)}</p>
+              <dl className="mt-4">
+                {respostaLeitura.respostas.map((item) => (
+                  <div key={item.perguntaId} className="break-inside-avoid border-t border-linha py-2 text-sm">
+                    <dt>{item.enunciado}</dt>
+                    <dd className="whitespace-pre-wrap break-words font-semibold">{formatarValorResposta(item.valor)}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-4 border-t border-linha pt-2 text-xs">Contém dados de saúde. Guarde em local seguro.</p>
+            </FolhaImpressao>
+          ) : null}
           {respostaLeitura && <CompletudeHistorica key={`${respostaLeitura.questionarioId}:${respostaLeitura.respostaId}`} questionarioId={respostaLeitura.questionarioId} respostaId={respostaLeitura.respostaId} />}
           {(respostaLeitura ? [respostaLeitura] : respostasVisiveis).map((resposta) => {
             const paciente = pacientesPorId.get(resposta.pacienteId);
@@ -363,6 +382,7 @@ export function AreaRespostas({ workspace }: { workspace: WorkspaceQuestionarios
             buscaRespostas={buscaRespostas}
             carregandoRespostas={carregandoRespostas}
             timezone={leituraClinica?.timezone}
+            tituloFormulario={questionarioAtual?.titulo}
             comparacao={workspace.comparacaoRetornos}
           />
           </div>

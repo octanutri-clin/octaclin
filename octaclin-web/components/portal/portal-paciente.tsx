@@ -24,6 +24,7 @@ import { Etiqueta } from '@/components/ui/etiqueta';
 import { Aviso, AvisoRegiao } from '@/components/ui/feedback';
 import { ModalConfirmacao } from '@/components/ui/modal';
 import { PortalShell } from '@/components/app/portal-shell';
+import { ExplicacaoTela } from './explicacao-tela';
 import {
   atualizarPerfilPaciente,
   ConversaPortalPacienteApi,
@@ -546,6 +547,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
 
         {portal ? (
           <>
+            <ExplicacaoTela secao={secao} />
             {secao === 'inicio' ? <AcompanhamentoGestacionalPortal/> : null}
             {secao === 'receitas' ? (
               <section aria-label="Receitas compartilhadas" className="scroll-mt-4">
@@ -677,6 +679,8 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                   ))}
                   <Link href="/portal/receitas" className={classesBotao({ className: 'justify-between' })}>Receitas compartilhadas</Link>
                   <LinkRestricoesPortal />
+                  <Link href={'/conta/ajuda' as Route} className={classesBotao({ className: 'justify-between' })}>Ajuda</Link>
+                  <Link href={'/conta/novidades' as Route} className={classesBotao({ className: 'justify-between' })}>O que mudou</Link>
                 </CartaoConteudo>
               </Cartao>
             ) : null}
