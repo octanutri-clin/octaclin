@@ -412,6 +412,8 @@ agente principal, não independentes.
 | Agenda do dia (resumo, vaga livre, impressão, mensagem), busca no histórico, gráfico de exame, lista de compras, calendário e resposta pronta | [A, B e C](reports/DIA-A-DIA-ABC-2027-01-02/consolidado.md) |
 | Editor do plano (desfazer, índice, usados há pouco, cenário removido), plano resumido no papel e modo cozinha | [A, B e C](reports/PLANO-RECEITAS-ABC-2027-01-02/consolidado.md) |
 | Alimentos usados há pouco valerem entre planos e pacientes | P3, precisa guardar dado novo no servidor; sem aprovação |
+
+| Partes do portal e do editor carregadas só quando abertas, com limite de peso no CI | [A, B e C](reports/VELOCIDADE-ABC-2027-01-02/consolidado.md) |
 | Respostas prontas criadas pela própria clínica | P3, precisa guardar dado novo no servidor; sem aprovação |
 
 ### FOOD07: as linhas "PENDENTE" do topo já foram entregues
