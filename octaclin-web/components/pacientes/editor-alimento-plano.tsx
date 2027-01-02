@@ -17,6 +17,8 @@ import {
 import { type MedidaCaseiraAplicadaApi, type MedidaCaseiraReferenciaApi, calcularPesoMedidaCaseira } from '@/lib/medidas-caseiras-plano';
 import { CAMPOS_MICRONUTRIENTES_PLANO } from '@/lib/micronutrientes-plano';
 import { MedidasCaseirasAlimento } from '@/components/pacientes/medidas-caseiras-alimento';
+import { recentesPrimeiro } from '@/lib/alimentos-recentes';
+import { useAlimentosRecentes } from '@/components/pacientes/alimentos-recentes';
 import { AlimentosPersonalizados } from '@/components/pacientes/alimentos-personalizados';
 import { type NumeroFormulario, type AlimentoFormulario, resumoPorcaoAlimento } from './formulario-plano-alimentar';
 
@@ -54,6 +56,9 @@ export function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo,
   const [total, setTotal] = useState(0);
   const [buscando, setBuscando] = useState(false);
   const [erroBusca, setErroBusca] = useState<string | null>(null);
+  const [buscaVisitada, setBuscaVisitada] = useState(false);
+  const { recentes, lembrar } = useAlimentosRecentes();
+  const idsRecentes = new Set(recentes.map((alimento) => alimento.id));
   const [favoritosEmAtualizacao, setFavoritosEmAtualizacao] = useState<Set<string>>(new Set());
 
   async function alternarFavorito(alimento: AlimentoComposicaoApi) {
@@ -138,6 +143,7 @@ export function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo,
       medidaCaseira: null,
       referenciaMedidaCaseira: undefined
     });
+    lembrar(alimento);
     setBusca('');
     setResultados([]);
   }
@@ -224,6 +230,7 @@ export function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo,
               id={`${id}-busca`}
               value={busca}
               onChange={(evento) => setBusca(evento.target.value)}
+              onFocus={() => setBuscaVisitada(true)}
               className="pl-9"
               placeholder="Digite pelo menos 2 caracteres"
               autoComplete="off"
@@ -254,6 +261,12 @@ export function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo,
             </div>
           ) : null}
         </div>
+        {buscaVisitada && !busca.trim() && recentes.length ? <div role="group" aria-labelledby={`${id}-recentes`} className="grid gap-1">
+          <p id={`${id}-recentes`} className="text-xs text-texto-suave">Usados há pouco neste plano</p>
+          <div className="flex flex-wrap gap-2">{recentes.map((alimento) => <Botao key={alimento.id} type="button" tamanho="sm" variante="secundario" className="h-auto min-h-11 max-w-full whitespace-normal text-left" onClick={() => selecionar(alimento)}>
+            {[alimento.nome, alimento.preparacao, alimento.fonte ? `${alimento.fonte.nome} ${alimento.fonte.versao}` : null].filter(Boolean).join(' · ')}
+          </Botao>)}</div>
+        </div> : null}
         {buscando ? <p role="status" className="text-xs text-texto-suave">Buscando no catálogo...</p> : null}
         {erroBusca ? <p role="alert" className="text-xs text-perigo">{erroBusca}</p> : null}
         {resultados.length ? (
@@ -264,7 +277,7 @@ export function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo,
                 : `${total} alimento${total === 1 ? '' : 's'} encontrado${total === 1 ? '' : 's'}.`}
             </p>
             <ul className="max-h-52 overflow-y-auto rounded-md border border-linha bg-white" aria-label="Resultados da busca de alimentos">
-              {resultados.map((alimento) => (
+              {recentesPrimeiro(resultados, recentes).map((alimento) => (
                 <li key={alimento.id} className="flex items-stretch border-b border-linha last:border-b-0">
                   <button
                     type="button"
@@ -280,6 +293,7 @@ export function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo,
                         .filter(Boolean)
                         .join(' - ') || 'Catálogo nutricional'}
                       {!alimento.disponivelParaCalculo ? ' - composição incompleta' : ''}
+                      {idsRecentes.has(alimento.id) ? ' - usado há pouco' : ''}
                     </span>
                   </button>
                   <button
@@ -312,8 +326,8 @@ export function EditorAlimento({ pacienteId, contextoEdicao, podeEditar, rotulo,
         aoSelecionar={({ alimento, aplicacaoId }) => selecionarPersonalizado(alimento, aplicacaoId)}
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_120px_150px_150px]">
-        <div className="grid gap-1">
+      <div className="grid gap-3 sm:grid-cols-3 [&>div]:min-w-0 [&_input]:min-w-0">
+        <div className="grid gap-1 sm:col-span-3">
           <Rotulo htmlFor={`${id}-descricao`}>Alimento</Rotulo>
           <Campo
             id={`${id}-descricao`}

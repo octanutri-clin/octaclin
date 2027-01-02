@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpenCheck, Bell, ChevronDown, ChevronUp } from 'lucide-react';
+import { ModoCozinha } from '@/components/portal/modo-cozinha';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { Botao } from '@/components/ui/botao';
 import { AlertaOperacional, Aviso } from '@/components/ui/feedback';
@@ -172,6 +173,7 @@ function ReceitasCompartilhadasPortalInterna({ pacienteId, carregandoPortal }: {
                   {detalhe.receita.porcionamento.rendimentoOriginalPorcoes ? <p className="mt-1 text-texto-suave">A preparação original rendia {formatarNumeroPtBr(detalhe.receita.porcionamento.rendimentoOriginalPorcoes)} porções.</p> : null}
                 </div> : null}
                 {detalhe.receita.conteudo.metadados?.tempoPreparoMinutos ? <p className="text-sm text-texto-suave">Preparo total da receita original: {formatarNumeroPtBr(detalhe.receita.conteudo.metadados.tempoPreparoMinutos)} minutos.</p> : null}
+                <ModoCozinha key={detalhe.id} nome={receita.nome} instrucoes={detalhe.receita.conteudo.instrucoes} ingredientes={detalhe.receita.conteudo.itens.map((item) => ({ nome: item.descricao ?? 'Alimento', quantidade: quantidadeIngrediente(item) }))} />
                 {detalhe.receita.conteudo.instrucoes ? <p className="whitespace-pre-wrap text-sm">{detalhe.receita.conteudo.instrucoes}</p> : null}
                 <ul className="grid gap-2">{detalhe.receita.conteudo.itens.map((item, indice) => <li key={`${indice}-${item.descricao ?? item.alimentoComposicaoId ?? 'item'}`} className="rounded bg-superficie p-3 text-sm"><span>{item.descricao ?? 'Alimento'}</span><span className="ml-2">{quantidadeIngrediente(item)}</span></li>)}</ul>
               </div> : null}

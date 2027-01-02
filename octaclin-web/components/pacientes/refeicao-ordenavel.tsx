@@ -33,8 +33,9 @@ export function RefeicaoOrdenavel({ id, nome, posicao, acoes, children, aberto, 
       ref={setNodeRef}
       style={style}
       aria-label={`Refeição: ${nomeAcessivel}`}
-      className={`grid gap-4 rounded-md border border-linha bg-white p-4 ${isDragging ? 'relative opacity-80 shadow-lg' : ''}`}
+      className={`grid gap-4 rounded-md border border-linha bg-white p-4 scroll-mt-20 focus:outline-none focus-visible:ring-2 focus-visible:ring-primaria ${isDragging ? 'relative opacity-80 shadow-lg' : ''}`}
       data-testid="refeicao-editor"
+      tabIndex={-1}
       data-refeicao-id={id}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">

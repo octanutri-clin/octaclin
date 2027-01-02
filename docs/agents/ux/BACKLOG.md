@@ -410,6 +410,8 @@ agente principal, não independentes.
 | Guias rápidos da clínica e do paciente, e textos corrigidos no caminho | [A, B e C](reports/GUIAS-E-TEXTOS-ABC-2027-01-02/consolidado.md) |
 | Cópia que só diz "copiado" quando copiou, idade na ficha, agenda e conta que lembram onde a pessoa estava, atalhos | [A, B e C](reports/CONSOLE-GANHOS-RAPIDOS-ABC-2027-01-02/consolidado.md) |
 | Agenda do dia (resumo, vaga livre, impressão, mensagem), busca no histórico, gráfico de exame, lista de compras, calendário e resposta pronta | [A, B e C](reports/DIA-A-DIA-ABC-2027-01-02/consolidado.md) |
+| Editor do plano (desfazer, índice, usados há pouco, cenário removido), plano resumido no papel e modo cozinha | [A, B e C](reports/PLANO-RECEITAS-ABC-2027-01-02/consolidado.md) |
+| Alimentos usados há pouco valerem entre planos e pacientes | P3, precisa guardar dado novo no servidor; sem aprovação |
 | Respostas prontas criadas pela própria clínica | P3, precisa guardar dado novo no servidor; sem aprovação |
 
 ### FOOD07: as linhas "PENDENTE" do topo já foram entregues
