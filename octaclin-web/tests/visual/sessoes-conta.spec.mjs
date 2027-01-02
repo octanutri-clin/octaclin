@@ -154,6 +154,48 @@ test.describe('Sessoes da conta', () => {
     await expect(page.getByText('Sessão encerrada.')).toHaveCount(0);
   });
 
+  test('sem internet, as mensagens ficam em portugues e dizem o que fazer', async ({ page }) => {
+    await preparar(page);
+    await page.route('**/api/auth/sessoes/*', (route) => route.abort());
+    await page.route('**/api/auth/sair', (route) => route.abort());
+    await page.goto('/conta/sessoes');
+
+    await page.getByRole('button', { name: 'Encerrar', exact: true }).first().click();
+    await expect(page.getByText('A conexão falhou e não sabemos se a ação foi concluída. Confira antes de repetir.')).toBeVisible();
+    await page.getByRole('button', { name: 'Sair desta sessão' }).click();
+    await expect(page.getByText('A conexão falhou e não sabemos se a ação foi concluída. Confira antes de repetir.')).toBeVisible();
+    await expect(page).toHaveURL(/\/conta\/sessoes$/);
+
+    // Sem confirmar a senha, nada foi feito: a mensagem não pode deixar dúvida.
+    let encerrou = false;
+    await page.route('**/api/auth/sessoes/encerrar-todas', (route) => { encerrou = true; return route.abort(); });
+    await page.route('**/api/auth/reautenticar', (route) => route.abort());
+    await page.getByRole('button', { name: 'Encerrar todas as sessões ativas', exact: true }).click();
+    const dialogo = page.locator('[role$="dialog"]');
+    await dialogo.getByLabel('Confirme sua senha').fill('SenhaSintetica123');
+    await dialogo.getByRole('button', { name: 'Encerrar todas' }).click();
+    await expect(dialogo.getByText('Não foi possível confirmar sua identidade. Confira sua internet e tente novamente.')).toBeVisible();
+    expect(encerrou).toBe(false);
+
+    await page.route('**/api/auth/sessoes?*', (route) => route.abort());
+    await page.route('**/api/auth/mfa', (route) => route.abort());
+    await page.reload();
+    await expect(page.getByText('Não foi possível carregar as sessões. Confira sua internet e tente novamente.')).toBeVisible();
+    await expect(page.getByText('Não foi possível carregar o MFA. Confira sua internet e tente novamente.')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(/failed to fetch|networkerror|load failed/i);
+  });
+
+  test('a recusa da senha continua com a mensagem do servidor', async ({ page }) => {
+    await preparar(page);
+    await page.route('**/api/auth/reautenticar', (route) => route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ mensagem: 'Credenciais inválidas.' }) }));
+    await page.goto('/conta/sessoes');
+    await page.getByRole('button', { name: 'Encerrar todas as sessões ativas', exact: true }).click();
+    const dialogo = page.locator('[role$="dialog"]');
+    await dialogo.getByLabel('Confirme sua senha').fill('SenhaSintetica123');
+    await dialogo.getByRole('button', { name: 'Encerrar todas' }).click();
+    await expect(dialogo.getByText('Credenciais inválidas.')).toBeVisible();
+  });
+
   test('sair desta sessao usa o logout local e retorna ao login', async ({ page }) => {
     await preparar(page);
     let chamou = false;

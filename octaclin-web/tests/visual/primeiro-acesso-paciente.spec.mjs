@@ -200,4 +200,27 @@ test.describe('primeiro acesso do paciente', () => {
     await expect(page.getByText('Confira se o link foi copiado inteiro ou peça um novo convite ao profissional.')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Ir para login' })).toHaveAttribute('href', '/login');
   });
+
+  test('sem internet ao abrir o convite, a mensagem fica em portugues', async ({ page }) => {
+    await page.route(`**/api/pacientes/convites-acesso/${encodeURIComponent(tokenPrimeiroAcesso)}`, (route) => route.abort());
+    await page.goto(`/primeiro-acesso?token=${encodeURIComponent(tokenPrimeiroAcesso)}`);
+
+    await expect(page.getByRole('heading', { name: 'Não foi possível validar o convite' })).toBeVisible();
+    await expect(page.getByText('Não conseguimos conferir o convite. Confira sua internet e tente novamente.')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(/failed to fetch/i);
+  });
+
+  test('sem resposta ao ativar, orienta tentar entrar antes de repetir', async ({ page }) => {
+    await prepararOnboarding(page);
+    await page.goto(`/primeiro-acesso?token=${encodeURIComponent(tokenPrimeiroAcesso)}`);
+    await page.locator('input[type="password"]').nth(0).fill('SenhaPaciente@123');
+    await page.locator('input[type="password"]').nth(1).fill('SenhaPaciente@123');
+    await page.getByRole('button', { name: 'Continuar' }).click();
+    for (const aceite of ['Aceito os Termos de uso do OctaClin', 'Aceito a Política de privacidade', 'Autorizo o tratamento dos meus dados de saúde']) await page.getByLabel(aceite).check();
+    await page.route('**/api/pacientes/convites-acesso/**', (route) => route.abort());
+    await page.getByRole('button', { name: 'Ativar acesso' }).click();
+
+    await expect(page.getByText('A conexão falhou e não sabemos se o acesso foi ativado. Tente entrar com a senha que você criou. Se não conseguir, abra este link de novo.')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(/failed to fetch/i);
+  });
 });

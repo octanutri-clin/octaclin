@@ -149,6 +149,15 @@ test('login: concluir MFA descarta resposta de cópia da etapa anterior', async 
   await expect(page.getByRole('status').filter({ hasText: 'Códigos copiados.' })).toBeVisible();
 });
 
+test('conta: sem internet ao confirmar o código, a mensagem fica em português', async ({ page }) => {
+  await conta(page);
+  await page.route('**/api/auth/mfa/configuracao/confirmar', route => route.abort());
+  await page.getByLabel('Código gerado').fill('123456');
+  await page.getByRole('button', { name: 'Confirmar configuração' }).click();
+  await expect(page.getByText('A conexão falhou e não sabemos se a ação foi concluída. Confira antes de repetir.')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(/failed to fetch/i);
+});
+
 test('conta: regenerar códigos invalida cópia antiga sem bloquear a nova', async ({ page }) => {
   await clipboard(page);
   await conta(page, 'codigos');

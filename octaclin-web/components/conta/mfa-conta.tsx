@@ -11,6 +11,7 @@ import {
   removerMfa,
   type ConfiguracaoMfaPublica
 } from '@/lib/auth-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 import { ModalReautenticacao } from '@/components/auth/modal-reautenticacao';
 import { CopiarConteudoMfa } from '@/components/auth/copiar-conteudo-mfa';
 import { Botao } from '@/components/ui/botao';
@@ -32,7 +33,7 @@ export function MfaConta() {
   const [processando, setProcessando] = useState(false);
 
   useEffect(() => {
-    obterStatusMfa().then(setStatus).catch((falha) => setErro(falha instanceof Error ? falha.message : 'Não foi possível carregar o MFA.'));
+    obterStatusMfa().then(setStatus).catch((falha) => setErro(mensagemErro(falha, 'Não foi possível carregar o MFA.')));
   }, []);
 
   async function executarAposReautenticacao() {
@@ -66,7 +67,7 @@ export function MfaConta() {
       setConfiguracao(undefined);
       setSucesso('Autenticação multifator configurada. Entre novamente após guardar os códigos.');
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível confirmar o código.');
+      setErro(mensagemErroAcao(falha, 'Não foi possível confirmar o código.'));
     } finally {
       setProcessando(false);
     }

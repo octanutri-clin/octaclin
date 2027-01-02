@@ -44,8 +44,7 @@ test('mensagem do servidor continua igual; técnica ou ausente vira a mensagem d
   }
 });
 
-/** Acesso e segurança da conta ficam de fora: têm fluxo próprio de mensagens. */
-const FORA = ['auth/', 'conta/mfa-conta.tsx', 'conta/sessoes-ativas.tsx',
+const FORA = [
   // Trata a queda de conexão antes, com texto próprio da troca.
   'portal/trocas-liberadas-item.tsx'];
 

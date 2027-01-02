@@ -55,7 +55,7 @@ function mensagemDeObjeto(valor: unknown): string | undefined {
 const QUEDA_DE_CONEXAO = /failed to fetch|fetch failed|load failed|networkerror|network connection was lost|connection appears to be offline/i;
 
 /** O `fetch` que não chega ao servidor lança `TypeError` com o texto do navegador, em inglês. */
-function ehQuedaDeConexao(erro: unknown): boolean {
+export function ehQuedaDeConexao(erro: unknown): boolean {
   return erro instanceof TypeError && QUEDA_DE_CONEXAO.test(erro.message);
 }
 
