@@ -307,7 +307,7 @@ function PedidosPessoa({ itensResumo, envioDisponivel, pedidos, falha, ctx, paci
                   ) : null}
                   {pedido.restricaoId ? <SituacaoAtualPedido restricaoId={pedido.restricaoId} itens={itensResumo} ctx={ctx} /> : null}
                   {!envioDisponivel && aguardaConferencia(pedido.chaveTexto) ? <p className="mt-1 text-sm text-tinta">{T.podeNaoSerConferido(ctx)}</p> : null}
-                  {pedido.podeCancelar ? <BotaoCancelarPedido pacienteId={pacienteId} solicitacaoId={pedido.id} aoCancelar={aoAlterar} /> : null}
+                  {pedido.podeCancelar ? <BotaoCancelarPedido pacienteId={pacienteId} ctx={ctx} solicitacaoId={pedido.id} aoCancelar={aoAlterar} /> : null}
                 </li>
               );
             })}

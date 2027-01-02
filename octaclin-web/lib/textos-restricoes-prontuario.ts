@@ -257,6 +257,10 @@ export function textoPrazoAvaliacao(p: { tipo: string; dias: number | null }, ve
 export const TEXTOS_RESTRICOES_PLANO = Object.freeze({
   titulo: "Restrições alimentares",
   abrir: "Abrir restrições",
+  irParaConferir: "Ver o que falta conferir",
+  mostrarTodas: "Mostrar todas",
+  mostrarMenos: "Mostrar menos",
+  voltarAoPlano: "Voltar ao plano alimentar",
   paraConferir: (n: number) => (n === 1 ? "1 informação para conferir. Ela não aparece nesta lista." : `${n} informações para conferir. Elas não aparecem nesta lista.`),
   // NUX-B2: as que ficam de fora nunca são graves (resumirRestricoesPlano mostra todas as graves).
   mais: (n: number) => (n === 1 ? "E mais 1 restrição, não grave." : `E mais ${n} restrições, nenhuma grave.`),

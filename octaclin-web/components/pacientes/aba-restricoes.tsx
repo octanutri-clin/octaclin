@@ -26,6 +26,7 @@ import {
   type FalhaProntuario
 } from '@/lib/restricoes-prontuario-api';
 import {
+  TEXTOS_RESTRICOES_PLANO,
   TEXTOS_RESTRICOES_PRONTUARIO as T,
   formatarDataProntuario,
   rotuloEstadoRestricao,
@@ -68,7 +69,14 @@ function detalhesConfirmacao(i: RestricaoProntuario): string {
  * registros (colaborador ou profissional sem a permissão clínica). Nada é guardado no navegador; o texto digitado
  * fica só no estado do componente. Registrar e confirmar são passos separados (Q-I).
  */
-export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId: string; papel?: string; podeGerenciar: boolean }) {
+export function AbaRestricoes({ pacienteId, papel, podeGerenciar, focoInicial, aoVoltarAoPlano }: {
+  pacienteId: string;
+  papel?: string;
+  podeGerenciar: boolean;
+  /** Quem vem do plano alimentar chega com o foco no título ou direto no que falta conferir. */
+  focoInicial?: 'titulo' | 'paraConferir';
+  aoVoltarAoPlano?: () => void;
+}) {
   const colaborador = papel === 'Collaborator';
   const podeRegistrar = colaborador || (papel === 'Professional' && podeGerenciar);
   const [estado, setEstado] = useState<Estado>({ fase: 'carregando' });
@@ -125,6 +133,15 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
       return null;
     }
   }, [pacienteId, colaborador]);
+
+  const focoPendente = useRef(focoInicial);
+  useEffect(() => {
+    if (!focoPendente.current || estado.fase === 'carregando') return;
+    const alvo = focoPendente.current === 'paraConferir' ? document.getElementById('restricoes-pendentes') : null;
+    focoPendente.current = undefined;
+    alvo?.scrollIntoView({ block: 'start' });
+    (alvo ?? titulo.current)?.focus({ preventScroll: Boolean(alvo) });
+  }, [estado]);
 
   // PUX-01: aplica o foco pedido depois que a lista recarregada já está na tela (o formulário volta a existir).
   useEffect(() => {
@@ -326,7 +343,7 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
 
   const grupo = (id: string, rotulo: string, itens: RestricaoProntuario[], comAcoes: boolean, protegidas = false) => itens.length ? (
     <section aria-labelledby={id} className="grid gap-2">
-      <h4 id={id} className="text-sm font-semibold text-tinta">{rotulo} ({itens.length})</h4>
+      <h4 id={id} tabIndex={-1} className="text-sm font-semibold text-tinta">{rotulo} ({itens.length})</h4>
       <ul className="grid gap-2">{itens.map((i) => item(i, comAcoes, protegidas))}</ul>
     </section>
   ) : null;
@@ -391,7 +408,10 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar }: { pacienteId
   return (
     <section aria-label={T.titulo} className="grid gap-4 rounded-md border border-linha bg-white p-4">
       <div>
-        <h2 ref={titulo} tabIndex={-1} className="text-base font-semibold text-tinta">{T.titulo}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 ref={titulo} tabIndex={-1} className="text-base font-semibold text-tinta">{T.titulo}</h2>
+          {aoVoltarAoPlano ? <Botao type="button" tamanho="sm" variante="secundario" onClick={aoVoltarAoPlano}>{TEXTOS_RESTRICOES_PLANO.voltarAoPlano}</Botao> : null}
+        </div>
         <p role="note" className="mt-1 rounded-md border border-linha bg-superficie-hover px-3 py-2 text-sm text-tinta">{T.avisoSemAlerta}</p>
       </div>
       <div role="status" aria-live="polite" className={aviso ? 'rounded-md border border-linha px-3 py-2 text-sm text-tinta' : 'sr-only'}>{aviso}</div>

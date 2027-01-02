@@ -162,14 +162,18 @@ export const TEXTOS_PORTAL_RESTRICOES = Object.freeze({
   pedirTexto: "O que está errado e como deveria ficar?",
   pedirTextoRemocao: "Por que remover esta informação?",
   pedirEnviar: "Enviar pedido",
-  pedirSucesso: `Pedido enviado. A informação atual continua valendo até ${QUEM_ACOMPANHA} conferir.`,
+  // Quem acompanha mais de uma pessoa confere pelo nome de quem é o pedido, também na confirmação e no cancelamento.
+  pedirSucesso: (ctx: ContextoPessoaPortal) =>
+    ctx.representante
+      ? `Pedido sobre ${ctx.nome} enviado. A informação atual continua valendo até quem faz o acompanhamento conferir.`
+      : `Pedido enviado. A informação atual continua valendo até ${QUEM_ACOMPANHA} conferir.`,
   fecharFormulario: "Fechar",
   cancelarAbrir: "Cancelar pedido",
-  cancelarTitulo: "Cancelar este pedido?",
+  cancelarTitulo: (ctx: ContextoPessoaPortal) => (ctx.representante ? `Cancelar este pedido sobre ${ctx.nome}?` : "Cancelar este pedido?"),
   cancelarMensagem: "O pedido deixa de ser analisado. A informação atual não muda.",
   cancelarSim: "Sim, cancelar pedido",
   cancelarNao: "Não, manter pedido",
-  cancelarSucesso: "Pedido cancelado.",
+  cancelarSucesso: (ctx: ContextoPessoaPortal) => (ctx.representante ? `Pedido sobre ${ctx.nome} cancelado.` : "Pedido cancelado."),
   limiteDeclaracoes: `Já há muitas informações aguardando conferência. Aguarde ${QUEM_ACOMPANHA} conferir as atuais.`,
   limitePedidos: "Já há muitos pedidos aguardando análise. Aguarde a análise ou cancele um pedido seu.",
   // PUX-20: repetir é seguro porque a tela reenvia com a mesma chave de criação (o backend não registra duas vezes).

@@ -111,6 +111,9 @@ const AbaDocumentos = parteSobDemanda('os documentos', () => import('./aba-docum
 const PlanoAlimentarProfissional = parteSobDemanda('o plano alimentar', () => import('./plano-alimentar-profissional').then((parte) => parte.PlanoAlimentarProfissional));
 const ABAS_SOB_DEMANDA = [PlanoAlimentarProfissional, AbaDocumentos, AbaCondutasTerapeuticas, AbaEvolucaoFotografica, AbaExamesLaboratoriais, AbaAntropometria, AbaRestricoes];
 
+/** Ida e volta entre o plano alimentar e a aba "Restrições"; `null` quando a pessoa chegou por outro caminho. */
+type CaminhoRestricoes = 'titulo' | 'paraConferir' | 'volta' | null;
+
 interface FormularioEvolucao {
   titulo: string;
   tipo: TipoEvolucaoClinicaApi;
@@ -285,6 +288,7 @@ export function ProntuarioPaciente({ pacienteId }: { pacienteId: string }) {
 
 function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   const [selecoesCalculo, setSelecoesCalculo] = useState<SelecaoCalculoLocal[]>([]);
+  const [caminhoRestricoes, setCaminhoRestricoes] = useState<CaminhoRestricoes>(null);
   const [dados, setDados] = useState<ProntuarioPacienteApi | null>(null);
   const [paginaHistorico, setPaginaHistorico] = useState<PaginaLinhaDoTempoProntuarioApi | null>(null);
   const [materiais, setMateriais] = useState<MaterialEducativoApi[]>([]);
@@ -915,7 +919,8 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
     window.history.replaceState(window.history.state, '', url);
   }
 
-  function solicitarTrocaAba(id: AbaProntuario) {
+  function solicitarTrocaAba(id: AbaProntuario, caminho: CaminhoRestricoes = null) {
+    setCaminhoRestricoes(caminho);
     if (!alteracoesPerdidasNaTrocaDeAba) {
       aplicarAba(id);
       return true;
@@ -1727,7 +1732,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
 
       {/* FOOD06 P4-1 (NUX-C6): restrições só de leitura acima do editor, com a área de restrições ligada. */}
       {abaAtiva === 'plano_alimentar' && areaRestricoesDisponivel && permissoes.includes('pacientes.ler') ? (
-        <RestricoesNoPlano key={`restricoes-no-plano-${pacienteId}`} pacienteId={pacienteId} aoAbrirRestricoes={() => solicitarTrocaAba('restricoes')} />
+        <RestricoesNoPlano key={`restricoes-no-plano-${pacienteId}`} pacienteId={pacienteId} focarAoAbrir={caminhoRestricoes === 'volta'} aoAbrirRestricoes={(paraConferir) => solicitarTrocaAba('restricoes', paraConferir ? 'paraConferir' : 'titulo')} />
       ) : null}
       {abaAtiva === 'plano_alimentar' ? (
         <PlanoAlimentarProfissional
@@ -1745,7 +1750,9 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       ) : null}
 
       {abaAtiva === 'restricoes' && areaRestricoesDisponivel ? (
-        <AbaRestricoes key={pacienteId} pacienteId={pacienteId} papel={papel ?? undefined} podeGerenciar={permissoes.includes('pacientes.gerenciar')} />
+        <AbaRestricoes key={pacienteId} pacienteId={pacienteId} papel={papel ?? undefined} podeGerenciar={permissoes.includes('pacientes.gerenciar')}
+          focoInicial={caminhoRestricoes && caminhoRestricoes !== 'volta' ? caminhoRestricoes : undefined}
+          aoVoltarAoPlano={caminhoRestricoes && caminhoRestricoes !== 'volta' ? () => solicitarTrocaAba('plano_alimentar', 'volta') : undefined} />
       ) : null}
       {abaAtiva === 'condutas_terapeuticas' ? <AbaCondutasTerapeuticas aoAlterarRascunho={setFormularioDaAbaNaoSalvo} pacienteId={pacienteId} podeGerenciar={permissoes.includes('pacientes.gerenciar')} /> : null}
 

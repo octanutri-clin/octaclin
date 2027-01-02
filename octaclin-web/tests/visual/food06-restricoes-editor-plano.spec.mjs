@@ -58,7 +58,7 @@ test.describe('FOOD06 P4-1 — restrições no editor do plano', () => {
     // Pendentes e inativas não aparecem como linha; nada de observação, ids ou palavras de compatibilidade.
     await expect(regiao.getByText('Amendoim')).toHaveCount(0);
     await expect(regiao.getByText('Lactose')).toHaveCount(0);
-    await expect(regiao.getByRole('button')).toHaveCount(1);
+    await expect(regiao.getByRole('button')).toHaveText(['Abrir restrições', 'Ver o que falta conferir']);
     await textoSemVazamento(regiao);
     await semViolacoes(page);
     await regiao.getByRole('button', { name: 'Abrir restrições' }).click();
@@ -83,6 +83,13 @@ test.describe('FOOD06 P4-1 — restrições no editor do plano', () => {
       'Escolha B — Escolha alimentar · Confirmada'
     ]);
     await expect(bloco(page).getByText('E mais 1 restrição, não grave.')).toBeVisible();
+    // A lista inteira cabe aqui mesmo, sem trocar de aba, e volta ao resumo com o mesmo botão.
+    await bloco(page).getByRole('button', { name: 'Mostrar todas' }).click();
+    await expect(linhas).toHaveCount(6);
+    await expect(bloco(page).getByText(/E mais/)).toHaveCount(0);
+    await expect(bloco(page).getByRole('button', { name: 'Mostrar menos' })).toBeFocused();
+    await bloco(page).getByRole('button', { name: 'Mostrar menos' }).click();
+    await expect(linhas).toHaveCount(5);
     await expect(bloco(page).getByText(/para conferir/)).toHaveCount(0);
     await textoSemVazamento(bloco(page));
   });
@@ -168,6 +175,21 @@ test.describe('FOOD06 P4-1 — restrições no editor do plano', () => {
     expect(pedidos.some((p) => p.caminho.endsWith(`/${R_CONFIRMADA}/confirmar`))).toBe(false);
     const guardado = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
     expect(guardado).not.toMatch(/Amendoim|Carne vermelha|restric/i);
+  });
+
+  test('vai direto ao que falta conferir e volta ao plano sem perder o lugar', async ({ page }) => {
+    await prepararAbaRestricoes(page, { permissoes: PERMISSOES });
+    await abrirPlano(page);
+    await bloco(page).getByRole('button', { name: 'Ver o que falta conferir' }).click();
+    await expect(page.getByRole('heading', { name: 'Para conferir (2)' })).toBeFocused();
+    await page.getByRole('button', { name: 'Voltar ao plano alimentar' }).click();
+    await expect(page.getByRole('tab', { name: 'Plano alimentar', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(bloco(page).getByRole('heading', { name: 'Restrições alimentares' })).toBeFocused();
+
+    // Quem entra pela própria aba não veio do plano: sem botão de volta.
+    await page.getByRole('tab', { name: 'Restrições', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Para conferir (2)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Voltar ao plano alimentar' })).toHaveCount(0);
   });
 
   test('impressão: o bloco não aparece (NUX-A9)', async ({ page }) => {

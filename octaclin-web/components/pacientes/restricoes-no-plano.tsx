@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Botao } from '@/components/ui/botao';
 import { Esqueleto } from '@/components/ui/feedback';
-import { resumirRestricoesPlano, type ResumoRestricoesPlano, type RestricaoProntuario } from '@/lib/restricoes-prontuario';
+import { resumirRestricoesPlano, type ListaProntuario, type RestricaoProntuario } from '@/lib/restricoes-prontuario';
 import { listarRestricoesProntuario } from '@/lib/restricoes-prontuario-api';
 import {
   TEXTOS_RESTRICOES_PLANO as TP,
@@ -13,7 +13,7 @@ import {
   rotuloTipoRestricao
 } from '@/lib/textos-restricoes-prontuario';
 
-type Estado = { fase: 'carregando' } | { fase: 'falha' } | { fase: 'pronto'; resumo: ResumoRestricoesPlano };
+type Estado = { fase: 'carregando' } | { fase: 'falha' } | { fase: 'pronto'; lista: ListaProntuario };
 
 const naoSabe = (i: RestricaoProntuario) => i.conteudo.classificacaoPeloPaciente === 'nao_sabe';
 
@@ -30,9 +30,18 @@ function linha(i: RestricaoProntuario): string {
  * não alerta, não bloqueia e não diz que o plano é compatível. O aviso fixo aparece em todos os estados (NUX-A1, NUX-A8).
  * Fora da folha de impressão e com `nao-imprimir` (NUX-A9). Nada é guardado no navegador.
  */
-export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes }: { pacienteId: string; aoAbrirRestricoes: () => void }) {
+export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes, focarAoAbrir = false }: {
+  pacienteId: string;
+  /** `paraConferir`: abre a aba já no grupo do que espera conferência. */
+  aoAbrirRestricoes: (paraConferir: boolean) => void;
+  /** Na volta da aba "Restrições", o foco continua de onde a pessoa saiu. */
+  focarAoAbrir?: boolean;
+}) {
   const [estado, setEstado] = useState<Estado>({ fase: 'carregando' });
+  const [todas, setTodas] = useState(false);
   const idTitulo = useId();
+  const idLista = useId();
+  const titulo = useRef<HTMLHeadingElement>(null);
   const sequencia = useRef(0);
 
   const carregar = useCallback(async (signal?: AbortSignal) => {
@@ -40,7 +49,7 @@ export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes }: { pacienteI
     setEstado({ fase: 'carregando' });
     try {
       const lista = await listarRestricoesProntuario(pacienteId, false, signal);
-      if (!signal?.aborted && minha === sequencia.current) setEstado({ fase: 'pronto', resumo: resumirRestricoesPlano(lista) });
+      if (!signal?.aborted && minha === sequencia.current) setEstado({ fase: 'pronto', lista });
     } catch {
       if (!signal?.aborted && minha === sequencia.current) setEstado({ fase: 'falha' });
     }
@@ -52,9 +61,11 @@ export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes }: { pacienteI
     return () => { window.clearTimeout(timer); controle.abort(); };
   }, [carregar]);
 
+  useEffect(() => { if (focarAoAbrir) titulo.current?.focus(); }, [focarAoAbrir]);
+
   const abrir = (
     // Troca de aba do prontuário (como as abas, que são botões): passa pelo diálogo de saída quando o plano não foi salvo.
-    <button type="button" className="min-h-6 font-medium text-primaria-forte underline underline-offset-2" onClick={aoAbrirRestricoes}>
+    <button type="button" className="min-h-6 font-medium text-primaria-forte underline underline-offset-2" onClick={() => aoAbrirRestricoes(false)}>
       {TP.abrir}
     </button>
   );
@@ -70,7 +81,7 @@ export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes }: { pacienteI
         </div>
       );
     }
-    const r = estado.resumo;
+    const r = resumirRestricoesPlano(estado.lista, todas ? Infinity : undefined);
     const autoria = r.escopo === 'autoria';
     return (
       <div className="grid gap-2">
@@ -80,9 +91,16 @@ export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes }: { pacienteI
         ) : (
           <>
             {/* NUX-B3: a contagem do que espera conferência vem antes da lista. */}
-            {r.paraConferir ? <p className="text-sm font-semibold text-tinta">{TP.paraConferir(r.paraConferir)}</p> : null}
+            {r.paraConferir ? (
+              <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm font-semibold text-tinta">
+                {TP.paraConferir(r.paraConferir)}
+                <button type="button" className="min-h-6 font-medium text-primaria-forte underline underline-offset-2" onClick={() => aoAbrirRestricoes(true)}>
+                  {TP.irParaConferir}
+                </button>
+              </p>
+            ) : null}
             {r.linhas.length ? (
-              <ul className="grid gap-1">
+              <ul id={idLista} className="grid gap-1">
                 {r.linhas.map((i) => (
                   <li key={i.id} className="break-words text-sm text-tinta">
                     <span className="font-semibold">{i.conteudo.alvoDeclarado ?? T.semNomeCatalogo}</span>
@@ -92,6 +110,13 @@ export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes }: { pacienteI
               </ul>
             ) : <p className="text-sm text-tinta">{TP.semAtivas}</p>}
             {r.restantes ? <p className="text-sm text-tinta">{TP.mais(r.restantes)}</p> : null}
+            {r.restantes || todas ? (
+              <div>
+                <Botao type="button" tamanho="sm" variante="secundario" aria-expanded={todas} aria-controls={idLista} onClick={() => setTodas((atual) => !atual)}>
+                  {todas ? TP.mostrarMenos : TP.mostrarTodas}
+                </Botao>
+              </div>
+            ) : null}
           </>
         )}
       </div>
@@ -101,7 +126,7 @@ export function RestricoesNoPlano({ pacienteId, aoAbrirRestricoes }: { pacienteI
   return (
     <section aria-labelledby={idTitulo} className="nao-imprimir grid gap-3 rounded-md border border-linha bg-white p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id={idTitulo} className="text-base font-semibold text-tinta">{TP.titulo}</h2>
+        <h2 id={idTitulo} ref={titulo} tabIndex={-1} className="text-base font-semibold text-tinta">{TP.titulo}</h2>
         <p className="text-sm">{abrir}</p>
       </div>
       <p role="note" className="rounded-md border border-linha bg-superficie-hover px-3 py-2 text-sm text-tinta">{T.avisoSemAlerta}</p>
