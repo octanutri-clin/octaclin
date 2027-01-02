@@ -5,6 +5,7 @@ import { Database, RefreshCcw } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
 import { obterDisponibilidadeCatalogosAlimentares, DisponibilidadeCatalogoAlimentarApi } from '@/lib/onboarding-operacoes-api';
+import { mensagemErro } from '@/lib/erros-interface';
 
 function dataCurta(valor?: string | null) {
   if (!valor) return 'Data não informada';
@@ -24,7 +25,7 @@ export function DisponibilidadeCatalogosAlimentares({ ativa }: { ativa: boolean 
       const dados = await obterDisponibilidadeCatalogosAlimentares(signal);
       if (!signal?.aborted) setResultado(dados);
     } catch (erroAtual) {
-      if (!signal?.aborted) setErro(erroAtual instanceof Error ? erroAtual.message : 'Não foi possível verificar os catálogos.');
+      if (!signal?.aborted) setErro(mensagemErro(erroAtual, 'Não foi possível verificar os catálogos.'));
     } finally {
       if (!signal?.aborted) setCarregando(false);
     }

@@ -1369,6 +1369,8 @@ test('FOOD04 edita, arquiva e restaura grupo próprio mantendo revisão', async 
     entradas: [{ id: '10000000-0000-4000-8000-000000000073', origem: 'catalogo', alimentoId, quantidade: 1, unidade: 'porção', porcaoGramas: 100, disponivel: true, composicao: { descricao: 'Alimento sintético para grupo', nutrientesPor100g: { energiaKcal: 100 } } }]
   };
   const patchs = [];
+  /** Segura a releitura que o arquivamento dispara com o filtro antigo. */
+  let segurar = null;
   await page.route(url => url.pathname === '/api/planos-alimentares/grupos-substituicoes/consulta', async route => {
     const consulta = route.request().postDataJSON();
     const visivel = consulta.estado === 'todos' || grupo.estado === 'ativo' && consulta.estado !== 'arquivado' || grupo.estado === 'arquivado' && consulta.estado === 'arquivado';
@@ -1377,6 +1379,7 @@ test('FOOD04 edita, arquiva e restaura grupo próprio mantendo revisão', async 
       escopo: grupo.escopo, estado: grupo.estado, revisao: grupo.revisao, quantidadeEntradas: grupo.quantidadeEntradas,
       podeEditar: grupo.podeEditar, favorito: grupo.favorito
     };
+    if (segurar && consulta.estado === 'ativo') await segurar;
     await route.fulfill({ json: { itens: visivel ? [resumo] : [], total: visivel ? 1 : 0, pagina: 1, limite: 25 } });
   });
   await page.route(url => url.pathname === `/api/planos-alimentares/grupos-substituicoes/${grupoId}`, async route => {
@@ -1398,12 +1401,18 @@ test('FOOD04 edita, arquiva e restaura grupo próprio mantendo revisão', async 
   expect(patchs[0]).toMatchObject({ revisaoEsperada: 1, conteudo: { nome: 'Grupo atualizado sintético', categoria: 'Refeição' } });
   await biblioteca.getByRole('button', { name: 'Abrir' }).click();
   await biblioteca.getByRole('button', { name: 'Arquivar' }).click();
+  let liberar; segurar = new Promise((resolver) => { liberar = resolver; });
+  const releituraAntiga = page.waitForResponse((resposta) => resposta.url().endsWith('/grupos-substituicoes/consulta') && resposta.request().postDataJSON().estado === 'ativo');
   await biblioteca.getByRole('group', { name: 'Confirmar arquivamento' }).getByRole('button', { name: 'Confirmar arquivamento' }).click();
-  expect(patchs[1]).toEqual({ revisaoEsperada: 2, estado: 'arquivado' });
+  await expect.poll(() => patchs[1]).toEqual({ revisaoEsperada: 2, estado: 'arquivado' });
+  // Quem troca o filtro logo depois de arquivar vê os arquivados, mesmo que a releitura antiga responda por último.
   await biblioteca.getByLabel('Estado').selectOption('arquivado');
+  await expect(biblioteca.getByRole('button', { name: 'Abrir' })).toBeVisible();
+  liberar(); segurar = null;
+  await releituraAntiga;
   await biblioteca.getByRole('button', { name: 'Abrir' }).click();
   await biblioteca.getByRole('button', { name: 'Restaurar' }).click();
-  expect(patchs[2]).toEqual({ revisaoEsperada: 3, estado: 'ativo' });
+  await expect.poll(() => patchs[2]).toEqual({ revisaoEsperada: 3, estado: 'ativo' });
   expect(grupo).toMatchObject({ nome: 'Grupo atualizado sintético', estado: 'ativo', revisao: 4 });
 });
 

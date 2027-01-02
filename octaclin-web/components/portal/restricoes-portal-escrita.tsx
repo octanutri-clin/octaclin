@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Botao } from '@/components/ui/botao';
+import { CopiarTexto } from '@/components/portal/copiar-texto';
 import { EntrarNovamente } from '@/components/portal/entrar-novamente';
 import { AreaTexto, Campo, Rotulo } from '@/components/ui/campo';
 import { ModalConfirmacao } from '@/components/ui/modal';
@@ -31,6 +32,16 @@ import {
 
 const novaChave = () => crypto.randomUUID();
 const tipoDe = (falha: unknown): FalhaRestricoesPortal => (falha instanceof ErroRestricoesPortal ? falha.tipo : 'incerto');
+
+/** O aviso pede para copiar antes de atualizar: os dois botões ficam juntos, nessa ordem. */
+function AcoesEnvioMudou({ texto }: { texto: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <CopiarTexto texto={texto} rotulo="Copiar o que escrevi" />
+      <Botao type="button" variante="secundario" onClick={() => window.location.reload()}>Atualizar a página</Botao>
+    </div>
+  );
+}
 
 function mensagemEscrita(tipo: FalhaRestricoesPortal) {
   if (tipo === 'incerto') return T.incertoEnvio;
@@ -142,6 +153,7 @@ export function FormularioInformarRestricao({ pacienteId, ctx, noLimite, aoEnvia
         {faltaAlimento ? <p id={`${id}-erro-alimento`} className="text-sm text-perigo-forte">{T.faltaAlimento}</p> : null}
       </div>
       {falha ? <p role="alert" className="text-sm text-tinta">{mensagemEscrita(falha)}</p> : null}
+      {falha === 'mudou' ? <AcoesEnvioMudou texto={alimento} /> : null}
       {falha === 'sessao' ? <EntrarNovamente avisarTexto className="text-sm" /> : null}
       <div className="flex flex-wrap gap-2">
         <Botao type="submit" variante="primario" carregando={enviando} disabled={enviando}>{travado ? T.tentarDeNovo : T.informarEnviar}</Botao>
@@ -240,6 +252,7 @@ export function FormularioPedido({ pacienteId, restricaoId, alimento, ctx, noLim
         {faltaTexto ? <p id={`${id}-erro`} className="text-sm text-perigo-forte">{T.faltaTexto}</p> : null}
       </div>
       {falha ? <p role="alert" className="text-sm text-tinta">{mensagemEscrita(falha)}</p> : null}
+      {falha === 'mudou' ? <AcoesEnvioMudou texto={texto} /> : null}
       {falha === 'sessao' ? <EntrarNovamente avisarTexto className="text-sm" /> : null}
       <div className="flex flex-wrap gap-2">
         <Botao type="submit" variante="primario" carregando={enviando} disabled={enviando}>{travado ? T.tentarDeNovo : T.pedirEnviar}</Botao>

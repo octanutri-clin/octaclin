@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { RefreshCcw } from 'lucide-react';
 import { Abas } from '@/components/ui/abas';
 import { Botao } from '@/components/ui/botao';
@@ -46,6 +47,26 @@ export function PainelOperacoes() {
     carregar,
     encerrarSessao
   } = controlador;
+  const areas = sessao?.papel === 'SuperAdmin' && sessao.permissoes.includes('grupos_substituicoes.administrar')
+    ? [...areasOperacoes, { id: 'grupos', rotulo: 'Grupos alimentares' }]
+    : areasOperacoes;
+  const [areaDaUrlAplicada, setAreaDaUrlAplicada] = useState(false);
+
+  // Recarregar a página volta para a mesma área. Só o nome da área vai para a URL.
+  useEffect(() => {
+    if (!sessao || areaDaUrlAplicada) return;
+    const pedida = new URL(window.location.href).searchParams.get('area');
+    if (pedida && areas.some((area) => area.id === pedida)) setAreaAtiva(pedida as AreaOperacoes);
+    setAreaDaUrlAplicada(true);
+  }, [areas, areaDaUrlAplicada, sessao, setAreaAtiva]);
+
+  function mudarArea(id: string) {
+    setAreaDaUrlAplicada(true);
+    setAreaAtiva(id as AreaOperacoes);
+    const url = new URL(window.location.href);
+    url.searchParams.set('area', id);
+    window.history.replaceState(window.history.state, '', url);
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
@@ -84,11 +105,9 @@ export function PainelOperacoes() {
 
       <Abas
         identificador="operacoes"
-        abas={sessao?.papel === 'SuperAdmin' && sessao.permissoes.includes('grupos_substituicoes.administrar')
-          ? [...areasOperacoes, { id: 'grupos', rotulo: 'Grupos alimentares' }]
-          : areasOperacoes}
+        abas={areas}
         ativaId={areaAtiva}
-        aoMudar={(id) => setAreaAtiva(id as AreaOperacoes)}
+        aoMudar={mudarArea}
         rotulo="Áreas de operações"
       />
 

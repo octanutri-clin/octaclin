@@ -8,6 +8,7 @@ import { useDialogos } from '@/components/ui/dialogos';
 import { Aviso } from '@/components/ui/feedback';
 import { obterSessao } from '@/lib/auth-api';
 import { listarTenantsOnboarding, type TenantOnboardingOperacional } from '@/lib/onboarding-operacoes-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 export function ConfiguracaoPiloto() {
   const { confirmar, dialogos } = useDialogos();
@@ -40,13 +41,13 @@ export function ConfiguracaoPiloto() {
         const result = await listarTenantsOnboarding();
         setTenants(result.itens.filter((tenant) => tenant.cicloVidaStatus !== 'encerrado'));
       } else setErro('Esta área é exclusiva do gestor da clínica ou do SuperAdmin.');
-    }).catch((e: unknown) => setErro(e instanceof Error ? e.message : 'Configuração indisponível.'));
+    }).catch((e: unknown) => setErro(mensagemErro(e, 'Configuração indisponível.')));
   }, []);
 
   useEffect(() => {
     if (papel !== 'SuperAdmin' || !tenantId) return;
     let ativo = true;
-    void obterConfiguracaoPiloto(tenantId).then((value) => { if (ativo) setConfigState({ destino: tenantId, config: value }); }).catch((e: unknown) => { if (ativo) setErro(e instanceof Error ? e.message : 'Configuração indisponível.'); });
+    void obterConfiguracaoPiloto(tenantId).then((value) => { if (ativo) setConfigState({ destino: tenantId, config: value }); }).catch((e: unknown) => { if (ativo) setErro(mensagemErro(e, 'Configuração indisponível.')); });
     return () => { ativo = false; };
   }, [papel, tenantId]);
 
@@ -60,7 +61,7 @@ export function ConfiguracaoPiloto() {
       : { titulo: `Desabilitar ${nome}?`, mensagem: 'Os dados e opções de privacidade existentes serão preservados.', rotuloConfirmar: 'Desabilitar' }))) return;
     setSalvando(true); setErro(null);
     try { const updated = await atualizarConfiguracaoPiloto({ ...config, [chave]: value }, papel === 'SuperAdmin' ? tenantId : undefined); setConfigState({ destino: destinoAtual, config: updated }); }
-    catch (e) { setErro(e instanceof Error ? e.message : 'Não foi possível salvar. Recarregue e confira o estado.'); }
+    catch (e) { setErro(mensagemErroAcao(e, 'Não foi possível salvar. Recarregue e confira o estado.')); }
     finally { setSalvando(false); }
   }
 
@@ -70,7 +71,7 @@ export function ConfiguracaoPiloto() {
     try {
       const page = await listarRetencoesPiloto(cursorRetencao);
       setRetencoes((current) => [...current, ...page.itens]); setCursorRetencao(page.proximoCursor); setTemMaisRetencao(page.temMais);
-    } catch (e) { setErro(e instanceof Error ? e.message : 'Não foi possível carregar os prazos de retenção.'); }
+    } catch (e) { setErro(mensagemErro(e, 'Não foi possível carregar os prazos de retenção.')); }
   }
 
   async function registrarRetencao() {
@@ -83,7 +84,7 @@ export function ConfiguracaoPiloto() {
       const page = await listarRetencoesPiloto();
       setRetencoes(page.itens); setCursorRetencao(page.proximoCursor); setTemMaisRetencao(page.temMais);
       setDenunciaSelecionada(''); setHoldAte(''); setJustificativa(''); setConfirmacaoLegal(false); setChaveRetencao(null);
-    } catch (e) { setErro(e instanceof Error ? e.message : 'Não foi possível registrar a exceção. Atualize e confira os dados.'); }
+    } catch (e) { setErro(mensagemErroAcao(e, 'Não foi possível registrar a exceção. Atualize e confira os dados.')); }
     finally { setSalvandoRetencao(false); }
   }
 

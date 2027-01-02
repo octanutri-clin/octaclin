@@ -11,6 +11,8 @@ import {
   EventoWebhook,
   listarPermissoesIntegracaoProfissionaisApi
 } from '@/lib/integracoes-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
+import { AlertaOperacional } from '@/components/ui/feedback';
 
 const escopos: Array<{ id: EscopoApi; rotulo: string }> = [
   { id: 'pacientes:ler', rotulo: 'Consultar pacientes' },
@@ -41,16 +43,17 @@ export function PermissoesIntegracaoEquipe({ usuarios }: { usuarios: UsuarioClie
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [falhaCarga, setFalhaCarga] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
 
   const carregar = useCallback(async () => {
     setCarregando(true);
-    setErro(null);
+    setFalhaCarga(null);
     try {
       const permissoes = await listarPermissoesIntegracaoProfissionaisApi();
       setEstados(Object.fromEntries(permissoes.map((item) => [item.usuarioId, item])));
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar acessos de integração.');
+      setFalhaCarga(mensagemErro(erroAtual, 'Falha ao carregar acessos de integração.'));
     } finally {
       setCarregando(false);
     }
@@ -80,7 +83,7 @@ export function PermissoesIntegracaoEquipe({ usuarios }: { usuarios: UsuarioClie
       setSucesso('Permissões de integração atualizadas.');
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao salvar permissões de integração.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao salvar permissões de integração.'));
     } finally {
       setSalvando(null);
     }
@@ -99,9 +102,11 @@ export function PermissoesIntegracaoEquipe({ usuarios }: { usuarios: UsuarioClie
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           Reduzir ou remover permissões interrompe o uso das credenciais profissionais afetadas. Elas continuam cadastradas; revogue as chaves ou desative os webhooks em Integrações para encerrá-los definitivamente.
         </p>
+        {falhaCarga ? <AlertaOperacional mensagem={falhaCarga} aoTentarNovamente={() => void carregar()} /> : null}
         {erro ? <p className="text-sm text-perigo" role="alert">{erro}</p> : null}
         {sucesso ? <p className="flex items-center gap-2 text-sm text-sucesso-forte" role="status"><CheckCircle2 size={16} />{sucesso}</p> : null}
-        {profissionais.length ? profissionais.map((usuario) => {
+        {/* Sem a leitura, os acessos apareceriam todos desmarcados, e salvar removeria os que existem. */}
+        {falhaCarga ? null : carregando ? <p role="status" className="text-sm text-texto-suave">Carregando acessos…</p> : profissionais.length ? profissionais.map((usuario) => {
           const estado = estados[usuario.id] ?? { escoposApi: [], eventosWebhook: [] };
           return (
             <section key={usuario.id} className="grid gap-3 rounded-md border border-linha p-4">

@@ -33,6 +33,7 @@ import {
   urlExportacaoFalhasOutbox,
   urlExportacaoSolicitacaoLgpd
 } from '@/lib/operacoes-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 export type AreaOperacoes = 'onboarding' | 'saude' | 'rollout' | 'incidentes' | 'comunicacoes' | 'lgpd' | 'auditoria' | 'filas' | 'grupos';
 
@@ -147,7 +148,7 @@ export function usePainelOperacoes() {
       setRespostaLgpd(null);
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar operações.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar operações.'));
     } finally {
       if (ehAtual()) setCarregando(false);
     }
@@ -162,7 +163,7 @@ export function usePainelOperacoes() {
       await executarAutenticado(() => reprocessarOutbox(eventoId));
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao reprocessar outbox.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao reprocessar outbox.'));
     } finally {
       setReprocessandoId(null);
     }
@@ -183,7 +184,7 @@ export function usePainelOperacoes() {
         setSucesso('Falha de comunicação reenfileirada para reprocessamento.');
       }
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao reprocessar comunicação.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao reprocessar comunicação.'));
     } finally {
       setReprocessandoComunicacaoId(null);
     }
@@ -210,7 +211,7 @@ export function usePainelOperacoes() {
       }
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar auditoria.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar auditoria.'));
     } finally {
       if (ehAtual()) setCarregandoAuditoria(false);
     }
@@ -237,7 +238,7 @@ export function usePainelOperacoes() {
       }
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar outbox.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar outbox.'));
     } finally {
       if (ehAtual()) setCarregando(false);
     }
@@ -262,7 +263,7 @@ export function usePainelOperacoes() {
       }
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao paginar auditoria.');
+      setErro(mensagemErro(erroAtual, 'Falha ao paginar auditoria.'));
     } finally {
       if (ehAtual()) setCarregandoAuditoria(false);
     }
@@ -287,7 +288,7 @@ export function usePainelOperacoes() {
       }
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao paginar outbox.');
+      setErro(mensagemErro(erroAtual, 'Falha ao paginar outbox.'));
     } finally {
       if (ehAtual()) setCarregando(false);
     }
@@ -310,7 +311,7 @@ export function usePainelOperacoes() {
       }
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao paginar central de comunicação.');
+      setErro(mensagemErro(erroAtual, 'Falha ao paginar central de comunicação.'));
     } finally {
       if (ehAtual()) setCarregando(false);
     }
@@ -335,7 +336,7 @@ export function usePainelOperacoes() {
       }
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar central de comunicação.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar central de comunicação.'));
     } finally {
       if (ehAtual()) setCarregando(false);
     }
@@ -364,7 +365,7 @@ export function usePainelOperacoes() {
       }
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar solicitações de assinatura.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar solicitações de assinatura.'));
     } finally {
       if (ehAtual()) setCarregandoAssinatura(false);
     }
@@ -391,7 +392,7 @@ export function usePainelOperacoes() {
         setSucesso(`Plano ${assinatura.plano} aplicado para ${assinatura.tenantId}.`);
       }
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao aplicar plano de assinatura.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao aplicar plano de assinatura.'));
     } finally {
       setAplicandoAssinaturaId(null);
     }
@@ -416,7 +417,7 @@ export function usePainelOperacoes() {
       }
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar solicitações LGPD.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar solicitações LGPD.'));
     } finally {
       if (ehAtual()) setCarregandoLgpd(false);
     }
@@ -440,7 +441,7 @@ export function usePainelOperacoes() {
       }
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao paginar solicitações LGPD.');
+      setErro(mensagemErro(erroAtual, 'Falha ao paginar solicitações LGPD.'));
     } finally {
       if (ehAtual()) setCarregandoLgpd(false);
     }
@@ -479,7 +480,7 @@ export function usePainelOperacoes() {
         }
       }
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao atualizar solicitação LGPD.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao atualizar solicitação LGPD.'));
     } finally {
       setAtualizandoLgpdProtocolo(null);
     }
@@ -501,7 +502,7 @@ export function usePainelOperacoes() {
       }
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar detalhe LGPD.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar detalhe LGPD.'));
     } finally {
       if (ehAtual()) setCarregandoDetalheLgpd(false);
     }
@@ -524,7 +525,7 @@ export function usePainelOperacoes() {
         setSucesso(`Resposta LGPD preparada para ${resposta.protocolo}.`);
       }
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao preparar resposta LGPD.');
+      setErro(mensagemErro(erroAtual, 'Falha ao preparar resposta LGPD.'));
     } finally {
       setPreparandoRespostaProtocolo(null);
     }
@@ -561,7 +562,7 @@ export function usePainelOperacoes() {
         setSucesso(`Retenção LGPD programada: ${programacao.protocolo}.`);
       }
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao programar retenção LGPD.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao programar retenção LGPD.'));
     } finally {
       setProgramandoRetencao(false);
     }

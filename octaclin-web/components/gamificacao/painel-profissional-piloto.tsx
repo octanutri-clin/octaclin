@@ -9,6 +9,7 @@ import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/compone
 import { Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { useDialogos } from '@/components/ui/dialogos';
 import { Aviso, EstadoVazio } from '@/components/ui/feedback';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 interface Convite { id: string; estado: string; versao: number; geracao: number; expiraEm?: string | null }
 interface Relato { id: string; estado: string; versao: number; evidencia?: { texto?: string; motivo?: string; autor?: string; criadoEm?: string } }
@@ -57,7 +58,7 @@ export function PainelProfissionalPiloto() {
     let ativo = true;
     void consultarConsole<PaginaPiloto<CirculoPilotoApi>>('console-circulos')
       .then((c) => { if (ativo) { setCirculos(c.itens); setCirculosTemMais(c.temMais); setCirculosCursor(c.proximoCursor); setCirculoId(current => current || c.itens[0]?.id || ''); } })
-      .catch((e: unknown) => { if (ativo) setErro(e instanceof Error ? e.message : 'O piloto está indisponível para esta clínica.'); });
+      .catch((e: unknown) => { if (ativo) setErro(mensagemErro(e, 'O piloto está indisponível para esta clínica.')); });
     return () => { ativo = false; };
   }, [podeUsar]);
   useEffect(() => {
@@ -66,13 +67,13 @@ export function PainelProfissionalPiloto() {
     const controller = new AbortController();
     const timer = window.setTimeout(() => void buscarNaCarteira(busca.trim(), paginaPacientes, controller.signal)
       .then((page) => { if (ativo) setPacientes(page); })
-      .catch((e: unknown) => { if (ativo) setErro(e instanceof Error ? e.message : 'O piloto está indisponível para esta clínica.'); }), 250);
+      .catch((e: unknown) => { if (ativo) setErro(mensagemErro(e, 'O piloto está indisponível para esta clínica.')); }), 250);
     return () => { ativo = false; window.clearTimeout(timer); controller.abort(); };
   }, [podeUsar, busca, paginaPacientes]);
   useEffect(() => {
     if (!podeUsar || !pacienteId) return;
     let ativo = true;
-    void consultarConsole<PaginaPiloto<ConquistaPilotoApi>>('console-conquistas', { pacienteId }).then((p) => { if (ativo) setConquistasState({ pacienteId, itens: p.itens, temMais: p.temMais, cursor: p.proximoCursor }); }).catch((e: unknown) => { if (ativo) setErro(e instanceof Error ? e.message : 'Não foi possível abrir as conquistas.'); });
+    void consultarConsole<PaginaPiloto<ConquistaPilotoApi>>('console-conquistas', { pacienteId }).then((p) => { if (ativo) setConquistasState({ pacienteId, itens: p.itens, temMais: p.temMais, cursor: p.proximoCursor }); }).catch((e: unknown) => { if (ativo) setErro(mensagemErro(e, 'Não foi possível abrir as conquistas.')); });
     return () => { ativo = false; };
   }, [podeUsar, pacienteId]);
   useEffect(() => {
@@ -82,7 +83,7 @@ export function PainelProfissionalPiloto() {
     void Promise.all([
       consultarConsole<PaginaPiloto<ItemFeed>>('console-feed', { circuloId }),
       consultarConsole<PaginaPiloto<Relato>>('console-denuncias', { circuloId })
-    ]).then(([posts, reports]) => { if (ativo&&leitura===leituraAtual.current) setAtividadeState({ circuloId, posts: posts.itens, denuncias: reports.itens, postsTemMais: posts.temMais, postsCursor: posts.proximoCursor, denunciasTemMais: reports.temMais, denunciasCursor: reports.proximoCursor }); }).catch((e: unknown) => { if (ativo&&leitura===leituraAtual.current){setAtividadeState(null);setComentarios({});setErro(e instanceof Error ? e.message : 'Este círculo não está disponível.');} });
+    ]).then(([posts, reports]) => { if (ativo&&leitura===leituraAtual.current) setAtividadeState({ circuloId, posts: posts.itens, denuncias: reports.itens, postsTemMais: posts.temMais, postsCursor: posts.proximoCursor, denunciasTemMais: reports.temMais, denunciasCursor: reports.proximoCursor }); }).catch((e: unknown) => { if (ativo&&leitura===leituraAtual.current){setAtividadeState(null);setComentarios({});setErro(mensagemErro(e, 'Este círculo não está disponível.'));} });
     return () => { ativo = false; };
   }, [podeUsar, circuloId]);
 
@@ -113,20 +114,20 @@ export function PainelProfissionalPiloto() {
       setAviso('Alteração registrada e lista atualizada.');
       return true;
     }
-    catch (e) { setErro(comandoConfirmado ? 'A alteração foi confirmada, mas a lista não atualizou. Recarregue antes de tentar outra vez.' : e instanceof Error ? e.message : 'A ação não foi confirmada. Recarregue e confira o estado.'); return comandoConfirmado; }
+    catch (e) { setErro(comandoConfirmado ? 'A alteração foi confirmada, mas a lista não atualizou. Recarregue antes de tentar outra vez.' : mensagemErroAcao(e, 'A ação não foi confirmada. Recarregue e confira o estado.')); return comandoConfirmado; }
     finally { setOcupado(false); }
   }
 
   async function carregarMaisConquistas() {
     if (!pacienteId || conquistasState?.pacienteId !== pacienteId || !conquistasState.cursor) return;
     setOcupado(true);try { const page=await consultarConsole<PaginaPiloto<ConquistaPilotoApi>>('console-conquistas',{pacienteId,cursor:conquistasState.cursor}); setConquistasState(current=>current?.pacienteId===pacienteId?{pacienteId,itens:[...current.itens,...page.itens],temMais:page.temMais,cursor:page.proximoCursor}:current); }
-    catch(e) { setErro(e instanceof Error?e.message:'Não foi possível carregar mais conquistas.'); }finally{setOcupado(false);}
+    catch(e) { setErro(mensagemErro(e, 'Não foi possível carregar mais conquistas.')); }finally{setOcupado(false);}
   }
 
   async function carregarMaisCirculos() {
     if (!circulosCursor) return;
     setOcupado(true);try { const page=await consultarConsole<PaginaPiloto<CirculoPilotoApi>>('console-circulos',{cursor:circulosCursor}); setCirculos(current=>[...current,...page.itens]); setCirculosTemMais(page.temMais); setCirculosCursor(page.proximoCursor); }
-    catch(e) { setErro(e instanceof Error?e.message:'Não foi possível carregar mais círculos.'); }finally{setOcupado(false);}
+    catch(e) { setErro(mensagemErro(e, 'Não foi possível carregar mais círculos.')); }finally{setOcupado(false);}
   }
 
   async function carregarMaisAtividade(tipo:'feed'|'denuncias') {
@@ -145,7 +146,7 @@ export function PainelProfissionalPiloto() {
         if(leitura!==leituraAtual.current)return;
         setAtividadeState(current=>current?.circuloId===circuloId?{...current,denuncias:[...current.denuncias,...page.itens],denunciasTemMais:page.temMais,denunciasCursor:page.proximoCursor}:current);
       }
-    } catch(e) { setErro(e instanceof Error?e.message:'Não foi possível carregar mais atividade.'); }finally{setOcupado(false);}
+    } catch(e) { setErro(mensagemErro(e, 'Não foi possível carregar mais atividade.')); }finally{setOcupado(false);}
   }
 
   async function carregarComentarios(postId:string,cursor?:string) {
@@ -154,7 +155,7 @@ export function PainelProfissionalPiloto() {
       const page=await consultarConsole<PaginaPiloto<ItemFeed>>('console-comentarios',{circuloId,postId,...(cursor?{cursor}:{})});
       if(leitura!==leituraAtual.current)return;
       setComentarios(v=>({...v,[postId]:{itens:cursor?[...(v[postId]?.itens??[]),...page.itens]:page.itens,temMais:page.temMais,cursor:page.proximoCursor}}));
-    }catch(e){if(leitura===leituraAtual.current){setComentarios(v=>({...v,[postId]:{itens:[],temMais:false}}));setErro(e instanceof Error?e.message:'Comentários indisponíveis.');}}
+    }catch(e){if(leitura===leituraAtual.current){setComentarios(v=>({...v,[postId]:{itens:[],temMais:false}}));setErro(mensagemErro(e, 'Comentários indisponíveis.'));}}
   }
 
   async function conceder(e: FormEvent<HTMLFormElement>) { e.preventDefault(); if (!pacienteId) return; if(await executar('conceder-conquista',{pacienteId,titulo,descricao:descricao||undefined,icone:'award'})){setTitulo('');setDescricao('');} }
@@ -168,7 +169,7 @@ export function PainelProfissionalPiloto() {
         ? {titulo:'Enviar um novo convite?',mensagem:'Esta pessoa já tem convite ou participação neste círculo. O novo convite encerra o atual e oculta o que ela publicou; para voltar, ela precisa aceitar de novo.',rotuloConfirmar:'Enviar novo convite'}
         : {titulo:'Enviar convite?',mensagem:'A pessoa entrará apenas depois de aceitar o termo e confirmar o nome de exibição.',rotuloConfirmar:'Enviar convite',variante:'primario'}))) return;
       await executar('convidar',{circuloId,pacienteId,versaoEsperada:current.versao}); }
-    catch(e){setErro(e instanceof Error?e.message:'Não foi possível enviar o convite.');}
+    catch(e){setErro(mensagemErroAcao(e, 'Não foi possível enviar o convite.'));}
   }
   async function revogarParticipacao() {
     if (!circuloId || !pacienteId) return;
@@ -176,7 +177,7 @@ export function PainelProfissionalPiloto() {
       const current=await consultarConsole<Convite>('console-convite',{circuloId,pacienteId});
       if (!['ativo','convidado'].includes(current.estado)) { setAviso('Não há convite ou participação ativa para revogar.'); return; }
       if (await confirmar({titulo:'Revogar convite ou participação?',mensagem:'O conteúdo e as interações da pessoa ficarão ocultos no círculo.',rotuloConfirmar:'Revogar'})) await executar('revogar-convite',{circuloId,pacienteId,versaoEsperada:current.versao});
-    } catch(e) { setErro(e instanceof Error?e.message:'Não foi possível consultar a participação.'); }
+    } catch(e) { setErro(mensagemErro(e, 'Não foi possível consultar a participação.')); }
   }
   async function alternarCompartilhamento(item: ConquistaPilotoApi) {
     if (await confirmar(item.compartilhado

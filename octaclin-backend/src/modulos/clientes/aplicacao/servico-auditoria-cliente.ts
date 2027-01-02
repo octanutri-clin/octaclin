@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ExecutorTenant } from '../../../infraestrutura/banco-dados/executor-tenant';
+import { instanteNoFuso } from '../../../infraestrutura/tempo/timezone-clinico';
 import { validarFiltrosAuditoriaCliente } from './filtros-auditoria-cliente.dto';
 
 interface LinhaAuditoriaCliente {
@@ -7,6 +8,15 @@ interface LinhaAuditoriaCliente {
   acao: string;
   recursoTipo: string | null;
   criadoEm: Date;
+}
+
+/** O dia do filtro começa à meia-noite de Brasília, o mesmo fuso mostrado na tela. */
+function inicioDoDiaEmBrasilia(dia: string): Date {
+  return instanteNoFuso(`${dia}T00:00:00`, 'America/Sao_Paulo') as Date;
+}
+
+function diaSeguinte(dia: string): string {
+  return new Date(Date.parse(`${dia}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 }
 
 @Injectable()
@@ -26,8 +36,8 @@ export class ServicoAuditoriaCliente {
     if (filtros.usuarioId) adicionar('u.id =', filtros.usuarioId);
     if (filtros.acao) adicionar('a.acao =', filtros.acao);
     if (filtros.recursoTipo) adicionar('a.recurso_tipo =', filtros.recursoTipo);
-    if (filtros.inicio) adicionar('a.criado_em >=', new Date(`${filtros.inicio}T00:00:00Z`));
-    if (filtros.fim) adicionar('a.criado_em <', new Date(new Date(`${filtros.fim}T00:00:00Z`).getTime() + 86400000));
+    if (filtros.inicio) adicionar('a.criado_em >=', inicioDoDiaEmBrasilia(filtros.inicio));
+    if (filtros.fim) adicionar('a.criado_em <', inicioDoDiaEmBrasilia(diaSeguinte(filtros.fim)));
     parametros.push(limite + 1, (pagina - 1) * limite);
 
     return this.executorTenant.executar(tenantId, async (gerenciador) => {

@@ -19,6 +19,7 @@ import {
 } from '@/lib/onboarding-operacoes-api';
 import { KitInicialTenantAdmin } from './kit-inicial-tenant-admin';
 import { DisponibilidadeCatalogosAlimentares } from './disponibilidade-catalogos-alimentares';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 const estados: Record<StatusCicloVidaTenant, StatusEtiquetaConfig> = {
   ativo_assistido: { rotulo: 'Ativação assistida', variante: 'primaria' },
@@ -87,7 +88,7 @@ export function AreaOnboarding({ ativa }: { ativa: boolean }) {
       const resposta = await listarTenantsOnboarding();
       setTenants(resposta.itens);
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar clínicas.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar clínicas.'));
     } finally {
       setCarregando(false);
     }
@@ -121,7 +122,7 @@ export function AreaOnboarding({ ativa }: { ativa: boolean }) {
       setFormulario(formularioInicial);
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao provisionar clínica.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao provisionar clínica.'));
     } finally {
       setSalvando(false);
     }
@@ -143,7 +144,7 @@ export function AreaOnboarding({ ativa }: { ativa: boolean }) {
       fecharConfirmacao();
       await carregar();
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao atualizar ciclo de vida.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao atualizar ciclo de vida.'));
     } finally {
       setSalvando(false);
     }

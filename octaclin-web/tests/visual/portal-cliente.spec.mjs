@@ -561,6 +561,23 @@ test.describe('portal do cliente', () => {
     await expect(painel.getByLabel('Ação', { exact: true })).toHaveValue('');
   });
 
+  test('acessos de integração só aparecem depois de lidos, para não salvar tudo desmarcado', async ({ page }) => {
+    await prepararSessaoCliente(page);
+    let falhar = true;
+    await page.route('**/api/cliente/usuarios', (route) => route.fulfill({ json: { total: 1, itens: [{ id: 'prof-1', tenantId: 'tenant-1', email: 'profissional@exemplo.test',
+      role: 'Professional', ativo: true, criadoEm: '2026-07-12T10:00:00.000Z', atualizadoEm: '2026-07-20T10:00:00.000Z' }] } }));
+    await page.route('**/api/cliente/integracoes/permissoes-profissionais', (route) => falhar ? route.abort('internetdisconnected') : route.fulfill({ json: [] }));
+    await page.goto('/cliente');
+    await page.getByRole('tab', { name: 'Equipe', exact: true }).click();
+    const acessos = page.locator('#permissoes-integracoes');
+    await expect(acessos.getByRole('alert')).toContainText('Falha ao carregar acessos de integração. Confira sua internet e tente novamente.');
+    await expect(acessos.getByRole('checkbox')).toHaveCount(0);
+    await expect(acessos.getByRole('button', { name: /salvar/i })).toHaveCount(0);
+    falhar = false;
+    await acessos.getByRole('button', { name: 'Tentar novamente' }).click();
+    await expect(acessos.getByRole('checkbox').first()).toBeVisible();
+  });
+
   test('PB-27 permite recuperar falha da auditoria sem mostrar erro interno', async ({ page }) => {
     await prepararSessaoCliente(page);
     let falhar = true;

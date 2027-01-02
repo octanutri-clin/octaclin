@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Botao } from '@/components/ui/botao';
 import { Modal } from '@/components/ui/modal';
 import { decidirReagendamentoAposFalta } from '@/lib/agenda-api';
+import { mensagemErroAcao } from '@/lib/erros-interface';
 
 export function DecisaoReagendamentoAposFalta({
   consultaId, pacienteNome, aoFechar, aoConcluir
@@ -24,7 +25,7 @@ export function DecisaoReagendamentoAposFalta({
       await decidirReagendamentoAposFalta(consultaId, decisao);
       aoConcluir(decisao);
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : 'Não foi possível registrar a decisão.');
+      setErro(mensagemErroAcao(falha, 'Não foi possível registrar a decisão.'));
     } finally {
       setProcessando(false);
     }

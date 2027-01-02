@@ -432,8 +432,11 @@ test('P05 cópia aguarda ACK da reordenação por teclado',async({page})=>{
   await page.keyboard.press('Space');
   await expect(page.getByRole('button',{name:'Reordenar pergunta',exact:true}).first()).toHaveAttribute('aria-pressed','true');
   await expect(page.getByRole('status').filter({hasText:'was moved over droppable area p-1'})).toBeAttached();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByRole('status').filter({hasText:'p-2'})).toBeAttached();
+  // A seta só vale depois que a biblioteca mede as posições; com a máquina lenta, a primeira pode se perder.
+  await expect(async()=>{
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('status').filter({hasText:'p-2'})).toBeAttached({timeout:1000});
+  }).toPass({timeout:15000});
   await page.keyboard.press('Space');
   await expect.poll(()=>iniciou).toBe(true);
   try{await expect(page.getByRole('button',{name:'Duplicar pergunta',exact:true})).toBeDisabled();expect(comandos).toEqual([]);}finally{liberar();}

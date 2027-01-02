@@ -21,6 +21,7 @@ import {
   solicitarUploadMidia
 } from '@/lib/mobile-api';
 import { PacienteResumo, RespostaPaginada } from '@/lib/cadastros-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 interface FormularioDiario {
   pacienteId: string;
@@ -124,7 +125,7 @@ export function PainelMobile() {
         idLocal: atual.idLocal || `local-${Date.now()}`
       }));
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar mobile.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar mobile.'));
     } finally {
       setCarregando(false);
     }
@@ -144,7 +145,7 @@ export function PainelMobile() {
       setLogsDiario((atuais) => [log, ...atuais].slice(0, 6));
       setSucesso('Diário rapido registrado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao registrar diário.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao registrar diário.'));
     } finally {
       setSalvando(false);
     }
@@ -174,7 +175,7 @@ export function PainelMobile() {
       evento.currentTarget.reset();
       setSucesso('Mídia enviada e confirmada.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao solicitar upload.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao solicitar upload.'));
     } finally {
       setSalvando(false);
     }
@@ -195,7 +196,7 @@ export function PainelMobile() {
       setAcompanhantes((atuais) => [criado, ...atuais].slice(0, 50));
       setSucesso('Acompanhante criado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao criar acompanhante.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao criar acompanhante.'));
     } finally {
       setSalvando(false);
     }
@@ -223,7 +224,7 @@ export function PainelMobile() {
       setSincronizacao((atual) => ({ ...atual, idLocal: `local-${Date.now()}` }));
       setSucesso('Lote sincronizado.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao sincronizar lote.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao sincronizar lote.'));
     } finally {
       setSalvando(false);
     }

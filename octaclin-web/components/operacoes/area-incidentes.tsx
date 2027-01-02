@@ -33,7 +33,7 @@ export function AreaIncidentes({ controlador }: { controlador: PainelOperacoesCo
       </CartaoCabecalho>
       {alertasOperacionais?.itens.length ? (
         <div className="grid gap-3 p-4 md:grid-cols-2">
-          {alertasOperacionais.itens.slice(0, 6).map((alerta) => (
+          {alertasOperacionais.itens.map((alerta) => (
             <article key={alerta.id} className={`rounded-lg border p-3 ${classeSeveridadeAlerta(alerta.severidade)}`}>
               <div className="flex items-start justify-between gap-3">
                 <div>

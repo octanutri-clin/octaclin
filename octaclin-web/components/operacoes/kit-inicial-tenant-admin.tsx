@@ -12,6 +12,7 @@ import {
   obterKitInicialTenant
 } from '@/lib/onboarding-operacoes-api';
 import { KitInicialSeletor } from '@/components/kit-inicial/kit-inicial-seletor';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 export function KitInicialTenantAdmin({ ativa, tenants }: { ativa: boolean; tenants: TenantOnboardingOperacional[] }) {
   const [tenantId, setTenantId] = useState('');
@@ -33,7 +34,7 @@ export function KitInicialTenantAdmin({ ativa, tenants }: { ativa: boolean; tena
     } catch (erroAtual) {
       if (!signal?.aborted) {
         setEstado(null);
-        setErro(erroAtual instanceof Error ? erroAtual.message : 'Não foi possível consultar esta clínica.');
+        setErro(mensagemErro(erroAtual, 'Não foi possível consultar esta clínica.'));
       }
     } finally {
       if (!signal?.aborted) setCarregando(false);
@@ -75,7 +76,7 @@ export function KitInicialTenantAdmin({ ativa, tenants }: { ativa: boolean; tena
         : `Kit instalado para ${resposta.tenantNome}. A confirmação administrativa foi registrada na auditoria.`);
       return true;
     } catch (erroAtual) {
-      if (alvo === tenantId) setErro(erroAtual instanceof Error ? erroAtual.message : 'Não foi possível instalar o kit.');
+      if (alvo === tenantId) setErro(mensagemErroAcao(erroAtual, 'Não foi possível instalar o kit.'));
       return false;
     } finally {
       setSalvando(false);

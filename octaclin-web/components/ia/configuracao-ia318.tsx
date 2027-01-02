@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
 import { requisitarIa318, type ConfigIa318 } from "@/lib/rascunhos318-api";
+import { mensagemErroAcao } from "@/lib/erros-interface";
 export function ConfiguracaoIa318() {
   const [c, setC] = useState<ConfigIa318 | null>(null),
     [mensagem, setMensagem] = useState(""),
@@ -64,7 +65,7 @@ export function ConfiguracaoIa318() {
         setMensagem("Sessão mudou. Reabra as configurações.");
       }
     } catch (e) {
-      setMensagem(e instanceof Error ? e.message : "Não foi possível salvar.");
+      setMensagem(mensagemErroAcao(e, "Não foi possível salvar."));
     } finally {
       setBusy(false);
     }

@@ -12,6 +12,7 @@ import {
   atualizarModelosDocumentoCliente,
   obterModelosDocumentoCliente
 } from '@/lib/cliente-api';
+import { mensagemErro, mensagemErroAcao } from '@/lib/erros-interface';
 
 const ROTULO_TIPO: Record<string, string> = {
   declaracao_comparecimento: 'Declaração de comparecimento',
@@ -41,7 +42,7 @@ export function ModelosDocumentoCliente() {
       );
     } catch (erroAtual) {
       if (!ehAtual()) return;
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao carregar modelos.');
+      setErro(mensagemErro(erroAtual, 'Falha ao carregar modelos.'));
     } finally {
       if (ehAtual()) setCarregando(false);
     }
@@ -61,7 +62,7 @@ export function ModelosDocumentoCliente() {
       setModelos(dados.modelos);
       setSucesso('Modelos salvos. Documentos já emitidos não mudam.');
     } catch (erroAtual) {
-      setErro(erroAtual instanceof Error ? erroAtual.message : 'Falha ao salvar modelos.');
+      setErro(mensagemErroAcao(erroAtual, 'Falha ao salvar modelos.'));
     } finally {
       setSalvando(false);
     }

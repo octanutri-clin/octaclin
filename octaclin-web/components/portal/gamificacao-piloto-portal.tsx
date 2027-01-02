@@ -8,6 +8,7 @@ import { Campo, Rotulo } from '@/components/ui/campo';
 import { useDialogos } from '@/components/ui/dialogos';
 import { Aviso, EstadoVazio } from '@/components/ui/feedback';
 import { ehSessaoEncerrada, EntrarNovamente, SESSAO_ENCERRADA } from '@/components/portal/entrar-novamente';
+import { mensagemErroAcao } from '@/lib/erros-interface';
 
 type Comentario = PublicacaoPilotoApi;
 interface Privacidade { id: string; geracao: number; versao?: number; consentimentoVersao?: number; termoVersao?: string; aceito?: boolean; estado?: string }
@@ -38,7 +39,7 @@ export function GamificacaoPilotoPortal() {
   // O aviso fica no topo: numa ação da pessoa, o foco vai até ele para o botão "Entrar" não passar despercebido.
   useEffect(()=>{if(sessaoEncerrada&&focarAviso.current)avisoRef.current?.focus();focarAviso.current=false;},[sessaoEncerrada]);
 
-  const falhar = useCallback((falha:unknown,padrao:string,mostrarServico=false)=>{const encerrada=ehSessaoEncerrada(falha);setSessaoEncerrada(encerrada);setErro(encerrada?SESSAO_ENCERRADA:mostrarServico&&falha instanceof Error?falha.message:padrao);},[]);
+  const falhar = useCallback((falha:unknown,padrao:string,mostrarServico=false)=>{const encerrada=ehSessaoEncerrada(falha);setSessaoEncerrada(encerrada);setErro(encerrada?SESSAO_ENCERRADA:mostrarServico?mensagemErroAcao(falha,padrao):padrao);},[]);
 
   const carregarFeed = useCallback(async (circleId:string,cursor?:string,acrescentar=false) => { const leitura=leituraAtual.current; try { const page=await consultarPortal<PaginaPiloto<PublicacaoPilotoApi>>('portal-feed',{circuloId:circleId,...(cursor?{cursor}:{})}); if(leitura!==leituraAtual.current)return; setFeeds(v=>({...v,[circleId]:acrescentar?[...(v[circleId]??[]),...page.itens]:page.itens})); setPaginacao(v=>({...v,[`feed:${circleId}`]:{cursor:page.proximoCursor,temMais:page.temMais}})); } catch(falha) { if(leitura===leituraAtual.current){setFeeds(v=>({...v,[circleId]:[]}));falhar(falha,'Não foi possível carregar o conteúdo deste círculo agora.');} } }, [falhar]);
 
