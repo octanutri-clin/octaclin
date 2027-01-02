@@ -370,3 +370,9 @@ parecem vazias (NUX-B-02). Simulações sequenciais pelo agente principal, não 
 Sem P0. Aplicados NUX-01 (P1), NUX-02, NUX-03, NUX-B-01, NUX-B-03 (P1), PUX-01 (P1) e PUX-02. BACKLOG: botão Voltar do navegador e saída da conta ainda não
 avisam (NUX-B-02). Simulações sequenciais pelo agente principal, não independentes.
 [A, B e C](reports/CONSOLE-SAIR-SEM-SALVAR-ABC-2027-01-01/consolidado.md).
+
+## Aviso de manutenção com dia e hora, revisões A, B e C, 2027-01-01
+
+Fecha o NUX-02 da página de manutenção. Sem P0/P1; aplicados NUX-01, NUX-02, NUX-B-01 e PUX-01. BACKLOG: recolher a faixa quando o aviso durar
+vários dias (NUX-B-02). Simulações sequenciais pelo agente principal, não independentes.
+[A, B e C](reports/AVISO-MANUTENCAO-ABC-2027-01-01/consolidado.md).
