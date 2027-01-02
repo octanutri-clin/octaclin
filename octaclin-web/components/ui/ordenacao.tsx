@@ -34,7 +34,8 @@ export function TituloOrdenavel<C extends string>({ coluna, ordem, aoAlternar, c
       type="button"
       onClick={() => aoAlternar(coluna)}
       className={cn(
-        'inline-flex min-h-6 items-center gap-1 rounded-sm text-left font-semibold uppercase hover:text-tinta focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaria',
+        // `relative` prende o texto só de leitor de tela na tabela que rola; solto, ele alargava a página no celular.
+        'relative inline-flex min-h-6 items-center gap-1 rounded-sm text-left font-semibold uppercase hover:text-tinta focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaria',
         sentido ? 'text-tinta' : '',
         className
       )}
