@@ -10,11 +10,6 @@ on:
         required: true
         default: false
         type: boolean
-      configurar_retencao:
-        description: "Aplicar a politica B2 versionada antes do backup"
-        required: true
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -53,44 +48,10 @@ jobs:
       - name: Validar configuracao sem imprimir secrets
         run: node scripts/backup-producao.mjs validar
 
-      - name: Aplicar politica de retencao versionada
-        if: github.event_name == 'workflow_dispatch' && inputs.configurar_retencao
-        run: |
-          set -euo pipefail
-          aws s3api put-bucket-lifecycle-configuration \
-            --bucket "$B2_BACKUP_BUCKET" \
-            --endpoint-url "$B2_BACKUP_ENDPOINT" \
-            --lifecycle-configuration file://.github/backblaze-backup-lifecycle.json
-
       - name: Validar bucket privado, retencao e imutabilidade
         id: armazenamento
-        run: |
-          set -euo pipefail
-          ACL="$(aws s3api get-bucket-acl --bucket "$B2_BACKUP_BUCKET" --endpoint-url "$B2_BACKUP_ENDPOINT" --output json)"
-          test "$(printf '%s' "$ACL" | jq '[.Grants[] | select((.Grantee.URI? // "") | contains("AllUsers"))] | length')" = "0"
-          CICLO="$(aws s3api get-bucket-lifecycle-configuration --bucket "$B2_BACKUP_BUCKET" --endpoint-url "$B2_BACKUP_ENDPOINT" --output json)"
-          printf '%s' "$CICLO" | jq -e '
-            def regra($id; $prefixo; $dias):
-              any(.Rules[]; .ID == $id and .Status == "Enabled" and .Filter.Prefix == $prefixo and .Expiration.Days == $dias);
-            regra("octaclin-daily"; "daily/"; 8) and
-            regra("octaclin-weekly"; "weekly/"; 29) and
-            regra("octaclin-monthly"; "monthly/"; 93)
-          ' >/dev/null
-          IMUTABILIDADE="nao_comprovada"
-          if OBJECT_LOCK="$(aws s3api get-object-lock-configuration --bucket "$B2_BACKUP_BUCKET" --endpoint-url "$B2_BACKUP_ENDPOINT" --output json 2>/dev/null)"; then
-            if printf '%s' "$OBJECT_LOCK" | jq -e '
-              .ObjectLockEnabled == "Enabled" and
-              .Rule.DefaultRetention.Mode == "COMPLIANCE" and
-              (((.Rule.DefaultRetention.Days // 0) > 0) or ((.Rule.DefaultRetention.Years // 0) > 0))
-            ' >/dev/null; then
-              IMUTABILIDADE="object_lock_compliance"
-            fi
-          fi
-          if [ "$OCTACLIN_BACKUP_IMUTABILIDADE_OBRIGATORIA" = "true" ] && [ "$IMUTABILIDADE" != "object_lock_compliance" ]; then
-            echo "Object Lock COMPLIANCE com retencao padrao nao foi comprovado para o bucket." >&2
-            exit 1
-          fi
-          echo "imutabilidade=$IMUTABILIDADE" >> "$GITHUB_OUTPUT"
+        # So leitura. O lifecycle e gravado apenas pela via administrativa do runbook (R4-724-03).
+        run: bash scripts/backup-retencao-b2.sh verificar
 
       - name: Preparar diretorio efemero
         id: plano
@@ -162,7 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           command -v aws >/dev/null
-          DESTINOS="$(node scripts/backup-producao.mjs destinos "$BACKUP_FILE")"
+          DESTINOS="$(node scripts/backup-producao.mjs destinos "$BACKUP_FILE" "$SNAPSHOT_AT")"
           DAILY_KEY="$(printf '%s' "$DESTINOS" | jq -r '.destinos[0]')"
           echo "daily_key=$DAILY_KEY" >> "$GITHUB_OUTPUT"
           while IFS= read -r CHAVE; do
@@ -173,6 +134,14 @@ jobs:
               --endpoint-url "$B2_BACKUP_ENDPOINT" --sse AES256 \
               --content-type text/plain --no-progress --only-show-errors
           done < <(printf '%s' "$DESTINOS" | jq -r '.destinos[]')
+
+      - name: Inventariar retencao das versoes depois do upload
+        id: retencao_pos
+        env:
+          BACKUP_FILE: ${{ steps.plano.outputs.backup_file }}
+          SNAPSHOT_AT: ${{ steps.plano.outputs.snapshot_at }}
+          IMUTABILIDADE: ${{ steps.armazenamento.outputs.imutabilidade }}
+        run: bash scripts/backup-retencao-b2.sh verificar-pos-upload "$BACKUP_FILE" "$SNAPSHOT_AT" "$IMUTABILIDADE"
 
       - name: Verificar objeto remoto
         env:
@@ -204,7 +173,9 @@ jobs:
         run: |
           set -euo pipefail
           EXECUTAR=false
-          if [ "$FORCAR_RESTORE" = "true" ] || [ "$(TZ=America/Sao_Paulo date +%u)" = "7" ]; then EXECUTAR=true; fi
+          if [ "$FORCAR_RESTORE" = "true" ] || { [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$(TZ=America/Sao_Paulo date +%u)" = "7" ]; }; then
+            EXECUTAR=true
+          fi
           echo "executar=$EXECUTAR" >> "$GITHUB_OUTPUT"
 
       - name: Validar destino de restore
@@ -258,6 +229,8 @@ jobs:
           BACKUP_FILE: ${{ steps.plano.outputs.backup_file }}
           EXECUTOU_RESTORE: ${{ steps.restore.outputs.executar }}
           IMUTABILIDADE: ${{ steps.armazenamento.outputs.imutabilidade }}
+          RETENCAO_VERSOES: ${{ steps.retencao_pos.outputs.retencao }}
+          VERSOES_PENDENTES_EXPIRACAO: ${{ steps.retencao_pos.outputs.versoes_pendentes_expiracao }}
           RESTORE_SECONDS: ${{ steps.validacao_restore.outputs.restore_seconds }}
           SNAPSHOT_AGE_SECONDS: ${{ steps.validacao_restore.outputs.snapshot_age_seconds }}
         run: |
@@ -267,6 +240,8 @@ jobs:
             echo "- Dump e objeto remoto: validados"
             echo "- Cifragem B2: AES256"
             echo "- Imutabilidade comprovada: $IMUTABILIDADE"
+            echo "- Teto de retencao no inventario: $RETENCAO_VERSOES"
+            echo "- Versoes desbloqueadas aguardando expiracao: $VERSOES_PENDENTES_EXPIRACAO"
             echo "- Restore dedicado executado: $EXECUTOU_RESTORE"
             if [ "$EXECUTOU_RESTORE" = "true" ]; then
               echo "- Idade do snapshot restaurado: ${SNAPSHOT_AGE_SECONDS}s (RPO objetivo: 24h)"
