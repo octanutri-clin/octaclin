@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import type { Route } from 'next';
 import { LinkRepresentantesProntuario, useAreaRestricoesDisponivel } from '@/components/equipe/link-representantes-prontuario';
-import { AbaRestricoes } from '@/components/pacientes/aba-restricoes';
 import { RestricoesNoPlano } from '@/components/pacientes/restricoes-no-plano';
 import { useRouter } from 'next/navigation';
 import { FormEvent, type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,21 +30,18 @@ import {
 import { Botao, classesBotao } from '@/components/ui/botao';
 import { Abas } from '@/components/ui/abas';
 import { RascunhosIa318 } from './rascunhos-ia318';
-import { AbaAntropometria } from './aba-antropometria';
 import { ResumoAntropometrico } from './resumo-antropometrico';
 import { ResumoExamesForaFaixa } from './resumo-exames-fora-faixa';
 import { LeituraLongitudinal } from './leitura-longitudinal';
 import { formatarMetricaAntropometrica } from './metricas-antropometricas';
 import { ModelosEvolucaoClinica } from './modelos-evolucao-clinica';
 import { SeletorConsultaRecente } from './seletor-consulta-recente';
-import { AbaExamesLaboratoriais } from './aba-exames-laboratoriais';
-import { AbaEvolucaoFotografica } from './aba-evolucao-fotografica';
-import { AbaCondutasTerapeuticas } from './aba-condutas-terapeuticas';
-import { AbaDocumentos, ConsultaConcluidaOpcao } from './aba-documentos';
+import type { ConsultaConcluidaOpcao } from './aba-documentos';
 import { DialogoExportarFicha, podeExportarFicha } from './dialogo-exportar-ficha';
 import { PerfilCadastroPaciente } from './perfil-cadastro-paciente';
 import { SecaoPrioridadeAcompanhamento } from './prioridade-acompanhamento';
-import { PlanoAlimentarProfissional, type CenariosGuardados } from './plano-alimentar-profissional';
+import type { CenariosGuardados } from './plano-alimentar-profissional';
+import { parteSobDemanda } from '@/components/ui/parte-sob-demanda';
 import type { SelecaoCalculoLocal } from '@/lib/plano-alimentar-api';
 import { classeStatus, formatarDataHora, LinhaDoTempoProntuario as LinhaDoTempo } from './linha-do-tempo-prontuario';
 import {
@@ -104,6 +100,16 @@ import {
   type TipoEventoProntuarioPaciente,
   type TipoEvolucaoClinicaApi
 } from '@/lib/prontuario-api';
+
+/** As abas pesadas são arquivos separados: o resumo abre sem esperar o editor do plano. */
+const AbaRestricoes = parteSobDemanda('as restrições', () => import('./aba-restricoes').then((parte) => parte.AbaRestricoes));
+const AbaAntropometria = parteSobDemanda('a antropometria', () => import('./aba-antropometria').then((parte) => parte.AbaAntropometria));
+const AbaExamesLaboratoriais = parteSobDemanda('os exames', () => import('./aba-exames-laboratoriais').then((parte) => parte.AbaExamesLaboratoriais));
+const AbaEvolucaoFotografica = parteSobDemanda('a evolução fotográfica', () => import('./aba-evolucao-fotografica').then((parte) => parte.AbaEvolucaoFotografica));
+const AbaCondutasTerapeuticas = parteSobDemanda('as condutas', () => import('./aba-condutas-terapeuticas').then((parte) => parte.AbaCondutasTerapeuticas));
+const AbaDocumentos = parteSobDemanda('os documentos', () => import('./aba-documentos').then((parte) => parte.AbaDocumentos));
+const PlanoAlimentarProfissional = parteSobDemanda('o plano alimentar', () => import('./plano-alimentar-profissional').then((parte) => parte.PlanoAlimentarProfissional));
+const ABAS_SOB_DEMANDA = [PlanoAlimentarProfissional, AbaDocumentos, AbaCondutasTerapeuticas, AbaEvolucaoFotografica, AbaExamesLaboratoriais, AbaAntropometria, AbaRestricoes];
 
 interface FormularioEvolucao {
   titulo: string;
@@ -694,6 +700,15 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
       setExcluindoAnexo(false);
     }
   }
+
+  const prontuarioCarregado = Boolean(dados);
+  useEffect(() => {
+    // Quem pediu economia de dados no navegador baixa só a aba que abrir.
+    const conexao = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (!prontuarioCarregado || conexao?.saveData) return;
+    const espera = setTimeout(() => ABAS_SOB_DEMANDA.forEach((aba) => aba.adiantar()), 1500);
+    return () => clearTimeout(espera);
+  }, [prontuarioCarregado]);
 
   useEffect(() => {
     void carregar();
