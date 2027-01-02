@@ -6,7 +6,7 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ChevronDown, LogOut, Menu as MenuIcon, ShieldCheck, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { GuardaSaida } from '@/components/app/guarda-saida';
+import { GuardaSaida, pedirSaida } from '@/components/app/guarda-saida';
 import { Avatar } from '@/components/ui/avatar';
 import { Botao } from '@/components/ui/botao';
 import { Aviso, AvisoRegiao, Esqueleto } from '@/components/ui/feedback';
@@ -89,6 +89,11 @@ export function PortalShell({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deve rodar so na montagem, lendo a query string daquele instante
   }, []);
 
+  /** O "Sair" também descarta o que não foi salvo: pergunta antes de encerrar. */
+  function pedirEncerramento() {
+    if (!pedirSaida(() => void encerrarSessao())) void encerrarSessao();
+  }
+
   async function encerrarSessao() {
     await sair();
     router.replace('/login');
@@ -99,7 +104,7 @@ export function PortalShell({
   // `role="menu"`, um filho sem `role="menuitem"` viola aria-required-children e
   // fica fora da navegacao por setas do menu.
   const criarBotaoSair = (papelNoMenu: boolean) => (
-    <Botao type="button" variante="fantasma" role={papelNoMenu ? 'menuitem' : undefined} onClick={encerrarSessao}>
+    <Botao type="button" variante="fantasma" role={papelNoMenu ? 'menuitem' : undefined} onClick={pedirEncerramento}>
       <LogOut size={16} />
       Sair
     </Botao>

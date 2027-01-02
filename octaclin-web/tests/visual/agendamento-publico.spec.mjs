@@ -386,3 +386,19 @@ test.describe('agendamento publico', () => {
     await assertSemOverflowHorizontal(page);
   });
 });
+
+test('sem horário escolhido, a revisão leva de volta aos horários e diz o motivo ali', async ({ page }) => {
+  await prepararPaginaPublica(page);
+  await page.goto('/agendar/token-publico');
+  await page.getByLabel('Nome completo').fill('Ana Sintética');
+  await page.getByLabel('Email').fill('ana@example.test');
+  await page.getByRole('button', { name: 'Revisar solicitação' }).click();
+  const primeiro = page.getByRole('button', { name: 'Selecionar 10:00 em 03/08/2026' });
+  await expect(primeiro).toBeFocused();
+  await expect(primeiro).toHaveAccessibleDescription('Selecione um horário antes de enviar a solicitação.');
+  const motivo = page.getByRole('alert').filter({ hasText: 'Selecione um horário antes' });
+  await expect(motivo).toBeInViewport();
+  await primeiro.click();
+  await expect(motivo).toHaveCount(0);
+  await expect(page.getByLabel('Nome completo')).toHaveValue('Ana Sintética');
+});

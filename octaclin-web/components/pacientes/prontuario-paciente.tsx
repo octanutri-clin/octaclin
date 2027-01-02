@@ -839,19 +839,18 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
   // Trocar de aba do mesmo paciente não descarta cenários; sair do paciente ou fechar a página, sim.
   const alteracoesPerdidasNaTrocaDeAba = outrasAlteracoesNaoSalvas || planoAlimentarNaoSalvo;
   const saidaSoDescartaCenarios = cenariosPlanoPendentes > 0 && !planoAlimentarNaoSalvo && !outrasAlteracoesNaoSalvas;
-  const avisoCenarios = 'Para manter um cenário, aplique-o antes de sair.';
   const cenariosDescartados = `${contagemCenariosNaoAplicados(cenariosPlanoPendentes)} ${cenariosPlanoPendentes === 1 ? 'será descartado' : 'serão descartados'}`;
   const mensagemSaida = saidaSoDescartaCenarios
-    ? `Ao sair, ${cenariosDescartados}. O rascunho salvo não muda. ${avisoCenarios}`
+    ? `Ao sair, ${cenariosDescartados}. O rascunho salvo não muda.`
     : cenariosPlanoPendentes > 0 && saidaPendente?.tipo === 'aba' && planoAlimentarNaoSalvo
       // NUX-01: salvar e trocar de aba mantém os cenários; só descartar o rascunho os descarta.
-      ? `Você tem alterações clínicas não salvas. Sair sem salvar descarta essas alterações e ${contagemCenariosNaoAplicados(cenariosPlanoPendentes)}.`
+      ? `Sair sem salvar descarta as alterações desta tela e ${contagemCenariosNaoAplicados(cenariosPlanoPendentes)}.`
       // Sair do paciente descarta os cenários mesmo salvando; trocar de aba com outra alteração pendente os mantém.
       : cenariosPlanoPendentes > 0 && saidaPendente?.tipo !== 'aba'
-      ? `Você tem alterações clínicas não salvas. Ao sair, ${cenariosDescartados}, mesmo que você salve. ${avisoCenarios}`
+      ? `Há alterações não salvas. Ao sair, ${cenariosDescartados}, mesmo que você salve.`
       : formularioDaAbaNaoSalvo
       ? 'Há dados preenchidos nesta tela que ainda não foram salvos. Se você sair agora, eles serão perdidos.'
-      : 'Você tem alterações clínicas não salvas. Salve o rascunho antes de sair ou descarte as alterações desta tela.';
+      : 'Há alterações não salvas nesta tela. Sair sem salvar descarta essas alterações.';
   const rotuloSalvarESair = cenariosPlanoPendentes > 0 ? 'Salvar rascunho e sair' : 'Salvar e sair';
   // FOOD06 P3-3: a mesma pergunta de disponibilidade alimenta o atalho de representantes e a aba "Restrições".
   const areaRestricoesDisponivel = useAreaRestricoesDisponivel();

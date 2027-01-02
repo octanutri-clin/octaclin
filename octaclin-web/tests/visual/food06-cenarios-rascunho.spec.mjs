@@ -457,7 +457,6 @@ test('L3 sair do paciente só com cenários pede confirmação; continuar e Esc 
  const dialogo=page.getByRole('alertdialog',{name:'Descartar cenários',exact:true});
  await expect(dialogo).toBeVisible();
  await expect(dialogo).toContainText('Ao sair, 1 cenário não aplicado será descartado. O rascunho salvo não muda.');
- await expect(dialogo).toContainText('Para manter um cenário, aplique-o antes de sair.');
  await expect(dialogo.getByRole('button',{name:'Salvar rascunho e sair',exact:true})).toHaveCount(0);
  await expect(dialogo.getByRole('button',{name:'Continuar comparando',exact:true})).toBeFocused(); // foco inicial na saída segura da confirmação
  await dialogo.getByRole('button',{name:'Continuar comparando',exact:true}).click();
@@ -529,7 +528,7 @@ test('NUX-01 sair sem salvar o rascunho editado descarta também os cenários',a
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
  const dialogo=page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true});
- await expect(dialogo).toContainText('Sair sem salvar descarta essas alterações e 1 cenário não aplicado.');
+ await expect(dialogo).toContainText('Sair sem salvar descarta as alterações desta tela e 1 cenário não aplicado.');
  await dialogo.getByRole('button',{name:'Sair sem salvar',exact:true}).click();
  await expect(page.getByRole('tab',{name:'Condutas terapêuticas',exact:true})).toHaveAttribute('aria-selected','true');
  await page.getByRole('tab',{name:/^Plano alimentar/}).click();
@@ -545,7 +544,7 @@ test('L3 rascunho não salvo com cenários avisa que sair sem salvar também des
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await page.getByRole('tab',{name:'Condutas terapêuticas',exact:true}).click();
  const dialogo=page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true});
- await expect(dialogo).toContainText('Sair sem salvar descarta essas alterações e 1 cenário não aplicado.');
+ await expect(dialogo).toContainText('Sair sem salvar descarta as alterações desta tela e 1 cenário não aplicado.');
  await expect(dialogo.getByRole('button',{name:'Salvar rascunho e sair',exact:true})).toBeVisible();
  await expect(dialogo.getByRole('button',{name:'Continuar editando',exact:true})).toBeFocused(); // foco inicial na saída segura da confirmação
 });
@@ -558,7 +557,6 @@ test('L3 trocar de plano com cenários pede confirmação antes de carregar o ou
  await botaoB.click();
  const dialogo=page.getByRole('alertdialog',{name:'Trocar de plano',exact:true});
  await expect(dialogo).toContainText('O cenário deste rascunho será descartado. O rascunho salvo não muda.');
- await expect(dialogo).toContainText('Para manter um cenário, aplique-o antes de trocar.');
  await expect(dialogo.getByRole('button',{name:'Continuar comparando',exact:true})).toBeFocused(); // foco inicial na saída segura da confirmação
  await dialogo.getByRole('button',{name:'Continuar comparando',exact:true}).click();
  await expect(dialogo).toHaveCount(0);
@@ -657,6 +655,9 @@ test('L5b com o dia confirmado mostra % e UL por coluna, com o UL do rascunho sa
  await expect(ferro).toContainText('UL: abaixo');
  await expect(ferro).toContainText('38% da RDA');
  await expect(ferro).toContainText('UL: acima (no rascunho salvo: abaixo)');
+ await expect(ferro.locator('[data-acima-do-ul]')).toHaveCount(1);
+ await expect(p.getByRole('group',{name:'Total planejado acima do limite superior (UL)',exact:true})).toContainText('Ferro');
+ await expect(p.getByRole('group',{name:'Total planejado acima do limite superior (UL)',exact:true})).not.toContainText('Rascunho salvo');
  await expect(p.getByRole('row',{name:/^Cálcio/})).not.toContainText('não disponível');
  await expect(p).toContainText('Faltam dados de alguns alimentos do plano em 21.');
  await expect(p).toContainText('Comparado em 1 de');
@@ -852,7 +853,7 @@ test('CEN-D sair do paciente com rascunho alterado avisa que os cenários saem m
  await preparar(page);await adicionar(page,150);await adicionar(page,200);
  await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
  await page.getByRole('link',{name:'Voltar',exact:true}).click();
- await expect(page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true})).toContainText('Ao sair, 2 cenários não aplicados serão descartados, mesmo que você salve. Para manter um cenário, aplique-o antes de sair.');
+ await expect(page.getByRole('alertdialog',{name:'Sair sem salvar',exact:true})).toContainText('Ao sair, 2 cenários não aplicados serão descartados, mesmo que você salve.');
 });
 
 test('NUX-B-01 no celular só a ação principal e "Mais ações" aparecem; no computador, todas',async({page},testInfo)=>{
@@ -893,4 +894,104 @@ test('NUX-05 sem nascimento, o atalho abre o cadastro em outra aba e os cenário
  await expect.poll(()=>c.cenarios.length).toBe(antes+1);
  expect(c.cenarios.at(-1).incluirReferencias).toBe(true);
  await expect(p.getByRole('list',{name:'Cenários montados',exact:true})).toContainText('100 g → 150 g');
+});
+
+test('NUX-B-5 desfazer a aplicação devolve o rascunho e o cenário, e só grava no salvamento comum',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);await adicionar(page,200);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Cenário 2 ao rascunho',exact:true}).click();
+ const desfazer=page.getByRole('button',{name:'Desfazer a aplicação do Cenário 2',exact:true});
+ await expect(desfazer).toBeVisible();
+ const peso=page.getByLabel(/Por[cç][aã]o \(g\)/).first();await expect(peso).toHaveValue('200');
+ await desfazer.click();
+ await expect(peso).toHaveValue('100');await expect(desfazer).toHaveCount(0);
+ await expect(page.getByText('Aplicação do Cenário 2 desfeita na tela. Salve o rascunho para confirmar.')).toBeVisible();
+ await expect(p).toContainText('100 g → 200 g');expect(c.saves).toHaveLength(0);
+ await page.getByRole('button',{name:'Salvar rascunho',exact:true}).first().click();
+ await expect.poll(()=>c.saves.length).toBe(1);
+ expect(c.saves[0].documento.refeicoes[0].itens[0]).toMatchObject({porcaoGramas:100});
+});
+
+test('NUX-B-5 desfazer some quando o rascunho é editado depois da aplicação',async({page})=>{
+ await preparar(page);await adicionar(page,150);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true}).click();
+ const desfazer=page.getByRole('button',{name:'Desfazer a aplicação do Cenário 1',exact:true});
+ await expect(desfazer).toBeVisible();
+ await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
+ await expect(desfazer).toHaveCount(0);
+});
+
+test('NUX-B-5 com equivalência salva no alimento trocado, o desfazer não é oferecido',async({page})=>{
+ const c=await preparar(page);
+ const item=c.detalhe.draft.documentoEdicao.refeicoes[0].itens[0];
+ item.substituicoes=[{chaveCliente:'alt-eq',descricao:'Alternativa sintética',quantidade:1,unidade:'porção',porcaoGramas:80,nutrientesPor100g:{energiaKcal:100,proteinasG:10,carboidratosG:20,gordurasG:2},liberadaParaPaciente:false,preferida:false,equivalencia:{aplicacaoId:'10000000-0000-4000-8000-0000000000e1'}}];
+ await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('button',{name:/Expandir refeição/}).first().click();
+ await adicionar(page,150);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await p.getByRole('button',{name:'Aplicar Cenário 1 ao rascunho',exact:true}).click();
+ await expect(page.getByText(/^Cenário 1 aplicado ao rascunho/)).toBeVisible();
+ await expect(page.getByRole('button',{name:/^Desfazer a aplicação/})).toHaveCount(0);
+});
+
+test('NUX-06 sessão encerrada avisa que os cenários se perdem ao recarregar e eles continuam depois de entrar em outra aba',async({page})=>{
+ const c=await preparar(page);
+ await adicionar(page,150);await adicionar(page,200);
+ const p=painel(page);c.falharCenarios(401);
+ await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ const aviso=page.getByRole('alert').filter({hasText:'Os 2 cenários existem só nesta tela'});
+ await expect(aviso).toContainText('se perdem se você recarregar a página');
+ const entrar=aviso.getByRole('link',{name:'Entrar em outra aba',exact:true});
+ await expect(entrar).toHaveAttribute('target','_blank');await expect(entrar).toHaveAttribute('href','/login');
+ expect((await new AxeBuilder({page}).include('main').analyze()).violations).toEqual([]);
+ c.falharCenarios(0);
+ await page.getByRole('button',{name:'Reconciliar',exact:true}).click();
+ await page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button',{name:/Recarregar|Reconciliar|Descartar/}).click();
+ await expect(aviso).toHaveCount(0);
+ await expect(p).toContainText('100 g → 150 g');await expect(p).toContainText('100 g → 200 g');
+});
+
+test('NUX-B-09 o diálogo leva ao painel de comparação',async({page})=>{
+ await preparar(page);
+ await page.getByRole('button',{name:'Simular alteração de Alimento sintético',exact:true}).click();
+ const modal=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
+ await expect(modal.getByRole('button',{name:'Ver comparação',exact:true})).toHaveCount(0);
+ await modal.getByLabel('Peso proposto (g)',{exact:true}).fill('150');
+ await modal.getByRole('button',{name:'Adicionar como cenário',exact:true}).click();
+ await modal.getByRole('button',{name:'Ver comparação',exact:true}).click();
+ await expect(modal).toHaveCount(0);
+ await expect(painel(page)).toBeFocused();await expect(painel(page)).toBeInViewport();
+});
+
+test('NUX-07 com medida caseira o cenário mostra a medida e os gramas',async({page})=>{
+ const c=await preparar(page);
+ Object.assign(c.detalhe.draft.documentoEdicao.refeicoes[0].itens[0],{quantidade:2,unidade:'colher de sopa',porcaoGramas:100,alimentoComposicaoId:'10000000-0000-4000-8000-0000000000a1',medidaCaseira:{id:'10000000-0000-4000-8000-0000000000b1',revisao:1,aplicacaoId:'10000000-0000-4000-8000-0000000000c1'}});
+ await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('button',{name:/Expandir refeição/}).first().click();
+ await page.getByRole('button',{name:/^Simular alteração de/}).first().click();
+ const modal=page.getByRole('dialog',{name:'Simular alteração alimentar',exact:true});
+ await modal.getByLabel('Peso proposto (g)',{exact:true}).fill('150');await modal.getByLabel('Quantidade proposta',{exact:true}).fill('3');
+ await modal.getByRole('button',{name:'Adicionar como cenário',exact:true}).click();
+ await modal.getByRole('button',{name:'Ver comparação',exact:true}).click();
+ await expect(painel(page)).toContainText('2 colher de sopa (100 g) → 3 colher de sopa (150 g)');
+});
+
+test('NUX-B-6 no celular o resumo põe os cenários lado a lado; no computador a tabela basta',async({page},testInfo)=>{
+ await preparar(page);await adicionar(page,150);await adicionar(page,200);
+ const p=painel(page);await p.getByRole('button',{name:'Comparar cenários',exact:true}).click();
+ await expect(p.getByRole('row',{name:/^Energia/})).toBeVisible();
+ const resumo=p.getByRole('list',{name:'Resumo dos cenários',exact:true});
+ if(!testInfo.project.name.includes('mobile'))return expect(resumo).toBeHidden();
+ await expect(resumo.getByRole('listitem')).toHaveCount(2);
+ await expect(resumo.getByRole('listitem').first()).toContainText('Energia: 150 kcal · +50 (+50%)');
+ await expect(resumo.getByRole('listitem').last()).toContainText('Energia: 200 kcal · +100 (+100%)');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+});
+
+test('NUX-08 com alterações não salvas a lista explica por que os outros planos não abrem',async({page})=>{
+ await preparar(page);
+ const motivo=page.getByText('Para abrir outro plano, salve ou descarte antes as alterações deste rascunho.');
+ await expect(motivo).toHaveCount(0);
+ await page.getByLabel(/Por[cç][aã]o \(g\)/).first().fill('120');
+ await expect(motivo).toBeVisible();
 });

@@ -4,6 +4,7 @@ import { LibraryBig, Plus } from 'lucide-react';
 import { Botao } from '@/components/ui/botao';
 import { Cartao } from '@/components/ui/cartao';
 import { Campo, Selecao } from '@/components/ui/campo';
+import { rotuloCategoria } from '@/lib/questionarios-api';
 import type { WorkspaceQuestionarios } from './usar-workspace-questionarios';
 
 export function AreaBiblioteca({ workspace }: { workspace: WorkspaceQuestionarios }) {
@@ -23,7 +24,7 @@ export function AreaBiblioteca({ workspace }: { workspace: WorkspaceQuestionario
           <Campo type="search" value={buscaBiblioteca} onChange={(event) => setBuscaBiblioteca(event.target.value)} placeholder="Buscar por enunciado ou chave clínica" aria-label="Buscar na biblioteca de perguntas" />
           <Selecao value={categoriaBibliotecaId} onChange={(event) => setCategoriaBibliotecaId(event.target.value)} aria-label="Filtrar categoria da biblioteca">
             <option value="">Todas as categorias</option>
-            {categorias.map((categoria) => <option key={categoria.id} value={categoria.id}>{categoria.nome}</option>)}
+            {categorias.map((categoria) => <option key={categoria.id} value={categoria.id}>{rotuloCategoria(categoria.nome)}</option>)}
           </Selecao>
         </div>
         <p className="text-sm text-texto-suave">Selecione um formulário em Editor para incluir uma cópia independente da pergunta.</p>

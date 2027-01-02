@@ -6,16 +6,18 @@ import {ComparacaoPreviaAlimentar} from './comparacao-previa-alimentar';
 import type {OperacaoCenario} from '@/lib/cenarios-rascunho';
 import type {ResultadoAdicionarCenario} from './previa-alteracao-alimentar';
 interface Props {
- pacienteId:string;planoId:string;contexto:string;receitaNome:string;refeicaoNome:string;pedido:PedidoPreviaReceita;
+ pacienteId:string;planoId:string;contexto:string;receitaNome:string;refeicaoNome:string;/** Peso dos ingredientes para as porções pedidas; ausente quando algum peso não é conhecido. */gramas?:number;pedido:PedidoPreviaReceita;
  podeEditar:boolean;bloqueio?:string;conferirBase:()=>boolean;
  aoConfirmar:(p:PedidoPreviaReceita,fingerprint:string,signal:AbortSignal)=>Promise<boolean>;
  aoInvalidar:(status:number)=>void;
  aoAdicionarCenario?:(operacao:OperacaoCenario,literal:string,destino?:string)=>ResultadoAdicionarCenario;cenariosCheios?:boolean;
+ /** Leva ao painel "Comparar cenários" depois de fechar o diálogo. */
+ aoVerCenarios?:()=>void;
  /** M12-3: cenários com menos de quatro alterações, que podem receber esta alteração. */
  cenariosReceptores?:{chave:string;rotulo:string;titulo:string;resumo:string}[];
  aoAtivar:(ativo:boolean)=>void;aoConfirmando:(confirmando:boolean)=>void;aoConcluir:()=>void;
 }
-export function PreviaReceitaPlano({pacienteId,planoId,contexto,receitaNome,refeicaoNome,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios,cenariosReceptores,aoAtivar,aoConfirmando,aoConcluir}:Props){
+export function PreviaReceitaPlano({pacienteId,planoId,contexto,receitaNome,refeicaoNome,gramas,pedido,podeEditar,bloqueio,conferirBase,aoConfirmar,aoInvalidar,aoAdicionarCenario,cenariosCheios,cenariosReceptores,aoVerCenarios,aoAtivar,aoConfirmando,aoConcluir}:Props){
  const [dados,setDados]=useState<PreviaMicronutrientes|null>(null),[erro,setErro]=useState<string|null>(null),[cenarioAdicionado,setCenarioAdicionado]=useState<string|null>(null),[ocupado,setOcupado]=useState<'previa'|'confirmando'|null>(null);
  const controle=useRef<AbortController|null>(null),geracao=useRef(0),podeRef=useRef(podeEditar);
  useLayoutEffect(()=>{podeRef.current=podeEditar;});
@@ -24,7 +26,7 @@ export function PreviaReceitaPlano({pacienteId,planoId,contexto,receitaNome,refe
  function adicionarCenario(destino?:string){
   if(!aoAdicionarCenario||(cenariosCheios&&!destino)||ocupado||bloqueio||!podeRef.current)return;
   setErro(null);setCenarioAdicionado(null);
-  const literal=`${refeicaoNome}: + ${receitaNome}, ${new Intl.NumberFormat('pt-BR',{maximumFractionDigits:3}).format(pedido.operacao.porcoesDesejadas)} ${pedido.operacao.porcoesDesejadas===1?'porção':'porções'}`;
+  const literal=`${refeicaoNome}: + ${receitaNome}, ${new Intl.NumberFormat('pt-BR',{maximumFractionDigits:3}).format(pedido.operacao.porcoesDesejadas)} ${pedido.operacao.porcoesDesejadas===1?'porção':'porções'}${gramas===undefined?'':` (${new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1}).format(gramas)} g de ingredientes)`}`;
   const r=aoAdicionarCenario(pedido.operacao,literal,destino);
   if(r.ok)setCenarioAdicionado(destino?`Alteração adicionada ao ${r.rotulo}. Recalcule no painel “Comparar cenários” do editor.`:`${r.rotulo} adicionado. Compare no painel “Comparar cenários” do editor.`);else setErro(r.motivo);
  }
@@ -57,7 +59,7 @@ export function PreviaReceitaPlano({pacienteId,planoId,contexto,receitaNome,refe
   </div>
   {aoAdicionarCenario&&cenariosReceptores?.length?<ul className="grid gap-1 text-xs text-texto-suave" aria-label="Conteúdo dos cenários">{cenariosReceptores.map(a=><li key={a.chave} className="break-words">{a.titulo}: {a.resumo}</li>)}</ul>:null}
   {aoAdicionarCenario&&cenariosCheios?<p className="text-xs text-texto-suave">{cenariosReceptores?.length?'Limite de três cenários atingido. Remova um cenário ou junte esta alteração a um cenário existente.':'Limite de três cenários atingido. Remova um cenário no painel “Comparar cenários” para adicionar outro.'}</p>:null}
-  {cenarioAdicionado?<p role="status" className="text-sm">{cenarioAdicionado}</p>:null}
+  {cenarioAdicionado?<div className="flex flex-wrap items-center gap-2"><p role="status" className="text-sm">{cenarioAdicionado}</p>{aoVerCenarios?<Botao type="button" tamanho="sm" variante="secundario" onClick={()=>{descartar();aoConcluir();aoVerCenarios();}}>Ver comparação</Botao>:null}</div>:null}
   {ocupado?<p role="status">{ocupado==='previa'?'Calculando impacto…':'Confirmando a inserção. Aguarde antes de sair.'}</p>:null}
   {erro?<p role="alert" className="text-sm">{erro}</p>:null}
   {dados&&!bloqueio&&podeEditar?<><ComparacaoPreviaAlimentar dados={dados}/><Botao type="button" onClick={()=>void confirmar()} disabled={Boolean(ocupado)}>Confirmar impacto e inserir no rascunho</Botao></>:null}

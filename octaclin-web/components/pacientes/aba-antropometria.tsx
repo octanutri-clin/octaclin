@@ -7,6 +7,7 @@ import type { ContextoGestacaoApi } from '@/lib/gestacoes-paciente-api';
 import { AcompanhamentoPediatrico } from './acompanhamento-pediatrico';
 import { GestacoesPaciente } from './gestacoes-paciente';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ErroCampo, useErroCampo } from '@/components/ui/erro-campo';
 import { Botao } from '@/components/ui/botao';
 import { AreaTexto, Campo, Rotulo, Selecao } from '@/components/ui/campo';
 import { Cartao, CartaoCabecalho, CartaoConteudo, CartaoTitulo } from '@/components/ui/cartao';
@@ -200,6 +201,7 @@ export function AbaAntropometria(props: AbaAntropometriaProps) {
 }
 function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPediatria = false, dataNascimento, aoAlterarRascunho }: AbaAntropometriaProps) {
   const [condicaoAvaliacao,setCondicaoAvaliacao] = useState<'gestante'|'nao_gestante'|''>('');
+  const erroCampo = useErroCampo();
   const [confirmouCondicao,setConfirmouCondicao] = useState(false);
   const [confirmouDivergencia,setConfirmouDivergencia] = useState(false);
   const [contextoGestacao,setContextoGestacao] = useState<ContextoGestacaoApi>({});
@@ -303,7 +305,7 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
 
     if (!condicaoAvaliacao || !confirmouCondicao) {setErro('Confirme a condição na data da avaliação.');return;}
     if (condicaoAvaliacao !== 'gestante' && formulario.protocolo !== 'nenhum' && !formulario.sexo) {
-      setErro('Informe o sexo: os protocolos de composição corporal usam equações diferentes por sexo.');
+      erroCampo.apontar('sexo', 'Informe o sexo: os protocolos de composição corporal usam equações diferentes por sexo.');
       return;
     }
 
@@ -567,7 +569,7 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
             <CartaoTitulo>Nova avaliação</CartaoTitulo>
           </CartaoCabecalho>
           <CartaoConteudo>
-            <form onSubmit={salvar} className="grid gap-3">
+            <form onSubmit={salvar} onChange={erroCampo.limpar} className="grid gap-3">
           <fieldset className="grid gap-3 sm:col-span-2">
             <legend className="font-semibold">Condição na data da avaliação</legend>
             <p className="text-sm">Cadastro atual: {condicaoBiologica?.replaceAll('_',' ') ?? 'indisponível'}. Confirme a condição para a data registrada.</p>
@@ -602,9 +604,11 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
                     onChange={(evento) => setFormulario((atual) => ({ ...atual, alturaCm: evento.target.value }))}
                   />
                 </label>
+                <div className="grid content-start gap-1">
                 <label className="grid gap-1">
                   <Rotulo>Sexo</Rotulo>
                   <Selecao
+                    {...erroCampo.props('sexo')}
                     value={formulario.sexo}
                     onChange={(evento) =>
                       setFormulario((atual) => ({ ...atual, sexo: evento.target.value as SexoBiologico | '' }))
@@ -615,6 +619,8 @@ function AbaAntropometriaConteudo({ pacienteId, podeGerenciar, podeGerenciarPedi
                     <option value="masculino">Masculino</option>
                   </Selecao>
                 </label>
+                <ErroCampo de={erroCampo} campo="sexo" />
+                </div>
               </div>
 
               <div className="rounded-md border border-linha bg-superficie p-3" aria-live="polite">

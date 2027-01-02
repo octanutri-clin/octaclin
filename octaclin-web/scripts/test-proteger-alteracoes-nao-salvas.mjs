@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { destinoQueDescarta, haAlteracoesNaoSalvas, registrarProtecaoAntesUnload, registrarProtecaoNavegacao } from '../lib/proteger-alteracoes-nao-salvas.mjs';
+import { atenderSaidaDoHistorico, destinoQueDescarta, haAlteracoesNaoSalvas, instalarGuardaHistorico, registrarProtecaoAntesUnload, registrarProtecaoNavegacao } from '../lib/proteger-alteracoes-nao-salvas.mjs';
 
 function criarAlvo() {
   const listeners = new Set();
@@ -116,4 +116,91 @@ test('só o clique comum num link interno para outra página pede confirmação'
     clique('https://clinica.test/agenda', { target: { closest: () => null } }),
     clique('https://clinica.test/agenda', { link: { closest: (seletor) => (seletor === '[data-aviso-proprio]' ? {} : null) } })
   ]) assert.equal(sem, null);
+});
+
+/** Histórico mínimo: `go` muda o endereço e dispara o popstate na ordem de registro, como o navegador faz no `window`. */
+function criarJanela(caminhos, { comNavigation = true } = {}) {
+  const ouvintes = [];
+  const mudancas = [];
+  let atual = caminhos.length - 1;
+  const janela = {
+    get location() { return { pathname: caminhos[atual] }; },
+    history: {
+      go(passos) {
+        atual += passos;
+        for (const ouvinte of mudancas) ouvinte({ navigationType: 'traverse' });
+        let parado = false;
+        const evento = { stopImmediatePropagation() { parado = true; } };
+        for (const ouvinte of ouvintes) { if (!parado) ouvinte(evento); }
+      }
+    },
+    addEventListener(tipo, ouvinte) { assert.equal(tipo, 'popstate'); ouvintes.push(ouvinte); }
+  };
+  if (comNavigation) janela.navigation = {
+    get currentEntry() { return { index: atual }; },
+    addEventListener(tipo, ouvinte) { assert.equal(tipo, 'currententrychange'); mudancas.push(ouvinte); }
+  };
+  const telas = [];
+  instalarGuardaHistorico(janela);
+  janela.addEventListener('popstate', () => telas.push(janela.location.pathname));
+  return { janela, telas };
+}
+
+for (const comNavigation of [true, false]) {
+  test(`o Voltar com alterações devolve o endereço, não troca a tela e só segue se confirmado (Navigation API: ${comNavigation})`, () => {
+    const { janela, telas } = criarJanela(['/agenda', '/pacientes', '/pacientes/1'], { comNavigation });
+    const pedidos = [];
+    const retirar = atenderSaidaDoHistorico((seguir) => pedidos.push(seguir));
+    const limpar = registrarProtecaoNavegacao(true);
+    try {
+      janela.history.go(-1);
+      assert.equal(janela.location.pathname, '/pacientes/1');
+      assert.deepEqual(telas, []);
+      assert.equal(pedidos.length, 1);
+
+      janela.history.go(-1);
+      assert.equal(pedidos.length, 2, 'cancelar e voltar de novo pergunta outra vez');
+      pedidos[1]();
+      assert.equal(janela.location.pathname, '/pacientes');
+      assert.deepEqual(telas, ['/pacientes']);
+
+      // A liberação vale para uma saída só.
+      janela.history.go(-1);
+      assert.equal(pedidos.length, 3);
+      assert.equal(janela.location.pathname, '/pacientes');
+    } finally { limpar(); retirar(); }
+  });
+}
+
+test('pular duas páginas no histórico volta ao ponto certo', () => {
+  const { janela, telas } = criarJanela(['/agenda', '/pacientes', '/pacientes/1']);
+  const pedidos = [];
+  const retirar = atenderSaidaDoHistorico((seguir) => pedidos.push(seguir));
+  const limpar = registrarProtecaoNavegacao(true);
+  try {
+    janela.history.go(-2);
+    assert.equal(janela.location.pathname, '/pacientes/1');
+    pedidos[0]();
+    assert.deepEqual(telas, ['/agenda']);
+  } finally { limpar(); retirar(); }
+});
+
+test('sem alterações, na mesma página ou sem tela para perguntar, o Voltar segue direto', () => {
+  const pedidos = [];
+  let cenario = criarJanela(['/agenda', '/pacientes']);
+  let retirar = atenderSaidaDoHistorico(() => pedidos.push(1));
+  cenario.janela.history.go(-1);
+  assert.deepEqual(cenario.telas, ['/agenda']);
+
+  const limpar = registrarProtecaoNavegacao(true);
+  try {
+    cenario = criarJanela(['/pacientes/1', '/pacientes/1']);
+    cenario.janela.history.go(-1);
+    assert.deepEqual(cenario.telas, ['/pacientes/1']);
+    retirar();
+    cenario = criarJanela(['/agenda', '/pacientes']);
+    cenario.janela.history.go(-1);
+    assert.deepEqual(cenario.telas, ['/agenda']);
+    assert.deepEqual(pedidos, []);
+  } finally { limpar(); retirar(); }
 });
