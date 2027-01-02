@@ -504,6 +504,16 @@ test.describe('portal do paciente', () => {
     expect(portal.mensagemPortalEnviada()).toBe(true);
   });
 
+  test('avisos mostram o canal, sem o código interno do evento', async ({ page }) => {
+    await prepararPortal(page);
+    await page.goto('/portal/mensagens');
+
+    const avisos = page.locator('#notificacoes');
+    await expect(avisos.getByText('Lembrete de consulta').first()).toBeVisible();
+    await expect(avisos.getByText('WhatsApp', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(/agenda\.consulta/)).toHaveCount(0);
+  });
+
   test('aviso de plano publicado abre a seção do plano alimentar', async ({ page }) => {
     await prepararPortal(page);
     await page.route((url) => url.pathname === '/api/portal/paciente', async (route) => {

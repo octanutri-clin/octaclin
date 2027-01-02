@@ -158,7 +158,7 @@ function rotuloStatus(status: string) {
     em_andamento: 'Em andamento',
     concluida: 'Concluída',
     cancelada: 'Cancelada',
-    enviado: 'Disponivel',
+    enviado: 'Disponível',
     visualizado: 'Visualizado',
     respondido: 'Respondido',
     enviado_meta: 'Enviado',
@@ -188,7 +188,7 @@ function ehNotificacaoPendente(status: string) {
 function rotuloPrioridade(prioridade: string) {
   const mapa: Record<string, string> = {
     baixa: 'Baixa',
-    media: 'Media',
+    media: 'Média',
     alta: 'Alta'
   };
   return mapa[prioridade] ?? prioridade;
@@ -207,7 +207,7 @@ function rotuloCategoriaTarefa(categoria: string) {
     meta: 'Meta',
     tarefa: 'Tarefa',
     checkin: 'Check-in',
-    orientacao: 'Orientacao'
+    orientacao: 'Orientação'
   };
   return mapa[categoria] ?? categoria;
 }
@@ -216,7 +216,7 @@ function rotuloTipoMaterial(tipo: string) {
   const mapa: Record<string, string> = {
     link: 'Link',
     pdf_url: 'PDF',
-    orientacao: 'Orientacao'
+    orientacao: 'Orientação'
   };
   return mapa[tipo] ?? tipo;
 }
@@ -264,7 +264,7 @@ function rotuloStatusSolicitacaoLgpd(status: string) {
 function formatarValor(valor: unknown): string {
   if (valor === null || valor === undefined || valor === '') return 'Sem resposta';
   if (Array.isArray(valor)) return valor.length ? valor.map(formatarValor).join(', ') : 'Sem resposta';
-  if (typeof valor === 'boolean') return valor ? 'Sim' : 'Nao';
+  if (typeof valor === 'boolean') return valor ? 'Sim' : 'Não';
   if (typeof valor === 'number') return new Intl.NumberFormat('pt-BR').format(valor);
   if (typeof valor === 'string') return valor;
   return JSON.stringify(valor);
@@ -1244,10 +1244,7 @@ export function PortalPaciente({ secao }: { secao: SecaoPortal }) {
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="break-words text-sm font-semibold">{notificacao.titulo}</p>
-                            <p className="mt-1 text-xs text-texto-suave">
-                              {rotuloCanalNotificacao(notificacao.canal)}
-                              {notificacao.evento ? ` - ${notificacao.evento}` : ''}
-                            </p>
+                            <p className="mt-1 text-xs text-texto-suave">{rotuloCanalNotificacao(notificacao.canal)}</p>
                           </div>
                           <Etiqueta>{rotuloStatus(notificacao.status)}</Etiqueta>
                         </div>

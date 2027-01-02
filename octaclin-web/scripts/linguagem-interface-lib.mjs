@@ -2,6 +2,7 @@ import ts from 'typescript';
 
 export const termosInterface = new Map([
   ['acao', 'ação'],
+  ['media', 'média'],
   ['acoes', 'ações'],
   ['adesao', 'adesão'],
   ['alteracao', 'alteração'],
@@ -305,6 +306,9 @@ const substituicoesExatas = new Map([
   ['Traces sanitizados', 'Rastreamentos sanitizados'],
   // Palavras que também existem sem acento só entram com o contexto que tira a dúvida.
   ['Data invalida', 'Data inválida'],
+  ['Referencia: ', 'Referência: '],
+  ['Referencia comercial', 'Referência comercial'],
+  ['mesma referencia', 'mesma referência'],
   ['Você esta ', 'Você está '],
   ['não esta disponível', 'não está disponível'],
   ['já esta ', 'já está '],
@@ -396,6 +400,11 @@ function ehFrase(no) {
   return !ehComparacao(no);
 }
 
+/** Rótulo de uma palavra só em mapa de rótulos, como `media: 'Media'`. A maiúscula inicial separa rótulo de código, e `nome` costuma ser chave. */
+function ehRotuloDeMapa(no) {
+  return ts.isPropertyAssignment(no.parent) && no.parent.initializer === no && nomeNo(no.parent.name) !== 'nome' && /^\p{Lu}\p{Ll}+$/u.test(no.text);
+}
+
 function ehPedacoDeModelo(no) {
   return ts.isTemplateHead(no) || ts.isTemplateMiddle(no) || ts.isTemplateTail(no);
 }
@@ -414,7 +423,7 @@ function ehTextoVisivel(no, frases) {
   if (ehNomeAcessivelPlaywright(no)) return true;
   if (ts.isPropertyAssignment(pai) && propriedadesVisiveis.has(nomeNo(pai.name))) return true;
   if (estaEmArgumentoVisivel(no)) return true;
-  return frases && ehFrase(no);
+  return frases && (ehFrase(no) || ehRotuloDeMapa(no));
 }
 
 const FINAIS = new Map([['cao', 'ção'], ['coes', 'ções'], ['sao', 'são'], ['soes', 'sões']]);

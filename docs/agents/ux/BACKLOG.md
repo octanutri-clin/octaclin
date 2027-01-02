@@ -390,3 +390,38 @@ Só ortografia. Sem P0/P1; aplicados NUX-01, PUX-01 e PUX-02. BACKLOG: modelos p
 gestacional, que exige nova versão e decisão do proprietário (PUX-B-01); agenda, login e segurança, em PR própria. Simulações sequenciais pelo
 agente principal, não independentes.
 [A, B e C](reports/ACENTOS-MENSAGENS-ABC-2027-01-01/consolidado.md).
+
+## Situação em 2027-01-02: entregue e em aberto
+
+Adendo. As linhas antigas acima ficam como foram escritas. Onde esta seção disser algo diferente, vale esta. As revisões de 2027-01-02 foram simulações sequenciais pelo
+agente principal, não independentes.
+
+### Entregue nas revisões de 2027-01-02
+
+| Assunto | Relatório |
+| --- | --- |
+| Voltar e Sair perguntam antes de perder o que foi digitado, inclusive na conta da clínica; faixa de manutenção | [A, B e C](reports/CONSOLE-VOLTAR-E-SAIR-ABC-2027-01-02/consolidado.md) |
+| Falhas com "Tentar novamente", listas que não escondem itens, horário de Brasília na auditoria | [A, B e C](reports/CONSOLE-FALHAS-E-LISTAS-ABC-2027-01-02/consolidado.md) |
+| Erro ao lado do campo e modelos prontos com acento | [A, B e C](reports/CONSOLE-FORMULARIOS-E-MODELOS-ABC-2027-01-02/consolidado.md) |
+| Duplicar cenário e ajustes do plano | [A, B e C](reports/FOOD06-CENARIOS-AJUSTES-ABC-2027-01-02/consolidado.md) |
+| Acessibilidade e zoom em todas as telas | [A, B e C](reports/CONSOLE-TODAS-AS-TELAS-ZOOM-ABC-2027-01-02/consolidado.md) |
+| Prontuário carrega cada aba quando ela é aberta | [A, B e C](reports/PRONTUARIO-SOB-DEMANDA-ABC-2027-01-02/consolidado.md) |
+| Restrições: lista completa no editor, atalho para conferir, volta ao plano e nome da pessoa no portal (área desligada) | [A, B e C](reports/FOOD06-RESTRICOES-IDA-E-VOLTA-ABC-2027-01-02/consolidado.md) |
+| Guias rápidos da clínica e do paciente, e textos corrigidos no caminho | [A, B e C](reports/GUIAS-E-TEXTOS-ABC-2027-01-02/consolidado.md) |
+
+### FOOD07: as linhas "PENDENTE" do topo já foram entregues
+
+Aprovadas em 2026-10-28 e entregues com a FOOD07. Ver a [revisão B e C](../../../tasks/revisao-ux-pos-320-food07-b-c.md). Conferido no código em 2027-01-02: instruções próprias
+de cada cópia enviada e a frase "já estão nas quantidades para" no portal. O retorno ao mesmo conteúdo depois do login (PUX-06) continua em aberto.
+
+### Em aberto
+
+| Assunto | O que falta |
+| --- | --- |
+| Conta da clínica volta à primeira aba ao recarregar | P3, sem aprovação |
+| Texto em inglês do navegador quando a internet cai no primeiro acesso, na confirmação de identidade, no segundo fator e nas sessões ativas | Decisão do proprietário: são telas de login e segurança |
+| Lembrar a clínica, ao remarcar, que o paciente não recebe aviso | Aprovado, depois da fila do Google |
+| Aviso no sino quando um aviso de consulta parar | Aprovado, depois da fila do Google |
+| Link para os textos completos de Termos e Privacidade | Textos finais do proprietário |
+| Continuidade depois do login ao abrir um aviso de receita | Auditar antes de propor |
+| Teste com pessoas e com leitor de tela real | Nunca feito |

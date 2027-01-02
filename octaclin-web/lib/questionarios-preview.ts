@@ -15,6 +15,8 @@ export interface CampoPreview {
 
 function texto(configuracao: Record<string, unknown>, chave: string, padrao = '') {
   const valor = configuracao[chave];
+  // Perguntas antigas foram gravadas com o rótulo padrão sem acento.
+  if (valor === 'Nao') return 'Não';
   return typeof valor === 'string' ? valor : padrao;
 }
 
@@ -93,7 +95,7 @@ function atributosPorTipo(pergunta: PerguntaEditor, entrada: TipoEntradaPreview)
   if (entrada === 'sim_nao') {
     return {
       rotuloSim: texto(configuracao, 'rotuloSim', 'Sim'),
-      rotuloNao: texto(configuracao, 'rotuloNao', 'Nao')
+      rotuloNao: texto(configuracao, 'rotuloNao', 'Não')
     };
   }
   return {};

@@ -121,3 +121,8 @@ test('nos testes, titulo usado como filtro e resposta simulada do servidor ficam
   assert.match(corrigido, /message: 'Nao foi possivel concluir\.'/);
   assert.match(corrigido, /getByText\('Não foi possível'\)/);
 });
+
+test('encontra o rotulo de uma palavra so em mapa de rotulos, sem mexer em codigo', () => {
+  const codigo = `const ROTULO = { media: 'Media', enviado: 'Disponivel', evento: 'media', Referencia: chave };`;
+  assert.equal(corrigirCodigoInterface(codigo, 'teste.ts'), `const ROTULO = { media: 'Média', enviado: 'Disponível', evento: 'media', Referencia: chave };`);
+});

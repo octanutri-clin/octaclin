@@ -252,6 +252,8 @@ test.describe('formulario publico - indisponibilidade e recuperacao', () => {
     });
 
     await page.goto('/formularios/token-envio-instavel');
+    // Pergunta antiga, gravada com o rótulo sem acento, aparece escrita certa.
+    await expect(page.getByRole('button', { name: 'Não', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Sim' }).click();
     await expect(page.getByText('Rascunho salvo')).toBeVisible();
 

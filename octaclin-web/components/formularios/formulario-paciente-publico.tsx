@@ -30,6 +30,8 @@ function numero(configuracao: Record<string, unknown>, chave: string, padrao: nu
 
 function texto(configuracao: Record<string, unknown>, chave: string, padrao = '') {
   const valor = configuracao[chave];
+  // Perguntas antigas foram gravadas com o rótulo padrão sem acento.
+  if (valor === 'Nao') return 'Não';
   return typeof valor === 'string' ? valor : padrao;
 }
 
@@ -487,7 +489,7 @@ function CampoPergunta({
             {texto(pergunta.configuracao, 'rotuloSim', 'Sim')}
           </Botao>
           <Botao type="button" aria-pressed={valor === false} variante={valor === false ? 'primario' : 'secundario'} onClick={() => aoAlterar(false)}>
-            {texto(pergunta.configuracao, 'rotuloNao', 'Nao')}
+            {texto(pergunta.configuracao, 'rotuloNao', 'Não')}
           </Botao>
         </div>
       ) : null}

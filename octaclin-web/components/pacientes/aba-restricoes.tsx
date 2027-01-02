@@ -139,8 +139,10 @@ export function AbaRestricoes({ pacienteId, papel, podeGerenciar, focoInicial, a
     if (!focoPendente.current || estado.fase === 'carregando') return;
     const alvo = focoPendente.current === 'paraConferir' ? document.getElementById('restricoes-pendentes') : null;
     focoPendente.current = undefined;
-    alvo?.scrollIntoView({ block: 'start' });
-    (alvo ?? titulo.current)?.focus({ preventScroll: Boolean(alvo) });
+    // O título e o botão de volta ao plano continuam na tela junto com o grupo.
+    titulo.current?.scrollIntoView({ block: 'start' });
+    alvo?.scrollIntoView({ block: 'nearest' });
+    (alvo ?? titulo.current)?.focus({ preventScroll: true });
   }, [estado]);
 
   // PUX-01: aplica o foco pedido depois que a lista recarregada já está na tela (o formulário volta a existir).

@@ -182,6 +182,8 @@ test.describe('FOOD06 P4-1 — restrições no editor do plano', () => {
     await abrirPlano(page);
     await bloco(page).getByRole('button', { name: 'Ver o que falta conferir' }).click();
     await expect(page.getByRole('heading', { name: 'Para conferir (2)' })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Para conferir (2)' })).toBeInViewport();
+    await expect(page.getByRole('button', { name: 'Voltar ao plano alimentar' })).toBeInViewport();
     await page.getByRole('button', { name: 'Voltar ao plano alimentar' }).click();
     await expect(page.getByRole('tab', { name: 'Plano alimentar', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(bloco(page).getByRole('heading', { name: 'Restrições alimentares' })).toBeFocused();

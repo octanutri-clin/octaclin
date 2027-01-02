@@ -71,7 +71,7 @@ function configuracaoPadrao(tipo: TipoPergunta): Record<string, unknown> {
   if (tipo === 'metrica') return { unidade: '', minimo: 0, maximo: 100, passo: 1 };
   if (tipo === 'upload_midia') return { tiposAceitos: ['image/*'], maxArquivos: 1 };
   if (tipo === 'texto_longo') return { limiteCaracteres: 1000, placeholder: '' };
-  return { rotuloSim: 'Sim', rotuloNao: 'Nao' };
+  return { rotuloSim: 'Sim', rotuloNao: 'Não' };
 }
 
 function opcoesPadraoMultipla() {
@@ -103,7 +103,7 @@ export function listaTextoConfig(configuracao: Record<string, unknown>, chave: s
 export function formatarValorResposta(valor: unknown): string {
   if (valor === null || valor === undefined || valor === '') return 'Sem resposta';
   if (Array.isArray(valor)) return valor.length ? valor.map(formatarValorResposta).join(', ') : 'Sem resposta';
-  if (typeof valor === 'boolean') return valor ? 'Sim' : 'Nao';
+  if (typeof valor === 'boolean') return valor ? 'Sim' : 'Não';
   if (typeof valor === 'number') return new Intl.NumberFormat('pt-BR').format(valor);
   if (typeof valor === 'string') return valor;
   return JSON.stringify(valor);

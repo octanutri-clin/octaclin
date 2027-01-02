@@ -1350,7 +1350,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
                   {dados.resumo.proximaConduta?.descricao ?? 'Nenhuma ação prioritaria foi identificada nos registros atuais.'}
                 </p>
                 {dados.resumo.proximaConduta?.dataReferencia ? (
-                  <p className="mt-2 text-xs text-texto-suave">Referencia: {formatarDataHora(dados.resumo.proximaConduta.dataReferencia)}</p>
+                  <p className="mt-2 text-xs text-texto-suave">Referência: {formatarDataHora(dados.resumo.proximaConduta.dataReferencia)}</p>
                 ) : null}
               </div>
               {dados.resumo.proximaConduta ? (
@@ -1667,7 +1667,7 @@ function ProntuarioPacienteConteudo({ pacienteId }: { pacienteId: string }) {
               }
             >
               <option value="baixa">Baixa</option>
-              <option value="media">Media</option>
+              <option value="media">Média</option>
               <option value="alta">Alta</option>
             </select>
           </label>

@@ -378,7 +378,7 @@ export function AreaEditor({ workspace }: { workspace: WorkspaceQuestionarios })
                   <label className="space-y-1.5">
                     <Rotulo>Rótulo não</Rotulo>
                     <Campo
-                      value={textoConfig(perguntaSelecionada.configuracao, 'rotuloNao', 'Nao')}
+                      value={textoConfig(perguntaSelecionada.configuracao, 'rotuloNao', 'Não')}
                       onChange={(event) => atualizarConfiguracao('rotuloNao', event.target.value)}
                     />
                   </label>

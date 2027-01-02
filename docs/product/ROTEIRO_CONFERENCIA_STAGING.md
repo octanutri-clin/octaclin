@@ -2,6 +2,8 @@
 
 Para o proprietário conferir no celular o que mudou nas telas. Leva uns 20 minutos. Cada item diz o que fazer e o que deve aparecer.
 
+Para aprender a usar cada tela, veja o [guia da clínica](GUIA_RAPIDO_CLINICA.md) e o [guia do paciente](GUIA_RAPIDO_PACIENTE.md).
+
 ## Antes de começar
 
 - Use só o ambiente de staging e pacientes fictícios. Nenhum dado de pessoa real, nem em foto de tela.

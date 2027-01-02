@@ -91,7 +91,7 @@ export function rotuloStatusLgpd(status: StatusSolicitacaoLgpd) {
   const mapa: Record<StatusSolicitacaoLgpd, string> = {
     recebida: 'Recebida',
     em_tratamento: 'Em tratamento',
-    concluida: 'Concluida',
+    concluida: 'Concluída',
     indeferida: 'Indeferida'
   };
   return mapa[status];
@@ -134,7 +134,7 @@ export function rotuloPlano(plano: SolicitacaoAssinaturaOperacional['planoAtualI
 export function rotuloStatusAssinatura(status: SolicitacaoAssinaturaOperacional['status']) {
   const mapa: Record<SolicitacaoAssinaturaOperacional['status'], string> = {
     pendente: 'Pendente',
-    concluida: 'Concluida',
+    concluida: 'Concluída',
     cancelada: 'Cancelada'
   };
   return mapa[status];
@@ -153,7 +153,7 @@ export function rotuloStatusAlertas(status: DadosOperacionais['alertasOperaciona
   const mapa: Record<DadosOperacionais['alertasOperacionais']['status'], string> = {
     ok: 'OK',
     informativo: 'Informativo',
-    atencao: 'Atencao',
+    atencao: 'Atenção',
     critico: 'Critico'
   };
   return mapa[status];

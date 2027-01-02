@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { instante, pacienteId, preparar } from './fixtures-console-sintetico.mjs';
+import { instante, pacienteId, preparar, respostasPlano, urlPlano } from './fixtures-console-sintetico.mjs';
 
 const chave = { id: 'chave-sintetica', nome: 'Chave sintética', prefixo: 'sintetico', escopos: ['pacientes:ler'], criadoEm: instante };
 const base = '/api/profissional/integracoes';
@@ -85,4 +85,19 @@ test.describe('Perfil no portal do paciente', () => {
     await expect(page.getByText('Internal server error')).toHaveCount(0);
     await expect(page.locator('#perfil').getByLabel('Nome').first()).toHaveValue('Nome Digitado');
   });
+});
+
+test('plano alimentar: a bolinha da chave fica dentro dela e não cobre o texto', async ({ context, page }) => {
+  await preparar(context, { respostas: respostasPlano });
+  await page.goto(urlPlano);
+  const chave = page.getByRole('switch').first();
+  await expect(chave).toContainText('Visível');
+  const medidas = await chave.evaluate((no) => {
+    const [trilho, texto] = no.children;
+    const caixa = (elemento) => { const { left, right } = elemento.getBoundingClientRect(); return { left, right }; };
+    return { trilho: caixa(trilho), bolinha: caixa(trilho.firstElementChild), texto: caixa(texto) };
+  });
+  expect(medidas.bolinha.left).toBeGreaterThanOrEqual(medidas.trilho.left);
+  expect(medidas.bolinha.right).toBeLessThanOrEqual(medidas.trilho.right);
+  expect(medidas.bolinha.right).toBeLessThan(medidas.texto.left);
 });

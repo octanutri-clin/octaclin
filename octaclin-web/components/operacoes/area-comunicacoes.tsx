@@ -115,7 +115,7 @@ export function AreaComunicacoes({ controlador }: { controlador: PainelOperacoes
                 <p className="mt-1 break-all text-xs text-texto-suave">{falha.resumo ?? falha.referenciaId}</p>
               </div>
               <div className="text-xs text-texto-suave">
-                <p className="break-all">Referencia: {falha.referenciaId}</p>
+                <p className="break-all">Referência: {falha.referenciaId}</p>
                 <p className="mt-1">Criado em {formatarData(falha.criadoEm)}</p>
                 {falha.tentativas !== undefined ? <p className="mt-1">{falha.tentativas} tentativas</p> : null}
               </div>
