@@ -489,6 +489,8 @@ test.describe('portal do cliente', () => {
     await expect(painel.getByText('LGPD-EXEMPLO')).toBeVisible();
     await painel.getByRole('button', { name: 'Ver pedido' }).click();
     await expect(painel.getByText('Corrigir um dado cadastral de exemplo.')).toBeVisible();
+    await expect(painel.getByText(/01\/10\/2026,? 07:00 \(horário de Brasília\)/).first()).toBeVisible();
+    await expect(painel.getByText('UTC')).toHaveCount(0);
     await painel.getByRole('button', { name: 'Iniciar tratativa' }).click();
     await expect(painel.getByRole('button', { name: 'Iniciar tratativa' })).toHaveCount(0);
     expect(triagens).toBe(1);
