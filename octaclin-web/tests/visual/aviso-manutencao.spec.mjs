@@ -46,3 +46,29 @@ test('aviso de manutenção some sozinho quando a janela termina, com a página 
   await page.clock.fastForward('05:00');
   await expect(faixa(page)).toHaveCount(0);
 });
+
+test('a faixa recolhida diz dia e hora em uma linha e continua recolhida ao trocar de tela', async ({ page }) => {
+  await page.goto('/login');
+  const alturaAberta = (await faixa(page).boundingBox()).height;
+  await faixa(page).getByRole('button', { name: 'Recolher o aviso de manutenção' }).click();
+  await expect(faixa(page)).toContainText('Manutenção: domingo, 12/01, às 22:00');
+  await expect(faixa(page)).not.toContainText('ficará fora do ar');
+  expect((await faixa(page).boundingBox()).height).toBeLessThanOrEqual(alturaAberta);
+  const axe = await new AxeBuilder({ page }).include('aside[aria-label="Manutenção programada"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  expect(axe.violations).toEqual([]);
+  await page.evaluate(() => window.next.router.push('/esqueci-senha'));
+  await expect(page).toHaveURL(/\/esqueci-senha$/, { timeout: 30_000 });
+  await expect(faixa(page)).not.toContainText('ficará fora do ar');
+  await faixa(page).getByRole('button', { name: 'Mostrar o aviso de manutenção completo' }).click();
+  await expect(faixa(page)).toContainText('ficará fora do ar');
+});
+
+test('na última hora a faixa recolhida volta aberta e não recolhe mais', async ({ page }) => {
+  await page.clock.install({ time: new Date('2031-01-12T23:55:00.000Z') });
+  await page.goto('/login');
+  await faixa(page).getByRole('button', { name: 'Recolher o aviso de manutenção' }).click();
+  await expect(faixa(page)).not.toContainText('ficará fora do ar');
+  await page.clock.fastForward('10:00');
+  await expect(faixa(page)).toContainText('ficará fora do ar');
+  await expect(faixa(page).getByRole('button')).toHaveCount(0);
+});

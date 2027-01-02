@@ -1,41 +1,54 @@
 'use client';
 
 import type { Route } from 'next';
-import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
 import { ModalConfirmacao } from '@/components/ui/modal';
-import { destinoQueDescarta, haAlteracoesNaoSalvas } from '@/lib/proteger-alteracoes-nao-salvas.mjs';
+import { anotarPosicaoDoHistorico, atenderSaidaDoHistorico, destinoQueDescarta, haAlteracoesNaoSalvas } from '@/lib/proteger-alteracoes-nao-salvas.mjs';
 
 const EVENTO_SAIDA = 'octaclin:pedir-saida';
 
-/** Para navegação por código (busca rápida): devolve true quando a saída ficou à espera de confirmação. */
-export function pedirSaida(destino: string): boolean {
+/**
+ * Para saídas por código (busca rápida, "Sair" da conta): devolve true quando a saída ficou à espera de confirmação.
+ * Recebe o destino ou o que fazer se a pessoa confirmar.
+ */
+export function pedirSaida(saida: string | (() => void)): boolean {
   if (!haAlteracoesNaoSalvas()) return false;
-  window.dispatchEvent(new CustomEvent(EVENTO_SAIDA, { detail: destino }));
+  window.dispatchEvent(new CustomEvent(EVENTO_SAIDA, { detail: saida }));
   return true;
 }
 
-/** Pergunta antes de um link do sistema descartar o que foi digitado e ainda não foi salvo. */
+/** Pergunta antes de um link do sistema, do botão Voltar ou do "Sair" descartar o que foi digitado e ainda não foi salvo. */
 export function GuardaSaida() {
   const router = useRouter();
-  const [destino, setDestino] = useState<string | null>(null);
+  const pathname = usePathname();
+  const routerRef = useRef(router);
+  const [pedido, setPedido] = useState<{ sair: () => void } | null>(null);
+
+  useEffect(() => { routerRef.current = router; }, [router]);
+  useEffect(() => { anotarPosicaoDoHistorico(); }, [pathname]);
 
   useEffect(() => {
+    const abrir = (destino: string) => setPedido({ sair: () => routerRef.current.push(destino as Route) });
     function aoClicar(evento: MouseEvent) {
       if (!haAlteracoesNaoSalvas()) return;
-      const pedido = destinoQueDescarta(evento, window.location);
-      if (!pedido) return;
+      const destino = destinoQueDescarta(evento, window.location);
+      if (!destino) return;
       evento.preventDefault();
       evento.stopPropagation();
-      setDestino(pedido);
+      abrir(destino);
     }
     function aoPedir(evento: Event) {
-      setDestino((evento as CustomEvent<string>).detail);
+      const saida = (evento as CustomEvent<string | (() => void)>).detail;
+      if (typeof saida === 'string') abrir(saida);
+      else setPedido({ sair: saida });
     }
+    const pararHistorico = atenderSaidaDoHistorico((seguir) => setPedido({ sair: seguir }));
     // Na captura, antes de o link do Next tratar o clique.
     document.addEventListener('click', aoClicar, true);
     window.addEventListener(EVENTO_SAIDA, aoPedir);
     return () => {
+      pararHistorico();
       document.removeEventListener('click', aoClicar, true);
       window.removeEventListener(EVENTO_SAIDA, aoPedir);
     };
@@ -43,16 +56,16 @@ export function GuardaSaida() {
 
   return (
     <ModalConfirmacao
-      aberto={destino !== null}
+      aberto={pedido !== null}
       titulo="Sair sem salvar"
       mensagem="Há dados preenchidos nesta tela que ainda não foram salvos. Se você sair agora, eles serão perdidos."
       rotuloConfirmar="Sair sem salvar"
       rotuloCancelar="Continuar editando"
-      aoCancelar={() => setDestino(null)}
+      aoCancelar={() => setPedido(null)}
       aoConfirmar={() => {
-        const escolhido = destino;
-        setDestino(null);
-        if (escolhido) router.push(escolhido as Route);
+        const escolhido = pedido;
+        setPedido(null);
+        escolhido?.sair();
       }}
     />
   );

@@ -104,6 +104,56 @@ test.describe('Sair pelo menu com dados não salvos', () => {
     await expect(page).toHaveURL(/\/agenda/, { timeout: 30_000 });
   });
 
+  test('o botão Voltar do navegador espera a confirmação e não muda a tela nem o endereço', async ({ context, page }) => {
+    await preparar(context);
+    await page.goto('/agenda');
+    // Navegação interna de verdade: o roteador do Next cuida do Voltar.
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => window.next.router.push('/pacientes'));
+    await expect(page).toHaveURL(/\/pacientes$/, { timeout: 30_000 });
+    await expect(page.getByRole('heading', { level: 1, name: /Pacientes/ })).toBeVisible({ timeout: 30_000 });
+    await page.waitForLoadState('networkidle');
+    await page.evaluate((destino) => window.next.router.push(destino), prontuario('exames_laboratoriais'));
+    const campo = page.getByLabel('Laboratório', { exact: true });
+    await expect(campo).toBeVisible({ timeout: 30_000 });
+    await campo.fill('Laboratório sintético');
+
+    await page.evaluate(() => window.history.back());
+    const dialogo = dialogoSaida(page);
+    await expect(dialogo).toBeVisible();
+    await expect(page).toHaveURL(/exames_laboratoriais/);
+    await dialogo.getByRole('button', { name: 'Continuar editando' }).click();
+    await expect(campo).toHaveValue('Laboratório sintético');
+
+    await page.evaluate(() => window.history.back());
+    await dialogo.getByRole('button', { name: 'Sair sem salvar' }).click();
+    await expect(page).toHaveURL(/\/pacientes$/, { timeout: 30_000 });
+    await expect(campo).toHaveCount(0);
+    // Saiu de verdade: o próximo Voltar não pergunta e chega à tela anterior.
+    await page.evaluate(() => window.history.back());
+    await expect(page).toHaveURL(/\/agenda$/, { timeout: 30_000 });
+    await expect(dialogo).toHaveCount(0);
+  });
+
+  test('"Sair" da conta espera a confirmação antes de encerrar a sessão', async ({ context, page }) => {
+    await digitar(context, page);
+    const saidas = [];
+    page.on('request', (pedido) => { if (/\/logout|\/sair/.test(pedido.url())) saidas.push(pedido.url()); });
+    const abrir = async () => {
+      await page.getByRole('button', { name: /^Abrir menu da conta/ }).click();
+      await page.getByRole('menuitem', { name: 'Sair', exact: true }).click();
+    };
+    await abrir();
+    const dialogo = dialogoSaida(page);
+    await expect(dialogo).toBeVisible();
+    expect(saidas).toEqual([]);
+    await dialogo.getByRole('button', { name: 'Continuar editando' }).click();
+    await expect(page.getByLabel('Laboratório', { exact: true })).toHaveValue('Laboratório sintético');
+    await abrir();
+    await dialogo.getByRole('button', { name: 'Sair sem salvar' }).click();
+    await expect.poll(() => saidas.length).toBe(1);
+  });
+
   test('a busca rápida também espera', async ({ context, page }) => {
     await digitar(context, page);
     await page.keyboard.press('Control+k');

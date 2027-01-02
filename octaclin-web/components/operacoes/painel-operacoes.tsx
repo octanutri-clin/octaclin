@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { RefreshCcw } from 'lucide-react';
 import { Abas } from '@/components/ui/abas';
+import { pedirSaida } from '@/components/app/guarda-saida';
 import { Botao } from '@/components/ui/botao';
 import { Cartao, CartaoConteudo } from '@/components/ui/cartao';
 import { AlertaOperacional, AlertaSucesso, BarraCarregamento } from '@/components/ui/feedback';
@@ -78,7 +79,7 @@ export function PainelOperacoes() {
               {sessao ? `${sessao.tenantSlug} em ${sessao.apiUrl}` : 'Validando acesso operacional'}
             </p>
           </div>
-          <Botao onClick={encerrarSessao} variante="fantasma">
+          <Botao onClick={() => { if (!pedirSaida(() => void encerrarSessao())) void encerrarSessao(); }} variante="fantasma">
             Sair
           </Botao>
           <Botao variante="primario" onClick={carregar} disabled={carregando}>
