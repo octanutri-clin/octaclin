@@ -1,11 +1,13 @@
 'use client';
 import { useId, useState } from 'react';
+import { ArrowUp } from 'lucide-react';
 import {
-  situacaoRespostas, resumirComparacao, MOTIVOS_COMPARACAO_FACTUAL,
+  codigosAcimaDoUl, situacaoRespostas, resumirComparacao, MOTIVOS_COMPARACAO_FACTUAL,
   type ReferenciaNutrienteFactual, type ReferenciasFactuais, type RespostasPacienteReferencias
 } from '@/lib/referencias-dieteticas-factuais';
+import { CAMPOS_MICRONUTRIENTES_PLANO } from '@/lib/micronutrientes-plano';
 import {
-  AVISO_CONTEXTO_TITULO, AVISO_FORA_DO_ESCOPO, COMO_LER, COMO_LER_TITULO, MOTIVO_COMPARACAO_CURTO, MOTIVO_COMPARACAO_LONGO, MOTIVO_CONTEXTO_TEXTO,
+  ACIMA_DO_UL_TITULO, AVISO_CONTEXTO_TITULO, AVISO_FORA_DO_ESCOPO, COMO_LER, COMO_LER_TITULO, MOTIVO_COMPARACAO_CURTO, MOTIVO_COMPARACAO_LONGO, MOTIVO_CONTEXTO_TEXTO,
   PENDENCIA_TEXTO, textoFonteReferencias, textoReferencia, textoRespostasAtivas, textoResumoComparacao, textoUl
 } from '@/lib/textos-referencias-dieteticas';
 
@@ -103,6 +105,22 @@ export function AvisosReferencias({ referencias, pacienteId, desabilitado, aoCon
   </div>;
 }
 
+/** Destaque de quem passa do UL: negrito e seta. Sem cor de alerta, porque passar do UL não é, por si só, um diagnóstico. */
+export function TextoAcimaDoUl({ children }: { children: string }) {
+  return <strong className="font-semibold text-tinta" data-acima-do-ul="true"><ArrowUp size={14} aria-hidden="true" className="mr-0.5 inline align-text-bottom" />{children}</strong>;
+}
+
+/** Nutrientes acima do UL, listados antes da tabela para ninguém precisar procurar linha por linha. */
+export function NutrientesAcimaDoUl({ conjuntos }: { conjuntos: { rotulo?: string; referencias: ReferenciasFactuais }[] }) {
+  const nomes = (r: ReferenciasFactuais) => codigosAcimaDoUl(r).map(codigo => CAMPOS_MICRONUTRIENTES_PLANO.find(c => c.codigo === codigo)?.rotulo ?? codigo).join(', ');
+  const linhas = conjuntos.map(c => ({ rotulo: c.rotulo, nomes: nomes(c.referencias) })).filter(l => l.nomes);
+  if (!linhas.length) return null;
+  return <div role="group" aria-label={ACIMA_DO_UL_TITULO} className="grid gap-1 text-sm">
+    <p className="font-medium">{ACIMA_DO_UL_TITULO}:</p>
+    <ul className="list-disc pl-5">{linhas.map((l, i) => <li key={i} className="break-words">{l.rotulo ? `${l.rotulo}: ` : ''}{l.nomes}</li>)}</ul>
+  </div>;
+}
+
 /** Célula da coluna Referência: duas linhas curtas do mesmo padrão em todo nutriente. */
 export function CelulaReferencia({ codigo, ativa, comparacao, paraFolha = false }: { codigo: string; ativa: boolean; comparacao?: ReferenciaNutrienteFactual; paraFolha?: boolean }) {
   if (!ativa) return <span className="text-texto-suave">Não solicitada</span>;
@@ -119,7 +137,8 @@ export function CelulaReferencia({ codigo, ativa, comparacao, paraFolha = false 
     // UL não estabelecido é explicado uma vez no "Como ler" e nos detalhes, não repetido em cada linha.
     if (ul.estado === 'indisponivel' && ul.motivo !== 'nao_estabelecido') linhas.push({ chave: 'ul', texto: `UL não comparável${curto(ul.motivo)}` });
   }
-  return <>{linhas.map(l => <p key={l.chave}>{l.texto}</p>)}</>;
+  const acima = !paraFolha && ul.estado === 'comparavel' && ul.posicao === 'acima';
+  return <>{linhas.map(l => <p key={l.chave}>{l.chave === 'ul' && acima ? <TextoAcimaDoUl>{l.texto}</TextoAcimaDoUl> : l.texto}</p>)}</>;
 }
 
 /** Só as exceções da linha, dentro dos detalhes que já existem; o contexto vai no aviso único. */

@@ -4,7 +4,7 @@ import { fonteRegistroRascunho } from '@/lib/registro-analise-factual';
 
 import { PreviaReceitaPlano } from './previa-receita-plano';
 import { PreviaAlteracaoAlimentar, type ResultadoAdicionarCenario } from './previa-alteracao-alimentar';
-import { ComparacaoCenariosRascunho, referenciasCenariosIniciais, type CenarioDefinido, type EstadoReferenciasCenarios } from './comparacao-cenarios-rascunho';
+import { ComparacaoCenariosRascunho, ID_PAINEL_CENARIOS, referenciasCenariosIniciais, type CenarioDefinido, type EstadoReferenciasCenarios } from './comparacao-cenarios-rascunho';
 import { LIMITE_CENARIOS_RASCUNHO, LIMITE_OPERACOES_CENARIO, aplicarCenarioRascunhoPlano, cenariosParaGuardar, motivoRecusaOperacaoCenario, nomeCenario, novoCenario, type OperacaoCenario } from '@/lib/cenarios-rascunho';
 import { confirmarPreviaMicronutrientesPlano, type PedidoPreviaMicronutrientes, type PedidoOperacaoPrevia } from '@/lib/previa-micronutrientes-plano';
 
@@ -600,6 +600,16 @@ function mover<T>(itens: T[], origem: number, destino: number): T[] {
   const [item] = copia.splice(origem, 1);
   copia.splice(destino, 0, item);
   return copia;
+}
+
+/**
+ * Voltar ao formulário anterior usa o salvamento comum. Equivalência e origem de grupo dependem do contexto gravado com a
+ * alternativa, que o cenário pode ter removido: nesses itens o desfazer não é oferecido.
+ */
+function podeVoltarAoFormulario(antes: FormularioPlano, depois: FormularioPlano): boolean {
+  const atuais = new Map(depois.refeicoes.flatMap((r) => r.itens).map((item) => [item.chaveCliente, JSON.stringify(item)]));
+  return antes.refeicoes.flatMap((r) => r.itens).every((item) => atuais.get(item.chaveCliente) === JSON.stringify(item)
+    || item.substituicoes.every((alternativa) => !alternativa.equivalencia && !alternativa.origemGrupo));
 }
 
 function mensagemEstadoAutosave(estado: EstadoSalvamentoPlano): string {
@@ -1732,6 +1742,8 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   const [alterado, setAlterado] = useState(false);
   const [copiaEmAndamento, setCopiaEmAndamento] = useState(false);
   const [podeDesfazerGrupo, setPodeDesfazerGrupo] = useState(false);
+  /** Última aplicação de cenário. `depois` é o próprio formulário carregado: qualquer edição ou nova leitura o troca e encerra o desfazer. */
+  const [aplicacaoCenario, setAplicacaoCenario] = useState<{ cenario: CenarioDefinido; antes: FormularioPlano; depois: FormularioPlano } | null>(null);
   const coordenadorEdicaoRef = useRef<CoordenadorEdicaoPlano<DocumentoEdicaoPlano> | null>(null);
   const posseEdicaoRef = useRef(false);
   const operacaoRascunhoRef = useRef<Promise<void> | null>(null);
@@ -2205,6 +2217,24 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
   }
   function removerCenario(chave: string) {
     setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.filter((c) => c.chave !== chave) }));
+  }
+  /** Atalho dos diálogos. Espera o diálogo fechar, porque ele devolve o foco a quem o abriu. */
+  function verCenarios() {
+    window.setTimeout(() => {
+      const painel = document.getElementById(ID_PAINEL_CENARIOS);
+      painel?.scrollIntoView({ block: 'start' });
+      painel?.focus({ preventScroll: true });
+    }, 0);
+  }
+  /** NUX-B-5: devolve o rascunho ao que era antes do cenário, pelo salvamento comum, e o cenário volta para a lista. */
+  function desfazerAplicacaoCenario() {
+    if (!aplicacaoCenario || formularioAtualRef.current !== aplicacaoCenario.depois || !permiteEscreverRascunho()) return;
+    const { cenario, antes } = aplicacaoCenario;
+    setAplicacaoCenario(null);
+    atualizar(() => antes);
+    setCenariosEstado((atual) => atual.dono !== donoCenarios || atual.lista.length >= LIMITE_CENARIOS_RASCUNHO || atual.lista.some((c) => c.chave === cenario.chave || c.rotulo === cenario.rotulo)
+      ? atual : { ...atual, lista: [...atual.lista, { chave: cenario.chave, rotulo: cenario.rotulo, nome: cenario.nome, alteracoes: cenario.alteracoes }] });
+    setSucesso(`Aplicação do ${nomeCenario(cenario)} desfeita na tela. Salve o rascunho para confirmar.`);
   }
   // NUX-B-04: a lista nova faz o resultado em voo ser descartado (mesma conferência do "adicionar"); sem resultado, exige recalcular.
   function removerAlteracaoCenario(chave: string, indice: number) {
@@ -2819,6 +2849,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                   </li>
                 ))}
               </ul>
+              {alterado && planos.some((item) => item.id !== planoId) ? <p className="text-xs text-texto-suave">Para abrir outro plano, salve ou descarte antes as alterações deste rascunho.</p> : null}
               {totalPlanos > LIMITE_PLANOS_LISTA ? (
                 <nav className="flex items-center justify-between gap-2 border-t border-linha pt-3" aria-label="Paginação de planos alimentares">
                   <button type="button" className="min-h-11 rounded-md border border-linha px-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaria disabled:opacity-50" disabled={paginaPlanos <= 1 || carregando || Boolean(operacao) || alterado || copiaEmAndamento} onClick={() => mudarPaginaPlanos(paginaPlanos - 1)} aria-label="Página anterior de planos">
@@ -2846,10 +2877,17 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
           </Cartao> : null}
         </aside>
 
-        <main className="grid min-w-0 content-start gap-4">
+        <div className="grid min-w-0 content-start gap-4">
           <div aria-live="polite" className="grid gap-2">
             {erro ? <AlertaOperacional mensagem={erro} /> : null}
             {sucesso ? <div role="status" className="flex items-start gap-2 rounded-md border border-sucesso-borda bg-sucesso-suave px-4 py-3 text-sm text-sucesso-forte"><CheckCircle2 size={17} className="mt-0.5 shrink-0" />{sucesso}</div> : null}
+            {aplicacaoCenario && formulario === aplicacaoCenario.depois && !alterado && edicaoEntreAbas.podeEditar ? <div>
+              <Botao type="button" tamanho="sm" variante="secundario" disabled={Boolean(operacao) || copiaEmAndamento} onClick={desfazerAplicacaoCenario}>Desfazer a aplicação do {aplicacaoCenario.cenario.rotulo}</Botao>
+            </div> : null}
+            {estadoAutosave === 'acesso-negado' && cenarios.length ? <div role="alert" className="grid justify-items-start gap-2 rounded-md border border-alerta-borda bg-alerta-suave px-4 py-3 text-sm text-alerta-forte">
+              <p>{cenarios.length === 1 ? 'O cenário existe só nesta tela e se perde' : `Os ${cenarios.length} cenários existem só nesta tela e se perdem`} se você recarregar a página. Se a sua sessão terminou, entre de novo em outra aba do navegador, volte aqui e use “Reconciliar”.</p>
+              <a href="/login" target="_blank" rel="noopener" className="inline-flex min-h-11 items-center font-semibold underline">Entrar em outra aba</a>
+            </div> : null}
             {alterado && plano?.draft ? <div role="status" className="rounded-md border border-alerta-borda bg-alerta-suave px-4 py-3 text-sm text-alerta-forte">Existem alterações não salvas neste rascunho.</div> : null}
             {ativacaoNaoConfirmada ? <div className="rounded-md border border-alerta-borda bg-alerta-suave p-3 text-sm text-alerta-forte">
               <p>Não foi possível confirmar a última alteração de visibilidade. Consulte o estado atualizado antes de tentar novamente.</p>
@@ -2933,9 +2971,11 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                       const base = { rascunhoIdEsperado: plano.draft!.id, rascunhoRevisaoEsperada: plano.draft!.rascunhoRevisao ?? 0, ativacaoRevisaoEsperada: plano.ativacaoRevisao ?? 0 };
                       const operacoes = cenario.alteracoes.map((a) => a.operacao);
                       // Uma alteração segue a confirmação M04 (M12-2); várias usam a rota própria, que grava tudo ou nada.
+                      const antes = formularioAtualRef.current;
                       const salvo = await confirmarPreviaEditor({ ...base, operacao: operacoes[0] } as PedidoOperacaoPrevia, fingerprint, signal,
                         operacoes.length > 1 ? (planoId, s) => aplicarCenarioRascunhoPlano(pacienteId, planoId, base, operacoes, fingerprint, s) : undefined);
                       if (salvo) {
+                        setAplicacaoCenario(podeVoltarAoFormulario(antes, formularioAtualRef.current) ? { cenario, antes, depois: formularioAtualRef.current } : null);
                         // Só remove a alternativa aplicada; se uma alteração entrou durante a aplicação, ela fica na lista (R4 P3-3).
                         setCenariosEstado((atual) => ({ ...atual, lista: atual.lista.filter((c) => c.chave !== cenario.chave || c.alteracoes !== cenario.alteracoes) }));
                         setSucesso(`${nomeCenario(cenario)} aplicado ao rascunho${operacoes.length > 1 ? ` (${operacoes.length} alterações gravadas juntas)` : ''}. Os demais cenários ficaram desatualizados; recalcule antes de aplicar outro. A publicação permanece separada.`);
@@ -3086,12 +3126,12 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                     renderizarImpactoReceita={plano.draft?.edicaoEstado==='materializada'?(receita,eventos)=><PreviaReceitaPlano
                       key={`${pacienteId}:${plano.id}:${plano.draft!.id}:${plano.draft!.rascunhoRevisao}:${contextoEdicao}:${receita.receitaId}:${receita.versao}:${receita.porcoes}:${edicaoEntreAbas.podeEditar}`}
                       pacienteId={pacienteId} planoId={plano.id} contexto={`${pacienteId}:${plano.id}:${contextoEdicao}`}
-                      receitaNome={receita.receitaNome} refeicaoNome={receita.refeicaoNome} podeEditar={edicaoEntreAbas.podeEditar}
+                      receitaNome={receita.receitaNome} refeicaoNome={receita.refeicaoNome} gramas={receita.gramas} podeEditar={edicaoEntreAbas.podeEditar}
                       bloqueio={alterado||estadoAutosave!=='salvo'?'Salve e confira as alterações do rascunho antes de simular.':operacao&&operacao!=='confirmando-previa'?'Aguarde a operação atual antes de simular.':undefined}
                       pedido={{rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0,ativacaoRevisaoEsperada:plano.ativacaoRevisao??0,operacao:{tipo:'inserir_receita',refeicaoChave:receita.refeicaoChave,receitaId:receita.receitaId,receitaVersaoEsperada:receita.versao,porcoesDesejadas:receita.porcoes}}}
                       conferirBase={()=>conferirBasePrevia({rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0})}
                       aoConfirmar={confirmarPreviaEditor} aoInvalidar={status=>invalidarBasePrevia(status,{rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0})}
-                      aoAdicionarCenario={adicionarCenario} cenariosCheios={cenariosCheios} cenariosReceptores={cenariosReceptores}
+                      aoAdicionarCenario={adicionarCenario} aoVerCenarios={verCenarios} cenariosCheios={cenariosCheios} cenariosReceptores={cenariosReceptores}
                       {...eventos}/>:undefined}
                     validarAntesDeSalvar={(chaveRefeicao) => validarMicronutrientesFormulario(formularioAtualRef.current, chaveRefeicao)}
                     refeicoes={() => formulario.refeicoes.map((refeicao) => ({
@@ -3221,12 +3261,12 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
                               ferramentaPrevia={plano.draft?.edicaoEstado==='materializada'?<PreviaAlteracaoAlimentar
                                 key={`${pacienteId}:${plano.id}:${plano.draft.id}:${plano.draft.rascunhoRevisao}:${contextoEdicao}:${item.chaveCliente}:${edicaoEntreAbas.podeEditar}`}
                                 pacienteId={pacienteId} planoId={plano.id} contexto={`${pacienteId}:${plano.id}:${contextoEdicao}`}
-                                descricao={item.descricao} refeicaoNome={refeicao.nome} podeEditar={edicaoEntreAbas.podeEditar}
+                                descricao={item.descricao} refeicaoNome={refeicao.nome} medidaCaseira={Boolean(item.medidaCaseira)} podeEditar={edicaoEntreAbas.podeEditar}
                                 bloqueio={alterado||estadoAutosave!=='salvo'?'Salve e confira as alterações do rascunho antes de simular.':operacao&&operacao!=='confirmando-previa'?'Aguarde a operação atual antes de simular.':undefined}
                                 pedido={{rascunhoIdEsperado:plano.draft.id,rascunhoRevisaoEsperada:plano.draft.rascunhoRevisao??0,ativacaoRevisaoEsperada:plano.ativacaoRevisao??0,operacao:{tipo:'definir_porcao_manual',refeicaoChave:refeicao.chaveCliente,itemChave:item.chaveCliente,quantidade:interpretarNumeroEdicao(item.quantidade)??0,unidade:item.unidade,porcaoGramas:interpretarNumeroEdicao(item.porcaoGramas)??0}}}
                                 conferirBase={()=>conferirBasePrevia({rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0})}
                                 aoConfirmar={confirmarPreviaEditor} aoInvalidar={status=>invalidarBasePrevia(status,{rascunhoIdEsperado:plano.draft!.id,rascunhoRevisaoEsperada:plano.draft!.rascunhoRevisao??0})}
-                                aoAdicionarCenario={adicionarCenario} cenariosCheios={cenariosCheios} cenariosReceptores={cenariosReceptores}
+                                aoAdicionarCenario={adicionarCenario} aoVerCenarios={verCenarios} cenariosCheios={cenariosCheios} cenariosReceptores={cenariosReceptores}
                               />:undefined}
                               versaoId={plano.draft?.id}
                               rascunhoRevisao={plano.draft?.rascunhoRevisao}
@@ -3411,7 +3451,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
               ) : null}
             </>
           ) : null}
-        </main>
+        </div>
       </div>
 
       {projecaoPaciente?.modo === 'impressao' && plano?.current && projecaoPaciente.ativacaoRevisao === (plano.ativacaoRevisao ?? 0) && projecaoPaciente.chave.startsWith(`${pacienteId}:${plano.id}:`) ? (
@@ -3423,7 +3463,7 @@ export function PlanoAlimentarProfissional({ pacienteId, podeGerenciar, aoAltera
       <ModalConfirmacao
         aberto={Boolean(trocaPlanoPendente)}
         titulo="Trocar de plano"
-        mensagem={`${cenarios.length === 1 ? 'O cenário deste rascunho será descartado.' : `Os ${cenarios.length} cenários deste rascunho serão descartados.`} O rascunho salvo não muda. Para manter um cenário, aplique-o antes de trocar.`}
+        mensagem={`${cenarios.length === 1 ? 'O cenário deste rascunho será descartado.' : `Os ${cenarios.length} cenários deste rascunho serão descartados.`} O rascunho salvo não muda.`}
         rotuloConfirmar="Descartar cenários e trocar"
         rotuloCancelar="Continuar comparando"
         aoCancelar={() => setTrocaPlanoPendente(null)}

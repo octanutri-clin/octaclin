@@ -140,6 +140,10 @@ export function montarConfirmacoesReferencias(r: RespostasPacienteReferencias, d
 
 export interface ResumoComparacao { comparados: number; dadosIncompletos: number; semReferencia: number; total: number }
 /** Contagem pela comparação com a RDA/AI de cada nutriente; a soma fecha com o total de linhas. */
+/** Códigos com total planejado acima do UL, na ordem da fonte. Só lista; não classifica. */
+export function codigosAcimaDoUl(r: ReferenciasFactuais): string[] {
+  return Object.entries(r.nutrientes).filter(([, n]) => n.ul.estado === 'comparavel' && n.ul.posicao === 'acima').map(([codigo]) => codigo);
+}
 export function resumirComparacao(r: ReferenciasFactuais): ResumoComparacao {
   const lista = Object.values(r.nutrientes);
   let comparados = 0, dadosIncompletos = 0;

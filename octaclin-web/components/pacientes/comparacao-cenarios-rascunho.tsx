@@ -9,7 +9,7 @@ import {formatarNutrientePlano} from '@/lib/micronutrientes-plano';
 import type {AjudaDietetica} from '@/lib/ajuda-dietetica';
 import {montarConfirmacoesReferencias,respostasPacienteIniciais,situacaoRespostas,type ComparacaoNutrienteFactual,type ReferenciasFactuais,type RespostasPacienteReferencias} from '@/lib/referencias-dieteticas-factuais';
 import {AVISO_FORA_DO_ESCOPO,MOTIVO_COMPARACAO_CURTO,PENDENCIA_TEXTO,textoPercentualCenario,textoUlCenario} from '@/lib/textos-referencias-dieteticas';
-import {AvisosReferencias,ComparacaoReferencias} from './comparacao-referencias-factuais';
+import {AvisosReferencias,ComparacaoReferencias,NutrientesAcimaDoUl,TextoAcimaDoUl} from './comparacao-referencias-factuais';
 
 /**
  * FOOD06 M12-2/M12-3. Cenário montado no navegador: de uma a quatro alterações M04, em ordem, cada uma com o texto
@@ -43,6 +43,8 @@ interface Props {
  aoMudarReferencias:(estado:EstadoReferenciasCenarios)=>void;
 }
 const ESTADOS={COMPLETO:'Completo',PARCIAL:'Parcial',DESCONHECIDO:'Desconhecido',INCOMPATIVEL:'Incompatível',INDISPONIVEL:'Indisponível'};
+/** Destino do atalho "Ver comparação" dos diálogos. */
+export const ID_PAINEL_CENARIOS='comparar-cenarios';
 const MACROS=new Set(CAMPOS_MACRO_FACTUAL.map(c=>c.codigo));
 const fmt=(v:number)=>new Intl.NumberFormat('pt-BR',{maximumFractionDigits:8}).format(v);
 function valor(v:ValorPrevia,codigo:string){return v.valor===undefined?ESTADOS[v.estado]:`${formatarNutrientePlano(codigo,v.valor)}${v.estado==='COMPLETO'?'':' contabilizados; total desconhecido'}`;}
@@ -60,7 +62,8 @@ function celulaReferencia(atual:ComparacaoNutrienteFactual|undefined,ul:Comparac
  else {linhas.push(atual.estado==='comparavel'?textoPercentualCenario(atual):`RDA/AI: não disponível${curto(atual.motivo)}`);
  if(ul.estado==='comparavel')linhas.push(textoUlCenario(ul.posicao??'abaixo',ulOriginal?.estado==='comparavel'?ulOriginal.posicao:undefined));
  else if(ul.motivo!=='nao_estabelecido')linhas.push(`UL: não disponível${curto(ul.motivo)}`);}
- return <span className="block text-xs" data-referencia-cenario="true">{linhas.map(l=><span key={l} className="block">{l}</span>)}</span>;
+ const acima=ul.estado==='comparavel'&&ul.posicao==='acima';
+ return <span className="block text-xs" data-referencia-cenario="true">{linhas.map((l,i)=><span key={l} className="block">{acima&&i===linhas.length-1?<TextoAcimaDoUl>{l}</TextoAcimaDoUl>:l}</span>)}</span>;
 }
 const TEXTO_INCOMPATIBILIDADE={escopo_diferente:'Escopo diferente do rascunho salvo.',cenario_sem_itens:'Sem itens calculáveis neste cenário ou no rascunho salvo.',cobertura_incompleta:'A cobertura de micronutrientes muda em relação ao rascunho salvo; compare com cautela.'};
 
@@ -178,7 +181,7 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
      return <td key={c.chave} className={classeColuna(c)}>{linha?<>{valor(linha.depois,l.codigo)}<span className="block text-xs">{diferenca(linha)}</span>{(()=>{const ra=refsDe(c)?.referencias?.nutrientes[l.codigo];return ra&&!MACROS.has(l.codigo)?celulaReferencia(ra.referencia,ra.ul,refsOriginal?.nutrientes[l.codigo]?.ul):null;})()}</>:'Não calculado'}</td>;})}</tr>)}</tbody>
   </table></div>:null;
 
- return <section aria-label="Comparar cenários" className="grid min-w-0 gap-3 rounded-md border border-linha bg-white p-4">
+ return <section id={ID_PAINEL_CENARIOS} tabIndex={-1} aria-label="Comparar cenários" className="scroll-mt-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-primaria grid min-w-0 gap-3 rounded-md border border-linha bg-white p-4">
   <h3 className="font-semibold">Comparar cenários</h3>
   <p className="text-sm">Simulação não gravada. Compare até três cenários com o rascunho salvo; cada um pode juntar até quatro alterações. Aplicar um cenário grava todas as alterações dele de uma vez, ou nenhuma, e desatualiza os demais; a publicação continua separada.</p>
   <p className="text-xs text-texto-suave">Os cenários continuam aqui ao trocar de aba deste paciente. Sair do paciente, trocar de plano ou recarregar a página os descarta. A diferença mostra a variação em relação ao rascunho salvo; o percentual das referências DRI só aparece quando a comparação abaixo é aplicada.</p>
@@ -241,6 +244,11 @@ export function ComparacaoCenariosRascunho({pacienteId,planoId,base,cenarios,blo
    <p className="text-xs text-texto-suave sm:hidden" data-alteracoes-exibidas="true">{cenarios.filter(c=>c.chave===exibida).map(c=>`${nomeCenario(c)}: ${c.alteracoes.map(a=>a.literal).join('; ')}`)}</p>
    <AjudaInterpretacaoMicronutrientes ajuda={ajuda}/>
    {refsOriginal?<AvisosReferencias referencias={refsOriginal} pacienteId={pacienteId} desabilitado={Boolean(ocupado)||Boolean(bloqueio)} aoConferir={()=>{const alvo=cenarios.filter(c=>!c.conflito);if(alvo.length)void calcular(alvo);}}/>:null}
+   {/* Na tela estreita a tabela mostra um cenário por vez: o resumo põe todos lado a lado (NUX-B-6). */}
+   {calculados.length>1?<div className="grid gap-1 text-sm sm:hidden"><p id={`${id}-resumo`} className="font-medium">Resumo dos cenários</p>
+    <ul aria-labelledby={`${id}-resumo`} className="grid gap-1">{calculados.map(c=><li key={c.chave} className="break-words rounded border border-linha p-2"><span className="font-semibold">{nomeCenario(c)}</span>{fresco(c)?'':' (desatualizado)'}
+     {c.resultado!.alternativa.linhas.filter(l=>MACROS.has(l.codigo)).map(l=><span key={l.codigo} className="block text-xs">{l.rotulo}: {valor(l.depois,l.codigo)}{l.depois.valor===undefined?'':` ${l.unidade}`}{l.delta?` · ${diferenca(l)}`:''}</span>)}</li>)}</ul></div>:null}
+   {refsOriginal?<NutrientesAcimaDoUl conjuntos={[{rotulo:'Rascunho salvo',referencias:refsOriginal},...cenarios.flatMap(c=>{const r=refsDe(c)?.referencias;return r?[{rotulo:nomeCenario(c),referencias:r}]:[];})]}/>:null}
    {tabela(l=>MACROS.has(l.codigo),'Energia e macronutrientes dos cenários')}
    <details className="grid gap-2"><summary className="min-h-11 cursor-pointer py-2 font-medium">Micronutrientes ({linhasOriginal.filter(l=>!MACROS.has(l.codigo)).length})</summary>
     {tabela(l=>!MACROS.has(l.codigo),'Micronutrientes dos cenários')}
